@@ -5,11 +5,13 @@
 // read from this device's newest verified config state in the step that builds the requests, never from a list made
 // earlier (7.1's J).
 //
-//	assign  for each repo still to plan, in the scope's order: own(R), the own indexers E1 to E7 let answer it that are
+//	assign  for each repo still to plan, in the scope's order: own(R), the own indexers E1 to E6 let answer it that are
 //	        usable, by ownKey; other(R), the rest, by otherKey. Mode off: the fallback. Own indexers: the members of W
 //	        that can be asked for it, one or two, asked at once (QD-707); else the first own indexer alone. Else, in
 //	        mode on, the first other member's indexer once its notice member's answer allows, else the repo waits on
-//	        that notice in the fallback. Else the fallback, for the reason the last indexer tried failed
+//	        that notice in the fallback. Else the fallback, for the reason the last indexer tried failed. E7, bit 0, is
+//	        the leg's own Hello's to decide (search_remote_transport.go), never a standing one's, which may be older than
+//	        the designation
 //	W       the own indexers a search asks at once: the first RemoteOwnAskCount (2) by ownKey of the own indexers E1 to
 //	        E6 let answer some repo of its scope, read at each run of the plan; no pair is kept warm for them (owner
 //	        decision 609)
@@ -80,11 +82,13 @@ type searchRemoteHealth struct {
 	skipUntil  time.Time
 	skippedAt  time.Time
 	skipReason string
-	// its identity binding or bit 0 failed: not asked until its admission changes, which droppedAs names
+	// its identity binding failed: not asked until its admission changes, which droppedAs names
 	dropped   bool
 	droppedAs string
-	// it was bit 0: asked again too once the Hello that lacked it stands no more, or a newer one shows it
-	droppedNotServing bool
+	// its fresh Hello lacked bit 0 under the admission notServingAs names, and the person was told: not told again
+	// until it answers or its admission changes
+	notServing   bool
+	notServingAs string
 	// mismatches within RemoteMismatchInterval
 	mismatches []time.Time
 	// repos it refused, each not asked of it until the time
@@ -187,14 +191,19 @@ func (self *SearchRemoteClient) eligibleFor(view *searchRemoteOrderView, repoId 
 	return indexers
 }
 
-// E7 on the asker: where a Hello of the pair stands, the indexer must have shown bit 0 in it.
-func (self *SearchRemoteClient) showsBitZero(indexerId Id) bool {
-	transport := self.currentTransport()
-	if transport == nil {
-		return false
+// The indexers eligibleFor names that the mode lets this device ask: in mode own, the own ones.
+func (self *SearchRemoteClient) askableFor(view *searchRemoteOrderView, repoId Id) []Id {
+	indexers := self.eligibleFor(view, repoId)
+	if view.mode != SearchRemoteOwn {
+		return indexers
 	}
-	serves, standing := transport.Peer(indexerId)
-	return !standing || serves
+	own := []Id{}
+	for _, indexerId := range indexers {
+		if searchRemoteOwn(view.state, indexerId, view.selfId) {
+			own = append(own, indexerId)
+		}
+	}
+	return own
 }
 
 // ownKey and otherKey as sortable pairs: the first part, then H.
@@ -242,11 +251,15 @@ func searchRemoteSortBy(ids []Id, key func(Id) searchRemoteKey) {
 	})
 }
 
-// own(R) and other(R) for one repo of search, in the view: the indexers E1 to E7 let answer it that are usable, each
-// sorted by its key. tried is the search's set for the repo.
+// own(R) and other(R) for one repo of search, in the view: the indexers E1 to E6 let answer it that are usable, each
+// sorted by its key; none with no client generation attached, which can ask nobody. tried is the search's set for the
+// repo.
 func (self *SearchRemoteClient) candidatesFor(view *searchRemoteOrderView, repoId Id, tried map[Id]bool, now time.Time) (own []Id, other []Id) {
+	if self.currentTransport() == nil {
+		return nil, nil
+	}
 	for _, indexerId := range self.eligibleFor(view, repoId) {
-		if !self.showsBitZero(indexerId) || !self.usable(view.state, indexerId, repoId, tried, now) {
+		if !self.usable(view.state, indexerId, repoId, tried, now) {
 			continue
 		}
 		if searchRemoteOwn(view.state, indexerId, view.selfId) {
@@ -269,15 +282,14 @@ func (self *SearchRemoteClient) usable(state *ConfigState, indexerId Id, repoId 
 		// a state that cannot be read fails closed
 		return false
 	}
-	showsBitZero := self.showsBitZero(indexerId)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	health := self.healthWithLock(indexerId)
 	if health.dropped {
-		if health.droppedAs == searchRemoteDropMark(state, indexerId) && !(health.droppedNotServing && showsBitZero) {
+		if health.droppedAs == searchRemoteDropMark(state, indexerId) {
 			return false
 		}
-		// its admission changed since, or it may have been updated: asked again
+		// its admission changed since: asked again
 		health.dropped = false
 	}
 	if now.Before(health.skipUntil) || now.Before(health.refusedUntil[repoId]) {

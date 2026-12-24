@@ -144,6 +144,14 @@ func (self *Subprotocol) EnsureHello(ctx context.Context, clientId Id) error {
 	return self.ensurePeerVerified(ctx, connect.Id(clientId))
 }
 
+// EnsureHello past the Hello helloSerial names (standingHelloSerial): a fresh one runs, or the one in flight is joined,
+// unless a newer one stands already. The named one holds the gate until the fresh one's answer replaces it. A standing
+// Hello keeps the feature bits it was verified with, so this is how a caller that needs a bit the peer may have gained
+// since reads them again (§6.11).
+func (self *Subprotocol) renewHello(ctx context.Context, clientId connect.Id, helloSerial uint64) error {
+	return self.ensureHelloPast(ctx, clientId, helloSerial, self.clock.Now().Add(self.settings.DefaultCallTimeout))
+}
+
 // What OpenStream goes through before it sends to clientId (D-PROTO-13). See EnsureHello.
 func (self *Subprotocol) ensurePeerVerified(ctx context.Context, clientId connect.Id) error {
 	return self.ensurePeerVerifiedWithin(ctx, clientId, self.clock.Now().Add(self.settings.DefaultCallTimeout))
@@ -153,6 +161,11 @@ func (self *Subprotocol) ensurePeerVerified(ctx context.Context, clientId connec
 // side's clock, a wait for that time itself (QD-1425), and never past DefaultCallTimeout or ctx. A second caller joins
 // the first's Hello.
 func (self *Subprotocol) ensurePeerVerifiedWithin(ctx context.Context, clientId connect.Id, deadline time.Time) error {
+	return self.ensureHelloPast(ctx, clientId, 0, deadline)
+}
+
+// ensurePeerVerifiedWithin, where the Hello pastSerial names does not count as standing; 0 names none.
+func (self *Subprotocol) ensureHelloPast(ctx context.Context, clientId connect.Id, pastSerial uint64, deadline time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -162,7 +175,7 @@ func (self *Subprotocol) ensurePeerVerifiedWithin(ctx context.Context, clientId 
 	}
 	// a standing Hello whose peer the state has since revoked or parked is closed first (rpc_admission.go)
 	self.peerAdmissionStands(clientId)
-	flight, owner := self.takeHelloFlight(clientId)
+	flight, owner := self.takeHelloFlight(clientId, pastSerial)
 	if flight == nil {
 		return nil
 	}
@@ -182,12 +195,13 @@ func (self *Subprotocol) ensurePeerVerifiedWithin(ctx context.Context, clientId 
 // The Hello toward clientId a caller waits on, found or registered in one step under the state lock: nil while a
 // verified Hello stands that proved this side's own session, else the one in flight, which the caller joins, or a new
 // one the caller owns and must run with runHelloFlight. So one Hello at a time goes to a peer, however many callers
-// and unasked HelloResults ask.
-func (self *Subprotocol) takeHelloFlight(clientId connect.Id) (flight *helloFlight, owner bool) {
+// and unasked HelloResults ask. The Hello pastSerial names, if any, does not count as standing (renewHello).
+func (self *Subprotocol) takeHelloFlight(clientId connect.Id, pastSerial uint64) (flight *helloFlight, owner bool) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.ownSessionProvenWithLock(clientId, now) {
+	if self.ownSessionProvenWithLock(clientId, now) &&
+		(pastSerial == 0 || self.sourceIdIdentities[clientId].sessions[ownSessionSlot()].helloSerial != pastSerial) {
 		return nil, false
 	}
 	if flight = self.helloFlights[clientId]; flight != nil {
@@ -328,7 +342,7 @@ func (self *Subprotocol) helloAnsweredUnasked(peerId connect.Id) {
 	if known, edge := self.streamPeerKind(peerId); known && edge {
 		return
 	}
-	flight, owner := self.takeHelloFlight(peerId)
+	flight, owner := self.takeHelloFlight(peerId, 0)
 	if !owner {
 		// a Hello stands, or one in flight opens this side's gate when its answer verifies
 		return

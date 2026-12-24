@@ -82,45 +82,109 @@ func TestRemoteSearchExpiresAfterItsCachedLegFinishes(t *testing.T) {
 	}
 }
 
-// §11.14's auth row: an indexer whose Hello lacks bit 0 raises one alarm and is dropped while that Hello stands; when it
-// was updated, its next Hello shows the bit and it is asked again, with no change of its admission. One that still lacks
-// it is dropped again, unalarmed; one that answered since and lacks it later alarms.
-func TestAnIndexerWithoutBitZeroIsAskedAgainOnceUpdated(t *testing.T) {
+// §11.14's auth row: an indexer whose fresh Hello lacks bit 0 raises one alarm and is skipped, each search meanwhile
+// saying it was not reached; after the skip it is asked again, with no change of its admission, since it may have been
+// updated or only been starting. One that still lacks the bit is skipped again, unalarmed; one that answered since and
+// lacks it later alarms.
+func TestAnIndexerWithoutBitZeroIsAskedAgainAfterItsSkip(t *testing.T) {
 	team := newTestConfigSearchTeam(t)
 	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
 	nas := team.danaNas.sidecarId
 	fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5, testSearchRemoteDocs("vault ", 900, 800)...)
-	state := team.net.log.State()
-	usable := func() bool {
-		return fixture.client.usable(state, nas, team.danaVault, map[Id]bool{}, fixture.clock.Now().Add(time.Hour))
-	}
+	calls := 0
 	lacks := func(when string, alarmCount int) {
 		t.Helper()
-		// no Hello stands at the plan: the leg's own shows that the bit is missing
-		fixture.transport.show(nas, false, false)
-		fixture.transport.lacksNext(nas)
-		if page := testSearchRemoteNext(t, fixture.search(t, team.danaVault)); page.progress.Remote == SearchRemoteStateAnswered {
-			t.Fatalf("%s: an indexer without bit 0 answered", when)
-		}
-		if usable() {
-			t.Fatalf("%s: an indexer without bit 0 is asked again under the same Hello", when)
+		fixture.transport.failWith(nas, errSearchRemoteNotServed)
+		calls += 1
+		// the search that asked it, and one inside the skip, which does not
+		for _, search := range []string{"the first search", "a search inside the skip"} {
+			page := testSearchRemoteNext(t, fixture.search(t, team.danaVault))
+			if page.progress.Remote != SearchRemoteStateFallback || page.progress.FallbackReason != SearchFallbackUnreachable {
+				t.Fatalf("%s, %s: remote %q, reason %q", when, search, page.progress.Remote, page.progress.FallbackReason)
+			}
+			if count := len(fixture.transport.callsNow()); count != calls {
+				t.Fatalf("%s, %s: %d calls, wanted %d", when, search, count, calls)
+			}
 		}
 		if alarms := fixture.alarms(SidecarEventHeadAlarm); len(alarms) != alarmCount || alarms[0].HeadAlarm != SidecarHeadAlarmUnverified {
 			t.Fatalf("%s: the alarms %+v", when, alarms)
 		}
+		fixture.clock.advance(fixture.settings.RemoteSkipTimeout)
 	}
 	lacks("at first", 1)
-	fixture.clock.advance(time.Hour)
 	lacks("restarted without an update", 1)
-	fixture.clock.advance(time.Hour)
-	fixture.transport.show(nas, true, true)
+	fixture.transport.failWith(nas, nil)
+	calls += 1
 	page := testSearchRemoteNext(t, fixture.search(t, team.danaVault))
-	if page.progress.Remote != SearchRemoteStateAnswered || len(page.hits) != 2 {
-		t.Fatalf("the updated indexer: remote %q, %d hits", page.progress.Remote, len(page.hits))
+	if page.progress.Remote != SearchRemoteStateAnswered || page.progress.FallbackReason != "" || len(page.hits) != 2 {
+		t.Fatalf("the updated indexer: %+v, %d hits", page.progress, len(page.hits))
 	}
 	// it served since: that it no longer does is news
-	fixture.clock.advance(time.Hour)
 	lacks("no longer serving", 2)
+}
+
+// A search that falls back where an indexer could have answered says why, also where it asked none: DESIGN-DETAILS
+// 7.2.4 keeps none for a repo no indexer is eligible for.
+func TestAFallbackThatAskedNoIndexerSaysWhy(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		keep func(t *testing.T, fixture *testSearchRemoteAsker, nas Id)
+		want string
+	}{
+		{"no client generation attached", func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+			fixture.client.setTransport(nil)
+		}, SearchFallbackOffline},
+		{"a failed identity binding, long after", func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+			fixture.transport.failWith(nas, errSearchRemoteAuth)
+			testSearchRemoteNext(t, fixture.search(t, fixture.team.danaVault))
+			fixture.transport.failWith(nas, nil)
+			fixture.clock.advance(time.Hour)
+		}, SearchFallbackUnreachable},
+		{"distrusted", func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+			if err := fixture.world.state.SetDistrustUntil(nas, fixture.clock.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}, SearchFallbackUnreachable},
+		{"the repo refused a moment ago", func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+			fixture.client.stateLock.Lock()
+			defer fixture.client.stateLock.Unlock()
+			fixture.client.healthWithLock(nas).refusedUntil[fixture.team.danaVault] = fixture.clock.Now().Add(time.Minute)
+		}, SearchFallbackRefused},
+	} {
+		team := newTestConfigSearchTeam(t)
+		fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+		fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5, testSearchRemoteDocs("vault ", 900)...)
+		c.keep(t, fixture, team.danaNas.sidecarId)
+		before := len(fixture.transport.callsNow())
+		// the first repo is one no indexer reads, whose none may not hide the vault's reason
+		progress := testSearchRemoteNext(t, fixture.search(t, NewId(), team.danaVault)).progress
+		if progress.Remote != SearchRemoteStateFallback || progress.FallbackReason != c.want {
+			t.Errorf("%s: remote %q, reason %q, wanted %q", c.name, progress.Remote, progress.FallbackReason, c.want)
+		}
+		if count := len(fixture.transport.callsNow()); count != before {
+			t.Errorf("%s: it asked the indexer %d times", c.name, count-before)
+		}
+	}
+}
+
+// In mode own another member's indexer is none this device may ask, so a repo only that one could answer has no remote
+// state and the reason none.
+func TestModeOwnCountsNoOtherMembersIndexer(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	net := team.net
+	net.mustPost(team.danaNas, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(team.danaNas, protocol.IndexerScope_INDEXER_SCOPE_MEMBER, true))
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	fixture.serve(t, net.owner)
+	if err := fixture.world.state.SetMode(SearchRemoteOwn); err != nil {
+		t.Fatal(err)
+	}
+	progress := testSearchRemoteNext(t, fixture.search(t, team.teamRepo)).progress
+	if progress.Remote != "" || progress.FallbackReason != SearchFallbackNone {
+		t.Errorf("remote %q, reason %q", progress.Remote, progress.FallbackReason)
+	}
+	if calls := fixture.transport.callsNow(); len(calls) != 0 {
+		t.Errorf("mode own made %d calls", len(calls))
+	}
 }
 
 // QD-707: the first two own indexers are asked at once, with no pair kept warm or named before (owner decision 609),

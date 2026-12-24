@@ -4784,9 +4784,10 @@ eligible  eligible(d, R, p), which each side evaluates in its own newest verifie
           REFUSED_ALL_ABSENT, SERVED_INDEX (no text of the ref, or a bad file its local layer does not cover) and
           SERVED_TEXT (DESIGN-DETAILS.md section 7, 7.2.2)
 auth      the phone checks d's IndexerSet, admission and consent evidence in its own config (owner decision 6) and,
-          before the first request, §6.4's identity binding with HelloResult's bit 0, a failure alarming and
-          dropping d until its admission changes, or, where only bit 0 was missing, until that Hello ends, so an
-          updated d is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
+          before the first request, §6.4's identity binding with HelloResult's bit 0, run afresh where the Hello that
+          stands lacks the bit, since a Hello keeps its bits for 10 min and may be older than d's designation, start
+          or update; a failed binding alarms and drops d until its admission changes, and a fresh Hello without bit 0
+          alarms once and skips d for 2 min, after which it is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
           matched at the phone's own version (else §6.4's FORK alarm) or at its next sync, never prompting a read
 order     the first two own search indexers asked at once, for the repos each may answer (first the one that
           answered last within 10 min, then by rendezvous hash of the two sidecar_ids, the first 8 bytes of

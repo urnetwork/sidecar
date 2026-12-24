@@ -5164,8 +5164,10 @@ eligible_S(d, R, p):
   E6 R a team repo (general, record, team_record, the directory, a group inbox):
         network in scopes(d), or
         member in scopes(d) and d and p are untagged devices of one member
-  E7 d advertises Hello feature bit 0 in the HelloResult or Hello that stands for the pair (asker only;
-     where none stands yet the leg's own Hello decides it, before any request is sent)
+  E7 d advertises Hello feature bit 0 (asker only: the leg's own Hello decides it, before any request is
+     sent; where a Hello stands and shows the bit it is that one, and where none stands, or the standing one
+     lacks the bit, a fresh one, since a Hello keeps its bits for HelloCacheTimeout and may be older than d's
+     designation, start or update)
   E8 d holds a snapshot of R's index that is whole, with the index on in a format and normalizer d reads,
      and for scope all its all usable (7.2.7) (indexer only)
 ```
@@ -5198,7 +5200,7 @@ A request from a p that fails E3 outright (not an admitted, untagged, non-epheme
 
 App hosts only. A remote-mode Sidecar and a browser Worker never ask (§18.7). A search with filters past 768 B encoded stays on the device (QD-215). The mode is §18.4's: on, own, off, per device and network, in §5.9's non-derived search state with the notice answers.
 
-**State the asker keeps.** Per indexer d, in memory: `online_until` (set to now + RemoteOnlineTimeout by a HelloResult or Pong that arrives within 3 s of its request, and by every valid page); `answered_at` (the last valid page); `skip_until`; `dropped` (auth failed: until d's admission changes in the config, or, where only bit 0 was missing, until that Hello ends, §11.14's auth row); the times of its mismatches in the last RemoteMismatchInterval; per (d, R) `refused_until`. Per indexer in `search.state` (§5.9, non-derived, kept through eviction): `served[d][R]`, the last time d served R, kept RemoteServedTimeout; `distrust_until`. Per network there: the mode and `ack[member]`. None of it names a query.
+**State the asker keeps.** Per indexer d, in memory: `online_until` (set to now + RemoteOnlineTimeout by a HelloResult or Pong that arrives within 3 s of its request, and by every valid page); `answered_at` (the last valid page); `skip_until`; `dropped` (d's identity binding failed: until its admission changes in the config, §11.14's auth row); whether a fresh Hello of its lacked bit 0 since it last answered, so that only the first one alarms; the times of its mismatches in the last RemoteMismatchInterval; per (d, R) `refused_until`. Per indexer in `search.state` (§5.9, non-derived, kept through eviction): `served[d][R]`, the last time d served R, kept RemoteServedTimeout; `distrust_until`. Per network there: the mode and `ack[member]`. None of it names a query.
 
 **A repo's states in a search.**
 
@@ -5218,8 +5220,7 @@ assign(search σ, the repos in todo):
   S = the newest verified config state, read now
   W = the warm own set the asker last named (below), less any member S no longer lets answer p
   for each R in todo, in the scope's order:
-      own(R)   = [d : eligible_S(d, R, p) by E1 to E6, and by E7 where a Hello of the pair stands, and
-                  own(d, p) and usable(d, R)]                                          sorted by ownKey
+      own(R)   = [d : eligible_S(d, R, p) by E1 to E6, and own(d, p) and usable(d, R)] sorted by ownKey
       other(R) = [the same with not own(d, p)]                                         sorted by otherKey
       if the mode is off:                        fallback(R, off)
       else if own(R) is not empty:
@@ -5231,7 +5232,8 @@ assign(search σ, the repos in todo):
             if ack[m] is allowed:                targets(R) = [d]
             else:                                fallback(R, notice): R waits on the notice for m, naming
                                                  d; nothing is sent, and the phone searches it itself
-      else:                                      fallback(R, the reason of the last indexer tried, else none)
+      else:                                      fallback(R, the reason of the last indexer tried, else why
+                                                 none was, 7.2.4)
   the repos of one target go in one request, in the scope's order; past 64, in a second request, its own
   leg. An indexer holds two cursors a requester (§11.14's limits row), so a target takes at most two
   requests of a search: the repos past 128 take their next choice, as if that indexer were not usable.
@@ -5306,11 +5308,11 @@ the leg fails when
                                     answers it from its cursor), and the leg fails at the second deadline
   an envelope Error                 RESOURCE_EXHAUSTED: skip_until = now + max(retry_after_ms,
                                     RemoteSkipTimeout). Any other: the skip below
-  the Hello before it               d's identity binding does not verify, or its HelloResult lacks bit 0:
-                                    §11.14's auth row: an alarm for either, and d is dropped until its
-                                    admission changes or, where only bit 0 was missing, until the Hello that
-                                    lacked it stands no more: an updated d is asked again, and one that still
-                                    lacks it is dropped again with no second alarm
+  the Hello before it               d's identity binding does not verify, or its fresh HelloResult lacks bit 0:
+                                    §11.14's auth row: an alarm for either. The first drops d until its
+                                    admission changes; the second is the skip below, so a d that was starting
+                                    or is updated since is asked again after it, and one that still lacks the
+                                    bit is skipped again with no second alarm
   status INVALID or UNSUPPORTED_VERSION, a reply that is no reply, a coverage that breaks the rule above
   status CURSOR_EXPIRED             once a search: the leg is reopened (below); the second time it fails
   what failing does                 skip_until[d] = now + RemoteSkipTimeout unless set later above; the leg
@@ -5343,7 +5345,7 @@ an indexer seen again: a HelloResult or Pong from d clears skip_until[d]; while 
 a local Cancel, or the stream closing: every leg is ended. Nothing is sent.
 ```
 
-**Fallback.** A repo that reaches `fallback` goes to `SearchMore` (SEARCH-M10-20): owner decision 155's download, under §18.4's metered rule and caps. A repo waiting on a notice is in the fallback too (§11.14's failover row), and leaves it for the plan when the answer allows; what its download had fetched stays cached. Its `FallbackReason` (§18.5) is: `off`, the mode; `notice`, an unanswered notice; `none`, no indexer is eligible for it, or its filters pass 768 B; else the reason the last indexer tried for it failed: `offline` (no HelloResult or Pong, or the session lost), `busy` (RESOURCE_EXHAUSTED), `refused` (a coverage refusal, PERMISSION_DENIED, UNIMPLEMENTED, INVALID, UNSUPPORTED_VERSION), `unreachable` (anything else). The stream's `Remote` state is: `off` in mode off; `asking` while any leg waits for page 0; else `notice` when a repo waits on a notice and none is served; `answered` when every repo of the scope is served; `partial` when some are; `fallback` when none is and some repo had an eligible indexer; and empty when no repo had one. `RemoteBy` is the indexer serving the most repos, or the one a notice names.
+**Fallback.** A repo that reaches `fallback` goes to `SearchMore` (SEARCH-M10-20): owner decision 155's download, under §18.4's metered rule and caps. A repo waiting on a notice is in the fallback too (§11.14's failover row), and leaves it for the plan when the answer allows; what its download had fetched stays cached. Its `FallbackReason` (§18.5) is: `off`, the mode; `notice`, an unanswered notice; `none`, no indexer the mode lets this device ask is eligible for it (E1 to E6), or its filters pass 768 B; else the reason the last indexer tried for it failed, and where this search tried none, why: `offline` with no connection of this device's own, the reason of the skip that stands, `busy` where RemoteRequesterRate is used up, `refused` where the repo was refused within RemoteRefusedTimeout, `unreachable` where every one is dropped or distrusted. A stream whose `Remote` is `fallback` thus always names a reason other than `none`, that of the first repo that has one. The reasons of a failure are: `offline` (no HelloResult or Pong, or the session lost), `busy` (RESOURCE_EXHAUSTED), `refused` (a coverage refusal, PERMISSION_DENIED, UNIMPLEMENTED, INVALID, UNSUPPORTED_VERSION), `unreachable` (anything else). The stream's `Remote` state is: `off` in mode off; `asking` while any leg waits for page 0; else `notice` when a repo waits on a notice and none is served; `answered` when every repo of the scope is served; `partial` when some are; `fallback` when none is and some repo had an indexer the mode lets this device ask; and empty when no repo had one. `RemoteBy` is the indexer serving the most repos, or the one a notice names.
 
 **What an asker never does.** It sends nothing for a keystroke. It asks a page past 0 only when the app asks for more, so it spends no exchange the person did not ask for (C19's promise is five a window, 7.4). It never sends a query to two other members' devices for one repo at once, never asks another member's device beside any other, and never asks more than two own indexers at once. It never sends to an indexer by a list made before the config state it holds now.
 
