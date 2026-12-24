@@ -77,7 +77,8 @@ func TestAUseStaysLockedWhileTheKeyStoreIs(t *testing.T) {
 
 func TestAUseLeavesThePersonsLock(t *testing.T) {
 	for name, idleFirst := range map[string]bool{"open": false, "after the idle time": true} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			instance, clock, _ := autoLockInstance(t)
 			if idleFirst {
 				passIdleTime(clock)
@@ -97,7 +98,7 @@ func TestAUseLeavesThePersonsLock(t *testing.T) {
 			if err := instance.Use(); err != nil {
 				t.Fatalf("the person's lock outlived their unlock: %v", err)
 			}
-		})
+		}()
 	}
 }
 

@@ -229,7 +229,8 @@ func TestOnlyThePersonsRequestOpensAKeychain(t *testing.T) {
 		{name: "hook", mode: DaemonModeHook, settings: calledFrom("ur", "bash")},
 		{name: "unread", mode: DaemonModeControl, settings: func(settings *DaemonSettings) { settings.Processes = testProcessTable{} }},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		func() {
 			sidecar, clock, _, _ := newIdleLockSidecar(t)
 			started := startTestDaemon(t, test.settings)
 			if err := started.daemon.AddSidecar(*sidecar.NetworkId(), sidecar); err != nil {
@@ -253,7 +254,7 @@ func TestOnlyThePersonsRequestOpensAKeychain(t *testing.T) {
 			if locked == test.opens {
 				t.Errorf("locked %t", locked)
 			}
-		})
+		}()
 	}
 }
 
