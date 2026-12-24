@@ -186,8 +186,30 @@ func TestVersionSkewRefused(t *testing.T) {
 	started := startTestDaemon(t, nil)
 	_, err := DialDaemon(context.Background(), started.socketPath, &DaemonHello{Mode: DaemonModeControl, Version: "another-version"})
 	refusal := &DaemonHelloRefusal{}
-	if !errors.As(err, &refusal) || refusal.Code != DaemonHelloErrorVersionSkew || refusal.Version != testDaemonVersion {
+	if !errors.As(err, &refusal) || refusal.Code != DaemonHelloErrorVersionSkew || refusal.Version != testDaemonVersion || refusal.InApp {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A daemon in the app's own process says so where it refuses a ur, which has the person update the app or itself, and
+// says nothing of it to one it serves.
+func TestRefusalNamesTheApp(t *testing.T) {
+	started := startTestDaemon(t, func(settings *DaemonSettings) { settings.InApp = true })
+	_, err := DialDaemon(context.Background(), started.socketPath, &DaemonHello{Mode: DaemonModeControl, Version: "another-version"})
+	refusal := &DaemonHelloRefusal{}
+	if !errors.As(err, &refusal) || refusal.Code != DaemonHelloErrorVersionSkew || !refusal.InApp {
+		t.Fatalf("%v", err)
+	}
+	conn, err := net.Dial("unix", started.socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "{\"ur_local\":1,\"mode\":\"control\",\"version\":%q}\n", testDaemonVersion); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || strings.Contains(line, "in_app") {
+		t.Errorf("a served session's answer: %q, %v", line, err)
 	}
 }
 

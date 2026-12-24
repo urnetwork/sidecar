@@ -138,11 +138,12 @@ func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, sav
 	if defaults != nil {
 		return store.noVault()
 	}
-	if !scope.owns(place) {
-		return ErrHarnessConfigUnavailable
-	}
+	// before the scope is compared, which owns nothing on such a device and would only say to try again
 	if err := checkHarnessConfigWriter(place.authority, place.sidecarId); err != nil {
 		return err
+	}
+	if !scope.owns(place) {
+		return ErrHarnessConfigUnavailable
 	}
 	if place.vaultId != vaultId {
 		return ErrHarnessInstructionsChanged

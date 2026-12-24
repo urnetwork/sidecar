@@ -39,6 +39,7 @@ func init() {
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
+			"  ur storage kept [delete <network_id>]",
 		}, "\n"),
 		summary: "show where the network's content lives, cap or export the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,
@@ -81,6 +82,8 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "import"):
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "kept"):
+		return runUrStorageKept(ctx, cli, urOptionString(options, "<network_id>"))
 	default:
 		return runUrStorageMigrate(ctx, cli, network, urOptionString(options, "--resolve"), urOptionString(options, "<choice>"))
 	}

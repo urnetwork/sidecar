@@ -98,6 +98,33 @@ func testHeldText(t *testing.T, read *MemberHarnessConfigRead) string {
 	return text
 }
 
+// A file whose writer left older versions unread says so in the copy as well, in this process and in the next: what it doesn't hold isn't known
+// offline either, and never taken as the default. A mark that doesn't read counts as one.
+func TestHarnessConfigHeldSaysWhatIsUnread(t *testing.T) {
+	ctx := t.Context()
+	for _, test := range []*struct {
+		mark  string
+		below uint64
+	}{{mark: `7`, below: 7}, {mark: `"seven"`, below: 1}} {
+		world := newTestHeldWorld(t)
+		world.vault.put(world.laptop, []byte(`{"version":1,"older_below":`+test.mark+`,"instructions":"Answer in Dutch."}`))
+		store := world.process(t, world.phone)
+		if read, err := store.ReadOnDevice(ctx); err != nil || read.OnDevice || read.OlderBelow != test.below {
+			t.Fatalf("%s from the vault: %+v %v", test.mark, read, err)
+		}
+		world.vault.err = ErrStorageHolderOffline
+		for name, reader := range map[string]*MemberHarnessConfig{"this process": store, "the next one": world.process(t, world.phone)} {
+			read, err := reader.ReadOnDevice(ctx)
+			if err != nil || !read.OnDevice || read.OlderBelow != test.below {
+				t.Fatalf("%s in %s: %+v %v", test.mark, name, read, err)
+			}
+			if !read.isUnanswered("models", "allow") || read.isUnanswered("instructions") {
+				t.Errorf("%s in %s: a setting that nobody knows passes for a known one", test.mark, name)
+			}
+		}
+	}
+}
+
 // The copy stands in for the vault only while the store is silent, in this process and in the next, and nothing else ever reads it.
 func TestHarnessConfigHeldOnlyWhileSilent(t *testing.T) {
 	ctx := t.Context()

@@ -79,6 +79,7 @@ type mailConfigEvsStore struct {
 	walks *mailConfigWalks
 }
 
+// The mailcfg store of repo, no path walked yet.
 func newMailConfigEvsStore(repo *EvsRepo) *mailConfigEvsStore {
 	return &mailConfigEvsStore{mailEvsStore: newMailEvsStore(repo, nil, nil), walks: newMailConfigWalks()}
 }
@@ -777,7 +778,7 @@ func (self *MailConfig) unfinished(name *mailConfigName) error {
 // for a burner, while its label is live.
 func (self *MailConfig) lookupOf(name *mailConfigName, record *mailConfigRecord) *MailAddressLookup {
 	unknown := &MailAddressLookup{}
-	if record == nil || self.authority == nil || !self.authority.HonorsRecord(record.creatorSidecarId, record.alias, self.clock.Now()) {
+	if record == nil || !self.honors(record.creatorSidecarId, record.alias, record.mailboxRepoId, self.clock.Now()) {
 		return unknown
 	}
 	if record.burner != nil {
@@ -799,6 +800,16 @@ func (self *MailConfig) lookupOf(name *mailConfigName, record *mailConfigRecord)
 		lookup.MemberIds = append(lookup.MemberIds, memberId)
 	}
 	return lookup
+}
+
+// The mailbox a recipient's mail goes to as the table stands, zero for none.
+func (self *MailConfig) heldMailbox(recipient MailRecipient) Id {
+	name, ok := self.recipientName(recipient)
+	if !ok {
+		return Id{}
+	}
+	record, _ := self.heldRecord(name)
+	return self.lookupOf(name, record).MailboxRepoId
 }
 
 // Where a recipient's mail goes (§15.8): Known with the mailbox's repo, or unknown, which burned and paused labels,

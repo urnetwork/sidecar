@@ -397,6 +397,10 @@ func (self *recordingSink) SetFork(fork bool) error {
 	return nil
 }
 
+func (self *recordingSink) DropState(from uint64) error {
+	return nil
+}
+
 func (self *recordingSink) Decision() sidecar.BridgeSinkDecision {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

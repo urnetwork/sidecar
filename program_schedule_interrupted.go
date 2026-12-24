@@ -2,8 +2,8 @@
 
 // A scheduled run that ended with its process: the app was quit, or the
 // computer lost power, before the run's outcome was recorded. Its claim still
-// reads "running". The schedule's next wake on that device records that it
-// stopped, so the schedule goes on with its next time. The run isn't started again: what it
+// reads "running". The schedule's next wake on that device records that it was
+// interrupted, so the schedule goes on with its next time and its page can say so. The run isn't started again: what it
 // did before the end may already have had its effect.
 package sidecar
 
@@ -78,6 +78,6 @@ func (self *ProgramScheduler) settleInterrupted(ctx context.Context, scheduleId 
 		return nil
 	}
 	return view.write(ctx, head, &ProgramScheduleResult{
-		Due: time.UnixMilli(head.body.GetLastTimeMillis()), RunId: run, Outcome: ProgramScheduleStopped,
+		Due: time.UnixMilli(head.body.GetLastTimeMillis()), RunId: run, Outcome: ProgramScheduleInterrupted,
 	})
 }

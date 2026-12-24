@@ -5,7 +5,9 @@
 //	admission         approve signs a new device's SidecarAdmit, after the safety number: for this device's own member,
 //	                  or on an Owner's, Admin's or IT admin's device for any member outside the AdminSet, one
 //	                  signature admits it (owner decision 110); for an AdminSet member's it proposes or cosigns
-//	                  the k of n (identity_approve_admission.go); deny dismisses
+//	                  the k of n (identity_approve_admission.go); deny dismisses. An invited person's first device
+//	                  is approved on the inviting device alone, with the person, and deny ends the invite
+//	                  (identity_member_invite.go)
 //	admission_alarm   approve signs OwnerConfirm{sidecar_id}, after the safety number; revoke signs the device's
 //	                  compromise revocation from the alarm's entry through RevokeDevice
 //	                  (identity_revoke_device.go); deny dismisses it, and a parked device stays parked
@@ -91,6 +93,32 @@ type SidecarApprovalItem struct {
 	// device (§7.9). Both 0 for any other kind.
 	SignatureCount   int
 	SignaturesNeeded int
+	// An invited person's first device: the invite this device made, whose proof the device showed, and whom approving
+	// lets in. Nil for any other item.
+	Invite *SidecarApprovalInvite
+	// Why this device offers no approval of an admission, where the reason is the person's devices or invite and not who
+	// this device is (identity_first_device.go, identity_member_invite.go). Nil where it offers one or its own right is
+	// what lacks.
+	Refusal error
+}
+
+// An invite this device made and may still let a device in from.
+type SidecarMemberInvite struct {
+	InviteId Id
+	// As the inviting person typed it: whose word the item's name is.
+	Email string
+	// The role the invite names. Approving gives AdmitRole.
+	Role      bridge.MemberRole
+	AdmitRole bridge.MemberRole
+	MadeAt    time.Time
+	ExpireAt  time.Time
+}
+
+// What approving an invited person's first device does.
+type SidecarApprovalInvite struct {
+	SidecarMemberInvite
+	// The person is in the network already: approving lets the device in and changes no role.
+	MemberStands bool
 }
 
 // The browser mode and mailbox grant carried in a sealed admission approval.
@@ -141,6 +169,8 @@ func init() {
 		decisions: []string{SidecarDecisionApprove, SidecarDecisionDeny},
 		eligible:  sidecarAdmissionEligible,
 		decide:    sidecarDecideAdmission,
+
+		entryApplied: sidecarAdmissionEntryApplied,
 	})
 	registerSidecarApprovalKind(SidecarApprovalAdmissionAlarm, &sidecarApprovalKind{
 		decisions: []string{SidecarDecisionApprove, SidecarDecisionRevoke, SidecarDecisionDeny},
@@ -434,6 +464,10 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		if item.Kind == SidecarApprovalAdmission {
 			approvalItem.SignatureCount = item.signatureCount
 			approvalItem.SignaturesNeeded = self.admissionSigning(authority, item).SignaturesNeeded
+			approvalItem.Invite = self.approvalInvite(authority, item)
+			if !item.signed && item.Browser == nil {
+				approvalItem.Refusal = self.firstDeviceRefusal(authority, item)
+			}
 		}
 		items = append(items, approvalItem)
 	}
@@ -445,7 +479,7 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 // act runs. The item closes once its decision's statement is signed and kept, or at once for a dismissal; a post whose
 // answer was lost answers ErrSidecarActPending, its statement going again with the same bytes (identity_pending.go).
 func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
-	if origin != SidecarActConfirmed {
+	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return ErrSidecarActMode
 	}
 	authority := self.authority()
