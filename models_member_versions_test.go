@@ -294,7 +294,7 @@ func newTestMemoryUnderVersions(t *testing.T, looseCount int) (*testMemberConfig
 			return storage.store.readFileAt(ctx, storage.place, harnessMemoryPath)
 		},
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
 	}, old
 }
