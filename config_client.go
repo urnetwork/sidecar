@@ -234,7 +234,8 @@ type ConfigClientSettings struct {
 	// How long one follow may run before it gives up until the next hint or interval: 60 s, past a page of 1,024
 	// entries and a base's 4 MiB of rows on a slow link.
 	FollowTimeout time.Duration
-	// The wait after a failed follow, doubling on each failure up to FollowInterval: 10 s.
+	// The wait after a failed follow, doubling on each failure up to FollowInterval, and starting over once a config key
+	// comes that the follows waited for: 10 s.
 	RetryInterval time.Duration
 	// How long after a holder first names a tip below this device's pin it is asked again, and still names one, before
 	// the rollback head_alarm (§6.4): 1 minute, past a holder that restarts, moves or lags for a moment and is then
@@ -817,6 +818,8 @@ func (self *ConfigClient) run() {
 		case <-self.wake:
 		case <-self.clock.After(wait):
 		case <-self.takeConfigKeyWait():
+			// the follows until now failed for want of this key, so one that fails from here on is no more of the same
+			retry = 0
 		}
 	}
 }

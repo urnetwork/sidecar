@@ -302,6 +302,66 @@ func TestConfigClientJoinsRowsOnlyThenStandsOnTheFullReread(t *testing.T) {
 	callbacksLock.Unlock()
 }
 
+// Heads whose next reads fail as told, as a holder's that is busy or just gone.
+type testConfigFailingHeads struct {
+	ConfigHeadReader
+	failures chan error
+}
+
+func (self *testConfigFailingHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	select {
+	case err := <-self.failures:
+		return nil, err
+	default:
+		return self.ConfigHeadReader.ReadConfigHead(ctx, configVersion, configHeadSha256)
+	}
+}
+
+// The base's first read once the config key came may fail as any may. A joining device's follows failed until then for
+// want of the key, each wait twice the last, and those waits are not carried on: the read goes again in RetryInterval,
+// so a key that took minutes does not cost the join as many again.
+func TestAJoiningDeviceReadsItsBaseAgainSoonOnceItHoldsTheKey(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	world.joinedNetwork()
+	joiner := newTestConfigJoiner(false)
+	failing := &testConfigFailingHeads{ConfigHeadReader: world.heads, failures: make(chan error, 1)}
+	client := world.joiningClient(newTestConfigKeyedHeads(failing, joiner), joiner, nil)
+	awaitArmed := func(want time.Duration) {
+		t.Helper()
+		timeout := time.After(testConfigJoinTimeout)
+		for {
+			select {
+			case armed := <-world.clock.armed:
+				if armed == want {
+					return
+				}
+			case <-timeout:
+				t.Fatalf("no wait of %s was armed", want)
+			}
+		}
+	}
+	retry := DefaultConfigClientSettings().RetryInterval
+	for _, wait := range []time.Duration{retry, 2 * retry, 4 * retry} {
+		awaitArmed(wait)
+		world.clock.Advance(wait)
+	}
+	awaitArmed(8 * retry)
+
+	failing.failures <- fmt.Errorf("%w: the holder is busy", ErrConfigHeadUnavailable)
+	joiner.hold()
+	awaitArmed(retry)
+	if client.State() != nil {
+		t.Fatal("the client stands on a base whose head it could not read")
+	}
+	world.clock.Advance(retry)
+	ctx, cancel := context.WithTimeout(t.Context(), testConfigJoinTimeout)
+	defer cancel()
+	if _, err := client.WaitFor(ctx, net.n); err != nil {
+		t.Fatalf("the base was not read again: %v", err)
+	}
+}
+
 // A forged head at a base the rows-only pass applied: once the key is held the full pass meets it, a fork its start
 // meets, which the client holds and stops at as at a held log's fork (QD-1209), with head_alarm fork once. Nothing is
 // confirmed, a wait answers the fork, a follow after it opens no head again, and the rows-only log itself is not

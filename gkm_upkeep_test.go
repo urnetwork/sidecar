@@ -483,7 +483,11 @@ func TestGkmUpkeepSendsItsKeysToANewStoreAtOnce(t *testing.T) {
 // not answer or which had no scope to ask with yet, is tried again as an upload is, a second later, and not at the next
 // pass an hour off. Until the key is there no device can hand this one the config's key, and its join does not end.
 func TestGkmUpkeepSendsItsKeysToTheStoreItBeginsAt(t *testing.T) {
-	for _, refusal := range []error{&GkmError{Status: http.StatusServiceUnavailable}, ErrStorageStoreUnreachable, ErrGkmNoScope} {
+	for _, refusal := range []error{
+		&GkmError{Status: http.StatusServiceUnavailable}, ErrStorageStoreUnreachable, ErrGkmNoScope,
+		// a holder whose gate has yet to take the entry that admits this device
+		&GkmError{Status: http.StatusForbidden}, fmt.Errorf("%w: %w", errGkmPeerRefused, ErrGkmTokenRefused),
+	} {
 		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
 		fixture.pass()
 		first := fixture.api
@@ -518,6 +522,49 @@ func TestGkmUpkeepSendsItsKeysToTheStoreItBeginsAt(t *testing.T) {
 		if len(joined.keyPackageUploads) != 1 {
 			t.Fatalf("%v: %d KeyPackage uploads at the store it joined", refusal, len(joined.keyPackageUploads))
 		}
+	}
+}
+
+// Secrets whose deletes fail as often as told.
+type gkmTestFailingSecrets struct {
+	*gkmTestSecrets
+	deleteFailures chan error
+}
+
+func (self *gkmTestFailingSecrets) Delete(name string) error {
+	select {
+	case err := <-self.deleteFailures:
+		return err
+	default:
+		return self.gkmTestSecrets.Delete(name)
+	}
+}
+
+// The store that a device joined says it holds no key of it, and the keychain does not take that down, as a locked one
+// does not: the store counts as unread, so the check comes again within seconds and not a day later, and until then no
+// late ask names a key that the store does not hold.
+func TestGkmUpkeepReadsAStoreAgainWhereItsKeychainFailed(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.pass()
+	secrets := &gkmTestFailingSecrets{gkmTestSecrets: fixture.secrets, deleteFailures: make(chan error, 1)}
+	secrets.deleteFailures <- errors.New("the keychain is locked")
+	joined := &gkmTestUpkeepApi{}
+	args := *fixture.upkeep.args
+	args.Api, args.Secrets = joined, secrets
+	upkeep, err := newGkmUpkeep(context.Background(), &args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upkeep.pass(t.Context())
+	if len(joined.readerKeys) != 0 || upkeep.CurrentReaderKeySha256() != nil {
+		t.Fatalf("%d ReaderKeys sent, or one named, while the keychain failed", len(joined.readerKeys))
+	}
+	if retry := upkeep.readerKeyRetry; retry == nil || retry.backoff != upkeep.settings.ReaderKeyRetryWait {
+		t.Fatalf("no try comes soon after the keychain failed: %+v", retry)
+	}
+	upkeep.retryReaderKey(t.Context())
+	if len(joined.readerKeys) != 1 || upkeep.CurrentReaderKeySha256() == nil {
+		t.Fatalf("%d ReaderKeys at the store it joined, or none named", len(joined.readerKeys))
 	}
 }
 
