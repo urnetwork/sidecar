@@ -62,8 +62,6 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	}{
 		{args: []string{"ur", "admin", "members"}, method: "GET", path: "/network/members"},
 		{args: []string{"ur", "admin", "members", "list", "--device"}, method: "GET", path: "/network/members", device: true},
-		{args: []string{"ur", "admin", "members", "invite", "new.person@example.com", "--role=auditor", "--expire-days=3"}, method: "POST", path: "/network/member-invite",
-			body: map[string]any{"email": "new.person@example.com", "role": "auditor", "expire_days": float64(3)}},
 		{args: []string{"ur", "admin", "oauth-clients"}, method: "GET", path: "/network/oauth-clients"},
 		{args: []string{"ur", "admin", "oauth-clients", "create", "--scopes=auth_keys,logs:read"}, method: "POST", path: "/network/oauth-clients",
 			body: map[string]any{"scopes": []any{"auth_keys", "logs:read"}}},

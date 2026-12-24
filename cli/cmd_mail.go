@@ -52,7 +52,7 @@ func init() {
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
-			urMailAddressUsage + "\n" + urMailMessagesUsage,
+			urMailWaitingUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
 		examples: urMailExamples,
 		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
 		run:      runUrMail,
@@ -75,7 +75,7 @@ var (
 	errUrMailStaysOff = errors.New("mail stays off")
 )
 
-// ur mail --help's examples. <id> is what ls and search show first on each line.
+// ur mail --help's examples. <id> is what ls, search and waiting show first on each line.
 const urMailExamples = "  ur mail address add bo                          make the address bo, and turn mail on\n" +
 	"  ur mail ls                                      the newest messages, each with its id\n" +
 	"  ur mail read <id>                               one message\n" +
@@ -85,7 +85,10 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
 	"  ur mail block <id>                              refuse mail from this message's sender\n" +
 	"  ur mail delete <id>                             put a message in Trash; --undo takes it out\n" +
+	"  ur mail waiting                                 your mail that has not gone out yet, each with its id\n" +
+	"  ur mail cancel <id>                             take one of them back\n" +
 	"  ur mail address rm bo                           remove the address bo\n" +
+	"  ur mail disable                                 receive no more mail on this computer\n" +
 	"  ur mail status                                  whether mail arrives and goes out, and why not"
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
@@ -445,6 +448,12 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			cli.printf("%s\n", line)
 		}
 		return nil
+	case options["disable"] == true:
+		return runUrMailDisable(ctx, cli, options)
+	case options["waiting"] == true:
+		return runUrMailWaiting(ctx, cli, options)
+	case options["cancel"] == true:
+		return runUrMailCancel(ctx, cli, options)
 	case options["credential"] == true:
 		return runUrMailCredential(ctx, cli, network)
 	case options["recipients"] == true && options["rm"] == true:
@@ -454,7 +463,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, enable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.

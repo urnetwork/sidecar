@@ -807,8 +807,9 @@ type sidecarMemberAsk struct {
 
 // Asks to be let in as the first device of memberId, the membership api made when the person accepted invite with their
 // own sign-in: the MAC under the link's join secret over this network, invite, device, key and member. The secret is
-// erased here, whatever happens. A device whose network does not chain to the link's genesis asks nothing, and neither
-// does an ephemeral one, which the host names. A failed post goes again while the device waits (followMemberAsk).
+// erased here, whatever happens. The device anchors to the link's genesis, unless it has an anchor already: one whose
+// network does not chain to that genesis asks nothing, and neither does an ephemeral one, which the host names. A failed
+// post goes again while the device waits (followMemberAsk).
 func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, memberId Id, ephemeral bool) error {
 	if invite == nil {
 		return ErrMemberInviteMalformed
@@ -821,18 +822,16 @@ func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, member
 	if identity == nil || secrets == nil {
 		return ErrSidecarNoIdentity
 	}
-	anchor, err := self.Anchor()
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(anchor.GenesisSha256, fragment.GenesisSha256) {
-		return fmt.Errorf("%w: another genesis", ErrSidecarAnchorMismatch)
-	}
 	mac, err := fragment.JoinMac(&MemberInviteJoin{
 		NetworkId: identity.NetworkId, InviteId: invite.InviteId(), SidecarId: identity.SidecarId,
 		IdentityPublicKey: identity.IdentityPublicKey, MemberId: memberId, Ephemeral: ephemeral,
 	})
 	if err != nil {
+		return err
+	}
+	// a device whose enrollment brought no anchor has none until it read the log. The link's is better than the log's
+	// own word: it came from the person's team, and api never saw it
+	if err := self.TrustFirstUse(fragment.GenesisSha256); err != nil {
 		return err
 	}
 	done, err := self.takeMemberAskTurn(ctx)

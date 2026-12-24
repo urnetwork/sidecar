@@ -711,7 +711,7 @@ func TestLoginDropsOauthToken(t *testing.T) {
 		}
 		return dial(ctx, socketPath, hello)
 	}
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {
 			dropped = true
 			oauthToken = ""

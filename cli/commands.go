@@ -204,8 +204,9 @@ func defaultUrSettings() *urSettings {
 }
 
 // What `ur login` gets from TEAM-M1-08's ur-cli in this process (§5.6, §7.8): a single-use, user-owned auth key of
-// at most 5 min, and drop, which erases the OAuth token it was minted with. invite is --invite's link, or empty.
-type urLoginFunction func(ctx context.Context, cli *urCli, invite string) (authKey string, drop func(), err error)
+// at most 5 min, and drop, which erases the OAuth token it was minted with. invite is --invite's, nil for none; its login
+// notes the membership it gave.
+type urLoginFunction func(ctx context.Context, cli *urCli, invite *urLoginInvite) (authKey string, drop func(), err error)
 
 // One ur process: its instance, its streams and the seams a test replaces. Every field is set by newUrCli.
 type urCli struct {

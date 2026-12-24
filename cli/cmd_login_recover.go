@@ -63,7 +63,7 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if cli.login == nil {
 			return errors.New("ur login --recover needs ur-cli to log in, which is not built yet: enroll with ur connect --token, then run ur login --recover")
 		}
-		authKey, drop, err := cli.login(ctx, cli, "")
+		authKey, drop, err := cli.login(ctx, cli, nil)
 		// the OAuth token goes before anything else runs: only the single-use key outlives it
 		if drop != nil {
 			drop()

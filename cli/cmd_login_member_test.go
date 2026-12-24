@@ -95,7 +95,7 @@ func TestLoginAndConnectSayWhoseComputerThisIs(t *testing.T) {
 	daemon := startTestControlDaemon(t, &testUrOtherMemberTarget{}, nil)
 	for command, saysKey := range map[string]bool{"login": false, "connect --token=ur-authkey-synthetic": true} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 			return "ur-authkey-synthetic", func() {}, nil
 		}
 		if code := cli.main(t.Context(), append([]string{"ur"}, strings.Fields(command)...)); code != urExitFailed {

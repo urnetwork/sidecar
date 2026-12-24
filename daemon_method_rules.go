@@ -689,6 +689,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"members.invite.list":                     methodContent | methodPersonOnly | methodAsksAncestry,
 	"members.join.ask":                        methodAsksAncestry | methodConfirm,
 	"members.join.state":                      methodPlain,
+	"members.joins.read":                      methodPersonOnly | methodAsksAncestry,
 	"members.joins.take":                      methodPersonOnly | methodAsksAncestry,
 	"models.egresses":                         methodPlain,
 	"models.list":                             methodPlain,

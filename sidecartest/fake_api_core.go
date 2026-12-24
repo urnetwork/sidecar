@@ -10,6 +10,7 @@
 //	GET  /sidecar/identity?client_id=<id>   Client: the sidecar a client of any generation binds
 //	POST /network/member-invite-join        Client: the join proof of the bearer's own bound sidecar
 //	                                        (fake_api_invite_join.go)
+//	GET  /network/member-invite-joins       Client: the joins of the devices the test gave a member, a page at a time
 //	GET  /auth/refresh                      Client, with the ClientKey's proof: a new token, same client and device
 //
 // Each copies server's route step for step where server has one (server/controller/sidecar_identity_controller.go,
@@ -274,6 +275,7 @@ func (self *FakeApi) addCoreRoutes() {
 	self.mux.HandleFunc("GET /sidecar/identity/{sidecarId}", self.counted("GET /sidecar/identity/<sidecar_id>", self.handleIdentity))
 	self.mux.HandleFunc("GET /sidecar/identity", self.counted("GET /sidecar/identity", self.handleIdentityByClient))
 	self.mux.HandleFunc(fakeApiInviteJoinRoute, self.counted(fakeApiInviteJoinRoute, self.handleInviteJoin))
+	self.mux.HandleFunc(FakeApiInviteJoinsRoute, self.counted(FakeApiInviteJoinsRoute, self.handleInviteJoins))
 	self.mux.HandleFunc("GET /auth/refresh", self.counted("GET /auth/refresh", self.handleRefresh))
 }
 

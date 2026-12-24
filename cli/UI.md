@@ -225,6 +225,52 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
 - Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
   with the page's own access.
 
+## ur login --invite and ur admin members invite (§7.5)
+
+```text
+ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]
+                                    an Owner's or Admin's: makes the invite and prints its link, once
+ur login --invite='<link>'          joins that team, and asks for this device to be let in
+```
+
+- The inviting device must be in, since it is the one that can check the link and let the person's first device in. It
+  is asked first, so a device that may not makes no invite. The command names its network, so a sign-in to another one
+  is refused.
+- The link's part after `#` is added on this device and goes to no server. The daemon seals what it needs to check the
+  link before the link is shown. Where it couldn't, no link is shown and the person has to be invited again.
+- The invited person signs in as the address the invite was sent to. The one command they allow names the invite and a
+  hash of its bearer. The bearer itself goes in a header that the server logs nowhere, and nothing ur prints holds the
+  link.
+- A team with no free seat takes the person in without a key: a mail says when one is free, and the same command then
+  goes on. A key whose answer was lost comes with the same command run again, five times at most.
+- The device then asks to be let in, and `ur login` prints its safety number. `ur approve` on the inviting device reads
+  who asked, lists them by the address that was invited, and asks for the number to be compared, as for every device.
+- A link of another network than the one the person got into asks for nothing and says so.
+
+## ur keychain recover and start-over (§5.9)
+
+```text
+ur keychain recover [--network=<name>]      opens a network whose keys this computer lost, with its recovery code
+ur keychain start-over [--network=<name>]   gives the lost device up, so ur login can add this computer as a new one
+ur keychain start-over --undo [--network=<name>]   brings the lost device back, while no other device has let the new one in
+```
+
+- Both act on one network: --network's, or the only one whose keys are lost. With several lost, they ask for a name.
+- The code is typed on /dev/tty with echo off, as `ur login --recover` takes it, and never shown or logged.
+- `start-over` asks twice on /dev/tty. First it names the ways that lose nothing: the pass set back then, where that still
+  opens the network (`ur unlock`), and the recovery code. Then it asks whether another device of the person or an admin of
+  their Team can let the new device in: `ur` can't tell, since the log is sealed with the lost keys. A no gives nothing up,
+  whatever the reason for it: `ur` names the pass where that opens the network, then the recovery code, then what stays
+  closed without them and what still works. The second question says that what only the old device held can't
+  be read again, and until when `--undo` takes this back. It revokes nothing itself and prints the command that does. With
+  several networks on the computer, the `ur login` it prints names this one.
+- `--undo` (owner decision 1175) says first that what this computer stored in the network since then is deleted, with the
+  mail that arrived. It takes the old device's recovery code, or the pass it had, whichever opens it; where both do, `ur`
+  asks which one the person has. It is refused once another device has let the new one in, while that can't be checked, and
+  while the new device has cloud computers or servers that nothing could stop afterwards.
+- `ur status` and `ur doctor` name the ways back where a network's keys are lost, the pass first where it still opens it.
+- `ur login --recover` is another thing: it adds a new device with the recovery code. These bring this one back.
+
 ## ur id (§15.8)
 
 A network's mail addresses, thin over the daemon's mail component. §15.8 gives `ur id create <name>`, `ur id
@@ -283,6 +329,12 @@ ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbo
                                     /dev/tty where another device began that and never finished
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
                                     prompt
+ur mail disable [--network=<net>]   this computer receives no more mail and sends none outside the network. Asked on
+                                    /dev/tty; mail stays on for the network's other devices
+ur mail waiting [--json] [--network=<net>]
+                                    this person's mail that has not gone out yet, the newest first
+ur mail cancel <send_id> [--network=<net>]
+                                    takes one of them back, asked on /dev/tty
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
@@ -325,6 +377,8 @@ ur mail unblock <sender> [--network=<net>]
   7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
   time is the api's; an older api gives none, and the line then states the rule. A send that is refused for this prints
   the same line. Mail inside the network always goes out.
+- `disable` says before it asks whether another device receives, since senders otherwise try again for some days and
+  then give up. `waiting` on a paired device names the receiver, which alone lists what waits.
 - `recipients rm` asks on /dev/tty first, never through MCP: mail from `<alias>` to `<recipient>` then waits on a
   person again. The design names the command and no arguments, so the pair is this file's.
 - `place` prints one line: this device's own store; the receiver it is paired with, read through it, or offline since
