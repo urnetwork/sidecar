@@ -1140,6 +1140,30 @@ func TestARecoveryInTheLogIsNotOverWhenItsPostIsRefused(t *testing.T) {
 	world.mustRecover(SidecarRecoveryAnchored)
 }
 
+// A request that ran out isn't replaced while the log can't be read, over a restart too: the words answer why, nothing is
+// filed and the old request is kept. The same words ask anew once the log answers.
+func TestARecoveryThatRanOutIsKeptWhileTheLogDoesNotAnswer(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	first := world.mustRecover(SidecarRecoveryPending)
+	world.wait(8 * 24 * testConfigHourMs)
+	world.authority.unread = errors.New("the log does not answer")
+	for range 2 {
+		result, err := world.recover()
+		if !errors.Is(err, world.authority.unread) || result == nil || !bytes.Equal(result.StatementId, first.StatementId) {
+			t.Fatalf("the code while the log does not answer: %+v %v", result, err)
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != 1 {
+			t.Fatalf("%d posts", len(posts))
+		}
+		world.mustHaveEnded(SidecarRecoveryExpired)
+	}
+	world.authority.unread = nil
+	second := world.mustRecover(SidecarRecoveryPending)
+	if second.Ended != SidecarRecoveryEndNone || bytes.Equal(second.StatementId, first.StatementId) || len(world.api.postsSoFar(t)) != 2 {
+		t.Fatalf("the code once the log answers: %+v", second)
+	}
+}
+
 // A device that read the log last while its request waited, and was let in since, goes on: its request isn't over.
 func TestARecoveryThatLandedUnseenIsNotAskedForAgain(t *testing.T) {
 	world := newRecoverTestWorld(t, true)
