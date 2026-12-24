@@ -15835,11 +15835,13 @@ again     a store that moved down and whose plan comes back moves up whole again
 unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
           verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
           that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It keeps
-          that tip in its storage.state until the repo is open again, and opens it first at the next try, since the
-          log can have gone on meanwhile. Another Owner's device that saw the log stop opens what a device that never
-          came back left stopped, under the id of an entry below its own tip: api sequences none past it before it
-          has answered. It is due once the device saw the plan name another store, or api refuse an entry with
-          local_store
+          that tip in its storage.state until the repo is open again. At the next try it goes on under it while the
+          log's tip is the same, and otherwise opens the repo first, since the log has gone on meanwhile. What a
+          device that never came back left stopped, any other Owner's device opens under the id of an entry the log
+          went past, the newest first and a bounded number a try: api sequences none past it before it has answered.
+          One does so as it hands the log back too, as its move down finds the config repo stopped, and as a push of
+          its own to the config repo is refused as moving, where it opens the tip's own id as well. It is due once the
+          device saw the plan name another store, or api refuse an entry with local_store
 local Pro a Pro network with no compute plan moves down the same way while its Pro is paid (QD-1933). api takes entries
           up to the stop, so a log that moved past the tip read is read and verified again; from the stop its log is
           its own store's as Community's is, whatever Pro does. The move ends the plan-change window (20.7). api keeps
@@ -24769,7 +24771,8 @@ func (self *SidecarStorage) GiveUpImport(callback SidecarResultCallback) // dele
 	// the 12 words took it into use; the person's act; remote: storage.import with give_up, confirmed
 func (self *SidecarStorage) ExportLeft(dir string, callback SidecarResultCallback) // writes what stays on this device
 	// for a store that left it (§11.13.1's left row) into a new folder under dir, Value that folder, "" with nothing to
-	// write; the person's act; remote: storage.left.export, confirmed
+	// write, Message how many items could not be read and so are not there; the person's act; remote:
+	// storage.left.export, confirmed
 func (self *SidecarStorage) GetStoreJoin(refresh bool, callback SidecarResultCallback) // this device's join of the
 	// store the network uses (§7.9's D-TEAM-37; DESIGN-UI ST7's first step), Value its JSON: the stage, each store found
 	// with its holder and the safety number to compare, the network's hosted storage marked, and whose store was joined;
