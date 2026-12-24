@@ -467,23 +467,13 @@ func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
 	world.left.stateLock.Unlock()
 	world.listen(SocketStoreAppModeMoved)
 	// a holder that was away is redialed a second on while somebody waits
-	poll := time.NewTicker(50 * time.Millisecond)
-	defer poll.Stop()
-	deadline := time.After(testSocketAwaitTimeout)
-	for {
+	awaitTestState(t, "the move listed at its end", func() bool {
 		held, err := list()
-		if err == nil && len(held) == 1 && held[0].State == SidecarMigrationDone {
-			break
-		}
 		if len(held) != 1 {
 			t.Fatalf("the move is not listed at its end: %+v, %v", held, err)
 		}
-		select {
-		case <-poll.C:
-		case <-deadline:
-			t.Fatalf("the move's end: %+v, %v", held, err)
-		}
-	}
+		return err == nil && held[0].State == SidecarMigrationDone
+	})
 	if _, followed := device.storeFollowed(); followed {
 		t.Fatal("the store is followed after its move ended")
 	}
@@ -583,7 +573,11 @@ func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
 	if !follows || wait != least {
 		t.Fatalf("a holder that is away for a moment: asked again in %s, %t", wait, follows)
 	}
-	<-time.After(wait)
+	// the wait is over: the silence began that much earlier
+	follow := device.storageFollow()
+	follow.stateLock.Lock()
+	follow.silentSince = follow.silentSince.Add(-wait)
+	follow.stateLock.Unlock()
 	if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows {
 		t.Fatal("a holder that stays away is asked on, with every repo in the hosted store")
 	}

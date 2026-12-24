@@ -433,14 +433,14 @@ func agentMessageIngested(authority AgentsAuthority, memberId Id, repoId Id, mes
 
 // The verdict on a message an ingest wrote (see the file header's read row): untrusted, its sender its depositor as
 // the config and the cards or the label confirm it.
-func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) *AgentMessageTrust {
+func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) (*AgentMessageTrust, error) {
 	trust := &AgentMessageTrust{Class: AgentMessageTrustUntrusted, Deposited: true}
 	from := &message.From
 	if from.Person {
 		// the ingester held its depositor to an untagged device the config consents for from's member
 		trust.Sender.MemberId = from.MemberId
 		trust.FromVerified = from.MemberId != (Id{})
-		return trust
+		return trust, nil
 	}
 	trust.Sender.SidecarId = from.SidecarId
 	sidecarMember, found := self.authority.MemberOf(from.SidecarId)
@@ -448,12 +448,16 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) *AgentMessa
 		trust.Sender.MemberId = sidecarMember
 	}
 	if !found || sidecarMember != from.MemberId {
-		return trust
+		return trust, nil
 	}
 	repoHolds := false
 	if from.MemberId == self.memberId {
 		if self.card != nil {
-			if card := self.card(from.Name); card != nil && !card.Person() && card.SidecarId == from.SidecarId && card.AgentId == from.AgentId {
+			card, err := self.card(from.Name)
+			if err != nil {
+				return nil, err
+			}
+			if card != nil && !card.Person() && card.SidecarId == from.SidecarId && card.AgentId == from.AgentId {
 				repoHolds = card.AgentRepo == from.RepoId
 			}
 		}
@@ -464,7 +468,7 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) *AgentMessa
 		trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
 		trust.FromVerified = true
 	}
-	return trust
+	return trust, nil
 }
 
 // The address a deposited or another member's verified message's sender is answered at: its member, name and repo.

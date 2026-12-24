@@ -208,6 +208,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		return nil, err
 	}
 	now := self.args.Clock.Now()
+	kept = approvalSpendDecisions(states, state, request, now)
 	decisions := make([]*StoredApprovalDecision, 0, len(kept))
 	for _, decision := range kept {
 		decisions = append(decisions, decision.decision)

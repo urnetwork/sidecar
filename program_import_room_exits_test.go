@@ -140,6 +140,39 @@ func TestProgramImportGateSharesItsSessions(t *testing.T) {
 	holdTestImportExits(t, egress)
 }
 
+// A program that ends its sending once it has asked gets the answer of a host that waits for that end, through the
+// enclave's own egress, and its connection leaves no session held.
+func TestProgramImportGatePassesAHalfCloseOn(t *testing.T) {
+	_, egress, exits := newTestImportExits(t, func(conn net.Conn) {
+		if asked, err := io.ReadAll(conn); err == nil && string(asked) == "hello" {
+			conn.Write([]byte("package bytes"))
+		}
+	})
+	gate := sidecar.NewImportGateForTest(t, exits, testImportExitsHost)
+	code, addresses := gate.Ask(t, testImportExitsHost)
+	if code != dnsmessage.RCodeSuccess || len(addresses) != 1 {
+		t.Fatal(code, addresses)
+	}
+	conn, err := gate.Connect(addresses[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := io.ReadAll(conn); err != nil || string(body) != "package bytes" {
+		t.Errorf("the answer to a program that only asked was %q, %v", body, err)
+	}
+	if usage := gate.End(); !slices.Equal(usage, []sidecar.ProgramImportUsage{{Host: testImportExitsHost, Bytes: 18}}) {
+		t.Errorf("the setup's log is %+v", usage)
+	}
+	holdTestImportExits(t, egress)
+}
+
 // A lookup the egress has no session for says nothing of its name: the resolver failed, the log calls no host refused,
 // and the next question is answered. A name with no address does not exist, as before.
 func TestProgramImportGateLookupWithoutSession(t *testing.T) {
