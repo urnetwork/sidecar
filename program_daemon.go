@@ -52,6 +52,7 @@ const (
 	DaemonMethodProgramPick          = "program.pick"
 	DaemonMethodProgramSingleAttempt = "program.single_attempt"
 	DaemonMethodProgramStop          = "program.stop"
+	DaemonMethodProgramKeep          = "program.keep"
 	DaemonMethodProgramRun           = "program.run"
 	DaemonMethodProgramRefine        = "program.refine"
 	DaemonMethodProgramStatus        = "program.status"
@@ -108,6 +109,19 @@ type DaemonProgramSingleAttemptParams struct {
 	Program       string `json:"program"`
 	Version       string `json:"version"`
 	SingleAttempt *bool  `json:"single_attempt"`
+}
+
+// program.keep's params: one of the texts the program's page lists to keep, and a model for each agent on a personal plan.
+type DaemonProgramKeepParams struct {
+	Network    string            `json:"network,omitempty"`
+	Program    string            `json:"program"`
+	Version    string            `json:"version"`
+	PlanModels map[string]string `json:"plan_models,omitempty"`
+}
+
+// The entry the kept text was saved as.
+type DaemonProgramKeepReply struct {
+	EntryId Id `json:"entry_id"`
 }
 
 // program.favorite's params.
@@ -394,6 +408,32 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			return list.Stop(ctx, id, true)
+		}},
+		{Name: DaemonMethodProgramKeep, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramKeepParams
+			if err := programDaemonParams(call, DaemonMethodProgramKeep, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			version, err := programDaemonId(params.Version)
+			if err != nil {
+				return nil, err
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			ref, err := list.Keep(ctx, id, version, params.PlanModels, true)
+			if err != nil {
+				return nil, err
+			}
+			return &DaemonProgramKeepReply{EntryId: ref.EntryId}, nil
 		}},
 		{Name: DaemonMethodProgramRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramRunParams

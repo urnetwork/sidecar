@@ -16,7 +16,7 @@
 //
 // The app asks the daemon for all of this: a sandboxed macOS app may write no LaunchAgent and run no ur.
 
-package main
+package cli
 
 import (
 	"context"

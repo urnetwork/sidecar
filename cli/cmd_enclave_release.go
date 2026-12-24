@@ -1,6 +1,6 @@
 // The sponsor selects exact held versions. Listing reads no file contents.
 // A tty confirmation starts a separate kind 24 review on the sponsor's device.
-package main
+package cli
 
 import (
 	"context"

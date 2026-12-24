@@ -913,6 +913,9 @@ values:
   "the signed template URnetwork mail and its values": ext-16
   # The public artifact request identifies the file, architecture and system (§4.10, DESIGN-COMPUTE §45.11).
   "the client's address and time and the file's name, which names the release, the system and the architecture": ext-17
+  # git's own words over SSH to a host the person listed (git_host_transport.go, DESIGN-COMPUTE.md §57)
+  "the public half of the person's SSH key, so whose account it is": ext-18
+  "the repository's path and whether it was read or pushed": ext-18
 
 not_keys:
   "urnetwork/evs-merge-activation-witnesses/v1<>": "the hash domain for a merge activation's signed ref witness inventory (§11.13.1)"

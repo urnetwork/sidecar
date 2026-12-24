@@ -4,7 +4,7 @@
 // first, the daemon asks, and one request is asked for at a time. Elsewhere, with no terminal, and where the computer
 // tried and couldn't ask, ur names the command and where to run it, and what waits goes on waiting. This file decides nothing: the daemon says what this device may answer.
 
-package main
+package cli
 
 import (
 	"context"

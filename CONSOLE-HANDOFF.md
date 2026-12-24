@@ -24,7 +24,7 @@ On 2026-12-04 the owner asked for three things (CO-61 to CO-63; DESIGN-UI.md UI-
 
 | # | What | In the design | In the code |
 |---|---|---|---|
-| 1 | Bare `ur` on a terminal opens the console; `ur harness` opens it too, with its flags; `ur --help` prints help; `--plain` gives the line renderer; a stdin that isn't a terminal still speaks MCP | §7.11, D-HARN-32 | `cli/main.go`'s dispatch |
+| 1 | Bare `ur` on a terminal opens the console; `ur harness` opens it too, with its flags; `ur --help` prints help; `--plain` gives the line renderer; a stdin that isn't a terminal still speaks MCP | §7.11, D-HARN-32 | `cli/`'s dispatch, which `cli/ur/main.go` calls |
 | 2 | The screen: raw mode and size from `golang.org/x/term`, the alternate screen, three regions redrawn on events and on resize, bracketed paste; no terminal-UI framework | §7.11 | new console files beside `harness_render_terminal.go`, which renders the session's text |
 | 3 | The keys, each with one meaning wherever focus is: Esc, Ctrl-C, Up and Down, Left and Right, Enter, Ctrl-R, Ctrl-D, PgUp and PgDn, Tab, Alt-Enter, Ctrl-G | §7.11's table, D-HARN-33 | the console's key decoder |
 | 4 | The pills and their takeovers: Session, Model, Harness, Agents, Balance; Needs you when something waits; Stop while a run goes | §7.11, D-HARN-34; DESIGN-UI.md's pill table | each takeover reads the sdk's views, as the apps' screens do; Stop calls `Abort` |

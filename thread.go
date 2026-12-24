@@ -161,6 +161,10 @@ const (
 	// the state it named is gone with no merge to show for it: uncommitted changes since committed or discarded, a stash
 	// applied or dropped, a worktree cleared or removed, a repository that reads again (QD-1929)
 	ThreadEvidenceCleared ThreadEvidence = 12
+	// of a waiting action that was dropped on another device: the one that asked for it says that nothing runs it any
+	// more, or that it had started before
+	ThreadEvidenceTakenBack ThreadEvidence = 13
+	ThreadEvidenceStarted   ThreadEvidence = 14
 )
 
 var (
@@ -204,6 +208,8 @@ type ThreadWhere struct {
 	RefsReadMillis int64
 	// SHA-256 of uncommitted state for §36.9's again, or a problem's tool call identity (QD-1997).
 	Fingerprint []byte
+	// the requests a parked call waited on, the newest last: the person's Drop takes them back, after a restart too
+	ApprovalIds []Id
 }
 
 // A thread's close: who, when and the evidence.
@@ -263,6 +269,7 @@ func (self *Thread) Clone() *Thread {
 		copied.Where.Oid = &oid
 	}
 	copied.Where.Fingerprint = bytes.Clone(self.Where.Fingerprint)
+	copied.Where.ApprovalIds = slices.Clone(self.Where.ApprovalIds)
 	if self.Close != nil {
 		close := *self.Close
 		copied.Close = &close
@@ -482,6 +489,20 @@ func threadSettingsOr(settings *ThreadSettings) *ThreadSettings {
 	return settings
 }
 
+// The most requests a parked call's thread names, the newest kept: a call whose effect changes asks anew each time.
+const threadApprovalMaxCount = 32
+
+// The requests in held and then in more, each once, the oldest dropped past the bound.
+func threadApprovalIds(held []Id, more []Id) []Id {
+	approvalIds := slices.Clone(held)
+	for _, approvalId := range more {
+		if approvalId != (Id{}) && !slices.Contains(approvalIds, approvalId) {
+			approvalIds = append(approvalIds, approvalId)
+		}
+	}
+	return approvalIds[max(0, len(approvalIds)-threadApprovalMaxCount):]
+}
+
 // Holds text to its bound in characters and to printable text: no control character but a tab, and valid UTF-8.
 func threadTextValid(text string, maxCharCount int) bool {
 	if !utf8.ValidString(text) || maxCharCount < utf8.RuneCountInString(text) {
@@ -574,6 +595,9 @@ func (self *Thread) validate(settings *ThreadSettings) error {
 	if len(where.Fingerprint) != 0 && len(where.Fingerprint) != sha256.Size {
 		return refused("a fingerprint that is no SHA-256")
 	}
+	if len(where.ApprovalIds) != 0 && self.What != ThreadWhatParkedCall || threadApprovalMaxCount < len(where.ApprovalIds) {
+		return refused("requests that are no parked call's, or too many")
+	}
 	switch {
 	case (self.State == ThreadStateFinished || self.State == ThreadStateDropped) && self.Close == nil:
 		return refused("a closed state without its close")
@@ -639,6 +663,9 @@ func threadBodyOf(thread *Thread, replaces *Id) *protocol.ThreadBody {
 	}
 	if thread.Where.Oid != nil {
 		body.Where.Oid = bytes.Clone(thread.Where.Oid[:])
+	}
+	for _, approvalId := range thread.Where.ApprovalIds {
+		body.Where.ApprovalIds = append(body.Where.ApprovalIds, bytes.Clone(approvalId[:]))
 	}
 	if thread.Close != nil {
 		body.Close = &protocol.ThreadClose{
@@ -720,6 +747,13 @@ func threadFromBody(body *protocol.ThreadBody, settings *ThreadSettings) (*Threa
 		}
 		value := EvsGitOid(oid)
 		thread.Where.Oid = &value
+	}
+	for _, value := range where.GetApprovalIds() {
+		approvalId, ok := optionalId(value)
+		if !ok || approvalId == nil {
+			return nil, nil, refused("a request's id that is no id")
+		}
+		thread.Where.ApprovalIds = append(thread.Where.ApprovalIds, *approvalId)
 	}
 	if close := body.GetClose(); close != nil {
 		thread.Close = &ThreadClose{

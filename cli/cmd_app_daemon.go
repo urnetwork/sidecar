@@ -16,7 +16,7 @@
 // What answers is used only at the app's own release: the hello refuses any other. No daemon is replaced without the
 // person's word, and there is never a second one: the instance's lock is one daemon's.
 
-package main
+package cli
 
 import (
 	"context"

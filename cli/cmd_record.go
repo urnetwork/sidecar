@@ -12,7 +12,7 @@
 // None of it is an MCP tool. A part that discloses, opens, exports or erases bodies runs only from a command a person
 // confirmed on the terminal, and its daemon method refuses a caller with a harness process among its ancestors.
 
-package main
+package cli
 
 import (
 	"context"

@@ -12,7 +12,7 @@
 // request taken first waits until a browse hears it. discovery_proxy_darwin_hooks_test.go holds a refusal at the
 // proxy's read of it.
 
-package main
+package cli
 
 import (
 	"context"

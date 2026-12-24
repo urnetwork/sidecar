@@ -1,0 +1,14 @@
+--- a/runtime/os_wasip1.go
++++ b/runtime/os_wasip1.go
+@@ -171,6 +171,11 @@
+ }
+ 
+ func usleep(usec uint32) {
++	// sidecar: this waits for other threads, of which there are none, and a web engine's host could only spin meanwhile
++	if islibrary {
++		return
++	}
++
+ 	var in subscription
+ 	var out event
+ 	var nevents size

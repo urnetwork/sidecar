@@ -56,6 +56,10 @@ const (
 	sidecarNetworkStartRefused byte = 4
 )
 
+// Kept while this device waits for a person's export, or restores it: `ur`'s device, which starts a network by itself
+// where none stands (SidecarConfigFollower.bootstraps), then starts none, since an export goes into an empty store alone.
+const sidecarNetworkStartHeldName = "network_start_held"
+
 // The sidecar_id that signed the genesis this device anchored on at its first use.
 const sidecarNetworkStarterName = "network_starter"
 
@@ -141,6 +145,42 @@ func (self *Sidecar) NetworkStartStore() (mode StorageMode, open bool) {
 		return mode, storage.HolderThis && storage.HolderReachable && !storage.HolderRestored
 	}
 	return mode, mode == StorageModeHosted
+}
+
+// Whether this device waits for an export and so starts no network by itself (SidecarEnrollCredential.HoldsStart). A
+// keychain that can't tell holds it: a network that was started can't be taken back.
+func (self *Sidecar) NetworkStartHeld() bool {
+	networkId := self.enrolledNetworkId()
+	if self.instance == nil || networkId == nil {
+		return false
+	}
+	_, err := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace).Get(sidecarNetworkStartHeldName)
+	return !errors.Is(err, ErrSidecarStoreAbsent)
+}
+
+// The person restores no export here after all, so this device may start its network as any other: their own act, origin
+// saying so.
+func (self *Sidecar) ReleaseNetworkStart(origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed {
+		return ErrSidecarActMode
+	}
+	if err := self.dropNetworkStartHold(); err != nil {
+		return err
+	}
+	self.AskNetworkLog()
+	return nil
+}
+
+func (self *Sidecar) dropNetworkStartHold() error {
+	networkId := self.enrolledNetworkId()
+	if self.instance == nil || networkId == nil {
+		return ErrSidecarNoIdentity
+	}
+	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
+	if _, err := secrets.Get(sidecarNetworkStartHeldName); errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil
+	}
+	return secrets.Delete(sidecarNetworkStartHeldName)
 }
 
 // Tells the host once each time NetworkStart is another than it heard last.
@@ -275,8 +315,12 @@ func (self *Sidecar) startsNetwork(mode StorageMode) bool {
 	return self.NetworkStart() == SidecarNetworkStartAsked && (mode == StorageModeIsland || !self.Paired())
 }
 
-// A genesis was anchored, this device's or another's: the ask is over on a device that has no child to go back to.
+// A genesis was anchored, this device's or another's: the ask is over on a device that has no child to go back to, and
+// so is the wait for an export.
 func (self *Sidecar) networkStarted() {
+	if err := self.dropNetworkStartHold(); err != nil {
+		self.log.Warningf("[identity]the network's held start was not cleared: %s", err)
+	}
 	if self.networkStartAsk() != 0 && !self.networkStartReturns() {
 		self.endNetworkStart()
 		return

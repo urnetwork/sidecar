@@ -2362,7 +2362,7 @@ func (self *DirectoryEvsErasure) index(ctx context.Context, repoId Id, refName [
 			if err != nil {
 				return nil, err
 			}
-			return recordEraseCompleteByNewest(erasures, (*EvsErasure).completionState), nil
+			return recordEraseCompleteByNewest(evsErasuresJudged(erasures), (*EvsErasure).completionState), nil
 		},
 		refKey: refKey, tables: indexLinkedTables(), mayMerge: func() bool { return true },
 		padKey: func(ctx context.Context) (*indexPadKey, error) { return padKey, nil },
@@ -2480,7 +2480,7 @@ func (self *DirectoryEvsErasure) OrphanCardKeys(ctx context.Context, repoId Id, 
 	}
 	orphans := []*EvsErasedKey{}
 	for _, closure := range closures {
-		if closure.ErasureId != erasureId {
+		if closure.ErasureId != erasureId || closure.Unchecked {
 			continue
 		}
 		for _, key := range closure.Keys {

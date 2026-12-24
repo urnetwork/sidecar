@@ -3,7 +3,7 @@
 // may, such as a large one from the paired receiver, is answered with waiting, and the app asks for the part again. No
 // name and no byte is logged.
 
-package main
+package cli
 
 import (
 	"context"

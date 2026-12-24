@@ -2,7 +2,7 @@
 // had a network, once, with a key for an ephemeral device, as a cloud session's start does, and nothing else. A server's
 // own script, which has no terminal and no agent above it, signs its machine in as before.
 
-package main
+package cli
 
 import (
 	"context"

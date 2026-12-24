@@ -27,7 +27,7 @@
 // its control session. A query starting with "-" is taken as a flag: quote it with another term. A query is never
 // logged (I-13).
 
-package main
+package cli
 
 import (
 	"context"

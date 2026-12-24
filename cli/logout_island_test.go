@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-package main
+package cli
 
 import (
 	"bytes"

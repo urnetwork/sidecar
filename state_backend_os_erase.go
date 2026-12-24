@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -48,6 +49,29 @@ func (self *osStoreBackend) removeNetworkDirectories(networkId Id, treeNames []s
 		}
 	}
 	return nil
+}
+
+// Whether networkId has a directory under one of those trees.
+func (self *osStoreBackend) keepsNetworkDirectory(networkId Id) (bool, error) {
+	if networkId == (Id{}) {
+		return false, ErrSidecarStoreName
+	}
+	name := networkId.String()
+	for _, treeName := range networkEraseTreeNames {
+		entries, err := os.ReadDir(filepath.Join(self.directory, treeName))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, storeFault(err)
+		}
+		if slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+			return entry.Name() == name || treeName == storeTreeName && strings.HasPrefix(entry.Name(), name+"-")
+		}) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // The sizes of networkId's stores' files, by their names alone. A link counts as itself and isn't followed.

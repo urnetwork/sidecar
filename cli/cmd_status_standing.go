@@ -1,0 +1,125 @@
+// Where a hosted device stands with its network's log, in ur status and after ur login (§5.6's genesis row, §7.9): one
+// that waits to be let in shows its own safety number, and says who can let it in. The person compares that number with
+// the one the other device shows before a yes there, so it stands here until the log names this device.
+
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// sidecar.SidecarWaiting for a person at a terminal. Nothing in it is secret: the other device shows the number too.
+type urNetworkStanding struct {
+	State sidecar.SidecarWaitState `json:"state"`
+	// The rest only while it waits. The number is empty before the network's first entry is known.
+	SafetyNumber string                  `json:"safety_number,omitempty"`
+	By           sidecar.SidecarAdmitter `json:"by,omitempty"`
+	// the person's recovery code lets it in by itself, whoever else can
+	Code bool `json:"code,omitempty"`
+	// the devices of others let it in only together with the recovery code
+	CodeNeeded bool `json:"code_needed,omitempty"`
+	// this computer's storage came from an export, and the 12 words entered again let it in once the wait is over
+	Restored bool `json:"restored,omitempty"`
+	// it signed in to restore an export and starts no storage by itself, in the state no_first_device
+	AwaitsExport bool `json:"awaits_export,omitempty"`
+}
+
+// Where device stands now, nil while that isn't known.
+func newUrNetworkStanding(device *sidecar.Sidecar) *urNetworkStanding {
+	waiting := device.Waiting()
+	if waiting.State == sidecar.SidecarWaitUnknown {
+		return nil
+	}
+	standing := &urNetworkStanding{State: waiting.State}
+	if waiting.State != sidecar.SidecarWaitWaiting {
+		standing.AwaitsExport = waiting.State == sidecar.SidecarWaitNoFirstDevice && device.NetworkStartHeld()
+		return standing
+	}
+	standing.Restored = device.StorageStatus().HolderRestored
+	if number, err := device.SafetyNumber(); err == nil {
+		standing.SafetyNumber = number
+	}
+	if waiting.Admission != nil {
+		standing.By, standing.Code, standing.CodeNeeded = waiting.Admission.By, waiting.Admission.Code, waiting.Admission.CodeNeeded
+	}
+	return standing
+}
+
+// What a waiting device's person needs: the number, who lets it in, and what they do there. Nothing for any other.
+func printUrNetworkStanding(out io.Writer, network *urNetworkStatus) {
+	standing := network.Standing
+	if standing != nil && standing.AwaitsExport {
+		fmt.Fprintln(out, "  waiting:  this computer waits for your export: ur storage restore <dir>")
+		fmt.Fprintln(out, "            To start new, empty storage instead: ur storage restore --start-new")
+		return
+	}
+	if standing == nil || standing.State != sidecar.SidecarWaitWaiting {
+		return
+	}
+	if standing.Restored {
+		// nobody else is left to compare a number with
+		fmt.Fprintln(out, "  waiting:  your storage is restored and waiting. ur storage restore says until when, and goes on")
+		return
+	}
+	if standing.SafetyNumber == "" {
+		fmt.Fprintln(out, "  waiting:  this device waits to be let in. It has no safety number yet, so there's nothing to compare")
+	} else {
+		fmt.Fprintf(out, "  waiting:  this device waits to be let in. Its safety number:\n              %s\n",
+			strings.ReplaceAll(sidecar.FormatSafetyNumber(standing.SafetyNumber), "\n", "\n              "))
+	}
+	const code = "ur login --recover"
+	switch standing.By {
+	case sidecar.SidecarAdmitterDevice:
+		fmt.Fprintln(out, "            Let it in on another of your devices, if that one shows the same number: in the app, or with ur devices and ur approve device")
+	case sidecar.SidecarAdmitterAdmin:
+		with := ""
+		if standing.CodeNeeded {
+			with = ", and your recovery code is needed too: " + code
+		}
+		fmt.Fprintf(out, "            An admin lets it in, if their device shows the same number%s\n", with)
+	case sidecar.SidecarAdmitterCode:
+		fmt.Fprintf(out, "            Your recovery code lets it in: %s\n", code)
+		return
+	case sidecar.SidecarAdmitterNobody:
+		fmt.Fprintln(out, "            No other device can let it in, and there's no recovery code for it")
+		return
+	}
+	if standing.Code {
+		fmt.Fprintf(out, "            Your recovery code lets it in as well: %s\n", code)
+	}
+}
+
+// After an enrollment: waits a moment until the daemon knows where the device stands, and tells one that waits how it
+// gets in. It refuses nothing, since the device is enrolled either way. No network is a daemon that names none.
+func showUrLoginStanding(ctx context.Context, cli *urCli, networkId *sidecar.Id) {
+	if networkId == nil {
+		return
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.LoginStandingTimeout)
+	defer cancel()
+	for {
+		status := &urStatusReply{}
+		if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+			break
+		}
+		for i := range status.Networks {
+			if network := &status.Networks[i]; network.NetworkId == *networkId && network.Standing != nil {
+				printUrNetworkStanding(cli.stdout, network)
+				return
+			}
+		}
+		select {
+		case <-waitCtx.Done():
+		case <-time.After(cli.settings.SpawnRetryInterval):
+			continue
+		}
+		break
+	}
+	cli.printf("ur status says whether this device still waits to be let in, with its safety number\n")
+}
