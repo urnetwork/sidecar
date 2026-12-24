@@ -6,6 +6,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -307,30 +308,87 @@ func TestRgEvsFlagValuesAreRefusedAsRipgrepDoes(t *testing.T) {
 	}
 }
 
-// A line that holds a value the person hid is never taken apart: with -r, or cut at -M, it shows whole with its marker.
+// A line that holds a value the person hid is never taken apart, whatever prints it in parts: it shows whole with its
+// marker, and names no match.
 func TestRgEvsPartsOfALineKeepHiddenValuesHidden(t *testing.T) {
-	clean := func(text []byte) ([]byte, error) {
-		return []byte(strings.ReplaceAll(string(text), "secret-value", "[hidden]")), nil
+	const hidden = `hunter2-"orchard`
+	ref := newTestRgFlagRef()
+	ref.files = map[string]string{"key.txt": "key " + hidden + " end\nnext line\n"}
+	access := ref.access()
+	list := newTestRedactionList(t, nil, 99)
+	access.Redactor = newTestRedactor(t)
+	access.Redactor.SetList(list, func() bool { return true })
+	if _, err := list.Redact([]byte(hidden)); err != nil {
+		t.Fatal(err)
 	}
-	text := []byte("key secret-value end\n")
-	for _, args := range []*rgArgs{
-		{Patterns: []string{"(secret)-(value)"}, rgArgsMore: rgArgsMore{Replace: new("$2 $1")}},
-		{Patterns: []string{"key"}, rgArgsMore: rgArgsMore{MaxColumnCount: 12, MaxColumnsPreview: true}},
+	for _, argv := range [][]string{
+		{"-r", "$2 $1", `(hunter2)-"(orchard)`},
+		{"-M", "12", "--max-columns-preview", "key"},
+		{"-M", "12", "--max-columns-preview", "-r", "x", "-C1", "next"},
+		{"-M", "12", "--max-columns-preview", "-r", "x", "-v", "next"},
+		{"-o", ".{5}"},
+		{"-o", `key \S{8}`},
+		{"-o", "--column", ".{5}"},
+		{"-o", "--trim", "-b", ".{5}"},
+		{"-o", "--heading", "--stats", ".{5}"},
+		{"-o", "--null-data", ".{5}"},
+		{"-o", "-U", `.{5}\S`},
+		{"-o", "-v", "-C1", ".{4}unte"},
+		{"--json", ".{5}"},
+		{"--json", "-U", `.{5}\S`},
+		{"--json", "-r", "$0", ".{5}"},
+		{"--json", "-C1", "next"},
 	} {
-		compiled, err := rgCompilePatterns(t.Context(), args, defaultRgPatternSettings())
+		result, err := access.Search(t.Context(), &RgArgs{Args: append(argv, testRgFlagRoot)})
 		if err != nil {
+			t.Fatalf("rg %q: %v", argv, err)
+		}
+		if part := testRgPartOf(result.Text, hidden); part != "" || !strings.Contains(result.Text, "[RED") {
+			t.Errorf("rg %q showed %q of a hidden value in %q", argv, part, result.Text)
+		}
+	}
+	// a line with nothing hidden still shows in parts
+	if result, err := access.Search(t.Context(), &RgArgs{Args: []string{"-o", "next", testRgFlagRoot}}); err != nil || result.Text != testRgFlagRoot+"/key.txt:next\n" {
+		t.Errorf("a line with nothing hidden printed %+v, %v", result, err)
+	}
+}
+
+// Four bytes of value that text shows in a row, and "" where it shows none.
+func testRgPartOf(text string, value string) string {
+	for start := range len(value) - 3 {
+		if part := value[start : start+4]; strings.Contains(text, part) {
+			return part
+		}
+	}
+	return ""
+}
+
+// A credential that refuses a whole result refuses it in parts too, though no part of it is one.
+func TestRgEvsPartsOfALineAreRefusedAsTheLine(t *testing.T) {
+	const credential = "token=blue-harbor-4417"
+	ref := newTestRgFlagRef()
+	ref.files = map[string]string{"key.txt": "key " + credential + " end\n"}
+	reads := func(text []byte) bool { return strings.Contains(string(text), credential) }
+	for _, argv := range [][]string{{"key"}, {"-o", ".{5}"}, {"-o", "--column", ".{5}"}, {"-r", "$1 ", "(.{5})"}, {"--json", ".{5}"}} {
+		access := ref.access()
+		access.Secret = reads
+		if result, err := access.Search(t.Context(), &RgArgs{Args: append(argv, testRgFlagRoot)}); result != nil || !errors.Is(err, errHarnessDesignSecret) {
+			t.Errorf("rg %q answered %+v, %v", argv, result, err)
+		}
+		// a token form alone refuses only what the live check left of it
+		access = ref.access()
+		access.Shown = reads
+		if result, err := access.Search(t.Context(), &RgArgs{Args: append(argv, testRgFlagRoot)}); result != nil || !errors.Is(err, errHarnessDesignSecret) {
+			t.Errorf("rg %q over a token the check left answered %+v, %v", argv, result, err)
+		}
+		list := newTestRedactionList(t, nil, 99)
+		access.Redactor = newTestRedactor(t)
+		access.Redactor.SetList(list, func() bool { return true })
+		if _, err := list.Redact([]byte(credential)); err != nil {
 			t.Fatal(err)
 		}
-		printed := ""
-		file := newRgPrintTextFile(t.Context(), args, compiled, "", false, clean, func(line []byte, _ []byte) rgPrintLineDecision {
-			printed += string(line)
-			return rgPrintLineAccept
-		})
-		if _, err := rgPrintLines(t.Context(), args, compiled, text, rgPrintLineOptions{}, file.record); err != nil || file.err != nil {
-			t.Fatal(err, file.err)
-		}
-		if strings.Contains(printed, "secret") || strings.Contains(printed, "value") || !strings.Contains(printed, "[hidden]"[:4]) {
-			t.Errorf("a line with a hidden value printed %q", printed)
+		if result, err := access.Search(t.Context(), &RgArgs{Args: append(argv, testRgFlagRoot)}); err != nil || !strings.Contains(result.Text, "[REDACTED:") {
+			t.Errorf("rg %q over a token with its marker answered %+v, %v", argv, result, err)
 		}
 	}
 }

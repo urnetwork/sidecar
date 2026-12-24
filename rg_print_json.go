@@ -52,8 +52,8 @@ type rgPrintJsonFile struct {
 	nullData bool
 	// The caller's live check over text about to be shown.
 	redact func(text []byte) ([]byte, error)
-	// Takes one whole object with its newline, and the file's text in it.
-	emit func(line []byte, text []byte) rgPrintLineDecision
+	// Takes one whole object with its newline, and the file's text in it: as it was read, and as the live check left it.
+	emit func(line []byte, read []byte, shown []byte) rgPrintLineDecision
 
 	started time.Time
 	// The begin line is out, which a file's first match or context line writes.
@@ -70,7 +70,7 @@ type rgPrintJsonFile struct {
 // Starts a file's clock, the machine's own: the summary says how long the search took.
 func newRgPrintJsonFile(
 	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, path string,
-	redact func([]byte) ([]byte, error), emit func([]byte, []byte) rgPrintLineDecision,
+	redact func([]byte) ([]byte, error), emit func([]byte, []byte, []byte) rgPrintLineDecision,
 ) *rgPrintJsonFile {
 	return &rgPrintJsonFile{
 		rgLineMatches: rgLineMatches{ctx: ctx, compiled: compiled}, path: path, lineNumbers: args.LineNumber, nullData: args.NullData, redact: redact, emit: emit, started: RealClock{}.Now(),
@@ -133,17 +133,16 @@ func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offs
 	if self.nullData {
 		text = rgSwapLineEnds(text)
 	}
-	shown, shownMatches := text, matches
-	if replacements != nil || !utf8.Valid(text) {
-		// base64 would hide the line's words from the check of the whole output, so it sees them first
-		clean, err := self.redact(text)
-		if err != nil {
-			self.err = err
-			return rgPrintLineReject
-		}
-		if !bytes.Equal(clean, text) {
-			shown, shownMatches = clean, nil
-		}
+	// the check of the whole output could not tell a part of a value in a submatch, nor one in base64 or with escapes, so
+	// each line passes it first, and one it changes names no match
+	shown, err := self.redact(text)
+	if err != nil {
+		self.err = err
+		return rgPrintLineReject
+	}
+	shownMatches := matches
+	if !bytes.Equal(shown, text) {
+		shownMatches = nil
 	}
 	line := self.line[:0]
 	if !self.began {
@@ -190,7 +189,7 @@ func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offs
 	self.line = line
 
 	self.matched = self.matched || kind == "match"
-	decision := self.emit(line, text)
+	decision := self.emit(line, text, shown)
 	if decision == rgPrintLineReject {
 		return decision
 	}
@@ -243,7 +242,7 @@ func (self *rgPrintJsonFile) finish(binaryAt int) {
 	line = strconv.AppendUint(line, self.stats.matchCount, 10)
 	line = append(line, "}}}\n"...)
 	self.line = line
-	self.emit(line, nil)
+	self.emit(line, nil, nil)
 }
 
 // The last line of a finished search, whose keys ripgrep writes in alphabetical order.
