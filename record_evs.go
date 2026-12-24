@@ -28,7 +28,8 @@
 //	          build is refused with ErrEvsStreamPinBehind and nothing is sent: see RecordStreamPush.AuthPin
 //	deposits  a deposit seals once under the caller's push id and deposit id, as EvsRepo.Deposit seals each attempt
 //	          (evs_deposit.go), its batch one file; the head a 200 or a BASE_STALE carries is kept, so the caller's
-//	          rebuilt deposit seals on it; every refusal goes back, since a rebuilt deposit takes new ids. A read lends
+//	          rebuilt deposit seals on it; every refusal goes back, since a rebuilt deposit takes new ids, and so does
+//	          a drop key that waits for a rotation (ErrGkmWait), which no other log's push may wait for. A read lends
 //	          each standing deposit's batch to its visit as evs's read holds it, one at a time (owner decision 815)
 //	consume   EvsRepo.Consume, whose own journal sends a CONSUME again after a kill: its push id is the client's, not
 //	          the caller's, it consumes the deposits that stand, and one naming none that stands is PATH_CONFLICT
@@ -1880,7 +1881,9 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 			if err != nil {
 				return nil, err
 			}
-			dropKey, err := repo.waitDropKey(ctx)
+			// one pump carries every log, so a deposit that waited here for a rotation would hold up the vault's
+			// push too: the writer asks again at the log's own next attempt
+			dropKey, err := repo.newestDropKey(ctx)
 			if err != nil {
 				return nil, err
 			}
