@@ -46,6 +46,9 @@ type indexFileVersion struct {
 	version uint64
 	// The ref version its push committed at.
 	commitVersion uint64
+	// The ref version its push was planned on, which its statement signs: below commitVersion-1 where others landed in
+	// between. A listing alone gives it, 0 elsewhere.
+	baseVersion uint64
 	// The plaintext's SHA-256, from the entry version (§11.7's content_sha256).
 	contentSha256 [sha256.Size]byte
 	// The git blob the sealed fields name, zero for none.
