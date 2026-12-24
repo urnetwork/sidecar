@@ -35,7 +35,7 @@ func TestGitHostApprovalCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	actions := map[string]*StoredCanonicalAction{"v5_34_git_push": push}
-	for _, reason := range []GitHostAskReason{GitHostAskFirst, GitHostAskCloud, GitHostAskAgain} {
+	for _, reason := range []GitHostAskReason{GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled} {
 		use, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: "code.example/acme/app", Reason: reason, AlsoRead: []string{"code.example/acme/private"}})
 		if err != nil {
 			t.Fatal(err)
@@ -311,6 +311,7 @@ func TestGitRepositoryUseLookup(t *testing.T) {
 		{GitHostAskCloud, true, false, ApprovalOutcomeNotDone},
 		{GitHostAskCloud, true, true, ApprovalOutcomeDone},
 		{GitHostAskAgain, true, true, ApprovalOutcomeNotDone},
+		{GitHostAskScheduled, true, true, ApprovalOutcomeNotDone},
 	} {
 		access := &GitHostAccess{}
 		if vector.listed {

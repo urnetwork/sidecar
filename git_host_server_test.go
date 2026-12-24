@@ -336,13 +336,18 @@ func (self *testGitHostAuthority) counts() (int, int) {
 
 // A run in memory.
 type testGitHostRun struct {
-	tainted bool
-	opened  []string
-	openErr error
+	tainted   bool
+	scheduled bool
+	opened    []string
+	openErr   error
 }
 
 func (self *testGitHostRun) Tainted() bool {
 	return self.tainted
+}
+
+func (self *testGitHostRun) Scheduled() bool {
+	return self.scheduled
 }
 
 func (self *testGitHostRun) GitHostOpened(name string) (bool, error) {

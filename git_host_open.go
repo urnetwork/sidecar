@@ -10,7 +10,8 @@
 //	          repository not on it the caller gets GitHostAskError, to ask the person: nothing was dialed
 //	session   a run that has read anything untrusted asks the person before it opens a repository it hasn't opened yet,
 //	          one on the list too (AskAgainInTaintedRun). Whatever an outside host sent is untrusted, so text in one
-//	          allowed repository never leads to a second one unasked
+//	          allowed repository never leads to a second one unasked. A scheduled program's run asks for each one the
+//	          person didn't choose for it, whatever it has read
 //	push      git-receive-pack runs for a push the person approved, of this very repository, alone; what it may update
 //	          is held to the approval as it is sent (git_host_push.go)
 //	host      its key is pinned and checked before the person's key is opened (git_host_key.go)
@@ -90,6 +91,8 @@ type gitHostAuthority interface {
 type gitHostRun interface {
 	// Whether it has read anything untrusted; true where that can't be told.
 	Tainted() bool
+	// Whether it is a scheduled program's, which nobody watches.
+	Scheduled() bool
 	// Whether the repository is one it has opened, or one the person chose for it.
 	GitHostOpened(name string) (bool, error)
 	// Notes the repository as opened and taints the run, fsynced before it returns.
@@ -138,10 +141,14 @@ func gitHostPermitted(ctx context.Context, args *gitHostOpenArgs) (*GitHostRepos
 	if args.CloudComputer && !repository.CloudComputers {
 		return nil, nil, &GitHostAskError{Address: address, Reason: GitHostAskCloud}
 	}
-	if args.Settings.AskAgainInTaintedRun && args.Run.Tainted() {
+	scheduled := args.Run.Scheduled()
+	if scheduled || args.Settings.AskAgainInTaintedRun && args.Run.Tainted() {
 		opened, err := args.Run.GitHostOpened(name)
 		if err != nil {
 			return nil, nil, err
+		}
+		if !opened && scheduled {
+			return nil, nil, &GitHostAskError{Address: address, Reason: GitHostAskScheduled}
 		}
 		if !opened {
 			return nil, nil, &GitHostAskError{Address: address, Reason: GitHostAskAgain}

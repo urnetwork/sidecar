@@ -93,8 +93,9 @@ type HarnessAgentSpec struct {
 	// session's first agent, which takes a new prompt program's id where the Harness records programs; a run of an
 	// imported or scheduled program names that program; a launched child takes its parent's, and no other.
 	Program *Id
-	// The outside git repositories the person chose where they started the session or scheduled the program, by name
-	// (harness_git_host.go). Set from their own choice alone, never from a prompt, a tool's arguments or a file.
+	// The outside git repositories the person chose where they started the session, by name (harness_git_host.go). Set
+	// from their own choice alone, never from a prompt, a tool's arguments or a file. A scheduled program's are in its
+	// standing approval (ProgramStandingScope.GitRepositories).
 	GitHostRepositories []string
 }
 
@@ -428,6 +429,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	default:
 		return nil, fmt.Errorf("%w: hedge must be auto, on or off", ErrHarnessSpecInvalid)
 	}
+	if !harnessGitHostsHold(spec) {
+		return nil, fmt.Errorf("%w: a git repository that is none", ErrHarnessSpecInvalid)
+	}
 	personal := start.programPlans
 	if start.parent != nil {
 		personal = start.parent.programPlans
@@ -551,7 +555,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
-		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead), gitHosts: start.gitHosts(spec)}
+		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead), gitHosts: start.gitHosts(spec, scheduled)}
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks

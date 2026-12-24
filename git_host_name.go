@@ -41,7 +41,14 @@ const (
 	GitHostAskCloud GitHostAskReason = "cloud"
 	// It is, and this session has read something untrusted and hasn't opened it yet.
 	GitHostAskAgain GitHostAskReason = "again"
+	// One of the person's, which they didn't choose for the scheduled program that asks.
+	GitHostAskScheduled GitHostAskReason = "scheduled"
 )
+
+// Whether a yes for this reason is given to the session that asked alone, and changes nothing on the person's list.
+func (self GitHostAskReason) session() bool {
+	return self == GitHostAskAgain || self == GitHostAskScheduled
+}
 
 // Whether text is one label of a DNS name, in lowercase.
 func gitHostLabelValid(label string) bool {

@@ -208,6 +208,9 @@ type ProgramStandingScope struct {
 	Calendars   []*ProgramStandingCalendar   `json:"calendars"`
 	Connections []*ProgramStandingConnection `json:"connections"`
 	FetchHosts  []string                     `json:"fetch_hosts"`
+	// The outside git repositories the person chose for its runs, by name (GitHostAddress.Name). Omitted for none, as in
+	// every approval from before them.
+	GitRepositories []string `json:"git_repositories,omitempty"`
 }
 
 // A calendar by its link and target (§23.6's calendar_target), and the label the person knows it by.
@@ -333,6 +336,14 @@ func programActionDomain(name string, domain string, settings *ProgramActionSett
 	return nil
 }
 
+// Whether name is an outside git repository's, in its one form (GitHostAddress.Name).
+func programActionGitRepository(name string) error {
+	if !gitHostNameHolds(name, DefaultGitHostSettings()) {
+		return fmt.Errorf("%w: the git repositories hold a name that is none", ErrProgramActionInvalid)
+	}
+	return nil
+}
+
 // Whether an address is local@domain, its local part RFC 5322's dot-atom text and its domain in punycode.
 func programActionAddress(name string, address string, settings *ProgramActionSettings) error {
 	at := strings.LastIndexByte(address, '@')
@@ -414,6 +425,9 @@ func (self *ProgramStandingApproval) normalized() *ProgramStandingApproval {
 	}
 	copied.Scope.FetchHosts = orEmpty(copied.Scope.FetchHosts)
 	copied.Scope.FinishThreads = slices.Clone(copied.Scope.FinishThreads)
+	if len(copied.Scope.GitRepositories) == 0 {
+		copied.Scope.GitRepositories = nil
+	}
 	if len(copied.Widens) == 0 {
 		copied.Widens = nil
 	}
@@ -466,7 +480,7 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) ||
 			template.DraftChange && (template.Id != "evals" || template.Update || template.Files != nil) ||
 			!template.DraftChange && len(template.Files) == 0 ||
-			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts) != 0 {
+			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts)+len(self.Scope.GitRepositories) != 0 {
 			return fmt.Errorf("%w: template scope", ErrProgramActionInvalid)
 		}
 		for _, value := range []string{template.Id, template.Version, template.Repository} {
@@ -545,6 +559,9 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 	if err := programActionList("the fetch hosts", scope.FetchHosts, settings, func(host string) error {
 		return programActionDomain("the fetch hosts", host, settings)
 	}); err != nil {
+		return err
+	}
+	if err := programActionList("the git repositories", scope.GitRepositories, settings, programActionGitRepository); err != nil {
 		return err
 	}
 	if len(scope.FinishThreads) > settings.ListMaxCount {
@@ -732,6 +749,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 	for _, grant := range self.Scope.FinishThreads {
 		lines = append(lines, grant.line())
 	}
+	if 0 < len(self.Scope.GitRepositories) {
+		lines = append(lines, "Git repositories: "+programActionJoin(self.Scope.GitRepositories)+". Each push still asks you")
+	}
 	for _, widens := range self.Widens {
 		lines = append(lines, "Widens: "+widens)
 	}
@@ -749,6 +769,11 @@ func (self *ProgramStandingApproval) domains() map[string]string {
 	}
 	for _, host := range self.Scope.FetchHosts {
 		domains[host] = "a fetch host"
+	}
+	for _, name := range self.Scope.GitRepositories {
+		if address := gitHostNameAddress(name, DefaultGitHostSettings()); address != nil {
+			domains[address.Host] = "a git host"
+		}
 	}
 	return domains
 }
@@ -777,6 +802,11 @@ func (self *ProgramStandingApproval) CoversConnection(label string, method strin
 // Whether the outward scope covers a fetch from host, in punycode.
 func (self *ProgramStandingApproval) CoversFetchHost(host string) bool {
 	return slices.Contains(self.Scope.FetchHosts, host)
+}
+
+// Whether the person chose the outside git repository called name for the program's runs.
+func (self *ProgramStandingApproval) CoversGitRepository(name string) bool {
+	return slices.Contains(self.Scope.GitRepositories, name)
 }
 
 // Whether the agents may use tool.

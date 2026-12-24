@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // A run whose store keeps no outside repositories: every one is refused.
@@ -55,9 +56,21 @@ func (self *harnessSidecarRuns) GitHosts(runId Id) ([]RunGitHostRepository, []st
 	return runs.GitHosts(runId)
 }
 
-// What an agent's run starts with: the person's choice, the repositories of the run it continues, and its parent's.
-func (self *harnessAgentStart) gitHosts(spec *HarnessAgentSpec) *RunGitHostStart {
+// Whether the person's choice in a spec names repositories, each in its one form.
+func harnessGitHostsHold(spec *HarnessAgentSpec) bool {
+	settings := DefaultGitHostSettings()
+	return len(spec.GitHostRepositories) <= settings.RepositoryCount && !slices.ContainsFunc(spec.GitHostRepositories, func(name string) bool {
+		return !gitHostNameHolds(name, settings)
+	})
+}
+
+// What an agent's run starts with: the person's choice, the repositories of the run it continues, and its parent's. A
+// scheduled program's are those of the approval it runs under, whatever its spec says.
+func (self *harnessAgentStart) gitHosts(spec *HarnessAgentSpec, scheduled *programScheduledRun) *RunGitHostStart {
 	start := &RunGitHostStart{Chosen: spec.GitHostRepositories}
+	if scheduled != nil {
+		start.Chosen = scheduled.gitRepositories
+	}
 	if self.continuation != nil {
 		start.FromRunId = self.continuation.ParentRunId
 	}
@@ -85,6 +98,11 @@ func (self *HarnessRun) allowGitHost(ctx context.Context, name string) error {
 		return ErrHarnessGitHostRun
 	}
 	return self.startGitHosts(ctx, &RunGitHostStart{Chosen: []string{name}})
+}
+
+// Whether the run is a scheduled program's, a child of one, or one of those opened again.
+func (self *HarnessRun) Scheduled() bool {
+	return self.scheduleRestricted
 }
 
 // Whether the run has opened the repository called name, or the person chose it for the run.

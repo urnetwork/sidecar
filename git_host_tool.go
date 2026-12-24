@@ -50,7 +50,7 @@ func (self *gitRepositoryUseEffect) Run(ctx context.Context, effectKey []byte) (
 	if self.address.Name() != self.use.Repository {
 		return nil, ErrGitHostAsk
 	}
-	if self.use.Reason != GitHostAskAgain {
+	if !self.use.Reason.session() {
 		if err := self.source.Allow(ctx, self.address, self.use.Reason); err != nil {
 			return nil, err
 		}

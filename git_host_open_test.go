@@ -148,6 +148,28 @@ func TestGitHostOpenSecondRepositoryAsks(t *testing.T) {
 	session.Close()
 }
 
+// A scheduled program's run, which nobody watches, opens what the person chose for it. It asks for any other of theirs
+// though it has read nothing yet, with the setting off too, and for one that isn't on their list as every run does.
+func TestGitHostOpenScheduledRun(t *testing.T) {
+	world := newTestGitHostWorld(t, "acme/app.git", "acme/chosen.git", "acme/later.git")
+	world.authority.access.Repositories = world.authority.access.Repositories[:2]
+	world.run.scheduled, world.run.opened, world.args.Settings.AskAgainInTaintedRun = true, []string{"code.example/acme/chosen"}, false
+	for address, reason := range map[string]GitHostAskReason{"git@code.example:acme/app.git": GitHostAskScheduled, "git@code.example:acme/later.git": GitHostAskFirst} {
+		asked := &GitHostAskError{}
+		if session, err := world.open(address); session != nil || !errors.As(err, &asked) || asked.Reason != reason {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+	if events := world.server.noted(); len(events) != 0 {
+		t.Errorf("the host heard %q", events)
+	}
+	session, err := world.open("git@code.example:acme/chosen.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Close()
+}
+
 // A host that shows another key than the pinned one is refused before the person's key is opened, for a host of the
 // table and for one the person confirmed, and trying again changes nothing.
 func TestGitHostOpenChangedHostKey(t *testing.T) {

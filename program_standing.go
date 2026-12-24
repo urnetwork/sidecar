@@ -526,6 +526,12 @@ func programStandingScopeOf(scope *ProgramStandingScope, settings *ProgramAction
 	written.MailRecipients = programStandingSortedSet(written.MailRecipients)
 	written.MailDomains = programStandingSortedSet(written.MailDomains)
 	written.FetchHosts = programStandingSortedSet(written.FetchHosts)
+	for _, name := range scope.GitRepositories {
+		if err := programActionGitRepository(name); err != nil {
+			return written, err
+		}
+	}
+	written.GitRepositories = programStandingSortedSet(scope.GitRepositories)
 	for _, calendar := range scope.Calendars {
 		if calendar == nil {
 			return written, fmt.Errorf("%w: an empty calendar", ErrProgramActionInvalid)
@@ -1433,6 +1439,11 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 	for _, host := range proposed.Scope.FetchHosts {
 		if !approved.CoversFetchHost(host) {
 			widens = append(widens, "fetch from "+host)
+		}
+	}
+	for _, name := range proposed.Scope.GitRepositories {
+		if !approved.CoversGitRepository(name) {
+			widens = append(widens, "git repository "+name)
 		}
 	}
 	if approved.RunBudget.Amount < proposed.RunBudget.Amount {

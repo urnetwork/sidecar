@@ -4,8 +4,8 @@
 // decision 1146), two kinds of version 5's device action (QD-1675):
 //
 //	33  git_repository_use  a repository an agent asks for: one that isn't on the person's list yet, one that isn't
-//	                        allowed on their cloud computers, or another one of the list in a session that has read
-//	                        something untrusted (git_host_open.go)
+//	                        allowed on their cloud computers, another one of the list in a session that has read
+//	                        something untrusted, or one they didn't choose for a scheduled program (git_host_open.go)
 //	34  git_push            one push, whole: the repository, each ref's old and new commit, and what that changes
 //	                        (git_host_push.go)
 //
@@ -65,7 +65,7 @@ func (self *GitRepositoryUse) check(settings *GitHostSettings) error {
 		return ErrCanonicalActionInvalid
 	}
 	switch self.Reason {
-	case GitHostAskFirst, GitHostAskCloud, GitHostAskAgain:
+	case GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled:
 		return nil
 	}
 	return ErrCanonicalActionInvalid
@@ -81,6 +81,8 @@ func (self *GitRepositoryUse) Lines() []string {
 		lines = append(lines, "Agents on your cloud computers can read it from now on", "What they read there can reach the internet")
 	case GitHostAskAgain:
 		lines = append(lines, "It's on your list, but this session has read text from outside, which can mislead an agent", "Allows it for this session")
+	case GitHostAskScheduled:
+		lines = append(lines, "It's on your list, but you didn't choose it for this scheduled program", "Allows it for this run. To allow it for every run, change the program's schedule")
 	}
 	return append(lines, gitHostAlsoReadLines(self.AlsoRead)...)
 }
@@ -90,8 +92,11 @@ func (self *GitRepositoryUse) deviceAction() (*protocol.DeviceActionFields, erro
 		return nil, err
 	}
 	title := "Let agents use a git repository"
-	if self.Reason == GitHostAskAgain {
+	switch self.Reason {
+	case GitHostAskAgain:
 		title = "Let this session use another git repository"
+	case GitHostAskScheduled:
+		title = "Let this run use another git repository"
 	}
 	return gitHostDeviceAction(gitRepositoryUseTool, title, self.Repository, self.Lines(), self)
 }

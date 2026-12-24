@@ -109,7 +109,7 @@ func gitRepositoryUseLookup(read func(ctx context.Context, address *GitHostAddre
 		if err != nil {
 			return nil, err
 		}
-		if use.Reason == GitHostAskAgain {
+		if use.Reason.session() {
 			return &SidecarOutcome{State: ApprovalOutcomeNotDone}, nil
 		}
 		address := gitHostNameAddress(use.Repository, DefaultGitHostSettings())
@@ -134,6 +134,10 @@ type gitHostApprovedRun struct {
 
 func (self *gitHostApprovedRun) Tainted() bool {
 	return true
+}
+
+func (self *gitHostApprovedRun) Scheduled() bool {
+	return false
 }
 
 func (self *gitHostApprovedRun) GitHostOpened(name string) (bool, error) {

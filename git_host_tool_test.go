@@ -190,6 +190,30 @@ func TestGitToolOutsideHostOtherRepository(t *testing.T) {
 	}
 }
 
+// A scheduled program's run asks for a repository of the person's list they didn't choose for it. Their yes is for the
+// run alone: the list stays as it was, and the run isn't asked again.
+func TestGitToolOutsideHostScheduled(t *testing.T) {
+	world, person, _ := newTestGitHostTool(t)
+	world.run.scheduleRestricted = true
+	listed := len(person.world.authority.access.Repositories)
+	person.says = func(SidecarActionKind, string) bool { return false }
+	if text, details := world.git("clone", "git@code.example:acme/app.git"); details.ExitCode == 0 || len(person.world.server.noted()) != 0 {
+		t.Fatalf("after a no: %s", text)
+	}
+	person.says = func(SidecarActionKind, string) bool { return true }
+	for _, directory := range []string{"app", "again"} {
+		if text, details := world.git("clone", "git@code.example:acme/app.git", directory); details.ExitCode != 0 {
+			t.Fatal(text)
+		}
+	}
+	if len(person.cards) != 2 || !strings.HasPrefix(person.cards[1], "Let this run use another git repository\nRepository code.example/acme/app\n") {
+		t.Errorf("%q", person.cards)
+	}
+	if len(person.world.authority.access.Repositories) != listed {
+		t.Error("a yes for one run changed the person's list")
+	}
+}
+
 // No tool of an agent writes the list, a run's repositories, or an answer: the worktree's own files say nothing of
 // them, and a remote changed by hand is asked about like any other.
 func TestGitToolOutsideHostRemoteChanged(t *testing.T) {
