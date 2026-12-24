@@ -290,6 +290,9 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
 - A second `ur install` lists the same and asks `Put this back, then go on with the install?`, whichever harness it is
   for. Without a terminal it stops, with `--yes` too, and names `ur uninstall <harness> --yes`, which puts it back.
   Below an agent's program neither command does (decision 1171). `ur doctor` names the files, never what they hold.
+- A record that does not read stops both commands for its own harness and project alone. They name the file and say to
+  update ur, where a newer one wrote it, or to check the files and delete it. Of a project whose folder is gone only
+  the record goes.
 - This release removes a Codex user install whole, one whose first write ur recorded. Another harness, a project
   install, an install made before ur recorded its first writes, and an install that holds the gateway (the refusal
   names `ur uninstall <harness> --gateway` to run first) are refused by name with nothing written, until the

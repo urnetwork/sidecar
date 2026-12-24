@@ -297,3 +297,48 @@ func TestStoppedInstallOfAProject(t *testing.T) {
 		t.Errorf("files appeared: %v", slices.Sorted(maps.Keys(files)))
 	}
 }
+
+// A record that does not read stops ur install and ur uninstall for its own harness, naming the file and what to do, and
+// for no other. The doctor names it and goes on.
+func TestStoppedInstallThatDoesNotRead(t *testing.T) {
+	cli, tty, home, state, _ := testInstallBatch(t)
+	stderr := &strings.Builder{}
+	cli.stderr = stderr
+	cli.openTty = func() (urTty, error) { return nil, os.ErrNotExist }
+	path := filepath.Join(state, "harness", "installs", "claude.json")
+	testInstallFile(t, path, "{\""+testStoppedSecret+"\": ", 0o600)
+	run := func(args ...string) (int, string) {
+		t.Helper()
+		stderr.Reset()
+		tty.written.Reset()
+		code := cli.main(context.Background(), append([]string{"ur"}, args...))
+		return code, tty.written.String() + stderr.String()
+	}
+	for _, args := range [][]string{{"install", "claude", "--yes"}, {"uninstall", "claude", "--yes"}, {"uninstall", "--all", "--yes"}, {"uninstall", "claude", "--gateway"}} {
+		if code, said := run(args...); code == urExitOk || !strings.Contains(said, "installs/claude.json") || !strings.Contains(said, "then delete it") || strings.Contains(said, testStoppedSecret) {
+			t.Errorf("%v: exit %d\n%s", args, code, said)
+		}
+	}
+	if files := testUninstallSnapshot(t, home); len(files) != 0 {
+		t.Errorf("it wrote %v", slices.Sorted(maps.Keys(files)))
+	}
+	if code, said := run("install", "grok", "--yes"); code != urExitOk {
+		t.Errorf("another harness's install: exit %d\n%s", code, said)
+	}
+	if code, said := run("uninstall", "grok", "--yes"); code != urExitOk || !strings.Contains(said, "removed ur's") {
+		t.Errorf("another harness's uninstall: exit %d\n%s", code, said)
+	}
+
+	doctor, _, _ := testUrDoctor(t)
+	testInstallFile(t, filepath.Join(doctor.state, "harness", "installs", "claude.json"), "{\""+testStoppedSecret+"\": ", 0o600)
+	doctor.env.home, doctor.cli.stdout = home, tty
+	testInstallFile(t, filepath.Join(doctor.state, "harness", "installs", "codex.json"),
+		`{"version": 1, "harness": "codex", "files": null, "state": null, "directories": null, "gateway": {"harness": "codex", "agent": "codex"}}`, 0o600)
+	said := ""
+	for _, finding := range doctor.harnesses(t.Context()) {
+		said += finding.message + "\n"
+	}
+	if !strings.Contains(said, "installs/claude.json") || !strings.Contains(said, "ur uninstall codex puts it back") || strings.Contains(said, testStoppedSecret) {
+		t.Errorf("the doctor:\n%s", said)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar/mcp"
@@ -151,7 +152,6 @@ func (self *urDoctor) harnesses(ctx context.Context) []urDoctorFinding {
 	if err != nil {
 		findings = append(findings, urDoctorFailure("Cannot read the record of a stopped install. "+err.Error()))
 	}
-	stopped := map[[2]string]bool{}
 	for _, one := range unfinished {
 		if one.Running {
 			// its writer is at work: neither stopped nor to be repaired
@@ -160,7 +160,6 @@ func (self *urDoctor) harnesses(ctx context.Context) []urDoctorFinding {
 		}
 		install := newUrUnfinishedInstall(one, self.env.home)
 		installed[one.Harness] = true
-		stopped[[2]string{one.Harness, one.ProjectDirectory}] = true
 		findings = append(findings, urDoctorFailure(install.finding(cli)))
 	}
 	for _, seal := range seals {
@@ -168,7 +167,9 @@ func (self *urDoctor) harnesses(ctx context.Context) []urDoctorFinding {
 			break
 		}
 		installed[seal.Harness] = true
-		if stopped[[2]string{seal.Harness, seal.ProjectDirectory}] {
+		if slices.ContainsFunc(unfinished, func(one *mcp.HarnessUnfinishedInstall) bool {
+			return one.Harness == seal.Harness && one.In(seal.ProjectDirectory)
+		}) {
 			// a repair would seal half an install
 			continue
 		}

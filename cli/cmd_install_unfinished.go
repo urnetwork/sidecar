@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -25,17 +24,13 @@ type urUnfinishedInstall struct {
 }
 
 func newUrUnfinishedInstall(install *mcp.HarnessUnfinishedInstall, home string) *urUnfinishedInstall {
-	one := &urUnfinishedInstall{HarnessUnfinishedInstall: install, home: home}
-	if install.ProjectDirectory != "" {
-		_, err := os.Lstat(install.ProjectDirectory)
-		one.gone = errors.Is(err, os.ErrNotExist)
-	}
-	return one
+	return &urUnfinishedInstall{HarnessUnfinishedInstall: install, home: home, gone: mcp.HarnessProjectGone(install.ProjectDirectory)}
 }
 
 // The unfinished installs of the instance in project, "" for the person's own files, and of projects that are gone: those
 // of names, or all with none.
-// The rest, in other projects, come back as the lines that say how to put each back.
+// The rest, in other projects, come back as the lines that say how to put each back. A record that does not read is
+// left out: it is its own harness's alone (urUnreadableInstalls).
 func urUnfinishedInstalls(cli *urCli, state string, home string, project string, names []string) ([]*urUnfinishedInstall, string, error) {
 	installs, err := mcp.UnfinishedHarnessInstalls(state, cli.ingest)
 	if err != nil {
@@ -43,6 +38,9 @@ func urUnfinishedInstalls(cli *urCli, state string, home string, project string,
 	}
 	unfinished, elsewhere := []*urUnfinishedInstall{}, ""
 	for _, install := range installs {
+		if install.Unreadable != nil {
+			continue
+		}
 		one := newUrUnfinishedInstall(install, home)
 		here := (install.ProjectDirectory == project || one.gone) && (len(names) == 0 || slices.Contains(names, install.Harness))
 		switch {
@@ -55,6 +53,22 @@ func urUnfinishedInstalls(cli *urCli, state string, home string, project string,
 		}
 	}
 	return unfinished, elsewhere, nil
+}
+
+// Why a harness of project can be neither installed nor uninstalled: the record of its stopped install does not read. By
+// harness, those of names, or all with none.
+func urUnreadableInstalls(cli *urCli, state string, project string, names []string) (map[string]error, error) {
+	installs, err := mcp.UnfinishedHarnessInstalls(state, cli.ingest)
+	if err != nil {
+		return nil, err
+	}
+	unreadable := map[string]error{}
+	for _, install := range installs {
+		if install.Unreadable != nil && install.In(project) && (len(names) == 0 || slices.Contains(names, install.Harness)) {
+			unreadable[install.Harness] = install.Unreadable
+		}
+	}
+	return unreadable, nil
 }
 
 // A path as a line shows it.
@@ -89,7 +103,7 @@ func (self *urUnfinishedInstall) empty() bool {
 func (self *urUnfinishedInstall) lines() string {
 	text := strings.Builder{}
 	if self.gone {
-		return fmt.Sprintf("%s in %s stopped before its end, and that folder is gone. Only its record is left to remove.\n", self.name(), urInstallShown(self.home, self.ProjectDirectory))
+		return fmt.Sprintf("%s in %s stopped before its end, and that folder is gone. Only its record is left to remove. If the folder is on a drive that isn't connected, connect it first.\n", self.name(), urInstallShown(self.home, self.ProjectDirectory))
 	}
 	fmt.Fprintf(&text, "%s stopped before its end.\n", self.name())
 	for _, path := range self.Restored {
@@ -112,6 +126,9 @@ func (self *urUnfinishedInstall) finding(cli *urCli) string {
 	files := []string{}
 	for _, path := range slices.Concat(self.Restored, self.Removed, self.Changed) {
 		files = append(files, urInstallShown(self.home, path))
+	}
+	if self.Unreadable != nil {
+		return self.name() + ": " + sidecar.HarnessSanitizeLine(self.Unreadable.Error())
 	}
 	if self.gone {
 		return strings.TrimSpace(self.lines()) + " " + self.command(cli) + " removes it."

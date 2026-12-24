@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -174,6 +175,11 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if ready, err := urPutBackUnfinished(ctx, cli, unfinished, "Put this back?", yes, true, dry); err != nil || !ready {
 		return err
 	}
+	// a record that does not read keeps its own harness as it is, and no other
+	unreadable, err := urUnreadableInstalls(cli, state, project, urInstallNames(options))
+	if err != nil {
+		return err
+	}
 	putBack := map[string]bool{}
 	for _, install := range unfinished {
 		putBack[install.Harness] = true
@@ -184,7 +190,7 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(seals, func(seal *mcp.HarnessSeal) bool { return seal.ProjectDirectory == project }) {
+		if len(unreadable) == 0 && !slices.ContainsFunc(seals, func(seal *mcp.HarnessSeal) bool { return seal.ProjectDirectory == project }) {
 			return nil
 		}
 	}
@@ -203,6 +209,10 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 	})
 	var plans []*urRemovalRow
 	var failures []error
+	for _, harness := range slices.Sorted(maps.Keys(unreadable)) {
+		failures = append(failures, fmt.Errorf("%s failed: %w", harness, unreadable[harness]))
+	}
+	rows = slices.DeleteFunc(rows, func(row *urRemovalRow) bool { return row.project == project && unreadable[row.harness] != nil })
 	earlier := map[string][]string{}
 	for _, row := range rows {
 		if ctx.Err() != nil {

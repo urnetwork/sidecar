@@ -56,6 +56,9 @@ type harnessInstallRecord struct {
 	Directories []string `json:"directories"`
 	// The grant an install with the gateway makes, nil for none.
 	Gateway *HarnessUnfinishedGateway `json:"gateway,omitempty"`
+	// The agent label of the gateway in the seal this install writes, "" for a seal without one. The grant of any other
+	// is not this install's, and stays named when it ends.
+	SealedAgent string `json:"sealed_agent,omitempty"`
 
 	path string
 	// The most bytes it may take.
@@ -115,10 +118,31 @@ type HarnessUnfinishedInstall struct {
 	Gateway *HarnessUnfinishedGateway
 	// Another ur is writing it now: it is no stopped one, and Undo refuses.
 	Running bool
+	// Why its record does not read, with the file and what to do about it; nil for one that does. Nothing else but
+	// Harness is known then, and Undo refuses.
+	Unreadable error
 
 	stateDirectory string
 	path           string
 	ingest         *sidecar.SidecarIngestSettings
+}
+
+// Whether the install is projectDirectory's, "" for the person's own files. The record's name says it where the record
+// does not read.
+func (self *HarnessUnfinishedInstall) In(projectDirectory string) bool {
+	if self.Unreadable != nil {
+		return self.path == harnessInstallRecordPath(self.stateDirectory, self.Harness, projectDirectory)
+	}
+	return self.ProjectDirectory == projectDirectory
+}
+
+// Whether a project's folder is not there any more.
+func HarnessProjectGone(projectDirectory string) bool {
+	if projectDirectory == "" {
+		return false
+	}
+	_, err := os.Lstat(projectDirectory)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 func harnessInstallRecordPath(stateDirectory string, harness string, projectDirectory string) string {
@@ -152,16 +176,23 @@ func readHarnessInstallRecord(path string, ingest *sidecar.SidecarIngestSettings
 	if err != nil || !exists {
 		return nil, err
 	}
+	written := struct {
+		Version int `json:"version"`
+	}{}
+	if json.Unmarshal(content, &written) == nil && harnessInstallRecordVersion < written.Version {
+		return nil, harnessConfigError("a newer ur wrote the record of a stopped install, %s: update ur, then try again", path)
+	}
+	// the decoder's error could quote what the record holds
+	damaged := harnessConfigError("the record of a stopped install does not read: %s. It holds what the files were before ur install: check them, then delete it", path)
 	record := &harnessInstallRecord{}
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(record) != nil || record.Version != harnessInstallRecordVersion || record.Harness == "" {
-		// the decoder's error could quote what the record holds
-		return nil, harnessConfigError("the record of a stopped install does not read: %s", path)
+		return nil, damaged
 	}
 	for _, file := range slices.Concat(record.Files, record.State) {
 		if file == nil || !filepath.IsAbs(file.Path) || !filepath.IsAbs(file.Directory) || file.Target != "" && !filepath.IsAbs(file.Target) {
-			return nil, harnessConfigError("the record of a stopped install names no file: %s", path)
+			return nil, damaged
 		}
 	}
 	record.path, record.byteCount, record.resumed = path, limits.HarnessConfigByteCount, true
@@ -369,6 +400,12 @@ func (self *HarnessInstallPlan) beginRecord() (*harnessInstallRecord, error) {
 		}
 		record.add(&record.Files, file, after)
 	}
+	record.SealedAgent = ""
+	if gateway := self.template.gateway; gateway != nil {
+		if record.SealedAgent = gateway.Agent; record.SealedAgent == "" {
+			record.SealedAgent = args.Harness
+		}
+	}
 	seal, err := encodeHarnessSeal(self.Seal)
 	if err != nil {
 		return nil, err
@@ -418,14 +455,15 @@ func (self *HarnessInstallPlan) recorded(write func() error) error {
 		}
 		return err
 	}
-	if err := record.finish(self.template.gateway != nil); err != nil {
+	if err := record.finish(); err != nil {
 		return fmt.Errorf("the install is done, and its record is still there: %w", err)
 	}
 	return nil
 }
 
-// Ends the record of an install that stands. A grant that an earlier one made stays named where this one has no gateway.
-func (self *harnessInstallRecord) finish(gateway bool) error {
+// Ends the record of an install that stands. The grant its seal's gateway uses is no stopped install's any more; one
+// that an earlier install made for something else stays named.
+func (self *harnessInstallRecord) finish() error {
 	if self.resumed {
 		for _, file := range slices.Concat(self.Files, self.State) {
 			if err := file.removeStages(); err != nil {
@@ -434,7 +472,10 @@ func (self *harnessInstallRecord) finish(gateway bool) error {
 		}
 	}
 	self.Files, self.State, self.Directories = nil, nil, nil
-	return self.close(!gateway)
+	if self.Gateway != nil && self.Gateway.Agent == self.SealedAgent {
+		self.Gateway = nil
+	}
+	return self.close(true)
 }
 
 // After a write that failed: whether any of it stands. Where none does, the record goes, but for a grant's.
@@ -477,13 +518,17 @@ func (self *harnessInstallRecordFile) place() string {
 	return filepath.Join(self.Directory, filepath.Base(self.Path))
 }
 
-// What the file is now. A link that leads elsewhere, or a directory that moved, changed it.
+// What the file is now. A link that leads elsewhere, or a directory that moved or that the person removed, changed it.
 func (self *harnessInstallRecordFile) now(ingest *sidecar.SidecarIngestSettings) (harnessInstallRecordState, error) {
 	if directory, _, err := harnessInstallDirectory(filepath.Dir(self.Path)); err != nil || directory != self.Directory {
 		return harnessInstallFileChanged, nil
 	}
 	target, err := harnessInstallTarget(self.Path)
 	if err != nil || target != self.Target {
+		return harnessInstallFileChanged, nil
+	}
+	if _, err := os.Lstat(filepath.Dir(self.place())); self.Existed && errors.Is(err, os.ErrNotExist) {
+		// ur removes files, never a folder that held one
 		return harnessInstallFileChanged, nil
 	}
 	info, err := os.Lstat(self.place())
@@ -605,7 +650,7 @@ func (self *harnessInstallRecord) close(grantStands bool) error {
 	if self.Gateway == nil || !grantStands {
 		return self.remove()
 	}
-	self.Files, self.State, self.Directories = nil, nil, nil
+	self.Files, self.State, self.Directories, self.SealedAgent = nil, nil, nil, ""
 	return self.write()
 }
 
@@ -644,7 +689,8 @@ func harnessInstallStopped(stateDirectory string, harness string, projectDirecto
 	return !ended && err == nil, err
 }
 
-// The installs of the instance that stopped before their end, by harness.
+// The installs of the instance that stopped before their end, by harness. One whose record does not read is among them,
+// and keeps none of the others from being read.
 func UnfinishedHarnessInstalls(stateDirectory string, ingest *sidecar.SidecarIngestSettings) ([]*HarnessUnfinishedInstall, error) {
 	directory := filepath.Join(stateDirectory, harnessSealDirectoryName, harnessInstallRecordDirectoryName)
 	entries, err := os.ReadDir(directory)
@@ -681,28 +727,30 @@ func UnfinishedHarnessInstalls(stateDirectory string, ingest *sidecar.SidecarIng
 		install := &HarnessUnfinishedInstall{Running: running, stateDirectory: stateDirectory, path: filepath.Join(directory, name), ingest: ingest}
 		install.Harness, _, _ = strings.Cut(strings.TrimSuffix(name, ".json"), ".")
 		record, err := readHarnessInstallRecord(install.path, ingest)
-		if err != nil {
-			return nil, err
+		ended := false
+		if err == nil && record != nil {
+			ended, err = record.ended(ingest)
 		}
-		if record != nil {
-			if ended, err := record.ended(ingest); err != nil {
-				return nil, err
-			} else if ended {
-				if !running {
-					if err := record.finish(true); err != nil {
-						return nil, err
-					}
-				}
+		if err == nil && ended {
+			if running {
 				continue
 			}
+			if err = record.finish(); err == nil && record.Gateway == nil {
+				continue
+			}
+		}
+		if err != nil {
+			install.Unreadable = err
+			unfinished = append(unfinished, install)
+			continue
+		}
+		if record != nil {
 			install.Harness, install.ProjectDirectory, install.Gateway = record.Harness, record.ProjectDirectory, record.Gateway
 			for _, file := range record.Files {
+				// one that does not read now is not as ur made it; Undo stops at it, and keeps the record
 				state, err := file.now(ingest)
-				if err != nil {
-					return nil, fmt.Errorf("%s: %w", file.Path, err)
-				}
 				switch {
-				case state == harnessInstallFileChanged:
+				case err != nil || state == harnessInstallFileChanged:
 					install.Changed = append(install.Changed, file.Path)
 				case state == harnessInstallFileWritten && file.Existed:
 					install.Restored = append(install.Restored, file.Path)
@@ -718,7 +766,7 @@ func UnfinishedHarnessInstalls(stateDirectory string, ingest *sidecar.SidecarIng
 
 // Puts back every file that is as ur made it, then ur's own, and forgets the install. grantRevoked says
 // that the grant is gone; until it is, the record goes on naming it. A stop in the middle leaves the rest for the next
-// call.
+// call. Of a project whose folder is gone nothing is put back, and the folder is not made again.
 func (self *HarnessUnfinishedInstall) Undo(grantRevoked bool) error {
 	lock, err := lockHarnessInstalls(self.stateDirectory)
 	if err != nil {
@@ -740,7 +788,13 @@ func (self *HarnessUnfinishedInstall) Undo(grantRevoked bool) error {
 	if ended, err := record.ended(self.ingest); err != nil {
 		return err
 	} else if ended {
-		return record.finish(true)
+		if err := record.finish(); err != nil || record.Gateway == nil || !grantRevoked {
+			return err
+		}
+		return record.remove()
+	}
+	if HarnessProjectGone(record.ProjectDirectory) {
+		record.Files, record.Directories = nil, nil
 	}
 	for i := len(record.Files) - 1; 0 <= i; i -= 1 {
 		if _, err := record.Files[i].undo(self.ingest); err != nil {
@@ -767,6 +821,14 @@ func RecordHarnessGatewayGrant(stateDirectory string, gateway *HarnessUnfinished
 	record, err := openHarnessInstallRecord(path, gateway.Harness, "", ingest)
 	if err != nil {
 		return err
+	}
+	if earlier := record.Gateway; earlier != nil {
+		if earlier.Network != gateway.Network || earlier.Agent != gateway.Agent {
+			// one record names one grant, and a grant nobody names could go on spending
+			return harnessConfigError("the gateway grant that a stopped install made for %s may still stand: ur uninstall %s revokes it", earlier.Agent, gateway.Harness)
+		}
+		// what stood before the first of them is all that uninstall leaves
+		return nil
 	}
 	record.Gateway = gateway
 	return record.write()

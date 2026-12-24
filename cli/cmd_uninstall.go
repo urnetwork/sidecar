@@ -51,6 +51,13 @@ func runUrUninstallGateway(ctx context.Context, cli *urCli, options docopt.Opts)
 	if err != nil {
 		return err
 	}
+	unreadable, err := urUnreadableInstalls(cli, stateDirectory, "", []string{harness})
+	if err != nil {
+		return err
+	}
+	if err := unreadable[harness]; err != nil {
+		return err
+	}
 	unfinished, _, err := urUnfinishedInstalls(cli, stateDirectory, home, "", []string{harness})
 	if err != nil {
 		return err
