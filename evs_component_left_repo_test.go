@@ -7,8 +7,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/urnetwork/sidecar/bridge"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A device files no repo unasked where the store in use is no island it holds (DESIGN 11.13.1's move row).
