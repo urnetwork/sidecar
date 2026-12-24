@@ -67,6 +67,39 @@ func testGitHostActions(t *testing.T) map[string]*StoredCanonicalAction {
 	return actions
 }
 
+// A repository on a host of the person's own says its path as it is sent where its name leaves some of it out, on the
+// card and on the page, and only then: no path of another repository, none that the name says already, and none for a
+// repository the list has, whose own path is the one that is sent.
+func TestGitRepositoryUsePath(t *testing.T) {
+	const name = "git.own.example:2222/srv/app"
+	for _, path := range []string{"/srv/app.git", "/srv/app", "srv/app.git"} {
+		stored, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: name, Path: path, Reason: GitHostAskFirst})
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
+		}
+		if use, err := parseGitRepositoryUse(stored.Action.GetDeviceAction()); err != nil || use.Path != path {
+			t.Errorf("%s reads back as %+v, %v", path, use, err)
+		}
+		if lines := stored.Action.GetDeviceAction().GetLines(); len(lines) < 2 || lines[1] != "Path "+path {
+			t.Errorf("%s: the card says %q", path, lines)
+		}
+		if lines := testApprovalLinesOfCompute(t, stored); !slices.Contains(lines, "path | content "+path) {
+			t.Errorf("%s: the page says %q", path, lines)
+		}
+	}
+	for what, use := range map[string]*GitRepositoryUse{
+		"the name's own path":        {Repository: name, Path: "srv/app", Reason: GitHostAskFirst},
+		"another repository's":       {Repository: name, Path: "/srv/other.git", Reason: GitHostAskFirst},
+		"one out of the grammar":     {Repository: name, Path: "/srv/app.git'", Reason: GitHostAskFirst},
+		"a repository of the list's": {Repository: name, Path: "/srv/app.git", Reason: GitHostAskAgain},
+	} {
+		if stored, err := NewGitRepositoryUseAction(use); !errors.Is(err, ErrCanonicalActionInvalid) {
+			t.Errorf("%s: %v, %v", what, stored, err)
+		}
+	}
+}
+
 // The page's lines of the two kinds: what is taken away in words of ours, what an agent or somebody else wrote marked,
 // and each commit's id for support alone.
 func TestApprovalLinesOfGitHosts(t *testing.T) {

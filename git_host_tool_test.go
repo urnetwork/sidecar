@@ -117,6 +117,28 @@ func newTestGitHostTool(t *testing.T) (*gitTestToolWorld, *testGitHostPerson, *t
 	return world, person, source
 }
 
+// A card for a repository on a host of the person's own says the path the host is sent, where the name leaves some of it
+// out. On a host of the release's table every spelling is one repository, so the card has the name alone.
+func TestGitToolOutsideHostPath(t *testing.T) {
+	for address, line := range map[string]string{
+		"git@git.own.example:/srv/app.git": "Path /srv/app.git", "git@git.own.example:srv/app.git": "Path srv/app.git",
+		"git@git.own.example:srv/app": "", "git@code.example:acme/private.git": "",
+	} {
+		world, person, _ := newTestGitHostTool(t)
+		person.says = func(SidecarActionKind, string) bool { return false }
+		if text, details := world.git("clone", address); details.ExitCode == 0 || len(person.cards) != 1 {
+			t.Errorf("%s: %d cards, %q", address, len(person.cards), text)
+			continue
+		}
+		if lines := strings.Split(person.cards[0], "\n"); line != "" && !slices.Contains(lines, line) || line == "" && strings.Contains(person.cards[0], "\nPath ") {
+			t.Errorf("%s: the card says %q", address, person.cards[0])
+		}
+		if noted := person.world.server.noted(); len(noted) != 0 {
+			t.Errorf("%s: a refused repository's host heard %q", address, noted)
+		}
+	}
+}
+
 // An agent clones, commits as the person, and pushes: one card for the push, none for a repository on the list, and
 // the host has the commit.
 func TestGitToolOutsideHost(t *testing.T) {

@@ -3,7 +3,9 @@
 // Which repository on an outside git host is meant (DESIGN-THIRD-PASS.md entry 6, §57; CO-191, owner decision 1146), for
 // the person's list, a session's run file and every card: the host and the path whole, without the first slash and a last
 // .git, a port or a user named only where it isn't the usual one. ASCII alone, in the characters git_host_address.go's
-// grammar names, so no two repositories look alike, and compared letter for letter.
+// grammar names, so no two repositories look alike, and compared letter for letter. A host that isn't of the release's
+// table may have one repository at x, another at /x and a third at x.git: the card that asks for one there says its path
+// as it is sent too, where that isn't the name's (GitRepositoryUse.Path).
 //
 // Pure and safe for concurrent use.
 

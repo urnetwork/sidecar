@@ -14,10 +14,12 @@ import (
 	"strings"
 )
 
-// Kind 33's lines: the repository, and the others the session has read.
+// Kind 33's lines: the repository, its path on a host of the person's own where the name leaves some of it out, and the
+// others the session has read.
 func (self *GitRepositoryUse) pageLines() []*ApprovalLine {
 	said := &approvalBodyLines{}
 	said.text(ApprovalLineRepository, "repository.name", self.Repository)
+	said.text(ApprovalLinePath, "repository.path", self.Path)
 	said.text(ApprovalLineAlsoRead, "repository.also_read", self.AlsoRead...)
 	return said.lines
 }
