@@ -182,7 +182,7 @@ func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, arg
 			return review.withCurrentPolicy(func() error { return withOwner(use) })
 		}
 	}
-	changeMode := safetyApprovalModeChange(review.target, safetyApprovalTurnsAutoOn)
+	changeMode := safetyApprovalModeChange(review.target, review.store.turnsApprovalsOn)
 	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, review.source.observe,
 		review.source.check, withReview,
 		func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {

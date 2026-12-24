@@ -105,7 +105,8 @@ type inferTeeCustody struct {
 }
 
 // Current proof, under the same verified policy and for this physical
-// endpoint only. Missing custody evidence always means anonymous.
+// endpoint only. Evidence that is missing means anonymous, and evidence
+// that is there but not valid refuses the host (unread).
 func (self *inferTeeCustody) valid(pass *AttestPass, policy *ComputePolicy, now time.Time) bool {
 	return self != nil && policy != nil && self.policy == policy && policy.Current(now) && now.Before(self.expires) &&
 		pass != nil && self.chipKind == pass.ChipKind && self.chipId != "" && self.chipId == pass.ChipId &&
@@ -217,14 +218,15 @@ func (self *InferCall) allowsVerifiedPlacement(current inferTeePlacement, inv *i
 		}
 	}
 	proof := inv.currentCustody(now)
+	if inv.custody != nil && proof == nil {
+		// not an anonymous holder's: the rules for those never apply
+		return newInferError(InferErrorTeeUnverified, "custody evidence expired")
+	}
 	if cause := current.refusal(proof); cause != "" {
 		return newInferError(InferErrorTeeUnverified, "%s", cause)
 	}
 	if cause := self.placement.refusal(proof); cause != "" {
 		return newInferError(InferErrorTeeUnverified, "%s", cause)
-	}
-	if inv.custody != nil && proof == nil {
-		return newInferError(InferErrorTeeUnverified, "custody evidence expired")
 	}
 	if self.Floor == ComputeLabelA2 && proof == nil {
 		return newInferError(InferErrorTeeUnverified, "the A2 floor requires custody evidence")

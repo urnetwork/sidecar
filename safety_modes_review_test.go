@@ -443,3 +443,29 @@ func testSafetyApprovalReview(t *testing.T, world *testSafetyApprovalWorld, mode
 	}
 	return review
 }
+
+// A review in a browser turns automatic approvals on no more than the setting itself does, and nothing is signed or
+// sent for it.
+func TestSafetyApprovalReviewInABrowserNeverTurnsOn(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, `{"version":1,"approvals":{"mode":"ask"},"compute":{"disclosures":{"approvals:auto":1}}}`)
+	store, err := world.core.MemberHarnessConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.turnsApprovalsOn = false
+	review := testSafetyApprovalReview(t, world, "auto")
+	confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+	if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, nil); committed || !errors.Is(err, ErrHarnessConfigRefused) {
+		t.Fatalf("a review: %t, %v", committed, err)
+	}
+	if err := world.core.SetSafetyApprovalSettings(t.Context(), confirmed, `{"mode":"auto"}`); !errors.Is(err, ErrHarnessConfigRefused) {
+		t.Fatalf("the setting: %v", err)
+	}
+	if len(server.uploads) != 0 || len(server.postedStatements) != 0 {
+		t.Fatalf("%d uploads and %d pushes", len(server.uploads), len(server.postedStatements))
+	}
+	store.turnsApprovalsOn = true
+	if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, nil); !committed || err != nil {
+		t.Fatalf("the same review in an app: %t, %v", committed, err)
+	}
+}
