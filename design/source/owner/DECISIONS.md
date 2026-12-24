@@ -7483,3 +7483,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It extends owner decision 1146.
     - Cost: the git host learns the device's own address, which an exit would have hidden.
     - Not built (2026-12-24).
+
+1158. **How does somebody on the free plan go on when their only device is lost?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it. It is part of owner decision 1148.
+    - Answer: With an export and the 12 recovery words, both of them. The restored store serves the new device alone until every other device in it has been removed. The device may write 72 hours later; it is to read at once. Before that the page shows the export's date and the devices in it.
+    - Cost: without an export the data is gone, and the app says so beforehand. §11.13.1 has the rules.
+    - Not built (2026-12-24).
