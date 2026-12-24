@@ -201,6 +201,23 @@ exit 0`
 	}
 }
 
+// A base whose whole suite can't start tells no test, and the gate says that it compared nothing (§41.15).
+func TestTemplateGateSaysWhatItCouldNotCompare(t *testing.T) {
+	const warned = "::warning title=ur-gate::go test -json -shuffle=on -count=1 ./... ended with 1 on the branch this goes to and told no test, so lost and skipped tests were not compared\n"
+	tool := `if [ "$(cat go.txt)" = 1.28 ]; then echo "go: go.mod requires go >= 1.28" >&2; exit 1; fi
+` + templateTestGoTool
+	base := map[string]string{"go.txt": "1.28\n", "results.txt": "pass TestAdd\npass TestTotal\nskip TestSlow\n"}
+	change := map[string]string{"go.txt": "1.27\n", "results.txt": "pass TestAdd\nskip TestSlow\n"}
+	if output, passed := newTemplateTestGate(t, base, change).run(t, templateTestGoCheck(), "go", tool, "GITHUB_BASE_REF=main"); !passed || !strings.Contains(output, warned) {
+		t.Fatalf("a base that can't start: passed %v with %s", passed, output)
+	}
+	// a red base told its tests, and is held to them without a word
+	base["go.txt"], base["results.txt"] = "1.27\n", "fail TestAdd\npass TestTotal\nskip TestSlow\n"
+	if output, passed := newTemplateTestGate(t, base, change).run(t, templateTestGoCheck(), "go", tool, "GITHUB_BASE_REF=main"); passed || strings.Contains(output, "::warning") || !strings.Contains(output, "lost: acme/store.TestTotal") {
+		t.Fatalf("a red base: passed %v with %s", passed, output)
+	}
+}
+
 // The base's copy runs under the tools its own lockfile names, so a change that moves them still answers for its tests.
 func TestTemplateGateRunsTheBaseUnderItsOwnTools(t *testing.T) {
 	base := map[string]string{"mise.lock": "go 1.28\n", "go.txt": "1.28\n", "results.txt": "pass TestAdd\npass TestTotal\n"}

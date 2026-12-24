@@ -5,7 +5,8 @@
 //
 //	lost      a test id the base has and the change does not, and a test the base runs and the change skips, fail the
 //	          gate, "1 test lost, 1 more skipped", each by its name. A package or a file that doesn't build on the base
-//	          has no ids there: it is no lost test, and a warning says that its tests weren't compared
+//	          has no ids there: it is no lost test, and a warning says that its tests weren't compared. So does one
+//	          where the base's whole suite can't start
 //	approved  a row of .ur/ci-gate/approved.json for exactly that test and change, with a reason, lets it through. It
 //	          is read from the base commit, so no pull request approves itself
 //	quiet     a failing test that quarantine.json there names, with an owner, a reason and a day that hasn't passed,
@@ -77,9 +78,11 @@ ur_tests() {
       END { for (package in failed) if (!(package in told)) print "broken\t" package }' "$HOME/ur.out" ;;
   vitest)
     node -e 'const states = { passed: "pass", failed: "fail" };
-      for (const file of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults)
-        for (const test of file.assertionResults)
-          console.log((states[test.status] || "skip") + "\t" + require("path").relative(process.cwd(), file.name) + " " + test.fullName.replace(/\s+/g, " "))' "$HOME/ur.out" ;;
+      for (const file of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults) {
+        const name = require("path").relative(process.cwd(), file.name);
+        if (!file.assertionResults.length && (file.status === "failed" || file.message)) console.log("broken\t" + name);
+        for (const test of file.assertionResults) console.log((states[test.status] || "skip") + "\t" + name + " " + test.fullName.replace(/\s+/g, " "));
+      }' "$HOME/ur.out" ;;
   junit)
     find . -name node_modules -prune -o -path "$2" -type f -print | LC_ALL=C sort | while IFS= read -r report; do
       tr '\n\t' '  ' < "$report" | sed 's/<testcase /\
@@ -106,20 +109,25 @@ ur_tests() {
     done ;;
   esac
 }
+ur_fresh() {
+  : > "$HOME/ur.out"
+  if [ "$form" = junit ]; then find . -name node_modules -prune -o -path "$report" -type f -exec rm -f {} +; fi
+}
 ur_suite() {
   form="$1" report="$2" found="$3"
   shift 3
-  if [ "$form" = junit ]; then find . -name node_modules -prune -o -path "$report" -type f -exec rm -f {} +; fi
-  code=0
+  ur_fresh
+  code=0 told=0
   "$@" > "$HOME/ur.out" || code=$?
   ur_tests "$form" "$report" | LC_ALL=C sort -u > "$HOME/ur.head" || true
   if [ "$code" != 0 ]; then cat "$HOME/ur.out"; fi
   : > "$HOME/ur.before"
   if [ -n "${GITHUB_BASE_REF:-}" ]; then
-    # what the base's own run came to is its own affair: its tests are what counts here
-    (cd "$base" && : > "$HOME/ur.out" && ur_tools > /dev/null 2>&1 && { "$@" > "$HOME/ur.out" 2> /dev/null || true; } && ur_tests "$form" "$report") | LC_ALL=C sort -u > "$HOME/ur.before" || true
+    # what the base's own run came to is its own affair: its tests are what counts here, and whether it told any
+    (cd "$base" && ur_fresh && ur_tools > /dev/null 2>&1 && "$@" > "$HOME/ur.out" 2> /dev/null) || told=$?
+    (cd "$base" && ur_tests "$form" "$report" 2> /dev/null) | LC_ALL=C sort -u > "$HOME/ur.before" || true
   fi
-  awk -v code="$code" -v found="$found" -v today="$(date -u +%Y-%m-%d)" -v home="$HOME" '
+  awk -v code="$code" -v told="$told" -v suite="$*" -v found="$found" -v today="$(date -u +%Y-%m-%d)" -v home="$HOME" '
     function field(line, name,  text) {
       if (!match(line, "\"" name "\" *: *\"")) return ""
       text = substr(line, RSTART + RLENGTH)
@@ -129,7 +137,8 @@ ur_suite() {
     function say(text) { print "::error title=ur-gate::" text; bad = 1 }
     # whether the base has no word on a test, since what holds the test never ran there
     function unread(id,  name) {
-      for (name in broken) if (index(id, name ".") == 1) return 1
+      if (blind) return 1
+      for (name in broken) if (index(id, name ".") == 1 || index(id, name " ") == 1) return 1
       return 0
     }
     BEGIN {
@@ -140,8 +149,10 @@ ur_suite() {
       while ((getline line < (home "/ur.before")) > 0) {
         split(line, part, "\t")
         if (part[1] == "broken") broken[part[2]] = 1
-        else if (before[part[2]] != "pass") before[part[2]] = part[1]
+        else { known++; if (before[part[2]] != "pass") before[part[2]] = part[1] }
       }
+      # it failed there and told no test, so there is nothing to hold this change to
+      blind = told != 0 && !known
       while ((getline line < (home "/ur.head")) > 0) {
         split(line, part, "\t")
         id = part[2]
@@ -167,6 +178,7 @@ ur_suite() {
         if (after[id] != "skip") print id > (home "/ur.new")
         else if (!(("skipped\t" id) in approved) && !unread(id)) quieted[++skipped] = id
       }
+      if (blind) print "::warning title=ur-gate::" suite " ended with " told " on the branch this goes to and told no test, so lost and skipped tests were not compared"
       for (id in broken) print "::warning title=ur-gate::" id " does not run on the branch this goes to, so its lost and skipped tests were not compared"
       if (lost || skipped) say(lost (lost == 1 ? " test" : " tests") " lost, " skipped " more skipped")
       for (i = 1; i <= lost; i++) print "::error title=ur-gate::lost: " gone[i]
