@@ -22571,7 +22571,7 @@ The reviewer writes its own yes-or-no criteria from the task, as §42.13's check
 
 ### 49.6 When it checks
 
-**Once, at delivery** (D-IREV-3; Q-IREV-2). After the run's own checks pass and before either of: the run reporting its result done, or its first outward action of the delivery, a send, a merge, a payment, a publish or a share. A run whose delivery has several outward actions is reviewed once, with every preview in its evidence. Under §35.7's passes, the first pass's delivery is the one reviewed; a later pass that changes the first's own work is reviewed again, within the hold (49.12), before it is kept: where it fails, or the hold has no check left, it stays on its own branch and the delivery that passed stands. Nothing earlier: no step reviews, no consults.
+**Once, at delivery** (D-IREV-3; Q-IREV-2). After the run's own checks pass and before either of: the run reporting its result done, or its first outward action of the delivery, a send, a merge, a payment, a publish or a share. A run whose delivery has several outward actions is reviewed once, with every preview in its evidence. Under §35.7's passes, the first pass's delivery is the one reviewed; a later pass that changes the first's own work is reviewed again, within the hold (49.12), before it is kept: where it fails, or the hold has no check left, it stays on its own branch and the delivery that passed stands. A sub-agent whose later item ends after the run has ended wakes it: the item is reviewed the same way, against the person's request, and never with the check that the woken run's own delivery needs. Nothing earlier: no step reviews, no consults.
 
 ### 49.7 The verdict
 

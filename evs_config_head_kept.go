@@ -88,11 +88,18 @@ func (self *EvsConfigHeadReader) writeKeptHead(version uint64, chain [sha256.Siz
 		return err
 	}
 	name := evsConfigKeptHeadName(version, chain)
-	others := []string{}
+	others, newerCount := []string{}, 0
 	for _, entry := range entries {
 		if entry.Name != name {
 			others = append(others, entry.Name)
 		}
+		if name < entry.Name {
+			newerCount++
+		}
+	}
+	if self.settings.KeptHeadCount <= newerCount {
+		// a look back, by a reader that began after those were kept
+		return nil
 	}
 	if len(others) == len(entries) {
 		if err := self.writeKeptHeadFile(store, name, version, chain, head); err != nil {
