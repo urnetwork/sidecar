@@ -214,11 +214,11 @@ func storageMergeMailcfg(ctx context.Context, args *StorageMergeArgs) (*StorageM
 			if err := proto.Unmarshal(out.Bytes(), record); err != nil {
 				return fmt.Errorf("%w: a burner record that does not decode", ErrStorageMergeRefused)
 			}
-			history, err := args.Source.History(ctx, &EvsReadArgs{Path: filePath})
+			drawer, isWhole, err := storageMergeFirstSigner(ctx, args.Source, filePath)
 			if err != nil {
 				return err
 			}
-			if !history.Whole || len(history.Versions) == 0 || history.Versions[len(history.Versions)-1].SignerSidecarId != writer {
+			if !isWhole || drawer != writer {
 				return fmt.Errorf("%w: a label another device drew, which would not count as this device's", ErrStorageMergeRefused)
 			}
 			original = record.GetMailbox()

@@ -95,18 +95,20 @@ func (self *enclaveIndexerHost) admission() (*ConfigState, error) {
 	return state, nil
 }
 
-// The same limits determine which store actually serves. A Community island
-// and an unstarted network store cannot supply this service.
+// The same limits determine which store actually serves: the hosted one on a
+// compute plan and Team, and this guest's own where the network keeps its
+// storage itself, Community's or Pro's without a compute plan. An island and
+// an unstarted network store cannot supply this service.
 func (self *enclaveIndexerHost) storageReady(state *ConfigState) bool {
 	limits, ok := self.running.StorageLimits()
 	if !ok {
 		return false
 	}
 	mode, holder, _ := self.running.knownStorageModeAndHolder()
-	switch limits.Tier {
-	case "pro", "team":
+	switch local, known := storageLimitsStoreLocal(limits); {
+	case known && !local:
 		return mode == StorageModeHosted
-	case storageTierCommunity:
+	case known:
 		id := self.identity.SidecarId
 		if mode != StorageModeNetwork || holder == nil || *holder != id || state.teamNetwork() ||
 			state.SidecarRow(id).GetCapabilities()&configCapabilityPersistentDisk == 0 {

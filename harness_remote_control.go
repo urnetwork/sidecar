@@ -75,6 +75,8 @@ type HarnessRemoteLaunch struct {
 	Instructions string         `json:"instructions"`
 	Tools        []string       `json:"tools,omitempty"`
 	Budget       *HarnessBudget `json:"budget,omitempty"`
+	// The outside git repositories the person chose for it (HarnessAgentSpec.GitHostRepositories).
+	GitRepositories []string `json:"git_repositories,omitempty"`
 }
 
 // Only agent text and stop. Approval and UI commands cannot pass here.
@@ -666,7 +668,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		var id Id
-		id, err = self.link.Launch(ctx, &HarnessAgentSpec{Name: args.Name, Model: args.Model, Tools: args.Tools, Instructions: args.Instructions, Budget: args.Budget})
+		id, err = self.link.Launch(ctx, &HarnessAgentSpec{Name: args.Name, Model: args.Model, Tools: args.Tools, Instructions: args.Instructions, Budget: args.Budget, GitHostRepositories: args.GitRepositories})
 		reply.Agent = id.String()
 	case "watch":
 		var options HarnessWatchOptions
@@ -702,7 +704,8 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	if err != nil {
 		return nil, err
 	}
-	if !self.current(ctx) || self.pack != nil && len(reply.Events) != 0 && !self.currentPackSession(ctx) {
+	// the answer to a command may have taken its time, in which the run can move to another device
+	if !self.current(ctx) || self.pack != nil && (len(reply.Events) != 0 || p.Operation == "command") && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil

@@ -382,12 +382,14 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
-		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
-		Untaken:       sources.Untaken,
-		SkillSettings: sidecar.settings.Skill,
-		Programs:      sources.Programs,
-		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads),
-		ThreadRunner:  sources.ThreadRunner,
+		RunReader:       &harnessSidecarRunReader{sidecar: sidecar},
+		Left:            sidecar.leftNetwork,
+		WorkspaceOwners: sidecar.workspaceOwners,
+		Untaken:         sources.Untaken,
+		SkillSettings:   sidecar.settings.Skill,
+		Programs:        sources.Programs,
+		Threads:         newHarnessSidecarThreads(sidecar, settings.Threads),
+		ThreadRunner:    sources.ThreadRunner,
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
 		// the person's list, where it applies, for the live check before every model call (scrub_sidecar.go)
@@ -400,6 +402,11 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
 	if hasObserver {
 		observed.bind(harness)
+	}
+	if owners := sidecar.workspaceOwners(); !harnessLegHosted() && owners != nil && 0 < len(owners.erased) {
+		// a sign-out that a kill cut short is finished here, since no session of that network ever opens again. A phone's
+		// waits for the app to say where the folders are (Reopen)
+		go harness.sweepWorkspacesOf(sidecar.ctx, true)
 	}
 	// Resume the desktop's registered folders even if the person never opens the review.
 	if settings.container == nil {
@@ -419,6 +426,49 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		component.unregisterContinuation = registerHarnessContinuationLookup(sidecar)
 	}
 	return component, nil
+}
+
+// Whether this device signed out of its network or was removed from it, which a device that is only offline or locked
+// was not. A sign-out that a kill cut short counts as one.
+func (self *Sidecar) leftNetwork() bool {
+	networkId := self.enrolledNetworkId()
+	return networkId == nil || self.lifecycleState() == SidecarStateRevoked || self.instance != nil && self.instance.workspacesErased(*networkId)
+}
+
+// This installation and its networks as a workspace folder's lock file names them, nil while the installation isn't read.
+func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
+	if self.instance == nil {
+		return nil
+	}
+	document := self.instance.currentDocument()
+	if document == nil || document.InstanceId == (Id{}) {
+		return nil
+	}
+	name := func(id Id) string { return workspaceOwnerName(document.InstanceId, id) }
+	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, former: map[string]bool{}, erased: map[string]bool{}}
+	for _, record := range document.NetworkRecords {
+		owners.networks[name(record.NetworkId)] = true
+	}
+	for _, retained := range document.RetainedNetworks {
+		// its sessions come back with it where the person takes the start over back
+		owners.networks[name(retained.NetworkId)] = true
+	}
+	if networkId := self.enrolledNetworkId(); networkId != nil {
+		owners.owner.Network, owners.owner.Device = name(*networkId), document.workspaceDevice(*networkId)
+		owners.networks[owners.owner.Network] = true
+	}
+	// a file that doesn't read takes no folder away: fewer go, none more
+	workspaces, err := self.instance.workspacesDocument()
+	if err != nil {
+		self.log.Warningf("[harness]what was signed out of here doesn't read: %v", err)
+	}
+	for _, former := range workspaces.Former {
+		owners.former[former] = true
+	}
+	for _, erased := range workspaces.Erased {
+		owners.erased[erased] = true
+	}
+	return owners
 }
 
 // Look up only the constructed component. Calling Harness would register
@@ -494,7 +544,7 @@ func (self *Sidecar) Harness() (*Harness, error) {
 			self.watchFileSaves()
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
-				if _, err := component.harness.Reopen(self.ctx); err != nil {
+				if _, err := component.harness.reopenHosted(self.ctx, harnessLegHosted()); err != nil {
 					self.log.Warningf("[harness]runs were not reopened")
 				}
 			}()

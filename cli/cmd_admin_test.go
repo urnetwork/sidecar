@@ -144,15 +144,29 @@ type testUrAdminMembersTarget struct {
 	plan    *sidecar.MemberRevokePlan
 	signs   []sidecar.Id
 	pending bool
+	// how often a plan was read, and a change to it before its second read
+	planCount  int
+	changePlan func(plan *sidecar.MemberRevokePlan)
 }
 
 func (self *testUrAdminMembersTarget) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
-	plan := *self.plan
-	plan.MemberId = memberId
-	return &plan, nil
+	self.planCount += 1
+	if self.changePlan != nil && self.planCount == 2 {
+		self.changePlan(self.plan)
+	}
+	return self.planOf(memberId), nil
 }
 
-func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error) {
+func (self *testUrAdminMembersTarget) planOf(memberId sidecar.Id) *sidecar.MemberRevokePlan {
+	plan := *self.plan
+	plan.MemberId = memberId
+	return &plan
+}
+
+func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id, planId string) (*sidecar.MemberRevocation, error) {
+	if planId != self.planOf(memberId).PlanId() {
+		return nil, sidecar.ErrMemberPlanChanged
+	}
 	self.signs = append(self.signs, memberId)
 	if self.pending {
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
@@ -227,6 +241,22 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", memberId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "its post goes again") {
 		t.Fatalf("a pending MemberRevoke: exit %d: %s", code, stdout.String())
+	}
+}
+
+// A plan that changed while the person read it denies and signs nothing, and says so.
+func TestAdminMembersRemoveOfAChangedPlanDoesNothing(t *testing.T) {
+	target := &testUrAdminMembersTarget{
+		plan:       &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1, DeviceIds: []sidecar.Id{sidecar.NewId()}},
+		changePlan: func(plan *sidecar.MemberRevokePlan) { plan.DeviceIds = append(plan.DeviceIds, sidecar.NewId()) },
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", sidecar.NewId().String()})
+	if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), sidecar.ErrMemberPlanChanged.Error()) {
+		t.Fatalf("exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
 	}
 }
 

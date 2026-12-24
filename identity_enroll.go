@@ -41,9 +41,6 @@ const sidecarReaderKeyRecordName = "reader_key"
 // The device description an enrollment sends when the credential names none.
 const sidecarDefaultDeviceSpec = "ur"
 
-// A sidecar that a verified SidecarRevoke ended enrolls only as a new sidecar_id, from new state (§5.5).
-var ErrSidecarRevoked = errors.New("this sidecar is revoked")
-
 // A first ReaderKey: a fresh X-Wing seed, which the KEM must take as a private key.
 func newSidecarReaderKeySeed(random io.Reader) ([]byte, error) {
 	seed := make([]byte, 32)

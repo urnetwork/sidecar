@@ -210,8 +210,9 @@ type CalendarActionCard struct {
 	SourceSender  string `json:"source_sender,omitempty"`
 	SourceSubject string `json:"source_subject,omitempty"`
 	SourceSnippet string `json:"source_snippet,omitempty"`
-	// What the person should notice on this card, each a sentence.
-	Flags []string `json:"flags,omitempty"`
+	// What the person should notice on this card, and the English sentence of each, in the same order.
+	Warnings []*ApprovalNote `json:"warnings,omitempty"`
+	Flags    []string        `json:"flags,omitempty"`
 }
 
 // Kind 25's cards on an approver's device (see the file header).
@@ -224,11 +225,17 @@ type CalendarActionCards struct {
 	Account string `json:"account,omitempty"`
 	// Who will see the events: field 52's sharing or publishing, else that anyone who can see the calendar will.
 	Audience string `json:"audience"`
+	// ApprovalWordCalendarViewers where Audience is that sentence of ours, which an app says in the person's language;
+	// empty where it is the provider's.
+	AudienceWord string `json:"audience_word,omitempty"`
 	// Why this device signs nothing (the link changed, or it reads none); empty where the link checked.
-	Changed string                `json:"changed,omitempty"`
-	Events  []*CalendarActionCard `json:"events"`
-	// What the person should notice of the calendar itself, each a sentence.
-	Flags []string `json:"flags,omitempty"`
+	Changed string `json:"changed,omitempty"`
+	// That reason by its id, its English sentence Changed; nil where the link checked.
+	Reason *ApprovalNote         `json:"reason,omitempty"`
+	Events []*CalendarActionCard `json:"events"`
+	// What the person should notice of the calendar itself, and the English sentence of each, in the same order.
+	Warnings []*ApprovalNote `json:"warnings,omitempty"`
+	Flags    []string        `json:"flags,omitempty"`
 }
 
 // The indexes of the events the cards' switches leave on, ascending.
@@ -242,64 +249,72 @@ func (self *CalendarActionCards) Selected() []uint32 {
 	return selected
 }
 
-// A string as a card shows it, flagging one that held characters it escaped.
-func calendarApproveText(flags *[]string, what string, text string) string {
+// Warns of field on the card, once.
+func (self *CalendarActionCard) warn(id string, field string, values ...*ApprovalNoteValue) {
+	addApprovalNote(&self.Warnings, &self.Flags, newApprovalNote(id, calendarEventNumber(self.Index), field, values...))
+}
+
+// A string as the card shows it; hidden is the warning of one that held characters it escaped.
+func (self *CalendarActionCard) text(hidden string, field string, text string) string {
 	if ApprovalUntrustedHidden(text) {
-		calendarApproveFlag(flags, "%s holds characters shown escaped as \\u{...}", what)
+		self.warn(hidden, field)
 	}
 	return ApprovalUntrustedText(text)
 }
 
-// Adds a flag once.
-func calendarApproveFlag(flags *[]string, format string, a ...any) {
-	flag := fmt.Sprintf(format, a...)
-	if !slices.Contains(*flags, flag) {
-		*flags = append(*flags, flag)
+// A description as the card shows it, whole line by line; none for an empty one.
+func (self *CalendarActionCard) lines(hidden string, description string) []string {
+	if description == "" {
+		return nil
 	}
+	if ApprovalUntrustedHidden(strings.ReplaceAll(description, "\n", "")) {
+		self.warn(hidden, ApprovalFieldDescription)
+	}
+	return ApprovalUntrustedLines(description)
 }
 
-// Addresses as a card shows them: the local part escaped, the domain in punycode, a domain that does not convert
-// shown escaped and flagged.
-func calendarApproveAddresses(flags *[]string, what string, addresses []string) []string {
+// Addresses as the card shows them: the local part escaped, the domain in punycode, a domain that does not convert shown
+// escaped with the warning unread.
+func (self *CalendarActionCard) addresses(unread string, field string, addresses []string) []string {
 	shown := []string{}
 	for _, address := range addresses {
 		text, ok := ApprovalUntrustedAddress(address)
 		if !ok {
-			calendarApproveFlag(flags, "%s names %s, whose domain does not convert to punycode", what, text)
+			self.warn(unread, field, approvalContent(ApprovalFieldAddress, text))
 		}
 		shown = append(shown, text)
 	}
 	return shown
 }
 
-// What the provider will mail as a card shows it: what goes, then its recipient's address with the domain in punycode.
-func calendarApproveMails(flags *[]string, what string, mails []string) []string {
+// What the provider will mail as the card shows it: what goes, then its recipient's address with the domain in punycode.
+func (self *CalendarActionCard) mails(mails []string) []string {
 	shown := []string{}
 	for _, mail := range mails {
 		cut := strings.LastIndexByte(mail, ' ')
 		if cut < 0 {
-			shown = append(shown, calendarApproveText(flags, what, mail))
+			shown = append(shown, self.text(ApprovalNoteEventHidden, ApprovalFieldMails, mail))
 			continue
 		}
-		address := calendarApproveAddresses(flags, what, []string{mail[cut+1:]})
-		shown = append(shown, calendarApproveText(flags, what, mail[:cut])+" "+address[0])
+		address := self.addresses(ApprovalNoteEventAddress, ApprovalFieldMails, []string{mail[cut+1:]})
+		shown = append(shown, self.text(ApprovalNoteEventHidden, ApprovalFieldMails, mail[:cut])+" "+address[0])
 	}
 	return shown
 }
 
-// Flags each URL texts hold, whole with its host in punycode (§23.9's Text from a tainted run).
-func calendarApproveUrls(flags *[]string, what string, texts ...string) {
+// Warns of each URL texts hold, whole with its host in punycode (§23.9's Text from a tainted run).
+func (self *CalendarActionCard) links(texts ...string) {
 	for _, text := range texts {
 		for _, found := range calendarApproveUrlsIn(text) {
+			link := approvalContent(ApprovalFieldUrl, ApprovalUntrustedText(found))
 			host, ok := ApprovalUntrustedUrlHost(found)
 			switch {
 			case host == "":
-				calendarApproveFlag(flags, "%s holds the link %s, which names no host this device can read", what, ApprovalUntrustedText(found))
+				self.warn(ApprovalNoteEventLinkUnknown, "", link)
 			case !ok:
-				calendarApproveFlag(flags, "%s holds the link %s, whose host does not convert to punycode", what, ApprovalUntrustedText(found))
+				self.warn(ApprovalNoteEventLinkHost, "", link)
 			default:
-				calendarApproveFlag(flags, "%s holds the link %s, to host %s, which the calendar's apps may show as a link", what,
-					ApprovalUntrustedText(found), host)
+				self.warn(ApprovalNoteEventLink, "", link, approvalContent(ApprovalFieldHost, host))
 			}
 		}
 	}
@@ -328,92 +343,91 @@ func NewCalendarActionCards(action *StoredCanonicalAction) *CalendarActionCards 
 	}
 	fields := action.Action
 	cards := &CalendarActionCards{
-		Label:    ApprovalUntrustedText(fields.GetCalendarLabel()),
-		Name:     ApprovalUntrustedText(fields.GetCalendarName()),
-		Audience: calendarApproveAnyone,
-		Events:   []*CalendarActionCard{},
+		Label:        ApprovalUntrustedText(fields.GetCalendarLabel()),
+		Name:         ApprovalUntrustedText(fields.GetCalendarName()),
+		Audience:     calendarApproveAnyone,
+		AudienceWord: ApprovalWordCalendarViewers,
+		Events:       []*CalendarActionCard{},
 	}
 	host, ok := ApprovalUntrustedHost(fields.GetCalendarHost())
 	cards.Host = host
 	if !ok {
-		calendarApproveFlag(&cards.Flags, "the calendar's host %s does not convert to punycode", host)
+		addApprovalNote(&cards.Warnings, &cards.Flags, newApprovalNote(ApprovalNoteCalendarHost, 0, ApprovalFieldHost, approvalContent(ApprovalFieldHost, host)))
 	}
 	if audience := fields.GetCalendarAudience(); audience != "" {
-		cards.Audience = ApprovalUntrustedText(audience)
+		cards.Audience, cards.AudienceWord = ApprovalUntrustedText(audience), ""
 	}
 	for i, event := range fields.GetCalendarEvents() {
-		what := fmt.Sprintf("event %d", calendarEventNumber(uint32(i)))
 		card := &CalendarActionCard{Index: uint32(i), On: true, Operation: calendarApproveOperations[event.GetOperation()]}
-		flags := &card.Flags
 		if card.Operation == "" {
 			card.Operation = "operation " + strconv.FormatUint(uint64(event.GetOperation()), 10)
 		}
-		card.Uid = calendarApproveText(flags, what+"'s uid", event.GetUid())
-		card.Occurrence = calendarApproveText(flags, what+"'s occurrence", event.GetOccurrence())
-		card.Expected = calendarApproveText(flags, what+"'s expected revision", event.GetExpected())
-		card.Title = calendarApproveText(flags, what+"'s title", event.GetTitle())
-		card.Start = calendarApproveText(flags, what+"'s start", event.GetStart())
-		card.End = calendarApproveText(flags, what+"'s end", event.GetEnd())
-		card.Zone = calendarApproveText(flags, what+"'s zone", event.GetZone())
+		text := func(field string, text string) string { return card.text(ApprovalNoteEventHidden, field, text) }
+		card.Uid = text(ApprovalFieldEventId, event.GetUid())
+		card.Occurrence = text(ApprovalFieldOccurrence, event.GetOccurrence())
+		card.Expected = text(ApprovalFieldRevision, event.GetExpected())
+		card.Title = text(ApprovalFieldTitle, event.GetTitle())
+		card.Start = text(ApprovalFieldStart, event.GetStart())
+		card.End = text(ApprovalFieldEnd, event.GetEnd())
+		card.Zone = text(ApprovalFieldZone, event.GetZone())
 		card.AllDay = event.GetAllDay()
-		card.Recurrence = calendarApproveText(flags, what+"'s recurrence", event.GetRecurrence())
-		card.Location = calendarApproveText(flags, what+"'s location", event.GetLocation())
+		card.Recurrence = text(ApprovalFieldRecurrence, event.GetRecurrence())
+		card.Location = text(ApprovalFieldLocation, event.GetLocation())
 		for _, reminder := range event.GetReminders() {
-			card.Reminders = append(card.Reminders, calendarApproveText(flags, what+"'s reminders", reminder))
+			card.Reminders = append(card.Reminders, text(ApprovalFieldReminders, reminder))
 		}
-		card.Attendees = calendarApproveAddresses(flags, what+"'s attendees", event.GetAttendees())
-		card.Mails = calendarApproveMails(flags, what+"'s mail", event.GetMails())
-		if description := event.GetDescription(); description != "" {
-			if ApprovalUntrustedHidden(strings.ReplaceAll(description, "\n", "")) {
-				calendarApproveFlag(flags, "%s's description holds characters shown escaped as \\u{...}", what)
-			}
-			card.Description = ApprovalUntrustedLines(description)
-		}
-		calendarApproveUrls(flags, what+"'s text", event.GetTitle(), event.GetLocation(), event.GetDescription())
+		card.Attendees = card.addresses(ApprovalNoteEventAddress, ApprovalFieldAttendees, event.GetAttendees())
+		card.Mails = card.mails(event.GetMails())
+		card.Description = card.lines(ApprovalNoteEventHidden, event.GetDescription())
+		card.links(event.GetTitle(), event.GetLocation(), event.GetDescription())
 		if before := event.GetBefore(); before != nil {
+			text := func(field string, text string) string { return card.text(ApprovalNoteEventHiddenBefore, field, text) }
 			card.Before = &CalendarActionCardBefore{
-				Title:      calendarApproveText(flags, what+"'s title before", before.GetTitle()),
-				Start:      calendarApproveText(flags, what+"'s start before", before.GetStart()),
-				End:        calendarApproveText(flags, what+"'s end before", before.GetEnd()),
-				Zone:       calendarApproveText(flags, what+"'s zone before", before.GetZone()),
-				AllDay:     before.GetAllDay(),
-				Recurrence: calendarApproveText(flags, what+"'s recurrence before", before.GetRecurrence()),
-				Location:   calendarApproveText(flags, what+"'s location before", before.GetLocation()),
-				Attendees:  calendarApproveAddresses(flags, what+"'s attendees before", before.GetAttendees()),
+				Title:       text(ApprovalFieldTitle, before.GetTitle()),
+				Start:       text(ApprovalFieldStart, before.GetStart()),
+				End:         text(ApprovalFieldEnd, before.GetEnd()),
+				Zone:        text(ApprovalFieldZone, before.GetZone()),
+				AllDay:      before.GetAllDay(),
+				Recurrence:  text(ApprovalFieldRecurrence, before.GetRecurrence()),
+				Location:    text(ApprovalFieldLocation, before.GetLocation()),
+				Attendees:   card.addresses(ApprovalNoteEventAddressBefore, ApprovalFieldAttendees, before.GetAttendees()),
+				Description: card.lines(ApprovalNoteEventHiddenBefore, before.GetDescription()),
 			}
 			for _, reminder := range before.GetReminders() {
-				card.Before.Reminders = append(card.Before.Reminders, calendarApproveText(flags, what+"'s reminders before", reminder))
-			}
-			if description := before.GetDescription(); description != "" {
-				card.Before.Description = ApprovalUntrustedLines(description)
+				card.Before.Reminders = append(card.Before.Reminders, text(ApprovalFieldReminders, reminder))
 			}
 		}
-		card.Source = calendarApproveText(flags, what+"'s source", event.GetSource())
+		card.Source = text(ApprovalFieldSource, event.GetSource())
 		cards.Events = append(cards.Events, card)
 	}
 	return cards
+}
+
+// The reason this device signs nothing: an ApprovalNote* id and its English sentence.
+func (self *CalendarActionCards) refuse(id string, reason string) {
+	self.Changed, self.Reason = reason, approvalNoteSaying(id, reason)
 }
 
 // Checks cards' link against targets, this device's own copy of the member's links: the account where it checks, the
 // reason it changed where it does not.
 func (self *CalendarActionCards) check(ctx context.Context, targets ApprovalCalendarTargets, action *StoredCanonicalAction) {
 	if targets == nil {
-		self.Changed = calendarApproveNoLinks
+		self.refuse(ApprovalNoteCalendarLinkUnread, calendarApproveNoLinks)
 		return
 	}
 	repoId, err := IdFromBytes(action.Action.GetCalendarLink())
 	if err != nil {
-		self.Changed = calendarApproveLinkGone
+		self.refuse(ApprovalNoteCalendarLinkGone, calendarApproveLinkGone)
 		return
 	}
 	link, err := targets.ApprovalCalendarLink(ctx, repoId)
 	switch {
 	case errors.Is(err, ErrCalendarApproveLinkGone):
-		self.Changed = calendarApproveLinkGone
+		self.refuse(ApprovalNoteCalendarLinkGone, calendarApproveLinkGone)
 	case err != nil || link == nil:
-		self.Changed = calendarApproveLinkUnread
+		self.refuse(ApprovalNoteCalendarLinkUnread, calendarApproveLinkUnread)
 	case len(link.Target) == 0 || !bytes.Equal(link.Target, action.Action.GetCalendarTarget()):
-		self.Changed = calendarApproveLinkChanged
+		self.refuse(ApprovalNoteCalendarLinkChanged, calendarApproveLinkChanged)
 	default:
 		self.Account = ApprovalUntrustedText(link.Account)
 	}
@@ -438,7 +452,7 @@ func calendarApproveSender(from string) string {
 	return shown
 }
 
-// The message each event cites, read once from sources and shown on its card, with the flags its text gives the event
+// The message each event cites, read once from sources and shown on its card, with the warnings its text gives the event
 // (the file header's source row). Once the mail does not answer in time no more of it is read, so a render waits out one
 // timeout at most.
 func (self *CalendarActionCards) cite(ctx context.Context, sources ApprovalCalendarSources, action *StoredCanonicalAction) {
@@ -457,20 +471,20 @@ func (self *CalendarActionCards) cite(ctx context.Context, sources ApprovalCalen
 			timedOut = errors.Is(err, ErrApprovalCalendarSourceTimeout)
 			read[messageId] = source
 		}
-		card, what := self.Events[i], fmt.Sprintf("event %d", calendarEventNumber(uint32(i)))
+		card := self.Events[i]
 		if source == nil {
-			calendarApproveFlag(&card.Flags, "%s cites a message this device could not read", what)
+			card.warn(ApprovalNoteEventSourceUnread, ApprovalFieldSource)
 			continue
 		}
 		card.SourceSender = calendarApproveSender(source.Sender)
 		card.SourceSubject, card.SourceSnippet = ApprovalUntrustedText(source.Subject), ApprovalUntrustedText(source.Snippet)
 		text := strings.ToLower(source.Subject + "\n" + source.Text)
 		if title := event.GetTitle(); title != "" && !strings.Contains(text, strings.ToLower(title)) {
-			calendarApproveFlag(&card.Flags, "%s's title is not in the message the agent cites", what)
+			card.warn(ApprovalNoteEventSourceTitle, ApprovalFieldTitle)
 		}
 		for _, found := range calendarApproveUrlsIn(event.GetLocation()) {
 			if !strings.Contains(text, strings.ToLower(found)) {
-				calendarApproveFlag(&card.Flags, "%s's location holds a link that is not in the message the agent cites", what)
+				card.warn(ApprovalNoteEventSourceLocation, ApprovalFieldLocation)
 				break
 			}
 		}
@@ -546,11 +560,11 @@ func (self *CalendarActionCards) into(render *ApprovalRender) {
 	if render == nil || render.Compute == nil {
 		return
 	}
-	render.Compute.Withheld = slices.DeleteFunc(render.Compute.Withheld, func(reason string) bool {
-		return reason == approvalComputeCalendarCardsWithheld
+	render.Compute.Withheld = slices.DeleteFunc(render.Compute.Withheld, func(reason *ApprovalNote) bool {
+		return reason.Text == approvalComputeCalendarCardsWithheld
 	})
-	if self.Changed != "" && !slices.Contains(render.Compute.Withheld, self.Changed) {
-		render.Compute.Withheld = append(render.Compute.Withheld, self.Changed)
+	if self.Reason != nil {
+		render.Compute.Withheld = approvalNotesWith(render.Compute.Withheld, self.Reason)
 	}
 	account := "(not read on this device)"
 	if self.Account != "" {
@@ -560,15 +574,13 @@ func (self *CalendarActionCards) into(render *ApprovalRender) {
 		&ApprovalRenderField{Name: "calendar.account", Value: account},
 		&ApprovalRenderField{Name: "calendar.audience", Value: self.Audience},
 	)
-	flags := slices.Clone(self.Flags)
+	flags := slices.Clone(self.Warnings)
 	for _, card := range self.Events {
 		render.Fields = append(render.Fields, &ApprovalRenderField{Name: fmt.Sprintf("calendar_events[%d].card", calendarEventNumber(card.Index)), Value: card.line()})
-		flags = append(flags, card.Flags...)
+		flags = append(flags, card.Warnings...)
 	}
 	for _, flag := range flags {
-		if !slices.Contains(render.Compute.Flags, flag) {
-			render.Compute.Flags = append(render.Compute.Flags, flag)
-		}
+		render.Compute.Flags = approvalNotesWith(render.Compute.Flags, flag)
 	}
 	render.Meaning = fmt.Sprintf("Write %d events to calendar %s at %s through link %s, each event on its own card with its switch, every switch on: an approval writes the events left on and answers declined for the rest",
 		len(self.Events), self.Name, self.Host, self.Label)

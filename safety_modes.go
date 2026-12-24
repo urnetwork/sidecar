@@ -350,7 +350,7 @@ func safetyApprovalModeChange(mode string, turnsAutoOn bool) MemberHarnessConfig
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
 		}
-		if previous == mode {
+		if previous == mode && !config.isUnanswered(harnessApprovalsKey) {
 			return nil, nil
 		}
 		if mode == safetyApprovalModeAuto && !turnsAutoOn {
@@ -590,10 +590,14 @@ func safetyApprovalAcknowledged(config *MemberHarnessConfigRead, version uint32)
 	return ack.Gap == "" && ack.Versions[safetyApprovalDisclosureId] == version
 }
 
-// Returns the stored preference, or its default where the key is absent.
+// Returns the stored preference, or its default where the key is absent: auto, and ask where an older version nobody
+// read may hold one.
 func safetyApprovalMode(config *MemberHarnessConfigRead) (string, error) {
 	raw, present := config.Key(harnessApprovalsKey)
 	if !present {
+		if config.isUnanswered(harnessApprovalsKey) {
+			return safetyApprovalModeAsk, nil
+		}
 		return safetyApprovalModeAuto, nil
 	}
 	return parseSafetyApprovalMode(raw)

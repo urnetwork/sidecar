@@ -269,7 +269,7 @@ func TestConfigSequencerClientRestoresThePinnedRun(t *testing.T) {
 	if err := holder.RequireRestore(ctx, id, read.Tip); err != nil {
 		t.Fatal(err)
 	}
-	client := sidecar.NewConfigSequencerClient(sidecar.NewConfigLogRoutes(holder, id, nil), sidecar.ConfigLogCaller{
+	client := sidecar.NewConfigSequencerClient(sidecar.NewConfigLogRoutes(holder, id, configLogTestHolder(fixture.World.OwnerSidecarId())), sidecar.ConfigLogCaller{
 		SidecarId: fixture.World.OwnerSidecarId(),
 	})
 	if _, err := client.PostConfigDelta(ctx, fixture.World.MemberAdmit()); !errors.Is(err, sidecar.ErrConfigRestoreRequired) {
@@ -300,7 +300,7 @@ func TestConfigSequencerRoutesRestoreFullAndPinsOnlyWitnesses(t *testing.T) {
 	if err := core.RequireRestore(ctx, id, witnesses.projection.Tip); err != nil {
 		t.Fatal(err)
 	}
-	routes := sidecar.NewConfigLogRoutes(core, id, nil)
+	routes := sidecar.NewConfigLogRoutes(core, id, configLogTestHolder(world.OwnerSidecarId()))
 	owner := sidecar.NewConfigSequencerClient(routes, sidecar.ConfigLogCaller{SidecarId: world.OwnerSidecarId()})
 	phone := &sidecar.StoragePeer{
 		NetworkId: id, ClientId: sidecar.NewId(), SidecarId: witnesses.phoneId,
@@ -432,7 +432,7 @@ func TestConfigSequencerRoutesRestoreUsesNewerStanding(t *testing.T) {
 			if state, err := witnesses.core.State(ctx, id); err != nil || state == nil || state.Suspended(phone.SidecarId) == scenario.lifted {
 				t.Fatalf("the tail did not change suspension: %v", err)
 			}
-			routes := sidecar.NewConfigLogRoutes(holder, id, nil)
+			routes := sidecar.NewConfigLogRoutes(holder, id, configLogTestHolder(world.OwnerSidecarId()))
 			owner := sidecar.NewConfigSequencerClient(routes, sidecar.ConfigLogCaller{SidecarId: world.OwnerSidecarId()})
 			postPins := func(peer *sidecar.StoragePeer) *httptest.ResponseRecorder {
 				return postConfigLogTestPins(t, routes, peer, live.SignedGenesis, witnesses.pins)
@@ -483,4 +483,11 @@ func TestConfigSequencerRoutesRestoreUsesNewerStanding(t *testing.T) {
 			}
 		}(t)
 	}
+}
+
+// The default route settings of a store that device holds.
+func configLogTestHolder(holderId sidecar.Id) *sidecar.ConfigLogRouteSettings {
+	settings := sidecar.DefaultConfigLogRouteSettings()
+	settings.HolderId = func() sidecar.Id { return holderId }
+	return settings
 }
