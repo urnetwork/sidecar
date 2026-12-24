@@ -88,7 +88,9 @@ func (self *harnessTestApprovals) Status(approvalId Id) (*ApprovalStatus, error)
 
 func (self *harnessTestApprovals) Render(approvalId Id) (*ApprovalRender, error) {
 	return &ApprovalRender{ApprovalId: approvalId, Kind: SidecarActionAliasCreate, KindName: "alias_create",
-		Fields: []*ApprovalRenderField{{Name: "alias", Value: "ada"}}}, nil
+		Fields: []*ApprovalRenderField{{Name: "alias", Value: "ada"}},
+		Lines: []*ApprovalLine{{Id: ApprovalFieldAddress, Name: "alias", Values: []*ApprovalNoteValue{
+			{Id: ApprovalFieldAddress, Kind: ApprovalValueContent, Text: "ada"}}}}}, nil
 }
 
 // Files the request a gate waits on.
@@ -276,6 +278,10 @@ func TestHarnessAuthorizeWaitsForDecisionThenReserves(t *testing.T) {
 	pending.Decode("text", &text)
 	if !strings.Contains(text, "alias_create") || !strings.Contains(text, "alias: ada") {
 		t.Fatalf("approval_pending's text: %q", text)
+	}
+	page := &ApprovalPage{}
+	if !pending.Decode("page", page) || !page.Worded(nil) || page.Subject != "ada" || len(page.Lines) == 0 {
+		t.Fatalf("approval_pending's page: %+v", page)
 	}
 	evidence := []string{}
 	pending.Decode("evidence", &evidence)

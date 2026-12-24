@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -246,5 +247,53 @@ func TestHarnessHostBackgroundResumesFromWhereItLeft(t *testing.T) {
 	last := router.made()[0].Messages
 	if text := last[len(last)-1].Text(); text != "work" {
 		t.Fatalf("the resumed call's last message: %q", text)
+	}
+}
+
+// On a phone something may ask for the Harness before the app has set its host. The runs it held open wait for that, and
+// then make their workspaces in the app's directory, under the phone's cap.
+func TestHarnessRunsReopenOnceTheAppSetsItsHost(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+	router.script(harnessTextCall("done"))
+	if err := agent.Prompt(context.Background(), "begin", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: filepath.Join(t.TempDir(), "absent"), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if reopened, err := restarted.reopenHosted(ended, true); !errors.Is(err, context.Canceled) || len(reopened) != 0 {
+		t.Fatalf("before the host: %d runs, %v", len(reopened), err)
+	}
+	type outcome struct {
+		agents []HarnessAgent
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		agents, err := restarted.reopenHosted(context.Background(), true)
+		done <- outcome{agents: agents, err: err}
+	}()
+	directory := t.TempDir()
+	restarted.SetHost(&harnessTestHost{directory: directory, mobile: true, foreground: true})
+	reopened := <-done
+	if reopened.err != nil || len(reopened.agents) != 1 {
+		t.Fatalf("after the host: %d runs, %v", len(reopened.agents), reopened.err)
+	}
+	workspace := reopened.agents[0].(*harnessAgent).workspace
+	if filepath.Dir(workspace.HostPath()) != directory || workspace.CapByteCount() != restarted.Settings().WorkspacePhoneByteCount {
+		t.Errorf("a workspace of %d bytes outside the app's directory", workspace.CapByteCount())
 	}
 }

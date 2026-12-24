@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 package sidecar
 
@@ -193,14 +193,22 @@ type ConnectionServiceDisclosure struct {
 
 // Shows service choices for the consenting member's platform under the two locally verified policies.
 func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedService, error) {
-	return readConnectionServices(self, ctx, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
+	return readConnectionServices(self, ctx, false, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
+		return services, nil
+	})
+}
+
+// The services the network lets its members connect, whether or not this device's platform can connect them: what a
+// device that connects none names the member's connections by.
+func (self *Sidecar) ConnectionServicesAnywhere(ctx context.Context) ([]*ServiceListedService, error) {
+	return readConnectionServices(self, ctx, true, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
 		return services, nil
 	})
 }
 
 // Shows permitted service choices with their disclosure text from the same verified compute policy.
 func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, locale string) ([]*ConnectionServiceWithDisclosure, error) {
-	return readConnectionServices(self, ctx, func(services []*ServiceListedService, policy *ComputePolicy) ([]*ConnectionServiceWithDisclosure, error) {
+	return readConnectionServices(self, ctx, false, func(services []*ServiceListedService, policy *ComputePolicy) ([]*ConnectionServiceWithDisclosure, error) {
 		if policy == nil {
 			return nil, ErrComputeDisclosurePolicyUnavailable
 		}
@@ -247,8 +255,8 @@ func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, loca
 }
 
 // Reads and projects one catalogue between two checks of the consenting owner, ACL and release policy.
-// Browsing needs neither a connection record nor a running transport.
-func readConnectionServices[T any](self *Sidecar, ctx context.Context, project func([]*ServiceListedService, *ComputePolicy) ([]T, error)) ([]T, error) {
+// Browsing needs neither a connection record nor a running transport. anywhere takes in what another platform connects.
+func readConnectionServices[T any](self *Sidecar, ctx context.Context, anywhere bool, project func([]*ServiceListedService, *ComputePolicy) ([]T, error)) ([]T, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -275,7 +283,7 @@ func readConnectionServices[T any](self *Sidecar, ctx context.Context, project f
 		policy = policyStore.Newest()
 		view := NewComputePolicyView(installed.local.Compute, scope.configState.AuthFeatureOn(AuthFeatureComputePolicy))
 		var services []*ServiceListedService
-		services, readErr = connectionListedServices(view, scope.platform, policy, store.settings)
+		services, readErr = connectionListedServices(view, scope.platform, anywhere, policy, store.settings)
 		if readErr == nil {
 			rows, readErr = project(services, policy)
 		}
@@ -299,7 +307,7 @@ func readConnectionServices[T any](self *Sidecar, ctx context.Context, project f
 }
 
 // Projects the signed catalogue in its original order, without exposing the definition's operational fields.
-func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatform, policy *ComputePolicy, settings *OauthSettings) ([]*ServiceListedService, error) {
+func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatform, anywhere bool, policy *ComputePolicy, settings *OauthSettings) ([]*ServiceListedService, error) {
 	services := []*ServiceListedService{}
 	if policy == nil {
 		return services, nil
@@ -309,7 +317,7 @@ func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatfo
 		return nil, err
 	}
 	for _, definition := range definitions.List() {
-		if !view.AllowsService(definition.Id) || connectionClientFor(definition, platform) == nil {
+		if !view.AllowsService(definition.Id) || !anywhere && connectionClientFor(definition, platform) == nil {
 			continue
 		}
 		service := &ServiceListedService{

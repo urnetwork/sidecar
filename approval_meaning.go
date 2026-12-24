@@ -1,0 +1,210 @@
+//go:build !ios_extension
+
+// What approving a request does, as sentences an app says in the person's language (owner decision 1161), each a note by
+// its id with no value in it: whom, where and how much stand on the lines (approval_lines.go), so that a name or an
+// address somebody else chose is never part of our sentence. ApprovalRender.Meaning says the same in the terminal, in
+// one English sentence with the values in it.
+//
+// Values nothing changes. Safe for concurrent use. On every leg but the ios_extension legs, as the render is.
+
+package sidecar
+
+import (
+	"encoding/hex"
+	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The ids of what approving does.
+const (
+	// A device that waits to join the network, which is no request of the record (ApprovalAdmissionMeaning).
+	ApprovalNoteDoesAdmitDevice = "does_admit_device"
+	// The program's schedule asks, whatever the act is.
+	ApprovalNoteDoesScheduled = "does_scheduled"
+	// Mail: it is sent, an address is made, a list is left, and mail goes to a server that can't prove who it is.
+	ApprovalNoteDoesSendMail       = "does_send_mail"
+	ApprovalNoteDoesCreateAddress  = "does_create_address"
+	ApprovalNoteDoesUnsubscribe    = "does_unsubscribe"
+	ApprovalNoteDoesMailUnverified = "does_mail_unverified"
+	// What leaves for a web page, an agent, a command or a service.
+	ApprovalNoteDoesOpenAddress  = "does_open_address"
+	ApprovalNoteDoesSendEnclave  = "does_send_enclave"
+	ApprovalNoteDoesSendMember   = "does_send_member"
+	ApprovalNoteDoesSendDevice   = "does_send_device"
+	ApprovalNoteDoesAttachedTask = "does_attached_task"
+	ApprovalNoteDoesCallService  = "does_call_service"
+	ApprovalNoteDoesSendReviewed = "does_send_reviewed"
+	// A DNS record: a write takes the place of every value its name and type had, and a delete leaves none of them.
+	ApprovalNoteDoesSetRecord    = "does_set_record"
+	ApprovalNoteDoesDeleteRecord = "does_delete_record"
+	// A budget, and a calendar's events.
+	ApprovalNoteDoesRaiseBudget = "does_raise_budget"
+	ApprovalNoteDoesWriteEvents = "does_write_events"
+	// How a device reaches the internet from then on, and what else that asks of it.
+	ApprovalNoteDoesInternetOpen   = "does_internet_open"
+	ApprovalNoteDoesInternetExits  = "does_internet_exits"
+	ApprovalNoteDoesInternetKept   = "does_internet_kept"
+	ApprovalNoteDoesInternetNone   = "does_internet_none"
+	ApprovalNoteDoesInternetChange = "does_internet_change"
+	ApprovalNoteDoesInternetAfter  = "does_internet_after"
+	// Access between two networks, by which of them reaches the other, and to a device's agents.
+	ApprovalNoteDoesShareOut     = "does_share_out"
+	ApprovalNoteDoesShareIn      = "does_share_in"
+	ApprovalNoteDoesManageAgents = "does_manage_agents"
+	// An enclave: it is made, in the person's own cloud account where it names a region, and for an import; it reaches
+	// the internet straight; it is deleted.
+	ApprovalNoteDoesCreateEnclave = "does_create_enclave"
+	ApprovalNoteDoesOwnCloud      = "does_own_cloud"
+	ApprovalNoteDoesPriceUnknown  = "does_price_unknown"
+	ApprovalNoteDoesImport        = "does_import"
+	ApprovalNoteDoesStraight      = "does_straight"
+	ApprovalNoteDoesDeleteEnclave = "does_delete_enclave"
+	// A message to support, a program shared or run by the clock, and open work finished.
+	ApprovalNoteDoesSupport      = "does_support"
+	ApprovalNoteDoesShareProgram = "does_share_program"
+	ApprovalNoteDoesSchedule     = "does_schedule"
+	ApprovalNoteDoesFinishWork   = "does_finish_work"
+)
+
+// The English sentences by id.
+var approvalMeaningSentences = map[string]string{
+	ApprovalNoteDoesAdmitDevice:    "The new device gets access to your network. Approve only if it shows the same safety number.",
+	ApprovalNoteDoesScheduled:      "The program's schedule asks for your approval here.",
+	ApprovalNoteDoesSendMail:       "Approving sends this email.",
+	ApprovalNoteDoesCreateAddress:  "Approving creates this address.",
+	ApprovalNoteDoesUnsubscribe:    "This asks the list to stop its mail to the address the message came to. The list learns nothing else, not even your IP address.",
+	ApprovalNoteDoesMailUnverified: "Mail to this domain is sent even though its server can't prove who it is. Someone in between could read it.",
+	ApprovalNoteDoesSetRecord:      "This replaces every record that has this name and type.",
+	ApprovalNoteDoesDeleteRecord:   "This deletes every record that has this name and type.",
+	ApprovalNoteDoesOpenAddress:    "The agent put this address together itself. The site gets the whole address, with anything the agent wrote into it.",
+	ApprovalNoteDoesSendEnclave:    "This goes into the enclave named here.",
+	ApprovalNoteDoesSendMember:     "This goes to another member's agent.",
+	ApprovalNoteDoesSendDevice:     "This goes to the device named here.",
+	ApprovalNoteDoesAttachedTask:   "The whole task goes to a session on that device. It runs on your plan, with that device's permissions.",
+	ApprovalNoteDoesCallService:    "This goes to a service you connected, as your account.",
+	ApprovalNoteDoesSendReviewed:   "The reviewer didn't pass this. If you approve, it still needs any other approval it usually needs.",
+	ApprovalNoteDoesRaiseBudget:    "Up to the new budget can be spent after this.",
+	ApprovalNoteDoesWriteEvents:    "Approving writes the events whose switch is on, and none of the others.",
+	ApprovalNoteDoesInternetOpen:   "This device can reach the internet through URnetwork again.",
+	ApprovalNoteDoesInternetExits:  "This device reaches the internet only through the exits named here.",
+	ApprovalNoteDoesInternetKept:   "It has to keep its internet access through URnetwork turned on.",
+	ApprovalNoteDoesInternetNone:   "This device can't reach the internet after this.",
+	ApprovalNoteDoesInternetChange: "This changes how this device reaches the internet.",
+	ApprovalNoteDoesInternetAfter:  "It had read content from outside while it couldn't reach the internet.",
+	ApprovalNoteDoesShareOut:       "Your device can reach another network after this.",
+	ApprovalNoteDoesShareIn:        "Another network can reach what is named here after this.",
+	ApprovalNoteDoesManageAgents:   "This device can give tasks to the agents there, steer them and stop them. They spend their sponsor's budget. It can't start new agents or open a shell.",
+	ApprovalNoteDoesCreateEnclave:  "This creates a private machine in the cloud.",
+	ApprovalNoteDoesOwnCloud:       "Your own cloud account is billed for it.",
+	ApprovalNoteDoesPriceUnknown:   "Its price isn't known here.",
+	ApprovalNoteDoesImport:         "It runs what was imported, within the monthly budget named here. While it's stopped, it costs nothing.",
+	ApprovalNoteDoesStraight:       "Its traffic goes to the internet straight from its provider, who can see which addresses it reaches.",
+	ApprovalNoteDoesDeleteEnclave:  "The machine is destroyed with everything on it, and its settings are erased.",
+	ApprovalNoteDoesSupport:        "Approving sends this message to support.",
+	ApprovalNoteDoesShareProgram:   "People who have the link see the program as it is now, not what you change later.",
+	ApprovalNoteDoesSchedule:       "The program runs at these times without asking you, within the limits named here, until it changes.",
+	ApprovalNoteDoesFinishWork:     "Approving merges and pushes this work as the plan here says.",
+}
+
+// The note of an id of what approving does.
+func approvalDoes(id string) *ApprovalNote {
+	return approvalNoteSaying(id, approvalMeaningSentences[id])
+}
+
+// What letting in a device that waits does, for the page of its admission, which has no action to render.
+func ApprovalAdmissionMeaning() *ApprovalNote {
+	return approvalDoes(ApprovalNoteDoesAdmitDevice)
+}
+
+// What approving request does, the sentences in the order they are said; none for a kind whose name says it: a file.
+// detail is what version 5's sealed detail opened to, nil where it did not.
+func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.CanonicalActionDetail5) []*ApprovalNote {
+	action := request.Action.Action
+	ids := []string{}
+	add := func(id string, said bool) {
+		if said {
+			ids = append(ids, id)
+		}
+	}
+	add(ApprovalNoteDoesScheduled, approvalScheduledScope(action))
+	switch kind := SidecarActionKind(action.GetKind()); kind {
+	case SidecarActionMail:
+		add(ApprovalNoteDoesSendMail, request.Request.GetVersion() == approvalRequestVersion3)
+	case SidecarActionAliasCreate:
+		add(ApprovalNoteDoesCreateAddress, request.Request.GetVersion() == approvalRequestVersion3)
+	case SidecarActionMailUnsubscribe:
+		add(ApprovalNoteDoesUnsubscribe, true)
+	case SidecarActionMailTlsUnauthenticated:
+		add(ApprovalNoteDoesMailUnverified, true)
+	case SidecarActionDnsSet:
+		add(ApprovalNoteDoesSetRecord, true)
+	case SidecarActionDnsDelete:
+		add(ApprovalNoteDoesDeleteRecord, true)
+	case SidecarActionFetchUnlistedUrl:
+		add(ApprovalNoteDoesOpenAddress, !approvalScheduledScope(action))
+	case SidecarActionTaintedSend:
+		switch {
+		case action.GetDeviceAction() != nil:
+			add(ApprovalNoteDoesAttachedTask, true)
+		case action.GetEnclave() != nil:
+			add(ApprovalNoteDoesSendEnclave, true)
+		case len(action.GetSend().GetTargetMemberId()) != 0:
+			add(ApprovalNoteDoesSendMember, true)
+		default:
+			add(ApprovalNoteDoesSendDevice, true)
+		}
+	case SidecarActionServiceWrite:
+		add(ApprovalNoteDoesCallService, true)
+	case SidecarActionDeliveryReview:
+		add(ApprovalNoteDoesSendReviewed, true)
+	case SidecarActionComputeBudgetRaise:
+		add(ApprovalNoteDoesRaiseBudget, true)
+	case SidecarActionCalendarWrite:
+		add(ApprovalNoteDoesWriteEvents, true)
+	case SidecarActionEgressChange:
+		mode := bridge.BridgeEgressMode(action.GetEgressMode())
+		says := map[bridge.BridgeEgressMode]string{
+			bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO:  ApprovalNoteDoesInternetOpen,
+			bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS: ApprovalNoteDoesInternetExits,
+			bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE:  ApprovalNoteDoesInternetNone,
+		}
+		add(says[mode], says[mode] != "")
+		add(ApprovalNoteDoesInternetChange, says[mode] == "")
+		add(ApprovalNoteDoesInternetKept, says[mode] == ApprovalNoteDoesInternetExits && action.GetRequireDefaultEgress())
+		add(ApprovalNoteDoesInternetAfter, action.GetTookTainted())
+	case SidecarActionForward:
+		if share := action.GetShareNetworkId(); len(share) != 0 {
+			// its outbound half names the other network as the only destination
+			out := !slices.ContainsFunc(action.GetGrantDst(), func(dst string) bool { return dst != "network:"+hex.EncodeToString(share) })
+			add(ApprovalNoteDoesShareOut, out)
+			add(ApprovalNoteDoesShareIn, !out)
+		}
+	case SidecarActionAccessRequest:
+		add(ApprovalNoteDoesManageAgents, aclHarnessGrantAction(action))
+	case SidecarActionEnclaveCreate:
+		enclave := action.GetEnclave()
+		add(ApprovalNoteDoesCreateEnclave, true)
+		add(ApprovalNoteDoesOwnCloud, enclave.GetRegion() != "")
+		add(ApprovalNoteDoesPriceUnknown, enclave.GetRegion() != "" && enclave.GetPricePerHour() == 0)
+		add(ApprovalNoteDoesImport, detail.GetImport() != nil)
+	case SidecarActionEnclaveEgressDirect:
+		add(ApprovalNoteDoesStraight, true)
+	case SidecarActionEnclaveDelete:
+		add(ApprovalNoteDoesDeleteEnclave, true)
+	case SidecarActionSupportSend:
+		add(ApprovalNoteDoesSupport, true)
+	case SidecarActionProgramShare:
+		add(ApprovalNoteDoesShareProgram, true)
+	case SidecarActionProgramSchedule:
+		add(ApprovalNoteDoesSchedule, true)
+	case SidecarActionThreadsFinish:
+		add(ApprovalNoteDoesFinishWork, true)
+	}
+	notes := make([]*ApprovalNote, 0, len(ids))
+	for _, id := range ids {
+		notes = append(notes, approvalDoes(id))
+	}
+	return notes
+}

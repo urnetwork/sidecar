@@ -357,6 +357,14 @@ func (self *Sidecar) dropRecoveryRecord(secrets SidecarSecrets) error {
 	return secrets.Delete(sidecarRecoveryRecordName)
 }
 
+// Takes a filing's record back: the ended one it replaced is kept again, nil for none.
+func (self *Sidecar) undoRecoveryRecord(secrets SidecarSecrets, ended *sidecarRecoveryRecord) error {
+	if ended == nil {
+		return self.dropRecoveryRecord(secrets)
+	}
+	return self.keepRecoveryRecord(secrets, ended)
+}
+
 // Notes api's answer to a statement's post where it is the one this device's recovery filed: the entry that carries it,
 // or 0 for a refusal. Called before the statement leaves the pending records, so a kill between the two posts it again.
 func (self *Sidecar) noteRecoveryPosted(statementId string, landedAt uint64) {
@@ -683,7 +691,7 @@ func recoveryCatchUp(ctx context.Context, authority SidecarAuthority) {
 // be the person's confirmation, on /dev/tty or in an app's UI (D-CORE-13); a recovery key's statements carry no
 // presence countersignature. Answers where the recovery stands. Refusals: ErrSidecarActMode, ErrSidecarNoIdentity,
 // ErrSidecarActNoAuthority, ErrSidecarRecoveryUnavailable, ErrSidecarRecoveryOtherCode, ErrSidecarRecoveryUnbound,
-// ErrSidecarRecoveryAdmitted, ErrSidecarRecoveryRefused and ErrSidecarActRefused, each with nothing signed or kept;
+// ErrSidecarRecoveryAdmitted, ErrSidecarRecoveryRefused and ErrSidecarActRefused, each with nothing new signed or kept;
 // ErrSidecarRevoked for a device removed since it was let in, and the log's own error where a request that seems over could
 // not be looked up, both with the result and nothing filed;
 // ErrSidecarRecoveryStopped once the anchor failed; and, from an anchor or a pass that could not run, its error, with
@@ -720,14 +728,16 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 	if authority == nil && recoveryArgs != nil && recoveryArgs.JoiningAuthority != nil {
 		authority = recoveryArgs.JoiningAuthority()
 	}
+	// the request that a new one replaces
+	var ended *sidecarRecoveryRecord
 	if record != nil {
 		over, err := self.recoveryOver(ctx, record, authority)
 		if err != nil {
 			return self.recoveryResult(record, authority), err
 		}
 		if over {
-			// filed anew below, under a fresh code too. The old record stays until the new one replaces it
-			record = nil
+			// filed anew below, under a fresh code too. The old record stays until api took the new one
+			record, ended = nil, record
 		}
 	}
 	if record != nil {
@@ -749,7 +759,7 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 
 	var entry *bridge.AuthPin
 	if record == nil {
-		record, entry, err = self.fileRecovery(ctx, identity, secrets, keys, authority, judge, recoveryArgs)
+		record, entry, err = self.fileRecovery(ctx, identity, secrets, keys, authority, judge, recoveryArgs, ended)
 		if err != nil {
 			return nil, err
 		}
@@ -877,7 +887,7 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 // signed, kept with the record and posted. A refusal keeps nothing. Answers the record and where the post landed, nil
 // for a lost answer, which stays pending.
 func (self *Sidecar) fileRecovery(ctx context.Context, identity *SidecarIdentity, secrets SidecarSecrets, keys *RecoveryKeys, authority SidecarAuthority,
-	judge SidecarStatementJudge, recoveryArgs *SidecarRecoveryArgs) (*sidecarRecoveryRecord, *bridge.AuthPin, error) {
+	judge SidecarStatementJudge, recoveryArgs *SidecarRecoveryArgs, ended *sidecarRecoveryRecord) (*sidecarRecoveryRecord, *bridge.AuthPin, error) {
 	if self.admittedBy(authority) {
 		return nil, nil, ErrSidecarRecoveryAdmitted
 	}
@@ -932,15 +942,16 @@ func (self *Sidecar) fileRecovery(ctx context.Context, identity *SidecarIdentity
 		return nil, nil, err
 	}
 	if err := self.keepPendingStatement(pending); err != nil {
-		self.dropRecoveryRecord(secrets)
+		self.undoRecoveryRecord(secrets, ended)
 		return nil, nil, err
 	}
 	testHookBarrier("identity.recover.file.after", identity.SidecarId.String())
 	entry, err := self.postPendingStatement(ctx, pending)
 	if errors.Is(err, ErrSidecarActRefused) {
-		// api refused it at the tip: nothing was filed, and the record goes with the statement
-		if deleteErr := self.dropRecoveryRecord(secrets); deleteErr != nil {
-			return nil, nil, deleteErr
+		// api refused it at the tip: nothing was filed, and the record goes with the statement. One that had ended is kept
+		// again, since a server that hid the log may have let this device in by it
+		if undoErr := self.undoRecoveryRecord(secrets, ended); undoErr != nil {
+			return nil, nil, undoErr
 		}
 		return nil, nil, err
 	}
