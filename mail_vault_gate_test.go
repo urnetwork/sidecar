@@ -366,6 +366,31 @@ func TestEvsExportStopsAtAWithheldLogin(t *testing.T) {
 	newTestMailVaultExport(t, writer, "evs serves the logins again").checkWhole(t, 1)
 }
 
+// A login's file that was empty once takes no other empty file out of a mailbox's export, and none of that file's later
+// versions: every empty file has the same oid.
+func TestEvsExportKeepsEmptyFilesPastAnEmptyLogin(t *testing.T) {
+	writer, _, _ := newEvsTestDropPusher(t)
+	login := MailVaultPath(evsTestId("a login that was empty once"))
+	writer.writeBeside(t, 0, map[string]string{"forward": "mail 1"})
+	writer.writeBeside(t, 0, map[string]string{login: "", "beside": ""})
+	writer.writeBeside(t, 0, map[string]string{"later": ""})
+	writer.writeBeside(t, 0, map[string]string{login: testMailVaultPlanted[0], "beside": "mail 2", "later": "mail 3"})
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+
+	export := newTestMailVaultExport(t, writer, "an empty login")
+	export.checkWhole(t, 1)
+	for _, test := range []struct{ version, content string }{
+		{version: "main~2:beside", content: ""},
+		{version: "main~1:later", content: ""},
+		{version: "main:beside", content: "mail 2"},
+		{version: "main:later", content: "mail 3"},
+	} {
+		if content := evsTestGit(t, export.dir, "show", test.version); content != test.content {
+			t.Errorf("%s holds %q, not %q", test.version, content, test.content)
+		}
+	}
+}
+
 // A program that may write files but not read a login tries to have an export write its password. It moves the login out
 // of vault/, copies it, changes the moved file so that its newest version holds the password still, and drops the history
 // of both places, after which evs withholds every version whose ids said that these files were a login. While evs serves

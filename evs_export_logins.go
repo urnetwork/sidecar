@@ -6,8 +6,9 @@
 // it left them out, and how many stand (EvsExportedRef.Logins).
 //
 // A file is a login's by its place. One moved out of vault/ is left out as well: a later version at another path with
-// a login's file id or git oid, both sealed in the entry's fields, which are opened with none of its content read. A
-// file that stood elsewhere before it came into vault/ was no login then, and its older versions stay.
+// a login's file id or git oid, both sealed in the entry's fields, which are opened with none of its content read. An
+// empty login's oid is no sign of it, since every empty file has that one. A file that stood elsewhere before it came
+// into vault/ was no login then, and its older versions stay.
 //
 // A version whose entry evs withholds, dropped while small enough to stand in its entry, has no fields to open. From the
 // first push that wrote under vault/ on, it may be a login or a copy of one, whose ids nothing else would tell, so what
@@ -101,10 +102,18 @@ func (self *evsExportLogins) note(changes []*EvsCheckedChange, pathKey *EvsPathK
 			return err
 		}
 		if inVault || self.fileIds[string(fields.GetFileId())] {
-			self.fileIds[string(fields.GetFileId())], self.oids[string(fields.GetGitOid())] = true, true
+			self.hold(fields)
 		}
 	}
 	return nil
+}
+
+// Notes a login's file by its ids. An empty one's oid is every empty file's, and tells no copy of it.
+func (self *evsExportLogins) hold(fields *protocol.EvsSealedFields) {
+	self.fileIds[string(fields.GetFileId())] = true
+	if oid := fields.GetGitOid(); !bytes.Equal(oid, evsGitEmptyBlobOid[:]) {
+		self.oids[string(oid)] = true
+	}
 }
 
 // A file entry's fields under fieldsKey, of either format.
@@ -133,7 +142,7 @@ func (self *evsExportLogins) take(change *EvsCheckedChange, pathNames [][]byte, 
 	}
 	self.seen = true
 	self.standing[string(tokenPath.Bytes())] = true
-	self.fileIds[fileId], self.oids[oid] = true, true
+	self.hold(fields)
 	return true, nil
 }
 
