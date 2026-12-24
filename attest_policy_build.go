@@ -52,6 +52,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"reflect"
 	"slices"
@@ -94,6 +95,8 @@ var (
 	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
 	// The same for DESIGN-THIRD-PASS §56.2's line.
 	errComputePolicyBuildProviderKeys = errors.New("provider_keys signing is disabled")
+	// An optional line this release has no reader for: only its reader's entry says that it takes nothing away.
+	errComputePolicyBuildOptional = errors.New("an optional line has no reader")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
 	errComputePolicyBuildSigner = errors.New("its signer is not the certified key it must be")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
@@ -214,6 +217,8 @@ type ComputePolicyChangeSet struct {
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
 	// Custody registries, each put whole by its provider.
 	Custody []*ComputePolicyCustody `json:"custody,omitempty"`
+	// Optional lines (attest_policy_optional.go), each put whole by its name.
+	Optional ComputePolicyOptionalLines `json:"optional,omitempty"`
 	// Revocations added: profiles, chip identities and GPU serials refused whatever else passes.
 	Revoke *ComputePolicyRevoked `json:"revoke,omitempty"`
 	// What leaves.
@@ -296,6 +301,8 @@ type ComputePolicyRemovals struct {
 	Support            bool `json:"support,omitempty"`
 	FeaturedDelistings bool `json:"featured_delistings,omitempty"`
 	ProviderKeys       bool `json:"provider_keys,omitempty"`
+	// Optional lines by name.
+	Optional []string `json:"optional,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
 	Revoked *ComputePolicyRevoked `json:"revoked,omitempty"`
 }
@@ -510,6 +517,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkFeaturedReaders(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkOptional(parsed); err != nil {
+		return nil, err
+	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
 }
 
@@ -631,6 +641,14 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 	}
 
+	for _, name := range slices.Sorted(maps.Keys(changes.Optional)) {
+		if policy.Optional == nil {
+			policy.Optional = ComputePolicyOptionalLines{}
+		}
+		policy.Optional[name] = bytes.Clone(changes.Optional[name])
+		note("optional line %s replaced", name)
+	}
+
 	// what leaves
 	for _, id := range removals.Providers {
 		index := slices.IndexFunc(policy.Providers, func(provider *ComputePolicyProvider) bool { return provider.Id == id })
@@ -707,6 +725,13 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 		*line.field = nil
 		note("%s line removed", line.name)
+	}
+	for _, name := range removals.Optional {
+		if _, ok := policy.Optional[name]; !ok {
+			return nil, refuse("the optional line %s is removed and the policy before it carries none", name)
+		}
+		delete(policy.Optional, name)
+		note("optional line %s removed", name)
 	}
 	if withdrawn := removals.Revoked; withdrawn != nil {
 		for _, profileId := range withdrawn.Profiles {
@@ -978,8 +1003,8 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 			return "", refuse("a change of its words takes revision %d, not %d", before.Revision+1, disclosure.Revision)
 		case computePolicyWordsEqual(disclosure.Locales, before.Locales):
 			return "", refuse("revision %d changes no word", disclosure.Revision)
-		case computePolicyCarriesAuditLine(disclosure) != computePolicyCarriesAuditLine(before):
-			return "", refuse("its words alone changed and the external audit's line came or went: the audit's state is a fact, so a new version")
+		case !slices.Equal(computePolicyCarriedAuditLines(disclosure), computePolicyCarriedAuditLines(before)):
+			return "", refuse("its words alone changed and an external audit's line came or went: the audit's state is a fact, so a new version")
 		}
 		disclosure.SinceMs = before.SinceMs
 		applied = fmt.Sprintf("disclosure %s: revision %d of version %d, its words alone changed", disclosure.Id, disclosure.Revision, disclosure.Version)
@@ -1084,10 +1109,11 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 		once("disclosure", disclosureIds), once("custody of", custodyProviders),
 		once("removed provider", removals.Providers), once("removed profile", removals.Profiles),
 		once("removed model", removedModelKeys), once("removed disclosure", removals.Disclosures),
-		once("removed custody of", removals.Custody),
+		once("removed custody of", removals.Custody), once("removed optional line", removals.Optional),
 		both("provider", providerIds, removals.Providers), both("profile", profileIds, removals.Profiles),
 		both("model", modelKeys, removedModelKeys), both("disclosure", disclosureIds, removals.Disclosures),
 		both("custody of", custodyProviders, removals.Custody),
+		both("optional line", slices.Sorted(maps.Keys(changes.Optional)), removals.Optional),
 	}
 	for _, line := range []struct {
 		name   string
@@ -1214,6 +1240,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkFeaturedReaders(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkOptional(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()

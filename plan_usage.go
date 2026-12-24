@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Personal subscription usage (§30.7, §9.13). Read the signed model calls
 // in the viewer's own vault only after the app's spend scope is authorized.

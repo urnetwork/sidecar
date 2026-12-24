@@ -76,12 +76,16 @@ func (self *ApprovalApprover) deliveryBinding(waiting *RecordPendingApproval, re
 	if self.host == ApprovalHostAppRemote {
 		proof.host = 2
 	}
-	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && self.host == ApprovalHostAppLocal {
-		proof.channel = 2
-	} else if channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE {
+	ownRequest := render.RequesterSidecarId == identity.SidecarId
+	switch {
+	case channel == ApprovalChannelUnlock && self.host == ApprovalHostAppRemote && ownRequest:
+		// the app shows the card by it, and approves by the review that an unlock takes (record_approval_unlock.go)
+		proof.channel = 3
+	case channel != ApprovalHostChannel(self.host, ownRequest):
 		return ""
-	}
-	if channel != ApprovalHostChannel(self.host, render.RequesterSidecarId == identity.SidecarId) {
+	case channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && self.host == ApprovalHostAppLocal:
+		proof.channel = 2
+	case channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 		return ""
 	}
 	if waiting.Flagged || render.Tainted {

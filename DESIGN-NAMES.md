@@ -366,7 +366,7 @@ This table preserves the original options. Apply the [owner decisions](#owner-de
 2. DESIGN.md's track folds the follow-ons into §2, §7, §12, §13, §15 and §21, and the metadata list.
 3. Exercise the claim, notice, case, report and sign-in states against the implementation. Check the original mail recipient and the identity bound to each provider independently of the display name.
 4. factury gains RUN-NAMES.md, NAMES-POLICY.md, the templates and the `names` command, reviewed by the owner before the first case.
-5. Counsel reviews the terms and the privacy policy for the names policy, the X rule and the new readers.
+5. Counsel reviews the terms and the privacy policy for the names policy, the X rule and the new readers, alongside: nothing waits for it ([owner decision 1196](DESIGN.md#od-1196)).
 6. The X developer app (OAuth 2.0, a web app with a client secret, pay-per-use credits) and the Microsoft app registration (multi-tenant, with a verified publisher) are registered, and their secrets go into vault.
 
 ## Owner decisions

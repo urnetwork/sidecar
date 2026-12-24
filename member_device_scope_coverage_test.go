@@ -281,11 +281,17 @@ func TestConfigClientCoverageMintsOnlyAtAVerifiedTerminalTip(t *testing.T) {
 	}
 	pin := net.log.Pin()
 	full.cover(&ConfigProjection{Tip: pin})
-	if !covered(full) {
+	if !covered(full) || full.CoveredState() != net.log.State() {
 		t.Fatal("a terminal page at the full log's tip was not covered")
 	}
+	// a hint past the state names an entry it doesn't hold
+	full.hinted = pin.GetVersion() + 1
+	if full.CoveredState() != nil {
+		t.Fatal("a state behind a hint answered as covered")
+	}
+	full.hinted = 0
 	full.noteCoverageRead(pin.GetVersion(), nil, errors.New("unreadable"))
-	if covered(full) {
+	if covered(full) || full.CoveredState() != nil {
 		t.Fatal("a failed read kept the coverage")
 	}
 	full.cover(&ConfigProjection{Tip: pin, More: true})

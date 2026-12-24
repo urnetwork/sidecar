@@ -7,6 +7,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The verified config state and the head its base names, cached on this device, for the config's names; false while
@@ -46,6 +48,28 @@ func (self *Sidecar) computeConfigSidecarNames(ctx context.Context) (map[Id]stri
 		return nil, err
 	}
 	return ConfigNames(table, state.Rows().GetSidecars(), state.TeamScopeLabels())
+}
+
+// The address of each standing member that the policy's resolution names, as the config's head resolves it; empty where
+// the head is not held here.
+func (self *Sidecar) computeConfigMemberEmails() map[Id]string {
+	emails := map[Id]string{}
+	state, head, ok := self.computeConfigHead()
+	if !ok {
+		return emails
+	}
+	resolve := &protocol.ConfigResolution{}
+	if err := aclSaveDecode(head, ConfigHeadResolvePath, resolve); err != nil {
+		return emails
+	}
+	for _, row := range resolve.GetMembers() {
+		memberId, err := IdFromBytes(row.GetMemberId())
+		if err != nil || state.Member(memberId) == nil {
+			continue
+		}
+		emails[memberId] = row.GetEmail()
+	}
+	return emails
 }
 
 // The names of the devices the config names, for Devices. Its list is made without them where the head is not held

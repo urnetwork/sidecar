@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // QD-2179. Spend may report one positive difference proved by the
 // current device during this enrollment. These amounts do not enter
@@ -12,16 +12,6 @@ import (
 	"time"
 )
 
-// A generation token names one live local client, including a restart
-// with the same credential. It retains no credential or key material.
-type computeSavingScope struct {
-	done       <-chan struct{}
-	network    Id
-	member     Id
-	device     Id
-	generation int64
-}
-
 // Derive the member from the current signed state, never an API argument.
 func (self *ComputeClient) savingScope() computeSavingScope {
 	device, _ := self.host.(*Sidecar)
@@ -29,43 +19,6 @@ func (self *ComputeClient) savingScope() computeSavingScope {
 		return computeSavingScope{}
 	}
 	return device.appDisplayScope(self.clock)
-}
-
-// Bind a local device display to the current signed member and enrollment.
-// A process restart invalidates the scope even if it reuses the same keys.
-func (self *Sidecar) appDisplayScope(clock Clock) computeSavingScope {
-	if self == nil || clock == nil {
-		return computeSavingScope{}
-	}
-	generation := self.runningGeneration()
-	identity := self.currentIdentity()
-	if generation == nil || generation.ctx == nil || generation.ctx.Err() != nil || identity == nil ||
-		identity.Generation <= 0 || generation.generation != identity.Generation || !computeSpendIdentityMatches(identity, generation.identity) {
-		return computeSavingScope{}
-	}
-	state, err := self.verifiedConfigState()
-	if err != nil || state == nil || state.NetworkId() != identity.NetworkId || state.Suspended(identity.SidecarId) || state.Parked(identity.SidecarId) {
-		return computeSavingScope{}
-	}
-	row, active := state.standingSidecar(identity.SidecarId, clock.Now().UnixMilli())
-	member, ok := configRowMember(row)
-	if !ok || !active || !configRowMemberDevice(row) || member == (Id{}) || configRowEnclave(row) {
-		return computeSavingScope{}
-	}
-	return computeSavingScope{done: generation.ctx.Done(), network: identity.NetworkId, member: member, device: identity.SidecarId, generation: identity.Generation}
-}
-
-// Reject a cancelled app generation even before its replacement starts.
-func (self computeSavingScope) current() bool {
-	if self.done == nil || self.generation <= 0 || self.network == (Id{}) || self.member == (Id{}) || self.device == (Id{}) {
-		return false
-	}
-	select {
-	case <-self.done:
-		return false
-	default:
-		return true
-	}
 }
 
 // A new approval cannot inherit an earlier approval's paid work.

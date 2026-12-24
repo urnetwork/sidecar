@@ -101,13 +101,13 @@ func (self *supportReadingProbeFile) Sync() error {
 	return nil
 }
 
-// Whether the caller runs inside a change of the support state.
+// Whether the caller runs inside a change of the support state, or inside a read mark, which writes the state by itself.
 func supportStateWriting() bool {
 	callers := make([]uintptr, 64)
 	frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
 	for {
 		frame, more := frames.Next()
-		if strings.HasSuffix(frame.Function, ".(*SupportClient).changeStateFor") {
+		if strings.HasSuffix(frame.Function, ".(*SupportClient).changeStateFor") || strings.HasSuffix(frame.Function, ".(*SupportClient).markReadIn") {
 			return true
 		}
 		if !more {

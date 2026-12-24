@@ -21,7 +21,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,42 +33,20 @@ var (
 	ErrProcessAncestryUntold = errors.New("the programs that started the caller can't be read")
 )
 
-// One process, as the ancestry rules tell it from another.
-type ProcessIdentity struct {
-	Pid         int   `json:"pid"`
-	StartMillis int64 `json:"start_millis"`
-}
-
-// Whether the identity names a process at all.
-func (self ProcessIdentity) Known() bool {
-	return 0 < self.Pid
-}
-
-// The identity as a key: pid and start time, which name nothing outside this device.
-func (self ProcessIdentity) String() string {
-	return fmt.Sprintf("%d@%d", self.Pid, self.StartMillis)
-}
-
-// One process's place in the tree.
-type ProcessInfo struct {
-	Identity  ProcessIdentity
-	ParentPid int
-	// The executable's base name as the system reports it: at most 15 bytes on Linux and 16 on macOS.
-	Name string
-}
-
-// What reads the process table: the system's (SystemProcessTable), or a test's. Safe for concurrent use.
-type ProcessTable interface {
-	// The process of pid, or ErrProcessUnknown.
-	Process(pid int) (*ProcessInfo, error)
-}
-
 // The system's process table.
 type systemProcessTable struct{}
 
 // The system's process table. On a system with no reader every lookup fails.
 func SystemProcessTable() ProcessTable {
 	return systemProcessTable{}
+}
+
+// The processes an ancestry rule reads.
+func (self *SidecarIngestSettings) processTable() ProcessTable {
+	if self.Processes != nil {
+		return self.Processes
+	}
+	return SystemProcessTable()
 }
 
 // The process of pid, from the system.

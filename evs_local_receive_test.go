@@ -78,6 +78,8 @@ type evsTestReceiver struct {
 	mounts    *EvsMounts
 	mount     *EvsLocalRepo
 	socket    string
+	// what the pushing runs say of themselves (EvsGitReceiveSession.runs), nil for a push that names none
+	runs func() (tainted bool, limitedUse bool)
 }
 
 func newEvsTestReceiver(t *testing.T, publisher *evsTestPublisher) *evsTestReceiver {
@@ -147,7 +149,7 @@ func (self *evsTestReceiver) commit(dir string, files map[string]string) EvsGitO
 // Pushes args from a clone through a receive session, answering git's output and whether it succeeded.
 func (self *evsTestReceiver) push(dir string, args ...string) (string, bool) {
 	self.t.Helper()
-	session, closeSession := self.mounts.OpenReceiveSession(self.mount, "")
+	session, closeSession := self.mounts.openReceiveSession(self.mount, "", self.runs)
 	defer closeSession()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {

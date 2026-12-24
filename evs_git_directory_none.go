@@ -19,6 +19,11 @@ func (self *EvsClient) gitHostStoreDirectory(url string) string {
 	return ""
 }
 
+// None: see gitDirectory.
+func (self *SidecarInstance) workspaceDirectory() string {
+	return ""
+}
+
 // Nothing: see gitDirectory.
 func (self *EvsClient) runGitStores(ctx context.Context) {
 }

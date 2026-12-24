@@ -221,7 +221,8 @@ func (self *MailRepos) finishMailGroupRemoval(ctx context.Context, repoId Id, me
 }
 
 // The network's members at the verified state, by member id (the file header's people row). A network with no
-// mailcfg yet lists its members with no addresses.
+// mailcfg yet lists its members with no addresses, and so does a device that has no key of the mailcfg yet, whose
+// Aliases says why: who may turn mail on is not the mailcfg's to say, and it may be what was not finished.
 func (self *MailClient) People(ctx context.Context) ([]*MailPerson, error) {
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
@@ -251,7 +252,7 @@ func (self *MailClient) People(ctx context.Context) ([]*MailPerson, error) {
 				addressesByMailbox[lookup.MailboxRepoId] = append(addressesByMailbox[lookup.MailboxRepoId], lookup.Address)
 			}
 		}
-	case errors.Is(err, ErrMailNoConfig):
+	case errors.Is(err, ErrMailNoConfig), errors.Is(err, ErrGkmKeyMissing):
 	default:
 		return nil, err
 	}

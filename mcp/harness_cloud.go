@@ -18,6 +18,9 @@
 //	              by side, so only one command orders the enrollment before ur hook. The connect step reads nothing
 //	              from the hook's input and writes nothing to its output, which a harness may hand the agent, and its
 //	              failure, a file already taken by an earlier session of the same VM, leaves ur hook to run
+//	who asks      this step runs below the harness, so ur daemon takes it as an agent's and lets it sign in an empty,
+//	              ephemeral machine alone, once (the core's daemon_first_sign_in.go; owner decision 1173). ur hook then
+//	              tells the person which network that is (HookEphemeralNetworkNotice): the key file may be a stranger's
 //
 // Until a person passes a key this way `ur` in a VM stays Unenrolled and its capture spools (plan-MCP-cloud-auth-key's
 // interim): nothing here enrolls by itself, and no committed file holds a key.
@@ -28,6 +31,7 @@ package mcp
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -158,6 +162,32 @@ func checkHarnessCloudKeyFile(args *HarnessInstallArgs, adapter harnessInstallAd
 // answers, ur hook runs.
 func HarnessCloudStartCommand(urPath string, keyFile string, instance string, hookCommand string) string {
 	return HarnessCloudConnectCommand(urPath, keyFile, instance) + " </dev/null >/dev/null 2>&1; " + hookCommand
+}
+
+// What `ur hook` prints at the start of a session on an ephemeral machine: the network the machine was signed in to, for the
+// person to see, since an agent's program may have signed it in. Nil at any other event, and for a harness whose way to show a
+// person a line isn't known: Claude Code shows the user a hook's systemMessage
+// (https://code.claude.com/docs/en/hooks).
+func HookEphemeralNetworkNotice(event *HookEvent, network *sidecar.DaemonEphemeralNetwork) []byte {
+	if event == nil || network == nil || event.Harness != claudeHookHarness || event.Kind != HookEventSessionStart ||
+		event.Unknown || event.Drifted {
+		return nil
+	}
+	name := network.NetworkId.String()
+	// a name that holds an address is a person's: the id says enough
+	if network.Name != "" && !strings.Contains(network.Name, "@") {
+		name = fmt.Sprintf("%q (%s)", network.Name, name)
+	}
+	message := "URnetwork: this machine was signed in to the network " + name + ". What the agent stores with ur goes there. If you don't know that network, end this session."
+	if network.LeftClientId != nil {
+		message = "URnetwork: this machine is not signed in. A sign-in to the network " + name + " was given up, and the device " +
+			network.LeftClientId.String() + " could not be removed there again. Remove it in that network's devices."
+	}
+	answer, err := json.Marshal(map[string]string{"systemMessage": message})
+	if err != nil {
+		return nil
+	}
+	return answer
 }
 
 // The committed SessionStart step of a cloud session: `ur connect --token-file <keyFile> --ephemeral`, ur named as

@@ -276,6 +276,7 @@ func (self *SafetyKnownDestinations) applyWithLock(entries []*RecordReadEntry, o
 			}
 			body := decision.Decision
 			channel := protocol.ApprovalChannel(body.GetChannel())
+			// not a computer's own unlock, which approves its one act and makes nothing known (approval_unlock.go)
 			person := channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE ||
 				channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE ||
 				channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS

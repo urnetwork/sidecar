@@ -516,7 +516,14 @@ func TestGkmMovedClientSingleFormRoutesKeepLegacyAndRejectDifferentGroups(t *tes
 	if signed, err := client.serviceForm(t.Context(), repoId, groupId); err != nil || signed != nil {
 		t.Fatalf("missing pinned group: %v", err)
 	}
-	if count := len(transport.taken()); count != 6 {
+	if signed, err := client.serviceForm(t.Context(), repoId, Id{}); err != nil || signed != nil {
+		t.Fatalf("a repo that was never placed: %v", err)
+	}
+	status = http.StatusForbidden
+	if _, err := client.serviceForm(t.Context(), repoId, Id{}); !IsGkmStatus(err, http.StatusForbidden) {
+		t.Fatalf("a refused read: %v", err)
+	}
+	if count := len(transport.taken()); count != 8 {
 		t.Fatalf("lookup retried through a different route: %d requests", count)
 	}
 }

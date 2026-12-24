@@ -77,9 +77,10 @@ type EnclaveKeeperCard struct {
 // defers every effect. Each callback must compare its target at commitment.
 // StartNext takes the normal provisioning path and admits a new incarnation.
 type EnclaveKeeper struct {
-	Store      *EnclaveSettingsStore
-	Clock      Clock
-	Observe    func(context.Context, EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error)
+	Store   *EnclaveSettingsStore
+	Clock   Clock
+	Observe func(context.Context, EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error)
+	// Revokes an incarnation whose machine is gone, lost or stopped (EnclaveKeeperCard.RevokeLost).
 	RevokeLost func(context.Context, EnclaveLifecycleTarget) error
 	// Only the installed provisioning host supplies the sponsor's recorder.
 	recordLoss func(context.Context, EnclaveLifecycleTarget, EnclaveStopRecord) error
@@ -187,6 +188,8 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		card.Stop = EnclaveStopRecord{Cause: EnclaveStopLoss}
 		card.RevokeLost = authority && !facts.Revoked
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED:
+		// the machine is gone, whoever stopped it, and seldom signed its own revocation first
+		card.RevokeLost = authority && !facts.Revoked
 		if facts.Stop.Cause != EnclaveStopBalance || !facts.BalanceReady {
 			return card, nil
 		}

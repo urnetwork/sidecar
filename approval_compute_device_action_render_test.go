@@ -309,7 +309,7 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 	if !slices.Contains(approvalNoteTexts(render.Compute.Flags), "the link's host xn--bcher-kva.example is an internationalized name, shown in punycode") {
 		t.Errorf("the link's internationalized host was not named: %q", approvalNoteTexts(render.Compute.Flags))
 	}
-	if want := "Share a part of program Morning digest, with its history, frozen as it is now, at https://xn--bcher-kva.example/abcd2345"; render.Meaning != want {
+	if want := "Share a part of program Morning digest with the network's members, with its history, frozen as it is now, at https://xn--bcher-kva.example/abcd2345"; render.Meaning != want {
 		t.Errorf("the meaning %q", render.Meaning)
 	}
 	// the whole program, without its history, to anyone signed in
@@ -327,10 +327,28 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 	lines := stored.Action.GetDeviceAction().GetLines()
 	for _, want := range []string{"Shares the whole program", "Without the program's history", "Holds: none", "Shown as [removed]: 0",
 		"Anyone with the link sees the name, the description, the number of agents, when it was shared and the network's name",
-		"Anyone signed in with a URnetwork account sees the graph and the file"} {
+		"Anyone signed in with a URnetwork account, in any network, sees the graph and the file",
+		"They read the program's name, description, id, source and the date it was made, each agent's name, role, model, tools, budget and " +
+			"full instructions, the first prompt, what its inputs ask, its time limits and the steps of its plan",
+		"The file is shared as written. Names, addresses, folder names and notes in it are not removed"} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("the whole share's lines lack %q: %q", want, lines)
 		}
+	}
+	if slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "history too") }) {
+		t.Errorf("a share without its history says that strangers read it: %q", lines)
+	}
+	// the history has a line of its own, with how many sessions and files another network's account reads
+	whole.History = true
+	whole.Counts = []*ProgramShareCount{{Category: "agents", Count: 2}, {Category: "files", Count: 1}, {Category: "sessions", Count: 12}}
+	if stored, err = NewProgramShareAction(whole, nil); err != nil {
+		t.Fatal(err)
+	}
+	if lines := stored.Action.GetDeviceAction().GetLines(); !slices.Contains(lines, "They read its history too: 12 sessions and 1 file") {
+		t.Errorf("the history has no line of its own: %q", lines)
+	}
+	if len(share.StrangerLines()) != 0 {
+		t.Errorf("a share with the members says what strangers read: %q", share.StrangerLines())
 	}
 	// a share the body's rules refuse is never built
 	for _, broken := range []func(share *ProgramShareApproval){

@@ -69,6 +69,7 @@ func (self *Sidecar) NewEnclaveSshBinding(ctx context.Context, source EnclaveEvi
 	host := &sshEnclaveInstance{
 		id: enclave, device: joined.SidecarId, network: network, incarnation: joined.Bootstrap.GetIncarnation(),
 		keys: proto.Clone(guest.keys.public).(*protocol.EnclavePublicKeys), bootstrap: bytes.Clone(guest.bootstrapBytes),
+		room: joined.room && joined.Bootstrap.GetCloud() == "",
 	}
 	serve, cancel := context.WithCancel(ctx)
 	binding := &sshDeviceBridge{owner: self, network: network, ctx: serve, enclave: true}

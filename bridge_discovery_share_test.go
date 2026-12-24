@@ -283,7 +283,7 @@ func TestBridgeDiscoverySwitchesAndHides(t *testing.T) {
 		byName[method.Name] = method
 	}
 	if !byName[DaemonMethodBridgeDiscoveryUnhide].Confirm || !byName[DaemonMethodBridgeShare].Confirm ||
-		byName[DaemonMethodBridgeDiscovery].Confirm || byName[DaemonMethodBridgeDevices].Confirm {
+		!byName[DaemonMethodBridgeDiscovery].Confirm || byName[DaemonMethodBridgeDevices].Confirm {
 		t.Fatalf("the methods' Confirm marks are wrong")
 	}
 	unconfirmed := &DaemonCall{Params: []byte(`{"setting":"hide","value":"51820/udp"}`)}

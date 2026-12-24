@@ -30,6 +30,9 @@ type AbuseStatus struct {
 	// Neither lifted nor past their own end, oldest first. Empty for a network with none, and for one
 	// whose every action belongs to a barred case.
 	Actions []*AbuseStatusAction `json:"actions"`
+	// When the network may first mail the internet, in milliseconds since the epoch, while time alone is in the way
+	// (§14.7, §21.7). 0 where it already may, where something else is in the way, and from an api that gives no time.
+	InternetMailTimeMs int64 `json:"internet_mail_time_ms,omitempty"`
 }
 
 // An empty list where Actions is nil, so the body holds a list whoever built it, never null.

@@ -8,8 +8,9 @@
 // A webauthn-es256 key is attested when its attestation is packed with a certificate chain, tpm, android-key or apple,
 // verifies, and chains to a root the release pins for that format. It is asserted for fmt none, for an empty
 // attestation, and for packed self attestation, which proves only that the key signed, as its KeyRegister's own proof
-// already does. An ecdsa-p256-sha256 key, a Secure Enclave's, is always asserted, since no remote attestation of a
-// Secure Enclave key's access control exists on an unmanaged device, and carries no attestation.
+// already does. An ecdsa-p256-sha256 key, a Secure Enclave's or an Android Keystore's, is always asserted and carries no
+// attestation: none exists for a Secure Enclave key's access control on an unmanaged device, and the Android Keystore's
+// is not asked for, as no key's is (owner decision 608).
 //
 // What a statement that chains to no pinned root gets is per format (QD-137, QD-885), and the label changes no
 // authorization (§16.6's labels row), so a key off the list loses only the word attested:
@@ -92,8 +93,8 @@ type PresenceLabel int
 
 const (
 	// Nothing the release pins vouches for where the key lives, only the device that registered it: fmt none, no
-	// attestation, packed self attestation, a Secure Enclave key, or a statement that verifies and chains to no pinned
-	// root where its format does not refuse that (the file header).
+	// attestation, packed self attestation, a key of the device's own chip, or a statement that verifies and chains to
+	// no pinned root where its format does not refuse that (the file header).
 	PresenceLabelAsserted PresenceLabel = iota + 1
 	// The key's attestation chains to a root the release pins for its format.
 	PresenceLabelAttested
