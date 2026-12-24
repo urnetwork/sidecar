@@ -603,7 +603,8 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		// this computer's own request, which its person withdraws with no unlock
 		switch {
 		case decision.Decision == SidecarDecisionDeny && decision.Selected == nil:
-			return self.Cancel(ctx, approvalId, origin)
+			// in the log it was shown from, as a decision is filed
+			return self.cancelIn(ctx, approvalId, []Id{waiting.LogId})
 		case channel == ApprovalChannelUnlock:
 			return ErrApprovalTakesUnlock
 		}
@@ -754,11 +755,17 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 	if _, _, _, err := self.standing(); err != nil {
 		return err
 	}
-	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
+	logIds, err := self.log.approvalLogs()
 	if err != nil {
 		return err
 	}
-	logIds, err := self.log.approvalLogs()
+	return self.cancelIn(ctx, approvalId, logIds)
+}
+
+// Signs the cancel of approvalId and files it in the first of logIds that holds its request. The caller has judged who
+// asks and this device's standing.
+func (self *ApprovalApprover) cancelIn(ctx context.Context, approvalId Id, logIds []Id) error {
+	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
 	if err != nil {
 		return err
 	}

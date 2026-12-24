@@ -83,11 +83,13 @@ func approvalDevicesAppItem(reply *sidecar.DaemonApprovalsAppReply, approvalId s
 }
 
 // Two remote-mode desktops, with and without a presence key: the second desktop's app, over its daemon's app methods,
-// lists the first desktop's request on channel device and its own daemon's request with no decision; an unconfirmed
-// decision runs nothing and the daemon's own is refused whatever is sent (D-SDK-9); the confirmed decision on the
-// first desktop's request is signed by the second desktop's identity key, and the first daemon spends it. The first
-// desktop's own request then takes the member's presence key, by its daemon's prompt: it spends where the member holds
-// the key, and is refused where it does not.
+// lists the first desktop's request on channel device, and its own daemon's request on none, to withdraw alone; an
+// unconfirmed answer runs nothing, and an approval of the daemon's own is refused whatever is sent (D-SDK-9). The
+// computer's unlock could approve that one (owner decision 1151), but no policy reads in this world, so the list doesn't
+// offer it. A confirmed denial withdraws it: one cancel under the desktop's identity key, and no decision. The confirmed
+// decision on the first desktop's request is signed by the second desktop's identity key, and the first daemon spends it.
+// The first desktop's own request then takes the member's presence key, by its daemon's prompt: it spends where the member
+// holds the key, and is refused where it does not.
 func TestRemoteDesktopsDecideOverTheAppMethods(t *testing.T) {
 	for _, presenceKey := range []bool{false, true} {
 		func() {
@@ -119,7 +121,8 @@ func TestRemoteDesktopsDecideOverTheAppMethods(t *testing.T) {
 				t.Fatalf("key %t: the first desktop's request on the app: %+v", presenceKey, first)
 			}
 			ownItem := approvalDevicesAppItem(reply, own.ApprovalId())
-			if ownItem == nil || ownItem.Channel != "" || len(ownItem.Decisions) != 0 || ownItem.SidecarId == nil || *ownItem.SidecarId != desktopId {
+			if ownItem == nil || ownItem.Channel != "" || !slices.Equal(ownItem.Decisions, []string{sidecar.SidecarDecisionDeny}) ||
+				ownItem.Review != "" || ownItem.Code != "" || ownItem.SidecarId == nil || *ownItem.SidecarId != desktopId {
 				t.Fatalf("key %t: its daemon's own request on the app: %+v", presenceKey, ownItem)
 			}
 
@@ -128,14 +131,29 @@ func TestRemoteDesktopsDecideOverTheAppMethods(t *testing.T) {
 			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, approveFirst, false, nil); !errors.As(err, &rpcErr) || rpcErr.Code != sidecar.DaemonRpcConfirmationRequired {
 				t.Fatalf("key %t: an unconfirmed decision: %v", presenceKey, err)
 			}
-			for _, decision := range []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny} {
-				params := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: decision}
-				if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, params, true, nil); err == nil || !strings.Contains(err.Error(), sidecar.ErrSidecarApprovalNotEligible.Error()) {
-					t.Fatalf("key %t: the app's %s of its daemon's own request: %v", presenceKey, decision, err)
-				}
+			approveOwn := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: sidecar.SidecarDecisionApprove}
+			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, approveOwn, true, nil); err == nil || !strings.Contains(err.Error(), sidecar.ErrSidecarApprovalNotEligible.Error()) {
+				t.Fatalf("key %t: the app's approval of its daemon's own request: %v", presenceKey, err)
 			}
-			if filed := log.decisions(t); len(filed) != 0 {
-				t.Fatalf("key %t: %d decisions filed before the confirmed one", presenceKey, len(filed))
+			denyOwn := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: sidecar.SidecarDecisionDeny}
+			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, denyOwn, false, nil); !errors.As(err, &rpcErr) || rpcErr.Code != sidecar.DaemonRpcConfirmationRequired {
+				t.Fatalf("key %t: an unconfirmed withdrawal: %v", presenceKey, err)
+			}
+			if filed, cancels := log.decisions(t), log.cancels(); len(filed) != 0 || len(cancels) != 0 {
+				t.Fatalf("key %t: %d decisions and %d cancels filed before a confirmed one", presenceKey, len(filed), len(cancels))
+			}
+			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, denyOwn, true, nil); err != nil {
+				t.Fatalf("key %t: the withdrawal of its daemon's own request: %v", presenceKey, err)
+			}
+			if filed, cancels := log.decisions(t), log.cancels(); len(filed) != 0 || len(cancels) != 1 || !bytes.Equal(cancels[0].GetSignerId(), desktopId.Bytes()) {
+				t.Fatalf("key %t: %d decisions and the cancels %v after a withdrawal", presenceKey, len(filed), cancels)
+			}
+			after := &sidecar.DaemonApprovalsAppReply{}
+			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequests, &sidecar.DaemonApprovalsAppParams{}, false, after); err != nil {
+				t.Fatal(err)
+			}
+			if approvalDevicesAppItem(after, own.ApprovalId()) != nil || approvalDevicesAppItem(after, approvalId) == nil {
+				t.Fatalf("key %t: the list after the withdrawal: %+v", presenceKey, after)
 			}
 
 			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, approveFirst, true, nil); err != nil {
