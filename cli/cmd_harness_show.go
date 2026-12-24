@@ -100,6 +100,7 @@ type urHarnessShowPathRow struct {
 // What ur harness show answers.
 type urHarnessShowReply struct {
 	Settings  *sidecar.HarnessModelSettings `json:"harness_settings,omitempty"`
+	Personal  *sidecar.HarnessTunedSettings `json:"harness_personal,omitempty"`
 	Strength  sidecar.HarnessStrength       `json:"harness,omitempty"`
 	RunId     string                        `json:"run_id"`
 	CallCount int                           `json:"call_count"`
@@ -214,6 +215,7 @@ func urHarnessShowReplyOf(view *sidecar.SessionRunView, params *urHarnessShowPar
 		}
 		var change struct {
 			Settings *sidecar.HarnessModelSettings `json:"harnessSettings"`
+			Personal *sidecar.HarnessTunedSettings `json:"harnessPersonal"`
 			Strength sidecar.HarnessStrength       `json:"harnessStrength"`
 			Legacy   string                        `json:"harnessMode"`
 		}
@@ -225,7 +227,7 @@ func urHarnessShowReplyOf(view *sidecar.SessionRunView, params *urHarnessShowPar
 				continue
 			}
 			if reply.Settings == nil {
-				reply.Settings = change.Settings
+				reply.Settings, reply.Personal = change.Settings, change.Personal
 			}
 			reply.Strength = change.Strength
 		} else {
@@ -359,6 +361,9 @@ func printUrHarnessShow(cli *urCli, reply *urHarnessShowReply) {
 	}
 	if line := urHarnessSettingsLine(reply.Settings); line != "" {
 		cli.printf("%s\n", line)
+	}
+	if reply.Personal != nil {
+		cli.printf("yours of these: %s\n", strings.Join(reply.Personal.Fields(), ", "))
 	}
 	if reply.Call == nil {
 		cli.printf("run %s: %d nodes, %d model calls\n", reply.RunId, len(reply.Nodes), reply.CallCount)

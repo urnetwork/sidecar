@@ -1,0 +1,39 @@
+// Go's compiler and linker as one program with two commands, for wasip1 alone (DESIGN-COMPUTE.md §58.3, CO-193):
+//
+//	go-tool compile <cmd/compile's arguments>
+//	go-tool link <cmd/link's arguments>
+//
+// Both tools keep state in package variables and end by exiting, so one process, or one wasm instance, serves one call.
+
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+
+	"cmd/compile"
+	"cmd/link"
+)
+
+func main() {
+	command := ""
+	if 1 < len(os.Args) {
+		command = os.Args[1]
+		// each tool reads its own arguments from os.Args[1:]
+		os.Args = os.Args[1:]
+	}
+	switch command {
+	case "compile":
+		// the linker's package variables have claimed their names on the shared flag set by now, and the compiler
+		// claims some of the same
+		flag.CommandLine = flag.NewFlagSet("compile", flag.ExitOnError)
+		flag.CommandLine.Usage = func() { flag.Usage() }
+		compile.Main()
+	case "link":
+		link.Main()
+	default:
+		fmt.Fprintln(os.Stderr, "usage: go-tool compile|link <arguments>")
+		os.Exit(2)
+	}
+}

@@ -174,6 +174,39 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	}
 }
 
+// The page's own request to receive the network's mail is a card there, with the one sentence that says what a yes
+// allows and for how long; without a presence key it is shown and decides nothing.
+func TestPageApprovalShowsItsOwnRequestToReceiveMail(t *testing.T) {
+	world := newTestApproverWorld(t)
+	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	own := world.sidecar.currentIdentity().SidecarId
+	action, err := NewCanonicalAction(&protocol.CanonicalAction{
+		Kind: uint32(SidecarActionListen), RuleId: bytes.Repeat([]byte{1}, aclAtomByteCount), Subject: own.Bytes(), GrantDst: []string{approvalRenderMailSocket},
+		GrantAllow: []string{"listen"}, ExpiresMillis: AclGrantNoEnd(world.sidecar.clock.Now()).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := world.put(own, action, "")
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	view, err := channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 {
+		t.Fatalf("pending: %+v %v", view, err)
+	}
+	item := view.Items[0]
+	want := fmt.Sprintf("Let device %x receive the network's mail until mail is turned off there, the device is removed or an admin takes this back", own.Bytes())
+	if item.Id != request.ApprovalId().String() || item.SidecarId != own.String() || item.Meaning != want || !strings.Contains(item.Text, want) {
+		t.Errorf("the card %+v", item)
+	}
+	if item.Channel != "presence" || item.Presence != PagePresenceUnavailable || len(item.Decisions) != 0 {
+		t.Errorf("without a presence key: %+v", item)
+	}
+}
+
 func TestPageApprovalReachesAnOpenPageOnly(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))

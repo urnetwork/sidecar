@@ -83,6 +83,8 @@ type DaemonDevice struct {
 	// It can answer this member's approvals. An older daemon leaves it out.
 	CanApprove bool   `json:"can_approve,omitempty"`
 	State      string `json:"state"`
+	// MemberDevice.RevokeReason. An older daemon leaves it out.
+	RevokeReason string `json:"revoke_reason,omitempty"`
 	// In milliseconds since the epoch; 0 for none seen.
 	AdmittedAtMs int64 `json:"admitted_at_ms,omitempty"`
 	LastChangeMs int64 `json:"last_change_ms,omitempty"`
@@ -241,6 +243,7 @@ func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
 			Ephemeral:    device.Ephemeral,
 			CanApprove:   device.CanApprove,
 			State:        device.State,
+			RevokeReason: device.RevokeReason,
 			AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
 			LastChangeMs: daemonDevicesMs(device.LastChange),
 		})

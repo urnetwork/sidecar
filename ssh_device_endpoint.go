@@ -122,8 +122,8 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	idle := self.local.settings.SessionIdleTimeout
-	if idle <= 0 || conn.SetDeadline(sshTransportDeadline(idle)) != nil {
+	idle, interval := self.local.settings.SessionIdleTimeout, self.local.settings.CommandRecheckInterval
+	if idle <= 0 || interval <= 0 || conn.SetDeadline(sshTransportDeadline(idle)) != nil {
 		return ErrSshDeviceKeyRefused
 	}
 	var grant *sshDeviceGrant
@@ -155,7 +155,9 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 				if err != nil {
 					return nil, ErrSshDeviceKeyRefused
 				}
-				if acl.HasDocument() && acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), time.UnixMilli(at), nil) == nil {
+				now := time.UnixMilli(at)
+				if acl.HasDocument() && !self.enclave.permits(candidate, acl, now) &&
+					acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), now, nil) == nil {
 					candidate.login = "agent"
 				}
 				if err := self.checkFlow(ctx, conn, candidate); err != nil || state != sshKeyConfigState(self.local.registry.client) {
@@ -206,6 +208,7 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 	}()
 	link := &sshDeviceLink{exchange: append([]byte(nil), server.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant}
 	defer link.Close()
+	link.recheck(self.clock, interval, func() bool { return self.checkFlow(ctx, conn, grant) == nil })
 	return self.serveRequests(ctx, link, grant, server.SessionID(), requests)
 }
 

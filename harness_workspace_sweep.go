@@ -49,11 +49,11 @@ type harnessFolderSweep struct {
 func (self *harnessFolderSweep) fate(mark *harnessFolderMark) harnessFolderFate {
 	owner := &self.owners.owner
 	switch {
-	case mark.Instance == "" || mark.Instance != owner.Instance && !self.owners.former[mark.Instance]:
+	case mark.Instance == "" || mark.Instance != owner.Instance:
 		return harnessFolderNotOurs
 	case mark.Going || self.owners.erased[mark.Device]:
 		return harnessFolderErased
-	case mark.Network == "" || self.erasedOnly:
+	case mark.Network == "" || self.erasedOnly || self.owners.kept[mark.Device]:
 		return harnessFolderNotOurs
 	case mark.Network == owner.Network && !self.left:
 		return harnessFolderMayBeOpen
@@ -173,11 +173,12 @@ func (self *Harness) sweepWorkspaces(ctx context.Context) {
 	self.sweepWorkspacesOf(ctx, false)
 }
 
-// See sweepWorkspaces; with erasedOnly it finishes with what the person had erased here, and looks at nothing else.
-func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
+// See sweepWorkspaces; with erasedOnly it finishes with what the person had erased here, and looks at nothing else. False
+// where something it was to take still stands.
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) bool {
 	sweep := self.folderSweep(erasedOnly)
 	if sweep == nil {
-		return
+		return true
 	}
 	if erasedOnly {
 		// a folder that something works in is passed over
@@ -192,6 +193,7 @@ func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
 		self.foldersRemoved(ctx)
 	}
 	self.kept.wake(self)
+	return err == nil
 }
 
 // The outside repositories' stores that stood for removed folders alone go too.

@@ -47,6 +47,8 @@ const (
 	urProgramName = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
+	// argv[0] that makes it git's credential helper, which git runs for credential.helper=ur (gitcredentials(7))
+	urGitCredentialName = "git-credential-ur"
 )
 
 // A command a person types after ur.
@@ -119,6 +121,10 @@ type urSettings struct {
 	// How long ur daemon waits at its end for each Sidecar, and for the ingest, to close: 30 s, a generation's
 	// components joining and the ingest's last flush on a slow disk.
 	CloseTimeout time.Duration
+	// How long ur mail address add waits, once it turned mail on, for this computer to ask its person whether it may
+	// receive the network's mail, and how often it looks: 15 s and 250 ms (cmd_mail_address.go).
+	MailReceivingWait     time.Duration
+	MailReceivingInterval time.Duration
 	// The longest line `ur share get -` takes as the link, from stdin or the terminal (cmd_share.go): 1 KiB, far past
 	// the longest link's 161 B (a 63-character label, share/, a 26-character token and a 64-character fragment), so a
 	// file piped in by mistake is not read whole. A longer line is refused; zero or less refuses every line.
@@ -174,6 +180,8 @@ func defaultUrSettings() *urSettings {
 		RelayAnswerByteCount:       64 * 1024 * 1024,
 		RelayReconnectInterval:     1 * time.Second,
 		CloseTimeout:               30 * time.Second,
+		MailReceivingWait:          15 * time.Second,
+		MailReceivingInterval:      250 * time.Millisecond,
 		ShareLinkByteCount:         1024,
 		AclSourceMaxByteCount:      4 * 1024 * 1024,
 		AclMemberPageCount:         8,
@@ -339,6 +347,8 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 			return urExitFailed
 		}
 		return urGitRemoteEntry(ctx, self, args[1:])
+	} else if base == urGitCredentialName {
+		args = slices.Concat([]string{args[0], "git-credential"}, args[1:])
 	}
 	rest, instanceFlag, err := takeInstanceFlag(args[1:])
 	if err != nil {
@@ -582,6 +592,9 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		}
 		// each wraps the refusal, so a relay that reconnects can tell it from a daemon that is gone
 		if refusal.Code == sidecar.DaemonHelloErrorVersionSkew {
+			if refusal.InApp {
+				return fmt.Errorf("%s (%w)", urAppOtherReleaseText(refusal.Version, sidecar.Version), refusal)
+			}
 			return fmt.Errorf("the daemon of instance %s runs version %q, and this ur is %q: stop it and run ur again (%w)", self.instance, refusal.Version, sidecar.Version, refusal)
 		}
 		return fmt.Errorf("the daemon refused the session: %w", refusal)

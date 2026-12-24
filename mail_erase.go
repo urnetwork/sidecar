@@ -12,6 +12,9 @@
 //	         (FS-13: ingest then consumes that deposit with no message). Its note names the messages by path
 //	         (mail_erase_note.go). The m/ path is not removed: it stands as a version no key opens, so a reader that
 //	         races the erasure still meets a conflict on it and writes nothing
+//	rest     a message or a deposit written more often than an ERASE takes keys gives the first its newest version's
+//	         and an even share of the older ones'. ERASEs of the same erasure then take the rest, a portion each
+//	         (evs_erase_versions.go), before any part, and nothing says complete before the last of them
 //	parts    then one part per whole i/ segment listing any of them (mail_erase_closure.go): a CLOSURE writes the
 //	         segment again without their rows under a fresh key, and its ERASE destroys the replaced chain's keys.
 //	         The last part's ERASE completes the erasure; one with no row in any segment is complete at its first.
@@ -20,6 +23,9 @@
 //	         shows it complete, and stays rewriting where evs does not take it. A format-1 mailbox has no completion
 //	         ERASE, COMPLETION being format 2's flag (QD-1137), so there such an erasure reads done on this device
 //	         alone once its pass left nothing, its deposits' inventory taken again first (settleFormat1)
+//	left     where evs doesn't show a message's or a segment's oldest versions, what it shows goes and nothing says
+//	         complete: the erasure stays rewriting, its state gives the time of the try (MailErasure.Unreached), each
+//	         Resume tries again, and it holds up no other erasure
 //	wait     a part evs refuses 429, past the eraser's closure rate, its turn or its day's allowance, stops the
 //	         erasure there with the time to try again (retry_after_ms) and §11.13's estimate of its end: the rows
 //	         still listed stay openable to key holders until their part commits, and the bodies are gone already
@@ -41,12 +47,15 @@
 // (§15.7, QD-102). A retained version whose key is in a segment header has no slot to destroy and returns
 // ErrMailNotShreddable.
 //
-// On every leg but the extension's. A MailEraser is safe for concurrent use: one erasure step runs at a time.
+// On every leg but the extension's. A MailEraser is safe for concurrent use: one erasure step runs at a time, among
+// all of a device's erasers of one repo where they are over one EvsClient, so the ingest's, which its own ERASE's hint
+// wakes, never spends the closure allowance on the parts the trash's is at.
 
 package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -110,6 +119,9 @@ func (self *MailEraseAclAuthority) Erases(repoId Id, sidecarId Id) bool {
 type MailEraseSettings struct {
 	// How long a message stays in trash before ShredTrash erases it (§15.7: 30 days).
 	TrashRetention time.Duration
+	// The most this device's clock may be ahead of our server's for ShredTrash to erase by it: 10 min, as evs holds an
+	// ERASE's own time (mail_erase_trash.go's clock row).
+	TrashClockMaxAhead time.Duration
 	// How many times one segment's part goes again after another writer's append moved the segment under it.
 	// Non-positive tries once.
 	SegmentRetryCount int
@@ -128,6 +140,9 @@ type MailEraseSettings struct {
 	CutDocumentMaxCount int
 	// The messages one trash shred's erasure takes in a format-2 mailbox, each batch one CUT: 64. Non-positive takes 1.
 	ShredBatchMessageCount int
+	// The same in a format-1 mailbox: 512, whose keys and note are well inside one push, and each message one read
+	// before anything is destroyed, so an erasure cut off before its first ERASE loses little. Non-positive takes 1.
+	ShredMessageMaxCount int
 	// Between tries of a CUT a full erasure set made wait: 10 min, a reading, as the index's re-entry retry.
 	CutRetryInterval time.Duration
 	// The most bytes of one journaled erasure's file. Non-positive journals none.
@@ -143,12 +158,14 @@ type MailEraseSettings struct {
 func DefaultMailEraseSettings() *MailEraseSettings {
 	return &MailEraseSettings{
 		TrashRetention:              30 * 24 * time.Hour,
+		TrashClockMaxAhead:          10 * time.Minute,
 		SegmentRetryCount:           8,
 		ClosureFloorByteCountPerDay: 3008 * 1024,
 		MessageMaxByteCount:         int(DefaultMailIngestSettings().DepositMaxByteCount),
 		TextGrowthFactor:            4,
 		CutDocumentMaxCount:         256,
 		ShredBatchMessageCount:      64,
+		ShredMessageMaxCount:        512,
 		CutRetryInterval:            10 * time.Minute,
 		JournalMaxByteCount:         64 * 1024,
 	}
@@ -157,11 +174,13 @@ func DefaultMailEraseSettings() *MailEraseSettings {
 // The repo's main ref and erasure ref as an eraser needs them. Implementations are safe for concurrent use.
 type mailEraseStore interface {
 	mailStore
-	// Every retained version of path, newest first, each with the slots its records name and its push's time;
-	// ErrEvsPathAbsent where the path never stood.
-	Versions(ctx context.Context, path string) ([]*EvsHistoryVersion, error)
-	// The newest flag push, used to date trash even when older flag history is unavailable.
-	NewestPushTime(ctx context.Context, path string) (time.Time, error)
+	mailVersionStore
+	// The holder's newest content of path and its push's time, no cache and no waiting change of this device, refusing
+	// as Read refuses.
+	ReadNewest(ctx context.Context, path string, maxByteCount int) ([]byte, time.Time, error)
+	// path's content at its newest version whose push is dated by or earlier, refusing as Read refuses. A version dated
+	// later than present, by a clock that ran ahead, is passed over. What dates a trash (mail_erase_trash.go).
+	ReadPushedBy(ctx context.Context, path string, by time.Time, present time.Time, maxByteCount int) (*mailPushedContent, error)
 	// One ERASE (evs_erase.go); one naming only keys gone already counts done.
 	Erase(ctx context.Context, args *EvsEraseArgs) error
 	// The committed ERASEs after afterVersion of the repo's erasure ref, oldest first, each with its note.
@@ -172,6 +191,15 @@ type mailEraseStore interface {
 	Closure(ctx context.Context, erasureId Id, path string, content []byte, ifVersion uint64, erased []*EvsErasedKey) error
 	// The committed CLOSUREs of the main ref, oldest first, each with its erasure's id and the keys it lists.
 	Closures(ctx context.Context) ([]*EvsClosure, error)
+}
+
+// What ReadPushedBy found.
+type mailPushedContent struct {
+	// Whether a version stood by then, and its content.
+	Stood   bool
+	Content []byte
+	// The search met more versions in a row dated later than present than it passes over, so a newer one may have stood.
+	Cut bool
 }
 
 // What one call left of one erasure.
@@ -192,17 +220,26 @@ type MailErasure struct {
 	IndexObjectsLeft int64
 	IndexBytesLeft   int64
 	Unproven         bool
+	// The last try that couldn't read the oldest versions of a message, a segment or an index file: a part is left that
+	// evs doesn't show, and no ERASE says complete. Zero where this call read all of them.
+	Unreached time.Time
 	// When evs takes the next part, from the 429's retry_after_ms. Zero unless waiting.
 	NextTry time.Time
 	// §11.13's bound on its end at the allowance's floor. Zero unless waiting.
 	Finish time.Time
 }
 
+// Whether the erasure, not done, holds up those after it. One with a part that evs doesn't show (Unreached) doesn't: its
+// end may never come, and each Resume tries it again.
+func (self *MailErasure) holdsUp() bool {
+	return self.State != MailErasureDone && (self.Unreached.IsZero() || self.State == MailErasureWaiting)
+}
+
 // The erasure as §5.4's erasure event carries it.
 func (self *MailErasure) Event() *SidecarErasure {
 	return &SidecarErasure{
 		ErasureId: self.ErasureId, State: self.State, ObjectsLeft: int64(self.SegmentsLeft) + self.IndexObjectsLeft,
-		BytesLeft: self.BytesLeft + self.IndexBytesLeft, NextTry: self.NextTry, Finish: self.Finish,
+		BytesLeft: self.BytesLeft + self.IndexBytesLeft, Unreached: self.Unreached, NextTry: self.NextTry, Finish: self.Finish,
 	}
 }
 
@@ -222,8 +259,18 @@ type MailEraserArgs struct {
 	// Where a format-2 mailbox's eraser journals an erasure between its CUT and its first ERASE: a directory of the
 	// mail component's sealed store. Nil journals none, and a device killed there leaves a CUT no device finishes.
 	Journal SidecarStore
+	// Where ShredTrash keeps the dates it gave a trash itself (mail_trash_dates.go): that of a clock that ran ahead, and
+	// every one in a storage of the network's own. The repo's own directory of the mail component's sealed store. Nil
+	// keeps none, and such trash is never due.
+	TrashDates SidecarStore
 	// Nil is real time.
 	Clock Clock
+	// The time now by our server's clock, false where none is known: what ShredTrash judges Clock by. Nil knows none,
+	// so ShredTrash refuses; no other erasure reads it.
+	ServerTime func() (time.Time, bool)
+	// Whether our servers hold the repo, whose clock then bounds every push's time, or a device of the network's own,
+	// and false for known while this device has not heard which. Nil knows nothing, so ShredTrash refuses.
+	HostedStorage func() (hosted bool, known bool)
 	// Nil logs nothing.
 	Log Logger
 	// Nil takes DefaultMailEraseSettings.
@@ -242,16 +289,28 @@ type MailEraser struct {
 	purge     MailLocalPurge
 	progress  func(erasure *SidecarErasure)
 	clock     Clock
-	log       Logger
-	settings  *MailEraseSettings
+	// See MailEraserArgs.
+	serverTime func() (time.Time, bool)
+	trashDates SidecarStore
+	// who holds the repo (MailEraserArgs.HostedStorage)
+	hostedStorage func() (hosted bool, known bool)
+	log           Logger
+	settings      *MailEraseSettings
 	// A format-2 mailbox's index side (mail_erase_index.go): opened at its first use and kept, nil from indexOpen in
 	// a format-1 mailbox, and a nil indexOpen where the eraser was built over no EvsRepo. Under eraseLock.
 	indexOpen func(ctx context.Context) (*mailEraseIndex, error)
 	index     *mailEraseIndex
 	journal   *mailEraseJournal
 
-	// Held over an erasure step, so one runs at a time.
-	eraseLock sync.Mutex
+	// Held over an erasure step, so one runs at a time: the repo's on this device (mailEraseLockOf), or the eraser's own
+	// where it is built over no EvsRepo.
+	eraseLock *sync.Mutex
+}
+
+// repo's erasure lock, one for as long as its EvsClient stands.
+func mailEraseLockOf(repo *EvsRepo) *sync.Mutex {
+	lock, _ := repo.client.mailEraseLocks.LoadOrStore(repo.repoId, &sync.Mutex{})
+	return lock.(*sync.Mutex)
 }
 
 // The eraser of args.Repo.
@@ -266,6 +325,7 @@ func NewMailEraser(args *MailEraserArgs) (*MailEraser, error) {
 	store := &mailEraseEvsStore{mailVaultEvsStore: &mailVaultEvsStore{mailEvsStore: newMailEvsStore(args.Repo, nil, settings.Store)}}
 	eraser := newMailEraser(args.Repo.RepoId(), store, &mailIngestEvsRepo{repo: args.Repo}, args)
 	repo := args.Repo
+	eraser.eraseLock = mailEraseLockOf(repo)
 	eraser.indexOpen = func(ctx context.Context) (*mailEraseIndex, error) {
 		if !repo.client.Format2Admitted() {
 			// a format-1 mailbox: no CUT, and no index to rewrite
@@ -287,18 +347,22 @@ func newMailEraser(repoId Id, store mailEraseStore, deposits mailEraseDeposits, 
 		log = NewNoopLogger()
 	}
 	return &MailEraser{
-		repoId:    repoId,
-		sidecarId: args.SidecarId,
-		store:     store,
-		deposits:  deposits,
-		erased:    newMailErasedView(),
-		authority: args.Authority,
-		purge:     args.Purge,
-		progress:  args.Progress,
-		clock:     clockOrReal(args.Clock),
-		log:       log,
-		settings:  settings,
-		journal:   &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},
+		repoId:        repoId,
+		sidecarId:     args.SidecarId,
+		store:         store,
+		deposits:      deposits,
+		erased:        newMailErasedView(),
+		authority:     args.Authority,
+		purge:         args.Purge,
+		progress:      args.Progress,
+		clock:         clockOrReal(args.Clock),
+		serverTime:    args.ServerTime,
+		trashDates:    args.TrashDates,
+		hostedStorage: args.HostedStorage,
+		log:           log,
+		settings:      settings,
+		journal:       &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},
+		eraseLock:     &sync.Mutex{},
 	}
 }
 
@@ -338,69 +402,90 @@ func (self *MailEraser) allowed() bool {
 	return self.authority != nil && self.authority.Erases(self.repoId, self.sidecarId)
 }
 
-// The slot keys of every retained version of path: what an ERASE names to destroy it. None where the path never
-// stood; ErrMailNotShreddable where a version names no slot.
-func (self *MailEraser) pathKeys(ctx context.Context, path string) ([]*EvsErasedKey, error) {
-	keys, _, err := self.pathKeysAt(ctx, path)
-	return keys, err
+// A walk of path's versions, ErrMailNotShreddable where one names no slot.
+func (self *MailEraser) pathWalk(path string, stretches func(ctx context.Context) ([]*evsErasedStretch, error)) *evsEraseWalk {
+	return newMailEraseWalk(self.store, path, ErrMailNotShreddable, stretches)
 }
 
-// pathKeys, with the path's newest standing version, 0 where none stands.
-func (self *MailEraser) pathKeysAt(ctx context.Context, path string) ([]*EvsErasedKey, uint64, error) {
-	versions, err := self.store.Versions(ctx, path)
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return nil, 0, nil
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	keys := []*EvsErasedKey{}
-	newest := uint64(0)
-	for _, version := range versions {
-		if version.Removed {
-			continue
-		}
-		newest = max(newest, version.Version)
-		if len(version.SlotIds) == 0 {
-			return nil, 0, ErrMailNotShreddable
-		}
-		for _, slotId := range version.SlotIds {
-			if !slices.ContainsFunc(keys, func(key *EvsErasedKey) bool { return key.SlotId == slotId }) {
-				keys = append(keys, &EvsErasedKey{SlotId: slotId, KeyIndex: mailVaultSlotKeyIndex})
-			}
-		}
-	}
-	return keys, newest, nil
-}
-
-// The slots of all standing deposits of the requested messages and an upper bound on each deposit's size.
-// Every ref must answer before the first CUT or ERASE can commit.
-func (self *MailEraser) depositKeys(ctx context.Context, messageIds []Id) (map[Id][]*EvsErasedKey, map[Id]uint64, error) {
-	keys := map[Id][]*EvsErasedKey{}
-	byteCounts := map[Id]uint64{}
-	if self.deposits == nil {
-		return keys, byteCounts, nil
+// The deposits of the messages on every depositor's ref, each begun, none passed over. Every ref must answer before the
+// first CUT or ERASE can commit.
+func (self *MailEraser) depositWalks(ctx context.Context, messageIds []Id, stretches func(ctx context.Context) ([]*evsErasedStretch, error)) (map[Id][]*evsEraseWalk, error) {
+	walks := map[Id][]*evsEraseWalk{}
+	if self.deposits == nil || len(messageIds) == 0 {
+		return walks, nil
 	}
 	depositorIds, err := self.deposits.Depositors(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, depositorId := range depositorIds {
-		slots, err := self.deposits.depositSlots(ctx, depositorId, messageIds)
+		deposits, err := self.deposits.depositWalks(ctx, depositorId, messageIds, stretches)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		for _, slot := range slots {
-			keys[slot.messageId] = append(keys[slot.messageId], &EvsErasedKey{SlotId: slot.slotId, KeyIndex: mailVaultSlotKeyIndex})
-			byteCounts[slot.messageId] = max(byteCounts[slot.messageId], slot.paddedSize)
+		for _, deposit := range deposits {
+			walks[deposit.messageId] = append(walks[deposit.messageId], deposit.walk)
 		}
 	}
-	return keys, byteCounts, nil
+	return walks, nil
+}
+
+// What a message's first ERASE takes, as its inventory found it.
+type mailEraseInventory struct {
+	keys []*EvsErasedKey
+	// The m/ path's newest standing version, 0 where none stands.
+	version uint64
+	// An upper bound on the size of its deposits.
+	depositByteCount uint64
+	// Older versions' keys are left for the ERASEs after it.
+	isShort bool
+	// The m/ path's versions whose keys are all among keys, nil for a path of one page.
+	stretch *evsErasedStretch
+}
+
+// The inventory of the message at path: the newest version's keys of each of its walks, and older ones' while they are
+// fewer than keyCount. A walk that ends before that has shown the path whole.
+func (self *MailEraser) inventory(ctx context.Context, path string, deposits []*evsEraseWalk, keyCount int) (*mailEraseInventory, error) {
+	taken := &mailEraseInventory{}
+	body := self.pathWalk(path, nil)
+	for _, walk := range slices.Concat([]*evsEraseWalk{body}, deposits) {
+		isNewest := true
+		for {
+			version, err := walk.next(ctx)
+			if walk == body && errors.Is(err, ErrEvsPathAbsent) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			if version == nil {
+				break
+			}
+			fresh := []*EvsErasedKey{}
+			for _, slotId := range version.SlotIds {
+				if !slices.ContainsFunc(taken.keys, func(key *EvsErasedKey) bool { return key.SlotId == slotId }) {
+					fresh = append(fresh, &EvsErasedKey{SlotId: slotId, KeyIndex: mailVaultSlotKeyIndex})
+				}
+			}
+			if !isNewest && 0 < len(fresh) && keyCount < len(taken.keys)+len(fresh) {
+				taken.isShort = true
+				break
+			}
+			isNewest = isNewest && version.Removed
+			taken.keys = append(taken.keys, fresh...)
+			walk.cover(version, version)
+			if walk != body {
+				taken.depositByteCount = max(taken.depositByteCount, version.paddedSize)
+			}
+		}
+	}
+	taken.version, taken.stretch = body.standingVersion, body.stretch()
+	return taken, nil
 }
 
 // Erases the messages of one month: see the file header. A message an ERASE named already is passed over, since
 // Resume finishes its erasure; one with no version and no deposit refuses the call before anything is destroyed,
-// as does one whose versions name no slot. The first ERASE destroys every message's body or none. The result says
+// as does one whose versions name no slot. The first ERASE destroys every message's body as it stands, or none. The result says
 // where the erasure stands: done, or waiting with the time to call Resume, and an error after the first ERASE
 // leaves the erasure for Resume. In a format-2 mailbox the erasure's CUT comes first, an erasure this device journaled
 // and did not begin runs before this one, and an error once the CUT is sent leaves the erasure journaled for Resume.
@@ -436,7 +521,8 @@ func (self *MailEraser) Erase(ctx context.Context, month MailYearMonth, messageI
 }
 
 // Begins the erasure of fresh, none of which an ERASE named, under erasureId: its CUT in a format-2 mailbox, its
-// first ERASE, then its parts. Nil with an error where nothing was destroyed.
+// first ERASE, then its parts. Nil with an error where nothing was destroyed. Messages another admin's ERASE took
+// first are left to that erasure, and one of no others ends here, done with none.
 func (self *MailEraser) begin(ctx context.Context, erasureId Id, month MailYearMonth, fresh []Id, index *mailEraseIndex) (*MailErasure, error) {
 	// CONSUME can destroy the inventoried deposit slot after ingest published the body.
 	// A no-op ERASE made no durable promise. Re-inventory under the same erasure id.
@@ -448,16 +534,36 @@ func (self *MailEraser) begin(ctx context.Context, erasureId Id, month MailYearM
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if _, err := self.Refresh(ctx); err != nil {
+			return nil, err
+		}
+		fresh = slices.DeleteFunc(slices.Clone(fresh), func(messageId Id) bool {
+			_, erased := self.erased.erased(messageId)
+			return erased
+		})
+		if len(fresh) == 0 {
+			if index != nil {
+				if err := self.journal.done(erasureId); err != nil {
+					self.log.Warningf("[mail]erase %s: an erasure another admin's took first stays journaled: %v", self.repoId, err)
+				}
+			}
+			return &MailErasure{MessageIds: []Id{}, State: MailErasureDone}, nil
+		}
 	}
 }
 
 // One inventory and first ERASE under the original erasure id.
 func (self *MailEraser) beginAttempt(ctx context.Context, erasureId Id, month MailYearMonth, fresh []Id, index *mailEraseIndex) (*MailErasure, error) {
 	erasure := &MailErasure{MessageIds: fresh, State: MailErasureDone}
-	depositKeys, depositByteCounts, err := self.depositKeys(ctx, fresh)
+	deposits, err := self.depositWalks(ctx, fresh, nil)
 	if err != nil {
 		return nil, err
 	}
+	portionKeyCount, _ := self.store.ErasePortion()
+	// whether older versions' keys are left after the first ERASE
+	short := false
+	// the versions of the first message of a long history, which a restart passes over
+	var stretch *evsErasedStretch
 	keys := []*EvsErasedKey{}
 	messages := []mailErasedMessage{}
 	// whether any message's m/ file stands: only such a message can be in the search index
@@ -465,24 +571,25 @@ func (self *MailEraser) beginAttempt(ctx context.Context, erasureId Id, month Ma
 	documentCount := uint64(0)
 	for _, messageId := range fresh {
 		path := MailMessagePath(month, messageId)
-		messageKeys, version, err := self.pathKeysAt(ctx, path)
+		taken, err := self.inventory(ctx, path, deposits[messageId], portionKeyCount/len(fresh))
 		if err != nil {
 			return nil, err
 		}
-		standing = standing || 0 < version
-		messageKeys = append(messageKeys, depositKeys[messageId]...)
-		if len(messageKeys) == 0 {
+		standing = standing || 0 < taken.version
+		short = short || taken.isShort
+		stretch = cmp.Or(stretch, taken.stretch)
+		if len(taken.keys) == 0 {
 			return nil, ErrMailMessageAbsent
 		}
 		message := mailErasedMessage{Month: month, MessageId: messageId}
 		if index != nil {
-			message.Version, message.ChunkCount, err = self.documentOf(ctx, index, path, version, depositByteCounts[messageId])
+			message.Version, message.ChunkCount, err = self.documentOf(ctx, index, path, taken.version, taken.depositByteCount)
 			if err != nil {
 				return nil, err
 			}
 			documentCount += uint64(message.ChunkCount)
 		}
-		keys = append(keys, messageKeys...)
+		keys = append(keys, taken.keys...)
 		messages = append(messages, message)
 	}
 	if index != nil && uint64(max(self.settings.CutDocumentMaxCount, 0)) < documentCount {
@@ -508,23 +615,24 @@ func (self *MailEraser) beginAttempt(ctx context.Context, erasureId Id, month Ma
 			return nil, err
 		}
 	}
-	// with no i/ row to re-key, this ERASE ends a format-1 erasure, and a format-2 one of messages no m/ file stands
-	// for, which the index never held; any other format-2 erasure ends with its index files' rewrite
-	complete := len(segments) == 0 && (index == nil || !standing)
+	// with no i/ row to re-key and no older version left, this ERASE ends a format-1 erasure, and a format-2 one of
+	// messages no m/ file stands for, which the index never held; any other format-2 erasure ends with its index files'
+	// rewrite
+	complete := !short && len(segments) == 0 && (index == nil || !standing)
 	testHookBarrier("mail.erase.message.before", "")
 	note := mailErasureNote(messages, nil)
 	err = self.store.Erase(ctx, &EvsEraseArgs{
-		ErasureId: erasure.ErasureId, Keys: keys, Complete: complete, Note: note,
+		ErasureId: erasure.ErasureId, Keys: keys, Complete: complete, Note: note, stretch: stretch,
 	})
 	testHookBarrier("mail.erase.message.after", "")
 	if err != nil {
 		return nil, err
 	}
-	erasures, err := self.store.Erasures(ctx, 0)
+	committed, err := self.readCommitted(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(erasures, func(row *EvsErasure) bool {
+	if !slices.ContainsFunc(committed.erasures, func(row *EvsErasure) bool {
 		return !row.Completion && row.ErasureId == erasureId && bytes.Equal(row.Note, note)
 	}) {
 		return nil, errMailEraseUncommitted
@@ -542,18 +650,53 @@ func (self *MailEraser) beginAttempt(ctx context.Context, erasureId Id, month Ma
 		// the bodies are gone from evs; this device's copies go at its next Refresh or restart
 		self.log.Warningf("[mail]erase %s: the local purge failed: %v", self.repoId, err)
 	}
-	messages, complete, _, err = self.eraseLateBodies(ctx, erasureId, messages, mailErasedKeys(erasures), index, complete)
-	if err != nil {
-		erasure.State = MailErasureRewriting
-		return erasure, err
-	}
-	if complete {
+	late, err := self.eraseLate(ctx, erasureId, messages, committed, index, complete, short)
+	if self.waits(erasure, err) {
 		self.report(erasure)
 		return erasure, nil
 	}
-	err = self.parts(ctx, erasure, messages, index, IndexResumeEraser, nil)
+	if err != nil {
+		return erasure, err
+	}
+	if late.isComplete {
+		self.report(erasure)
+		return erasure, nil
+	}
+	if late.isUnreached {
+		self.noteUnreached(erasure)
+	}
+	err = self.parts(ctx, erasure, late.messages, index, IndexResumeEraser, nil)
 	self.report(erasure)
 	return erasure, err
+}
+
+// Notes in erasure what a failure of its ERASEs means: true where evs only makes it wait.
+func (self *MailEraser) waits(erasure *MailErasure, err error) bool {
+	wait, refused := mailEraseRefusedForNow(err)
+	switch {
+	case refused:
+		erasure.State = MailErasureWaiting
+		erasure.NextTry = self.clock.Now().Add(wait)
+	case err != nil:
+		erasure.State = MailErasureRewriting
+	}
+	return refused
+}
+
+// Notes that this call couldn't read a path's oldest versions, so the erasure doesn't end with it.
+func (self *MailEraser) noteUnreached(erasure *MailErasure) {
+	erasure.State, erasure.Unreached = MailErasureRewriting, self.clock.Now()
+}
+
+// The CLOSUREs of the erasure whose replaced chain's keys aren't all among erasedKeys: no ERASE followed them.
+func (self *MailEraser) orphansOf(ctx context.Context, erasureId Id, erasedKeys map[EvsErasedKey]bool) ([]*EvsClosure, error) {
+	closures, err := self.store.Closures(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(closures), func(closure *EvsClosure) bool {
+		return closure.ErasureId != erasureId || !slices.ContainsFunc(closure.Keys, func(key *EvsErasedKey) bool { return !erasedKeys[*key] })
+	}), nil
 }
 
 // An erasure's parts after its first ERASE: in a format-2 mailbox the search index's files first
@@ -571,27 +714,21 @@ func (self *MailEraser) parts(ctx context.Context, erasure *MailErasure, message
 	}
 	// A competing CLOSURE can make a row disappear. Read the main ref after the segments so that a CLOSURE
 	// responsible for an already absent row is visible before deciding which ERASE can complete the operation.
-	closures, err := self.store.Closures(ctx)
+	orphans, err := self.orphansOf(ctx, erasure.ErasureId, erasedKeys)
 	if err != nil {
 		erasure.State = MailErasureRewriting
 		return err
 	}
-	var orphans []*EvsClosure
-	for _, closure := range closures {
-		if closure.ErasureId == erasure.ErasureId && slices.ContainsFunc(closure.Keys, func(key *EvsErasedKey) bool { return !erasedKeys[*key] }) {
-			orphans = append(orphans, closure)
-		}
-	}
-	mayComplete := true
+	mayComplete := erasure.Unreached.IsZero()
 	// whether the index's rewrite was asked to end the erasure, a completion ERASE included
 	indexEnds := false
 	if index != nil && mailErasureDocumented(messages) {
-		indexEnds = len(segments) == 0 && len(orphans) == 0
+		indexEnds = mayComplete && len(segments) == 0 && len(orphans) == 0
 		ended, err := self.indexParts(ctx, index, erasure, messages, segments, role, indexEnds)
 		if err != nil || ended {
 			return err
 		}
-		mayComplete = !erasure.Unproven
+		mayComplete = mayComplete && !erasure.Unproven && erasure.Unreached.IsZero()
 	}
 	// a CLOSURE no ERASE followed: its replaced chain's keys still stand
 	for index, closure := range orphans {
@@ -621,58 +758,35 @@ func (self *MailEraser) parts(ctx context.Context, erasure *MailErasure, message
 // would show the erasure rewriting for good. Read rewriting here too, it would end every Resume at itself, leaving
 // the keys of a later erasure's orphaned CLOSURE standing, and would keep the ingest's reconcile walking it at each
 // pass. So it reads done on this device once nothing is left, as format 1 read before QD-1132's completion ERASE and
-// QD-1137's flag: its first ERASE took every slot an inventory that every ref answered found (beginAttempt), no late
-// body stands (eraseLateBodies), each orphaned CLOSURE's keys went and every i/ segment listing a message was re-keyed
+// QD-1137's flag: its first ERASE and the rest's took every slot an inventory that every ref answered found (beginAttempt),
+// no late body stands (eraseLate), each orphaned CLOSURE's keys went and every i/ segment listing a message was re-keyed
 // (parts). The deposits' inventory is taken again first, as beginAttempt takes it, and a failure there reads nothing
 // done: a slot of a deposit standing since the first ERASE goes by an ERASE that says complete, which evs then shows.
 // Another device reads the erasure from evs's state and judges it so again.
 func (self *MailEraser) settleFormat1(ctx context.Context, erasure *MailErasure, messages []mailErasedMessage) error {
-	messageIds := make([]Id, 0, len(messages))
-	for _, message := range messages {
-		messageIds = append(messageIds, message.MessageId)
-	}
-	depositKeys, _, err := self.depositKeys(ctx, messageIds)
+	committed, err := self.readCommitted(ctx)
 	if err != nil {
 		erasure.State = MailErasureRewriting
 		return err
 	}
-	erasures, err := self.store.Erasures(ctx, 0)
+	walks, unreached, err := self.lateWalks(ctx, erasure.ErasureId, messages, committed, false, true)
 	if err != nil {
 		erasure.State = MailErasureRewriting
 		return err
 	}
-	erased := mailErasedKeys(erasures)
-	keys := []*EvsErasedKey{}
-	standing := []mailErasedMessage{}
-	for _, message := range messages {
-		held := false
-		for _, key := range depositKeys[message.MessageId] {
-			if !erased[*key] {
-				keys = append(keys, key)
-				held = true
-			}
-		}
-		if held {
-			standing = append(standing, message)
-		}
-	}
-	if 0 < len(keys) {
-		testHookBarrier("mail.erase.deposit.before", "")
-		err := self.store.Erase(ctx, &EvsEraseArgs{
-			ErasureId: erasure.ErasureId, Keys: keys, Complete: true, Note: mailErasureNote(standing, nil),
-		})
-		testHookBarrier("mail.erase.deposit.after", "")
-		if wait, refused := mailEraseRefusedForNow(err); refused {
-			erasure.State = MailErasureWaiting
-			erasure.NextTry = self.clock.Now().Add(wait)
+	if 0 < len(walks) {
+		isShort, err := self.eraseWalks(ctx, erasure.ErasureId, messages, walks, committed, !unreached)
+		if self.waits(erasure, err) {
 			return nil
 		}
 		if err != nil {
-			erasure.State = MailErasureRewriting
 			return err
 		}
-		// an ERASE commits where a key it names stands, and answers nothing to erase where a CONSUME's slot delete
-		// took every one first: no slot it names holds a key either way
+		unreached = unreached || isShort
+	}
+	if unreached {
+		self.noteUnreached(erasure)
+		return nil
 	}
 	erasure.State = MailErasureDone
 	return nil
@@ -737,7 +851,7 @@ func mailErasureComplete(erasures []*EvsErasure, erasureId Id) bool {
 
 // Finishes every erasure of the repo no ERASE completed: see the file header's resume row. Each erasure it took up is
 // returned with where it stands; the first that waits or fails ends the call, since the next would meet the same
-// allowance. In a format-2 mailbox an erasure this device journaled and did not begin runs first, and an erasure
+// allowance, but one with a part left that evs doesn't show holds up none. In a format-2 mailbox an erasure this device journaled and did not begin runs first, and an erasure
 // another device began is taken up by the index's role rule (mail_erase_index.go), one not yet this device's left
 // rewriting with the time it becomes so.
 func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
@@ -761,14 +875,15 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 			return resumed, err
 		}
 	}
-	erasures, err := self.store.Erasures(ctx, 0)
+	committed, err := self.readCommitted(ctx)
 	if err != nil {
 		return resumed, err
 	}
 	type standing struct {
-		complete bool
-		late     bool
-		messages []mailErasedMessage
+		complete  bool
+		late      bool
+		unreached bool
+		messages  []mailErasedMessage
 		// the keys its ERASEs destroyed
 		erasedKeys map[EvsErasedKey]bool
 		// the device whose ERASE began it
@@ -776,7 +891,7 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 	}
 	byId := map[Id]*standing{}
 	order := []Id{}
-	for _, erasure := range erasures {
+	for _, erasure := range committed.erasures {
 		_, complete, applies := erasure.completionState()
 		if !applies {
 			continue
@@ -798,7 +913,6 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 			state.messages = mailMergeErasedMessages(state.messages, messages)
 		}
 	}
-	erasedKeys := mailErasedKeys(erasures)
 	began := slices.Clone(resumed)
 	// A waiting index or segment rewrite does not hold back the destruction of
 	// another erasure's late body. Check the bodies before spending closure quota.
@@ -807,10 +921,22 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 		if len(state.messages) == 0 || slices.ContainsFunc(began, func(erasure *MailErasure) bool { return erasure.ErasureId == erasureId }) {
 			continue
 		}
-		state.messages, state.complete, state.late, err = self.eraseLateBodies(ctx, erasureId, state.messages, erasedKeys, index, state.complete)
+		erasure := &MailErasure{ErasureId: erasureId, MessageIds: mailErasedMessageIds(state.messages)}
+		late, err := self.eraseLate(ctx, erasureId, state.messages, committed, index, state.complete, !state.complete)
+		if self.waits(erasure, err) {
+			self.report(erasure)
+			return append(resumed, erasure), nil
+		}
+		if err != nil && !state.complete {
+			// taken up, and not over
+			erasure.State = MailErasureRewriting
+			self.report(erasure)
+			return append(resumed, erasure), err
+		}
 		if err != nil {
 			return resumed, err
 		}
+		state.messages, state.complete, state.late, state.unreached = late.messages, late.isComplete, late.isLate, late.isUnreached
 	}
 	for _, erasureId := range order {
 		state := byId[erasureId]
@@ -818,19 +944,19 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 			slices.ContainsFunc(began, func(erasure *MailErasure) bool { return erasure.ErasureId == erasureId }) {
 			continue
 		}
-		erasure := &MailErasure{ErasureId: erasureId, State: MailErasureRewriting}
-		for _, message := range state.messages {
-			erasure.MessageIds = append(erasure.MessageIds, message.MessageId)
-		}
+		erasure := &MailErasure{ErasureId: erasureId, MessageIds: mailErasedMessageIds(state.messages), State: MailErasureRewriting}
 		resumed = append(resumed, erasure)
 		if state.complete {
 			erasure.State = MailErasureDone
 			self.report(erasure)
 			continue
 		}
+		if state.unreached {
+			self.noteUnreached(erasure)
+		}
 		err = self.parts(ctx, erasure, state.messages, index, self.resumeRole(state.eraserId), state.erasedKeys)
 		self.report(erasure)
-		if err != nil || erasure.State != MailErasureDone {
+		if err != nil || erasure.holdsUp() {
 			return resumed, err
 		}
 	}
