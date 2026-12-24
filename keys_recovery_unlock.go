@@ -18,7 +18,7 @@ var (
 	ErrSidecarRecoveryUnlockUnavailable = errors.New("recovery unlock is unavailable for this sidecar")
 	// One key of the computer's keychain opened the keys of every network of ur's instance. A code opens its own network's
 	// alone, and a new key over those would leave the other networks closed for good.
-	ErrSidecarRecoveryUnlockSeveral = fmt.Errorf("%w: this computer is in more networks than one", ErrSidecarRecoveryUnlockUnavailable)
+	ErrSidecarRecoveryUnlockSeveral = fmt.Errorf("%w: this computer is in several networks: use this network on another device, or start over in it here", ErrSidecarRecoveryUnlockUnavailable)
 )
 
 // Restores access to a local app network's recorded sidecar with its recovery code after loss of the OS store item, for
