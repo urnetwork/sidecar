@@ -17225,6 +17225,10 @@ conflict  otherwise the person sees the merge and chooses, nothing lost either w
           editor writes over; Save mine as a copy, `123
           (my copy).md` beside it; or Resolve here, the merged text with diff3's markers, which Save refuses
           while one is left; a merge runs once, never again over its own output (Q-OPEN-6)
+again     a choice is for the version the person was shown: where the file changed once more before it, the choice
+          writes nothing and the person sees the merge with the version there is now and chooses again, from
+          their own text; one they resolved goes on from the version they resolved it with, so what they
+          settled there is not asked again
 draft     the editor keeps unsaved changes as a draft continuously, every few seconds, apart from the file, so
           a crash loses nothing, and leaving with changes not saved, by Back, Esc or closing the app, leaves
           the draft: in the person's vault at `drafts/<id>`, sealed, written only by the daemon or the sdk of
