@@ -1993,8 +1993,9 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | See the compute balance, buy credits or a compute plan | iPhone, Mac, Windows and Linux |
 | Create or buy a Team | everywhere |
 | Use programs, templates and skills; choose a model, its providers, a mentor or a reviewer | iPhone, Mac, Windows, Linux and ur.io, which only lists programs |
-| Manage a Team, and use Bridge | iPhone, Mac, Windows, Linux and ur.io |
+| Manage a Team, and use Bridge | iPhone, Mac, Windows, Linux and ur.io. On ur.io Bridge first shows devices, what they offer and the rules, and then adds a rule with the person's passkey (owner decision 1165) |
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
+| Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
 | Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
 | Send mail to other people's addresses | everywhere, `ur` included, until the prover's key set is made (§14.5); after that phones and ur.io, where the mail waits for a computer of the network's (owner decision 1153) |
 | Read, write, search and block mail; see a login's password | `ur` |

@@ -7475,6 +7475,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1156. **Does the rule that Approve waits for the end of a long request (owner decision 1155) hold for other buttons too?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes, for every button that decides for the person: Approve, Yes, Allow, “Send anyway” and “Use the recommended answer”. Each waits until the end of what it decides on has been on the screen once. Deny, No and “Don't send” always work.
+    - Extended by the lead on 2026-12-24: “I understand” under a notice waits too, in every app.
     - It is a rule of the apps alone, in DESIGN-UI.md. Not built (2026-12-24).
 
 1157. **May git reach a host whose SSH isn't on port 443, such as a self-hosted one on port 22?**
@@ -7486,6 +7487,56 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1158. **How does somebody on the free plan go on when their only device is lost?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it. It is part of owner decision 1148.
-    - Answer: With an export and the 12 recovery words, both of them. The restored store serves the new device alone until every other device in it has been removed. The device may write 72 hours later; it is to read at once. Before that the page shows the export's date and the devices in it.
+    - Answer: With an export and the 12 recovery words, both of them. The restored store serves the new device alone until every other device in it has been removed. The device may read and write 72 hours later, and the page says so before the person starts (as corrected by owner decision 1162; the first text had it reading at once). Before that the page shows the export's date and the devices in it.
     - Cost: without an export the data is gone, and the app says so beforehand. §11.13.1 has the rules.
     - Not built (2026-12-24).
+
+1159. **What does Burner's home show while mail is off in the network?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The person's saved logins stay within reach. A line at the top says that mail is off, the logins stand below it, and nothing there acts on mail. Every app shows it the same way, through the sdk's shared controller.
+    - Limit: a login can be saved only once mail was turned on in the network, since the vault that keeps logins is part of the mailbox that turning mail on makes. For a network that never had mail nothing is built, on any plan.
+    - Not built (2026-12-24).
+
+1160. **Do the events of a calendar request count from 0 or from 1?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: From 1, everywhere a person reads or types them: in the apps, in the text at the terminal, in `ur approve <id> --events` and in `ur calendar reconcile`. What only programs read still counts from 0. No `ur` has been released with the old numbers.
+
+1161. **May an approval page show sentences in English to somebody who uses another language?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: No. Every sentence that explains the request, its reasons, its warnings and what approving means, comes in the person's language. The core gives each sentence an id, and the apps hold the words. The core's English text stays on the page behind “Full text”.
+    - Nothing is released before this is done.
+    - Not built (2026-12-24).
+
+1162. **After somebody comes back with the 12 recovery words, may the device read before the 72 hours are over?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: No. It reads and writes after 72 hours. The page says when that will be before the person starts.
+    - It corrects owner decision 1158, which had the device reading at once. Owner decision 367 stands: a device that has only the recovery code opens its keys once it is admitted, and the core holds to that.
+    - Not built (2026-12-24).
+
+1163. **What does the Bot page on ur.io say about reaching a session from every device, now that Pro has no hosted storage (CO-125)?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: “with a compute plan, on a team, or once your devices are paired”.
+    - It amends owner decision 816's answer 26, which said “on Pro or once your devices are paired”.
+
+1164. **What does the app say when a message can't be sent because the computer's mail is busy for a moment?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: “Not sent yet. Try again in a moment.”
+    - Not built (2026-12-24).
+
+1165. **What can Bridge do on ur.io?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it. It is part of owner decision 1148.
+    - Answer: First it shows, and changes nothing: the network's devices, what they offer with Copy, and the rules. A public https name can be opened from there. Then “Add this rule” follows, confirmed with the person's passkey as a change to a team's access rules is.
+    - Not built (2026-12-24).
+
+1166. **Can mail be turned off for a whole network, and not only on one device?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, in this release. An admin does it, in one step, and proves it is them. An agent never can. Mail to the network's addresses is refused at once. The addresses, the saved logins and the mail already received stay, and all of it works again when mail is turned on.
+    - Not built (2026-12-24).
+
+1167. **What does somebody hear before they delete their account, and when is their hosted storage gone?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Before the deletion every app says what is lost. With hosted storage that is the mail, saved logins, sessions and files on URnetwork, deleted for good. With storage on the person's own devices it says what goes and what stays there.
+    - There is no time to take it back. The deletion of the hosted storage starts 20 minutes after the account's, when the last tokens have run out, and the keys go first.
+    - A preservation hold changes neither the day nor what the person sees. It keeps only what can't be read any more (owner decisions 133 and 184).
+    - Accounts deleted before this existed are counted first. Their storage is deleted only on the operator's word, given with the exact number.
+    - Not joined yet (2026-12-24).

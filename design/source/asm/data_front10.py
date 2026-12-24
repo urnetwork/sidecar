@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1158 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1167 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3962,7 +3962,16 @@ INDEX += [
     (1155, 'When can a person press Approve on a long request?', 'Once its end has been on the screen. A rule of the apps alone. Taken as recommended.'),
     (1156, 'Does the rule that Approve waits for the end of a long request hold for other buttons too?', "Yes, for every button that decides for the person. Deny, No and Don't send always work. A rule of the apps alone. Taken as recommended; not built."),
     (1157, "May git reach a host whose SSH isn't on port 443, such as a self-hosted one on port 22?", "Yes, for a host the person listed, for git's SSH alone and over the device's own connection, once the person knows that the host sees this device's address. Taken as recommended; not built."),
-    (1158, 'How does somebody on the free plan go on when their only device is lost?', 'With an export and the 12 recovery words. The restored store serves the new device alone until every other device in it is removed. Without an export the data is gone. Taken as recommended; not built.'),
+    (1158, 'How does somebody on the free plan go on when their only device is lost?', 'With an export and the 12 recovery words. The restored store serves the new device alone until every other device in it is removed. Without an export the data is gone. Corrected by @@OD:1162@@: it reads and writes after 72 hours. Taken as recommended; not built.'),
+    (1159, "What does Burner's home show while mail is off in the network?", 'The saved logins stay within reach, under a line that says mail is off. A login can be saved only once mail was turned on. Taken as recommended; not built.'),
+    (1160, 'Do the events of a calendar request count from 0 or from 1?', 'From 1 wherever a person reads or types them. Taken as recommended.'),
+    (1161, 'May an approval page show sentences in English to somebody who uses another language?', "No: every explaining sentence comes in the person's language, by an id, and the English text stays behind “Full text”. Before the release. Taken as recommended; not built."),
+    (1162, 'After somebody comes back with the 12 recovery words, may the device read before the 72 hours are over?', 'No: it reads and writes after 72 hours, and the page says when. Corrects @@OD:1158@@. Taken as recommended; not built.'),
+    (1163, 'What does the Bot page on ur.io say about reaching a session from every device?', '“with a compute plan, on a team, or once your devices are paired”, since Pro has no hosted storage. Taken as recommended.'),
+    (1164, "What does the app say when a message can't be sent because the computer's mail is busy for a moment?", '“Not sent yet. Try again in a moment.” Taken as recommended; not built.'),
+    (1165, 'What can Bridge do on ur.io?', 'It shows devices, what they offer and the rules; then a rule can be added with the passkey. Taken as recommended; not built.'),
+    (1166, 'Can mail be turned off for a whole network, and not only on one device?', 'Yes: an admin, in one step, with proof, never an agent. Addresses, logins and mail stay. Taken as recommended; not built.'),
+    (1167, 'What does somebody hear before they delete their account, and when is their hosted storage gone?', "Every app says beforehand what is lost. The hosted storage's deletion starts 20 minutes later, keys first, with no way back. Taken as recommended; not joined yet."),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
@@ -4012,7 +4021,7 @@ DATES.update({
     1100: '2026-12-23',
     1101: '2026-12-23',
     1102: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23', 1151: '2026-12-23', 1152: '2026-12-23', 1153: '2026-12-23', 1154: '2026-12-23', 1155: '2026-12-23', 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24',
+    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23', 1151: '2026-12-23', 1152: '2026-12-23', 1153: '2026-12-23', 1154: '2026-12-23', 1155: '2026-12-23', 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24', 1159: '2026-12-24', 1160: '2026-12-24', 1161: '2026-12-24', 1162: '2026-12-24', 1163: '2026-12-24', 1164: '2026-12-24', 1165: '2026-12-24', 1166: '2026-12-24', 1167: '2026-12-24',
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},
