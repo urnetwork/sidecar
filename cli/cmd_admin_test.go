@@ -5,7 +5,7 @@
 // and unconfirmed calls never reach it; ur admin idp add refuses a client secret before any consent; and an answer a
 // replay gave without its credential says how to make another.
 
-package main
+package cli
 
 import (
 	"context"

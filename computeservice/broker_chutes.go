@@ -52,8 +52,9 @@ const (
 	computeChutesListType         = "application/json"
 )
 
-// What the adapter refuses before anything is sent: another route, call or deadline than the one it is bound to.
-var errComputeChutesRefused = errors.New("chutes TEE adapter refused the call before sending it")
+// What the adapter refuses before anything is sent: another route, call or deadline than the one it is bound to. The
+// broker releases both holds on it at once.
+var errComputeChutesRefused = fmt.Errorf("chutes TEE adapter refused the call before sending it: %w", errComputeTeeRefused)
 
 // Chutes' broker half's bounds and the provider's documented facts it reads by (QD-702).
 type ComputeChutesTeeSettings struct {

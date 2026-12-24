@@ -2,7 +2,7 @@
 // that waits to be let in shows its own safety number, and says who can let it in. The person compares that number with
 // the one the other device shows before a yes there, so it stands here until the log names this device.
 
-package main
+package cli
 
 import (
 	"context"

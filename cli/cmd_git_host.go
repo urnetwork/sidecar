@@ -17,7 +17,7 @@
 // ever an argument, printed or kept by ur. What the daemon answers reaches the terminal through HarnessSanitizeLine, since
 // a name may come from another device. The sentences are the apps' own (localizations' git_ keys).
 
-package main
+package cli
 
 import (
 	"context"

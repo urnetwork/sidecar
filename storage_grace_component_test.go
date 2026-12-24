@@ -45,6 +45,8 @@ func TestStorageGraceOwnerDeviceReadsTheVerifiedConfig(t *testing.T) {
 		{name: "a device the config never admitted", device: net.device("stranger", net.ownerMemberId)},
 	} {
 		sidecar := newTestStorageSidecar(t, instance, c.device.sidecarId)
+		// the stranger's wait asks it for the token
+		sidecar.sidecarApi = &SidecarApi{}
 		if sidecar.storageGraceOwnerDevice() {
 			t.Errorf("%s: an Owner's device with no verified config", c.name)
 		}

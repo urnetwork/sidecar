@@ -2,7 +2,7 @@
 // from their own app and in parts of a size the socket's JSON carries well. The daemon reads no path an app names: the
 // app reads the file the person chose and sends its bytes. No name and no byte is logged.
 
-package main
+package cli
 
 import (
 	"context"

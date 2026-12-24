@@ -22,6 +22,10 @@
 //	                  covered (§10.4); every listed provider has one, so none forecasts zero
 //	  call_max_usd    gamma alone, whole dollars: the most K_P's signer signs for one call, and for one UTC day. Without
 //	  day_max_usd     both, the signer signs no call of the provider, only its reads
+//	  network_open_percent
+//	                  with the limits: how much of day_max_usd the open calls of one network may hold, each at the most
+//	                  it can cost, 1 to 100; without it, NetworkOpenPercent's 5. One call of a network always goes
+//	                  through, and the next waits until one has ended (owner decision 1266)
 //	  usage           Chutes alone: how it tells what a call used, once a real call has shown it: stream, the token counts
 //	                  Chutes puts into the answer's stream when asked. Without it, Chutes stays closed
 //	  invocation_id_header
@@ -82,6 +86,8 @@ type GammaTreasuryProvider struct {
 	// The most K_P's signer signs for one call and for one UTC day, in nano-USD; 0 for a file that sets none.
 	CallMaxNanoUsd int64
 	DayMaxNanoUsd  int64
+	// The most one network's open calls may hold of the day, in nano-USD; 0 where no limits stand.
+	NetworkOpenMaxNanoUsd int64
 	// Chutes' own, as written: how it tells what a call used, and the header with a call's id.
 	Usage              string
 	InvocationIdHeader string
@@ -110,6 +116,7 @@ type gammaTreasuryProviderEntry struct {
 
 	CallMaxUsd         int64  `yaml:"call_max_usd"`
 	DayMaxUsd          int64  `yaml:"day_max_usd"`
+	NetworkOpenPercent *int64 `yaml:"network_open_percent"`
 	Usage              string `yaml:"usage"`
 	InvocationIdHeader string `yaml:"invocation_id_header"`
 }
@@ -122,8 +129,8 @@ var ErrGammaTreasuryConfig = errors.New("compute_gamma.yml refused")
 // provider, web search's gateway), more providers than the settings' bound, a method it does not know, a gamma provider
 // without its whole triple or with a hotkey that is not an SS58 account, a K_P another provider or the mint coldkey
 // shares, S_P and K_P one account, a manual provider naming a hotkey, a floor that is not a positive number of whole
-// dollars within the settings' bound, a signer's limit without the other, past that bound or a day's below a call's, another provider
-// with Chutes' members, and a gamma provider with no mint coldkey to own its deposit.
+// dollars within the settings' bound, a signer's limit without the other, past that bound or a day's below a call's, a
+// network's share without them or outside 1 to 100, another provider with Chutes' members, and a gamma provider with no mint coldkey to own its deposit.
 func ParseGammaTreasuryConfig(data []byte, settings *GammaTreasurySettings) (*GammaTreasuryConfig, error) {
 	if settings == nil {
 		settings = DefaultGammaTreasurySettings()
@@ -176,6 +183,8 @@ func ParseGammaTreasuryConfig(data []byte, settings *GammaTreasurySettings) (*Ga
 		case entry.CallMaxUsd < 0 || entry.DayMaxUsd < entry.CallMaxUsd || settings.FloorMaxUsd < entry.DayMaxUsd ||
 			(entry.CallMaxUsd == 0) != (entry.DayMaxUsd == 0):
 			return nil, fmt.Errorf("%w: %s's call_max_usd and day_max_usd come together, from $1 to $%d, the day's no less than the call's", ErrGammaTreasuryConfig, id, settings.FloorMaxUsd)
+		case entry.NetworkOpenPercent != nil && (entry.DayMaxUsd == 0 || *entry.NetworkOpenPercent < 1 || 100 < *entry.NetworkOpenPercent):
+			return nil, fmt.Errorf("%w: %s's network_open_percent is from 1 to 100, of its day_max_usd", ErrGammaTreasuryConfig, id)
 		case id != ComputeProviderIdChutes && (entry.Usage != "" || entry.InvocationIdHeader != ""):
 			return nil, fmt.Errorf("%w: usage and invocation_id_header are Chutes' alone, not %s's", ErrGammaTreasuryConfig, id)
 		}
@@ -187,6 +196,12 @@ func ParseGammaTreasuryConfig(data []byte, settings *GammaTreasurySettings) (*Ga
 			Usage:              entry.Usage,
 			InvocationIdHeader: entry.InvocationIdHeader,
 		}
+		networkOpenPercent := settings.NetworkOpenPercent
+		if entry.NetworkOpenPercent != nil {
+			networkOpenPercent = *entry.NetworkOpenPercent
+		}
+		// divided first: a whole dollar of nano-USD is a multiple of 100
+		provider.NetworkOpenMaxNanoUsd = provider.DayMaxNanoUsd / 100 * networkOpenPercent
 		switch entry.Method {
 		case gammaTreasuryMethodGamma:
 			if entry.Netuid == 0 {

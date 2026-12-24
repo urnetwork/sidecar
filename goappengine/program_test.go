@@ -419,3 +419,21 @@ func TestHeapLimitGoesBack(t *testing.T) {
 		t.Errorf("somebody else's limit became %d", after)
 	}
 }
+
+func TestCompileProgressOnlyGoesUp(t *testing.T) {
+	const fileByteCount = 1000
+	last := int64(-1)
+	for allocated := uint64(0); allocated <= 30*fileByteCount; allocated += 100 {
+		progress := compileProgress(allocated, fileByteCount)
+		if progress < last || progress > 990 {
+			t.Fatalf("%d after %d, at %d bytes", progress, last, allocated)
+		}
+		last = progress
+	}
+	if first := compileProgress(0, fileByteCount); first != 0 || last != 990 {
+		t.Errorf("from %d to %d", first, last)
+	}
+	if progress := compileProgress(100, 0); progress != 990 {
+		t.Errorf("an empty file: %d", progress)
+	}
+}

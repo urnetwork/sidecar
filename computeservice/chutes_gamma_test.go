@@ -36,6 +36,8 @@ type testChutesGamma struct {
 	permitted []ComputeHotkeySpend
 	spends    []ComputeHotkeySpend
 	limit     error
+	// run while a request is signed; nil for none
+	signing func()
 }
 
 // Public synthetic accounts and one test-only signing key.
@@ -93,6 +95,9 @@ func (self *testChutesGamma) SignBtauth(ctx context.Context, provider ComputePro
 		self.spends = append(self.spends, *spend)
 	}
 	self.signed++
+	if self.signing != nil {
+		self.signing()
+	}
 	return ed25519.Sign(self.key, message), ctx.Err()
 }
 
@@ -290,7 +295,7 @@ func TestChutesGammaConcurrentHoldsPageOnCapacity(t *testing.T) {
 	replies := make(chan *ComputeRefusal, 2)
 	for range 2 {
 		go func() {
-			replies <- account.admit(t.Context(), sidecar.NewId(), 8)
+			replies <- account.admit(t.Context(), sidecar.NewId(), sidecar.NewId(), 8)
 		}()
 	}
 	refusals := 0
@@ -344,6 +349,42 @@ func TestChutesGammaCallsAreSignedWithinTheirReservation(t *testing.T) {
 		stream.Body.Close()
 		if len(api.permitted) != 1 || api.permitted[0] != want || len(api.spends) != 1 || api.spends[0] != want {
 			t.Fatalf("permitted %+v and signed %+v, want %+v", api.permitted, api.spends, want)
+		}
+	}
+}
+
+// A send deadline that passes while the signature is made sends nothing and is a refusal before the send, on which the
+// broker gives both holds back at once; one that has not passed sends the same call.
+func TestChutesGammaDeadlineDuringTheSignatureIsARefusalBeforeTheSend(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		w := newTestTeeRelay(t)
+		api := newTestChutesGamma(t)
+		adapter, err := api.provider(t, w).teeAdapter(w.pinned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := w.now
+		until := now.Add(time.Minute)
+		adapter.now = func() time.Time { return now }
+		api.signing = func() {
+			if late {
+				now = until
+			}
+		}
+		dispatch := computeTeeDispatch{opKey: sidecar.NewId(), route: w.pinned, instance: "first", nonceHash: testChutesTeeNonceHash("same")}
+		stream, submitted, err := adapter.invoke(t.Context(), dispatch, until,
+			ComputeInvoke{ModelId: w.pinned.modelId, InstanceId: "first", E2eNonce: "same", Envelope: []byte("sealed")})
+		if api.signed != 1 {
+			t.Fatalf("late %v: signed %d times: %v", late, api.signed, err)
+		}
+		if late && (!errors.Is(err, errComputeTeeRefused) || stream != nil || submitted != (computeTeeDispatch{}) || api.lastNonce != 0) {
+			t.Fatalf("a call past its deadline: %v, sent %t", err, api.lastNonce != 0)
+		}
+		if !late {
+			if err != nil || api.lastNonce == 0 {
+				t.Fatalf("a call before its deadline: %v", err)
+			}
+			stream.Body.Close()
 		}
 	}
 }

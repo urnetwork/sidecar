@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Binds one foreground terminal to one attended Harness event session.
-package main
+package cli
 
 import (
 	"context"

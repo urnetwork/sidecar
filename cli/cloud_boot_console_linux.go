@@ -2,7 +2,7 @@
 
 // Only the cloud VM's Linux daemon opens a serial device. No console descriptor survives the call.
 
-package main
+package cli
 
 import (
 	"golang.org/x/sys/unix"

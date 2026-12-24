@@ -100,7 +100,8 @@ func TestInfernoLicenseNamesEveryHolder(t *testing.T) {
 	}
 	years := func(text string, addTo map[string]map[int]bool) {
 		for line := range strings.Lines(text) {
-			line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "/*"))
+			// some files have two spaces before the last sentence
+			line = strings.Join(strings.Fields(strings.TrimLeft(strings.TrimSpace(line), "/*")), " ")
 			found := infernoHolder.FindStringSubmatch(line)
 			if found == nil {
 				continue

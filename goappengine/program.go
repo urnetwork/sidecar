@@ -69,7 +69,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		MaxFileByteCount:       512 * 1024 * 1024,
 		RunTimeout:             10 * time.Minute,
 		CompileWorkerCount:     2,
-		CompileMemoryByteCount: 500 * 1024 * 1024,
+		CompileMemoryByteCount: 700 * 1024 * 1024,
 		CompileFreeByteCount:   1000 * 1024 * 1024,
 		LoadFreeByteCount:      450 * 1024 * 1024,
 		RunFreeByteCount:       300 * 1024 * 1024,
@@ -432,7 +432,7 @@ func (self *Program) load(ctx context.Context, loaded *loadedProgram) {
 	dropUnfinished(directory)
 	limit := limitHeap(self.settings.CompileMemoryByteCount)
 	defer limit.end()
-	watch := watchAllocations(int64(len(file))*compileAllocationFactor, &loaded.progress)
+	watch := watchAllocations(len(file), &loaded.progress)
 	defer watch.end()
 	if loaded.err = self.compile(ctx, loaded, file); loaded.err != nil && ctx.Err() == nil {
 		// what was kept can be damaged, and is made again

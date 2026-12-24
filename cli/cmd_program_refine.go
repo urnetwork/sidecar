@@ -1,6 +1,6 @@
 // Refine runs for one program (§31.14.1). The daemon never accepts a Harness caller and the
 // CLI asks on the controlling terminal, irrespective of stdin, stdout or the output format.
-package main
+package cli
 
 import (
 	"context"

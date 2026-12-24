@@ -143,6 +143,7 @@ func harnessRelayedDialog(request *HarnessUiRequest) *HarnessUiRequest {
 		}
 		if request.Facts != nil && request.Facts.MaybeCharged {
 			// a retry from here may pay a second time too
+			clean.Message = HarnessUiMaybeChargedText
 			clean.Facts = &HarnessUiFacts{MaybeCharged: true}
 		}
 	case HarnessUiConfirm:

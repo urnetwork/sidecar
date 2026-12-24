@@ -1,7 +1,7 @@
 // ur login --invite, ur admin members invite and what ur approve reads for them (cmd_login_invite.go,
 // cmd_admin_invite.go, cmd_approve.go). api and the daemon's members methods are stand-ins that keep what they were sent;
 // the daemon's own half is sidecartest's member_invite_daemon_test.go and member_joins_read_test.go.
-package main
+package cli
 
 import (
 	"bytes"

@@ -317,6 +317,8 @@ type goAppTestNetwork struct {
 	records []*RecordDraft
 	// what a send that was let go comes to
 	sendErr error
+	// what each presentation of a send said may already have been done, nil for nothing
+	earliers []*ApprovalEarlierAct
 	// the approval that stands for each act, by what it is about
 	thingApprovals map[string]Id
 	revoked        [][]byte
@@ -452,6 +454,9 @@ func (self *goAppTestNetwork) mailAsks(ctx context.Context, args *MailSendArgs) 
 }
 
 func (self *goAppTestNetwork) sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+	self.stateLock.Lock()
+	self.earliers = append(self.earliers, args.Action.earlier)
+	self.stateLock.Unlock()
 	if asks, _ := self.mailAsks(ctx, args); asks {
 		if err := self.gate("mail to " + strings.Join(args.To, ",") + ": " + args.Text); err != nil {
 			return nil, err
@@ -468,6 +473,19 @@ func (self *goAppTestNetwork) sendMail(ctx context.Context, args *MailSendArgs) 
 		result.Recipients = append(result.Recipients, &MailSendRecipient{Address: address, Outcome: MailSendQueued})
 	}
 	return result, nil
+}
+
+// What the presentations from the from'th on were told of.
+func (self *goAppTestNetwork) toldFrom(from int) []*ApprovalEarlierAct {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.earliers[from:])
+}
+
+func (self *goAppTestNetwork) setSendErr(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sendErr = err
 }
 
 func (self *goAppTestNetwork) sentCount() int {

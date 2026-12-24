@@ -7,7 +7,7 @@
 // reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release (DESIGN-COMPUTE §45.10;
 // cmd_update_status.go), and §18.9's host probes, the rung and any interception (cmd_status_hosts.go).
 
-package main
+package cli
 
 import (
 	"context"

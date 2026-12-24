@@ -18,7 +18,7 @@
 // size, offers `ur storage export`, and deletes nothing until the person confirms the loss on /dev/tty; a no, or a
 // network whose storage cannot be read, stops it with everything kept.
 
-package main
+package cli
 
 import (
 	"context"
@@ -447,8 +447,8 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 		return false, fmt.Errorf("uninstall stopped: the storage kept on this device could not be listed: %w", err)
 	}
 	if 0 < len(left.Kept) {
-		return false, fmt.Errorf("uninstall stopped: this device keeps storage of network %s that couldn't be read, and it is never deleted unseen: delete it first with ur storage kept delete %s",
-			left.Kept[0].NetworkId, left.Kept[0].NetworkId)
+		return false, fmt.Errorf("uninstall stopped: this device keeps storage of network %s beside the one it uses, and it is never deleted unseen: delete it first with ur storage kept delete %s",
+			left.Kept[0].NetworkId, urStorageKeptName(left.Kept[0]))
 	}
 	for _, network := range networks {
 		what, byteCount, err := heldStoreOf(ctx, cli, network.NetworkId.String())

@@ -1,5 +1,5 @@
 // The CLI's TLS publisher and custom-domain ordering desktop (§13.8–§13.10).
-package main
+package cli
 
 import (
 	"context"

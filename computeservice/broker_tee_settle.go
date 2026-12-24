@@ -249,12 +249,15 @@ func (self *computeTeeBroker) admitInvocation(ctx context.Context, request compu
 	if ctx.Err() != nil || !pick.valid(op.grant, self.now()) || !request.ownsRequest(guarded) {
 		return nil, nil, self.beforeSend(ctx, op, false)
 	}
-	if refused := self.account.admit(ctx, op.opKey, terms.reserveUnits); refused != nil {
-		if refused.Code != ComputeRefusalCapacity {
+	if refused := self.account.admit(ctx, request.networkId, op.opKey, terms.reserveUnits); refused != nil {
+		if refused.Code != ComputeRefusalCapacity && refused.Code != ComputeRefusalHeld {
 			return nil, nil, errComputeTeePending
 		}
 		if err := self.beforeSend(ctx, op, false); err != errComputeTeeRefused {
 			return nil, nil, err
+		}
+		if refused.Code == ComputeRefusalHeld {
+			return nil, refused, errComputeTeeRefused
 		}
 		return nil, self.capacity(), errComputeTeeRefused
 	}

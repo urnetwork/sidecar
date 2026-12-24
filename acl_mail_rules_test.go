@@ -105,19 +105,28 @@ func TestAclMailRulesCompileOnlyWithTheFeature(t *testing.T) {
 	}
 }
 
-// A person with one computer says yes to receiving there by its unlock, under the implicit document and under Team's
-// starting one: the request with no end takes it in the rows a server reads and in the document the computer reads.
+// In a network with no policy a person with one computer says yes to receiving there by its unlock. Not under Team's
+// starting policy: its receiver takes every member's mail, so an admin says yes on another device or by a presence key.
+// The rows a server reads and the document the computer reads agree.
 func TestAclMailRulesReceivingTakesAnUnlock(t *testing.T) {
-	for name, source := range map[string]string{"no policy": "", "Team's starting document": string(AclTeamStartDocumentFor(AuthFeatureMailRules))} {
-		local, rows := testAutoMustLocal(t, source, AuthFeatureMailRules)
+	for _, c := range []struct {
+		name   string
+		source string
+		takes  bool
+	}{
+		{name: "no policy", takes: true},
+		{name: "Team's starting document", source: string(AclTeamStartDocumentFor(AuthFeatureMailRules))},
+	} {
+		local, rows := testAutoMustLocal(t, c.source, AuthFeatureMailRules)
 		requests := slices.DeleteFunc(slices.Clone(rows.GetRequests()), func(request *protocol.AclRequestRule) bool {
 			return request.GetMaxExpirySeconds() != int64(AclMaxExpiryNone/time.Second)
 		})
 		if len(requests) != 1 {
-			t.Fatalf("%s: %d requests with no end", name, len(requests))
+			t.Fatalf("%s: %d requests with no end", c.name, len(requests))
 		}
-		if !slices.Contains(requests[0].GetEvidence(), uint32(ApprovalChannelUnlock)) || !local.EvidenceAdmitsUnlock(requests[0].GetRuleId()) {
-			t.Errorf("%s: %v", name, requests[0].GetEvidence())
+		evidence, ruleId := requests[0].GetEvidence(), requests[0].GetRuleId()
+		if slices.Contains(evidence, uint32(ApprovalChannelUnlock)) != c.takes || local.EvidenceAdmitsUnlock(ruleId) != c.takes {
+			t.Errorf("%s: the rows name %v, the document takes an unlock %t", c.name, evidence, local.EvidenceAdmitsUnlock(ruleId))
 		}
 	}
 }

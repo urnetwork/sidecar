@@ -41,6 +41,9 @@ func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocu
 	return nil
 }
 
+// See workspaceGoing beside the folders: there are none here.
+func (self *Harness) workspaceGoing(open *harnessOpenRun) bool { return false }
+
 // One name for all, so that a run's record says it had a workspace.
 func (self *harnessMemoryWorkspace) folderName() string {
 	return "memory"

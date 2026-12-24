@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur daemon's guard over the git host and repository methods (cmd_git_host_methods.go): which it lets through to a
 // caller below a harness, and which not.

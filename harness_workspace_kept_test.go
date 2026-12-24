@@ -618,6 +618,15 @@ func TestHarnessFolderKeepsWhenItWasMade(t *testing.T) {
 		}
 		lock.mark.MadeMs = 1_600_000_000_000
 	})
+	// a process that ended while it wrote a shorter mark over a longer one leaves the end of that
+	lockPath := filepath.Join(starts.parent, name+harnessWorkspaceLockSuffix)
+	mark, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, append(mark, `"kept_ms":1}`...), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	take(func(lock *harnessFolderLock) {
 		if lock.madeSeconds() != 1_600_000_000 {
 			t.Errorf("made at %d after it was taken back", lock.madeSeconds())

@@ -4,7 +4,7 @@
 // device to let it in, with a proof made from the link's client-only fragment. That fragment goes to the daemon alone,
 // and nothing here prints the link.
 
-package main
+package cli
 
 import (
 	"context"

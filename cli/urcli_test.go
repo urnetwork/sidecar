@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur-cli in ur (urcli_token.go, urcli_login.go; §7.8, D-TEAM-7): against a fake issuer and api on loopback TLS and
 // a fake browser, ur login's request carries v0's command and the code the terminal shows, the code grant goes

@@ -2,7 +2,7 @@
 // printing ur approve and exiting 1, group-create and group-add only after a yes on the terminal and only through a
 // confirmed call, enable and status with §15.6's prompt, and the methods served only by a target that runs mail.
 
-package main
+package cli
 
 import (
 	"context"

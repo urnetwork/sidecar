@@ -27,9 +27,19 @@ type networkStartWorld struct {
 	mints int
 }
 
+// On files, as an app's is: a keychain in memory alone starts no network.
+func newTestEnrollWorldOnFiles(t *testing.T) *testEnrollWorld {
+	t.Helper()
+	backend, err := NewSidecarOsBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newTestEnrollWorldOn(t, backend)
+}
+
 func newNetworkStartWorld(t *testing.T) *networkStartWorld {
 	t.Helper()
-	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorld(t), t: t}
+	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorldOnFiles(t), t: t}
 	world.api.projection = &sidecarConfigProjectionReply{}
 	if err := world.sidecar.Enroll(t.Context(), testChildCredential(world.api.networkId, NewId(), NewId())); err != nil {
 		t.Fatal(err)
@@ -238,7 +248,7 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 // ur.io's browser runs on a client of the account's own from its sign-in on: it needs no other, and has none to go back
 // to.
 func TestABrowserStartsTheNetworkOnTheClientItHas(t *testing.T) {
-	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorld(t), t: t}
+	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorldOnFiles(t), t: t}
 	world.api.projection = &sidecarConfigProjectionReply{}
 	ctx, running := t.Context(), world.sidecar
 	err := running.EnrollPageClient(ctx, world.api.networkId, false, func(context.Context) (*SidecarAuthClientResult, error) {

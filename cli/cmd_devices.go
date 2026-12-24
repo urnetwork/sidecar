@@ -22,7 +22,7 @@
 //
 // A compromise revocation with no --since asks the loss time on the terminal, since nothing else says where P starts.
 
-package main
+package cli
 
 import (
 	"cmp"

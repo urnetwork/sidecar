@@ -1,8 +1,11 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
-package main
+package cli
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -16,15 +19,31 @@ import (
 // The daemon files its statements itself, and the network's log is read back: nothing stands in for its poster. It
 // comes back once the daemon has made the person's vault, which it does with no call of theirs. confirm makes a call
 // the person confirmed while the network's clock goes on: the storage may not have read the call's statement yet, and
-// the daemon then asks it again.
+// the daemon then asks it again, all within the 30 s that a call may take.
 func newTestUrPosterDevice(t *testing.T) (device *testUrGitDevice, world *testUrFollowWorld, confirm func(method string, params any, reply any)) {
 	t.Helper()
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
+	// an address is spelled under the network's label, which mail reads from the dns block's GET /dns/zone
+	zone := &sidecar.DnsZone{NetworkId: world.networks[0].NetworkId(), Root: testUrLabelRoot, Label: "a7q2m9x4k1", Version: 1}
+	engines.Api().ServeService("dns", http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != sidecar.DnsZonePath {
+			http.Error(w, "refused", http.StatusForbidden)
+			return
+		}
+		json.NewEncoder(w).Encode(zone)
+	}))
+	t.Cleanup(func() { engines.Api().ServeService("dns", nil) })
 	device = newTestUrGitDevice(t, world, pairs[0].writer, urEvsRepoMethods, urMailMethods, urIdMethods, urBurnerMethods)
 	device.awaitVault()
+	// right after a start ur says that mail has nothing to work on yet, and refuses to turn it on whoever asks
+	world.member(engines, 5, 2*time.Minute).await("mail has started", func() (bool, string) {
+		status := &urMailStatusReply{}
+		err := device.client.Call(device.ctx, urMethodMailStatus, &urNetworkParams{}, false, status)
+		return err == nil && status.NetworkKnown && !strings.Contains(status.Problem, "nothing to work on yet"), fmt.Sprintf("%+v, %v", status, err)
+	})
 	return device, world, func(method string, params any, reply any) {
 		t.Helper()
-		world.memberVault(engines).during(method, func() error {
+		world.member(engines, 1, 30*time.Second).during(method, func() error {
 			for {
 				// a network's mail starts beside the daemon, which every ur command waits for
 				if err := device.client.Call(device.ctx, method, params, true, reply); !isUrMailUnready(err) || device.ctx.Err() != nil {

@@ -9,7 +9,7 @@
 // QD-1381's option 1): one ur connect, its usages told apart by their arguments, the enrollment's unchanged. A
 // service's form on a device that is not enrolled is refused naming ur connect --token (cmd_connections_connect.go).
 
-package main
+package cli
 
 import (
 	"context"

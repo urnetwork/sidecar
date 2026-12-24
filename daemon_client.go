@@ -110,8 +110,8 @@ type DaemonRpcError struct {
 // A failure's reason by its fixed id.
 type DaemonRpcErrorData struct {
 	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting, vault_key_no_device,
-	// storage_switching or storage_switching_waits; or SidecarDeletionRefusalReason's: account_stands, deletion_unheard
-	// or deletion_no_sign_in.
+	// storage_switching or storage_switching_waits; SidecarDeletionRefusalReason's: account_stands, deletion_unheard or
+	// deletion_no_sign_in; or SidecarTakeBackRefusalReason's.
 	Reason string `json:"reason"`
 	// The device that storage_switching_waits waits for, nil where there is none to name.
 	HolderId *Id `json:"holder_id,omitempty"`
@@ -119,7 +119,7 @@ type DaemonRpcErrorData struct {
 
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
 func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
-	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err))
+	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
 	if reason == "" {
 		return nil
 	}
@@ -152,6 +152,11 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrSidecarDeletionUnheard
 	case SidecarDeletionWithoutSignIn:
 		return ErrSidecarDeletionNoSignIn
+	}
+	for _, refusal := range sidecarTakeBackRefusals {
+		if refusal.reason == self.Data.Reason {
+			return refusal.err
+		}
 	}
 	return nil
 }

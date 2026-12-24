@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // Both response modes must report the retry interval without opening a successful stream. A spent
@@ -160,6 +162,97 @@ func TestComputeTeeRoutesRefuseACallPastTheSignersLimit(t *testing.T) {
 		}
 		if !strings.Contains(log.text(), "past day_max_usd") {
 			t.Fatalf("the log does not say why: %q", log.text())
+		}
+	}
+}
+
+// The open calls of one network hold at most its share at their worst case, and one of its calls always goes through,
+// whatever it costs. A network at its share does not hold up another's, and gets its next call once one has ended. The
+// refusal carries a time to try again.
+func TestComputeChutesNetworkShareHoldsOneNetworkAlone(t *testing.T) {
+	relay := newTestTeeRelay(t)
+	relay.accountStore.ledger.readBalance(relay.now, 1000)
+	account := relay.broker.account
+	account.settings.NetworkOpenUnits = 20
+	busy, other := sidecar.NewId(), sidecar.NewId()
+	admit := func(networkId sidecar.Id, units computeUsdcUnits) (sidecar.Id, *ComputeRefusal) {
+		requestId := sidecar.NewId()
+		waits := account.waits(t.Context(), networkId, units)
+		refusal := account.admit(t.Context(), networkId, requestId, units)
+		if (waits == nil) != (refusal == nil) {
+			t.Fatalf("prepare's answer %+v and the admission's %+v differ", waits, refusal)
+		}
+		return requestId, refusal
+	}
+	var opened []sidecar.Id
+	for i := 0; i < 10; i += 1 {
+		requestId, refusal := admit(busy, 8)
+		if refusal == nil {
+			opened = append(opened, requestId)
+		} else if refusal.Code != ComputeRefusalHeld || refusal.Reason != sidecar.InferHeldNetworkCalls || refusal.RetryAfter != account.settings.NetworkRetryAfter {
+			t.Fatalf("call %d: %+v", i, refusal)
+		}
+	}
+	if len(opened) != 2 {
+		t.Fatalf("a share of 20 took %d calls of 8", len(opened))
+	}
+	if _, refusal := admit(other, 8); refusal != nil {
+		t.Fatalf("another network beside the busy one: %+v", refusal)
+	}
+	if err := relay.accountStore.release(t.Context(), account.account(), opened[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, refusal := admit(busy, 8); refusal != nil {
+		t.Fatalf("the busy network once a call ended: %+v", refusal)
+	}
+	wide := sidecar.NewId()
+	if _, refusal := admit(wide, 30); refusal != nil {
+		t.Fatalf("a network's one call past its share: %+v", refusal)
+	}
+	if _, refusal := admit(wide, 1); refusal == nil || refusal.Code != ComputeRefusalHeld {
+		t.Fatalf("a second call beside it: %+v", refusal)
+	}
+}
+
+// A call past its network's share is told at prepare, before a nonce is granted, and at the invoke where another of the
+// network's was admitted meanwhile: held, in both response modes, nothing sent and both holds released.
+func TestComputeTeeRoutesHoldACallPastItsNetworksShare(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		routes := newTestTeeRoutes(t)
+		relay := routes.relay
+		account := relay.broker.account
+		account.settings.NetworkOpenUnits = int64(relay.terms.reserveUnits)
+		relay.accountStore.ledger.readBalance(relay.now, 1000)
+		want := string(account.networkHeld().body())
+		if !strings.Contains(want, `"code":"held"`) || !strings.Contains(want, `"reason":"network_calls"`) {
+			t.Fatalf("the refusal reads %s", want)
+		}
+		open := func() sidecar.Id {
+			requestId := sidecar.NewId()
+			if refusal := account.admit(t.Context(), routes.fixture.networkId, requestId, 1); refusal != nil {
+				t.Fatalf("the network's other call: %+v", refusal)
+			}
+			return requestId
+		}
+		first := open()
+		if status, _, body := routes.prepare(routes.prepareRequest()); status != http.StatusTooManyRequests || body != want || len(relay.operations.grants) != 0 {
+			t.Fatalf("stream %v: prepare past the share: %d %q, %d grants", stream, status, body, len(relay.operations.grants))
+		}
+		if err := relay.accountStore.release(t.Context(), account.account(), first); err != nil {
+			t.Fatal(err)
+		}
+		if status, _, body := routes.prepare(routes.prepareRequest()); status != http.StatusOK {
+			t.Fatalf("stream %v: prepare once the other ended: %d %s", stream, status, body)
+		}
+		open()
+		call := routes.invokeRequest()
+		call.header.Stream = stream
+		if status, frames, body := routes.invoke(call); status != http.StatusTooManyRequests || frames != "" || body != want {
+			t.Fatalf("stream %v: invoke past the share: %d %q %q", stream, status, frames, body)
+		}
+		if _, held := relay.accountStore.exposure(); held != 1 || len(relay.calls) != 0 || relay.operations.dispatched || !relay.operations.finished ||
+			relay.operations.decision == nil || !relay.operations.decision.release || relay.operations.decision.accountHeld {
+			t.Fatalf("stream %v: a held call was sent or kept a hold, %d stand", stream, held)
 		}
 	}
 }

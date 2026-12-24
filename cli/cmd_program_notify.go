@@ -3,7 +3,7 @@
 // switch alone. A notice says only which program finished and why (a goal done, or a run stopped or failed); the
 // device that shows it writes the words. The registration also adds the daemon's program.notify and program.finishes.
 
-package main
+package cli
 
 import (
 	"context"

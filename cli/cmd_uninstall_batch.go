@@ -1,5 +1,5 @@
 // Choose whole installs from the instance's seals. Nothing here removes the daemon or its data.
-package main
+package cli
 
 import (
 	"context"

@@ -373,6 +373,41 @@ func TestMailComponentGoesOnBesideAnErasureThatIsNotProven(t *testing.T) {
 	}
 }
 
+// An erasure set that stays full stops neither the next day's trash nor reads as busy: the person is told how many
+// messages are left, until the set has room.
+func TestMailComponentGoesOnBesideAFullErasureSet(t *testing.T) {
+	index := newMailEraseIndexTestWorld(t)
+	world := newMailTrashTestWorldOf(t, index.mailEraseTestWorld)
+	world.eraserOf = func(repoId Id, args *MailEraserArgs) *MailEraser {
+		eraser, _ := index.format2Eraser(args.SidecarId, args.Journal, nil)
+		return eraser
+	}
+	ids := world.erase.ingestMessages("First", "Later", "Kept")
+	index.holdIndexFile()
+	index.setFull = true
+	world.setTrash(world.client, true, ids[0])
+	world.advance(testMailTrashDay)
+	world.setTrash(world.client, true, ids[1])
+
+	world.advance(29 * testMailTrashDay)
+	for count := 1; count < 6; count += 1 {
+		if wait := world.pass(); wait != 0 || index.completeCount() != 0 {
+			t.Fatalf("look %d: the next in %s, %d complete; %v", count, wait, index.completeCount(), world.log.snapshot())
+		}
+		if told := world.told(); told == nil || *told != (MailTrashStatus{UnerasedCount: min(count, 2)}) {
+			t.Fatalf("look %d, told: %+v", count, told)
+		}
+		world.advance(testMailTrashDay)
+	}
+	if !slices.Equal(world.erase.rowIds(), ids[2:]) {
+		t.Fatalf("%d rows stay; %v", len(world.erase.rowIds()), world.log.snapshot())
+	}
+	index.setFull = false
+	if wait := world.pass(); wait != 0 || world.told() != nil || index.completeCount() != 2 {
+		t.Fatalf("once the set has room: the next look in %s, told %+v, %d complete", wait, world.told(), index.completeCount())
+	}
+}
+
 // A change that waits in this device's queue leaves its own month, and a due message of a later one goes. After three
 // days of looks the person is told that the trash is not emptied, since when and why, though the app starts again
 // before each look, and once the change is delivered it is over.

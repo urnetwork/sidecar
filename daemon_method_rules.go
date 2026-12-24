@@ -333,7 +333,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"cloud.create":                      methodConfirm,
 	"cloud.delete":                      methodConfirm,
 	"cloud.enclave_offers":              methodAsksAncestry | methodConfirm,
-	"cloud.facts":                       methodPlain,
+	"cloud.facts":                       methodPersonOnly,
 	"cloud.forget":                      methodConfirm,
 	"cloud.plan":                        methodPlain,
 	"cloud.projects":                    methodPlain,
@@ -390,7 +390,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"devices.cosign":                    methodConfirm,
 	"devices.cosign.begin":              methodConfirm,
 	"devices.cosign.finish":             methodConfirm,
-	"devices.keep":                      methodPersonOnly, // the removal then keeps what this showed
+	"devices.keep":                      methodPersonOnly, // what it shows is what a removal keeps
 	"devices.list":                      methodPlain,
 	"devices.preview":                   methodPlain,
 	"devices.proposal":                  methodPlain,
@@ -598,6 +598,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"keychain.recovery_bind.finish":           methodConfirm,
 	"keychain.rotate":                         methodConfirm,
 	"keychain.start_over":                     methodConfirm,
+	"keychain.start_over.admission":           methodPlain,
 	"keychain.start_over.take_back":           methodConfirm,
 	"keys.add_presence":                       methodConfirm,
 	"keys.add_ssh":                            methodConfirm,
@@ -708,7 +709,9 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"models.settings":                         methodPlain,
 	"network.erase":                           methodConfirm,
 	"network.erase_unenrolled":                methodConfirm,
+	"network.start":                           methodUnlock | methodConfirm,
 	"network.unsaved_work":                    methodPlain,
+	"network.waiting":                         methodPlain,
 	"pair":                                    methodConfirm,
 	"plan.confirm":                            methodAsksAncestry | methodConfirm,
 	"plan.connect":                            methodAsksAncestry | methodConfirm,
@@ -731,7 +734,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"program.import":                          methodContent | methodAsksAncestry,
 	"program.import.review":                   methodContent | methodAsksAncestry,
 	"program.items":                           methodContent | methodTaintsFirst | methodPrivateFirst,
-	"program.keep":                            methodContent | methodAsksAncestry,
+	"program.keep":                            methodAsksAncestry,
 	"program.list":                            methodContent | methodTaintsFirst | methodPrivateFirst,
 	"program.notify":                          methodContent | methodAsksAncestry,
 	"program.pick":                            methodContent | methodAsksAncestry,
@@ -809,7 +812,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"secrets.list":                            methodAsksAncestry,
 	"secrets.remove":                          methodAsksAncestry | methodConfirm,
 	"settings.confirm":                        methodAsksAncestry | methodConfirm,
-	"settings.review":                         methodPersonOnly, // what waits for the person's answer, values with it
+	"settings.review":                         methodContent | methodPersonOnly,
 	"share.add":                               methodConfirm,
 	"share.list":                              methodPlain,
 	"share.rm":                                methodPlain,
@@ -922,14 +925,14 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"tun.ip":                                  methodPlain,
 	"tun.up":                                  methodConfirm,
 	"tune.back":                               methodPersonOnly | methodConfirm,
-	"tune.estimate":                           methodPlain,
+	"tune.estimate":                           methodAsksAncestry, // an agent's answer leaves out what the person entered for their own key
 	"tune.file":                               methodAsksAncestry, // numbers of our own tasks; an agent's answer leaves out a model's own name, which may be the person's word
 	"tune.forget":                             methodPersonOnly | methodConfirm,
 	"tune.go":                                 methodPersonOnly | methodConfirm,
-	"tune.models":                             methodPlain,
+	"tune.models":                             methodAsksAncestry, // and why a key's model can't be used
 	"tune.send":                               methodPersonOnly | methodConfirm,
 	"tune.start":                              methodPersonOnly | methodConfirm,
-	"tune.status":                             methodPlain, // states, counts and amounts, under the names models.list gives
+	"tune.status":                             methodAsksAncestry, // states, counts and amounts, under the names models.list gives; an agent's answer has no amount of an own key
 	"tune.stop":                               methodPersonOnly | methodConfirm,
 	"tune.use":                                methodPersonOnly | methodConfirm,
 	"unlock":                                  methodPlain,

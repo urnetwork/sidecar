@@ -1,6 +1,6 @@
 // ur bridge's command lines, its approval wait and its confirmations, on a daemon whose bridge methods a test answers.
 
-package main
+package cli
 
 import (
 	"context"

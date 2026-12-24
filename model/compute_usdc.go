@@ -16,6 +16,7 @@ var (
 	ErrComputeUsdcInput              = errors.New("compute usdc: invalid account, unit or request")
 	ErrComputeUsdcRequestReserved    = errors.New("compute usdc: the request is reserved already")
 	ErrComputeUsdcRequestNotReserved = errors.New("compute usdc: no reservation stands for the request")
+	ErrComputeUsdcNetworkShare       = errors.New("compute usdc: the network's open reservations fill its share of the account")
 )
 
 // The provider's fixed code and the deployment's opaque account and unit identifiers.
@@ -144,11 +145,67 @@ func computeUsdcMoveExposure(ctx context.Context, tx operator.DbTx, account Comp
 	return err
 }
 
+// The most one network's open reservations on an account may come to, in the account's unit (owner decision 1266).
+type ComputeUsdcNetworkShare struct {
+	NetworkId operator.Id
+	OpenUnits int64
+}
+
+// Whether the share names its network and a bound.
+func (self *ComputeUsdcNetworkShare) valid() bool {
+	return self.NetworkId != (operator.Id{}) && self.OpenUnits > 0
+}
+
+// Whether units more would take the network's open reservations past its share. A network with none open always gets
+// one, whatever it costs. A reservation is its network's by the operation it was made under.
+func (self *ComputeUsdcNetworkShare) full(ctx context.Context, tx operator.DbTx, account ComputeUsdcAccountRef, units int64) (bool, error) {
+	var openUnits int64
+	// the state is written out, computeUsdcHeld, so that every plan can take compute_usdc_request_held
+	if _, err := computeUsdcQueryOne(ctx, tx, []any{&openUnits}, `
+		SELECT coalesce(sum(request.held_units), 0)::bigint
+		FROM compute_usdc_request AS request
+		JOIN compute_op AS op ON op.op_key = request.request_id
+		WHERE request.state = 1 AND op.network_id = $4
+			AND request.provider = $1 AND request.account_id = $2 AND request.unit_id = $3
+	`, account.Provider, account.AccountId, account.UnitId, self.NetworkId); err != nil {
+		return false, err
+	}
+	return 0 < openUnits && self.OpenUnits-openUnits < units, nil
+}
+
+// Whether share leaves no room for units more on account now. It reserves nothing: only ComputeUsdcReserveWithin,
+// which asks again under the account's lock, decides.
+func ComputeUsdcNetworkFull(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef, share *ComputeUsdcNetworkShare,
+	units int64) (bool, error) {
+	if env == nil || !account.valid() || share == nil || !share.valid() || units <= 0 {
+		return false, ErrComputeUsdcInput
+	}
+	db, err := env.Db()
+	if err != nil {
+		return false, err
+	}
+	var full bool
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		full, err = share.full(ctx, tx, account, units)
+		return err
+	}, operator.DbIsolationReadCommitted)
+	return full, err
+}
+
 // Checks the locked balance and exposure before putting a hold under requestId. The database may retry the
 // transaction, so check must keep its effects inside the callback.
 func ComputeUsdcReserve(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef, requestId operator.Id,
 	units int64, now time.Time, check func(ComputeUsdcAccountState) error) error {
-	if requestId == (operator.Id{}) || units <= 0 || now.IsZero() || check == nil {
+	return ComputeUsdcReserveWithin(env, ctx, account, requestId, units, now, nil, check)
+}
+
+// ComputeUsdcReserve within share, nil for no share: ErrComputeUsdcNetworkShare where the network's open reservations
+// leave no room for units more. Reservations on an account go one after the other, so two of one network at once never
+// both take its last room.
+func ComputeUsdcReserveWithin(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef, requestId operator.Id,
+	units int64, now time.Time, share *ComputeUsdcNetworkShare, check func(ComputeUsdcAccountState) error) error {
+	if requestId == (operator.Id{}) || units <= 0 || now.IsZero() || check == nil || (share != nil && !share.valid()) {
 		return ErrComputeUsdcInput
 	}
 	return computeUsdcAccountTx(env, ctx, account, true, func(tx operator.DbTx, state *ComputeUsdcAccountState) error {
@@ -164,6 +221,15 @@ func ComputeUsdcReserve(env operator.Env, ctx context.Context, account ComputeUs
 		}
 		if err := check(*state); err != nil {
 			return err
+		}
+		if share != nil {
+			full, err := share.full(ctx, tx, account, units)
+			if err != nil {
+				return err
+			}
+			if full {
+				return ErrComputeUsdcNetworkShare
+			}
 		}
 		inserted, err := tx.Exec(ctx, `
 			INSERT INTO compute_usdc_request (request_id, provider, account_id, unit_id, held_units, state, reserve_time)

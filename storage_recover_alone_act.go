@@ -346,7 +346,7 @@ func (self *storageComponent) restoreAlone(ctx context.Context, networkId Id, re
 	}()
 	self.closeStore()
 	// the store's lock refuses an opening that was under way: ErrStorageHeld, with nothing written
-	backend, err := OpenStorageBackend(storageFs, StorageStoreDirectoryName(networkId, nil), self.sidecar.clock, nil)
+	backend, err := OpenStorageBackend(storageFs, storePlaceName(networkId, self.storePlaceId(networkId)), self.sidecar.clock, nil)
 	if err != nil {
 		return err
 	}

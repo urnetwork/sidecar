@@ -3,7 +3,7 @@
 // directory synced, so a kill leaves the old value or the new one. On Unix a file whose mode is looser than 0600, or
 // that another user owns, is refused rather than read, and so is a directory open to others (§5.9's 0600 key file).
 
-package main
+package cli
 
 import (
 	"errors"

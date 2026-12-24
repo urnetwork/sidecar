@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
-package main
+package cli
 
 import (
 	"testing"

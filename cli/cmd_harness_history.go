@@ -16,7 +16,7 @@
 // ancestors, files the export's disclosure entry in the vault and answers the lines once it lands, with email
 // addresses and phone numbers hashed under record.redact.pii. The lines go to stdout, or with --out to a new file.
 
-package main
+package cli
 
 import (
 	"context"

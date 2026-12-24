@@ -296,6 +296,10 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 - *On Linux without our helper* only Deny, another device and the install wizard are offered.
 - *Kinds of key.* Approval keys of the kind RS256 are accepted from the first release on, since many Windows computers can make no other.
 - *What remains:* a person who confirms both without reading.
+- *Only what can be taken back (owner decision 1277).* Until the list below is there, such a key approves only what already has a place to take it back: shared links, schedules and repositories.
+- *Where an admin switched off the unlock (owner decision 1288; not joined yet).* With `evidenceUnlock` off, such a key may approve one single act in the app too, but only where the policy accepts keys, and with the same two prompts as `ur approve`; the app says which of the two is used.
+
+**What a person allowed for good (owner decision 1277; a condition of the first release, not built yet, 2026-12-24).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
 
 **The person's language (owner decision 1161; not built, 2026-12-24).** The core writes an approval page's text in English today: its reasons, its warnings and what approving means. It is to give each such sentence an id with the values in it, and the apps show the sentence in the person's language. What the request itself holds, such as a command or an address, is shown as it is. The core's English text stays on the page, closed at first, behind “Full text”. A sentence whose id an app doesn't know shows in English rather than not at all. Nothing is released before every kind of request has this.
 

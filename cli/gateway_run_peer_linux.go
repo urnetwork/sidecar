@@ -1,7 +1,7 @@
 // The far end of a runner's connection on Linux (gateway_run_peer.go): the client socket in /proc/net/tcp or tcp6, its
 // local address the connection's remote one, then the process of this user holding its inode.
 
-package main
+package cli
 
 import (
 	"context"

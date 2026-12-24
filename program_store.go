@@ -324,7 +324,9 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		return nil, nil, err
 	}
 	var terms *programSaveTerms
-	if confirmed != nil || gate.waits(nil) && args.Source != RecordSourceObserved && !programSavesNothingNew(previous, &program, args.Replaces, &self.settings) {
+	// a text that is kept starts to run again, also where it is the one that ran before
+	savesNew := args.keepsUnchecked || !programSavesNothingNew(previous, &program, args.Replaces, &self.settings)
+	if confirmed != nil || gate.waits(nil) && args.Source != RecordSourceObserved && savesNew {
 		content, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
 		if err != nil {
 			return nil, nil, err

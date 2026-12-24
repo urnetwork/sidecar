@@ -158,7 +158,9 @@ type ComputeHotkeySigner interface {
 	Permit(ctx context.Context, provider ComputeProviderId, spend ComputeHotkeySpend) error
 	// The signature over message, a btauth/1 message whose sender line is provider's K_P, as its scheme signs: the raw
 	// bytes, which X-Bittensor-Signature writes as 0x and lowercase hex. spend is the call it pays for, signed once and
-	// only within the limits, or nil for a read, which costs nothing.
+	// only within the limits, or nil for a read, which costs nothing. A signer that keeps limits signs no call without
+	// its reservation in the account's records (model.ComputeUsdcReserve). The TEE path makes one; the direct path holds
+	// in the customers' ledger alone, so a provider served on it needs that reservation too before it opens.
 	SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte, spend *ComputeHotkeySpend) ([]byte, error)
 }
 
