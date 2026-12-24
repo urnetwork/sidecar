@@ -1,11 +1,14 @@
 //go:build !js && !ios_extension
 
-// The native backend's half of a deleted account's erase (identity_erase.go) outside net/: the directories other parts
-// of the instance keep for one network, each under the network's own id.
+// The native backend's half of a network's erase (identity_erase.go) outside net/: the directories other parts of the
+// instance keep for one network, each under the network's own id.
 
 package sidecar
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // <state>/store/ holds the store this device keeps, at <network_id>/, and a second one while a migration runs, at
 // <network_id>-<g8>/ (StorageStoreDirectoryName). ur daemon keeps a network's client certificates at
@@ -13,14 +16,25 @@ import "strings"
 // bridge_wire.go).
 var networkEraseTreeNames = []string{storeTreeName, "tls", "bridge"}
 
-// Removes every directory of networkId under those trees, and nothing of another network's. A tree that is not there
-// holds nothing.
-func (self *osStoreBackend) eraseNetworkDirectories(networkId Id) error {
+// Removes every directory of networkId under those trees but its stores where keepStores says so, and nothing of another
+// network's. A tree that is not there holds nothing.
+func (self *osStoreBackend) eraseNetworkDirectories(networkId Id, keepStores bool) error {
+	return self.removeNetworkDirectories(networkId, slices.DeleteFunc(slices.Clone(networkEraseTreeNames), func(treeName string) bool {
+		return keepStores && treeName == storeTreeName
+	}))
+}
+
+// Removes the stores of networkId alone, once a person deletes ones that a sign-out left (identity_left_storage.go).
+func (self *osStoreBackend) eraseNetworkStores(networkId Id) error {
+	return self.removeNetworkDirectories(networkId, []string{storeTreeName})
+}
+
+func (self *osStoreBackend) removeNetworkDirectories(networkId Id, treeNames []string) error {
 	if networkId == (Id{}) {
 		return ErrSidecarStoreName
 	}
 	name := networkId.String()
-	for _, treeName := range networkEraseTreeNames {
+	for _, treeName := range treeNames {
 		var matches func(entry string) bool
 		if treeName == storeTreeName {
 			matches = func(entry string) bool { return strings.HasPrefix(entry, name+"-") }

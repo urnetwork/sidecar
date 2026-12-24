@@ -126,7 +126,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		}
 		// every network signs out and its client goes first, while the daemon still runs; a failure keeps everything
 		for _, network := range status.Networks {
-			params := &urNetworkParams{Network: network.NetworkId.String()}
+			params := &urLogoutParams{Network: network.NetworkId.String(), DeleteStorage: true}
 			if err := cli.callDaemon(ctx, urMethodLogout, params, true, nil); err != nil && !isNothingEnrolled(err) {
 				return fmt.Errorf("uninstall stopped: network %s did not sign out: %w", network.NetworkId, err)
 			}
@@ -381,11 +381,20 @@ func moveHeldStores(ctx context.Context, cli *urCli, networks []string) error {
 
 // The stores this device holds, an island or the network store, which --purge would delete: each named with its size
 // and its export offered, then the person's confirmation of the loss on /dev/tty, asked once for them all. True where
-// none is held or the person confirmed; false for a no. An error, the purge stopping, where a network's storage cannot
-// be read, since a store is never deleted unseen.
+// none is held or the person confirmed; false for a no. An error, the purge stopping before anything is asked, where a
+// network's storage cannot be read, since a store is never deleted unseen, or where others use it, since a sign-out
+// takes no store of theirs (owner decision 1187; cmd_logout.go).
 func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetworkStatus) (bool, error) {
 	held := []string{}
 	total := int64(0)
+	left := &urStorageKeptReply{}
+	if err := cli.callDaemon(ctx, urMethodStorageKept, struct{}{}, false, left); err != nil {
+		return false, fmt.Errorf("uninstall stopped: the storage kept on this device could not be listed: %w", err)
+	}
+	if 0 < len(left.Kept) {
+		return false, fmt.Errorf("uninstall stopped: this device keeps storage of network %s that couldn't be read, and it is never deleted unseen: delete it first with ur storage kept delete %s",
+			left.Kept[0].NetworkId, left.Kept[0].NetworkId)
+	}
 	for _, network := range networks {
 		reply := &sidecar.DaemonStorageReply{}
 		err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageStatus, &sidecar.DaemonStorageStatusParams{Network: network.NetworkId.String()}, false, reply)
@@ -399,7 +408,29 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w",
 				network.NetworkId, urStorageRefusalError(reply.Refusal))
 		}
+		signOut := &sidecar.SidecarLogoutStorage{}
+		err = cli.callDaemon(ctx, urMethodLogoutStorage, &urNetworkParams{Network: network.NetworkId.String()}, false, signOut)
+		if err != nil {
+			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w", network.NetworkId, err)
+		}
+		switch signOut.State {
+		case sidecar.SidecarLogoutStorageShared:
+			for _, line := range urLogoutSharedLines(signOut) {
+				cli.printf("%s\n", line)
+			}
+			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageShared)
+		case sidecar.SidecarLogoutStorageUnknown:
+			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageUnknown)
+		}
 		state := reply.Storage
+		if signOut.State == sidecar.SidecarLogoutStorageOwn && (state == nil || !state.HolderThis) {
+			// a store left here while the network's storage is elsewhere now
+			cli.printf("network %s: this device still holds an older store of it, %s, with no other copy; --purge deletes it\n",
+				network.NetworkId, urStorageSizeText(signOut.StoreByteCount))
+			held = append(held, network.NetworkId.String())
+			total += signOut.StoreByteCount
+			continue
+		}
 		if state == nil || !state.HolderThis || (state.Mode != "island" && state.Mode != "network") {
 			continue
 		}

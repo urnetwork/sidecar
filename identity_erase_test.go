@@ -27,7 +27,16 @@ type testNetworkEraseWorld struct {
 
 func newTestNetworkEraseWorld(t *testing.T) *testNetworkEraseWorld {
 	t.Helper()
+	return newTestNetworkEraseWorldOn(t, nil)
+}
+
+// See newTestNetworkEraseWorld. On the backend wrap makes of the disk's, or the disk's itself for nil.
+func newTestNetworkEraseWorldOn(t *testing.T, wrap func(backend *osStoreBackend) SidecarStoreBackend) *testNetworkEraseWorld {
+	t.Helper()
 	backend, directory := newTestOsBackend(t)
+	if wrap != nil {
+		backend = wrap(backend.(*osStoreBackend))
+	}
 	world := &testNetworkEraseWorld{testEnrollWorld: newTestEnrollWorldOn(t, backend), directory: directory}
 	world.store = &testStoreComponent{testComponent: newTestComponent("store"), platform: world.platform, called: NewMonitorValue(0)}
 	if _, err := world.sidecar.AddComponent(world.store); err != nil {
@@ -116,7 +125,7 @@ type testNetworkEraseFailingBackend struct {
 	*osStoreBackend
 }
 
-func (self *testNetworkEraseFailingBackend) eraseNetworkDirectories(networkId Id) error {
+func (self *testNetworkEraseFailingBackend) eraseNetworkDirectories(networkId Id, keepStores bool) error {
 	return ErrSidecarStoreFailed
 }
 

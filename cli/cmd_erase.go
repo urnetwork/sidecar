@@ -8,7 +8,7 @@
 // network.erase_unenrolled is the app's too, for a network this computer is not in: a login that was cut off may have
 // left its keys. It ends no network this computer is in.
 //
-// ur logout is the act for an account that stands. The folders a person opened from the network's repos are theirs and
+// ur logout is the act for an account that stands, and ends the network here the same way (finishErase). The folders a person opened from the network's repos are theirs and
 // stay in either case.
 
 package main
@@ -120,6 +120,12 @@ func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, de
 	if err != nil && !errors.Is(err, sidecar.ErrSidecarErasePending) {
 		return err
 	}
+	return self.finishErase(ctx, running, networkId, "erased")
+}
+
+// Ends what this daemon runs of networkId, whose Sidecar has marked it for erasing, and then erases its files: the bridge
+// stops listening before its settings and certificates go. done says what the person asked for.
+func (self *urDaemonNetwork) finishErase(ctx context.Context, running *sidecar.Sidecar, networkId sidecar.Id, done string) error {
 	// a Sidecar that can't start for the next login delays nothing of the erase
 	stopErr := self.stopHosting(networkId)
 	closeCtx, cancel := context.WithTimeout(ctx, urEraseCloseTimeout)
@@ -132,7 +138,7 @@ func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, de
 		return errors.Join(err, stopErr)
 	}
 	if stopErr != nil {
-		return fmt.Errorf("erased, and no sidecar runs: %w", stopErr)
+		return fmt.Errorf("%s, and no sidecar runs: %w", done, stopErr)
 	}
 	return nil
 }
