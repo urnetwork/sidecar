@@ -422,8 +422,8 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			continue
 		}
 		// a one-part push's record, or a push in parts' every part, a re-seeded push's reseed records included
-		// (QD-818), its changes joined in part order as one push's
-		payload, err := self.pushContent(ctx, head, statement)
+		// (QD-818), its changes joined in part order as one push's. The scan held each entry version evs withheld to a drop
+		payload, err := self.pushContentOf(ctx, head, statement, scan != nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -606,5 +606,9 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 	if err := writer.setRef(gitRef, *tip); err != nil {
 		return nil, nil, err
 	}
-	return &EvsExportedRef{GitRef: gitRef, Tip: *tip, Versions: head.Version, Ignored: ignored}, notes, nil
+	exported := &EvsExportedRef{GitRef: gitRef, Tip: *tip, Versions: head.Version, Ignored: ignored}
+	if scan != nil {
+		exported.UnknownModeCount = scan.unknownModeCount
+	}
+	return exported, notes, nil
 }

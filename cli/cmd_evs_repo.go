@@ -208,6 +208,9 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				for _, refusal := range ref.Refused {
 					lines = append(lines, fmt.Sprintf("  version %d refused: %s", refusal.Version, refusal.Reason))
 				}
+				if 0 < ref.UnknownModeCount {
+					lines = append(lines, fmt.Sprintf("  %d deleted version(s) exported as plain files: whether they were executable isn't known", ref.UnknownModeCount))
+				}
 			}
 			return lines, nil
 		}),
