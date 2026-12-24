@@ -186,7 +186,11 @@ func TestStorageMigrateMergeMailcfgTakesTheUnion(t *testing.T) {
 	test.args.Targets[merged] = evsTestId("destination mailbox")
 	test.write(test.source, "addr/aa/sam@example.com", storageMergeTestRecord(t, &protocol.MailAddress{Mailbox: merged.Bytes(), Creator: me.Bytes()}))
 	test.write(test.source, "addr/bb/ann@example.com", storageMergeTestRecord(t, &protocol.MailAddress{Mailbox: kept.Bytes(), Creator: me.Bytes()}))
-	test.write(test.source, "burner/cc/xq7", storageMergeTestRecord(t, &protocol.MailBurner{Mailbox: merged.Bytes(), Created: 1}))
+	// a label paused and resumed past what one History lists
+	test.source.test.client.settings.HistoryVersionCount = 2
+	for range 5 {
+		test.write(test.source, "burner/cc/xq7", storageMergeTestRecord(t, &protocol.MailBurner{Mailbox: merged.Bytes(), Created: 1}))
+	}
 	held := storageMergeTestRecord(t, &protocol.MailAddress{Mailbox: kept.Bytes(), Creator: me.Bytes(), Members: [][]byte{me.Bytes()}})
 	test.write(test.destination, "addr/bb/ann@example.com", held)
 	result, err := storageMergeMailcfg(t.Context(), test.args)

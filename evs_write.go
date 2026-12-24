@@ -275,6 +275,13 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 // Writes and removes paths on a file-mode ref in one push: see the file header. What KEYS-M2-26's ur evs rekey
 // writes through, each path's ForceCheckpoint set.
 func (self *EvsRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	if evsContentGuardOf(ctx) != nil {
+		for _, write := range args.Writes {
+			if err := self.admitContent(ctx, evsContentWrite, write.Path); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return self.writePaths(ctx, args, nil)
 }
 

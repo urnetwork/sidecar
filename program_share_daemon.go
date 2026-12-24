@@ -13,8 +13,8 @@
 //	program.unshare       {share} or {program, all}: the person's act; revokes one share, or every share of the program
 //	                      (ProgramUnshareResult)
 //
-// Each is refused to a caller with a harness process among its ancestors unless ur confirmed it on /dev/tty, as
-// program.* acts are (ErrProgramPersonAct, §29.6). The device answering is one that runs ur daemon, so the sheet names it
+// Each is refused to a caller with a harness process among its ancestors, as program.* acts are (program_daemon.go;
+// ErrProgramPersonAct, §29.6). The device answering is one that runs ur daemon, so the sheet names it
 // among the devices that will serve the share.
 
 package sidecar

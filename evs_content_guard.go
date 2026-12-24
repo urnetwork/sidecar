@@ -1,0 +1,124 @@
+// The guard on what one call may open of the network's repos (§16.6, I-7, I-9, D-MCP-16; owner decision 47). The daemon
+// puts one in the context of a control call that a harness run's own process made, a shell of Claude Code's or Codex's
+// calling ur (daemon_content_guard.go). Such a call reads what the agent's file tools may read, and no more, and taints
+// the run where they would. A call with none in its context, a person's own, reads as before.
+//
+//	names     List, History and a drop's preview ask it of the path they show, and List leaves out each name it refuses
+//	content   each read that opens a version's content asks it before a byte is opened (versionFields), of the
+//	          version's path and of its push, an untrusted one of which taints the run first
+//	whole     an export, a mount, a git session and git's credential ask it of the repo before anything else: a session
+//	          serves what is on the disk already, which no read opens, so it taints where any ref the mount follows holds
+//	          a version that would (EvsGitRef.Trusted), at its start and again at its end
+//	writes    WritePaths asks it of each path before it sends; Import, Delete, Restore and git's push ask it of the repo as
+//	          a whole, which it refuses of a mailbox and of the vault, whose rows go by path
+//
+// Unlike the vault's gate (mail_vault_gate.go) it judges a caller, not a file, so ur's own reads during a guarded call
+// pass only where their content never reaches the caller: the readers withoutEvsContentGuard names, which
+// TestContentGuardIsLeftAsideByTheseAlone holds to that list.
+//
+// Its limit: it knows a harness that has ur's hooks, by the caller's process and its ancestors. A process that detached
+// itself from its harness looks like the person's own, and the same user can read ur's files and memory. It stops
+// misuse by an agent that calls ur as it calls any program, and not a hostile one.
+//
+// On every leg. Safe for concurrent use.
+
+package sidecar
+
+import "context"
+
+// How a guarded call reaches a path.
+type evsContentUse int
+
+const (
+	// Shows its name, versions, size or times.
+	evsContentName evsContentUse = iota + 1
+	// Gives its content; of the repo as a whole, an export's, which asks of each path as well where it goes on.
+	evsContentRead
+	// Gives every file of the repo with no path asked of later: a git session's, a mount's. The refs it serves are
+	// git-mode ones, on which no mail, vault file or inbox stands.
+	evsContentWhole
+	// Writes it.
+	evsContentWrite
+	// Gives the content of a version whose read names no path, as one that asks by token alone.
+	evsContentUnnamed
+)
+
+// The guard. Safe for concurrent use.
+type evsContentGuard interface {
+	// Refuses what the guard's table refuses of path in repo, "" for the repo as a whole.
+	admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error
+	// Taints the caller's runs, durably, before something untrusted is given; again is nothing.
+	taintContent(ctx context.Context) error
+	// Whether taintContent did.
+	contentTainted() bool
+}
+
+type evsContentGuardKey struct{}
+
+// ctx of a call that guard judges.
+func withEvsContentGuard(ctx context.Context, guard evsContentGuard) context.Context {
+	return context.WithValue(ctx, evsContentGuardKey{}, guard)
+}
+
+// ctx of a read whose content stays in ur, for no caller to see.
+func withoutEvsContentGuard(ctx context.Context) context.Context {
+	if evsContentGuardOf(ctx) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, evsContentGuardKey{}, nil)
+}
+
+// The guard of ctx's call, nil for none.
+func evsContentGuardOf(ctx context.Context) evsContentGuard {
+	guard, _ := ctx.Value(evsContentGuardKey{}).(evsContentGuard)
+	return guard
+}
+
+// The guard on path of the repo, "" for the repo as a whole. Nil for a call with no guard.
+func (self *EvsRepo) admitContent(ctx context.Context, use evsContentUse, path string) error {
+	guard := evsContentGuardOf(ctx)
+	if guard == nil {
+		return nil
+	}
+	return guard.admitContent(ctx, self, use, path)
+}
+
+// The guard on one version of a read, before anything of it is opened.
+func (self *EvsRepo) admitVersion(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) error {
+	guard := evsContentGuardOf(ctx)
+	if guard == nil {
+		return nil
+	}
+	path := result.exportPath
+	if read := result.pathOf(verified); read != nil {
+		path = read.path
+	}
+	use := evsContentRead
+	if path == "" {
+		use = evsContentUnnamed
+	}
+	if err := guard.admitContent(ctx, self, use, path); err != nil {
+		return err
+	}
+	if guard.contentTainted() || self.trustsVersion(ctx, result, verified) {
+		return nil
+	}
+	return guard.taintContent(ctx)
+}
+
+// Whether a version's push is one an agent's run may read untainted, by the judge a fetch has (evsContentTrust); not
+// where its provenance cannot be read, or on a leg that links no judge.
+func (self *EvsRepo) trustsVersion(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) bool {
+	if evsContentTrust == nil || evsProvenanceRead == nil || verified.Statement == nil {
+		return false
+	}
+	provenance, err := evsProvenanceRead(withoutEvsContentGuard(ctx), self, result, verified)
+	if err != nil {
+		return false
+	}
+	signerSidecarId, err := IdFromBytes(verified.Statement.Push.GetSignerSidecarId())
+	return err == nil && evsContentTrust(ctx, self.client, signerSidecarId, provenance)
+}
+
+// The judge of a push (GitFetchTrustOf), which git_fetch.go registers from its init. Written only by init.
+var evsContentTrust func(ctx context.Context, client *EvsClient, signerSidecarId Id, provenance *EvsPushProvenance) bool

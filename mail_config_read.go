@@ -10,7 +10,9 @@
 //	          repo's admin) and only when it keeps the kind, the mailbox, the creator and the effect key; a burned
 //	          label never changes again. An owner's removal ends an address and burns a label for good; another
 //	          signer's removal is passed over and the record stands as it was. A versionless version counts for
-//	          nothing. Every version passed over raises one alarm
+//	          nothing. Every version passed over raises one alarm. A writer whose versions can't count is never read:
+//	          its name on them is enough, and past ReplayVersionMaxCount of them one alarm stands for a whole run
+//	          (mail_config_versions.go)
 //	lives     History walks every life of the path, below each creation into the removal that ended the life
 //	          before it (owner decision 380; QD-888), so each creation is judged against the record the lives before
 //	          it left standing: a later life counts only when its creator may change the record it replaces, and is
@@ -19,7 +21,8 @@
 //	          record this reader honored from a life evs no longer shows stands against the lives shown, as a running
 //	          reader holds it. Where evs could not read below a creation or a removal (History's BelowUnknown), the
 //	          replay is unread, as one past its bound: the record is unknown until the path moves (question
-//	          evs-read-earlier-lives-scan-bound)
+//	          evs-read-earlier-lives-scan-bound). A path with more versions than one read walks is read on at each
+//	          Sync, and until its first version is reached mail for it is a temporary failure, no unknown recipient
 //	sync      one fresh read of the ref, then addr/ and burner/ listed, each record's head read and the paths whose
 //	          version moved replayed, then the paths that no longer stand; a name that is no address or label of
 //	          this zone is passed over
@@ -33,6 +36,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,18 +49,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One version of a mailcfg path, as a reader replays it.
-type mailConfigVersion struct {
-	Version         uint64
-	SignerSidecarId Id
-	// The removal that ended the path at this version.
-	Removed bool
-	// A creation, which starts a life of the path: its first version, or one made again after a removal.
-	Created bool
-	// 0 kept; anything else is passed over.
-	Versioning uint32
-}
-
 // What MailConfig needs of the mailcfg's main ref beyond mailStore. Implementations are safe for concurrent use.
 type mailConfigStore interface {
 	mailStore
@@ -65,8 +57,9 @@ type mailConfigStore interface {
 	// Brings this device's view of the ref up to its newest committed head, so the reads after it are no older.
 	Refresh(ctx context.Context) error
 	// The versions of every life of path, newest first, each creation marked and each removal that ended a life
-	// between them; ErrEvsPathAbsent where the path never stood, ErrMailConfigReplayBound past maxCount of them or
-	// where evs could not read below a creation or a removal (History's BelowUnknown).
+	// between them, runs standing for those of a writer with more than maxCount of them; ErrEvsPathAbsent where the
+	// path never stood, ErrMailConfigReplayUnfinished where there are more than one read walks, and
+	// ErrMailConfigReplayBound where evs could not read below a creation or a removal (History's BelowUnknown).
 	Versions(ctx context.Context, path string, maxCount int) ([]*mailConfigVersion, error)
 	// The content of one written version of path, refusing with ErrMailStoreTooLarge past maxByteCount bytes.
 	ReadVersion(ctx context.Context, path string, version uint64, maxByteCount int) ([]byte, error)
@@ -83,6 +76,11 @@ type mailConfigStore interface {
 // path's versions and their signers, and the repo's subscription for changes.
 type mailConfigEvsStore struct {
 	*mailEvsStore
+	walks *mailConfigWalks
+}
+
+func newMailConfigEvsStore(repo *EvsRepo) *mailConfigEvsStore {
+	return &mailConfigEvsStore{mailEvsStore: newMailEvsStore(repo, nil, nil), walks: newMailConfigWalks()}
 }
 
 // The repo's id.
@@ -96,59 +94,6 @@ func (self *mailConfigEvsStore) RepoId() Id {
 func (self *mailConfigEvsStore) Refresh(ctx context.Context) error {
 	_, err := self.repo.List(ctx, &EvsReadArgs{RefName: self.refName, Fresh: true})
 	return err
-}
-
-// History's walk across every life, page by page: see mailConfigStore.
-func (self *mailConfigEvsStore) Versions(ctx context.Context, path string, maxCount int) ([]*mailConfigVersion, error) {
-	versions := []*mailConfigVersion{}
-	pageCount := self.repo.client.settings.HistoryVersionCount
-	unread := func(below uint64) error {
-		return fmt.Errorf("%w: evs could not read below version %d", ErrMailConfigReplayBound, below)
-	}
-	// the oldest version the last page listed, whose next page reads by number alone below it, as History's own
-	// steps below a creation or a removal do
-	var pageEnd *EvsHistoryVersion
-	for next := uint64(0); ; {
-		history, err := self.repo.History(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Version: next, Fresh: next == 0})
-		if evsHistoryBelowUnread(pageEnd, err) {
-			return nil, unread(pageEnd.Version)
-		}
-		if errors.Is(err, ErrEvsPathAbsent) && 0 < len(versions) {
-			return versions, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		descended := false
-		for _, version := range history.Versions {
-			if 0 < len(versions) && versions[len(versions)-1].Version <= version.Version {
-				continue
-			}
-			versions = append(versions, &mailConfigVersion{
-				Version:         version.Version,
-				SignerSidecarId: version.SignerSidecarId,
-				Removed:         version.Removed,
-				Created:         version.Created,
-				Versioning:      version.Versioning,
-			})
-			descended = true
-		}
-		if maxCount < len(versions) {
-			return nil, ErrMailConfigReplayBound
-		}
-		if history.BelowUnknown {
-			return nil, unread(history.Versions[len(history.Versions)-1].Version)
-		}
-		if !descended {
-			return versions, nil
-		}
-		last := versions[len(versions)-1]
-		if len(history.Versions) < pageCount || last.Version <= 1 {
-			return versions, nil
-		}
-		pageEnd = history.Versions[len(history.Versions)-1]
-		next = last.Version - 1
-	}
 }
 
 // ReadHead of that version, held to maxByteCount.
@@ -415,28 +360,60 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 	starts := func(index int) bool {
 		return index == 0 || versions[index].Created
 	}
-	newestLife := 0
+	newestLife := versions[0]
 	for index, version := range versions {
-		if starts(index) && !version.Removed {
-			newestLife = index
+		switch {
+		case version.run != nil && version.run.created != nil:
+			newestLife = version.run.created
+		case version.run != nil && index == 0:
+			newestLife = version.run.oldest
+		case version.run == nil && starts(index) && !version.Removed:
+			newestLife = version
 		}
 	}
 	replay.headVersion = versions[len(versions)-1].Version
 	replay.standing = !versions[len(versions)-1].Removed
-	replay.lifeVersion = versions[newestLife].Version
-	replay.lifeSignerId = versions[newestLife].SignerSidecarId
+	replay.lifeVersion = newestLife.Version
+	replay.lifeSignerId = newestLife.SignerSidecarId
 
 	// the record that stands as the replay goes, and whether the life being read is its own: none before the oldest
 	// life shown, unless this reader honored a record from a life evs shows none of
 	record := held
 	for index, version := range versions {
-		if held != nil && starts(index) && version.Version == held.createdVersion && version.SignerSidecarId == held.creatorSidecarId {
+		if held == nil {
+			break
+		}
+		isShown := starts(index) && version.Version == held.createdVersion && version.SignerSidecarId == held.creatorSidecarId
+		if run := version.run; run != nil {
+			isShown = run.oldest.Version <= held.createdVersion && held.createdVersion <= version.Version && run.signerVersions[held.creatorSidecarId] != nil
+		}
+		if isShown {
 			// the life this reader honored is shown: every life is judged again from the oldest
 			record = nil
 		}
 	}
 	lifeHonored := false
 	for index, version := range versions {
+		if run := version.run; run != nil {
+			newest := slices.Collect(maps.Values(run.signerVersions))
+			slices.SortFunc(newest, func(a *mailConfigVersion, b *mailConfigVersion) int { return cmp.Compare(a.Version, b.Version) })
+			for _, written := range newest {
+				if record == nil || mayChange(written.SignerSidecarId, record) {
+					return nil, fmt.Errorf("%w: a writer that may change the record", ErrMailConfigReplayBound)
+				}
+				alarm(written, MailConfigAlarmSigner)
+			}
+			if run.isRemoved {
+				// the life read ended, and the record stands as it was
+				lifeHonored = false
+			}
+			if !newestLife.Removed && (run.created == newestLife || run.oldest == newestLife) {
+				if _, replay.lifeContent, err = read(newestLife); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
 		if version.Removed {
 			// a removal ends the life read; it ends the record only when that life is the record's own
 			honored := lifeHonored
@@ -466,12 +443,26 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 			alarm(version, MailConfigAlarmVersioning)
 			continue
 		}
+		if !starts(index) {
+			if !lifeHonored {
+				// a change to a life no reader honors
+				continue
+			}
+			if !mayChange(version.SignerSidecarId, record) {
+				alarm(version, MailConfigAlarmSigner)
+				continue
+			}
+		} else if version != newestLife && record != nil && (record.removedForever || !mayChange(version.SignerSidecarId, record)) {
+			// whatever it holds, it replaces no record
+			alarm(version, MailConfigAlarmRecreated)
+			continue
+		}
 		next, content, err := read(version)
 		if err != nil {
 			return nil, err
 		}
 		if starts(index) {
-			if index == newestLife {
+			if version == newestLife {
 				replay.lifeContent = content
 			}
 			if next == nil {
@@ -502,14 +493,6 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 			next.createdVersion = version.Version
 			record = next
 			lifeHonored = true
-			continue
-		}
-		if !lifeHonored {
-			// a change to a life no reader honors
-			continue
-		}
-		if !mayChange(version.SignerSidecarId, record) {
-			alarm(version, MailConfigAlarmSigner)
 			continue
 		}
 		if next == nil {
@@ -637,7 +620,7 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 			case err != nil:
 				return nil, err
 			}
-			if entry != nil && entry.standing && headVersion != 0 && entry.headVersion == headVersion {
+			if entry != nil && entry.standing && headVersion != 0 && entry.headVersion == headVersion && !entry.unfinished {
 				next[name.key] = entry
 				continue
 			}
@@ -654,10 +637,10 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 		if _, listed := next[key]; listed {
 			continue
 		}
-		if entry.record == nil {
+		if entry.record == nil && !entry.unfinished {
 			continue
 		}
-		if entry.record.removedForever {
+		if entry.record != nil && entry.record.removedForever {
 			next[key] = entry
 			continue
 		}
@@ -677,19 +660,24 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 }
 
 // One path replayed into its table entry, nil for none; a path past the replay bound is kept as unreadable, so it
-// is unknown and not read again until it moves.
+// is unknown and not read again until it moves, and one with versions left to walk so the next Sync goes on.
 func (self *MailConfig) replayEntry(ctx context.Context, name *mailConfigName, entry *mailConfigEntry) (*mailConfigEntry, error) {
-	var held *mailConfigRecord
-	if entry != nil {
-		held = entry.record
-	}
+	held := entry.honored()
 	replay, err := self.replay(ctx, name, held)
-	if errors.Is(err, ErrMailConfigReplayBound) {
+	unfinished := errors.Is(err, ErrMailConfigReplayUnfinished)
+	if unfinished || errors.Is(err, ErrMailConfigReplayBound) {
 		_, headVersion, readErr := self.store.Read(ctx, name.path, max(self.settings.RecordMaxByteCount, 1))
 		if readErr != nil && !errors.Is(readErr, ErrMailStoreTooLarge) && !errors.Is(readErr, ErrEvsPathAbsent) {
 			return nil, readErr
 		}
-		return &mailConfigEntry{path: name.path, headVersion: headVersion, standing: readErr == nil, unreadable: true}, nil
+		unread := &mailConfigEntry{path: name.path, headVersion: headVersion, standing: readErr == nil, unreadable: true, unfinished: unfinished}
+		if unfinished {
+			unread.recordBefore = held
+			if entry == nil || !entry.unfinished {
+				self.log.Infof("[mail] a mailcfg record has more versions than one read walks: it is unknown until they are read")
+			}
+		}
+		return unread, nil
 	}
 	if err != nil {
 		return nil, err
@@ -702,10 +690,7 @@ func (self *MailConfig) refresh(ctx context.Context, name *mailConfigName) (*mai
 	held := func() *mailConfigRecord {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if entry := self.entriesWithLock(name)[name.key]; entry != nil {
-			return entry.record
-		}
-		return nil
+		return self.entriesWithLock(name)[name.key].honored()
 	}()
 	replay, err := self.replay(ctx, name, held)
 	if err != nil {
@@ -775,6 +760,19 @@ func (self *MailConfig) heldRecord(name *mailConfigName) (*mailConfigRecord, boo
 	return entry.record, self.synced
 }
 
+// ErrMailConfigReplayUnfinished while name's record is not read to its first version, nil otherwise.
+func (self *MailConfig) unfinished(name *mailConfigName) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if name == nil {
+		return nil
+	}
+	if entry := self.entriesWithLock(name)[name.key]; entry != nil && entry.unfinished {
+		return ErrMailConfigReplayUnfinished
+	}
+	return nil
+}
+
 // What a held record answers a lookup with at now: known while policy grants its creator the alias's listen and,
 // for a burner, while its label is live.
 func (self *MailConfig) lookupOf(name *mailConfigName, record *mailConfigRecord) *MailAddressLookup {
@@ -805,8 +803,9 @@ func (self *MailConfig) lookupOf(name *mailConfigName, record *mailConfigRecord)
 
 // Where a recipient's mail goes (§15.8): Known with the mailbox's repo, or unknown, which burned and paused labels,
 // records policy no longer grants, and recipients of another zone all are. A miss asks for one more Sync when the
-// last is older than MissRefreshInterval; an error is that Sync's, or ErrMailConfigNotSynced before the first, and
-// a receiver answers it as a temporary failure.
+// last is older than MissRefreshInterval; an error is that Sync's, ErrMailConfigNotSynced before the first, or
+// ErrMailConfigReplayUnfinished for a record not read to its first version yet, and a receiver answers it as a
+// temporary failure.
 func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*MailAddressLookup, error) {
 	name, ok := self.recipientName(recipient)
 	record, synced := (*mailConfigRecord)(nil), false
@@ -842,6 +841,9 @@ func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*
 		return true, nil
 	}()
 	if !due {
+		if missErr == nil {
+			missErr = self.unfinished(name)
+		}
 		return lookup, missErr
 	}
 	if err := self.Sync(ctx); err != nil {
@@ -859,7 +861,7 @@ func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*
 		return lookup, nil
 	}
 	record, _ = self.heldRecord(name)
-	return self.lookupOf(name, record), nil
+	return self.lookupOf(name, record), self.unfinished(name)
 }
 
 // Every address record a reader honors, by address, each Known only while policy grants its creator: what

@@ -84,6 +84,7 @@ func TestDaemonPeerThatEndedAtOnceIsNobody(t *testing.T) {
 
 // Dispatch hands each call the process its hello keeps: the same pid with another start is no longer the caller.
 func TestDaemonDispatchKeepsTheCallersProcess(t *testing.T) {
+	withoutTestDaemonRules(t)
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	daemon := newDaemonOn(t.Context(), &DaemonSettings{Local: DefaultSidecarSettings().LocalSettings}, nil, nil)
 	if err := daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.person", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -140,4 +141,13 @@ func TestDaemonPeerIsSetWithItsStart(t *testing.T) {
 	if !slices.Equal(found, []string{"daemon_peer.go", "harness_remote_daemon.go"}) {
 		t.Errorf("a hello's process is set in %v", found)
 	}
+}
+
+// Leaves the dispatch's judge of callers aside, for a test's own methods, which have no row and judge the caller
+// themselves.
+func withoutTestDaemonRules(t *testing.T) {
+	t.Helper()
+	held := daemonContentGuardOf
+	daemonContentGuardOf = nil
+	t.Cleanup(func() { daemonContentGuardOf = held })
 }

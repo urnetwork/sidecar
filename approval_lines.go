@@ -159,6 +159,24 @@ const (
 	ApprovalLineRecordType  = "record_type"
 	ApprovalLineRecordValue = "record_value"
 	ApprovalLineRecordKept  = "record_kept"
+	// A repository on an outside git host, by its host and path, and the others the session has read.
+	ApprovalLineRepository = "repository"
+	ApprovalLineAlsoRead   = "also_read"
+	// A push: the branch or the tag, its name in plain letters where it has others, and what becomes of it.
+	ApprovalLineBranch       = "branch"
+	ApprovalLineTag          = "tag"
+	ApprovalLinePlainLetters = "plain_letters"
+	ApprovalLineRefChange    = "ref_change"
+	// The commits it no longer has afterwards, exactly or at least so many, and those it gets: how many, what the newest
+	// say, and how many more there are.
+	ApprovalLineReplacedCommits        = "replaced_commits"
+	ApprovalLineReplacedCommitsAtLeast = "replaced_commits_at_least"
+	ApprovalLineNewCommits             = "new_commits"
+	ApprovalLineCommits                = "commits"
+	ApprovalLineOlderCommits           = "older_commits"
+	// The changed files that tell the host what to run, and how many more there are.
+	ApprovalLineHostRuns     = "host_runs"
+	ApprovalLineHostRunsMore = "host_runs_more"
 )
 
 // The kinds of a line's value, beside a note's (approval_note.go).
@@ -221,6 +239,12 @@ const (
 	ApprovalWordNobody          = "nobody"
 	// What this device has no copy of.
 	ApprovalWordNotRead = "not_read"
+	// What becomes of a branch or a tag on a git host.
+	ApprovalWordRefNew      = "ref_new"
+	ApprovalWordRefAdds     = "ref_adds"
+	ApprovalWordRefReplaces = "ref_replaces"
+	ApprovalWordRefMoves    = "ref_moves"
+	ApprovalWordRefDeletes  = "ref_deletes"
 )
 
 // How one field stands on the page.
@@ -250,6 +274,7 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionComputeBudgetRaise,
 	SidecarActionCalendarWrite,
 	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
+	SidecarActionGitRepositoryUse, SidecarActionGitPush,
 }
 
 // The words of a run's taint reasons, which several fields hold. Those in quotes are declared in files that are not on
@@ -409,6 +434,9 @@ var approvalLineForms = map[string]approvalLineForm{
 	"program_share:DeviceActionFields.target":    {support: true},
 	"program_schedule:DeviceActionFields.target": {support: true},
 	"threads_finish:DeviceActionFields.target":   {support: true},
+
+	"git_repository_use:DeviceActionFields.target": {id: ApprovalLineRepository},
+	"git_push:DeviceActionFields.target":           {id: ApprovalLineRepository},
 }
 
 // The form of a field of an action of kind, false for none.

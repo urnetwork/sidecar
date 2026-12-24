@@ -72,8 +72,9 @@ func programFavoriteRows(snapshot *ProgramDefinitionSnapshot) []ProgramFavoriteR
 // A tagged sidecar, a CI runner or a server, acts for no person, so a person's act is refused there (§29.12).
 var ErrProgramTaggedSidecar = errors.New("tagged_sidecar: a tagged sidecar acts for no person")
 
-// The person's act from a caller under a harness that was not confirmed on /dev/tty (§29.6, DESIGN §5.8).
-var ErrProgramPersonAct = errors.New("person_act: under a harness process this needs the person's confirmation on /dev/tty")
+// The person's act from a caller under a harness (§29.6, DESIGN §16.6), whose confirmation counts for nothing
+// (Daemon.ruledContext).
+var ErrProgramPersonAct = errors.New("person_act: this is for the person alone: ask them to do it in the app or in their own terminal")
 
 // One part of the list (§29.6).
 type ProgramListPart string

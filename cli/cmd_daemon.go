@@ -964,6 +964,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
 		Local:          settings.LocalSettings,
+		Ingest:         settings.Ingest,
 		AutoSpawned:    autoSpawned,
 		Version:        sidecar.Version,
 		Listen:         listen,
