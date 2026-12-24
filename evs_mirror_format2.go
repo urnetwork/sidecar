@@ -28,7 +28,8 @@
 //	             fails is history_drop invalid and never applies
 //	           - the mirror holds every version of every ref whole, up to the heads the sync listed: one it lacks may
 //	             name what the drop lists. The list must be whole by evs's own word (`all`). A ref it leaves out that
-//	             the mirror holds or this device has pinned still counts, held as far as either knows it
+//	             the mirror holds or this device has pinned still counts, held as far as either knows it. Where evs lost
+//	             such a ref, or leaves it out for good, the drop waits for good, which `ur status` says
 //	         Then the executed drop is built by Covers over every version the mirror holds of every ref
 //	         (EvsExecutedDropOf), so what a live version names stays, and handed to the client's drop applier,
 //	         Sidecar.ApplyExecutedDrop, which takes the listed versions' copies this device keeps elsewhere. With no
@@ -70,6 +71,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -291,25 +293,29 @@ func (self *evsMirrorRun) applyDrops(ctx context.Context, refStates []*EvsMirror
 }
 
 // The refs a drop is judged beside: the sync's, and each one evs did not list that the mirror holds or this device has
-// pinned, at the newest version either knows.
+// pinned, at the newest version either knows. Notes those of the latter that the mirror lacks versions of.
 func (self *evsMirrorRun) withUnlistedRefs(refStates []*EvsMirrorRefState) ([]*EvsMirrorRefState, error) {
 	refs, err := self.mirror.store.Refs()
 	if err != nil {
 		return nil, err
 	}
-	versions := map[Id]uint64{}
+	versions, heldVersions := map[Id]uint64{}, map[Id]uint64{}
 	for refId, pin := range self.asks.refIdPins {
 		versions[refId] = pin.Version
 	}
 	for _, ref := range refs {
-		versions[ref.RefId] = max(versions[ref.RefId], ref.Version)
+		versions[ref.RefId], heldVersions[ref.RefId] = max(versions[ref.RefId], ref.Version), ref.Version
 	}
 	for _, refState := range refStates {
 		delete(versions, refState.RefId)
 	}
 	all := slices.Clone(refStates)
-	for refId, version := range versions {
-		all = append(all, &EvsMirrorRefState{RefId: refId, HeadVersion: version})
+	self.unlistedRefIds = nil
+	for _, refId := range slices.SortedFunc(maps.Keys(versions), func(a Id, b Id) int { return a.Cmp(b) }) {
+		all = append(all, &EvsMirrorRefState{RefId: refId, HeadVersion: versions[refId]})
+		if heldVersions[refId] < versions[refId] {
+			self.unlistedRefIds = append(self.unlistedRefIds, refId)
+		}
 	}
 	return all, nil
 }

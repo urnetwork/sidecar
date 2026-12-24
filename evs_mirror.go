@@ -227,6 +227,9 @@ type evsMirrorState struct {
 	CitedLookedMs int64             `json:"cited_looked_ms,omitempty"`
 	// Per ref, the lowest version whose dropped content the mirror never held, by one segment it names.
 	DroppedLacking []*EvsMirrorMissing `json:"dropped_lacking,omitempty"`
+	// The refs this device knows, evs leaves out of a whole list and the mirror lacks versions of, as the last sync that
+	// asked evs of its drops found them, ascending: no drop is proved beside one.
+	UnlistedRefIds []Id `json:"unlisted_ref_ids,omitempty"`
 }
 
 // The state the last sync and check left, empty before the first.
@@ -369,6 +372,7 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 		asks:           asks,
 		dropTable:      dropTable,
 		drops:          state.PendingDrops,
+		unlistedRefIds: state.UnlistedRefIds,
 	}
 	for _, lacking := range state.DroppedLacking {
 		run.noteDroppedLacking(lacking)
@@ -397,6 +401,7 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	}
 	state.PendingDrops = run.drops
 	state.DroppedLacking = run.droppedLackings()
+	state.UnlistedRefIds = run.unlistedRefIds
 	state.SyncedMs = self.client.clock.Now().UnixMilli()
 	state.Refs = refStates
 	state.Missing = missing.named
@@ -499,6 +504,8 @@ type evsMirrorRun struct {
 	// was not asked or gave no answer (evs_mirror_format2.go)
 	drops     []*EvsMirrorDrop
 	dropTable *evsDropTable
+	// the refs known here and left out of the list that the mirror lacks versions of
+	unlistedRefIds []Id
 	// format 2, per ref: the segments evs did not serve whose versions the walk's end judges, the newest version the
 	// walk held the records of that changes each token path, and whether the ref's head was read again
 	pending map[Id][]*evsMirrorPending
