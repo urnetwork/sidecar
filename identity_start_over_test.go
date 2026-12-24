@@ -285,6 +285,12 @@ type startOverTestAuthority struct {
 	atRefresh atomic.Pointer[func()]
 	// the device whose own log this is, while no other is in it
 	founderId atomic.Pointer[Id]
+	// a server or a cloud computer is in the log
+	tagged atomic.Bool
+}
+
+func (self *startOverTestAuthority) hasTaggedDevices() bool {
+	return self.tagged.Load()
 }
 
 func (self *startOverTestAuthority) foundedAlone(sidecarId Id) bool {

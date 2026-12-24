@@ -370,6 +370,93 @@ func TestTakingAStartOverBackFromTheNewDevicesOwnLog(t *testing.T) {
 	world.requireRemoved(t)
 }
 
+// The cloud computers a new device made are listed and stopped with what its own keychain keeps, and its servers with its
+// own log. The act waits until they are gone, and changes nothing before.
+func TestTakingAStartOverBackLeavesNoMachineBehind(t *testing.T) {
+	world := newStartedOverTestWorld(t, true)
+	networkId, newSidecarId, stackId := world.api.networkId, world.sidecar.Identity().SidecarId, NewId()
+	authority := world.install(t)
+	authority.founderId.Store(&newSidecarId)
+	world.onCommunity(nil)
+	authority.admit(newSidecarId, 0)
+	credentials := NewCloudCredentialStore(world.instance.secrets(networkId, sidecarCoreSecretsNamespace))
+	if err := credentials.Put(&CloudCredential{Cloud: CloudGcp, StackId: stackId, Account: "synthetic-project", Region: "synthetic-region"}); err != nil {
+		t.Fatal(err)
+	}
+	before := readBackend(t, world.backend, stateJsonPath)
+	refused := func() {
+		t.Helper()
+		requireError(t, world.takeBack(t, world.code()), ErrSidecarStartOverMachines)
+		requireError(t, world.takeBack(t, &SidecarKeptDeviceSecret{Passphrase: []byte("another pass")}), ErrSidecarStartOverMachines)
+		world.requireStillReplaced(t, newSidecarId)
+		if !bytes.Equal(readBackend(t, world.backend, stateJsonPath), before) {
+			t.Error("sidecar.json changed, or a try was counted")
+		}
+	}
+	refused()
+	if err := credentials.Delete(stackId); err != nil {
+		t.Fatal(err)
+	}
+	authority.tagged.Store(true)
+	refused()
+	// in the network's own log, which another device started, such a machine is still the old device's to stop
+	func() {
+		authority.stateLock.Lock()
+		defer authority.stateLock.Unlock()
+		delete(authority.sidecars, newSidecarId)
+	}()
+	authority.founderId.Store(nil)
+	if err := world.takeBack(t, world.code()); err != nil {
+		t.Fatal(err)
+	}
+	world.requireBack(t)
+}
+
+// Why the act waits: brought back past the new device's cloud computer, the old one lists none and holds no key that
+// could stop it.
+func TestTheOldDeviceKnowsNoCloudComputerOfTheNewOne(t *testing.T) {
+	world := newStartedOverTestWorld(t, true)
+	networkId, stackId := world.api.networkId, NewId()
+	cloud := func() (*CloudCredentialStore, *CloudKeyring) {
+		secrets := world.instance.secrets(networkId, sidecarCoreSecretsNamespace)
+		keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Now: world.instance.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewCloudCredentialStore(secrets), keyring
+	}
+	credentials, keyring := cloud()
+	if err := credentials.Put(&CloudCredential{Cloud: CloudGcp, StackId: stackId, Account: "synthetic-project", Region: "synthetic-region"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keyring.Signer(stackId, true); err != nil {
+		t.Fatal(err)
+	}
+	newSidecarId := world.sidecar.Identity().SidecarId
+	closeStartOverTestSidecar(t, world.sidecar)
+	kept, err := world.instance.openKeptDevice(networkId, world.code(), world.signIn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kept.opened.close()
+	check := func() error { return nil }
+	if err := world.instance.dropReplacement(networkId, newSidecarId, check); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.instance.returnKeptDevice(kept, check); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar = world.newSidecar(t, &networkId, world.api)
+	world.requireBack(t)
+	credentials, keyring = cloud()
+	if stackIds, err := credentials.StackIds(); err != nil || len(stackIds) != 0 {
+		t.Errorf("the old device lists %v, %v", stackIds, err)
+	}
+	if _, err := keyring.Signer(stackId, false); !errors.Is(err, ErrCloudKeyAbsent) {
+		t.Errorf("the old device's key for it: %v", err)
+	}
+}
+
 // Where only the old device held the network's store, the log went with its keys: nobody can have let the new one in, and
 // nothing is left to ask. With another holder it waits until that one answers.
 func TestTakingAStartOverBackWhereTheLogWasTheOldDevices(t *testing.T) {
@@ -413,6 +500,32 @@ func TestADeviceIsAloneInItsOwnLog(t *testing.T) {
 	program := net.device("a program of theirs", net.ownerMemberId)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(program, nil, true, net.timeMs+testConfigHourMs, 0))
 	require("with an ephemeral one", true)
+	requireTagged := func(when string, want bool) {
+		t.Helper()
+		if got := net.log.State().hasTaggedDevices(); got != want {
+			t.Errorf("%s: a tagged device: %t, want %t", when, got, want)
+		}
+	}
+	requireTagged("with an ephemeral one", false)
+	tagId := testConfigId("servers")
+	net.withTagOwner(tagId, net.ownerMemberId)
+	for _, label := range []string{"a server", "another server"} {
+		server := net.device(label, Id{})
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(server, []Id{tagId}, false, net.timeMs+testConfigHourMs, 0))
+		require("with "+label, true)
+		requireTagged("with "+label, true)
+		if label == "a server" {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(server, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+			requireTagged("with one revoked", false)
+		}
+	}
+	net.wait(2 * testConfigHourMs)
+	later := net.device("a later program of theirs", net.ownerMemberId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(later, nil, true, net.timeMs+testConfigHourMs, 0))
+	requireTagged("with one past its end", false)
+	if (*ConfigState)(nil).hasTaggedDevices() {
+		t.Error("a tagged device in no log")
+	}
 }
 
 // A new device whose client api does not remove stays whole, so the next try begins again. One whose client is gone there
