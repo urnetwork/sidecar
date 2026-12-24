@@ -73,7 +73,7 @@ type programScheduleGeneration struct {
 
 // This component stores no independent schedule history.
 func (self *programScheduleComponent) Name() string {
-	return "program-schedules"
+	return programScheduleComponentName
 }
 
 // An empty monitor cannot keep an otherwise idle daemon running.
