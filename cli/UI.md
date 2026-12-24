@@ -305,6 +305,12 @@ ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbo
                                     /dev/tty where another device began that and never finished
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
                                     prompt
+ur mail disable [--network=<net>]   this computer receives no more mail and sends none outside the network. Asked on
+                                    /dev/tty; mail stays on for the network's other devices
+ur mail waiting [--json] [--network=<net>]
+                                    this person's mail that has not gone out yet, the newest first
+ur mail cancel <send_id> [--network=<net>]
+                                    takes one of them back, asked on /dev/tty
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
@@ -347,6 +353,8 @@ ur mail unblock <sender> [--network=<net>]
   7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
   time is the api's; an older api gives none, and the line then states the rule. A send that is refused for this prints
   the same line. Mail inside the network always goes out.
+- `disable` says before it asks whether another device receives, since senders otherwise try again for some days and
+  then give up. `waiting` on a paired device names the receiver, which alone lists what waits.
 - `recipients rm` asks on /dev/tty first, never through MCP: mail from `<alias>` to `<recipient>` then waits on a
   person again. The design names the command and no arguments, so the pair is this file's.
 - `place` prints one line: this device's own store; the receiver it is paired with, read through it, or offline since
