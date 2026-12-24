@@ -455,7 +455,7 @@ func (self *ApprovalRender) Text() string {
 		lines = append(lines, "  "+reason.Text+", so it takes no approval here")
 	}
 	if self.Earlier != nil {
-		lines = append(lines, "it may already have been done: "+self.Earlier.text(self.KindName))
+		lines = append(lines, self.Earlier.note(self.KindName).Text)
 	}
 	asked := fmt.Sprintf("asked by sidecar %s", self.RequesterSidecarId)
 	if self.RunId != (Id{}) {

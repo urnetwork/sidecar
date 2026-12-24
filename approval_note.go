@@ -62,6 +62,22 @@ const (
 	ApprovalNoteHostInternational = "host_international"
 )
 
+// The ids of what may already have been done where a session went on, and that the act may repeat (approval_earlier_act.go): this same act, or
+// one of its kind, begun by device at time. An app that shows none of them takes no approval of such a request.
+const (
+	// Its result isn't in the record.
+	ApprovalNoteActUnconfirmed        = "act_unconfirmed"
+	ApprovalNoteActUnconfirmedSimilar = "act_unconfirmed_similar"
+	// It was tried, and it isn't certain that it failed.
+	ApprovalNoteActUncertain        = "act_uncertain"
+	ApprovalNoteActUncertainSimilar = "act_uncertain_similar"
+	// It was done, before the session went on on another device.
+	ApprovalNoteActDone        = "act_done"
+	ApprovalNoteActDoneSimilar = "act_done_similar"
+	// Only device is known, which was offline when the session went on without it.
+	ApprovalNoteActOffline = "act_offline"
+)
+
 // The ids of what approving a request exposes, beyond the act itself.
 const (
 	// Whoever holds the machine could read what the person's devices hold; an indexer's, every member's mail.
