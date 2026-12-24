@@ -628,8 +628,22 @@ func evsRepoScope(repoId Id, role string) string {
 	return sidecarExchangeRepoScopePrefix + repoId.String() + ":" + role
 }
 
-// The scopes one call's token carries: its repo's, at its route's role.
-func evsCallScopes(call *evsCall) []string {
+// The context key of the repo a restore's last step writes, an Id.
+type evsRestoreScopeKey struct{}
+
+// ctx under which every evs call about repoId presents an admin's scope. While a restore holds a network, the exchange
+// mints its Owners' and Admins' devices that scope alone (§7.8's re-seed mode), and an admin's scope reads and writes.
+// Only the step that ends the hold goes under it, the base that resumes the network's log (Sidecar.ReseedNetwork): the
+// device reads the config head again and may push one before its base, by which time no token from before the loss lives.
+func withEvsRestoreScope(ctx context.Context, repoId Id) context.Context {
+	return context.WithValue(ctx, evsRestoreScopeKey{}, repoId)
+}
+
+// The scopes one call's token carries: its repo's, at its route's role, or an admin's under withEvsRestoreScope.
+func evsCallScopes(ctx context.Context, call *evsCall) []string {
+	if repoId, ok := ctx.Value(evsRestoreScopeKey{}).(Id); ok && repoId == call.repoId {
+		return []string{evsRepoScope(call.repoId, evsScopeAdmin)}
+	}
 	return []string{evsRepoScope(call.repoId, call.role)}
 }
 
@@ -758,7 +772,7 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 // as the 401 did: ErrEvsUnauthorized, with the reason.
 func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoint *evsHttpEndpoint) (*evsHttpResponse, error) {
 	if endpoint.forgetServiceToken != nil {
-		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(call))
+		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(ctx, call))
 	}
 	response, err := self.sendOnce(ctx, call)
 	if errors.Is(err, errEvsNoServiceToken) {
@@ -786,7 +800,7 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	token := ""
 	if !endpoint.peerAuthenticated {
 		var err error
-		token, err = endpoint.serviceToken(ctx, endpoint.baseUrl, evsCallScopes(call))
+		token, err = endpoint.serviceToken(ctx, endpoint.baseUrl, evsCallScopes(ctx, call))
 		if err != nil {
 			return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsNoServiceToken, err)
 		}

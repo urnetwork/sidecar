@@ -27257,8 +27257,9 @@ labels     taskworker     re-reads CT for <root> names logged since the sidecar 
                           /network/dns/label-reclaim); names nobody re-binds tombstone after D-DNS-10's 90
                           days, so I-14 holds across the gap
 authority  token exchange re-seed mode (§7.8): until a network's log resumes, it mints only repo:<id>:admin,
-                          for evs's /reseed and gkm's GroupForm, to the sidecars the restored rows list as that
-                          network's Owners and Admins; other requests get restore_required; the mode ends
+                          for evs's /reseed, gkm's GroupForm and the config repo's head, which the device that
+                          resumes the log reads and may push before its base, to the sidecars the restored rows
+                          list as that network's Owners and Admins; other requests get restore_required; the mode ends
                           per network at the resumed marker of {acl_<networkId>}r (§7.9's held row)
            member devices upload the log entries they keep verbatim (POST /network/config/reseed, §7.9); api
                           checks their links, signatures, signer rules and agreement with the restored
