@@ -8,11 +8,16 @@
 // A file is a login's by its place. One moved out of vault/ is left out as well: a later version at another path with
 // a login's file id or git oid, both sealed in the entry's fields, which are opened with none of its content read. A
 // file that stood elsewhere before it came into vault/ was no login then, and its older versions stay.
+//
+// A version whose entry evs withholds, dropped while small enough to stand in its entry, has no fields to open. Under
+// vault/, or after any login, it may be a login or a copy of one, and what it was could no longer be found elsewhere:
+// the export stops and says so.
 
 package sidecar
 
 import (
 	"bytes"
+	"fmt"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -37,9 +42,17 @@ func newEvsExportLogins(repo *EvsRepo) (*evsExportLogins, error) {
 	return &evsExportLogins{standing: map[string]bool{}, fileIds: map[string]bool{}, oids: map[string]bool{}}, nil
 }
 
-// Whether a file entry at pathNames is left out, its fields under fieldsKey noted if it is.
-func (self *evsExportLogins) take(tokenPath EvsTokenPath, pathNames [][]byte, entry *protocol.EvsEntryVersion, fieldsKey *EvsManifestKey) (bool, error) {
+// Whether change's file entry at pathNames is left out, its fields under fieldsKey noted if it is. ErrEvsExport for a
+// withheld one that may be a login's.
+func (self *evsExportLogins) take(change *EvsCheckedChange, pathNames [][]byte, entry *protocol.EvsEntryVersion, fieldsKey *EvsManifestKey) (bool, error) {
 	if self == nil {
+		return false, nil
+	}
+	tokenPath, inVault := change.TokenPath, bytes.Equal(pathNames[0], []byte(mailVaultFamily))
+	if change.Elided() {
+		if inVault || self.seen {
+			return false, fmt.Errorf("%w: a file's deleted history may have held a saved login, so which other files of this mailbox hold it can't be told", ErrEvsExport)
+		}
 		return false, nil
 	}
 	var fields *protocol.EvsSealedFields
@@ -53,7 +66,7 @@ func (self *evsExportLogins) take(tokenPath EvsTokenPath, pathNames [][]byte, en
 		return false, err
 	}
 	fileId, oid := string(fields.GetFileId()), string(fields.GetGitOid())
-	if !bytes.Equal(pathNames[0], []byte(mailVaultFamily)) && !self.fileIds[fileId] && !self.oids[oid] {
+	if !inVault && !self.fileIds[fileId] && !self.oids[oid] {
 		delete(self.standing, string(tokenPath.Bytes()))
 		return false, nil
 	}

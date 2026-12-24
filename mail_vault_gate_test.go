@@ -272,6 +272,50 @@ func TestEvsExportLeavesAMailboxsLoginsOut(t *testing.T) {
 	evsTestGit(t, general, "show", "main~5:"+mailbox.firstPath)
 }
 
+// An export of a mailbox past files whose dropped versions evs withholds, small enough to stand in their entries. One
+// that came before any login leaves its stub. A login's own, and any other's after a login, stops the export with no
+// alarm: a file that holds the same content, left out while the login's fields open, would be written.
+func TestEvsExportStopsAtAWithheldLogin(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	login, copied := MailVaultPath(evsTestId("a login whose history goes")), "kept/copy"
+	writer.writeBeside(t, 0, map[string]string{"forward": "mail 1"})
+	writer.writeBeside(t, 0, map[string]string{"forward": "mail 2", login: testMailVaultPlanted[0]})
+	writer.writeBeside(t, 0, map[string]string{copied: testMailVaultPlanted[0], "late": "mail 1"})
+	writer.writeBeside(t, 0, map[string]string{login: "a login's second version", "late": "mail 2"})
+	for _, path := range []string{"forward", login, "late"} {
+		writer.drop(t, server, path, true)
+	}
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+
+	exports := func(what string) (string, *EvsExportedRef) {
+		t.Helper()
+		dir, result, err := writer.exports(t, what)
+		if err != nil || len(result.Refs) != 1 || !result.Refs[0].LoginsLeftOut || result.Refs[0].Logins != 2 {
+			t.Fatalf("%s: %+v, %v", what, result, err)
+		}
+		testMailVaultScan(t, dir)
+		evsTestGit(t, dir, "fsck", "--strict", "--no-dangling")
+		return dir, result.Refs[0]
+	}
+	_, before := exports("evs serves every entry")
+	writer.world.elides(t, "forward", 2)
+	dir, after := exports("evs withholds a file older than any login")
+	if after.Tip != before.Tip {
+		t.Errorf("exported %x before evs withheld a file and %x after", before.Tip, after.Tip)
+	}
+	if stub := evsTestGit(t, dir, "show", "main~6:forward"); !strings.Contains(stub, "dropped") {
+		t.Errorf("a withheld file's stub %q", stub)
+	}
+	for _, path := range []string{login, "late"} {
+		writer.world.elides(t, path, writer.newest(path))
+		if _, result, err := writer.exports(t, "evs withholds "+path); !errors.Is(err, ErrEvsExport) || !strings.Contains(err.Error(), "a saved login") {
+			t.Errorf("evs withholds %s: %+v, %v", path, result, err)
+		}
+		writer.world.elides(t, path, 0)
+	}
+	exports("evs serves the logins again")
+}
+
 // evs.export over the daemon's socket, as ur daemon serves it (cli/cmd_evs_repo.go) to any program of the person: one
 // that names no agent, and one that says it is an agent. Neither gets a login, and neither does a program that asks
 // for the file itself.

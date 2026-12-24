@@ -536,7 +536,10 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			if len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
 				continue
 			}
-			withheld, err := logins.take(change.TokenPath, pathNames, entry, fieldsKey)
+			withheld, err := logins.take(change, pathNames, entry, fieldsKey)
+			if errors.Is(err, ErrEvsExport) {
+				return nil, nil, err
+			}
 			if err != nil {
 				self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
 				return nil, nil, err
