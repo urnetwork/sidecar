@@ -356,6 +356,7 @@ record_receipt.go
 record_redact.go
 record_redact_entropy.go
 record_redact_rules.go
+record_refused.go
 record_route.go
 record_run.go
 record_run_index.go

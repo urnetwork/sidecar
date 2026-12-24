@@ -24,6 +24,8 @@
 //	6 erased  an entry an erasure names: consumed unrecorded, so a spool re-uploaded after a site loss or a late
 //	          deposit brings no erased body back
 //	7 chain   a gap or fork is kept, never dropped: readers alarm on it (section 5.5), and nothing here judges it
+//	refused   an entry steps 2 to 5 refuse is kept on this device first, for a person to read (record_refused.go), since
+//	          the CONSUME that covers it deletes it everywhere; one that could not be kept leaves its deposit standing
 //	8 write   a new slot row, then the entry in the ingester's next push, unless its stream holds the leaf already;
 //	          once each entry of a deposit is written or refused, one CONSUME covers it; a deposited session entry,
 //	          whole in its deposit, is filed apart as its writer would file it, its header at e/<n> and its body at
@@ -113,6 +115,8 @@ type RecordIngester struct {
 	log       Logger
 
 	ingestLock sync.Mutex
+	// over the files of what it refused (record_refused.go), across their reads and writes
+	refusedLock sync.Mutex
 
 	stateLock sync.Mutex
 	// under stateLock: how many of a depositor's deposits stand unjudged, none for one with none. deposit_unjudged named
@@ -164,6 +168,10 @@ func (self *RecordIngester) Ingest(ctx context.Context, logId Id) error {
 	// what the log's streams hold, this ingester's own among them, so a leaf already written is found
 	if err := self.reader.Sync(ctx, logId); err != nil {
 		return err
+	}
+	if err := self.dropErasedRefused(logId); err != nil && self.log.V(1).Enabled() {
+		// the next pass tries again
+		self.log.Infof("[record]a refused entry an erasure names is not removed: %s", err)
 	}
 	streams := self.writer.boundStreams()
 	refs, err := streams.DepositRefs(ctx, logId)
@@ -280,6 +288,11 @@ func (self *RecordIngester) ingestDeposit(right *recordDepositRight, logId Id, d
 	}
 	if right.view == nil {
 		// off this chain
+		for _, entry := range entries {
+			if !self.refuse(logId, depositorId, entry, SidecarRecordAlarmBadEntry) {
+				return false
+			}
+		}
 		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
 		return true
 	}
@@ -289,6 +302,16 @@ func (self *RecordIngester) ingestDeposit(right *recordDepositRight, logId Id, d
 		done = done && outcome
 	}
 	return done
+}
+
+// Keeps an entry the steps refused on this device (record_refused.go): false where it could not be, and the deposit then
+// stands for a later pass.
+func (self *RecordIngester) refuse(logId Id, depositorId Id, entry *RecordDepositedEntry, reason SidecarRecordAlarm) bool {
+	err := self.keepRefused(logId, depositorId, entry, reason)
+	if err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[record]a refused entry of %s is not kept, and its deposit stands: %s", depositorId, err)
+	}
+	return err == nil
 }
 
 // What steps 2 to 5 made of one deposited entry.
@@ -419,6 +442,11 @@ func (self *RecordIngester) ingestEntry(right *recordDepositRight, logId Id, dep
 	case recordDepositKept:
 		return false
 	case recordDepositRefused:
+		if header != nil && self.reader.Erased(logId, recordIdOf(header.Header.GetEntryId())) {
+			// nothing to keep: a person erased it
+		} else if !self.refuse(logId, depositorId, entry, alarm) {
+			return false
+		}
 		self.raise(alarm, logId, depositorId)
 		return true
 	}
