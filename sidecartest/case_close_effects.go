@@ -222,6 +222,13 @@ func (self *CaseLedger) DrawsAtMost(cause string, account string, most int64) {
 	self.wantAmount("draws at most", cause, &caseLedgerWant{account: account, amount: -most, atMost: true})
 }
 
+// Whether the case said what cause moves, whichever way.
+func (self *CaseLedger) Says(cause string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.causeWants[cause] != nil
+}
+
 func (self *CaseLedger) want(call string, cause string, account string, amount int64) {
 	self.wantAmount(call, cause, &caseLedgerWant{account: account, amount: amount})
 }
@@ -381,7 +388,11 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 	}
 	for _, cause := range slices.Sorted(maps.Keys(causeLines)) {
 		if causeWants[cause] == nil {
-			reading.Findf("the %s ledger has %d lines for %s, which the case never did", self.name, len(causeLines[cause]), cause)
+			moved := int64(0)
+			for _, line := range causeLines[cause] {
+				moved += line.Amount
+			}
+			reading.Findf("the %s ledger has %d lines for %s, which the case never did, moving %d %s", self.name, len(causeLines[cause]), cause, moved, self.unit)
 		}
 	}
 	return nil
