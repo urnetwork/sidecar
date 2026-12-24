@@ -219,6 +219,9 @@ type SidecarStorageDeviceSettings struct {
 	JoinReadPageByteCount int64
 	// 60 s: how long one pass's read of one listed holder's log may take, its dial included.
 	JoinReadTimeout time.Duration
+	// 20 s: how long a person's call waits while this device goes over to another store, by a join or because the store
+	// it used left it, before it is refused in words for a person (Sidecar.AwaitStoreClients).
+	StoreClientsTimeout time.Duration
 	// 2^62 B: the largest cap or cache cap the person's storage acts take (storage.cap, storage.cache, an app's SetCap
 	// and SetCacheCap; storage_acts.go), past any disk, so a count read from a wire or a binding cannot overflow a sum.
 	ChoiceMaxByteCount int64
@@ -271,6 +274,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			JoinReadPageCount:     64,
 			JoinReadPageByteCount: 16 * 1024 * 1024,
 			JoinReadTimeout:       60 * time.Second,
+			StoreClientsTimeout:   20 * time.Second,
 			ChoiceMaxByteCount:    int64(1) << 62,
 		},
 	}

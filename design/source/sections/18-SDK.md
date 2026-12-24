@@ -389,6 +389,9 @@ func (self *SidecarStorage) Import(dir string, callback SidecarResultCallback) /
 	// remote: storage.import, confirmed
 func (self *SidecarStorage) GiveUpImport(callback SidecarResultCallback) // deletes the store Import brought back, until
 	// the 12 words took it into use; the person's act; remote: storage.import with give_up, confirmed
+func (self *SidecarStorage) ExportLeft(dir string, callback SidecarResultCallback) // writes what stays on this device
+	// for a store that left it (§11.13.1's left row) into a new folder under dir, Value that folder, "" with nothing to
+	// write; the person's act; remote: storage.left.export, confirmed
 func (self *SidecarStorage) GetStoreJoin(refresh bool, callback SidecarResultCallback) // this device's join of the
 	// store the network uses (§7.9's D-TEAM-37; DESIGN-UI ST7's first step), Value its JSON: the stage, each store found
 	// with its holder and the safety number to compare, the network's hosted storage marked, and whose store was joined;
@@ -477,6 +480,8 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	CacheCapByteCount  int64  // 0 none
 	QueuedCount        int32  // the write queue: pushes waiting for the holder
 	QueuedByteCount    int64
+	LeftCount          int32  // changes made for a store that left this device, which its own cannot take; ExportLeft
+	                          // writes them out
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32
