@@ -259,6 +259,45 @@ func TestEvsQueueOfALeftDeviceBringsOtherReposPastAWaitingBranch(t *testing.T) {
 	}
 }
 
+// A device that the store took back and left again goes to another island, so no repo made on the one before counts as
+// made there.
+func TestEvsQueueOfADeviceLeftAgainMakesItsReposAnew(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.holder.goAway()
+	writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
+	queue := writer.test.client.writeQueue()
+	note := func() *evsQueueLeft {
+		t.Helper()
+		if err := queue.noteLeft(writer.holder.genesis, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+			t.Fatal(err)
+		}
+		store, err := queue.store()
+		if err != nil {
+			t.Fatal(err)
+		}
+		left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
+		if err != nil || left == nil || len(left.Repos) != 1 {
+			t.Fatalf("the note is %+v, %v", left, err)
+		}
+		return left
+	}
+	first := note()
+	if again := note(); again.Repos[0].IslandRepoId != first.Repos[0].IslandRepoId {
+		t.Error("a stop before the island stood has its repo take another id")
+	}
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Repos[0].Made, first.Repos[0].GitDone = true, true
+	if err := evsCacheWriteJson(store, evsQueueLeftName, first); err != nil {
+		t.Fatal(err)
+	}
+	if second := note().Repos[0]; second.Made || second.GitDone || second.IslandRepoId == first.Repos[0].IslandRepoId {
+		t.Errorf("the second island's repo is noted as %+v", second)
+	}
+}
+
 // A mount its record names holds its commits though this start has not opened it, so its pushes wait for it. Without a
 // record nothing holds them.
 func TestEvsQueueOfALeftDeviceWaitsForAMountNotOpened(t *testing.T) {
