@@ -2390,7 +2390,8 @@ file      a person erases one file, standing or removed, of a general repo's sha
           repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
           resuming it, until a person erases the path again; and where the removal never committed nothing is done.
           Until then only that device can list it, and erasing the path again finishes it from any admin's. A file
-          written again holds back only content that still stands: once the erasure's ERASE committed, a try rewrites
+          written again holds back only content that still stands: once the erasure's ERASE committed, a try names
+          its keys to evs again, which finishes any slot the commit left unwritten, rewrites
           the index files that hold the erased versions, leaves the new file as it is, and ends the erasure, as it
           does where a directory took the path or the new file was erased since. The
           ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
@@ -3468,7 +3469,7 @@ move      moving store to another indexer, or removing the store indexer, moves 
           queue's git pushes and file changes, which become its first content: each general repo the queue writes is
           made there under its name and a new id, for the store left still holds the old id with its group, keys and
           history; a queued change keeps its repo's name, for a device that was off as the store left reads no head that
-          names it; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
+          names it, and a repo with no name is called "changes of" and the start of its old id; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
           brings a repository in, and the file changes are applied in the order made. Should the two stores come
           together again they meet as two repos of one name. A change of the list of what the device listens on ends,
           for it writes its own again on its island. What an island cannot take stays on the device: a
@@ -3973,7 +3974,9 @@ last      once the store is in use at the keeper and the old one has given its r
           member device, a SidecarRevoke of reason unpaired, then the retire of its own designation, and then uses the
           store as its island. A stop between any two goes on from the log alone. A keeper that holds the store
           already moves nothing and does this step alone
-give up   any device that may name a store indexer names one: the removal ends as an ordinary move of the store
+give up   any device that may name a store indexer names one: the removal ends as an ordinary move of the store. While
+          the store's log is on its way it takes no statement, so the keeper's own naming is signed and waits, and the
+          keeper sends it ahead of the last step, which waits for it
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
