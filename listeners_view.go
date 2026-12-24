@@ -236,7 +236,8 @@ type ListenersDeviceView struct {
 // The network's lists (the file's comment).
 type ListenersView struct {
 	At time.Time
-	// the network holds a listeners repo; false before its filer files one, when no other device's list is read
+	// the network holds a listeners repo; false before its filer files one and until this device holds its first key,
+	// when no other device's list is read
 	RepoStands bool
 	// the repo holds only this island's files, and other islands' devices show by their live answers (the file's
 	// island row): List's lists own
@@ -692,8 +693,8 @@ func (self *ListenersViewer) alarm(repoId Id, sidecarId Id, version uint64, reas
 	}
 }
 
-// Reads the network's files and takes what the read found; false with no listeners repo. The caller holds the
-// viewer's listing.
+// Reads the network's files and takes what the read found; false with no listeners repo, or before this device's first
+// key of it. The caller holds the viewer's listing.
 func (self *ListenersViewer) readFilesWhileListing(ctx context.Context, devices map[Id]*ListenersViewDevice) (bool, error) {
 	known := func() []Id {
 		self.stateLock.Lock()
@@ -709,6 +710,10 @@ func (self *ListenersViewer) readFilesWhileListing(ctx context.Context, devices 
 	repoStands := true
 	switch {
 	case errors.Is(err, ErrListenersRepoNoState):
+		repoStands, reads = false, nil
+	case errors.Is(err, ErrGkmKeyMissing) && len(known) == 0:
+		// the log names the repo before its filer has formed its key and given this device it: no file yet either
+		self.log.Infof("[listeners] this device holds no key of the listeners repo yet")
 		repoStands, reads = false, nil
 	case err != nil:
 		return false, err

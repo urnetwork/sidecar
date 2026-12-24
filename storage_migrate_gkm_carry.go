@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -104,72 +105,140 @@ func (self *verifiedStorageMigrateGkmKeys) Form(ctx context.Context, repoId Id) 
 }
 
 // Forms the group from one frozen, independently verified source. The source keychain supplies the signed bytes
-// and keys only after each cached generation matches what the authenticated source serves.
-func (self *verifiedStorageMigrateGkmKeys) formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error {
+// and keys only after each cached generation matches what the authenticated source serves. Safe to run again: a form
+// that covers the source as it stands is the answer, and formed says whether this call made one. Where the source turned
+// its key since this move's form, or the cause was raised, the destination's group is re-formed over the longer ladder
+// (§10.5's merge row), since the destination takes no push of a generation its group lacks.
+func (self *verifiedStorageMigrateGkmKeys) formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) (formed bool, err error) {
 	pins, move, release, err := self.openMovedSource(ctx, migrationId, repoId, cause)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer release()
 	manager := self.destination.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
+	drafted, err := self.finishMovedDraft(ctx, manager, move)
+	if err != nil {
+		return false, err
+	}
 	existing, err := self.destination.adoptedForm(repoId)
 	if err != nil {
-		return err
-	}
-	if existing != nil {
-		if existing.moved == nil || *existing.moved != *move || existing.generation != pins.generation ||
-			existing.previousGroupId != pins.groupId {
-			return fmt.Errorf("%w: the destination already holds another GroupForm", ErrGkmReformRefused)
-		}
-		// A crash after the adopted form's write can leave the old group pinned. Resume
-		// the recorded reform before letting the migration proceed.
-		current, err := self.destination.repoPins(repoId)
-		if err != nil {
-			return err
-		}
-		if current.groupId == existing.groupId {
-			return nil
-		}
-		draft, err := manager.reformRecord()
-		if err != nil {
-			return err
-		}
-		if draft == nil || draft.groupId != existing.groupId {
-			return ErrGkmReformRefused
-		}
+		return false, err
 	}
 	current, err := self.destination.repoPins(repoId)
-	if err == nil {
-		if current.groupId != pins.groupId || current.generation != pins.generation ||
-			!bytes.Equal(current.commitment, pins.commitment) {
-			return fmt.Errorf("%w: the destination has different group pins", ErrGkmReformRefused)
-		}
-	} else if !errors.Is(err, ErrGkmKeyMissing) {
-		return err
+	if errors.Is(err, ErrGkmKeyMissing) {
+		current = nil
+	} else if err != nil {
+		return false, err
 	}
+	again := existing != nil
+	if again {
+		if existing.moved == nil || existing.moved.MigrationId != move.MigrationId || existing.moved.SourceGenesis != move.SourceGenesis ||
+			pins.generation < existing.generation || current == nil || current.groupId != existing.groupId {
+			return false, fmt.Errorf("%w: the destination already holds another GroupForm", ErrGkmReformRefused)
+		}
+		if err := self.checkMovedSourceGroup(ctx, repoId, existing, pins.groupId); err != nil {
+			return false, err
+		}
+		if *existing.moved == *move && existing.generation == pins.generation {
+			return drafted, nil
+		}
+	} else if current != nil && (current.groupId != pins.groupId || pins.generation < current.generation) {
+		return false, fmt.Errorf("%w: the destination has different group pins", ErrGkmReformRefused)
+	}
+	if current != nil && current.generation == pins.generation && !bytes.Equal(current.commitment, pins.commitment) {
+		return false, fmt.Errorf("%w: the destination has different group pins", ErrGkmReformRefused)
+	}
+	state, err := storageMigrateGkmState(self.destination, self.args.DestinationGenesis)
+	if err != nil {
+		return false, err
+	}
+	if err := GkmFormSignerAllowed(state, repoId, self.destination.args.SidecarId); err != nil {
+		return false, err
+	}
+	// holds each generation the destination has already to the source's own
+	if err := self.seedMovedLadder(ctx, repoId, pins.generation, move.Digest); err != nil {
+		return false, err
+	}
+	if err := self.destination.advancePins(repoId, func(next *gkmRepoPins) {
+		if current == nil {
+			next.groupId = pins.groupId
+		}
+		next.generation, next.commitment = pins.generation, pins.commitment
+	}); err != nil {
+		return false, err
+	}
+	if again {
+		// the standing form's record waits for its first rotation, which the new form's takes over
+		if err := manager.putReformRecord(nil); err != nil {
+			return false, err
+		}
+	}
+	if _, err = manager.reformInFlow(ctx, &GkmReformArgs{RepoId: repoId, Reseed: true, moved: move, again: again}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Ends a form of this move that a stop left between its draft and its adoption, over the ladder it was drafted with, so
+// what the source added since is formed past it. drafted says whether one was.
+func (self *verifiedStorageMigrateGkmKeys) finishMovedDraft(ctx context.Context, manager *gkmGroupManager, move *GkmMovedLadder) (drafted bool, err error) {
+	record, err := manager.reformRecord()
+	if err != nil || record == nil || record.phase == gkmReformPhaseFinishing {
+		return false, err
+	}
+	request, form := &protocol.GkmGroupReformRequest{}, &protocol.GroupForm{}
+	if err := proto.Unmarshal(record.request, request); err != nil {
+		return false, fmt.Errorf("%w: a re-form record's request", ErrGkmMalformed)
+	}
+	if err := proto.Unmarshal(request.GetForm().GetBody(), form); err != nil {
+		return false, fmt.Errorf("%w: a re-form record's GroupForm", ErrGkmMalformed)
+	}
+	moved, err := ParseGkmMovedLadder(form)
+	if err != nil {
+		return false, err
+	}
+	if moved == nil || moved.MigrationId != move.MigrationId || moved.SourceGenesis != move.SourceGenesis {
+		return false, fmt.Errorf("%w: another GroupForm draft stands for the repo", ErrGkmReformRefused)
+	}
+	_, err = manager.reformInFlow(ctx, &GkmReformArgs{RepoId: manager.repoId, Reseed: true, moved: moved})
+	return err == nil, err
+}
+
+// Holds form, one of this move's, to the group the source has now: the move's first form re-forms it, and each later one
+// the group of the form before. A source that re-formed its own group since has devices no form here leads on.
+func (self *verifiedStorageMigrateGkmKeys) checkMovedSourceGroup(ctx context.Context, repoId Id, form *gkmVerifiedForm, sourceGroupId Id) error {
 	state, err := storageMigrateGkmState(self.destination, self.args.DestinationGenesis)
 	if err != nil {
 		return err
 	}
-	if err := GkmFormSignerAllowed(state, repoId, self.destination.args.SidecarId); err != nil {
-		return err
-	}
-	if err := self.seedMovedLadder(ctx, repoId, pins.generation, move.Digest); err != nil {
-		return err
-	}
-	if current == nil {
-		if err := self.destination.advancePins(repoId, func(next *gkmRepoPins) { *next = *pins }); err != nil {
+	moved := form.moved
+	walked := map[Id]bool{form.groupId: true}
+	for form.previousGroupId != sourceGroupId {
+		if walked[form.previousGroupId] {
+			return fmt.Errorf("%w: the destination's GroupForms name each other in a circle", ErrGkmReformRefused)
+		}
+		walked[form.previousGroupId] = true
+		signed, err := self.destination.serviceForm(ctx, repoId, form.previousGroupId)
+		if err != nil {
 			return err
 		}
+		if signed == nil {
+			return fmt.Errorf("%w: the source re-formed its group since this move's form", ErrGkmReformRefused)
+		}
+		if form, err = gkmParseGroupForm(state, repoId, signed); err != nil {
+			return err
+		}
+		if form.moved == nil || form.moved.MigrationId != moved.MigrationId || form.moved.SourceGenesis != moved.SourceGenesis {
+			return fmt.Errorf("%w: the destination's GroupForms are not all this move's", ErrGkmReformRefused)
+		}
 	}
-	_, err = manager.reformInFlow(ctx, &GkmReformArgs{RepoId: repoId, Reseed: true, moved: move})
-	return err
+	return nil
 }
 
-// Checks the exact source ladder again before releasing the source repo. Advancing the source while copy rounds
-// run leaves the signed form pending rather than freeing generations it did not carry.
+// Checks the exact source ladder again before releasing the source repo, so no generation the form did not carry is
+// freed with it.
 func (self *verifiedStorageMigrateGkmKeys) checkMovedCutover(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error {
 	pins, move, release, err := self.openMovedSource(ctx, migrationId, repoId, cause)
 	if err != nil {
@@ -180,10 +249,10 @@ func (self *verifiedStorageMigrateGkmKeys) checkMovedCutover(ctx context.Context
 	if err != nil {
 		return err
 	}
-	if form == nil || form.moved == nil || *form.moved != *move || form.previousGroupId != pins.groupId || form.generation != pins.generation {
+	if form == nil || form.moved == nil || *form.moved != *move || form.generation != pins.generation {
 		return fmt.Errorf("%w: the carried form differs from the source at cut-over", ErrGkmReformRefused)
 	}
-	return nil
+	return self.checkMovedSourceGroup(ctx, repoId, form, pins.groupId)
 }
 
 // The signed form is the mark every destination writer sees.
@@ -226,6 +295,10 @@ func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, 
 	if release == nil {
 		return nil, nil, nil, ErrStorageMigrationIncomplete
 	}
+	if err := self.takeSourceGenerations(ctx, repoId); err != nil {
+		release()
+		return nil, nil, nil, err
+	}
 	pins, digest, err := self.readMovedSourceLadder(ctx, repoId)
 	if err != nil {
 		release()
@@ -233,6 +306,34 @@ func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, 
 	}
 	move := &GkmMovedLadder{MigrationId: migrationId, SourceGenesis: self.args.SourceGenesis, Digest: digest, Cause: cause}
 	return pins, move, release, nil
+}
+
+// Takes the generations another device of the source turned the key to since this client last read it.
+func (self *verifiedStorageMigrateGkmKeys) takeSourceGenerations(ctx context.Context, repoId Id) error {
+	taken := uint64(0)
+	for {
+		pins, err := self.source.repoPins(repoId)
+		if err != nil {
+			return err
+		}
+		if pins.groupId == (Id{}) || pins.generation == 0 {
+			return ErrGkmKeyMissing
+		}
+		reply, err := self.source.movedLadderPage(ctx, repoId, pins.groupId, pins.generation)
+		if err != nil {
+			return err
+		}
+		if len(reply.GetGenerations()) == 0 {
+			return nil
+		}
+		if pins.generation <= taken {
+			return fmt.Errorf("%w: the source serves generations past gen/%d that this device cannot take", ErrGkmWait, taken)
+		}
+		taken = pins.generation
+		if _, err := self.source.RepoKey(ctx, repoId, pins.generation+uint64(len(reply.GetGenerations()))); err != nil {
+			return err
+		}
+	}
 }
 
 // Checks the source's served ladder against the source device's trusted generation records and exact tip.

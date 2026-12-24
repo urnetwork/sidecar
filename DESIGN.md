@@ -11028,6 +11028,11 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           cause to the carried ladder's SHA-256: prefix "urnetwork/gkm-moved-ladder/v1" and one zero byte,
           then each original Signed GenRotate in order, preceded by its eight-byte big-endian length.
           A reader checks this digest and the commitment chain before taking the carried generations. The
+          source goes on taking writes until its cut, so its key may turn after that form, or a holder go. Each
+          copy round, between reading the source's history and sending it, and the last round after the cut,
+          holds the newest form to the source's ladder again. Where the ladder grew, or the cause became
+          REMOVE, the migrating device signs another GroupForm, which re-forms the group of the one before
+          over the whole ladder, and members follow the forms to the newest. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id. Each reading member's
@@ -15611,8 +15616,10 @@ keys      the migration's clients of a source this device holds start from the g
           own keychain, one way, never its MLS state, and only for the same group; nothing the person cannot already
           read becomes readable. Where the destination is the store this device uses, its clients start so from the
           config repo's keys, since after a recovery by the words no other device may live to deliver them
-fence     a merge reads its source's ladder with the source's GKM writes stopped, so no generation is added between
-          the read and the cut. A store another device holds cannot be stopped so, and a merge from it is refused
+fence     a merge reads its source's ladder with the source's GKM writes stopped, and reads it again in each copy
+          round and after the cut, from which on that GKM turns no key of the repo, so every generation the source
+          turned to meanwhile goes over before the pushes sealed to it (§10.5's merge row). A store another device
+          holds cannot be stopped so, and a merge from it is refused
 create    before it places a repo, a merge files the repo's RepoCreate in the destination's log under the same id, by
           the mover's own device, an owner-bound repo only for that device's own member. A creation the log refuses,
           or a repo of that id with another kind or owner, is a clash of its own, answered by a retry or a skip, and
