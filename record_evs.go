@@ -386,7 +386,7 @@ func (self *RecordEvsStreams) bindReceiptStore(ctx context.Context) (context.Con
 
 // Refuses to replay an attempt whose original remote store cannot be proved.
 func (self *recordEvsJournal) checkSource(source *evsCacheStoreRef) error {
-	if (self.Source == nil) != (source == nil) || (source != nil && *self.Source != *source) {
+	if (self.Source == nil) != (source == nil) || (source != nil && !self.Source.sameStore(*source)) {
 		return errEvsQueueStoreChanged
 	}
 	return nil
@@ -2086,6 +2086,11 @@ func (self *RecordEvsStreams) Erase(ctx context.Context, repoId Id, erase *Recor
 	}
 	// this device's push on the erasure ref, which its reads of the ref are held to (evs_read.go's own pushes row)
 	self.client.epochs.noteCommitted(repoId, journal.RefId, reply.GetVersion())
+	held := &EvsErasure{Version: reply.GetVersion(), ErasureId: erase.ErasureId, Complete: erase.Complete, Completion: erase.Completion, Note: erase.SealedNote}
+	for _, key := range erase.Keys {
+		held.Keys = append(held.Keys, &EvsErasedKey{SlotId: key.SlotId, KeyIndex: uint16(key.KeyIndex)})
+	}
+	repo.holdErasures(held)
 	self.notify(repoId)
 	return &RecordStreamCommit{Version: reply.GetVersion(), TimeMillis: journal.TimeMs}, nil
 }

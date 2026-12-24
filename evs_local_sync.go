@@ -384,6 +384,9 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 		ref.Mode = protocol.EvsRefMode_EVS_REF_FILE
 		return ref, self.writeRef(ctx, ref)
 	}
+	if ref, err = self.restartPastImport(ctx, ref); err != nil {
+		return nil, err
+	}
 	if head.Version < ref.Version {
 		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied (a re-seed's lowering is not built)", ErrEvsHeadForked, refId)
 	}
@@ -1599,10 +1602,11 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	self.mount.locks.packLock.RLock()
-	defer self.mount.locks.packLock.RUnlock()
 	prune := "--prune=" + strconv.FormatInt(int64(pruneAge/time.Second), 10) + ".seconds.ago"
-	if _, err := self.mount.Git(ctx, "gc", "--quiet", prune); err != nil {
+	if err := self.mount.writePack(func() error {
+		_, err := self.mount.Git(ctx, "gc", "--quiet", prune)
+		return err
+	}); err != nil {
 		return err
 	}
 	self.stateLock.Lock()

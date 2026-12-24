@@ -66,6 +66,9 @@ type testCloudEnclaveDaemonWorld struct {
 	// what the incarnation answers the next calls with, before its settings server hears one
 	refusals []error
 	calls    int
+	// the member's record of the enclave as this device wrote it, and what the next appends answer
+	entries   []*RecordReadEntry
+	appendErr error
 }
 
 // The world of an enclave of role (the type's comment).
@@ -179,7 +182,8 @@ func (self *testCloudEnclaveDaemonWorld) rebuild(t *testing.T) {
 	wizard, err := NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self.admit.sidecar, Adapters: map[string]CloudAdapter{CloudGcp: self.adapter}, Stacks: self.stacks, Keyring: self.keyring,
 		Credentials: NewCloudCredentialStore(self.admit.sidecar.currentCoreSecrets()), Minter: self.minter,
-		Enclaves: self.provider, EnclaveFiles: self.files, EnclaveCall: self.call, Now: self.clock.Now, Wait: self.clock.Wait,
+		Enclaves: self.provider, EnclaveFiles: self.files, EnclaveRecord: self.enclaveRecord(t), EnclaveCall: self.call,
+		Now: self.clock.Now, Wait: self.clock.Wait,
 	})
 	if err != nil {
 		t.Fatal(err)

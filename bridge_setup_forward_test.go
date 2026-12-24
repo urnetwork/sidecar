@@ -645,6 +645,74 @@ func TestForwardingSetupWaitsForConfirmAfterAForeignRevocation(t *testing.T) {
 	}
 }
 
+// A device that joined another store of its network (owner decision 816) follows a log that holds nothing of the setup its
+// record tells of: that is no other signer's revocation to ask the person about, the setup starts over there, also for the
+// key set the record names, which a component keeps while the first log's state never reached it, and the component is
+// handed no wrap of the Delegation left behind. A record an earlier version kept names no Genesis: one of another log is
+// told by the Delegation the log lacks, and one of this log goes on as it was.
+func TestForwardingSetupStartsOverInAnotherStoresLog(t *testing.T) {
+	ctx := context.Background()
+	keys := testForwardingKeys("left")
+	island := newTestForwardingWorld(t)
+	if _, err := island.sidecar.SetUpForwarding(ctx, island.networkId(), keys); err != nil {
+		t.Fatal(err)
+	}
+	left := island.record()
+	if !bytes.Equal(left.GenesisSha256, island.net.log.State().GenesisSha256()) || left.DelegationAtN == 0 {
+		t.Fatalf("the record names no log: %+v", left)
+	}
+	for _, c := range []struct {
+		name    string
+		genesis []byte
+		atN     uint64
+	}{
+		{name: "named", genesis: bytes.Repeat([]byte{0x5a}, sha256.Size), atN: left.DelegationAtN},
+		{name: "named, past the log's tip", genesis: bytes.Repeat([]byte{0x5a}, sha256.Size), atN: left.DelegationAtN + 1000},
+		{name: "unnamed", atN: 1},
+	} {
+		world := newTestForwardingWorld(t)
+		setup, identity, err := world.sidecar.forwardingSetupFor(world.networkId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := *left
+		kept.GenesisSha256, kept.DelegationAtN = c.genesis, c.atN
+		if err := world.sidecar.saveForwardingSetupRecord(setup, &kept); err != nil {
+			t.Fatal(err)
+		}
+		if due, err := world.sidecar.ForwardingSetupDue(world.networkId()); err != nil || due != ForwardingSetupNoneLive {
+			t.Errorf("%s: due as %q, %v", c.name, due, err)
+		}
+		run := &forwardingCommunityRun{sidecar: world.sidecar, identity: identity, setup: setup, state: world.net.log.State()}
+		if ids, err := run.delegationIds(); err != nil || len(ids) != 0 {
+			t.Errorf("%s: wraps of %x are handed on, %v", c.name, ids, err)
+		}
+		handOff, err := world.sidecar.SetUpForwarding(ctx, world.networkId(), keys)
+		if err != nil {
+			t.Errorf("%s: the setup in the log joined: %v", c.name, err)
+			continue
+		}
+		live, _, ok := world.net.log.State().ForwardingKey(identity.SidecarId)
+		if !ok || !bytes.Equal(live, handOff.GetPending().GetForwardDelegationId()) || !bytes.Equal(handOff.GetPending().GetGenesisSha256(), world.net.log.State().GenesisSha256()) {
+			t.Errorf("%s: the hand-off names %x, %x is live", c.name, handOff.GetPending().GetForwardDelegationId(), live)
+		}
+
+		// the same log's record as an earlier version kept it
+		kept = *world.record()
+		kept.GenesisSha256 = nil
+		if err := world.sidecar.saveForwardingSetupRecord(setup, &kept); err != nil {
+			t.Fatal(err)
+		}
+		if due, err := world.sidecar.ForwardingSetupDue(world.networkId()); err != nil || due != ForwardingSetupNotDue {
+			t.Errorf("%s: this log's own unnamed record: due as %q, %v", c.name, due, err)
+		}
+		again, err := world.sidecar.SetUpForwarding(ctx, world.networkId(), keys)
+		if err != nil || !bytes.Equal(again.GetPending().GetForwardDelegationId(), live) || len(world.record().GenesisSha256) == 0 {
+			t.Errorf("%s: a repeat over this log's own unnamed record: %v", c.name, err)
+		}
+	}
+}
+
 // Keys a setup cannot take, a second set under a recorded key_set_id, a sidecar with no setup installed and another
 // network are refused, with nothing signed.
 func TestForwardingSetupRefusesKeysItCannotTake(t *testing.T) {

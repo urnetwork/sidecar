@@ -10,6 +10,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -148,6 +150,10 @@ type testUrAdminMembersTarget struct {
 	signs   []sidecar.Id
 	loses   []bool
 	pending bool
+	// what looking for the member answers, nil for plan, and how many looks answer so: 0 for every one
+	planErr   error
+	planErred int
+	planned   int
 	// the invites it made the links of, and what making one answers
 	issues   []*sidecar.MemberInviteIssue
 	issueErr error
@@ -162,6 +168,10 @@ func (self *testUrAdminMembersTarget) issueMemberInvite(issue *sidecar.MemberInv
 }
 
 func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+	self.planned += 1
+	if self.planErr != nil && (self.planErred == 0 || self.planned <= self.planErred) {
+		return nil, self.planErr
+	}
 	plan := *self.plan
 	plan.MemberId = memberId
 	return &plan, nil
@@ -170,6 +180,9 @@ func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, memb
 func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
 	self.signs = append(self.signs, memberId)
 	self.loses = append(self.loses, loseInboxes)
+	if self.planErr != nil && self.planErred == 0 {
+		return nil, self.planErr
+	}
 	if self.pending {
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
 	}
@@ -246,6 +259,61 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	}
 }
 
+// A member the verified log does not hold, as an invited one no admin device admitted yet: a yes runs the server's denial,
+// which is the whole removal, and nothing is signed. One the server does not hold either is refused in its words, and a
+// plan that can't be read for any other cause asks the server for nothing.
+func TestAdminMembersRemoveOfOneTheLogDoesNotHoldDeniesAlone(t *testing.T) {
+	target := &testUrAdminMembersTarget{planErr: sidecar.ErrMemberPlanNoMember}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	answer := `{"member_id":"x","signature_owed":true,"deactivated_client_count":1}`
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return answer })
+	remove := []string{"ur", "admin", "members", "remove", sidecar.NewId().String()}
+	says := func(line string) *testTty {
+		tty := &testTty{lines: []string{line}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		return tty
+	}
+
+	says("n")
+	if code := cli.main(context.Background(), remove); code != urExitOk || len(*runs) != 0 {
+		t.Fatalf("a no: exit %d, %d runs: %s", code, len(*runs), stderr.String())
+	}
+	tty := says("yes")
+	if code := cli.main(context.Background(), remove); code != urExitOk || len(*runs) != 1 || (*runs)[0].command.Path != "/network/member-remove" {
+		t.Fatalf("a yes: exit %d, %d runs: %s", code, len(*runs), stderr.String())
+	}
+	if !strings.Contains(tty.written.String(), "nothing is signed") || !strings.Contains(stdout.String(), "1 client(s) deactivated") {
+		t.Errorf("the removal reads:\n%s\n%s", tty.written.String(), stdout.String())
+	}
+
+	answer = `{"error":{"message":"` + urAdminNoSuchMember + `"}}`
+	says("yes")
+	if code := cli.main(context.Background(), remove); code == urExitOk || !strings.Contains(stderr.String(), urAdminNoSuchMember) {
+		t.Errorf("a member nobody holds: exit %d: %s", code, stderr.String())
+	}
+	target.planErr = sidecar.ErrMemberPlanNoState
+	says("yes")
+	if code := cli.main(context.Background(), remove); code == urExitOk || len(*runs) != 2 {
+		t.Errorf("with no verified log: exit %d, %d runs", code, len(*runs))
+	}
+
+	// admitted while the person read: the yes was to no such removal, and nothing is asked of the server
+	target.plan = &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1, DeviceIds: []sidecar.Id{sidecar.NewId()}}
+	target.planErr, target.planErred, target.planned, target.signs = sidecar.ErrMemberPlanNoMember, 1, 0, nil
+	answer = `{"member_id":"x","signature_owed":true}`
+	says("yes")
+	if code := cli.main(context.Background(), remove); code == urExitOk || len(*runs) != 2 || len(target.signs) != 0 {
+		t.Errorf("admitted before the denial: exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
+	}
+	// admitted beside the denial: the MemberRevoke is owed, and signed
+	target.planErred, target.planned = 2, 0
+	says("yes")
+	if code := cli.main(context.Background(), remove); code != urExitOk || len(*runs) != 3 || len(target.signs) != 1 || !strings.Contains(stdout.String(), "landed at 42") {
+		t.Errorf("admitted beside the denial: exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
+	}
+}
+
 // A removal that would take a shared inbox's keys along: ur names the inbox and what to do first, and asks the server and
 // the daemon for nothing; --lose-inboxes asks again, naming the loss, and the act carries that yes. An inbox only other
 // people read is named and holds nothing.
@@ -287,6 +355,62 @@ func TestAdminMembersRemoveIsHeldForAnInboxsKeys(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), remove); code != urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
 		t.Fatalf("a removal with nothing to hold it: exit %d, signed with %v", code, target.loses)
+	}
+}
+
+// A device that can't read the team's log to its end, its store away or gone for good, can't say what a removal takes
+// along: ur says why, that nothing changed and what goes on all the same. --lose-inboxes then asks, has the server deny the
+// member, and says that a MemberRevoke may be owed while the log stays away (DESIGN 7).
+func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
+	away := fmt.Errorf("%w: %w", sidecar.ErrMemberPlanBehind, errors.New("the store does not answer"))
+	target := &testUrAdminMembersTarget{
+		planErr: away,
+		plan:    &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1},
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
+		return `{"member_id":"x","signature_owed":true,"deactivated_client_count":1}`
+	})
+	remove := []string{"ur", "admin", "members", "remove", sidecar.NewId().String()}
+	says := func(line string) *testTty {
+		tty := &testTty{lines: []string{line}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		return tty
+	}
+
+	says("yes")
+	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 {
+		t.Fatalf("a log not read: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
+	}
+	for _, words := range []string{"nothing changed", "--lose-inboxes", away.Error()} {
+		if !strings.Contains(stderr.String(), words) {
+			t.Errorf("the refusal lacks %q: %s", words, stderr.String())
+		}
+	}
+
+	remove = append(remove, "--lose-inboxes")
+	says("n")
+	if code := cli.main(t.Context(), remove); code != urExitOk || len(*runs) != 0 {
+		t.Errorf("a no: exit %d, %d runs: %s", code, len(*runs), stderr.String())
+	}
+	stderr.Reset()
+	tty := says("yes")
+	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 1 || !slices.Equal(target.loses, []bool{true}) {
+		t.Errorf("a removal all the same: exit %d, %d runs, signed with %v: %s", code, len(*runs), target.loses, stderr.String())
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, away.Error()) || !strings.Contains(shown, "lose") {
+		t.Errorf("the question does not name what may be lost, and why: %s", shown)
+	}
+	if !strings.Contains(stdout.String(), "1 client(s) deactivated") || !strings.Contains(stderr.String(), "may be owed") {
+		t.Errorf("the removal reads:\n%s\n%s", stdout.String(), stderr.String())
+	}
+
+	// the log is there again once the server was asked, and holds the member: the MemberRevoke is signed
+	target.planErred, target.planned = 1, 0
+	says("yes")
+	if code := cli.main(t.Context(), remove); code != urExitOk || len(*runs) != 2 || !strings.Contains(stdout.String(), "landed at 42") {
+		t.Errorf("a log read since: exit %d, %d runs: %s", code, len(*runs), stderr.String())
 	}
 }
 

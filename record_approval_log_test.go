@@ -11,6 +11,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"maps"
 	"testing"
@@ -315,6 +316,47 @@ func TestRecordApprovalsListARequestFiledTwiceOnce(t *testing.T) {
 	if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 1 || pending[0].Request.ApprovalId() != second.ApprovalId() {
 		t.Errorf("after its decision: %d pending, %v", len(pending), err)
 	}
+}
+
+// A used approval asks nobody: an admin's, given in the team record or by the network's log, never reaches the member's
+// vault, and the use that its requester files there takes the request off the member's list.
+func TestRecordApprovalsUsedRequestAsksNobody(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester := world.device(true)
+	approver := world.device(true)
+	requesterRecord := requester.open()
+	approverRecord := approver.open()
+	used := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set app.example", nil))
+	waiting := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.8").Bytes, "set app.example", nil))
+	expect := func(want ...*sidecar.StoredApprovalRequest) {
+		t.Helper()
+		if err := requesterRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := approverRecord.Approvals().Pending(t.Context())
+		if err != nil || len(pending) != len(want) {
+			t.Fatalf("%d requests wait, want %d: %v", len(pending), len(want), err)
+		}
+		for i, request := range want {
+			if pending[i].Request == nil || pending[i].Request.ApprovalId() != request.ApprovalId() {
+				t.Fatalf("request %d of the list is not the one that waits", i)
+			}
+		}
+	}
+	for _, request := range []*sidecar.StoredApprovalRequest{used, waiting} {
+		if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect(used, waiting)
+	approvalId := used.ApprovalId()
+	payloadSha256 := used.Action.PayloadSha256()
+	if _, err := requesterRecord.Approvals().FileUse(&protocol.ApprovalUseBody{
+		ApprovalId: approvalId.Bytes(), PayloadSha256: payloadSha256[:], EffectKey: make([]byte, sha256.Size), State: 1,
+	}, nil, used.Request.GetActionId()); err != nil {
+		t.Fatal(err)
+	}
+	expect(waiting)
 }
 
 // A member's first recorded session makes their vault, so their other devices read it while it runs and not only after

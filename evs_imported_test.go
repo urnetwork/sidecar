@@ -1,0 +1,447 @@
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A world served as a store serves a merged repo: its ref's EvsMoved with every head, and the repo's import, or the word
+// that there is none, to a reader that asks.
+type evsImportedTestSite struct {
+	world *evsTestWorld
+
+	stateLock sync.Mutex
+	moved     []byte
+	imported  *protocol.EvsImported
+	askCount  int
+	// each ERASE's keys, in the order taken, and whether the next is refused
+	erased  [][]*EvsErasedKey
+	refuses bool
+}
+
+// One ERASE, taken at the next version of the erasure ref, which the world does not serve.
+func (self *evsImportedTestSite) serveErase(writer http.ResponseWriter, request *http.Request) {
+	body, _ := io.ReadAll(request.Body)
+	push := &protocol.EvsPushRequest{}
+	if err := proto.Unmarshal(body, push); err != nil {
+		self.world.t.Error(err)
+	}
+	statement, err := ParseEvsStatement(push.GetStatement())
+	if errors.Is(err, ErrEvsFormatUnsupported) {
+		statement, err = ParseEvsStatementFormat2(push.GetStatement())
+	}
+	if err != nil {
+		self.world.t.Error(err)
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.refuses {
+		writer.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) == 0 {
+		self.world.t.Error("a slots/delete that is no ERASE")
+	}
+	payload, err := ParseEvsPayload(push.GetPayload())
+	if err != nil {
+		payload, err = ParseEvsPayloadFormat2(push.GetPayload())
+	}
+	if err != nil {
+		self.world.t.Error(err)
+		return
+	}
+	keys := []*EvsErasedKey{}
+	for list := payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_ERASED_LIST); len(Id{})+2 <= len(list); list = list[len(Id{})+2:] {
+		keys = append(keys, &EvsErasedKey{SlotId: Id(list[:len(Id{})]), KeyIndex: binary.BigEndian.Uint16(list[len(Id{}):])})
+	}
+	self.erased = append(self.erased, keys)
+	reply, _ := proto.Marshal(&protocol.EvsPushReply{Version: uint64(len(self.erased))})
+	writer.Write(reply)
+}
+
+func (self *evsImportedTestSite) erases() [][]*EvsErasedKey {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.erased)
+}
+
+func (self *evsImportedTestSite) refuse(refuses bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refuses = refuses
+}
+
+func (self *evsImportedTestSite) serve(moved []byte, imported *protocol.EvsImported) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.moved, self.imported = moved, imported
+}
+
+func (self *evsImportedTestSite) asks() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.askCount
+}
+
+func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if strings.HasSuffix(request.URL.Path, "/slots/delete") {
+		self.serveErase(writer, request)
+		return
+	}
+	if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/read") {
+		self.world.ServeHTTP(writer, request)
+		return
+	}
+	body, _ := io.ReadAll(request.Body)
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	read := &protocol.EvsReadRequest{}
+	if err := proto.Unmarshal(body, read); err != nil {
+		self.world.t.Error(err)
+	}
+	extra := []*protocol.EvsReadFrame{}
+	self.stateLock.Lock()
+	if self.moved != nil && bytes.Equal(read.GetRefId(), self.world.refId.Bytes()) {
+		extra = append(extra, evsTestReseedFrame(self.world.refId, self.moved))
+	}
+	if read.GetImported() {
+		self.askCount += 1
+		object := &protocol.EvsReadObject{Kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, Id: self.world.repoId.Bytes(), Missing: self.imported == nil}
+		if self.imported != nil {
+			object.Body, _ = proto.Marshal(self.imported)
+		}
+		extra = append(extra, &protocol.EvsReadFrame{Object: object})
+	}
+	self.stateLock.Unlock()
+	recorder := httptest.NewRecorder()
+	self.world.ServeHTTP(recorder, request)
+	writer.WriteHeader(recorder.Code)
+	if recorder.Code != http.StatusOK {
+		writer.Write(recorder.Body.Bytes())
+		return
+	}
+	frames := NewEvsReadFrames(recorder.Body)
+	for {
+		frame, err := frames.Next()
+		if err == io.EOF {
+			return
+		}
+		if err != nil {
+			self.world.t.Error(err)
+			return
+		}
+		if frame.GetEnd() {
+			for _, one := range extra {
+				encoded, err := EncodeEvsReadFrame(one)
+				if err != nil {
+					self.world.t.Error(err)
+					return
+				}
+				writer.Write(encoded)
+			}
+		}
+		encoded, err := EncodeEvsReadFrame(frame)
+		if err != nil {
+			self.world.t.Error(err)
+			return
+		}
+		writer.Write(encoded)
+	}
+}
+
+// EvsImported.refs over the refs given.
+func evsImportedTestRows(refs ...*EvsPin) []byte {
+	slices.SortFunc(refs, func(a *EvsPin, b *EvsPin) int { return a.RefId.Cmp(b.RefId) })
+	rows := []byte{}
+	for _, ref := range refs {
+		rows = append(rows, ref.RefId.Bytes()...)
+		rows = binary.BigEndian.AppendUint64(rows, ref.Version)
+		rows = append(rows, ref.Chain[:]...)
+	}
+	return rows
+}
+
+// A device's world as an export meets it: two files at version 2, where the export was taken, and the history the device
+// and others went on with in the old store.
+type evsImportedTestCase struct {
+	world  *evsTestWorld
+	site   *evsImportedTestSite
+	admin  *evsTestSigner
+	export *evsTestWorldSnapshot
+	// the head the export held
+	version uint64
+	chain   [sha256.Size]byte
+	at      time.Time
+}
+
+func newEvsImportedTestCase(t *testing.T) *evsImportedTestCase {
+	t.Helper()
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a 1")}, &evsTestChange{path: "b.txt", content: []byte("b 1")})
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a 2")})
+	self := &evsImportedTestCase{
+		world: world, site: &evsImportedTestSite{world: world}, admin: evsMovedTestAdmin(world), export: world.snapshot(),
+		at: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC),
+	}
+	self.version, self.chain = world.head()
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a after the export")})
+	world.push(&evsTestChange{path: "b.txt", content: []byte("b after the export")})
+	return self
+}
+
+// A device that read the old store to its end.
+func (self *evsImportedTestCase) device(t *testing.T, store SidecarStore) *evsTestClient {
+	t.Helper()
+	device := evsTestReaderThrough(t, self.world, self.site, store, self.world.gkm, evsTestId("device"))
+	for path, content := range map[string]string{"a.txt": "a after the export", "b.txt": "b after the export"} {
+		if got, _, err := evsTestRead(t, device, self.world, path); err != nil || string(got) != content {
+			t.Fatalf("%s in the old store: %q %v", path, got, err)
+		}
+	}
+	return device
+}
+
+// The export read into the store in use, with its ref's EvsMoved and, for an import, its driver's statement by signer.
+func (self *evsImportedTestCase) bringBack(t *testing.T, signer *evsTestSigner) {
+	t.Helper()
+	self.world.restore(self.export)
+	args := evsMovedTestArgs(self.world, self.version, self.chain)
+	moved, err := SignEvsMoved(EvsMovedSign(self.admin.sign), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var imported *protocol.EvsImported
+	if signer != nil {
+		imported, err = SignEvsImported(signer.sign, self.world.repoId, self.world.config.Pin(), &EvsImportedArgs{
+			MigrationId: args.MigrationId, SourceGenesisSha256: args.SourceGenesisSha256, ExportTime: self.at,
+			Refs: evsImportedTestRows(&EvsPin{RefId: self.world.refId, Version: self.version, Chain: self.chain}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	self.site.serve(moved, imported)
+}
+
+func evsImportedTestAlarms(device *evsTestClient) int {
+	return len(device.eventsOf(SidecarEventEvsAlarm)) + len(device.eventsOf(SidecarEventHeadAlarm))
+}
+
+// A device that used the old store past its export reads the repo the export brought back, whether the new store's head
+// lies below the device's pin or past it: under the driver's statement its pin falls once, as a loss that names the
+// import, and the files read as the store in use has them, with no alarm.
+func TestEvsImportLetsADevicePastTheExportReadOn(t *testing.T) {
+	for _, laterPushes := range []int{0, 1, 5} {
+		check := newEvsImportedTestCase(t)
+		world := check.world
+		device := check.device(t, newEvsTestStore(t))
+		check.bringBack(t, check.admin)
+		want := "a 2"
+		for range laterPushes {
+			want = "a in the new store"
+			world.push(&evsTestChange{path: "a.txt", content: []byte(want)})
+		}
+		for path, content := range map[string]string{"a.txt": want, "b.txt": "b 1"} {
+			if got, _, err := evsTestRead(t, device, world, path); err != nil || string(got) != content {
+				t.Fatalf("%s after the import and %d pushes: %q %v, want %q", path, laterPushes, got, err, content)
+			}
+		}
+		headVersion, headChain := world.head()
+		pin, _, _ := device.client.pins.Pin(world.repoId, world.refId)
+		if pin.Version != headVersion || pin.Chain != headChain || pin.Loss == nil || pin.Loss.FromVersion != 4 || !bytes.Equal(pin.Loss.IncidentId, evsTestId("migration").Bytes()) {
+			t.Errorf("the pin after %d pushes: %+v, loss %+v", laterPushes, pin, pin.Loss)
+		}
+		imports, err := device.client.pins.Imports(world.repoId)
+		if err != nil || len(imports) != 1 || !imports[0].Settled || !imports[0].ExportTime.Equal(check.at) || len(imports[0].Losses) != 1 ||
+			*imports[0].Losses[0] != (EvsImportLoss{RefId: world.refId, FromVersion: 4, Version: check.version}) {
+			t.Errorf("what the device holds of the import: %+v %v", imports, err)
+		}
+		if alarms := evsImportedTestAlarms(device); alarms != 0 {
+			t.Errorf("%d alarms after the import and %d pushes", alarms, laterPushes)
+		}
+		if asks := check.site.asks(); asks != 1 {
+			t.Errorf("the device asked for the import %d times", asks)
+		}
+	}
+}
+
+// The statement lowers a device's pins once: what the store serves later below them is a rollback, refused and alarmed,
+// on this device started again, and on one that held no pin of the repo when it first met the import.
+func TestEvsImportIsTakenOnce(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	store, newStore := newEvsTestStore(t), newEvsTestStore(t)
+	device := check.device(t, store)
+	check.bringBack(t, check.admin)
+	brought := world.snapshot()
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	fresh := evsTestReaderThrough(t, world, check.site, newStore, world.gkm, evsTestId("new device"))
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
+	for _, reader := range []*evsTestClient{device, fresh} {
+		if got, _, err := evsTestRead(t, reader, world, "a.txt"); err != nil || string(got) != "a in the new store" {
+			t.Fatalf("a.txt in the new store: %q %v", got, err)
+		}
+	}
+
+	world.restore(brought)
+	again := evsTestReaderThrough(t, world, check.site, store, world.gkm, evsTestId("device"))
+	for label, reader := range map[string]*evsTestClient{"the device": device, "the device started again": again, "a new device": fresh} {
+		if _, _, err := evsTestRead(t, reader, world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
+			t.Errorf("%s took a rollback of the new store: %v", label, err)
+		}
+		if pin, _, _ := reader.client.pins.Pin(world.repoId, world.refId); pin.Version != 3 {
+			t.Errorf("%s: the pin fell to %d", label, pin.Version)
+		}
+	}
+	if evsImportedTestAlarms(device) == 0 || evsImportedTestAlarms(fresh) == 0 {
+		t.Error("a rollback of the new store raised no alarm")
+	}
+}
+
+// A pin falls under no other word: a merge that is no import, a statement no admin of the repo signed, one whose refs are
+// not the ones signed, and a history that shares no version with the device's refuse the head as a fork, as ever.
+func TestEvsImportRefusesWhatItsDriverDidNotSign(t *testing.T) {
+	stranger := newEvsTestSigner("not an admin")
+	for _, c := range []struct {
+		label  string
+		signer func(check *evsImportedTestCase) *evsTestSigner
+		change func(check *evsImportedTestCase)
+	}{
+		{label: "a merge that is no import", signer: func(*evsImportedTestCase) *evsTestSigner { return nil }},
+		{label: "a stranger's statement", signer: func(*evsImportedTestCase) *evsTestSigner { return stranger }},
+		{label: "other refs than the ones signed", change: func(check *evsImportedTestCase) {
+			check.site.imported.Refs = evsImportedTestRows(&EvsPin{RefId: check.world.refId, Version: 1, Chain: check.chain})
+		}},
+		{label: "another repo's statement", change: func(check *evsImportedTestCase) {
+			imported, err := SignEvsImported(check.admin.sign, evsTestId("another repo"), check.world.config.Pin(), &EvsImportedArgs{
+				MigrationId: evsTestId("migration"), SourceGenesisSha256: bytes.Repeat([]byte{1}, sha256.Size), ExportTime: check.at,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check.site.imported = imported
+		}},
+		{label: "another move's statement", change: func(check *evsImportedTestCase) {
+			imported, err := SignEvsImported(check.admin.sign, check.world.repoId, check.world.config.Pin(), &EvsImportedArgs{
+				MigrationId: evsTestId("another move"), SourceGenesisSha256: bytes.Repeat([]byte{1}, sha256.Size), ExportTime: check.at,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check.site.imported = imported
+		}},
+	} {
+		check := newEvsImportedTestCase(t)
+		device := check.device(t, newEvsTestStore(t))
+		signer := check.admin
+		if c.signer != nil {
+			signer = c.signer(check)
+		}
+		check.bringBack(t, signer)
+		if c.change != nil {
+			c.change(check)
+		}
+		if _, _, err := evsTestRead(t, device, check.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
+			t.Errorf("%s: %v", c.label, err)
+		}
+		if pin, _, _ := device.client.pins.Pin(check.world.repoId, check.world.refId); pin.Version != 4 || pin.Loss != nil {
+			t.Errorf("%s: the pin fell to %d", c.label, pin.Version)
+		}
+	}
+}
+
+// A ref made after the export falls to its start, so its name serves again in the new store; one the export holds past
+// this device's pin stays; and a pin at the export's version with another chain, another history, lowers nothing.
+func TestEvsImportLowersARefTheExportDidNotHold(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	later, erasure := evsTestId("a branch made later"), EvsErasureRefId(world.repoId)
+	for _, refId := range []Id{later, erasure} {
+		if err := device.client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: refId, Version: 3, Chain: sha256.Sum256(refId[:])}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check.bringBack(t, check.admin)
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	for _, refId := range []Id{later, erasure} {
+		pin, _, _ := device.client.pins.Pin(world.repoId, refId)
+		if pin.Version != 0 || pin.Chain != EvsChainStart(world.repoId, refId) || pin.Loss == nil || pin.Loss.FromVersion != 3 {
+			t.Errorf("the pin of a ref the export did not hold: %+v", pin)
+		}
+	}
+
+	other := newEvsImportedTestCase(t)
+	forked := other.device(t, newEvsTestStore(t))
+	if err := forked.client.pins.Raise(&EvsPin{RepoId: other.world.repoId, RefId: later, Version: 5, Chain: sha256.Sum256([]byte("mine"))}); err != nil {
+		t.Fatal(err)
+	}
+	other.bringBack(t, other.admin)
+	args := evsMovedTestArgs(other.world, other.version, other.chain)
+	imported, err := SignEvsImported(other.admin.sign, other.world.repoId, other.world.config.Pin(), &EvsImportedArgs{
+		MigrationId: args.MigrationId, SourceGenesisSha256: args.SourceGenesisSha256, ExportTime: other.at,
+		Refs: evsImportedTestRows(&EvsPin{RefId: other.world.refId, Version: other.version, Chain: other.chain},
+			&EvsPin{RefId: later, Version: 5, Chain: sha256.Sum256([]byte("theirs"))}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.site.serve(other.site.moved, imported)
+	if _, _, err := evsTestRead(t, forked, other.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
+		t.Errorf("an import of another history: %v", err)
+	}
+	if pin, _, _ := forked.client.pins.Pin(other.world.repoId, later); pin.Version != 5 || pin.Loss != nil {
+		t.Errorf("an import of another history lowered a pin: %+v", pin)
+	}
+}
+
+// A stop between the plan and the pins' fall is gone on with by the next read, which still knows what every ref lost.
+func TestEvsImportGoesOnAfterAStop(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	stopped := errors.New("stopped")
+	aside := evsImportedAside
+	defer func() { evsImportedAside = aside }()
+	planned := 0
+	evsImportedAside = func(ctx context.Context, client *EvsClient, repoId Id, taken *EvsImportTaken) error {
+		planned = len(taken.Losses)
+		return stopped
+	}
+	if _, _, err := evsTestRead(t, device, check.world, "a.txt"); !errors.Is(err, stopped) || planned != 1 {
+		t.Fatalf("a read stopped with %d losses planned: %v", planned, err)
+	}
+	if pin, _, _ := device.client.pins.Pin(check.world.repoId, check.world.refId); pin.Version != 4 {
+		t.Fatalf("the pin fell to %d before what was lost was kept", pin.Version)
+	}
+	evsImportedAside = nil
+	if got, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil || string(got) != "a 2" {
+		t.Fatalf("the read after the stop: %q %v", got, err)
+	}
+	imports, err := device.client.pins.Imports(check.world.repoId)
+	if err != nil || len(imports) != 1 || !imports[0].Settled || len(imports[0].Losses) != 1 {
+		t.Errorf("what is held of the import after a stop: %+v %v", imports, err)
+	}
+	if evsImportedTestAlarms(device) != 0 {
+		t.Error("a stop raised an alarm")
+	}
+}

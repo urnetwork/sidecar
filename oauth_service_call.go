@@ -882,7 +882,7 @@ func (self *ServiceComponent) read(ctx context.Context, env *ServiceToolEnv, jud
 	case answer.bodyErr != nil:
 		return nil, answer.bodyErr
 	}
-	return serviceReadResult(judgment.call, answer, mask, self.settings)
+	return serviceReadResult(judgment.call, answer, mask, harnessRunOf(ctx).checkedText, self.settings)
 }
 
 // A write or send of an untainted Harness run (CO-40): sent at once, its result its status, ETag and the body's

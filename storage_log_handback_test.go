@@ -127,7 +127,7 @@ func TestStorageLogHandbackAsksUnderItsClaim(t *testing.T) {
 			defer nameTestCase(t, test.name)()
 			world := newTestHandbackWorld(t)
 			world.claimed, world.refused = test.claimed, test.refused
-			if err := world.sidecar.keepHostedLogStopped(nil); err != nil {
+			if err := world.sidecar.keepHostedLogStopped(); err != nil {
 				t.Fatal(err)
 			}
 			pin := aclTestEnginePin(9, "stopped")
@@ -162,7 +162,7 @@ func testHandbackPinAt(n uint64) *bridge.AuthPin {
 func TestStorageLogHandbackEndsTheClaimOfAnEarlierTip(t *testing.T) {
 	for _, test := range []struct {
 		name string
-		// the device that goes on: the same process, the device started again, or another one, which saw the log stop at 6
+		// the device that goes on: the same process, the device started again, or another one, which saw the log stop
 		restarts bool
 		another  bool
 	}{{name: "the next try"}, {name: "after a restart", restarts: true}, {name: "another device", another: true}} {
@@ -170,7 +170,7 @@ func TestStorageLogHandbackEndsTheClaimOfAnEarlierTip(t *testing.T) {
 			defer nameTestCase(t, test.name)()
 			world := newTestHandbackWorld(t)
 			world.lost = 1
-			if err := world.sidecar.keepHostedLogStopped(testHandbackPinAt(9)); err != nil {
+			if err := world.sidecar.keepHostedLogStopped(); err != nil {
 				t.Fatal(err)
 			}
 			if err := world.sidecar.handBackHostedLogAt(t.Context(), world.evs, world.repoId, testHandbackPinAt(9), testHandbackPinAt); err == nil ||
@@ -186,7 +186,7 @@ func TestStorageLogHandbackEndsTheClaimOfAnEarlierTip(t *testing.T) {
 				instance, _, _ := enrolledInstance(t)
 				world.sidecar = newTestStorageSidecar(t, instance, NewId())
 				world.sidecar.sidecarApi = api
-				if err := world.sidecar.keepHostedLogStopped(testHandbackPinAt(6)); err != nil {
+				if err := world.sidecar.keepHostedLogStopped(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -196,7 +196,7 @@ func TestStorageLogHandbackEndsTheClaimOfAnEarlierTip(t *testing.T) {
 				t.Fatalf("the hand-back at the new tip: %v", err)
 			}
 			record, err := world.sidecar.storageStateRecord()
-			if err != nil || world.stoppedBy != nil || record.HostedLogStopped || record.HostedLogClaim != nil || record.HostedLogClaimsFrom != 0 {
+			if err != nil || world.stoppedBy != nil || record.HostedLogStopped || record.HostedLogClaim != nil || record.HostedLogClaimsEnd != 0 {
 				t.Fatalf("the config repo is stopped by %v, and storage.state is %+v, %v", world.stoppedBy, record, err)
 			}
 		}()
@@ -208,7 +208,7 @@ func TestStorageLogHandbackLeavesAMovesStop(t *testing.T) {
 	world := newTestHandbackWorld(t)
 	move := NewId()
 	world.stoppedBy = &move
-	if err := world.sidecar.keepHostedLogStopped(testHandbackPinAt(6)); err != nil {
+	if err := world.sidecar.keepHostedLogStopped(); err != nil {
 		t.Fatal(err)
 	}
 	for try := range 2 {
@@ -217,10 +217,133 @@ func TestStorageLogHandbackLeavesAMovesStop(t *testing.T) {
 		if err == nil || world.stoppedBy == nil || *world.stoppedBy != move || slices.Contains(world.asked, "adopt") {
 			t.Fatalf("beside a move: %v, asked %v", err, world.asked)
 		}
-		for n := uint64(6); n < 9; n += 1 {
+		for n := uint64(5); n < 9; n += 1 {
 			if asked := slices.Contains(world.claims, storageLogHandbackClaimId(testHandbackPinAt(n))); asked != (try == 0) {
 				t.Fatalf("try %d asked for entry %d: %t", try, n, asked)
 			}
+		}
+	}
+}
+
+// A device that kept its claim goes on under it while the log's tip is the same: the config repo is not open between, for
+// another Owner's device may be asking api under that id, and a move could take the log beside it.
+func TestStorageLogHandbackGoesOnUnderItsClaim(t *testing.T) {
+	moving, active := protocol.EvsRepoState_EVS_REPO_MOVING.String(), protocol.EvsRepoState_EVS_REPO_ACTIVE.String()
+	world := newTestHandbackWorld(t)
+	world.lost = 1
+	if err := world.sidecar.keepHostedLogStopped(); err != nil {
+		t.Fatal(err)
+	}
+	for try := range 2 {
+		world.asked = nil
+		err := world.sidecar.handBackHostedLogAt(t.Context(), world.evs, world.repoId, testHandbackPinAt(9), testHandbackPinAt)
+		if (err != nil) != (try == 0) || !slices.Equal(world.asked, []string{moving, "adopt", active}) {
+			t.Fatalf("try %d asked %v: %v", try, world.asked, err)
+		}
+	}
+	if world.stoppedBy != nil || world.stopped(t) {
+		t.Fatalf("the config repo is stopped by %v", world.stoppedBy)
+	}
+}
+
+// A device that never saw the log stop, or handed it back before another did, meets the claim that one left as its push
+// to the config repo is refused: it is ended at the tip too, the newest entry first and a bounded number a try.
+func TestStorageLogHandbackEndsTheClaimAPushMet(t *testing.T) {
+	for _, left := range []uint64{9, 7, 5} {
+		world := newTestHandbackWorld(t)
+		world.sidecar.settings.Storage.Migrate.HandbackClaimCount = 2
+		claim := storageLogHandbackClaimId(testHandbackPinAt(left))
+		world.stoppedBy = &claim
+		tries := 0
+		for ; world.stoppedBy != nil && tries < 4; tries += 1 {
+			world.sidecar.setHostedConfigStopped(true)
+			if err := world.sidecar.endHostedLogClaimMet(t.Context(), world.evs, world.repoId, 9, testHandbackPinAt); err != nil {
+				t.Fatal(err)
+			}
+			if world.sidecar.hostedConfigStopped() {
+				t.Fatal("asked again with no push refused since")
+			}
+		}
+		// the tip's own each time, and each below it once
+		below := int(9 - left)
+		if world.stoppedBy != nil || tries != max(1, (below+1)/2) || len(world.claims) != tries+below {
+			t.Errorf("the claim of entry %d was ended in %d tries of %d claims", left, tries, len(world.claims))
+		}
+	}
+}
+
+// The hosted store's refusal of a push as moving is kept where it is the config repo's.
+func TestStorageLogHandbackNotesAStoppedConfigRepo(t *testing.T) {
+	net := newStorageJoinTestNet(t, "network of a stopped config repo", "owner")
+	device := newStorageJoinTestDevice(t, net.networkId, net.owner)
+	device.sidecar.authorities.authority = &storageJoinTestAuthority{state: net.log.State()}
+	client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	code := protocol.EvsRefusalCode_EVS_REFUSAL_MOVING
+	client.http.setEndpoint(StorageEndpoint{
+		Url: "https://evs.invalid", PeerAuthenticated: true, observeStoreStop: device.sidecar.noteHostedRepoStopped,
+		Transport: evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			reply, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
+			return syntheticResponse(request, http.StatusConflict, string(reply), nil), nil
+		}),
+	})
+	configRepoId := Id(net.log.State().Genesis().GetConfigRepoId())
+	for _, test := range []struct {
+		repoId Id
+		code   protocol.EvsRefusalCode
+		noted  bool
+	}{
+		{repoId: NewId(), code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVING},
+		{repoId: configRepoId, code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+		{repoId: configRepoId, code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, noted: true},
+	} {
+		code = test.code
+		err := client.http.callMessage(t.Context(), storageMigrateMoveCall(NewId(), test.repoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED), nil)
+		if !IsEvsRefusal(err, test.code) || device.sidecar.hostedConfigStopped() != test.noted {
+			t.Fatalf("%s of %s: %v, noted %t", test.code, test.repoId, err, device.sidecar.hostedConfigStopped())
+		}
+	}
+}
+
+// A move down that finds the config repo stopped under the claim of a hand-back that api answered opens it and goes on. A
+// claim at the log's own tip may still be asking, and another move's stop is that move's.
+func TestStoreMoveDownEndsAClaimLeftBehind(t *testing.T) {
+	config := newTestConfigClientWorld(t)
+	net := config.net
+	net.createGeneralRepo("made after the log was handed back")
+	config.publish()
+	client := config.client(nil)
+	config.caughtUp(client)
+	tip := client.State().Pin().GetVersion()
+	for name, test := range map[string]struct {
+		stoppedBy Id
+		taken     bool
+	}{
+		"a hand-back that was answered": {stoppedBy: storageLogHandbackClaimId(client.State().pinAt(tip - 1)), taken: true},
+		"a hand-back at the tip":        {stoppedBy: storageLogHandbackClaimId(client.State().pinAt(tip))},
+		"another move":                  {stoppedBy: NewId()},
+	} {
+		world := newTestHandbackWorld(t)
+		world.repoId, world.stoppedBy = Id(client.State().Genesis().GetConfigRepoId()), &test.stoppedBy
+		world.sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()})
+		world.sidecar.configFollower.Store(&SidecarConfigFollower{
+			sidecar: world.sidecar, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding),
+		})
+		t.Cleanup(func() { world.sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
+		if err := world.sidecar.TrustFirstUse(client.args.GenesisChain[:]); err != nil {
+			t.Fatal(err)
+		}
+		world.sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
+		world.sidecar.SetCurrentStoreGenesis(client.args.GenesisChain[:])
+		whole := &storageWholeDown{
+			sidecar: world.sidecar, from: world.evs, source: StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: client.args.GenesisChain[:]},
+		}
+		migrationId := NewId()
+		_, err := whole.claim(t.Context(), migrationId)
+		if (err == nil) != test.taken || !test.taken && !errors.Is(err, ErrStorageMigrationHandoverRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if held := *world.stoppedBy; test.taken != (held == migrationId) || !test.taken && held != test.stoppedBy {
+			t.Errorf("%s: the config repo stands stopped by %s", name, held)
 		}
 	}
 }

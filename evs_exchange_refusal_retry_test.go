@@ -452,3 +452,38 @@ func TestEvsRetryEndsAtAnExchangeRefusalAfterAnUnknownOutcome(t *testing.T) {
 		t.Errorf("waits %v", waits)
 	}
 }
+
+// A read whose token exchange api answers with a 429 or a 5xx, as an api that has just started does until it has loaded
+// the network's state, asks again as it does at evs's own 503: ReadRetryCount times, each after the wait api named, else
+// ReadRetryWait. A refusal for good, a wait past ReadRetryMaxWait and no answer at all end the read at once.
+func TestEvsReadRidesOutABusyTokenExchange(t *testing.T) {
+	busy := func() *evsTestExchangeAnswer {
+		return evsTestExchangeWait(http.StatusServiceUnavailable, "temporarily_unavailable", 0)
+	}
+	for _, row := range []struct {
+		name     string
+		answers  []*evsTestExchangeAnswer
+		asks     int
+		requests int
+		waits    []time.Duration
+	}{
+		{name: "once", answers: []*evsTestExchangeAnswer{busy()}, asks: 2, requests: 1, waits: []time.Duration{time.Second}},
+		{name: "with a wait", answers: []*evsTestExchangeAnswer{evsTestExchangeWait(http.StatusTooManyRequests, "temporarily_unavailable", 4)}, asks: 2, requests: 1, waits: []time.Duration{4 * time.Second}},
+		{name: "each time", answers: []*evsTestExchangeAnswer{evsTestExchangeRefusedForGood(http.StatusServiceUnavailable, "temporarily_unavailable")}, asks: 4, waits: []time.Duration{time.Second, time.Second, time.Second}},
+		{name: "past the longest wait", answers: []*evsTestExchangeAnswer{evsTestExchangeWait(http.StatusServiceUnavailable, "temporarily_unavailable", 31)}, asks: 1},
+		{name: "for good", answers: []*evsTestExchangeAnswer{evsTestExchangeRefusedForGood(http.StatusBadRequest, "invalid_grant")}, asks: 1},
+		{name: "with no answer", answers: []*evsTestExchangeAnswer{{err: errors.New("synthetic: api is away")}}, asks: 1},
+	} {
+		requests := 0
+		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) { requests += 1 }), newEvsTestStore(t))
+		repoId := evsTestId("repo")
+		exchange := newEvsTestExchange(t, test.client, evsRepoScope(repoId, evsScopeRead), row.answers...)
+		response, err := test.client.http.send(t.Context(), &evsCall{method: http.MethodPost, route: "a read", path: "/read", repoId: repoId, role: evsScopeRead, retry: true})
+		if response != nil {
+			response.Body.Close()
+		}
+		if (err == nil) != (row.requests == 1) || exchange.count() != row.asks || requests != row.requests || !slices.Equal(test.clock.waits, row.waits) {
+			t.Errorf("%s: %d exchanges and %d requests after the waits %v: %v", row.name, exchange.count(), requests, test.clock.waits, err)
+		}
+	}
+}

@@ -9,6 +9,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // The view's own session now, or nil where the view only manages.
@@ -49,19 +52,52 @@ func (self *harnessRemoteControlView) sessionCurrent(ctx context.Context) bool {
 	if now := self.heldSession(); now != held {
 		return now.allowed(ctx)
 	}
-	if err := self.resume(ctx, held); err != nil {
+	away, err := self.resume(ctx, held)
+	self.lock.Lock()
+	self.undialed = nil
+	if away {
+		self.undialed = held
+	}
+	self.lock.Unlock()
+	if err != nil {
 		self.control.notAttached(self.name, "its session was not resumed", err)
 		return false
 	}
 	return true
 }
 
+// Whether the last dial for the view's lost session did not reach its host.
+func (self *harnessRemoteControlView) away() bool {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.undialed != nil && self.undialed == self.session
+}
+
+// What the ssh package says where the host takes none of this device's keys. It
+// has no error value for that.
+const sshUnauthenticatedText = "ssh: unable to authenticate"
+
+// Whether err is a host's or this device's no to a session, which another dial
+// would meet again. Any other error of a dial is of the way to the host.
+func harnessSessionRefused(err error) bool {
+	for _, refusal := range []error{ErrHarnessRpcRefused, ErrHarnessRpcMalformed, ErrHarnessRpcLineTooLong,
+		ErrHarnessAttachOriginRefused, ErrRemoteHarnessUnavailable, ErrSshDeviceKeyRefused, ErrSshCommandRefused,
+		ErrDeviceUnconsented, ErrEnclaveEvidenceInvalid, ErrEnclaveEvidenceRefused} {
+		if errors.Is(err, refusal) {
+			return true
+		}
+	}
+	var channel *ssh.OpenChannelError
+	return errors.As(err, &channel) || err != nil && strings.Contains(err.Error(), sshUnauthenticatedText)
+}
+
 // Attaches to the same run again. The host, its key and its incarnation, this
-// device and the agent must all be the ones the view was opened on.
-func (self *harnessRemoteControlView) resume(ctx context.Context, held *HarnessRemoteSession) error {
+// device and the agent must all be the ones the view was opened on. Where it
+// fails, away says whether the host was not reached, rather than refused.
+func (self *harnessRemoteControlView) resume(ctx context.Context, held *HarnessRemoteSession) (away bool, err error) {
 	settings := self.control.core.settings
 	if settings == nil || settings.Ssh == nil || settings.Ssh.EvidenceTimeout <= 0 {
-		return ErrHarnessRpcRefused
+		return false, ErrHarnessRpcRefused
 	}
 	life, cancel := context.WithCancel(self.link.life)
 	keep := false
@@ -74,9 +110,8 @@ func (self *harnessRemoteControlView) resume(ctx context.Context, held *HarnessR
 	timeout := clockOrReal(self.control.core.clock).AfterFunc(settings.Ssh.EvidenceTimeout, cancel)
 	next, err := self.control.core.AttachRemoteHarness(life, cmp.Or(self.enclave, self.name), held.sessionId)
 	if err != nil {
-		interrupted()
-		timeout()
-		return err
+		standing, inTime := interrupted(), timeout()
+		return standing && (!inTime || !harnessSessionRefused(err)), err
 	}
 	row, err := next.SessionAgent(life)
 	before, opened := held.codec.link.(*sshDeviceLink)
@@ -85,15 +120,17 @@ func (self *harnessRemoteControlView) resume(ctx context.Context, held *HarnessR
 		opened && reopened && sameHarnessManagementGrant(life, before.grant, after.grant)
 	standing, inTime := interrupted(), timeout()
 	if !same || !standing || !inTime || !self.hold(next) {
+		// a link that ended before it named its agent reached no answer
+		away = standing && err != nil && (!inTime || self.cut(ctx, next))
 		next.Close()
-		return errors.Join(ErrHarnessRpcRefused, err)
+		return away, errors.Join(ErrHarnessRpcRefused, err)
 	}
 	keep = true
 	go func() {
 		<-next.closed
 		cancel()
 	}()
-	return nil
+	return false, nil
 }
 
 // Gives an open view its new session.

@@ -575,8 +575,11 @@ type testConnectionServiceHead struct {
 
 // The configuration writer and the independently verified member and admission readers for Browse.
 type testConnectionServiceWorld struct {
-	t           *testing.T
-	net         *testConfigNet
+	t        *testing.T
+	features AuthFeature
+	net      *testConfigNet
+	// the member's first device, which signs for them
+	consented   testConfigDevice
 	device      testConfigDevice
 	core        *Sidecar
 	replica     *MemberReplica
@@ -593,6 +596,12 @@ type testConnectionServiceWorld struct {
 // A real signed, read-only, paused member with no connection repositories or provider transport.
 func newTestConnectionServiceWorld(t *testing.T) *testConnectionServiceWorld {
 	t.Helper()
+	return newTestConnectionServiceWorldOf(t, AuthFeatureComputePolicy)
+}
+
+// newTestConnectionServiceWorld on a network whose signed settings turn these features on.
+func newTestConnectionServiceWorldOf(t *testing.T, features AuthFeature) *testConnectionServiceWorld {
+	t.Helper()
 	net := newTestConfigNet(t)
 	memberId, consented := net.consentedMember("catalogue member")
 	device := net.device("catalogue read-only device", memberId)
@@ -604,7 +613,9 @@ func newTestConnectionServiceWorld(t *testing.T) *testConnectionServiceWorld {
 	connections.sealer.host = &testConnectionServiceMember{host: &deviceSealSidecarHost{sidecar: core}}
 	fixture := &testConnectionServiceWorld{
 		t:           t,
+		features:    features,
 		net:         net,
+		consented:   consented,
 		device:      device,
 		core:        core,
 		replica:     replica,
@@ -745,7 +756,7 @@ func (self *testConnectionServiceWorld) signedConfig(connect string) []byte {
 	state := net.log.State()
 	base := state.Base()
 	version := base.GetConfigVersion() + 1
-	settings := &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureComputePolicy)}
+	settings := &protocol.ServiceSettings{AuthFeatures: uint32(self.features)}
 	var head *ConfigHead
 	var err error
 	if version == 2 {

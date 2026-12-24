@@ -198,7 +198,7 @@ func (self *programImportOwner) followImportSetup(reference *ProgramImportRefere
 		if err == nil && state != nil && state.Reference != nil {
 			record.Reference = state.Reference.clone()
 		} else {
-			record.Failure, record.Reason = importSetupFailure(step, err)
+			record.Failure, record.Reason = importSetupFailure(record.Reference, step, err)
 			if state != nil && state.rollback != nil {
 				record.Log = append(record.Log, ProgramImportLogLine{Phase: step, Text: "Its enclave could not be ended yet and may still run. This device keeps trying, and you can stop it under Enclaves."})
 			}
@@ -249,7 +249,7 @@ func (self *programImportSetupRecord) ended() (string, string) {
 	if self.Step == "" {
 		return self.Failure, self.Reason
 	}
-	return importSetupFailure(self.Step, context.Canceled)
+	return importSetupFailure(self.Reference, self.Step, context.Canceled)
 }
 
 // Lists a setup as under way on this device.
@@ -273,9 +273,9 @@ func (self *programImportLiveRegistry) runningSetups() []*programImportSetupRun 
 	return slices.Clone(self.setups)
 }
 
-// The importFailure code of the step a setup ended in, and why, in the product's own words. An error with no word of
+// The importFailure code of the step a setup of reference ended in, and why, in the product's own words. An error with no word of
 // its own here adds none: it may hold what a program of the pack, or a host, said.
-func importSetupFailure(step string, err error) (string, string) {
+func importSetupFailure(reference *ProgramImportReference, step string, err error) (string, string) {
 	code := step
 	switch step {
 	case "fetch":
@@ -294,11 +294,15 @@ func importSetupFailure(step string, err error) (string, string) {
 		return code, "One of its settings links to a folder that a start empties or a turn changes, so nothing could check it later."
 	case errors.Is(err, ErrProgramImportNoDriver):
 		return code, "This enclave's release cannot run an import's harness."
+	case errors.Is(err, ErrProgramImportBudgetHeld):
+		return code, "A call that is still under way holds what is left of the import's monthly budget."
+	case errors.Is(err, ErrProgramImportBudgetOther):
+		return code, "Another budget that the import's calls count against has no room left."
 	case errors.Is(err, ErrProgramImportBudget):
 		return code, "The import has reached its monthly budget."
 	case harnessWaitUnanswered(err):
 		// the wait around the four phases ended the one it was in, whose own error says only that it was stopped
-		return code, fmt.Sprintf("It ran past its %d minutes.", int(DefaultProgramImportSettings().SetupTimeout.Minutes()))
+		return code, fmt.Sprintf("It ran past its %d minutes.", reference.SetupMinutes())
 	case errors.Is(err, context.Canceled):
 		return code, "This device ended it."
 	}

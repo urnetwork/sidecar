@@ -118,9 +118,14 @@ func TestDirectoryHostAsksTheMemberAnewOnceARequestEnded(t *testing.T) {
 			})
 		}
 		before := map[Id]bool{}
+		var spent []byte
 		for range 3 {
 			_, err := ask()
 			request := world.pendingRequest(err)
+			if len(access.Ports) != 0 && bytes.Equal(request.Action.Bytes, spent) {
+				t.Fatalf("%s: the ports are asked with as sealed to those who decided before", name)
+			}
+			spent = request.Action.Bytes
 			if before[request.ApprovalId()] {
 				t.Fatalf("%s: a request that ended is asked for under the decision it spent", name)
 			}

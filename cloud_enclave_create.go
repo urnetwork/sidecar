@@ -54,6 +54,8 @@ type cloudEnclaveRun struct {
 	filed bool
 	// the settings sealed to P, sealed once
 	sealed []byte
+	// whether the incarnation's running entry was made (cloud_enclave_record.go)
+	recorded bool
 }
 
 // The enclave run of stackId this wizard holds, nil for none.

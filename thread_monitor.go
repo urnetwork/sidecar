@@ -538,7 +538,7 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 		}
 	}
 	for _, directory := range repos {
-		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: directory, Settings: settings, Tips: tips[directory], Reader: threadRepositoryReader(self.store)})
+		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: directory, Settings: settings, Tips: tips[directory], Reader: threadRepositoryReader(self.store), Words: threadScanWords(self.store, nil)})
 		if err != nil {
 			return err
 		}

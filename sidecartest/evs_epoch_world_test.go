@@ -82,6 +82,8 @@ type epochGateViews struct {
 
 	stateLock sync.Mutex
 	view      sidecar.GkmAuthView
+	// a real log's newest state, nil for view
+	config func() sidecar.GkmAuthView
 }
 
 func (self *epochGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, evsservice.EvsAuthAnswer) {
@@ -89,6 +91,9 @@ func (self *epochGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, evs
 	defer self.stateLock.Unlock()
 	if networkId != self.networkId {
 		return nil, evsservice.EvsAuthUnknown
+	}
+	if self.config != nil {
+		return self.config(), evsservice.EvsAuthAllowed
 	}
 	return self.view, evsservice.EvsAuthAllowed
 }
@@ -102,6 +107,16 @@ type epochDevice struct {
 	store  sidecar.SidecarStore
 	client *sidecar.EvsClient
 	repo   *sidecar.EvsRepo
+
+	stateLock sync.Mutex
+	alarms    []sidecar.SidecarEvsAlarm
+}
+
+// The alarms its client raised so far.
+func (self *epochDevice) raised() []sidecar.SidecarEvsAlarm {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.alarms)
 }
 
 // A device's clock: the world's time, every wait answered at once, and AfterFunc on the world's clock.
@@ -319,6 +334,13 @@ func (self *epochWorld) deviceOn(label string, store sidecar.SidecarStore, mutat
 		Gkm:      device.gkm,
 		Store:    store,
 		Config:   config,
+		Emit: func(event sidecar.SidecarEvent) {
+			if event.Kind == sidecar.SidecarEventEvsAlarm {
+				device.stateLock.Lock()
+				defer device.stateLock.Unlock()
+				device.alarms = append(device.alarms, event.EvsAlarm)
+			}
+		},
 		Clock:    clock,
 		Log:      sidecar.NewNoopLogger(),
 		Settings: settings,

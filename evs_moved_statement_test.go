@@ -100,6 +100,56 @@ func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
 	}
 }
 
+// A new base folds the pin a merge's EvsMoved was signed at, and the device starts again, holding no boundary: it reads
+// the merged history while the signer is still a repo admin, and takes no boundary of one that is none any more.
+func TestEvsMovedReadsPastTheBaseThatFoldedItsPin(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	world.push(&evsTestChange{path: "a.txt", content: []byte("2")})
+	admin := evsMovedTestAdmin(world)
+	args := evsMovedTestArgs(world, 2, world.commits[1].chain)
+	args.Auth = world.config.Pin()
+	signed, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evsMovedTestUnadmit(world)
+	world.config.stateLock.Lock()
+	world.config.atErr = ErrConfigPinNotRetained
+	world.config.stateLock.Unlock()
+
+	tampered := &bridge.Signed{}
+	if err := proto.Unmarshal(signed, tampered); err != nil {
+		t.Fatal(err)
+	}
+	tampered.Body = append(bytes.Clone(tampered.Body), 0x50, 0x01)
+	tamperedBytes, err := proto.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := world.reader(t, evsTestId("reader"))
+	if _, err := reader.client.verifier.AcceptMoved(tamperedBytes, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a tampered EvsMoved at a folded pin: %v", err)
+	}
+	if _, err := reader.client.verifier.AcceptMoved(signed, world.repoId, evsTestId("another ref")); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("an EvsMoved of another ref at a folded pin: %v", err)
+	}
+	if boundary, err := reader.client.verifier.AcceptMoved(signed, world.repoId, world.refId); err != nil || boundary.Version != 2 {
+		t.Fatalf("a repo admin's EvsMoved at a folded pin: %+v, %v", boundary, err)
+	}
+	if content, _, err := evsTestRead(t, reader, world, "a.txt"); err != nil || string(content) != "2" {
+		t.Errorf("the merged history reads %q, %v", content, err)
+	}
+
+	world.config.stateLock.Lock()
+	world.config.repo.Admins = nil
+	world.config.stateLock.Unlock()
+	later := world.reader(t, evsTestId("later reader"))
+	if _, err := later.client.verifier.AcceptMoved(signed, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("an EvsMoved at a folded pin by one that is no repo admin now: %v", err)
+	}
+}
+
 func TestEvsMovedUsesEffectiveRepoAdminAtTheSignedPin(t *testing.T) {
 	signer := newEvsTestSigner("implicit directory admin")
 	memberId, directoryId, vaultId := NewId(), NewId(), NewId()

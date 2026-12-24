@@ -267,7 +267,7 @@ func (self *EvsRepo) streamVersions(ctx context.Context, group *evsStreamGroup, 
 		case len(walked) == 0 && fromChain != headChain:
 			return nil, fmt.Errorf("%w: a head at the pin's version with another chain", ErrEvsHeadForked)
 		}
-		if err := self.client.verifier.checkAsked(self.repoId, read.RefId, ask, headVersion, headChain); err != nil {
+		if err := self.client.verifier.checkAsked(ctx, self.repoId, read.RefId, ask, headVersion, headChain); err != nil {
 			return nil, err
 		}
 		if 0 < len(walked) {

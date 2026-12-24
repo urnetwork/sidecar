@@ -30,6 +30,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 )
 
@@ -93,11 +94,17 @@ func (self *evsWalkTrail) head(head *EvsVerifiedHead) *EvsVerifiedHead {
 // The pin rule (I-16) at the pin a read asked at: a head below it, or at its version with another chain, is a fork,
 // alarmed with head_alarm and both RefHeads, unless a verified reseed lowered the pin to exactly that head first. A
 // pin another call of the client raised since the read asked is never what the head is held to; the raise judges it
-// against that (EvsPinStore.raiseRead).
-func (self *EvsVerifier) checkAsked(repoId Id, refId Id, ask *evsPinAsk, version uint64, chain [sha256.Size]byte) error {
+// against that (EvsPinStore.raiseRead). Where the repo came back from an older export, its import is settled first and
+// the read is stale (evs_imported.go).
+func (self *EvsVerifier) checkAsked(ctx context.Context, repoId Id, refId Id, ask *evsPinAsk, version uint64, chain [sha256.Size]byte) error {
 	pin := ask.pin
 	if pin == nil || (pin.Version < version) || (pin.Version == version && pin.Chain == chain) {
 		return nil
+	}
+	if fell, err := self.client.takeImportForked(ctx, repoId, refId); err != nil {
+		return err
+	} else if fell {
+		return ErrEvsReadStale
 	}
 	self.alarmFork(repoId, refId, pin, version, chain)
 	return ErrEvsHeadForked

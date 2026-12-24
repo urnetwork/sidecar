@@ -19,7 +19,8 @@
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
 //	                                            proposal its cosigns complete. Held before the server is asked for
 //	                                            anything where a shared inbox would lose its keys with the member's
-//	                                            devices, unless --lose-inboxes says to lose it
+//	                                            devices, or this device can't tell, unless --lose-inboxes says to
+//	                                            lose it
 //	ur admin members role <member_id> <role>    the role change's plan from the verified log, confirmed on /dev/tty,
 //	                                            then the statement the daemon signs, or proposes for the other admins'
 //	                                            ur approve; api is asked for nothing (cmd_admin_member_role.go). Held as a
@@ -555,6 +556,19 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // A removal nothing was done for: the plan's lines name the inboxes and what to do first.
 var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
 
+// A removal nothing was done for: this computer's device could not say what goes with the member.
+var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox would lose its keys for good with the member's devices; run this again later, or remove the member all the same with --lose-inboxes")
+
+// A removal nothing was done for: the person said yes to one that takes no device along.
+var errUrMemberAdmittedSince = errors.New("nothing changed: the member was admitted meanwhile, so removing them now does more than you were shown; run this again to see what")
+
+// Whether err, a daemon call's, says that the verified log holds no such member: the daemon's refusal carries the core's
+// error as its words alone.
+func urMemberUnlogged(err error) bool {
+	refusal, ok := errors.AsType[*sidecar.DaemonRpcError](err)
+	return ok && refusal.Message == sidecar.ErrMemberPlanNoMember.Error()
+}
+
 // The plan's lines, as the terminal shows them before the person answers.
 func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 	ids := func(values []sidecar.Id) string {
@@ -582,7 +596,10 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 	return lines
 }
 
-// ur admin members remove: the plan on the terminal; on a yes, the server's denial, then the MemberRevoke.
+// ur admin members remove: the plan on the terminal; on a yes, the server's denial, then the MemberRevoke. A member the
+// verified log does not hold, as an invited one no admin device admitted yet, has no plan and no MemberRevoke: the denial
+// is the whole removal. A plan that can't be read, as while the team's store is away, holds the removal as an inbox's keys
+// do, and --lose-inboxes goes on past both: the server's denial needs no store.
 func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	text, _ := options.String("<member_id>")
 	memberId, err := sidecar.ParseId(text)
@@ -591,19 +608,33 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	}
 	params := &urMemberRevokeParams{MemberId: memberId}
 	plan := &urMemberRevokePlanReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan); err != nil {
-		return err
+	err = cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan)
+	unlogged := urMemberUnlogged(err)
+	unread := err != nil && !unlogged
+	if unread && (ctx.Err() != nil || !urOptionBool(options, "--lose-inboxes")) {
+		return fmt.Errorf("%w: %w", errUrMemberUnread, err)
+	}
+	lines := urMemberRevokePlanLines(plan)
+	switch {
+	case unread:
+		lines = []string{fmt.Sprintf("remove member %s: this device can't tell what goes with them, so a shared inbox may lose its keys for good with their devices: %s", memberId, err)}
+	case unlogged:
+		lines = []string{fmt.Sprintf("remove member %s: the team's log holds nothing of them, so no device is revoked and nothing is signed; the server ends what it gave them", memberId)}
 	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	for _, line := range urMemberRevokePlanLines(plan) {
+	for _, line := range lines {
 		fmt.Fprintln(tty, line)
 	}
 	tty.Close()
 	question := "remove the member?"
-	if slices.ContainsFunc(plan.Inboxes, func(inbox *urMemberRevokeInbox) bool { return inbox.Holds }) {
+	switch {
+	case unread:
+		params.LoseInboxes = true
+		question = "remove the member and lose what such an inbox holds?"
+	case slices.ContainsFunc(plan.Inboxes, func(inbox *urMemberRevokeInbox) bool { return inbox.Holds }):
 		if !urOptionBool(options, "--lose-inboxes") {
 			return errUrMemberInboxesHeld
 		}
@@ -617,6 +648,16 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	if !confirmed {
 		cli.printf("nothing changed\n")
 		return nil
+	}
+	if unlogged {
+		// another admin's device may have admitted them while the person read, and the denial ends what could hand their
+		// keys on
+		switch err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan); {
+		case err == nil:
+			return errUrMemberAdmittedSince
+		case !urMemberUnlogged(err):
+			return fmt.Errorf("%w: %w", errUrMemberUnread, err)
+		}
 	}
 	command, err := urAdminCommand("POST", "/network/member-remove", map[string]any{"member_id": memberId.String()})
 	if err != nil {
@@ -634,7 +675,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	err = urAdminRun(ctx, cli, options, command, denied)
 	refusal := &urAdminRefusal{}
 	switch {
-	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember:
+	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember && !unlogged:
 		// denied already, by an earlier removal or SCIM's active=false: the signature is what is owed
 		cli.printf("the server had denied member %s already\n", memberId)
 	case err != nil:
@@ -652,7 +693,15 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		}
 	}
 	act := &urMemberRevokeActReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminMemberAct, params, true, act); err != nil {
+	err = cli.callDaemon(ctx, urMethodAdminMemberAct, params, true, act)
+	if urMemberUnlogged(err) {
+		// asked all the same, since an admission can land beside the denial: the log holds nothing of them, so none is owed
+		return nil
+	}
+	if err != nil && (unlogged || unread) {
+		return fmt.Errorf("the server's denial stands, but a MemberRevoke may be owed, and until it lands members still encrypt to any device of theirs; run this again: %w", err)
+	}
+	if err != nil {
 		return fmt.Errorf("the MemberRevoke is still owed, and members still encrypt to the member's devices: %w", err)
 	}
 	switch {

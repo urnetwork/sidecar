@@ -53,6 +53,14 @@ func (self *storageFollowTestStore) set(path string, code protocol.EvsRefusalCod
 	self.refuses[path] = code
 }
 
+// Whether the store serves path.
+func (self *storageFollowTestStore) serves(path string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	code, named := self.refuses[path]
+	return named && code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+}
+
 // The calls since the last ask.
 func (self *storageFollowTestStore) took() []string {
 	self.stateLock.Lock()
@@ -160,11 +168,13 @@ func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 	followedStoreHandle(world.device, handle)
 	world.client = &http.Client{Transport: handle.evs.Transport}
 	world.serves = map[Id]error{}
-	handle.gkm.Transport.(*storageFollowTransport).serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) {
-		world.stateLock.Lock()
-		defer world.stateLock.Unlock()
-		err, says := world.serves[repoId]
-		return says && err == nil, err
+	for _, transport := range []http.RoundTripper{handle.evs.Transport, handle.gkm.Transport} {
+		transport.(*storageFollowTransport).serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) {
+			world.stateLock.Lock()
+			err, says := world.serves[repoId]
+			world.stateLock.Unlock()
+			return says && err == nil || !says && world.hosted.serves("/evs/v1/repos/"+evsUrlId(repoId)), err
+		}
 	}
 	keys, err := NewGkmApi(&GkmApiArgs{GkmUrl: handle.gkm.Url, Transport: handle.gkm.Transport, ServiceToken: newGkmTestTokens().serviceToken})
 	if err != nil {
@@ -172,6 +182,14 @@ func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 	}
 	world.keys = keys
 	return world
+}
+
+// Has wait pass for the holder device follows: its silence began that much earlier.
+func storageFollowTestPass(device *Sidecar, wait time.Duration) {
+	follow := device.storageFollow()
+	follow.stateLock.Lock()
+	defer follow.stateLock.Unlock()
+	follow.silentSince = follow.silentSince.Add(-wait)
 }
 
 // What the hosted evs says of repoId from now on: that it serves it, or err.
@@ -278,7 +296,7 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 		t.Fatalf("a repo that is arriving: %q, %v", answer, err)
 	}
 
-	// once it moved the hosted store answers, and is asked first from then on
+	// once it moved the hosted store answers, and the holder is not asked any more
 	world.hosted.set(waiting, served)
 	world.left.set(waiting, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
 	world.left.took()
@@ -287,7 +305,7 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 			t.Fatalf("after its move: %q, %v", answer, err)
 		}
 	}
-	if calls := world.left.took(); len(calls) != 1 {
+	if calls := world.left.took(); len(calls) != 0 {
 		t.Fatalf("the old holder was asked %v after the repo moved", calls)
 	}
 
@@ -313,6 +331,180 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 	}
 	if status, _, err := world.call(t, http.MethodGet, fresh+"/refs", ""); err != nil || status != http.StatusNotFound {
 		t.Fatalf("a repo nobody holds: %d, %v", status, err)
+	}
+}
+
+// A repo the old holder answered for last is the hosted store's alone from the moment that one serves it: a holder that came
+// back from an older copy of its store, before the repo's cut, takes no write to it, and one that is off keeps nobody from it.
+// Where the hosted store does not answer, nothing goes to the holder on its earlier word.
+func TestStorageFollowWritesNothingToAHolderTheRepoHasLeft(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	world := newStorageFollowTestWorld(t)
+	repoId, awayId, unsaidId := NewId(), NewId(), NewId()
+	path := func(repoId Id) string { return "/evs/v1/repos/" + evsUrlId(repoId) }
+	push := func(repoId Id) (string, error) {
+		_, answer, err := world.call(t, http.MethodPost, path(repoId)+"/push", "what is written")
+		return answer, err
+	}
+	for _, id := range []Id{repoId, awayId, unsaidId} {
+		world.left.set(path(id), served)
+		if answer, err := push(id); err != nil || answer != "left" {
+			t.Fatalf("a repo that has not moved: %q, %v", answer, err)
+		}
+	}
+	world.left.took()
+
+	// the repo moved, and the holder's older copy still takes what is written to it
+	world.hosted.set(path(repoId), served)
+	if answer, err := push(repoId); err != nil || answer != "hosted" {
+		t.Fatalf("a write after the repo's move: %q, %v", answer, err)
+	}
+	// evs does not say whether it holds the repo: its answer to the write does
+	world.serve(unsaidId, errors.New("no right to read there"))
+	world.hosted.set(path(unsaidId), served)
+	if answer, err := push(unsaidId); err != nil || answer != "hosted" {
+		t.Fatalf("a write to a repo of which evs does not say where it is: %q, %v", answer, err)
+	}
+	if calls := world.left.took(); len(calls) != 0 {
+		t.Fatalf("the holder took %v of repos that left it", calls)
+	}
+
+	// the holder went off for good once it had moved the repo
+	world.hosted.set(path(awayId), served)
+	world.listen()
+	if answer, err := push(awayId); err != nil || answer != "hosted" {
+		t.Fatalf("a repo that moved, its old holder off: %q, %v", answer, err)
+	}
+}
+
+// The hosted evs cannot be asked where a group's repo is, which it said before was not there: nothing of the group goes to the
+// holder on that earlier word, and the hosted gkm's refusal is not taken for one of no right. Where evs refuses to say, the
+// hosted gkm's word stands.
+func TestStorageFollowWritesNoKeysOnTheHostedStoresEarlierWord(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	repoId, groupId := NewId(), NewId()
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+	yes, there := true, false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &there, &there)
+	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
+	commit := func() error {
+		return world.keys.CommitEpoch(t.Context(), repoId, groupId, 1, &protocol.GkmEpochRequest{})
+	}
+	if lost, ok := GkmErrorOf(commit()); !ok || string(lost.Winner) != "left's winner" {
+		t.Fatalf("a commit before the repo's move: %v", lost)
+	}
+	world.left.took()
+
+	away := errors.New("the hosted store does not answer")
+	world.serve(repoId, away)
+	if err := commit(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
+		t.Fatalf("a commit while the hosted store does not say where the repo is: %v", err)
+	}
+	there = true
+	world.serve(repoId, &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE})
+	if lost, ok := GkmErrorOf(commit()); !ok || string(lost.Winner) != "hosted's winner" {
+		t.Fatalf("a commit where the hosted store refuses to say: %v", lost)
+	}
+	if calls := world.left.took(); len(calls) != 0 {
+		t.Fatalf("the old holder took %v on an earlier word", calls)
+	}
+}
+
+// A store that moves up once more, after a move down: evs keeps the first stay's repo as moved, for good, and until its turn
+// comes again the holder reads and writes it. Once the plan names the holder's store again, moved is the way to it.
+func TestStorageFollowReadsWhatMovedDownBeforeAtItsHolder(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	world := newStorageFollowTestWorld(t)
+	path := "/evs/v1/repos/" + evsUrlId(NewId())
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	world.left.set(path, served)
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPost} {
+		if status, answer, err := world.call(t, method, path+"/push", "what is written"); err != nil || status != http.StatusOK || answer != "left" {
+			t.Fatalf("a repo that came down before, until its turn: %d %q, %v", status, answer, err)
+		}
+	}
+	world.device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	if current := world.device.currentStoreRef(); storageRefHosted(current) {
+		t.Fatalf("the store once the plan ended: %+v", current)
+	}
+	status, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+	reply := &protocol.EvsRefusalReply{}
+	if err != nil || status != http.StatusConflict || proto.Unmarshal([]byte(answer), reply) != nil || reply.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+		t.Fatalf("a repo that moved down once the plan ended: %d %v, %v", status, reply.GetCode(), err)
+	}
+}
+
+// A store left for the hosted one a second time, the first time's following cut short by a move down: what had moved then is
+// at its holder again, a repo and its keys, and is read there until its turn.
+func TestStorageFollowBeginsAnewWhenItsStoreMovesUpAgain(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	world := newStorageFollowTestWorld(t)
+	device, repoId, groupId := world.device, NewId(), NewId()
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	yes, no := true, false
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &yes, &yes)
+	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
+	answers := func(step string, want string) {
+		t.Helper()
+		if _, answer, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || answer != want {
+			t.Fatalf("%s the repo is read at %q, %v", step, answer, err)
+		}
+		generations, err := world.keys.Generations(t.Context(), repoId, groupId, 0)
+		if err != nil || len(generations.GetGenerations()) != 1 || string(generations.GetGenerations()[0].GetBody()) != want {
+			t.Fatalf("%s its keys are %v, %v", step, generations, err)
+		}
+	}
+	world.hosted.set(path, served)
+	answers("after its first move up", "hosted")
+
+	// the plan ends in the middle of the move and what had moved goes down again, then she takes the plan once more
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	holderId := world.holder.holderId
+	if ref, err := device.CompleteStoreJoin(world.holder.genesis); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+		t.Fatalf("the move down: %+v, %v", ref, err)
+	}
+	if _, followed := device.storeFollowed(); followed {
+		t.Fatal("the store in use is followed too")
+	}
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	world.left.set(path, served)
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &no, &no)
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierPro})
+	if ref, err := device.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || ref.Mode != StorageModeHosted {
+		t.Fatalf("the second move up: %+v, %v", ref, err)
+	}
+	if _, followed := device.storeFollowed(); !followed {
+		t.Fatal("the store left the second time is not followed")
+	}
+	answers("before its second move up", "left")
+}
+
+// What a repo that moved does not have is not there, whether its old holder is off or came back from an older copy.
+func TestStorageFollowAsksNoHolderForWhatAMovedRepoLacks(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	network := newTestConfigNet(t)
+	repoIds := []Id{NewId(), NewId()}
+	for _, repoId := range repoIds {
+		network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: network.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+		})
+		world.serve(repoId, nil)
+	}
+	world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	world.left.set("/evs/v1/repos/", protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	lacks := func(what string, repoId Id) {
+		t.Helper()
+		status, answer, err := world.call(t, http.MethodGet, "/evs/v1/repos/"+evsUrlId(repoId)+"/refs/0/snapshot", "")
+		if err != nil || status != http.StatusNotFound {
+			t.Fatalf("%s: %d %q, %v", what, status, answer, err)
+		}
+	}
+	lacks("a snapshot the moved repo lacks, its old holder on", repoIds[0])
+	world.listen()
+	lacks("a snapshot the moved repo lacks, its old holder off", repoIds[1])
+	if calls := world.left.took(); len(calls) != 0 {
+		t.Fatalf("the old holder was asked %v", calls)
 	}
 }
 
@@ -467,23 +659,13 @@ func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
 	world.left.stateLock.Unlock()
 	world.listen(SocketStoreAppModeMoved)
 	// a holder that was away is redialed a second on while somebody waits
-	poll := time.NewTicker(50 * time.Millisecond)
-	defer poll.Stop()
-	deadline := time.After(testSocketAwaitTimeout)
-	for {
+	awaitTestState(t, "the move listed at its end", func() bool {
 		held, err := list()
-		if err == nil && len(held) == 1 && held[0].State == SidecarMigrationDone {
-			break
-		}
 		if len(held) != 1 {
 			t.Fatalf("the move is not listed at its end: %+v, %v", held, err)
 		}
-		select {
-		case <-poll.C:
-		case <-deadline:
-			t.Fatalf("the move's end: %+v, %v", held, err)
-		}
-	}
+		return err == nil && held[0].State == SidecarMigrationDone
+	})
 	if _, followed := device.storeFollowed(); followed {
 		t.Fatal("the store is followed after its move ended")
 	}
@@ -542,7 +724,10 @@ func TestStorageFollowListsTheMoveThatEndedUnderIt(t *testing.T) {
 	done := &SidecarMigration{MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationDone}
 	jobs := NewStorageMigrationJobs(t.Context(), nil)
 	jobs.holderDriver = func(running *Sidecar) (*StorageMigrateDriver, Id, error) {
-		transport := evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		transport := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if !HolderWaited(request.Context()) {
+				t.Error("nobody waits for the holder in a list that a person looks at")
+			}
 			device.endStoreFollowed(store, done)
 			return nil, net.ErrClosed
 		})
@@ -554,6 +739,40 @@ func TestStorageFollowListsTheMoveThatEndedUnderIt(t *testing.T) {
 		if err != nil || len(list.Migrations) != 1 || list.Migrations[0].Migration.MigrationId != done.MigrationId || list.Migrations[0].Migration.State != SidecarMigrationDone {
 			t.Fatalf("the list the end came under: %+v, %v", list, err)
 		}
+	}
+}
+
+// A mover files in the network's log with a client of its own: its device has read what the move filed by the time the job is
+// over, at which the person is told that the repo is there.
+func TestStorageJobsEndHasTheMovesLogRead(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	client := world.client(nil)
+	world.caughtUp(client)
+	running := newTestSidecar(t)
+	running.configFollower.Store(&SidecarConfigFollower{sidecar: running, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+	ended := make(chan struct{}, 8)
+	running.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventStorage {
+			ended <- struct{}{}
+		}
+	})
+	jobs, migration := NewStorageMigrationJobs(t.Context(), nil), &SidecarMigration{MigrationId: NewId(), State: SidecarMigrationDone}
+	if _, err := jobs.run(running, newStorageMigrateDriverTestEngine(t), migration, func(context.Context) (*SidecarMigration, error) {
+		world.net.admitMember(world.net.owner, testConfigId("d"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		world.publish()
+		return migration, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for over := time.After(testSocketAwaitTimeout); jobs.state(running, migration).Running; {
+		select {
+		case <-ended:
+		case <-over:
+			t.Fatal("the job runs on")
+		}
+	}
+	if position := client.appliedPosition(); position != world.net.n {
+		t.Fatalf("at the job's end the device has read %d of the %d in the log", position, world.net.n)
 	}
 }
 
@@ -583,7 +802,7 @@ func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
 	if !follows || wait != least {
 		t.Fatalf("a holder that is away for a moment: asked again in %s, %t", wait, follows)
 	}
-	<-time.After(wait)
+	storageFollowTestPass(device, wait)
 	if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows {
 		t.Fatal("a holder that stays away is asked on, with every repo in the hosted store")
 	}
@@ -591,6 +810,93 @@ func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
 	if !over || done.MigrationId != move.MigrationId || done.State != SidecarMigrationDone || done.Repos[0].Step != SidecarMigrationStepFreed ||
 		done.Repos[1].Step != SidecarMigrationStepSkipped {
 		t.Fatalf("the move the hosted store shows over: %+v, %t", done, over)
+	}
+}
+
+// The bar of a followed move is read again at a storage event, which each step the holder reports raises, and the end, though
+// no field of this device's own state moves with it. A list that says the same raises none.
+func TestStorageFollowRaisesAnEventAsItsMoveGoesOn(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	store, _ := device.storeFollowed()
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	move := &SidecarMigration{
+		MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationRunning,
+		Repos: []*SidecarMigrationRepo{{RepoId: NewId()}},
+	}
+	device.noteHeldMigrations([]*SidecarMigration{move}, nil)
+	device.StorageChanged()
+	raised := make(chan struct{}, 8)
+	device.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventStorage {
+			raised <- struct{}{}
+		}
+	})
+	raises := func(what string) {
+		t.Helper()
+		select {
+		case <-raised:
+		case <-time.After(testSocketAwaitTimeout):
+			t.Fatalf("%s raised no event", what)
+		}
+		for 0 < len(raised) {
+			<-raised
+		}
+	}
+	device.noteHeldMigrations([]*SidecarMigration{move.clone()}, nil)
+	if len(raised) != 0 {
+		t.Fatal("a list that says the same raised an event")
+	}
+	step := move.clone()
+	step.Repos[0].Step = SidecarMigrationStepVerified
+	device.noteHeldMigrations([]*SidecarMigration{step}, nil)
+	raises("a repo's step")
+	done := step.clone()
+	done.State = SidecarMigrationDone
+	device.noteHeldMigrations([]*SidecarMigration{done}, nil)
+	raises("the end")
+}
+
+// A holder that takes the ask for its migrations and never answers it is as silent as one that is off: the hosted store is
+// asked in time of its own whether it holds each repo.
+func TestStorageFollowReadsTheEndThoughItsHolderHangs(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device, network := world.device, newTestConfigNet(t)
+	nas := network.device("nas", network.owner.memberId)
+	network.admitDevice(network.owner, nas, 0)
+	repoId := NewId()
+	network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: network.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: network.owner.sidecarId, IdentityPublicKey: network.owner.publicKey()})
+	store, _ := device.storeFollowed()
+	store.HolderId = &nas.sidecarId
+	left := storageStateStoreRef(store)
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreFollowed = &left }); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	device.storageFollow().serves = func(_ *Sidecar, ctx context.Context, asks Id) (bool, error) {
+		if asks == repoId {
+			asked += 1
+		}
+		return true, ctx.Err()
+	}
+	hangs := world.holder.fallSilent(true)
+	const least = 200 * time.Millisecond
+	wait, follows := device.followStoreMove(t.Context(), least, time.Minute)
+	if !follows || asked != 0 {
+		t.Fatalf("a holder that hangs for a moment: followed %t, the repo asked for %d times", follows, asked)
+	}
+	select {
+	case <-hangs:
+	default:
+		t.Fatal("the holder took no ask")
+	}
+	storageFollowTestPass(device, wait)
+	if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows || asked != 1 {
+		t.Fatalf("a holder that hangs on, with every repo in the hosted store: followed %t, the repo asked for %d times", follows, asked)
 	}
 }
 

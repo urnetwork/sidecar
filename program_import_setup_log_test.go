@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The setup service of one device over a fixture host, with the page's rows kept in memory as the owner keeps them.
@@ -292,24 +294,36 @@ func TestProgramImportSetupRecords(t *testing.T) {
 }
 
 // A setup's four phases have one limit together (K-122), and the page of one that reached it names the phase it was in
-// and the limit: the device's own stop is another thing.
+// and the limit: the device's own stop is another thing. The limit is the values' own, and 20 minutes for an import that was
+// signed before its values had one.
 func TestProgramImportSetupPastItsLimit(t *testing.T) {
-	limit := DefaultProgramImportSettings().SetupTimeout
-	for _, phase := range []string{"setup", "install"} {
+	for _, sample := range []struct {
+		phase   string
+		chosen  uint32
+		before  bool
+		minutes uint32
+	}{
+		{phase: "setup", minutes: 20}, {phase: "install", minutes: 20}, {phase: "setup", before: true, minutes: 20},
+		{phase: "setup", chosen: 45, minutes: 45}, {phase: "install", chosen: 60, minutes: 60},
+	} {
+		phase, limit := sample.phase, time.Duration(sample.minutes)*time.Minute
 		synctest.Test(t, func(t *testing.T) {
 			settings, host := DefaultProgramSettings(), newImportSetupFixture(t)
 			settings.ImportHost, host.hangs = host, phase
-			options := ProgramImportOptions{Harness: "claude", SetupHosts: []string{"registry.example"}, Items: map[string]bool{"setup": true}}
+			options := ProgramImportOptions{Harness: "claude", SetupHosts: []string{"registry.example"}, Items: map[string]bool{"setup": true}, SetupMinutes: sample.chosen}
 			review, err := settings.DetectPack(t.Context(), &ProgramPackRequest{Input: "fixtures/folding", Options: options})
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || review.Reference.Fields.SetupMinutes != sample.minutes {
+				t.Fatal(review, err)
+			}
+			if sample.before {
+				review.Reference.Fields.SetupMinutes = 0
 			}
 			began := time.Now()
 			if _, err := settings.GetPack(t.Context(), review.Reference, review.Offer, true); !errors.Is(err, ErrHarnessWaitDeadline) || time.Since(began) != limit {
 				t.Fatalf("a setup that hangs in %s ends after %v: %v", phase, time.Since(began), err)
 			}
 			rows, err := settings.ShownPacks(t.Context(), "")
-			if err != nil || len(rows) != 1 || rows[0].Phase != "failed" || rows[0].Live == nil || rows[0].Live.SetupStep != phase || !strings.HasSuffix(rows[0].Live.Log, " It ran past its 20 minutes.") {
+			if err != nil || len(rows) != 1 || rows[0].Phase != "failed" || rows[0].Live == nil || rows[0].Live.SetupStep != phase || !strings.HasSuffix(rows[0].Live.Log, fmt.Sprintf(" It ran past its %d minutes.", sample.minutes)) {
 				t.Fatalf("its page after a hang in %s: %+v, %v", phase, rows, err)
 			}
 		})
@@ -320,19 +334,24 @@ func TestProgramImportSetupPastItsLimit(t *testing.T) {
 func TestProgramImportSetupFailures(t *testing.T) {
 	said := errors.New("said by the pack")
 	for _, sample := range []struct {
-		step string
-		err  error
-		code string
-		why  string
+		step    string
+		err     error
+		minutes uint32
+		code    string
+		why     string
 	}{
 		{step: "start", err: said, code: "start", why: ""}, {step: "fetch", err: ErrProgramImportChanged, code: "source", why: ErrProgramImportChanged.Error()}, {step: "fetch", err: said, code: "source", why: ""},
 		{step: "setup", err: errors.Join(ErrProgramImportSetupFailed, said), code: "setup", why: ""}, {step: "install", err: ErrProgramImportNoDriver, code: "install", why: "This enclave's release cannot run an import's harness."},
 		{step: "snapshot", err: ErrProgramImportSnapshotSize, code: "snapshot", why: "The installed import is too large to keep."}, {step: "ready", err: said, code: "install", why: ""},
 		{step: "fetch", err: &harnessCutWork{work: context.Canceled, wait: ErrHarnessWaitDeadline}, code: "source", why: "It ran past its 20 minutes."},
+		{step: "snapshot", err: &harnessCutWork{work: context.Canceled, wait: ErrHarnessWaitDeadline}, minutes: 45, code: "snapshot", why: "It ran past its 45 minutes."},
 		{step: "install", err: &harnessCutWork{work: context.Canceled, wait: errHarnessWaitRunLimit}, code: "install", why: "This device ended it."},
 		{step: "install", err: context.DeadlineExceeded, code: "install", why: ""},
+		{step: "ready", err: ErrProgramImportBudget, code: "install", why: "The import has reached its monthly budget."},
+		{step: "ready", err: ErrProgramImportBudgetHeld, code: "install", why: "A call that is still under way holds what is left of the import's monthly budget."},
+		{step: "ready", err: ErrProgramImportBudgetOther, code: "install", why: "Another budget that the import's calls count against has no room left."},
 	} {
-		code, why := importSetupFailure(sample.step, sample.err)
+		code, why := importSetupFailure(&ProgramImportReference{Fields: &protocol.ImportFields{SetupMinutes: sample.minutes}}, sample.step, sample.err)
 		if step, sentence := importFailure(code); code != sample.code || why != sample.why || step == "" || sentence == "" || strings.Contains(why, "said") {
 			t.Errorf("%s with %v: %s %q %s %q", sample.step, sample.err, code, why, step, sentence)
 		}

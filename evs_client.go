@@ -95,6 +95,7 @@ type EvsClientArgs struct {
 	PeerAuthenticated bool
 	// The current store selection's typed refusal observer.
 	observeStoreMove func(error)
+	observeStoreStop func(repoId Id)
 	// Sidecar.Sign: the identity key, which signs every statement.
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
@@ -120,6 +121,12 @@ type EvsClientArgs struct {
 	// Files a Team's directory and team record where this device is to and none stands, and goes on with one it filed,
 	// until ctx ends (team_repos.go): run on each generation of the client's component. Nil runs none.
 	runTeamRepos func(ctx context.Context, client *EvsClient)
+	// Signs what a device that is gone moved into a repo again, until ctx ends (sidecar_moved_again.go): run as
+	// runTeamRepos is. Nil runs none.
+	runMovedAgain func(ctx context.Context, client *EvsClient)
+	// Files this device's RepoAdmin{add} of a merged repo that lost its last repo admin, with nobody asked. Nil is
+	// FileStatement.
+	fileMovedAdmin EvsFileStatementFunction
 	// This device's epoch pin for a §10 group it is a leaf of (KEYS-M2-23's HeadCheckGroupSource.GroupHead), which a
 	// push's sealed metadata carries for HeadCheck's epoch pins. Nil, or a group it holds none of, carries none.
 	GroupHead func(groupId Id) (*protocol.GroupHead, bool)
@@ -207,7 +214,9 @@ type EvsClient struct {
 	log         Logger
 	http        *evsHttp
 	pins        *EvsPinStore
-	verifier    *EvsVerifier
+	// what this device knows of merged repos whose EvsMoved another device has to sign again (sidecar_moved_again.go)
+	movedAgain evsMovedAgainState
+	verifier   *EvsVerifier
 
 	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
 	// type, since the extension's legs build no names.
@@ -350,10 +359,11 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
 		teamRepoFiling: make(chan struct{}, 1),
 	}
-	if args.PeerAuthenticated || args.observeStoreMove != nil {
+	if args.PeerAuthenticated || args.observeStoreMove != nil || args.observeStoreStop != nil {
 		self.http.setEndpoint(StorageEndpoint{
 			Url: args.EvsUrl, Transport: args.Transport, Token: args.ServiceToken, ForgetToken: args.ForgetServiceToken,
 			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove,
+			observeStoreStop: args.observeStoreStop,
 		})
 	}
 	self.verifier = newEvsVerifier(self)
@@ -372,6 +382,7 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 		return err
 	}
 	self.http.setEndpoint(endpoint)
+	self.pins.forgetImportAsked()
 	return nil
 }
 

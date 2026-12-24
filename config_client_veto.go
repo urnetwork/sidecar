@@ -1,0 +1,450 @@
+// The follower's side of a veto this device holds off the log (§7.9's precedence row; config_recovery_veto.go):
+//
+//	held      a veto this device signed, before it is posted (HoldOwnVeto), and each a peer's HeadCheck brought that
+//	            verifies (HoldVeto), one for a proposal. Every log this follower builds refuses by them
+//	kept      in authlog/, sealed as the log beside them, so a restart refuses too; no file while none is held
+//	refused   the log stops at the activation a, as at a fork, and the vetoes go on in HeadCheck. The follower reads on
+//	            past a in a rows-only log of its own, whose states nothing here acts on but the person's revocation of
+//	            the recovered device (RefusedAuthority)
+//	reversed  once that log undid what a changed, the log applies a and all after it, answering the fork until it stands
+//	            where the reversal was seen, so no key, wrap or push goes out on a state between
+//	settled   a veto goes once the log this device stands on closed its window, whichever way
+//
+// A device whose log starts again past a, api keeping the entries no more, judges the rows it starts at: where they
+// hold what a changed, it refuses them as it would a.
+//
+// Every leg. For the client's follower, under its followLock, but where a function says otherwise.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"sync"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// authlog/'s file of the vetoes held off the log, and its format.
+const (
+	configVetoFileName        = "vetoes"
+	configVetoDocumentVersion = 1
+	// each veto's Signed and what its activation changes, in JSON, for the most a device holds, with room
+	configVetoDocumentMaxByteCount = 4 * 1024 * 1024
+)
+
+// The file does not decode as this format, or is another network's.
+var errConfigVetoDocument = errors.New("config client: the vetoes authlog/ holds do not decode")
+
+// authlog/'s file.
+type configVetoDocument struct {
+	Version   int                 `json:"version"`
+	NetworkId Id                  `json:"network_id"`
+	Vetoes    []*configVetoRecord `json:"vetoes"`
+}
+
+// One veto held: configHeldVeto's fields.
+type configVetoRecord struct {
+	ProposalId      []byte                  `json:"proposal_id"`
+	Signed          []byte                  `json:"signed"`
+	At              uint64                  `json:"at"`
+	Own             bool                    `json:"own,omitempty"`
+	Late            bool                    `json:"late,omitempty"`
+	MemberId        Id                      `json:"member_id"`
+	SidecarId       *Id                     `json:"sidecar_id,omitempty"`
+	RecoverySigners [][]byte                `json:"recovery_signers,omitempty"`
+	Changes         []configAuthorityChange `json:"changes,omitempty"`
+}
+
+// authlog/ keeps no state between an activation this device refused and its reversal; the write is due (saveDue).
+var errConfigReversalAhead = errors.New("config client: the log stands before the reversal of an activation it refused")
+
+// The vetoes a client holds and the authlog/ it keeps them in.
+type configVetoKeeper struct {
+	held configHeldVetoes
+
+	// one write at a time, and the store it goes to: a person's veto is kept while a follow runs
+	storeLock sync.Mutex
+	store     SidecarStore
+	// the store holds a file, or may
+	stored bool
+	// the last write failed, so the next follow writes again
+	due bool
+}
+
+// A recovery this device has to tell its person of, whose own window's item does not (§7.9's precedence row).
+type ConfigRecoveryAlarm struct {
+	ProposalId []byte
+	// The member whose recovery key signed it, and the device it admitted, nil for another authority statement.
+	MemberId  Id
+	SidecarId *Id
+	// a: where it took effect, from which a revocation of that device has to reach.
+	Position uint64
+	// This device refuses it and stands before it, holding a veto; false where it applied it and learned of a valid
+	// veto after.
+	Refused bool
+
+	// the state this device stands on, or where it stands on none the one past the recovery: who the device is there
+	state *ConfigState
+}
+
+// What the client reads past an activation its log refused.
+type configRefusedRecovery struct {
+	fork *ConfigForkError
+	veto *configHeldVeto
+	// rows-only, from the refusing log's own state on; nil where a start met the activation and until the first read
+	log *ConfigLog
+	// the alarm went out
+	alarmed bool
+}
+
+// The newest state past a refused activation, for the revocation that reverses it.
+type configRefusedView struct {
+	fork  *ConfigForkError
+	state *ConfigState
+}
+
+// The vetoes authlog/ holds, taken before the log is restored. A file that does not decode is reported and left.
+func (self *ConfigClient) restoreVetoes() error {
+	keeper := &self.vetoes
+	keeper.store = self.args.Store
+	if keeper.store == nil {
+		return nil
+	}
+	reader, err := keeper.store.Open(configVetoFileName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	encoded, err := io.ReadAll(io.LimitReader(reader, configVetoDocumentMaxByteCount+1))
+	if err != nil {
+		return err
+	}
+	document := &configVetoDocument{}
+	if configVetoDocumentMaxByteCount < len(encoded) || json.Unmarshal(encoded, document) != nil ||
+		document.Version != configVetoDocumentVersion || document.NetworkId != self.args.NetworkId {
+		return errConfigVetoDocument
+	}
+	for _, record := range document.Vetoes {
+		if record == nil || len(record.ProposalId) != sha256.Size {
+			return errConfigVetoDocument
+		}
+		if _, err := keeper.held.add(&configHeldVeto{
+			proposalId: [sha256.Size]byte(record.ProposalId), signed: record.Signed, at: record.At, own: record.Own, late: record.Late,
+			memberId: record.MemberId, sidecarId: record.SidecarId, recoverySigners: record.RecoverySigners, changes: record.Changes,
+		}, 0); err != nil {
+			return err
+		}
+	}
+	keeper.stored = true
+	return nil
+}
+
+// Writes the held vetoes to authlog/, or removes their file once none is held. No store keeps nothing. Safe beside the
+// follower.
+func (self *ConfigClient) saveVetoes() error {
+	keeper := &self.vetoes
+	keeper.storeLock.Lock()
+	defer keeper.storeLock.Unlock()
+	if keeper.store == nil {
+		return nil
+	}
+	err := func() error {
+		// read under the store's lock, so the newest write holds the newest vetoes
+		held := keeper.held.all()
+		if len(held) == 0 {
+			if !keeper.stored {
+				return nil
+			}
+			if err := keeper.store.Remove(configVetoFileName); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+				return err
+			}
+			keeper.stored = false
+			return nil
+		}
+		document := &configVetoDocument{Version: configVetoDocumentVersion, NetworkId: self.args.NetworkId}
+		for _, veto := range held {
+			document.Vetoes = append(document.Vetoes, &configVetoRecord{
+				ProposalId: veto.proposalId[:], Signed: veto.signed, At: veto.at, Own: veto.own, Late: veto.late,
+				MemberId: veto.memberId, SidecarId: veto.sidecarId, RecoverySigners: veto.recoverySigners, Changes: veto.changes,
+			})
+		}
+		encoded, err := json.Marshal(document)
+		if err != nil {
+			return err
+		}
+		keeper.stored = true
+		writer, err := keeper.store.Create(configVetoFileName)
+		if err != nil {
+			return err
+		}
+		defer writer.Close()
+		if _, err := writer.Write(encoded); err != nil {
+			return err
+		}
+		return writer.Commit()
+	}()
+	keeper.due = err != nil
+	if err != nil {
+		self.log.Warningf("[config]%s the vetoes this device holds were not kept: %v", self.args.NetworkId, err)
+	}
+	return err
+}
+
+// Writes the vetoes a failed write left out.
+func (self *ConfigClient) saveDueVetoes() {
+	due := func() bool {
+		self.vetoes.storeLock.Lock()
+		defer self.vetoes.storeLock.Unlock()
+		return self.vetoes.due
+	}()
+	if due {
+		self.saveVetoes()
+	}
+}
+
+// Keeps the vetoes in store from now on, beside the log (takeNextStore).
+func (self *ConfigClient) keepVetoesIn(store SidecarStore) {
+	func() {
+		self.vetoes.storeLock.Lock()
+		defer self.vetoes.storeLock.Unlock()
+		self.vetoes.store = store
+	}()
+	self.saveVetoes()
+}
+
+// Holds a veto this device signed, before it is posted, so the log refuses the activation it was to prevent whatever
+// became of it on the way (§7.9's precedence row). late says that this device had its whole window before it signed: such
+// a veto closes the window where it still lands, and else came too late, so the log applies the activation. The error is
+// ConfigLog.HoldVeto's, or the store's, the veto held in memory all the same. Safe for concurrent use: it waits for no
+// follow.
+func (self *ConfigClient) HoldOwnVeto(signedVeto []byte, late bool) error {
+	log := self.configLog.Load()
+	if log == nil {
+		return ErrConfigClientClosed
+	}
+	changed, err := log.holdVeto(signedVeto, true, late, 0)
+	if err != nil || !changed {
+		return err
+	}
+	return self.saveVetoes()
+}
+
+// HeadCheckAuthSource's HoldVeto: a peer's veto verified and held as §7.9's precedence row says (ConfigLog.HoldVeto).
+// One this device first verifies after it applied the activation raises its alarm.
+func (self *ConfigClient) HoldVeto(ctx context.Context, signedVeto []byte) error {
+	self.followLock.Lock()
+	defer self.followLock.Unlock()
+	log := self.configLog.Load()
+	if log == nil {
+		return ErrConfigClientClosed
+	}
+	changed, err := log.holdVeto(signedVeto, false, false, self.settings.MaxHeldVetoCount)
+	if errors.Is(err, ErrConfigVetoLate) {
+		self.alarmLateVeto(log.State(), signedVeto)
+	}
+	if err != nil || !changed {
+		return err
+	}
+	return self.saveVetoes()
+}
+
+// Tells the person of a recovery this device applied and a peer's valid veto refused.
+func (self *ConfigClient) alarmLateVeto(state *ConfigState, signedVeto []byte) {
+	if self.args.RecoveryAlarm == nil {
+		return
+	}
+	proposalId, ok := configVetoProposalId(signedVeto)
+	if !ok {
+		return
+	}
+	if window, ok := state.RecoveryWindow(proposalId); ok && window.Closed == ConfigProposalActivated {
+		self.args.RecoveryAlarm(&ConfigRecoveryAlarm{
+			ProposalId: proposalId, MemberId: window.MemberId, SidecarId: window.SidecarId, Position: window.ClosedAt, state: state,
+		})
+	}
+}
+
+// HeadCheckAuthSource's Vetoes: the Signed RecoveryVetoes this device holds off the log, newest last, at most
+// HeadCheckMaxVetoCount, its own before peers'. One it signed too late is no reason for a peer to refuse anything.
+func (self *ConfigClient) Vetoes() [][]byte {
+	vetoes := [][]byte{}
+	for _, own := range []bool{false, true} {
+		for _, veto := range self.vetoes.held.all() {
+			if !veto.late && veto.own == own {
+				vetoes = append(vetoes, bytes.Clone(veto.signed))
+			}
+		}
+	}
+	return vetoes[max(0, len(vetoes)-HeadCheckMaxVetoCount):]
+}
+
+// Lets go of each veto whose window the log this device stands on closed, once that log is kept, so a restart meets no
+// activation it refuses again without the veto it refused it by.
+func (self *ConfigClient) settleVetoes(state *ConfigState) {
+	if self.saveDue {
+		return
+	}
+	if dropped := self.vetoes.held.drop(func(veto *configHeldVeto) bool { return veto.settled(state) }); 0 < len(dropped) {
+		self.saveVetoes()
+	}
+}
+
+// Whether the follows may go on past fork, an activation this device refused: reads the log past it, as far as api
+// serves it, and once that reversed the activation lets this device's log apply it. False, with this device standing
+// where it stood, for any other fork, while the activation holds, and where the read fails.
+func (self *ConfigClient) passRefused(ctx context.Context, fork *ConfigForkError) bool {
+	if fork == nil || fork.Refused == nil {
+		return false
+	}
+	refused := self.refused
+	if refused == nil || refused.fork != fork {
+		veto := self.vetoes.held.of(fork.Refused)
+		if veto == nil {
+			// the veto it was refused by is gone: nothing left to refuse by
+			veto = &configHeldVeto{}
+			self.log.Errorf("[config]%s holds no veto of the activation it refused at %d", self.args.NetworkId, fork.N)
+		}
+		refused = &configRefusedRecovery{fork: fork, veto: veto}
+		if log := self.configLog.Load(); log != nil && log.stopped() == fork {
+			refused.log = log.copyRowsOnly()
+		}
+		self.refused = refused
+	}
+	if refused.log != nil && refused.log.stopped() != nil {
+		// what was served past the activation forked for itself: alarmed then, and read again by the next start alone
+		return false
+	}
+	if _, err := self.followRowsOnly(ctx, refused.log, func(log *ConfigLog) error {
+		refused.log = log
+		return nil
+	}); err != nil {
+		self.log.Infof("[config]%s the log past the activation refused at %d was not read: %v", self.args.NetworkId, fork.N, err)
+		return false
+	}
+	if refused.log == nil {
+		return false
+	}
+	state := refused.log.State()
+	if state.n < fork.N {
+		return false
+	}
+	self.refusedView.Store(&configRefusedView{fork: fork, state: state})
+	// where it took effect: at the fork, or for one a base had folded, where the rows say the device was admitted
+	position := fork.N
+	if fork.refusedAtBase && refused.veto.sidecarId != nil {
+		if row := state.sidecars[*refused.veto.sidecarId]; row != nil {
+			position = row.GetAdmittedAt()
+		}
+	}
+	if !refused.alarmed && self.args.RecoveryAlarm != nil {
+		refused.alarmed = true
+		standing := self.State()
+		if standing == nil {
+			standing = state
+		}
+		self.args.RecoveryAlarm(&ConfigRecoveryAlarm{
+			ProposalId: bytes.Clone(fork.Refused), MemberId: refused.veto.memberId, SidecarId: refused.veto.sidecarId, Position: position,
+			Refused: true, state: standing,
+		})
+	}
+	if !refused.veto.undone(state, position) || self.vetoes.held.anyStands(state) {
+		return false
+	}
+	through := state.Pin()
+	self.log.Infof("[config]%s the log reversed by %d the activation refused at %d, and this device goes on", self.args.NetworkId, through.GetVersion(), fork.N)
+	if log := self.configLog.Load(); log != nil {
+		log.passRefused(fork, through)
+	}
+	self.vetoes.held.pass(state)
+	self.startFork.CompareAndSwap(fork, nil)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// no log this device stands on ends below the reversal or off its chain there
+		self.raiseFloorWithLock(through)
+	}()
+	self.refused, self.passed = nil, &configVetoPassing{fork: fork, through: through}
+	self.refusedView.Store(nil)
+	return true
+}
+
+// The fork of a start at a base whose rows hold an activation this device holds a veto of, nil where they hold none.
+func (self *ConfigClient) refusedStart(started *ConfigLog) *ConfigForkError {
+	state := started.State()
+	veto := self.vetoes.held.refusesState(state)
+	if veto == nil || state.base == nil {
+		return nil
+	}
+	chain, _ := state.chainAt(state.base.n)
+	return &ConfigForkError{
+		N: state.base.n, RemoteChain: chain, Refused: bytes.Clone(veto.proposalId[:]), refusedAtBase: true,
+		Reason: "a recovery this device holds a valid veto of took effect before this base",
+	}
+}
+
+// The state past the activation this device refuses, nil while it refuses none. Safe for concurrent use.
+func (self *ConfigClient) refusedState() *ConfigState {
+	view, fork := self.refusedView.Load(), self.Fork()
+	if view == nil || view.fork != fork {
+		return nil
+	}
+	return view.state
+}
+
+// The recovery this device refuses and stands before, for a person's status; nil while it refuses none. Safe for
+// concurrent use.
+func (self *ConfigClient) Refusal() *ConfigRecoveryAlarm {
+	fork := self.Fork()
+	if fork == nil || fork.Refused == nil {
+		return nil
+	}
+	refusal := &ConfigRecoveryAlarm{ProposalId: bytes.Clone(fork.Refused), Position: fork.N, Refused: true}
+	if veto := self.vetoes.held.of(fork.Refused); veto != nil {
+		refusal.MemberId, refusal.SidecarId = veto.memberId, veto.sidecarId
+	}
+	return refusal
+}
+
+// Waits until this device refuses no recovery. Safe for concurrent use.
+func (self *ConfigClient) awaitRefusalEnd(ctx context.Context) error {
+	for {
+		_, changed := self.stopped.Get()
+		if self.Refusal() == nil {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.ctx.Done():
+			return ErrConfigClientClosed
+		}
+	}
+}
+
+// The proposal a Signed RecoveryVeto names, false for bytes that are none.
+func configVetoProposalId(signedVeto []byte) ([]byte, bool) {
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(signedVeto, signed); err != nil {
+		return nil, false
+	}
+	message, err := ParseConfigStatement(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_RECOVERY_VETO, signed.GetBody())
+	if err != nil {
+		return nil, false
+	}
+	veto, ok := message.(interface{ GetProposalId() []byte })
+	if !ok || len(veto.GetProposalId()) != sha256.Size {
+		return nil, false
+	}
+	return bytes.Clone(veto.GetProposalId()), true
+}

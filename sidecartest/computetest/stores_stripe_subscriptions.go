@@ -622,6 +622,31 @@ func (self *FakeStripe) AddSubscription(customer string, product string, unitAmo
 	return subscription.id, nil
 }
 
+// Puts card on subscriptionId's subscription as its default, as its payer does on Stripe's page: what its next invoice
+// is paid with.
+func (self *FakeStripe) SetSubscriptionCard(subscriptionId string, card *FakeStripeCard) error {
+	if card == nil || card.Label == "" {
+		return fmt.Errorf("%w: a card needs a label", ErrFakeStoreState)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	subscription := self.subscriptionWithLock(subscriptionId)
+	if subscription == nil {
+		return ErrFakeStoreUnknown
+	}
+	method := &fakeStripePaymentMethod{
+		id:          self.newIdWithLock("pm"),
+		created:     self.clock.Now().Unix(),
+		customer:    subscription.customer,
+		card:        &FakeStripeCard{Label: card.Label, Behavior: card.Behavior},
+		fingerprint: self.fingerprint(card),
+		last4:       self.last4(card),
+	}
+	self.paymentMethods = append(self.paymentMethods, method)
+	subscription.paymentMethod = method.id
+	return nil
+}
+
 // subscriptionId's subscription as Stripe renders it, nil for none.
 func (self *FakeStripe) Subscription(subscriptionId string) map[string]any {
 	self.stateLock.Lock()

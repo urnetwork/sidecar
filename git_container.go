@@ -265,7 +265,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	if fetch != "" {
 		result.Stderr += fetch + "\n"
 	}
-	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
+	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount, self.harness.checkedText)
 	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
 }
 

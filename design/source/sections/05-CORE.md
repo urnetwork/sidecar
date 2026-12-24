@@ -263,6 +263,9 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // status, never the migration bar
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
+	MovingRepo      string // a repo whose branches come over from a store that left this device, which its file
+	                       // changes wait for (§11.13.1's left row); "": none
+	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
 	HolderReachable bool   // the holder answered within Storage.HolderRetryInterval
 	MigrationBytes  int64  // local content outside the current store, which the migration bar shows; 0: no bar
 	Migrations      int    // migrations listed (5.8's storage.migrations), the bar's count
@@ -783,9 +786,12 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          to it (5.9); every member device shows recovery_window while an authority statement with a
          recovery-key signature is pending, from
          §7.9's window start p, and raises recovery_unseen if it activates less than 72 h minus 10
-         min after the device applied p, or if the device first verifies a valid veto only after
+         min after the device applied p, or though the person vetoed it there, the veto never having
+         landed, or if the device first verifies a valid veto only after
          applying the activation; each device that may revoke the recovered device then offers its
-         revocation (§7.9); every admitted sidecar raises head_alarm for each of §6.4's alarms:
+         revocation (§7.9); an answer whose statement was refused, or lapsed before it landed, is no
+         answer: the device asks its person again, under a new approval id; every admitted
+         sidecar raises head_alarm for each of §6.4's alarms:
          FORK, PROOF OF WITHHOLDING, an UNVERIFIED pin, and no consistent witness (5.4)
 reads    every admitted sidecar, ephemeral ones included, reads the config repo and, in a team
            network, the directory (owner decisions 6, 171; §8.6's ceiling excepts both)
@@ -1001,7 +1007,9 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
                     last read), at most HeadReadRecordCount = 16,384 a network, least recently used out
-                    (owner decision 209)
+                    (owner decision 209); and the two newest config heads this device verified for a base, so
+                    one that starts again while its Community store's holder is away still knows the network's
+                    policy, by which its agents' reads of the cache are judged (D-MCP-36)
     search/<repo_id>/<ref_id>/  file class search: the index files this device keeps, as the sealed evs
                     records it fetched, and their derived data (below); never a query, hit or cursor
     search.state    file class search: the search state that is not derived (below)

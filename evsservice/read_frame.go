@@ -218,7 +218,8 @@ func (self *readStream) missing(kind protocol.EvsReadObjectKind, id []byte, numb
 	return self.frame(&protocol.EvsReadFrame{Object: &protocol.EvsReadObject{Kind: kind, Id: id, Number: number, Missing: true}})
 }
 
-// Round 2's objects, in the request's order: slots, maps, log pages, push records, then segment ranges.
+// Round 2's objects, in the request's order: slots, maps, log pages, push records, segment ranges, then
+// the repo's import (migrate_imported.go).
 func (self *readAttempt) streamObjects(stream *readStream) bool {
 	engine := self.engine
 	body := self.body
@@ -258,6 +259,10 @@ func (self *readAttempt) streamObjects(stream *readStream) bool {
 		if !self.streamRange(stream, readRange, false) {
 			return false
 		}
+	}
+	if body.GetImported() {
+		object, err := self.cluster.Get(sidecar.WithBlobClientPaced(self.ctx), ReseedImportKey(self.repoId))
+		return self.streamObject(stream, protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, self.repoId.Bytes(), 0, object, err)
 	}
 	return true
 }

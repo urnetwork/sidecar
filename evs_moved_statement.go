@@ -14,7 +14,8 @@
 //	         says
 //	whole    a whole move needs none: its pins lie in the log it carries (D-EVS-82)
 //
-// A legacy EvsMoved without a signed pin is still judged at the newest state.
+// A legacy EvsMoved without a signed pin is still judged at the newest state, and so is one a reader is served whose pin
+// lies before what the reader retains.
 //
 // The migrate route verifies the driver's boundary against the destination's staged head and migration.
 
@@ -356,8 +357,30 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 			return nil, fmt.Errorf("%w: an EvsMoved by a non-admin at its pin", ErrEvsStatementRefused)
 		}
 		state = at
-	} else if !EvsRepoAdminIn(state, repoId, boundary.SignerId) {
+	} else if !EvsRepoAdminStands(state, repoId, boundary.SignerId) {
 		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrEvsStatementRefused)
+	}
+	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
+		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrEvsStatementRefused, err)
+	}
+	return boundary, nil
+}
+
+// The boundary of an EvsMoved that VerifyEvsMoved refused for its pin alone, which lies before what state retains. The
+// merge was judged at that pin when it filed the EvsMoved, and a reader keeps a boundary in memory alone, so after a
+// start past a new base the merged history would be refused as a fork for good. The signer vouches for it while it is a
+// repo admin now, as for an EvsMoved that names no pin: that admin could sign one at a retained pin. One whose device is
+// revoked could not, though the repo's rows go on naming it, so another repo admin signs it again (evs_moved_again.go).
+func verifyEvsMovedPruned(state GkmAuthView, signedBytes []byte, refId Id) (*EvsMovedBoundary, error) {
+	signed, boundary, err := parseEvsMoved(signedBytes)
+	if err != nil {
+		return nil, err
+	}
+	if boundary.RefId != refId {
+		return nil, fmt.Errorf("%w: an EvsMoved of another ref", ErrEvsStatementRefused)
+	}
+	if !EvsRepoAdminStands(state, boundary.RepoId, boundary.SignerId) {
+		return nil, fmt.Errorf("%w: an EvsMoved pinned before what the reader retains, by one that is no repo admin now", ErrEvsStatementRefused)
 	}
 	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
 		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrEvsStatementRefused, err)
@@ -374,6 +397,9 @@ func (self *EvsVerifier) AcceptMoved(signedBytes []byte, repoId Id, refId Id) (*
 		return nil, err
 	}
 	boundary, err := VerifyEvsMoved(state, signedBytes, repoId, refId)
+	if errors.Is(err, ErrGkmAuthNotRetained) {
+		boundary, err = verifyEvsMovedPruned(state, signedBytes, refId)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +443,8 @@ func (self *evsMovedBoundaries) boundary(repoId Id, refId Id) *EvsMovedBoundary 
 }
 
 // Keeps boundary, or answers the one already kept for its ref: a second one with another head is refused, since a
-// merge's history has one boundary per ref.
+// merge's history has one boundary per ref. One of the same head that another repo admin signed again (§11.13.1's vouch
+// row) takes its place with all that was proved of the history, so that later reads find the bytes served kept.
 func (self *evsMovedBoundaries) keep(boundary *EvsMovedBoundary) (*EvsMovedBoundary, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -426,7 +453,12 @@ func (self *evsMovedBoundaries) keep(boundary *EvsMovedBoundary) (*EvsMovedBound
 		if kept.Version != boundary.Version || kept.Chain != boundary.Chain {
 			return nil, fmt.Errorf("%w: a second EvsMoved of the ref with another head", ErrEvsStatementRefused)
 		}
-		return kept, nil
+		if bytes.Equal(kept.Signed, boundary.Signed) {
+			return kept, nil
+		}
+		boundary.vouch = kept.vouch
+		self.refs[ref] = boundary
+		return boundary, nil
 	}
 	boundary.vouch = &evsMovedVouch{}
 	self.refs[ref] = boundary

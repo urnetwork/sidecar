@@ -264,7 +264,7 @@ func CheckImportRuntimeFixture(t *testing.T, store *ProgramStore, ref *ProgramIm
 		scope.enclaveId.String() != ref.Enclave || sc.ProgramImportWrites() != scope {
 		t.Fatal("lost the verified import runtime")
 	}
-	if !scope.owner(ownerId) || scope.owner(NewId()) {
+	if !scope.owner(t.Context(), ownerId) || scope.owner(t.Context(), NewId()) {
 		t.Fatal("the runtime does not know its person's device")
 	}
 	if _, err := runtime.ImportRuntimeSettings(t.Context(), ref, gate.networkId, ownerId, host, gate.clock); err == nil {

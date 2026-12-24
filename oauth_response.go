@@ -362,7 +362,7 @@ type ServiceCallDetails struct {
 }
 
 // A read's result (see the file header): untrusted, its run already tainted.
-func serviceReadResult(call *ServiceCall, answer *serviceAnswer, mask *serviceMask, settings *OauthSettings) (*HarnessToolResult, error) {
+func serviceReadResult(call *ServiceCall, answer *serviceAnswer, mask *serviceMask, check func(text string) string, settings *OauthSettings) (*HarnessToolResult, error) {
 	tree, text, mediaType, err := serviceBody(answer, mask)
 	if err != nil {
 		return nil, serviceRefusal(ServiceCodeUnsupportedContent, err, "a body that is neither JSON nor text")
@@ -408,6 +408,11 @@ func serviceReadResult(call *ServiceCall, answer *serviceAnswer, mask *serviceMa
 	}
 	if shown != "" {
 		count := utf8.RuneCountInString(shown)
+		if settings.ModelBodyMaxCharacterCount < count {
+			// the live check of the finished text could not tell the beginning of a value the person hid
+			shown = check(shown)
+			count = utf8.RuneCountInString(shown)
+		}
 		if maxCount := settings.ModelBodyMaxCharacterCount; maxCount < count {
 			fmt.Fprintf(&told, "body: the first %d of %d characters\n", maxCount, count)
 			shown = string([]rune(shown)[:maxCount])

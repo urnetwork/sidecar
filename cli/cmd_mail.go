@@ -243,7 +243,13 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return sidecar.NewDaemonMailStatus(status), nil
+				reply := sidecar.NewDaemonMailStatus(status)
+				// mail this device keeps itself: one that reads another's serves no mail app
+				network, hosts := target.(*urDaemonNetwork)
+				if own, ok := client.(*sidecar.MailClient); ok && hosts && network.daemon != nil {
+					reply.MailApps = network.daemon.MailApps(own)
+				}
+				return reply, nil
 			},
 		},
 	}
@@ -361,6 +367,9 @@ func formatUrMailStatus(reply *urMailStatusReply) []string {
 	}
 	if reply.IndexerNotice != nil {
 		lines = append(lines, "note:       "+sidecar.HarnessSanitizeLine(reply.IndexerNotice.Text()))
+	}
+	for _, app := range reply.MailApps {
+		lines = append(lines, "mail app:   "+sidecar.HarnessSanitizeLine(app.Text()))
 	}
 	return lines
 }

@@ -51,6 +51,9 @@ type HarnessDeadlineSettings struct {
 	IdleWait time.Duration `settings:"zero"`
 	// How many times idle cores may run the whole test in one first pass; zero never does.
 	IdleTestCount int `settings:"zero"`
+	// The most bytes the original tests' names and digests take in the run's journal. A run with more of them is held to
+	// them until the daemon restarts.
+	PinnedTestByteCount int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
@@ -140,6 +143,8 @@ type harnessRecordedDeadline struct {
 	Scope    *agentWorkIntent `json:"admitted_scope,omitempty"`
 	Limit    time.Time        `json:"parent_limit,omitzero"`
 	Skeleton bool             `json:"skeleton_working,omitempty"`
+	// What the prompt that started this clock pinned, nil on every later change of the clock.
+	Pins *harnessRecordedPins `json:"pins,omitempty"`
 }
 
 // Writes can arrive while a response streams. Serialize deadline entries
@@ -296,7 +301,8 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	self.resetDelivery()
 	if input.wake {
 		// the agent has worked since the run started, so only what was pinned then is the original
-		self.delivery.checkout, self.delivery.protected = pinned.checkout, pinned.protected
+		self.delivery.checkout, self.delivery.protected, self.delivery.unread = pinned.checkout, pinned.protected, pinned.unread
+		self.delivery.asked = pinned.asked
 	}
 	state.scope, state.laterTaken = nil, 0
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
@@ -547,6 +553,8 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 	slices.SortStableFunc(nodes, func(a, b *HarnessJournalNode) int {
 		return cmp.Compare(a.recordSequence, b.recordSequence)
 	})
+	self.resetDelivery()
+	var pins *harnessRecordedPins
 	for _, node := range nodes {
 		entry := node.Entry
 		var kind string
@@ -594,9 +602,15 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		}
 		self.deadline.scope, self.deadline.limit, self.deadline.skeleton = reading.Scope, reading.Limit, reading.Skeleton
 		self.deadline.current = reading.HarnessDeadline
+		if reading.Pins != nil {
+			pins = reading.Pins
+		}
 		if !reading.FirstReady.IsZero() {
 			self.delivery.notified = true
 		}
+	}
+	if self.deadline.current.Revision != 0 {
+		self.restorePins(pins)
 	}
 	// Retain cut provenance on replay. Do not infer any new authority
 	// from the model's most recent optional list.

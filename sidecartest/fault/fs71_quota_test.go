@@ -580,6 +580,8 @@ func TestFs71QuotaObserveCountsReplacedContentUntilDeletesTurnOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	batchCount := len(world.host.Quota.Batches())
+	// the pass leaves what was replaced in the last two minutes, which a reader in flight may still read
+	world.clock.Advance(2 * time.Minute)
 	swept, err := sweep.TurnOnPass(world.ctx, "meta-1", world.repoId, time.Time{})
 	if err != nil || swept.DeletedCount != 1 || swept.FreedByteCount != 3000 || world.stored(s1) {
 		t.Fatalf("the turn-on pass: %+v, %v, s1 stored %t", swept, err, world.stored(s1))

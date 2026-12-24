@@ -96,8 +96,8 @@ func (self *harnessJobs) unread(limit int) []harnessUnreadJob {
 	notices := make([]harnessUnreadJob, 0, len(ids))
 	for _, id := range ids {
 		view, untrusted := self.idJobs[id].viewWithLock()
-		view.Result = harnessJobExcerpt(view.Result, limit)
-		view.SoFar = harnessJobExcerpt(view.SoFar, limit)
+		view.Result = self.idJobs[id].excerpt(view.Result, limit)
+		view.SoFar = self.idJobs[id].excerpt(view.SoFar, limit)
 		data, err := json.Marshal(view)
 		if err == nil {
 			notices = append(notices, harnessUnreadJob{id: id, text: "Job result\n" + string(data), untrusted: untrusted})

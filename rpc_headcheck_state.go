@@ -91,6 +91,8 @@ type HeadFork struct {
 	// The peer whose pin forks, or the prover a proof's fork names. Nil for a fork no peer showed, as
 	// ConfigLog's own.
 	PeerId *Id
+	// The log's own refusal of a recovery it holds a veto of (§7.9's precedence row), which ends once the log goes on.
+	Refused bool
 }
 
 // The fields HeadCheck and HeadCheckResult share (§6.5: the same fields and numbers), as their

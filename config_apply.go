@@ -92,6 +92,11 @@ type ConfigForkError struct {
 	// faulty build's. The log applies on, but answers this as its fork until a base past N applies, so nothing acts on
 	// the re-derived state before the network's next base confirms its rows and its verdicts.
 	Rederiving bool
+	// The proposal whose activation this reader refuses, holding a valid veto of it (§7.9's precedence row): the stop
+	// ends once the log past N reverses that activation. Nil for every other fork.
+	Refused []byte
+	// N is a base whose rows hold that activation, its own entry not among those served
+	refusedAtBase bool
 }
 
 // The position and both digests, which HeadCheck's alarm carries; a hold's position and the features it lacks.
@@ -101,6 +106,9 @@ func (self *ConfigForkError) Error() string {
 	}
 	if self.UpgradeRequired != 0 {
 		return fmt.Sprintf("%s at %d: %s (%s)", ErrConfigUpgradeRequired, self.N, self.Reason, self.UpgradeRequired)
+	}
+	if self.Refused != nil {
+		return fmt.Sprintf("%s at %d: %s, and this device goes no further until the log reverses that (%x)", ErrConfigFork, self.N, self.Reason, self.RemoteChain[:8])
 	}
 	return fmt.Sprintf("%s at %d: %s (local %x, remote %x)", ErrConfigFork, self.N, self.Reason, self.LocalChain[:8], self.RemoteChain[:8])
 }
@@ -316,8 +324,10 @@ type ConfigLog struct {
 	rowsOnly bool
 	// the states StateAt serves, shared with every state this log makes (config_state_at.go)
 	history *configStateHistory
-	// the valid vetoes this device holds off the log, by proposal, with each one's at.version (HoldVeto)
-	heldVetoes map[[sha256.Size]byte]uint64
+	// the valid vetoes this device holds off the log (HoldVeto), its follower's where one builds this log
+	vetoes *configHeldVetoes
+	// the activation this log refused and goes on past, the log having reversed it, under stateLock; nil for none
+	passing *configVetoPassing
 	// the authorization features this release implements (AuthFeaturesImplemented), which a base's bits are held to:
 	// a bit outside them holds the log at that base (§16.6's hold). An internal test may set a log's own
 	authFeatures AuthFeature
@@ -375,6 +385,7 @@ func newConfigLog(settings *ConfigLogSettings, genesis *bridge.Genesis, genesisC
 		keptFrom:      1,
 		baseRows:      map[[sha256.Size]byte][]byte{},
 		authFeatures:  AuthFeaturesImplemented(),
+		vetoes:        &configHeldVetoes{},
 	}
 	self.history = newConfigStateHistory(settings, networkId, self.log)
 	state := &ConfigState{
@@ -441,18 +452,23 @@ func (self *ConfigLog) Pin() *bridge.AuthPin {
 	return self.state.Load().Pin()
 }
 
-// The fork that stopped this log, or nil: a hold too, and a re-derivation's wait while it lasts, which stop every path
-// that acts on the log as a fork does. Safe for concurrent use.
+// The fork that stopped this log, or nil: a hold too, a re-derivation's wait while it lasts, and a refused activation
+// until the log stands at its reversal, which stop every path that acts on the log as a fork does. Safe for concurrent
+// use.
 func (self *ConfigLog) Fork() *ConfigForkError {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.fork != nil {
 		return self.fork
 	}
+	if self.passing != nil && self.state.Load().n < self.passing.through.GetVersion() {
+		return self.passing.fork
+	}
 	return self.rederive
 }
 
-// The stop this log applies nothing past, a fork or a hold, never a re-derivation's wait. Safe for concurrent use.
+// The stop this log applies nothing past, a fork or a hold, never a re-derivation's wait or a refused activation the log
+// reversed. Safe for concurrent use.
 func (self *ConfigLog) stopped() *ConfigForkError {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -612,6 +628,13 @@ func (self *ConfigLog) applyEntry(entry *bridge.AuthEntry, entryBytes []byte, ro
 	case !bytes.Equal(entry.GetPrevChain(), state.chain[:]):
 		return ConfigVerdict{}, self.stopAtFork(&ConfigForkError{
 			N: entry.GetN(), RemoteChain: chain, Entry: bytes.Clone(entryBytes), Reason: "prev_chain is not this reader's A_{n-1}",
+		})
+	}
+
+	if passing := self.passingRefused(); passing != nil && entry.GetN() == passing.through.GetVersion() && !bytes.Equal(chain[:], passing.through.GetChain()) {
+		return ConfigVerdict{}, self.stopAtFork(&ConfigForkError{
+			N: entry.GetN(), LocalChain: [sha256.Size]byte(passing.through.GetChain()), HasLocalChain: true, RemoteChain: chain, Entry: bytes.Clone(entryBytes),
+			Reason: "not the entry at which this reader saw the activation it refused reversed",
 		})
 	}
 

@@ -16,7 +16,8 @@
 //	         writes the same bytes once more, a version and nothing else
 //	git      before a repo's files: each branch with a push waiting comes whole, with its history, out of the bare
 //	         repository its mount kept (evs_local_leave.go), and the pushes then end committed. One that cannot, for
-//	         its commits name git-lfs objects this device never had, say, stays
+//	         its commits name git-lfs objects this device never had, say, stays. One that cannot come yet, on a full
+//	         disk, say, has the files of its own repo wait and no other repo's
 //	ends     a change of the list each device keeps of what it listens on: every device writes its own again in the store
 //	         it uses, so the one for the store left is of no use to anyone
 //	stays    everything else the queue holds for the store left: a tag, a change of a mailbox or another repo the network
@@ -64,6 +65,19 @@ type evsQueueLeftRepo struct {
 	GitDone bool `json:"git_done,omitempty"`
 }
 
+// What err, a pass's, says of the repo that waits.
+func evsQueueLeftWhy(err error) string {
+	// EvsGitExitError, which the legs without git have not
+	exit := (interface{ timedOut() bool })(nil)
+	switch {
+	case storeDiskFull(err):
+		return StorageMovingDiskFull
+	case errors.As(err, &exit) && exit.timedOut():
+		return StorageMovingSlow
+	}
+	return StorageMovingAgain
+}
+
 // What becomes of a repo's changes as the store leaves (the file header's rows).
 type evsQueueLeftFate int
 
@@ -81,9 +95,15 @@ type evsQueueGitCarrier interface {
 	carryGit(ctx context.Context, islandRepoId Id, records []*evsQueueRecord) error
 }
 
+// What the repo is called on the island: its name, and one that had none is called after the repo it was, or nothing
+// would show the person where its changes are.
+func (self *evsQueueLeftRepo) islandName() string {
+	return cmp.Or(self.Name, "changes of "+self.RepoId.String()[:8])
+}
+
 // Whether record waits for the store with genesis.
 func evsQueueWaitsFor(record *evsQueueRecord, genesis [sha256.Size]byte) bool {
-	return record.State == EvsQueueWaiting && record.Source != nil && record.Source.GenesisSha256 == genesis
+	return record.State == EvsQueueWaiting && record.Kept == nil && record.Source != nil && record.Source.GenesisSha256 == genesis
 }
 
 // Whether record is a change that goes onto the island: a file change of main or a git push of a branch, made for the
@@ -213,8 +233,12 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 	}
 	if left.GenesisSha256 == genesis {
 		// this device is at that store again, where its changes are delivered as they are
+		self.leftWait.Store(nil)
 		return true, store.Remove(evsQueueLeftName)
 	}
+	// the errors of the repos whose branches cannot come yet, and what the status says of the first
+	var waits error
+	var waiting *evsQueueLeftWait
 	for _, repo := range slices.Clone(left.Repos) {
 		if !repo.Made {
 			if err := place(ctx, repo); err != nil {
@@ -227,8 +251,17 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 		}
 		if !repo.GitDone {
 			if err := self.carryLeftGit(ctx, store, left.GenesisSha256, repo); err != nil {
-				return false, err
+				if ctx.Err() != nil {
+					return false, err
+				}
+				if wait := self.leftWait.Load(); wait != nil && waiting == nil {
+					waiting = &evsQueueLeftWait{repo: wait.repo, why: evsQueueLeftWhy(err)}
+				}
+				self.leftWait.Store(waiting)
+				waits = errors.Join(waits, err)
+				continue
 			}
+			self.leftWait.Store(waiting)
 			repo.GitDone = true
 			if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
 				return false, err
@@ -252,6 +285,9 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 		}
 	}
 	self.changed()
+	if waits != nil {
+		return false, waits
+	}
 	return true, self.forgetLeft(store)
 }
 
@@ -309,6 +345,10 @@ func (self *evsQueue) carryLeftGit(ctx context.Context, store SidecarStore, gene
 	if carrier == nil {
 		// the mounts are opened after the client: the next pass finds them
 		return errEvsQueuePending
+	}
+	name := repo.islandName()
+	if wait := self.leftWait.Load(); wait == nil || wait.repo != name {
+		self.leftWait.Store(&evsQueueLeftWait{repo: name, why: StorageMovingNow})
 	}
 	err = carrier.carryGit(ctx, repo.IslandRepoId, records)
 	if errors.Is(err, errEvsQueueGitStays) {
@@ -478,6 +518,14 @@ func (self *storageLeaving) noteQueue(running *Sidecar) error {
 	})
 }
 
+// Has the store join look again at what waits for this device's own store, once the host made its evs client: a daemon
+// makes it only after its follower stands, which the pass that went over does not wait for.
+func (self *Sidecar) StoreClientsStand() {
+	if self.queueLeftWaits() {
+		self.storageJoin().signal(false)
+	}
+}
+
 // Puts what of the queue goes along onto this device's island, true once none is left.
 func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 	client := self.EvsClient()
@@ -492,9 +540,10 @@ func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 		if err != nil {
 			return err
 		}
+		name := repo.islandName()
 		// a daemon's client has no poster, so the filing is this one's own
 		args := &EvsCreateRepoArgs{
-			Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: repo.Name, Confirmed: true, FileStatement: self.fileLeftRepo,
+			Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: name, Confirmed: true, FileStatement: self.fileLeftRepo,
 		}
 		if row := state.Repo(repo.IslandRepoId); row == nil {
 			args.proposedRepoId = &repo.IslandRepoId
@@ -504,10 +553,7 @@ func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 		if _, err := client.CreateRepo(ctx, args); err != nil {
 			return err
 		}
-		if repo.Name == "" {
-			return nil
-		}
-		return self.saveRepoNames(ctx, map[Id]string{repo.IslandRepoId: repo.Name})
+		return self.saveRepoNames(ctx, map[Id]string{repo.IslandRepoId: name})
 	})
 	if err != nil && ctx.Err() == nil {
 		self.log.Warningf("[storage]the changes this device held waiting are not all in its own storage yet: %v", err)

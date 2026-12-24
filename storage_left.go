@@ -6,6 +6,9 @@
 //	what     a change of a mailbox or another repo the network makes one of, a deposit, such as a message on its way to
 //	         a colleague, a git push that evs_local_leave.go could not bring over, and the record entries sealed for a
 //	         log of the store left, each of which its log orders and its reader checks, so no other log can take one
+//	import   what an import of an older export took from the store in use and this device still held: the versions past
+//	         the export, and the changes that waited for the store it was taken from (evs_imported_aside.go), listed on
+//	         an island and on the network's store alike
 //	keeps    all of it stays on this device as it was made, and goes to that store should it be the network's again and
 //	         take this device back
 //	says     the review before the removal (StoreRemovalNotice), and afterwards the device's storage status, by count
@@ -56,6 +59,8 @@ type StorageLeftItem struct {
 	MadeMs int64
 	// its content's bytes, 0 where it is not counted
 	ByteCount int64
+	// an import of an older export took it from the store in use, and it was set aside (evs_imported_aside.go)
+	Imported bool
 }
 
 // What an export wrote.
@@ -82,6 +87,7 @@ func storageLeftKindOf(kind EvsQueueKind) StorageLeftKind {
 func storageLeftItemOf(record *evsQueueRecord, names map[string]string) *StorageLeftItem {
 	item := &StorageLeftItem{
 		Kind: storageLeftKindOf(record.Kind), RepoId: record.RepoId, Repo: names[record.RepoId.String()], Count: 1, MadeMs: record.MadeMs,
+		Imported: record.Kept != nil,
 	}
 	if record.Kind == EvsQueueKindGit {
 		item.Names = []string{string(evsQueueRefName(record.RefName))}
@@ -153,12 +159,18 @@ func (self *Sidecar) storageLeftLogs(state *ConfigState, names map[string]string
 	return slices.DeleteFunc(logs, func(log *storageLeftLog) bool { return log.item == nil }), nil
 }
 
-// The queue's changes and the record's logs that stay with a store that left this device; none where the store in use
-// is not this device's own island.
+// The queue's changes and the record's logs that stay with a store that left this device. Where the store in use is the
+// network's, what an import set aside alone (evs_imported_aside.go).
 func (self *Sidecar) storageLeft() ([]*evsQueueRecord, map[string]string, []*storageLeftLog, error) {
 	client := self.EvsClient()
-	if inUse, initialized := self.storageJoinInUse(); !initialized || inUse.Mode != StorageModeIsland || client == nil || self.StorageJoinRebinding() {
+	inUse, initialized := self.storageJoinInUse()
+	if !initialized || client == nil || self.StorageJoinRebinding() {
 		return nil, nil, nil, nil
+	}
+	if inUse.Mode != StorageModeIsland {
+		// the network's store took back an older history: what an import set aside
+		records, names, err := client.writeQueue().aside()
+		return records, names, nil, err
 	}
 	state, err := self.verifiedConfigState()
 	if err != nil {
@@ -311,10 +323,12 @@ type storageLeftUnread struct {
 	err error
 }
 
+// The words of what the content failed with.
 func (self *storageLeftUnread) Error() string {
 	return self.err.Error()
 }
 
+// Lets errors.Is and errors.As reach what the content failed with.
 func (self *storageLeftUnread) Unwrap() error {
 	return self.err
 }
@@ -400,6 +414,7 @@ type storageLeftReader struct {
 	reader io.Reader
 }
 
+// Reads on, and marks any failure but the content's end.
 func (self storageLeftReader) Read(p []byte) (int, error) {
 	n, err := self.reader.Read(p)
 	if err != nil && err != io.EOF {
@@ -527,6 +542,7 @@ type storageLeftWriter struct {
 	err    error
 }
 
+// Writes on, and keeps the last failure.
 func (self *storageLeftWriter) Write(p []byte) (int, error) {
 	n, err := self.writer.Write(p)
 	if err != nil {

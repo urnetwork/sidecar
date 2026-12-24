@@ -110,6 +110,8 @@ type StorageEndpoint struct {
 	PeerAuthenticated bool
 	// Optional observer for typed move refusals from the active store.
 	observeStoreMove func(error)
+	// Optional observer of the repos the active store refused a push of as stopped for a move.
+	observeStoreStop func(repoId Id)
 }
 
 // The log calls every client of a network's authorization log makes: the follower's reads, a statement's delta, a
@@ -294,6 +296,13 @@ func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle 
 			}
 		}
 		handle.evs.observeStoreMove = observe
+		if storageRefHosted(ref) {
+			handle.evs.observeStoreStop = func(repoId Id) {
+				if sidecar := tracker.sidecar.Value(); sidecar != nil {
+					sidecar.noteHostedRepoStopped(repoId)
+				}
+			}
+		}
 		if log, ok := handle.logClient.(*StorageLogClient); ok {
 			log.observeStoreMove = observe
 		}
@@ -302,6 +311,24 @@ func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle 
 		storageFollowedHandle(self, handle)
 	}
 	return handle
+}
+
+// Keeps, where repoId is the config repo, that the hosted store refused a push of it as stopped for a move, which a
+// hand-back of the log that never ended leaves so (storage_log_handback.go).
+func (self *Sidecar) noteHostedRepoStopped(repoId Id) {
+	state, err := self.verifiedConfigState()
+	if err != nil || !bytes.Equal(state.Genesis().GetConfigRepoId(), repoId.Bytes()) {
+		return
+	}
+	self.setHostedConfigStopped(true)
+}
+
+// Keeps whether the hosted config repo refused a push of this device's as stopped.
+func (self *Sidecar) setHostedConfigStopped(stopped bool) {
+	tracker := self.storeTracker()
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	tracker.hostedConfigStopped = stopped
 }
 
 // The refs Current and InUse, after re-reading Current.
@@ -587,9 +614,17 @@ type storageStoreTracker struct {
 	// a test's dial of a holder in place of the socket's, nil for the socket's: storage_current_remote.go's
 	// storageRemoteDial, untyped here since this file also builds on the legs that dial no store
 	remoteDial any
+	// the hosted config repo refused a push of this device's as stopped for a move, until the claim that may have left it so
+	// was looked for (storage_log_handback.go)
+	hostedConfigStopped bool
 	// what this process knows of the move it followed to the hosted store: storage_follow.go's storageFollow, untyped for the
 	// same reason
 	follow any
+}
+
+// What a tracker's follow is told as a store is left in the middle of its move, one it knew from an earlier move among them.
+type storageStoreFollower interface {
+	beginAgain()
 }
 
 // The selected reference, with whether its generation matches the originating request.
@@ -730,6 +765,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 	self.moving = moving
 	self.provisional = provisional
 	inUse = self.inUse.clone()
+	if follow, ok := self.follow.(storageStoreFollower); ok && followed != nil {
+		follow.beginAgain()
+	}
 	if storageStoreLeft != nil && (followed != nil || movedUp != nil) {
 		defer storageStoreLeft(sidecar)
 	}

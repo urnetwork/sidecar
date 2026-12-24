@@ -89,6 +89,10 @@ type SidecarStorageState struct {
 	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
 	// and to export (storage_left.go).
 	Left int
+	// A repo whose branches come over from a store that left this device, which its other changes wait for, by the name
+	// it has here, and how that goes: one of the StorageMoving values below; "" for none.
+	MovingRepo string
+	MovingWait string
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
@@ -107,6 +111,12 @@ type SidecarStorageState struct {
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
 	Restored       string
 	RestoredExport time.Time
+	// When the newest export was taken that brought a repo of the store in use back to an older history than this device
+	// had read, the zero time for none; with it how many files' later versions and undelivered changes this device keeps
+	// aside, which Left counts too, and how many it knew of and does not hold (evs_imported_aside.go).
+	ImportExport time.Time
+	ImportKept   int
+	ImportUnkept int
 }
 
 // What the store an export brought back waits for, on every leg.
@@ -117,6 +127,18 @@ const (
 	StorageRestoredWords = "words"
 	// Its log's admission of this device, which the words asked for: Recovery's window in a personal network.
 	StorageRestoredWindow = "window"
+)
+
+// How the branches of MovingRepo come over, on every leg. All but the first tell of the last try, and each is tried again.
+const (
+	// The first try goes on.
+	StorageMovingNow = "moving"
+	// git said nothing new for too long and was ended; the next try gives it twice as long.
+	StorageMovingSlow = "slow"
+	// This device's disk is full.
+	StorageMovingDiskFull = "disk_full"
+	// Another failure.
+	StorageMovingAgain = "again"
 )
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
@@ -159,6 +181,7 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 	}
 	left, right := *a, *b
 	left.Queued, right.Queued, left.Left, right.Left = 0, 0, 0, 0
+	left.MovingRepo, right.MovingRepo, left.MovingWait, right.MovingWait = "", "", "", ""
 	if (left.HolderId == nil) != (right.HolderId == nil) || (left.HolderId != nil && *left.HolderId != *right.HolderId) {
 		return false
 	}
@@ -168,7 +191,7 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 
 // Whether two states read the same.
 func storageStatesEqual(a *SidecarStorageState, b *SidecarStorageState) bool {
-	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && storageStatesEqualButQueued(a, b)
+	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && a.MovingRepo == b.MovingRepo && a.MovingWait == b.MovingWait && storageStatesEqualButQueued(a, b)
 }
 
 // Fills the fields its track owns into state, which the mode and holder already hold. With no I/O and no Sidecar
@@ -198,8 +221,10 @@ type sidecarStorageDevice struct {
 	record storageStateCache
 	// serializes storage.state's writes, outside stateLock
 	recordLock sync.Mutex
-	// the network the store components were last told is open; the run loop's alone
-	openedFor *Id
+	// the network the store components were last told is open, and the sidecar_id they were told this device has since;
+	// the run loop's alone
+	openedFor    *Id
+	identifiedAs *Id
 	// a test's app stands in for a phone on a build that is none (storage_phone_testhooks.go)
 	phoneHost bool
 	// Island pairing's engine for the open network, typed in storage_pair.go on the legs that have it.
@@ -368,7 +393,8 @@ func (self *Sidecar) StorageChanged() {
 }
 
 // A storage job ended: raises the state whatever was raised before it. The record says how a job ended a moment before the
-// job is over, so whoever read the listing between the two waits for this, and no field of the state moves any more.
+// job is over, so whoever read the listing between the two waits for this, and no field of the state moves any more. The
+// moves of a job on the holder of a store that this device follows are raised so too (storage_follow.go).
 func (self *Sidecar) storageJobEnded() {
 	state := self.StorageStatus()
 	func() {

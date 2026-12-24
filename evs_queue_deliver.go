@@ -104,7 +104,7 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 			client.log.Infof("[evs]the write queue's round: %v", err)
 		}
 		var retry <-chan time.Time
-		if err != nil || 0 < queue.waitingCount.Load() {
+		if err != nil || 0 < queue.waitingCount.Load()-queue.keptCount.Load() {
 			retry = client.clock.After(client.settings.QueueRetryInterval)
 		}
 		select {
@@ -381,7 +381,7 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	}
 	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil || errors.Is(err, ErrConfigStartUnread) ||
 		errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
-		if offline && evsQueueFileUnapplied(record, err) {
+		if evsQueueFileUnapplied(record, err) {
 			return errors.Join(err, self.keep(record))
 		}
 		return err
@@ -445,7 +445,7 @@ func (self *evsQueue) conflict(ctx context.Context, repo *EvsRepo, record *evsQu
 func (self *evsQueue) landedVersion(successor *evsQueueRecord, queueId Id, path string) (uint64, bool, error) {
 	record, err := self.endedRecord(queueId)
 	if err != nil || record == nil || record.State != EvsQueueCommitted || record.Source == nil || successor.Source == nil ||
-		*record.Source != *successor.Source || record.RepoId != successor.RepoId ||
+		!record.Source.sameStore(*successor.Source) || record.RepoId != successor.RepoId ||
 		!bytes.Equal(evsQueueRefName(record.RefName), evsQueueRefName(successor.RefName)) || successor.Seq <= record.Seq {
 		return 0, false, err
 	}

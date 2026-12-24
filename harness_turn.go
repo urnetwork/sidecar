@@ -88,10 +88,13 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			self.harness.log.Warningf("[harness]a later item was not put aside: %v", err)
 		}
 	}
+	// what wakes a run goes on with the prompt before it and its pins, and is the first prompt of a run that had none
+	pins := !input.wake || self.run.promptCount.Load() == 0 && self.delivery.protected == nil && !self.delivery.unread
 	self.startDeadline(input)
+	self.noteAsked(input.text, false)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
-	if !input.wake && self.workspace != nil {
+	if pins && self.workspace != nil {
 		if err := self.freezeChecks(ctx); err != nil {
 			self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
@@ -111,6 +114,9 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 		return
 	}
+	if input.wake {
+		self.followDelivery()
+	}
 	defer self.leaveDeliveryReview()
 	started := NewHarnessAgentStartEvent()
 	if !self.pickWarningShown && self.spec.pickWarning != "" {
@@ -124,7 +130,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, newMessages, self.aborted())
 		return
 	}
-	if !input.wake {
+	if pins {
 		if err := self.freezeCheckout(ctx); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
@@ -164,6 +170,9 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if err := self.recordStep(ctx, input.step); err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
+	}
+	if pins {
+		self.keepPins()
 	}
 	if err := self.journalDeadlines(ctx); err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
@@ -766,6 +775,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		if len(pending) == 0 {
 			// the end-of-run check (harness_thread_check.go): a strong harness's one follow-up takes another turn
 			if self.threadsEndCheck(ctx, newMessages) {
+				// its answer needs a check, which no item takes from it
+				self.followDelivery()
 				continue
 			}
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
@@ -781,9 +792,15 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
 			self.pinReviewCheckout(ctx, before)
-		} else if self.reviewer != nil {
-			// the turns this starts end in a delivery of their own
-			self.reviewer.judged = false
+			if self.delivery.laterActive == 0 {
+				// the items of the prompt before go on beside a follow-up queued while the run worked
+				if first.origin != nil && first.origin.Kind == HarnessOriginPerson {
+					self.noteAsked(first.text, true)
+				}
+				self.followDelivery()
+			}
+		} else {
+			self.followDelivery()
 		}
 		self.progress = harnessProgress{}
 		self.startThreadCheck()

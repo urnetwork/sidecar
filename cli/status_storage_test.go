@@ -17,6 +17,12 @@ func TestUrStatusStorageLine(t *testing.T) {
 		"storage:    hosted":                                       {Mode: "hosted"},
 		"storage:    island on this device (desk)":                 {Mode: "island", Holder: "desk", HolderThis: true},
 		"storage:    network on indexer, full, 12 changes waiting": {Mode: "network", Holder: "indexer", HolderId: &indexerId, Full: true, Queued: 12},
+		"storage:    island on this device\n            notes: its branches are coming over from the storage that left this device, and its other changes wait for them": {
+			Mode: "island", HolderThis: true, MovingRepo: "notes", MovingWait: sidecar.StorageMovingNow,
+		},
+		"storage:    island on this device\n            notes waits, with all its changes: git fetched its branches for a long time and then said nothing new. That is tried again, with more time": {
+			Mode: "island", HolderThis: true, MovingRepo: "notes", MovingWait: sidecar.StorageMovingSlow,
+		},
 	} {
 		if got := urStatusStorageLine(state); got != want {
 			t.Errorf("got %q, want %q", got, want)

@@ -1,18 +1,21 @@
+//go:build !ios_extension
+
 // The first key of a repo on a device that was given the repo a moment ago (§10's KF2, §11.11's first key row): another
 // device delivers it seconds after the log names this one, so what a person starts in those seconds, a mount, a git
-// session or a chat (harness_instructions.go), waits for the key rather than fail.
+// session, a chat (harness_instructions.go) or a file they open or save in an app, waits for the key rather than fail.
 
 package sidecar
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 )
 
-// A mount, a git session or a run's start on a repo whose first key no other device has given this one yet
-// (awaitFirstKey).
+// A mount, a git session, a run's start or a person's call on a repo whose first key no other device has given this one
+// yet (awaitFirstKey).
 var ErrEvsFirstKeyWaits = errors.New("evs: this device has no key of the repo yet, and waits for another of the network's devices to give it one; the repo syncs by itself once one does")
 
 // Waits for the first key of the repo on a device that was given it a moment ago, until timeout by clock, so that what
@@ -46,6 +49,30 @@ func (self *EvsClient) awaitFirstKey(ctx context.Context, repoId Id, clock Clock
 			return false, ctx.Err()
 		}
 	}
+}
+
+// Makes call, which a person at this device asked for on one repo and waits for. Where it fails because this device holds
+// no key of the repo yet, it is made again once the first key came, and past EvsSettings.FirstKeyTimeout the answer is
+// ErrEvsFirstKeyWaits. Only a call made with no key held is made twice: it can have written nothing, since what it writes
+// is sealed under that key. Any other failure is call's own, a store that is away among them: no key can come from it, and
+// the person is told of the store at once (D-SDK-37).
+func (self *EvsClient) CallWithFirstKey(ctx context.Context, repoId Id, call func() error) error {
+	keyless := self.firstKeyTaken(repoId) != nil
+	err := call()
+	if err == nil || !keyless || !gkmKeyOnItsWay(err) {
+		return err
+	}
+	if _, away := EvsHolderOfflineOf(err); away {
+		return err
+	}
+	waits, waitErr := self.awaitFirstKey(ctx, repoId, self.clock, self.settings.FirstKeyTimeout)
+	switch {
+	case waitErr != nil:
+		return waitErr
+	case waits:
+		return fmt.Errorf("%w: %w", ErrEvsFirstKeyWaits, err)
+	}
+	return call()
 }
 
 // A channel closed once the key client may hold its first key of the repo, nil where it holds one already or cannot say.

@@ -330,7 +330,7 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 		}
 		title := "Didn't pass review. " + ApprovalPrintable(string(verdict)) + "\n" + strings.Join(previews, "\n")
 		options := []string{"Stop", "Send anyway"}
-		if !self.retried && agent.amplifier.attempts < agent.harness.settings.CheckAttemptCount {
+		if self.mayRetry() {
 			options = append(options, "Retry")
 		}
 		response, err := agent.harness.ui.Ask(ctx, agent.run.Id(), agent.id, &HarnessUiRequest{Id: harnessReviewPromptPrefix + NewId().String(), Method: HarnessUiSelect, Title: title, Options: options})

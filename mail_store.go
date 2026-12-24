@@ -695,7 +695,7 @@ func (self *mailEvsStore) waitingWithLock(queue *evsQueue, store SidecarStore, s
 	if err != nil {
 		return nil, err
 	}
-	if waiting == nil || waiting.State != EvsQueueWaiting || waiting.Source == nil || *waiting.Source != source {
+	if waiting == nil || waiting.State != EvsQueueWaiting || waiting.Source == nil || !waiting.Source.sameStore(source) {
 		return nil, nil
 	}
 	queueId := waiting.QueueId
@@ -718,7 +718,7 @@ func (self *mailEvsStore) joinTargetWithLock(queue *evsQueue, store SidecarStore
 		return nil, nil, nil, err
 	}
 	target, err = queue.recordWithLock(store, *note.QueueId, note.Seq)
-	if err != nil || target == nil || target.Source == nil || *target.Source != source {
+	if err != nil || target == nil || target.Source == nil || !target.Source.sameStore(source) {
 		return nil, nil, nil, err
 	}
 	if wait := queue.pickedWithLock(target.QueueId); wait != nil {
@@ -789,7 +789,7 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 			return nil, err
 		}
 		namesQueued := slices.ContainsFunc(writes, func(write *mailStoreWrite) bool { return write.IfVersion&mailQueuedVersionBit != 0 })
-		if onlyBehind && queue.pendingBySource[source] == 0 && !namesQueued {
+		if onlyBehind && queue.pendingBySource[source.GenesisSha256] == 0 && !namesQueued {
 			return nil, nil
 		}
 		store, err := queue.store()

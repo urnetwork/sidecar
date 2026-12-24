@@ -76,6 +76,43 @@ func sidecarAuthorityRecoverySettings(authority SidecarAuthority) *ConfigRecover
 // The authority a ConfigClient's verified state gives.
 type ConfigAuthority struct {
 	client *ConfigClient
+	// the state it answers from in place of the client's, past an activation the client refused (PastRefusal)
+	past *ConfigState
+}
+
+// A veto this device signed itself, held against the activation it was to prevent (ConfigClient.HoldOwnVeto). Optional
+// beside SidecarAuthority.
+type SidecarVetoAuthority interface {
+	HoldOwnVeto(signedVeto []byte, late bool) error
+}
+
+// What an authority that refuses a recovery knows past it: the revocation of the recovered device, which reverses it, is
+// derived there, since the state before names no such device (§7.9's precedence row). Optional beside SidecarAuthority.
+type SidecarRefusalAuthority interface {
+	// Nil while nothing is refused.
+	PastRefusal() SidecarAuthority
+}
+
+// What the authority judges by: the state it was made at where it has one, else the client's newest.
+func (self *ConfigAuthority) state() *ConfigState {
+	if self.past != nil {
+		return self.past
+	}
+	return self.client.State()
+}
+
+// Hands this device's own signed veto to the config client, which holds it.
+func (self *ConfigAuthority) HoldOwnVeto(signedVeto []byte, late bool) error {
+	return self.client.HoldOwnVeto(signedVeto, late)
+}
+
+// See SidecarRefusalAuthority.
+func (self *ConfigAuthority) PastRefusal() SidecarAuthority {
+	past := self.client.refusedState()
+	if past == nil {
+		return nil
+	}
+	return &ConfigAuthority{client: self.client, past: past}
 }
 
 // SidecarAuthorityCatchUp is declared on the legs that run §6's RPC alone, so it is not named here; CatchUp below
@@ -87,6 +124,8 @@ var (
 	_ SidecarAuthorityRecovery  = (*ConfigAuthority)(nil)
 	_ SidecarAdmissionAuthority = (*ConfigAuthority)(nil)
 	_ SidecarRemovalAuthority   = (*ConfigAuthority)(nil)
+	_ SidecarVetoAuthority      = (*ConfigAuthority)(nil)
+	_ SidecarRefusalAuthority   = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.
@@ -96,6 +135,9 @@ func (self *ConfigClient) Authority() *ConfigAuthority {
 
 // The newest verified (n, A_n); (0, A_0) before the first read.
 func (self *ConfigAuthority) Pin() *bridge.AuthPin {
+	if self.past != nil {
+		return self.past.Pin()
+	}
 	if pin := self.client.Pin(); pin != nil {
 		return pin
 	}
@@ -105,7 +147,7 @@ func (self *ConfigAuthority) Pin() *bridge.AuthPin {
 
 // The sidecar's admission row, revoked tombstones included; nil for one no SidecarAdmit names.
 func (self *ConfigAuthority) Admission(sidecarId Id) *AclSidecar {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return nil
 	}
@@ -114,7 +156,7 @@ func (self *ConfigAuthority) Admission(sidecarId Id) *AclSidecar {
 
 // Reads the published admission for a hash comparison.
 func (self *ConfigAuthority) admissionForKeyHash(sidecarId Id) *AclSidecar {
-	return self.client.State().admissionForKeyHash(sidecarId)
+	return self.state().admissionForKeyHash(sidecarId)
 }
 
 // Whether sidecarId's signed removal verified here: ConfigClient.Removed.
@@ -151,7 +193,7 @@ func admissionForKeyHash(authority SidecarAuthority, sidecarId Id) *AclSidecar {
 // Every sidecar whose untagged admission names memberId, revoked ones included, in id order.
 func (self *ConfigAuthority) MemberDevices(memberId Id) []*AclSidecar {
 	devices := []*AclSidecar{}
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return devices
 	}
@@ -167,7 +209,7 @@ func (self *ConfigAuthority) MemberDevices(memberId Id) []*AclSidecar {
 
 // §8.5's consented(d, M), ACL's one predicate.
 func (self *ConfigAuthority) Consented(sidecarId Id, memberId Id) bool {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return false
 	}
@@ -177,13 +219,13 @@ func (self *ConfigAuthority) Consented(sidecarId Id, memberId Id) bool {
 
 // Whether signerId's one signature admits memberId's untagged device sidecarId, the state's own rule.
 func (self *ConfigAuthority) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
-	state := self.client.State()
+	state := self.state()
 	return state != nil && state.AdmitsAlone(signerId, sidecarId, memberId)
 }
 
 // The member's role in the newest state, false for one it does not hold.
 func (self *ConfigAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return 0, false
 	}
@@ -196,7 +238,7 @@ func (self *ConfigAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
 
 // The member's recovery binding in effect; nil for none.
 func (self *ConfigAuthority) CurrentBinding(memberId Id) *bridge.RecoveryBindingRow {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return nil
 	}
@@ -209,14 +251,14 @@ func (self *ConfigAuthority) CurrentBinding(memberId Id) *bridge.RecoveryBinding
 
 // Whether §7.9's presence row covers the statement as signed by its signer, from the log.
 func (self *ConfigAuthority) PresenceRequired(statement *SidecarStatement) bool {
-	state := self.client.State()
+	state := self.state()
 	return state != nil && state.PresenceRequired(statement)
 }
 
 // The presence keys the sidecar registered that are live at the newest state.
 func (self *ConfigAuthority) LiveKeys(sidecarId Id) []*bridge.KeyRow {
 	keys := []*bridge.KeyRow{}
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return keys
 	}
@@ -229,7 +271,7 @@ func (self *ConfigAuthority) LiveKeys(sidecarId Id) []*bridge.KeyRow {
 // The member's keys of purpose live at the newest state, by key_id: the state's LiveMemberKeys.
 func (self *ConfigAuthority) LiveMemberKeys(memberId Id, purpose bridge.KeyPurpose) []*bridge.KeyRow {
 	keys := []*bridge.KeyRow{}
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return keys
 	}
@@ -241,7 +283,7 @@ func (self *ConfigAuthority) LiveMemberKeys(memberId Id, purpose bridge.KeyPurpo
 
 // What a compromise revocation of targetId from sinceN parks and voids, and what stands: the state's CascadePlan.
 func (self *ConfigAuthority) Cascade(targetId Id, sinceN uint64) ([]DeviceRevokeItem, error) {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return nil, ErrConfigClientClosed
 	}
@@ -278,9 +320,14 @@ func (self *ConfigAuthority) CatchUp(ctx context.Context) error {
 	return self.client.CatchUp(ctx)
 }
 
+// The verified state at the log's end, see ConfigClient.newestState.
+func (self *ConfigAuthority) newestState(ctx context.Context) (*ConfigState, error) {
+	return self.client.newestState(ctx)
+}
+
 // The IndexerSet designations naming sidecarId that stand.
 func (self *ConfigAuthority) IndexerDesignations(sidecarId Id) []SidecarIndexerDesignation {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return nil
 	}
@@ -289,7 +336,7 @@ func (self *ConfigAuthority) IndexerDesignations(sidecarId Id) []SidecarIndexerD
 
 // The row of a proposal open at the newest state; nil for one closed, expired or unknown.
 func (self *ConfigAuthority) PendingProposal(proposalId []byte) *bridge.ProposalRow {
-	state := self.client.State()
+	state := self.state()
 	if state == nil || len(proposalId) != sha256.Size {
 		return nil
 	}
@@ -307,7 +354,7 @@ func (self *ConfigAuthority) RecoverySettings() *ConfigRecoverySettings {
 
 // The ServiceSettings values every verifier judges by.
 func (self *ConfigAuthority) Settings() *bridge.ProjectionSettings {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return &bridge.ProjectionSettings{}
 	}

@@ -3,6 +3,9 @@
 //
 //	{cmp_<network_id>}:t   the network's last change, beside its ledger keys in its slot, for the repeat time its host
 //	                       sets (ComputeStripeSettings.TierChangeRepeatTime, 10 minutes)
+//	{cmp_<network_id>}:l   the change under way, a random token, held from the read of what Stripe holds to the record
+//	                       of what it answered (ComputeLedgerSettings.TierChangeLockTime, 3 minutes at most): two devices
+//	                       that ask at once are answered one after the other, the second by what the first left
 //
 // Stripe answers one idempotency key with one answer for a day and refuses it for a request with other parameters. So a
 // repeat of the same change, sent while the first may still run at Stripe, must carry the first one's key and its time,
@@ -19,6 +22,8 @@ import (
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // One change of a network's compute tier on Stripe.
@@ -33,10 +38,11 @@ type ComputeTierAttempt struct {
 	TimeMs int64 `json:"time_ms"`
 }
 
-// Whether other is the same change, tried earlier than within before this one.
+// Whether other is the same change, tried within of this one. Two hosts' clocks differ, so a repeat may carry an
+// earlier time than the change it repeats.
 func (self *ComputeTierAttempt) repeats(other *ComputeTierAttempt, within time.Duration) bool {
 	age := time.Duration(self.TimeMs-other.TimeMs) * time.Millisecond
-	return self.SubscriptionId == other.SubscriptionId && self.From == other.From && self.To == other.To && 0 <= age && age < within
+	return self.SubscriptionId == other.SubscriptionId && self.From == other.From && self.To == other.To && age.Abs() < within
 }
 
 // The network's last change of tier on Stripe: {cmp_<network_id>}:t.
@@ -82,6 +88,51 @@ func ComputeTierAttemptBegin(ctx context.Context, redis operator.Redis, networkI
 		}
 		if set {
 			return attempt, nil
+		}
+	}
+}
+
+// networkId's last change of tier on Stripe while it stands, nil for none. The subscription it names is read there by
+// its id, which Stripe answers as it is at once; a search by metadata can lag a change by a minute.
+func ComputeTierAttemptStanding(ctx context.Context, redis operator.Redis, networkId operator.Id) (*ComputeTierAttempt, error) {
+	value, found, err := redis.Get(ctx, ComputeTierAttemptKey(networkId))
+	if err != nil {
+		return nil, fmt.Errorf("compute tier attempt: %w", err)
+	}
+	standing := &ComputeTierAttempt{}
+	if !found || json.Unmarshal(value, standing) != nil || standing.SubscriptionId == "" {
+		return nil, nil
+	}
+	return standing, nil
+}
+
+// The change of networkId's tier under way: {cmp_<network_id>}:l.
+func ComputeTierLockKey(networkId operator.Id) string {
+	return ComputeProjectionKey(networkId) + ":l"
+}
+
+// Takes networkId's changes of tier for one change, for lockTime at most, asking again every pollTime of clock while
+// another holds them, until ctx ends. The caller calls unlock once what Stripe answered is recorded.
+func ComputeTierLock(ctx context.Context, clock operator.Clock, redis operator.Redis, networkId operator.Id, lockTime time.Duration, pollTime time.Duration) (unlock func(), err error) {
+	if lockTime <= 0 || pollTime <= 0 {
+		return nil, errors.New("compute tier lock: a lock has a time to hold and one to ask again")
+	}
+	key, token := ComputeTierLockKey(networkId), []byte(sidecar.NewId().String())
+	for {
+		set, err := redis.SetIfAbsent(ctx, key, token, lockTime)
+		if err != nil {
+			return nil, fmt.Errorf("compute tier lock: %w", err)
+		}
+		if set {
+			return func() {
+				// one that fails lapses at lockTime
+				redis.CompareAndDelete(context.WithoutCancel(ctx), key, token)
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("compute tier lock: another change is under way: %w", ctx.Err())
+		case <-clock.After(pollTime):
 		}
 	}
 }

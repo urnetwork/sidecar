@@ -11,11 +11,18 @@ import (
 
 // Look up a child only within this parent. A reused name is ambiguous.
 func (self *harnessAgent) linkedChild(name string) (harnessRemoteReference, error) {
+	_, child, err := self.linkedChildById(name)
+	return child, err
+}
+
+// linkedChild, with the child's id.
+func (self *harnessAgent) linkedChildById(name string) (Id, harnessRemoteReference, error) {
 	if self == nil {
-		return nil, nil
+		return Id{}, nil, nil
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	var resultId Id
 	var result harnessRemoteReference
 	for id, child := range self.remoteChildren {
 		registered := child.agentResult("")
@@ -23,11 +30,11 @@ func (self *harnessAgent) linkedChild(name string) (harnessRemoteReference, erro
 			continue
 		}
 		if result != nil {
-			return nil, ErrHarnessAgentUnknown
+			return Id{}, nil, ErrHarnessAgentUnknown
 		}
-		result = child
+		resultId, result = id, child
 	}
-	return result, nil
+	return resultId, result, nil
 }
 
 // Keep the usual K-32 timeout while releasing the parent's work slot.

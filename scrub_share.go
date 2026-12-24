@@ -51,7 +51,9 @@ type scrubShareVersion struct {
 	writerId   Id
 	commitment []byte
 	timeMs     int64
-	body       *protocol.RedactionBody
+	// since when it stands, for the devices whose turn comes after
+	sinceMillis int64
+	body        *protocol.RedactionBody
 	// how many versions before it, in its own line, redact what the one before them redacted
 	round int
 	// its writer is one of the person's devices now. A device that comes later, from after its log's base, reads no
@@ -217,7 +219,7 @@ func scrubShareFold(vault Id, entries []*RecordReadEntry, standing func(writerId
 		}
 		value.take(&scrubShareVersion{
 			entryId: entry.EntryId, writerId: recordIdOf(header.GetWriterSidecarId()), commitment: header.GetBodyCommitment(),
-			timeMs: header.GetTimeMillis(), body: row, round: rounds[entry.EntryId], standing: standing(recordIdOf(header.GetWriterSidecarId())),
+			timeMs: header.GetTimeMillis(), sinceMillis: entry.sinceMillis(), body: row, round: rounds[entry.EntryId], standing: standing(recordIdOf(header.GetWriterSidecarId())),
 		})
 		ready = append(ready, waiting[entry.EntryId]...)
 		delete(waiting, entry.EntryId)
@@ -787,7 +789,7 @@ func (self *scrubShare) publish(list *RedactionList, vault Id) error {
 			return ErrRedactionVaultUnavailable
 		}
 		self.pending[entry.Id] = &scrubShareVersion{
-			entryId: refs[0].EntryId, writerId: writer.sidecarId, commitment: refs[0].Commitment[:], timeMs: nowMs, body: row,
+			entryId: refs[0].EntryId, writerId: writer.sidecarId, commitment: refs[0].Commitment[:], timeMs: nowMs, sinceMillis: nowMs, body: row,
 		}
 		written += 1
 		if entry.State == RedactionStateRedact && entry.HistoryMs != 0 {
@@ -980,10 +982,10 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		}
 		if ids, _ := self.confirms.confirmsOf(value, holders); !self.confirms.covered(value, ids) {
 			uncovered[id] = ids
-			waitedMillis = max(waitedMillis, value.head.timeMs)
+			waitedMillis = max(waitedMillis, value.head.sinceMillis)
 			for _, holder := range holders {
 				if confirm, ok := self.confirms.confirmed(holder.id, value); ok {
-					waitedMillis = max(waitedMillis, confirm.timeMillis)
+					waitedMillis = max(waitedMillis, confirm.sinceMillis)
 				}
 			}
 		}
@@ -994,8 +996,10 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	}
 	turn, admin := scrubRewriteTurn(holders, writer.sidecarId, firstId, settings.RewriteTakeoverTimeout)
 	if !admin || 0 < turn && (len(uncovered) == 0 || now.Before(time.UnixMilli(waitedMillis).Add(turn))) {
-		// another device's to do, for now at least: what this one read of the vault is not kept up
-		self.rewrite, self.left = nil, nil
+		// another device's to do, for now at least: what this one read of the vault is not kept up, but for what it left
+		if self.left = nil; self.rewrite != nil && len(self.rewrite.unmade) == 0 {
+			self.rewrite = nil
+		}
 		return nil
 	}
 	if self.rewrite == nil {
@@ -1039,7 +1043,14 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		// the erasures are read back, and confirmed, at the next pass
 		self.pushed()
 	}
-	if !result.finished {
+	erasing, err := self.rewrite.erasing(made)
+	if err != nil {
+		return err
+	}
+	if !result.finished || erasing || 0 < len(self.record.reader.redactionsOwed(vault)) {
+		// what another device's replacement stands for, or left beside this one's, still opens until its writer erased it, or
+		// this device does once the writer had its time; and the search index lists what was erased until its files are
+		// written again
 		return ErrRedactionHistoryLeft
 	}
 	self.rewrite.log, self.rewrite.revision = self.log, self.revision

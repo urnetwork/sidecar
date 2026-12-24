@@ -206,17 +206,17 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 		timeout -= self.clock.Now().Sub(started)
 		if check.timedOut || timeout <= 0 {
 			check.timedOut = true
-			return harnessBashOutcome(check)
+			return harnessBashOutcome(call.Run(), check)
 		}
 		if check.exitCode != 0 {
-			return harnessBashOutcome(check)
+			return harnessBashOutcome(call.Run(), check)
 		}
 	}
 	outcome, err := self.executeCommand(ctx, []string{harnessBashShellPath, harnessBashShellFlag, *in.Command}, timeout)
 	if err != nil {
 		return nil, err
 	}
-	return harnessBashOutcome(outcome)
+	return harnessBashOutcome(call.Run(), outcome)
 }
 
 // Execute with the same private-mark check and write-ahead taint already made by Execute.
@@ -278,7 +278,14 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 }
 
 // A syntax failure is a command result and carries the same untrusted provenance and display limits.
-func harnessBashOutcome(outcome *harnessEnclaveProcessOutcome) (*HarnessToolResult, error) {
+func harnessBashOutcome(run *HarnessRun, outcome *harnessEnclaveProcessOutcome) (*HarnessToolResult, error) {
+	// a stream cut at its bound or by a stop can end inside a value the person hid
+	if outcome.stdoutTruncated || outcome.timedOut {
+		outcome.stdout = run.checkedStart(outcome.stdout)
+	}
+	if outcome.stderrTruncated || outcome.timedOut {
+		outcome.stderr = run.checkedStart(outcome.stderr)
+	}
 	text, err := outcome.result()
 	if err != nil {
 		return nil, err

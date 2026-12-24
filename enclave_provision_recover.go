@@ -201,7 +201,7 @@ func (self *EnclaveProvisioner) recordMissing(ctx context.Context, read *Enclave
 	if err != nil {
 		return false, err
 	}
-	recorded, unread := enclaveRecordedRunning(entries, read.File.EnclaveId, last.Incarnation, time.UnixMilli(last.StepMs))
+	recorded, unread := enclaveRecorded(entries, enclaveRecordRunning, read.File.EnclaveId, last.Incarnation, time.UnixMilli(last.StepMs))
 	if recorded || unread {
 		return recorded, nil
 	}
@@ -237,10 +237,10 @@ func (self *EnclaveProvisioner) recordMissing(ctx context.Context, read *Enclave
 	return true, nil
 }
 
-// Whether the member's record says that the incarnation runs, and whether an enclave entry written since the step was
-// saved does not read, so may say it. Any writer's counts: the device that launched it may have left the network since,
-// and nothing acts on the entry.
-func enclaveRecordedRunning(entries []*RecordReadEntry, enclaveId Id, incarnation uint64, since time.Time) (recorded bool, unread bool) {
+// Whether the member's record holds event of the incarnation, and whether an enclave entry written since then does not
+// read, so may hold it. Any writer's counts: the device that launched it may have left the network since, and nothing
+// acts on the entry.
+func enclaveRecorded(entries []*RecordReadEntry, event uint32, enclaveId Id, incarnation uint64, since time.Time) (recorded bool, unread bool) {
 	for _, entry := range entries {
 		if !entry.matchesKind([]RecordKind{RecordKindEnclave}) {
 			continue
@@ -250,7 +250,7 @@ func enclaveRecordedRunning(entries []*RecordReadEntry, enclaveId Id, incarnatio
 			unread = unread || !time.UnixMilli(entry.Header.Header.GetTimeMillis()).Before(since)
 			continue
 		}
-		if body.GetEvent() == enclaveRecordRunning && bytes.Equal(body.GetEnclaveId(), enclaveId.Bytes()) && body.GetIncarnation() == incarnation {
+		if body.GetEvent() == event && bytes.Equal(body.GetEnclaveId(), enclaveId.Bytes()) && body.GetIncarnation() == incarnation {
 			return true, false
 		}
 	}

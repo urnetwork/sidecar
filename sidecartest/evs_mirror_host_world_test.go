@@ -423,3 +423,53 @@ func TestEvsMirrorHostKeepsAMountedReposMirrorUntilItsMountGoes(t *testing.T) {
 		t.Fatalf("with its mount gone the mirror still holds %d objects", now)
 	}
 }
+
+// A store lost, seeded again from an older copy and written on holds another history past the ended mirror's head: the
+// mirror keeps what only it still has, and says nothing of a tampered log however often it looks.
+func TestEvsMirrorHostKeepsWhatASeededStoreLostWithoutAnAlarm(t *testing.T) {
+	world, writer, _ := newMirrorWorld(t)
+	mirrorWorldAdmin(world, "w")
+	if _, err := newWorldMirror(t, world, writer).Sync(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	refId := world.mainRefId(writer)
+	older := world.head(refId).GetVersion()
+	if _, err := world.device("v", nil).write("ledger/c", []byte("an entry the older copy lacks")); err != nil {
+		t.Fatal(err)
+	}
+	reader := world.device("r", nil)
+	hosted := newMirrorHostWorld(t, world, reader)
+	hosted.host.Start()
+	hosted.awaitRound(0)
+	held := hosted.heldCount()
+	if version := hosted.heldVersion(); version != older+1 {
+		t.Fatalf("the mirror is at version %d, not %d", version, older+1)
+	}
+
+	world.loseSite()
+	if _, err := world.reseed(writer, &sidecar.EvsReseedArgs{IncidentId: []byte("incident 42"), SignReseed: true}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if _, err := writer.write(fmt.Sprintf("ledger/after-%d", i), []byte("written since")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if version := world.head(refId).GetVersion(); version != older+2 {
+		t.Fatalf("the store is at version %d, not %d", version, older+2)
+	}
+	hosted.leavePlan(sidecar.EvsMirrorEnded)
+	for range 2 {
+		hosted.advance(sidecar.DefaultEvsMirrorHostSettings().SyncInterval)
+	}
+	if now := hosted.heldCount(); now != held {
+		t.Errorf("the mirror holds %d objects, had %d", now, held)
+	}
+	if alarms := reader.raised(); len(alarms) != 0 {
+		t.Errorf("the mirror's device raised %v", alarms)
+	}
+	// the question hides nothing: the device's own pin still tells of the lost history wherever it reads the ref
+	if _, _, err := reader.read("ledger/after-0"); err == nil || len(reader.raised()) == 0 {
+		t.Errorf("a read past a history that is gone: %v, alarms %v", err, reader.raised())
+	}
+}

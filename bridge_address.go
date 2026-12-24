@@ -293,6 +293,28 @@ func AllocateBridgeAddress(plan *BridgeAddressPlan, random io.Reader) (uint32, e
 	return 0, ErrBridgeAddressesExhausted
 }
 
+// A free /32 of the lower /17 whose host bits holds takes, drawn evenly with random (crypto/rand's reader when nil);
+// false where there is none.
+func allocateBridgeAddressWhere(plan *BridgeAddressPlan, random io.Reader, holds func(hostBits uint32) bool) (uint32, bool, error) {
+	if random == nil {
+		random = rand.Reader
+	}
+	free := []uint32{}
+	for hostBits := uint32(0x100); hostBits < bridgeUpperHostBits; hostBits += 1 {
+		if holds(hostBits) && plan.lowerHostFree(hostBits) {
+			free = append(free, hostBits)
+		}
+	}
+	if len(free) == 0 {
+		return 0, false, nil
+	}
+	index, err := bridgeRandomBelow(random, uint32(len(free)))
+	if err != nil {
+		return 0, false, err
+	}
+	return plan.block.address | free[index], true, nil
+}
+
 // Whether a person may choose address for a host (`ur tun ip <ip>`): in the block, in its lower /17, outside its
 // services, not ending in 0 or 255 (ErrBridgeAddressInvalid), and neither held nor a tombstone at the ledger's time
 // (ErrBridgeAddressTaken).

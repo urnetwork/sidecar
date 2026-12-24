@@ -33,6 +33,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -48,6 +49,8 @@ var (
 	ErrMemberPlanNoMember = errors.New("no such member")
 	// No verified log is installed to plan from.
 	ErrMemberPlanNoState = errors.New("no verified log to plan from")
+	// The state here holds no such member, and the log could not be read to its end, which may admit them.
+	ErrMemberPlanBehind = errors.New("this device could not read whether the team's log holds the member by now")
 )
 
 // What becomes of a removed member's connected services, which nobody but the member ends at the provider (DESIGN-COMPUTE
@@ -181,13 +184,9 @@ func (self *Sidecar) PlanMemberRevoke(memberId Id) (*MemberRevokePlan, error) {
 
 // PlanMemberRevoke's plan with the shared inboxes whose keys may go with the member's devices, having waited a moment
 // for those on their way to this device: what a person reads before anything is asked of the server. Held names the ones
-// that hold the removal.
+// that hold the removal. ErrMemberPlanNoMember is of the log as it ends now, see newestMemberRevokePlan.
 func (self *Sidecar) PlanMemberRemoval(ctx context.Context, memberId Id) (*MemberRevokePlan, error) {
-	state, err := self.memberRevokeState()
-	if err != nil {
-		return nil, err
-	}
-	plan, err := state.MemberRevokePlan(memberId)
+	state, plan, err := self.newestMemberRevokePlan(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +200,28 @@ func (self *Sidecar) PlanMemberRemoval(ctx context.Context, memberId Id) (*Membe
 // The *InboxKeysError that holds the removal, nil when it goes on.
 func (self *MemberRevokePlan) Held() error {
 	return inboxKeysHold(self.Inboxes)
+}
+
+// The plan of a MemberRevoke at the newest verified state, and that state. One that holds no such member may only be
+// behind, as on a device that was away while another admitted them, and on that word the server's denial is the whole
+// removal: no inbox's keys are looked for before it, and no MemberRevoke is signed after it. So the log is read to its
+// end first, and ErrMemberPlanBehind is answered where it can't be.
+func (self *Sidecar) newestMemberRevokePlan(ctx context.Context, memberId Id) (*ConfigState, *MemberRevokePlan, error) {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, nil, err
+	}
+	plan, err := state.MemberRevokePlan(memberId)
+	follower, ok := self.authority().(interface {
+		newestState(ctx context.Context) (*ConfigState, error)
+	})
+	if errors.Is(err, ErrMemberPlanNoMember) && ok {
+		if state, err = follower.newestState(ctx); err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", ErrMemberPlanBehind, err)
+		}
+		plan, err = state.MemberRevokePlan(memberId)
+	}
+	return state, plan, err
 }
 
 // The verified state a member's removal reads: the installed ConfigAuthority's, or that of an installed authority
@@ -233,7 +254,8 @@ type MemberRemoveArgs struct {
 	Origin   SidecarActOrigin
 	// Runs the presence check the log asks for, nil for none.
 	Check SidecarPresenceCheck
-	// The person read which shared inboxes lose their keys and removes the member all the same.
+	// The person read which shared inboxes lose their keys, and which repos what was moved into them, and removes the
+	// member all the same.
 	LoseInboxes bool
 }
 
@@ -251,13 +273,19 @@ func (self *Sidecar) RemoveMember(ctx context.Context, args *MemberRemoveArgs) (
 			return nil, err
 		}
 	}
+	// what the member's devices moved in is signed for while they still stand (sidecar_moved_again.go)
+	if state, plan, err := self.newestMemberRevokePlan(ctx, args.MemberId); err != nil {
+		return nil, err
+	} else if err := self.signMovedAgainBefore(ctx, state, plan.DeviceIds); err != nil && !args.LoseInboxes {
+		return nil, err
+	}
 	return self.signMemberRevoke(ctx, args.MemberId, args.Check)
 }
 
 // The MemberRevoke's act at the newest state, on a confirmation the caller has established: a person's, or for the
 // indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go).
 func (self *Sidecar) signMemberRevoke(ctx context.Context, memberId Id, check SidecarPresenceCheck) (*MemberRevocation, error) {
-	plan, err := self.PlanMemberRevoke(memberId)
+	_, plan, err := self.newestMemberRevokePlan(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
