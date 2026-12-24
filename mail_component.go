@@ -512,7 +512,7 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	binding, _, err := self.bound()
 	if err != nil || !passBound {
 		self.replaceSmtp(run, nil)
-		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: "mail has nothing to work on yet"})
+		self.setReceiverStatus(run, MailClientReceiverStatus{Starting: true, Problem: "mail has nothing to work on yet"})
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "mail has nothing to work on yet"})
 		return false
 	}

@@ -476,6 +476,8 @@ type StorageMigrationEngineArgs struct {
 	// Called after each record is written, outside every lock, nil for none: a Sidecar's StorageChanged, so the bar's
 	// fields (FillStorageStatus) raise a storage event as a migration moves.
 	Changed func()
+	// Keeps this device's keychain open over a run, until release. Nil keeps nothing.
+	Hold func() (release func())
 	// Keep both's rename. Nil offers no keep both: no route writes a repo's display name yet (repo/'s sealed_name
 	// has no writer, and the wizard's names are this device's), so a Sidecar's own engine offers merge and skip
 	// alone until one does (incomplete).
@@ -606,6 +608,12 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 				return sidecar.storageMigrationMailConfig(ctx, ref, client, address)
 			},
 			Settings: self.storageMigrateSettings(),
+			Hold: func() func() {
+				if sidecar, err := held(); err == nil {
+					return sidecar.holdOpen()
+				}
+				return func() {}
+			},
 			Changed: func() {
 				if sidecar, err := held(); err == nil {
 					sidecar.StorageChanged()
@@ -1227,6 +1235,9 @@ func (self *StorageMigrationEngine) releaseRun(migrationId Id) {
 
 // Runs the claimed migration from its latest persisted step.
 func (self *StorageMigrationEngine) runClaimed(ctx context.Context, migration *SidecarMigration) (*SidecarMigration, error) {
+	if self.args.Hold != nil {
+		defer self.args.Hold()()
+	}
 	run, err := self.newRun(ctx, migration)
 	if err != nil {
 		return migration, err

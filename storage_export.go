@@ -803,6 +803,7 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 	if service == nil {
 		return nil, ErrStorageExportIncomplete
 	}
+	defer self.holdOpen()()
 	snapshot, err := service.ExportSnapshot(ctx)
 	if err != nil {
 		return nil, err
