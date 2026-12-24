@@ -294,7 +294,7 @@ type aclSidecarState struct {
 	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
 	paired bool
 	// a paired row of a device that was a member device before (configFormerMemberDevice), whose signatures of then stand
-	former bool
+	former   bool
 	memberId Id
 	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
 	agentsVaultId Id
