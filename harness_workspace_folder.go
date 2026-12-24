@@ -17,7 +17,8 @@
 //	        (harness_kept.go), so the lock file also says when that was and which session left it
 //	going   only an act the person confirmed on this device takes unsaved work with it: a sign-out or an erasure here,
 //	        which stands in the installation's state before the first folder goes, and Delete of one folder. A folder that
-//	        is to go says so in its lock file before anything of it is removed, so a start after a kill finishes with it
+//	        is to go says so in its lock file before anything of it is removed, so a start after a kill finishes with it,
+//	        and doesn't open the run again that was being closed
 //	order   a folder's lock is held before the registry is read for the last time, so a run registered and killed
 //	        meanwhile is seen. A registry with a record that doesn't read takes nothing
 //	links   neither the folder nor its lock file may be a link, and what is removed is removed without following one
@@ -25,6 +26,7 @@
 package sidecar
 
 import (
+	"bytes"
 	cryptorand "crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -110,7 +112,8 @@ func (self *harnessFolderLock) read() error {
 	if harnessFolderMarkByteCount < len(content) {
 		return errors.New("a workspace folder's lock file is too large")
 	}
-	if err := json.Unmarshal(content, &self.mark); err != nil {
+	// a process that ended in write leaves the end of the longer mark before it behind the new one
+	if err := json.NewDecoder(bytes.NewReader(content)).Decode(&self.mark); err != nil {
 		return err
 	}
 	if self.mark.Format != 1 {
@@ -281,6 +284,28 @@ func statHarnessFolder(parent *os.Root, name string) (fs.FileInfo, error) {
 		return nil, fs.ErrNotExist
 	}
 	return info, nil
+}
+
+// What the lock file of that name's folder in parent says, read without the lock, which whoever works in the folder has.
+func readHarnessFolderMark(parent *os.Root, name string) (*harnessFolderMark, error) {
+	lockName := name + harnessWorkspaceLockSuffix
+	info, err := parent.Lstat(lockName)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !harnessFolderOurs(info) {
+		return nil, fs.ErrNotExist
+	}
+	file, err := parent.Open(lockName)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	lock := &harnessFolderLock{file: file}
+	if err := lock.read(); err != nil {
+		return nil, err
+	}
+	return &lock.mark, nil
 }
 
 // Takes a folder back whose name owner's sealed record holds, so whatever its lock file says, which is written anew but

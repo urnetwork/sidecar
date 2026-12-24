@@ -38,6 +38,8 @@ var (
 	ErrHarnessReopenUnread = errors.New("the run's nodes did not read back, so it is not reopened yet")
 	// A registered run whose every node was erased or expired: there is nothing left to go on from.
 	errHarnessRunErased = errors.New("the run was erased from the record")
+	// The app ended while the run was being closed.
+	errHarnessRunClosing = errors.New("the run was being closed")
 )
 
 // One open run as the registry keeps it.
@@ -424,8 +426,8 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 			}
 			return self.reopen(ctx, run)
 		}()
-		if errors.Is(err, errHarnessRunErased) {
-			// nothing will ever read back, so there is no run to go on
+		if errors.Is(err, errHarnessRunErased) || errors.Is(err, errHarnessRunClosing) {
+			// nothing will ever read back, or somebody closed it, so there is no run to go on
 			err = self.openRuns.Remove(run.RunId)
 		}
 		if err != nil {
@@ -472,6 +474,10 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			lease.release()
 		}
 	}()
+	if self.workspaceGoing(open) {
+		// the sweep after this finishes with its folder
+		return nil, errHarnessRunClosing
+	}
 	nodes, recorded, err := self.recordedRun(ctx, open.RunId)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)

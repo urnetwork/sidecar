@@ -36,6 +36,9 @@ func (self *Harness) sweepWorkspaces(ctx context.Context) {}
 // See sweepWorkspaces.
 func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {}
 
+// See workspaceGoing beside the folders: there are none here.
+func (self *Harness) workspaceGoing(open *harnessOpenRun) bool { return false }
+
 // One name for all, so that a run's record says it had a workspace.
 func (self *harnessMemoryWorkspace) folderName() string {
 	return "memory"
