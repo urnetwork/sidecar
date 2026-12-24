@@ -5,7 +5,9 @@
 //	CurrentRepoKey  the newest generation this device holds a key of, from the keychain alone when it holds one, so
 //	                a read never waits on a rotation or on gkm (KF7); a stale newest is still answered, and a
 //	                poisoned one too, since reading what others sealed to it adds nothing. A device that holds none
-//	                yet takes its first wrap. ErrGkmUnavailable with none
+//	                yet takes its first wrap. ErrGkmUnavailable with none, and ErrGkmKeyMissing beside it where gkm
+//	                answered that no key has been given to this device yet, so an app tells that from a lost
+//	                connection
 //	RepoKey         generation g from the keychain, else the generations gkm holds past this device's, else the
 //	                ladder walked down from the newest it opened; ErrGkmKeyMissing for one it cannot reach
 //	                Both reach gkm at the newest verified state, or, for the config repo alone, at the unconfirmed
@@ -41,10 +43,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The newest generation of the repo this sidecar holds a key of. See the file header.
@@ -66,15 +71,51 @@ func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*Evs
 	}
 	if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
 		if gkmUnreachable(ctx, err) || errors.Is(err, ErrGkmKeyMissing) {
-			return nil, fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, err)
+			return nil, self.vaultKeyWaiting(repoId, fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, err))
 		}
 		return nil, err
 	}
 	key, err := manager.heldRepoKey(0)
 	if errors.Is(err, ErrGkmKeyMissing) {
-		return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+		return nil, self.vaultKeyWaiting(repoId, fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, err))
 	}
 	return key, err
+}
+
+// err, saying too that a person's vault waits for its key: where gkm answered that this device has none yet and another
+// device of theirs that held it stands. Each of a member's devices files itself as an admin of the vault once it holds
+// the key (record_vault_member.go), so the rows name them. Where no such device is left the key may be lost, which
+// opening another device doesn't mend, so err stays as it is, as it does where gkm wasn't reached. The caller holds the
+// group's flow.
+func (self *GkmGroupClient) vaultKeyWaiting(repoId Id, err error) error {
+	if !errors.Is(err, ErrGkmKeyMissing) {
+		return err
+	}
+	if newest, heldErr := self.newestHeldGeneration(repoId); heldErr == nil && newest.key != nil || heldErr != nil && !errors.Is(heldErr, ErrGkmKeyMissing) {
+		return err
+	}
+	state, stateErr := self.currentState()
+	if stateErr != nil {
+		return err
+	}
+	repo := state.Repo(repoId)
+	if repo.GetKind() != protocol.RepoKind_REPO_KIND_VAULT {
+		return err
+	}
+	memberId := state.SidecarRow(self.args.SidecarId).GetMemberId()
+	if len(memberId) == 0 || !bytes.Equal(memberId, repo.GetOwnerMemberId()) {
+		return err
+	}
+	for _, admin := range repo.GetAdmins() {
+		adminId, idErr := IdFromBytes(admin.GetSidecarId())
+		if idErr != nil || adminId == self.args.SidecarId || !AclRepoAdminStands(admin) {
+			continue
+		}
+		if gkmRowStanding(state.SidecarRow(adminId)) {
+			return fmt.Errorf("%w: %w", ErrRecordVaultKeyWaiting, err)
+		}
+	}
+	return err
 }
 
 // Generation g of the repo. See the file header.
@@ -91,27 +132,34 @@ func (self *GkmGroupClient) RepoKey(ctx context.Context, repoId Id, generation u
 	if key, err := manager.heldRepoKey(generation); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
 	}
-	// not in the keychain: past this device's newest, or below one it opened
-	state, err := self.keyState(repoId)
+	key, err := manager.repoKeyInFlow(ctx, generation)
+	return key, self.vaultKeyWaiting(repoId, err)
+}
+
+// Generation g where the keychain doesn't hold it, past this device's newest or below one it opened, with the group's
+// flow held.
+func (self *gkmGroupManager) repoKeyInFlow(ctx context.Context, generation uint64) (*EvsRepoKey, error) {
+	client := self.client
+	state, err := client.keyState(self.repoId)
 	if err != nil {
 		return nil, err
 	}
-	newest, err := self.newestOpenedGeneration(repoId)
+	newest, err := client.newestOpenedGeneration(self.repoId)
 	if errors.Is(err, ErrGkmKeyMissing) || err == nil && newest.generation.Rotate.GetGeneration() < generation {
-		if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
+		if err := self.takeGenerationsInFlow(ctx, state); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
 		return nil, err
 	}
-	if pins, err := self.repoPins(repoId); err == nil {
-		if err := manager.walkLadderInFlow(ctx, state, pins.groupId, generation); err != nil {
+	if pins, err := client.repoPins(self.repoId); err == nil {
+		if err := self.walkLadderInFlow(ctx, state, pins.groupId, generation); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, ErrGkmKeyMissing) {
 		return nil, err
 	}
-	return manager.heldRepoKey(generation)
+	return self.heldRepoKey(generation)
 }
 
 // Looks up a fully opened key while a group flow may be waiting on GKM. A partial ladder and code recovery still
@@ -205,13 +253,21 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 
 	// 2 and 3, unless gkm cannot be reached (KF7); a token refused for good ends the write here
 	err = self.takeGenerationsInFlow(ctx, state)
+	unreachable := gkmUnreachable(ctx, err)
+	// a key that is missing with gkm out of reach may be waiting there
+	missing := func(err error) error {
+		if unreachable {
+			return err
+		}
+		return client.vaultKeyWaiting(self.repoId, err)
+	}
 	switch {
-	case gkmUnreachable(ctx, err):
+	case unreachable:
 		if client.log.V(1).Enabled() {
 			client.log.Infof("[gkm]unreachable, writing on what the keychain holds: %v", err)
 		}
 	case err != nil:
-		return nil, err
+		return nil, missing(err)
 	case GkmSignerHintedGroup(repo):
 		// no commit from a write: the directory group's Removes and Adds are its hinted devices', and the listeners
 		// repo's group's likewise (gkm_directory.go)
@@ -235,11 +291,11 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 	}
 	top, err := client.newestHeldGeneration(self.repoId)
 	if err != nil {
-		return nil, err
+		return nil, missing(err)
 	}
 	rotate := top.generation.Rotate
 	if top.key == nil {
-		return nil, fmt.Errorf("%w: no delivery of generation %d reached this device yet", ErrGkmKeyMissing, rotate.GetGeneration())
+		return nil, missing(fmt.Errorf("%w: no delivery of generation %d reached this device yet", ErrGkmKeyMissing, rotate.GetGeneration()))
 	}
 	if top.poisoned {
 		return nil, fmt.Errorf("%w: generation %d is poisoned, and no rotation past it stands yet", ErrGkmWait, rotate.GetGeneration())

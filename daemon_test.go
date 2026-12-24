@@ -383,13 +383,14 @@ func TestRequestTimeoutAnswers(t *testing.T) {
 	}
 }
 
-// A call refused because the person's vault isn't made yet says so by a fixed reason beside its message, which the
+// A call refused because the person's vault isn't made or isn't open to this device yet says so by a fixed reason beside its message, which the
 // caller finds as the daemon's own error; any other failure carries none.
 func TestDaemonNamesAVaultThatIsNotMadeYet(t *testing.T) {
 	started := startTestDaemon(t, nil)
 	for name, failure := range map[string]error{
 		"synthetic.not_ready":    fmt.Errorf("%w: %w", ErrRecordVaultNotReady, ErrThreadVaultUnavailable),
 		"synthetic.other_device": fmt.Errorf("%w: %w", ErrRecordVaultOtherDevice, ErrThreadVaultUnavailable),
+		"synthetic.key_waiting":  fmt.Errorf("%w: %w: %w", ErrRecordVaultKeyWaiting, ErrGkmUnavailable, ErrGkmKeyMissing),
 		"synthetic.refused":      ErrThreadVaultUnavailable,
 	} {
 		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -402,6 +403,7 @@ func TestDaemonNamesAVaultThatIsNotMadeYet(t *testing.T) {
 	for name, want := range map[string]string{
 		"synthetic.not_ready":    RecordVaultWaitingNotReady,
 		"synthetic.other_device": RecordVaultWaitingOtherDevice,
+		"synthetic.key_waiting":  RecordVaultWaitingKey,
 		"synthetic.refused":      "",
 	} {
 		err := client.Call(context.Background(), name, nil, false, nil)

@@ -55,21 +55,28 @@ var (
 	// The person's vault isn't made yet, and only another of their devices may make it. The state lasts until one of
 	// their own devices that signs for them, neither read_only nor an enclave, runs.
 	ErrRecordVaultOtherDevice = errors.New("your private storage is set up by another of your devices")
+	// The person's vault is there and its key hasn't been given to this device yet, while another device of theirs that
+	// held it stands (GkmGroupClient.vaultKeyWaiting). The state lasts until one of those runs.
+	ErrRecordVaultKeyWaiting = errors.New("this device waits for the key to your private storage")
 )
 
 // RecordVaultWaitingReason's answers.
 const (
 	RecordVaultWaitingNotReady    = "vault_not_ready"
 	RecordVaultWaitingOtherDevice = "vault_other_device"
+	RecordVaultWaitingKey         = "vault_key_waiting"
 )
 
-// Why err says that the person's vault isn't made yet, also where a daemon answered it: empty for any other error.
+// Why err says that the person's vault isn't made yet, or isn't open to this device yet, also where a daemon answered
+// it: empty for any other error.
 func RecordVaultWaitingReason(err error) string {
 	switch {
 	case errors.Is(err, ErrRecordVaultNotReady):
 		return RecordVaultWaitingNotReady
 	case errors.Is(err, ErrRecordVaultOtherDevice):
 		return RecordVaultWaitingOtherDevice
+	case errors.Is(err, ErrRecordVaultKeyWaiting):
+		return RecordVaultWaitingKey
 	}
 	return ""
 }

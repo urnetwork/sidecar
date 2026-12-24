@@ -725,6 +725,7 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrProgramPageClosed, code: programPageCodeUnavailable},
 		{err: ErrRecordVaultNotReady, code: programPageCodeUnavailable, reason: RecordVaultWaitingNotReady},
 		{err: ErrRecordVaultOtherDevice, code: programPageCodeUnavailable, reason: RecordVaultWaitingOtherDevice},
+		{err: ErrRecordVaultKeyWaiting, code: programPageCodeUnavailable, reason: RecordVaultWaitingKey},
 		{err: ErrProgramVaultUnavailable, code: programPageCodeUnavailable},
 		{err: ErrMemberTeamScopeRefused, code: programPageCodeUnavailable},
 		{err: ErrComputeComponentUnavailable, code: programPageCodeUnavailable},
