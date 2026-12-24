@@ -13,7 +13,9 @@
 //	          store, a mount's and the worktrees' registered tips, and what each registered worktree's own files name
 //	          now, read there. The walk reads every commit and tree they reach: one that is missing or does not read,
 //	          a worktree whose files do not read, or anything here that names objects this file does not know (a
-//	          linked worktree's directory, a shallow file) ends the prune with nothing taken. What is unreached goes
+//	          linked worktree's directory, a shallow file) ends the prune with nothing taken. Only what is missing of a
+//	          history the store lost and a worktree has yet to fetch again (git_borrow.go's refill) ends none: what
+//	          stands of it stays, and the fetch brings the rest. What is unreached goes
 //	          once its file is older than StorePruneAge, as git's own does, which is stock git's grace too
 //	graph     git's commit-graph is written again where packs newer than it hold enough (git_commit_graph.go)
 //	forget    a worktree whose directory is gone, or holds another, stays registered StoreForgetAge from when a
@@ -773,7 +775,16 @@ func (self *GitStore) walkWorktree(ctx context.Context, id Id, worktree *gitStor
 		}
 		return kind, size, content, err
 	}
-	if err := gitWalkReached(ctx, open, walks, reached); err != nil {
+	borrowed, err := repository.readBorrowState()
+	if err != nil {
+		return false, fmt.Errorf("%w: a worktree does not read: %w", ErrGitStoreUnproven, err)
+	}
+	if borrowed != nil && 0 < len(borrowed.Refill) {
+		err = gitWalkStanding(ctx, open, walks, reached)
+	} else {
+		err = gitWalkReached(ctx, open, walks, reached)
+	}
+	if err != nil {
 		return false, err
 	}
 	tips, err := self.registeredTips(id)
@@ -844,6 +855,27 @@ func (self *GitStore) openWorktree(id Id, worktree *gitStoreWorktree) (*GitRepos
 		return nil, nil, closeFileSystem()
 	}
 	return repository, closeFileSystem, nil
+}
+
+// Marks what stands of all that roots reach, for a worktree some of whose history the store lacks (git_borrow.go's
+// refill): what is missing names nothing, and a fetch replays all of it again. Nothing is marked as walked, so whoever
+// else reaches the same is still held to it whole.
+func gitWalkStanding(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, reached map[EvsGitOid]bool) error {
+	standing := map[EvsGitOid]bool{}
+	err := gitWalkReached(ctx, func(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
+		kind, size, content, err := open(ctx, oid)
+		if errors.Is(err, ErrEvsGitObjectMissing) {
+			return evsGitBlobKind, 0, io.NopCloser(bytes.NewReader(nil)), nil
+		}
+		return kind, size, content, err
+	}, roots, standing)
+	if err != nil {
+		return err
+	}
+	for oid := range standing {
+		reached[oid] = reached[oid]
+	}
+	return nil
 }
 
 // Marks every object roots reach, reading each commit, tag and tree once: ErrGitStoreUnproven where one of those is

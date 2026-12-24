@@ -2,8 +2,9 @@
 
 // The device's store under the worktrees that borrow it, on evsgit's world and read back by stock git (DESIGN-COMPUTE
 // §52.2; CO-181, D-JJ-1, R-JJ-1, R-JJ-6): what many agents of one repo cost a device (JJ-1, JJ-10, JJ-11), that
-// a branch forced over on another device takes nothing a worktree stands on (JJ-3), and that a worktree from before
-// the store gives it its history at its next command that writes (JJ-12).
+// a branch forced over on another device takes nothing a worktree stands on (JJ-3), that a worktree from before
+// the store gives it its history at its next command that writes (JJ-12), and that a store that was lost has each
+// branch's history again after that branch's next fetch.
 
 package sidecar_test
 
@@ -579,4 +580,101 @@ func gitWorldRealPath(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return real
+}
+
+// Whether stock git reads everything rev reaches in the worktree.
+func gitStockWhole(t *testing.T, dir string, rev string) bool {
+	t.Helper()
+	command := exec.Command("git", "rev-list", "--objects", "--quiet", rev)
+	command.Dir = dir
+	command.Env = []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "LC_ALL=C", "PATH=" + os.Getenv("PATH")}
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Logf("git rev-list --objects %s: %v: %s", rev, err, bytes.TrimSpace(out))
+	}
+	return err == nil
+}
+
+// A store that was lost and made anew lacks what its worktrees fetched before. Each branch's history comes back with
+// the next fetch of that branch, whatever ran in between: a command that fetches nothing, a fetch that failed after it
+// had taken the store, or a fetch of another branch. Until it does, the store's upkeep goes on, and keeps what the
+// worktree has.
+func TestStoreMadeAnewIsFilledByEachBranchsNextFetch(t *testing.T) {
+	clock := sidecartest.NewFakeClock(time.Now())
+	pruneAge := time.Duration(0)
+	world, writer, bundled := newGitStoreWorld(t, func(settings *sidecar.GitSettings) {
+		settings.Clock = clock
+		settings.StoreLoosePackCount = 4
+		pruneAge = settings.StorePruneAge + settings.StorePruneInterval
+	})
+	dir := writer.Clone()
+	push := func(branch string, count int) {
+		t.Helper()
+		for at := range count {
+			name := fmt.Sprintf("%s-%d.txt", branch, at)
+			writer.Commit(dir, name, map[string]*string{name: evsgit.Text(name + "\n")})
+		}
+		if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/"+branch); !ok {
+			t.Fatalf("the push: %s", out)
+		}
+	}
+	push("main", 3)
+	push("side", 2)
+	upkeep := func(t *testing.T, when string) {
+		t.Helper()
+		// the first look marks a new store, the second is past every age
+		for range 2 {
+			if err := bundled.Client.UpkeepGitStores(t.Context()); err != nil {
+				t.Errorf("the upkeep %s: %v", when, err)
+			}
+			clock.Advance(pruneAge)
+		}
+	}
+	for _, test := range []struct {
+		name string
+		// What the worktree runs between the loss and its fetch of main.
+		between func(t *testing.T, run *gitStoreRun)
+	}{
+		{"straight away", func(t *testing.T, run *gitStoreRun) {}},
+		{"after a command that fetches nothing", func(t *testing.T, run *gitStoreRun) {
+			run.write("mine.txt", "not pushed\n")
+			run.run("add", "mine.txt")
+		}},
+		{"after a fetch that failed", func(t *testing.T, run *gitStoreRun) {
+			run.taintErr = errors.New("the run's taint could not be kept")
+			if result := run.try("fetch"); result.ExitCode == 0 {
+				t.Fatal("a fetch whose taint was not kept succeeded")
+			}
+			run.taintErr = nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			run := newGitStoreRun(t, bundled)
+			run.run("clone", gitWorldUrl(world))
+			run.run("fetch", "origin", "side")
+			if err := os.RemoveAll(run.store()); err != nil {
+				t.Fatal(err)
+			}
+			test.between(t, run)
+			upkeep(t, "before the fetch")
+			run.run("fetch", "origin", "main")
+			if !gitStockWhole(t, run.dir, "HEAD") || !gitStockWhole(t, run.dir, "refs/remotes/origin/main") {
+				t.Error("the branch that was fetched is not whole")
+			}
+			run.run("log", "--oneline")
+			upkeep(t, "between the two branches' fetches")
+			run.run("fetch", "origin", "side")
+			if !gitStockWhole(t, run.dir, "refs/remotes/origin/side") {
+				t.Fatal("the branch that was fetched second is not whole")
+			}
+			gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+			run.run("commit", "--allow-empty", "-m", "on whole history")
+			run.run("switch", "side")
+			upkeep(t, "after both")
+			gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+			if err := os.RemoveAll(run.dir); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

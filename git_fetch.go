@@ -21,7 +21,8 @@
 //	         caller's GitFetchTaint, before the first object, the worktree's first byte and the answer. A fetch that meets
 //	         such a push with no taint to call is refused, failing closed. A member's own untainted push taints nothing
 //	store    where the device keeps a store of the repo (git_borrow.go), what the fetch brings goes there, a blob
-//	         standing there is not read again, and the worktree's tips are registered before its refs move; every
+//	         standing there is not read again, and the worktree's tips are registered before its refs move; a ref whose
+//	         history the store lacks (git_borrow.go's refill) is replayed from its first version; every
 //	         push's statement, record and provenance are read and judged all the same, and what stands in the store
 //	         but not in the worktree's judged history is not held
 //	refs     each fetched branch's tip lands in refs/remotes/origin/<branch>, by compare-and-swap; the local branches are
@@ -305,10 +306,8 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 		if options.deferBlob != nil {
 			options.deferBlob = shared.deferred(options.deferBlob)
 		}
-		if self.borrow.refill {
-			// the store did not know this worktree: every version is replayed, and what stands is not read again
-			options.resume = nil
-		}
+		// a ref whose history the store lacks is replayed from its first version, and what stands is not read again
+		options.resume = gitStatesWithout(states, self.borrow.state.Refill)
 	}
 	replayer := newEvsGitReplayerWith(repo, sink, options)
 	defer replayer.release()
@@ -375,10 +374,17 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 		if err := self.registerPushed(ctx, gitReplayedTips(replayer, options.resume)); err != nil {
 			return nil, err
 		}
-		self.borrow.refill = false
 		testHookBarrier("git.fetch_registered", "")
 	}
-	for _, ref := range replayer.refs {
+	refilled := []string{}
+	for refId, ref := range replayer.refs {
+		if borrows && slices.Contains(self.borrow.state.Refill, refId.String()) {
+			if kept := states[refId]; ref.applied < ref.head.Version && (kept == nil || ref.applied < kept.Passed) {
+				// another's source, replayed only as far as that one names it: its own fetch brings the rest
+				continue
+			}
+			refilled = append(refilled, refId.String())
+		}
 		if err := self.writeReplayState(ref.kept()); err != nil {
 			return nil, err
 		}
@@ -389,6 +395,7 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 			continue
 		}
 		name := GitRemotePrefix + fetched.Branch
+		refilled = append(refilled, name)
 		switch {
 		case fetched.Tip == nil && fetched.OldTip != nil:
 			err = self.refs.Delete(name, fetched.OldTip)
@@ -396,6 +403,11 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 			err = self.refs.Update(name, *fetched.Tip, fetched.OldTip)
 		}
 		if err != nil {
+			return nil, err
+		}
+	}
+	if borrows {
+		if err := self.refilled(refilled); err != nil {
 			return nil, err
 		}
 	}
