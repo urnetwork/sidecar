@@ -11,6 +11,13 @@
 //	methodTaintsFirst   the caller's runs are tainted before the handler runs
 //	methodPrivateFirst  and marked private, as a read of the member's vault marks them
 //	no row              refused, so a method added without one gives an agent nothing until somebody judged it
+//	methodConfirm       refused as the person's alone, by the method's own Confirm and not by its row. The confirmation is
+//	                    how a person's call is told from an agent's, and any program of the person can send one; an agent
+//	                    has none to give. A method whose confirmed call an agent may make stands in daemonAgentConfirms
+//	                    with the reason
+//
+// And where a method takes a confirmation without needing one, an agent's counts for nothing: the handler sees an
+// unconfirmed call, which it answers, holds for an approval or refuses as it does any other.
 //
 // The others say what a reader of the table wants to know and what the handler does itself: methodAsksAncestry, it asks
 // whether a harness is among the caller's ancestors and refuses or narrows its answer; methodTaints, it taints the
@@ -24,6 +31,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // What a daemon method gives and how the dispatch treats an agent's call of it.
@@ -44,7 +52,7 @@ const (
 	// The handler's own: see the file header.
 	methodAsksAncestry
 	methodTaints
-	// Its DaemonMethod is a Confirm method.
+	// Its DaemonMethod is a Confirm method: see the file header.
 	methodConfirm
 	// The person unlocks for each secret it gives.
 	methodUnlock
@@ -101,13 +109,39 @@ type daemonCallGuard interface {
 // Written only by init.
 var daemonContentGuardOf func(daemon *Daemon, hello *DaemonHello) daemonCallGuard
 
-// The context name's handler runs in, or why the caller may not call it: see the file header.
-func (self *Daemon) ruledContext(ctx context.Context, name string, hello *DaemonHello) (context.Context, error) {
-	rule, ruled := DaemonMethodRuleOf(name)
-	if daemonContentGuardOf == nil || (ruled && rule&methodDispatched == 0) {
+// The Confirm methods whose confirmed call an agent's shell may make, by name, each with why (see the file header). None
+// was found among the methods read on 2026-12-23.
+var daemonAgentConfirms = map[string]string{}
+
+// What a refusal adds for an agent that has a way of its own to what it asked for.
+var daemonMethodOwnWays = map[string]string{
+	"mail.list": daemonMailOwnWay,
+	"mail.read": daemonMailOwnWay,
+	"mail.send": daemonMailOwnWay,
+}
+
+const daemonMailOwnWay = "an agent reads and sends mail with its own mail tools"
+
+// The context method's handler runs call in, or why the caller may not call it: see the file header.
+func (self *Daemon) ruledContext(ctx context.Context, method *DaemonMethod, call *DaemonCall) (context.Context, error) {
+	rule, ruled := DaemonMethodRuleOf(method.Name)
+	if method.Confirm && daemonAgentConfirms[method.Name] == "" {
+		rule |= methodPersonOnly
+	}
+	// a confirmation the method doesn't need, which is worth asking who sent it
+	offered := call.Confirmed && !method.Confirm
+	if daemonContentGuardOf == nil || (ruled && rule&methodDispatched == 0 && !offered) {
 		return ctx, nil
 	}
-	return ruledCallContext(ctx, rule, ruled, daemonContentGuardOf(self, hello))
+	guard := daemonContentGuardOf(self, call.Hello)
+	ruledCtx, err := ruledCallContext(ctx, rule, ruled, guard)
+	if errors.Is(err, ErrDaemonMethodPersonOnly) && daemonMethodOwnWays[method.Name] != "" {
+		return nil, fmt.Errorf("%w; %s", err, daemonMethodOwnWays[method.Name])
+	}
+	if err == nil && offered && guard.harness(ctx) {
+		call.Confirmed = false
+	}
+	return ruledCtx, err
 }
 
 // ruledContext under guard.
@@ -312,7 +346,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"enclave.change_plan":               methodAsksAncestry,
 	"enclave.egress":                    methodAsksAncestry | methodConfirm,
 	"enclave.egress_plan":               methodAsksAncestry,
-	"enclave.held":                      methodPlain,
+	"enclave.held":                      methodAsksAncestry,
 	"enclave.indexer_shape":             methodPlain,
 	"enclave.keeper":                    methodAsksAncestry | methodConfirm,
 	"enclave.keeper_plan":               methodAsksAncestry,
@@ -320,7 +354,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"enclave.launch_plan":               methodAsksAncestry,
 	"enclave.list":                      methodPlain,
 	"enclave.machines":                  methodPlain,
-	"enclave.release":                   methodConfirm,
+	"enclave.release":                   methodAsksAncestry | methodConfirm,
 	"enclave.resolve":                   methodPlain,
 	"enroll":                            methodPlain,
 	"events":                            methodPlain,
@@ -481,7 +515,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.inbox_settings.set":                 methodContent | methodPersonOnly | methodConfirm,
 	"mail.indexer_confirm":                    methodAsksAncestry | methodConfirm,
 	"mail.indexer_plan":                       methodAsksAncestry,
-	"mail.list":                               methodContent | methodTaints,
+	"mail.list":                               methodContent | methodPersonOnly | methodTaints,
 	"mail.on_approval.address":                methodAsksAncestry | methodConfirm,
 	"mail.on_approval.send":                   methodAsksAncestry | methodConfirm,
 	"mail.on_approval.wait":                   methodAsksAncestry,
@@ -490,12 +524,12 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.password.rotate":                    methodAsksAncestry | methodConfirm,
 	"mail.people":                             methodPlain,
 	"mail.place":                              methodPlain,
-	"mail.read":                               methodContent | methodTaints,
+	"mail.read":                               methodContent | methodPersonOnly | methodTaints,
 	"mail.recipients.rm":                      methodConfirm,
 	"mail.records":                            methodPlain,
-	"mail.records.fix":                        methodConfirm,
+	"mail.records.fix":                        methodAsksAncestry | methodConfirm,
 	"mail.secret.reveal":                      methodSecret | methodAsksAncestry | methodUnlock | methodConfirm,
-	"mail.send":                               methodPlain,
+	"mail.send":                               methodPersonOnly,
 	"mail.send_result":                        methodPlain,
 	"mail.status":                             methodPlain,
 	"mail.store.allowed":                      methodAsksAncestry,

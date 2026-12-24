@@ -12,12 +12,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -629,8 +631,9 @@ func TestContentGuardWhileANetworksKeysAreLost(t *testing.T) {
 }
 
 // A daemon that hosts no network, as the one the first network is started or recovered on, knows an agent's shell by its
-// harness program's name: every method that is the person's alone is refused to it before its handler runs, and the
-// person in their own terminal reaches each. A harness under another name passes, which is why the names are a stopgap.
+// harness program's name: every method that is the person's alone, each that takes a confirmation among them, is refused
+// to it before its handler runs, and the person in their own terminal reaches each. A harness under another name passes,
+// which is why the names are a stopgap.
 func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 	table := testProcessTable{}
 	table.add(10, 1, 100, "zsh")
@@ -645,7 +648,7 @@ func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 	ran := map[string]int{}
 	names := []string{}
 	for name, rule := range daemonMethodRules {
-		if rule&methodPersonOnly == 0 {
+		if rule&(methodPersonOnly|methodConfirm) == 0 {
 			continue
 		}
 		names = append(names, name)
@@ -724,6 +727,168 @@ func TestContentGuardIsLeftAsideByTheseAlone(t *testing.T) {
 	slices.Sort(got)
 	if got = slices.Compact(got); !slices.Equal(got, want) {
 		t.Errorf("the guard is left aside by %q", got)
+	}
+}
+
+// A daemon whose guard judges every call by runs, one entry a hosted network's.
+func newTestRuledDaemon(t *testing.T, runs ...*testContentRuns) *Daemon {
+	t.Helper()
+	held := daemonContentGuardOf
+	daemonContentGuardOf = func(daemon *Daemon, hello *DaemonHello) daemonCallGuard {
+		guard := newTestContentGuard(nil, map[Id]protocol.RepoKind{})
+		guard.sidecars = func() []daemonContentRuns {
+			all := []daemonContentRuns{}
+			for _, network := range runs {
+				all = append(all, network)
+			}
+			return all
+		}
+		return guard
+	}
+	t.Cleanup(func() { daemonContentGuardOf = held })
+	return newDispatchTestDaemon(t)
+}
+
+// Every method that needs a confirmation is refused to an agent's shell that sends one, before its handler runs, but
+// for those daemonAgentConfirms names; the person's confirmed call runs it. An unconfirmed call is refused to both as it
+// was. The cli's TestDaemonMethodsHaveTheirRules holds each method's row to its registration.
+func TestAnAgentsShellConfirmsNothing(t *testing.T) {
+	runs := &testContentRuns{}
+	daemon := newTestRuledDaemon(t, runs)
+	ran := map[string]int{}
+	names := []string{}
+	register := func(name string, confirm bool) {
+		if err := daemon.RegisterMethod(&DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			ran[name] += 1
+			return map[string]bool{"confirmed": call.Confirmed}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, rule := range daemonMethodRules {
+		if rule.Confirms() {
+			names = append(names, name)
+			register(name, true)
+		}
+	}
+	if len(names) < 200 {
+		t.Fatalf("only %d rows confirm", len(names))
+	}
+	call := func(name string, confirmed bool) *daemonRpcResponse {
+		return dispatchTestFrom(daemon, DaemonModeControl, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"ur_confirmed":%t}`, name, confirmed), 4242)
+	}
+	refused := func(response *daemonRpcResponse) bool {
+		return response.Error != nil && response.Error.Code == DaemonRpcFailed && strings.HasPrefix(response.Error.Message, ErrDaemonMethodPersonOnly.Error())
+	}
+	for _, name := range names {
+		runs.under = false
+		if response := call(name, true); response.Error != nil || ran[name] != 1 {
+			t.Errorf("a person's confirmed %s: %+v, ran %d times", name, response.Error, ran[name])
+		}
+		for _, runs.under = range []bool{false, true} {
+			if response := call(name, false); response.Error == nil || response.Error.Code != DaemonRpcConfirmationRequired || ran[name] != 1 {
+				t.Errorf("an unconfirmed %s, under a harness %t: %+v, ran %d times", name, runs.under, response.Error, ran[name])
+			}
+		}
+		if response := call(name, true); refused(response) != (daemonAgentConfirms[name] == "") || (ran[name] == 1) != refused(response) {
+			t.Errorf("an agent's confirmed %s: %+v, ran %d times: refuse it, or name it in daemonAgentConfirms with the reason", name, response.Error, ran[name])
+		}
+	}
+	// the registration is what counts: a method whose row forgot that it confirms, and one whose act takes two calls
+	for _, name := range []string{"status", "devices.revoke.begin", "devices.revoke.finish", "keychain.recovery_bind"} {
+		if name == "status" {
+			register(name, true)
+			ran[name] = 1
+		}
+		if response := call(name, true); !refused(response) || ran[name] != 1 {
+			t.Errorf("an agent's confirmed %s: %+v, ran %d times", name, response.Error, ran[name])
+		}
+	}
+	for name, why := range daemonAgentConfirms {
+		if rule, ruled := DaemonMethodRuleOf(name); why == "" || !ruled || !rule.Confirms() {
+			t.Errorf("%s is no Confirm method an agent may call for a reason", name)
+		}
+	}
+}
+
+// A confirmation that a method takes without needing it: an agent's counts for nothing, so a program method refuses it
+// as it refuses the unconfirmed call, and a person's counts as before.
+func TestAnAgentsConfirmationCountsForNothing(t *testing.T) {
+	runs := &testContentRuns{}
+	daemon := newTestRuledDaemon(t, runs)
+	for _, name := range []string{DaemonMethodProgramFavorite, "record.export"} {
+		if err := daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			return call.Confirmed, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, runs.under = range []bool{false, true} {
+			for _, confirmed := range []bool{false, true} {
+				response := dispatchTestFrom(daemon, DaemonModeControl, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"ur_confirmed":%t}`, name, confirmed), 4242)
+				if response.Error != nil || string(response.Result) != strconv.FormatBool(confirmed && !runs.under) {
+					t.Errorf("%s, confirmed %t, under a harness %t: the handler saw %s, %+v", name, confirmed, runs.under, response.Result, response.Error)
+				}
+			}
+		}
+	}
+	// the handler's own refusal, for the call as the dispatch hands it on
+	source := &programDaemonSource{underHarness: func(ctx context.Context, call *DaemonCall) bool { return true }}
+	call := &DaemonCall{daemon: daemon, Hello: &DaemonHello{PeerPid: 4242}, Confirmed: true}
+	if _, err := daemon.ruledContext(t.Context(), &DaemonMethod{Name: DaemonMethodProgramFavorite}, call); err != nil {
+		t.Fatal(err)
+	}
+	if err := programPersonAct(t.Context(), call, source); !errors.Is(err, ErrProgramPersonAct) {
+		t.Errorf("an agent's confirmed star: %v", err)
+	}
+}
+
+// The person's mail by ur and the apps goes to no agent's shell, which is told of its own tools.
+func TestAnAgentsShellReadsAndSendsNoMail(t *testing.T) {
+	runs := &testContentRuns{}
+	daemon := newTestRuledDaemon(t, runs)
+	for _, name := range []string{"mail.list", "mail.read", "mail.send"} {
+		ran := 0
+		if err := daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			ran += 1
+			return true, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		line := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q}`, name)
+		runs.under = false
+		if response := dispatchTestFrom(daemon, DaemonModeControl, line, 4242); response.Error != nil || ran != 1 {
+			t.Errorf("a person's %s: %+v", name, response.Error)
+		}
+		runs.under = true
+		response := dispatchTestFrom(daemon, DaemonModeControl, line, 4242)
+		if want := ErrDaemonMethodPersonOnly.Error() + "; " + daemonMailOwnWay; response.Error == nil || response.Error.Message != want || ran != 1 {
+			t.Errorf("an agent's %s: %+v, ran %d times", name, response.Error, ran)
+		}
+	}
+	if runs.taints != 0 || len(runs.marks) != 0 {
+		t.Errorf("a refused read tainted %d and marked %v", runs.taints, runs.marks)
+	}
+}
+
+// One network that knows the caller as an agent's is enough, whatever the others say: a network whose keys are lost
+// judges by names alone and finds none. Without the first, the person gets back to the keys.
+func TestOneNetworkIsEnoughToRefuseAConfirmation(t *testing.T) {
+	lost, other := &testContentRuns{}, &testContentRuns{under: true}
+	daemon := newTestRuledDaemon(t, lost, other)
+	ran := 0
+	if err := daemon.RegisterMethod(&DaemonMethod{Name: "recovery.recover", Confirm: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		ran += 1
+		return true, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	const line = `{"jsonrpc":"2.0","id":1,"method":"recovery.recover","ur_confirmed":true}`
+	if response := dispatchTestFrom(daemon, DaemonModeControl, line, 4242); response.Error == nil || ran != 0 {
+		t.Errorf("a caller that the other network knows as an agent's: %+v, ran %d times", response.Error, ran)
+	}
+	other.under = false
+	if response := dispatchTestFrom(daemon, DaemonModeControl, line, 4242); response.Error != nil || ran != 1 {
+		t.Errorf("the person, while one network's keys are lost: %+v, ran %d times", response.Error, ran)
 	}
 }
 

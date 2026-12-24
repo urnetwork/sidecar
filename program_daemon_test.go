@@ -16,7 +16,7 @@ import (
 )
 
 // Every program method runs from a local control session alone, decodes only its own params, and acts on a network the
-// daemon hosts; a person's act from a caller the daemon cannot name is refused unless ur confirmed it.
+// daemon hosts; a person's act from a caller the daemon cannot name is refused, whatever it confirms.
 func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 	daemon := newDispatchTestDaemon(t)
 	t.Cleanup(daemon.cancel)
@@ -72,6 +72,9 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"synthetic"}`, confirm: true, code: DaemonRpcFailed, text: "no valid program id"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, confirm: true, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramStatus, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramItems, params: `{"program":"` + program + `","step":"a"}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramStatus, params: `{"program":"synthetic"}`, code: DaemonRpcFailed, text: "no valid program id"},
@@ -97,8 +100,9 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 	}
 }
 
-// The person's acts: refused to an unconfirmed caller under a harness process, before the list is reached; taken from
-// one under none, and from one ur confirmed on /dev/tty. The reads take neither rule.
+// The person's acts at the handler: refused to an unconfirmed caller under a harness process, before the list is reached;
+// taken from one under none, and from a confirmed one, which the dispatch lets through for a person alone, as while a
+// network's keys are lost and its runs don't read (TestAnAgentsConfirmationCountsForNothing). The reads take neither rule.
 func TestProgramFavoriteIsPersonsAct(t *testing.T) {
 	world := newTestProgramListWorld()
 	program := world.program("Starred", "entry")

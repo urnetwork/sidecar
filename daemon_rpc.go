@@ -273,7 +273,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	}
 	call.Agent = agent
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
-		ctx, err := self.ruledContext(withDaemonPeer(ctx, hello), method.Name, hello)
+		ctx, err := self.ruledContext(withDaemonPeer(ctx, hello), method, call)
 		if err != nil {
 			return nil, err
 		}
