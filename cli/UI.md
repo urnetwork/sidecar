@@ -222,7 +222,8 @@ ur keychain start-over [--network=<name>]   gives the lost device up, so ur logi
   their Team can let the new device in: `ur` can't tell, since the log is sealed with the lost keys. A no gives nothing up,
   whatever the reason for it: `ur` names the pass where that opens the network, then the recovery code, then what stays
   closed without them and what still works. The second question says that what only the old device held can't
-  be read again. It revokes nothing itself and prints the command that does.
+  be read again and that this can't be undone, which decision 1175 will change. It revokes nothing itself and prints the
+  command that does.
 - `ur status` and `ur doctor` name the ways back where a network's keys are lost, the pass first where it still opens it.
 - `ur login --recover` is another thing: it adds a new device with the recovery code. These bring this one back.
 

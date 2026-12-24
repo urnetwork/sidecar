@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
 // The daemon's side of a computer whose networks lost their keys.
@@ -220,5 +222,57 @@ func TestUrKeychainStartOverRefusals(t *testing.T) {
 		if code, stdout, stderr, _ := lost.run(t, []string{"y", "y"}, "start-over"); code == urExitOk || stdout != "" || !strings.Contains(stderr, says.Error()) {
 			t.Errorf("%v: exit %d, %q, %q", refusal, code, stdout, stderr)
 		}
+	}
+}
+
+// The question's sentence against what the core does, over a real daemon: a start over, and then the lost device's own
+// recovery code. Where the core learns to take a start over back (decision 1175), this fails until the sentence is gone.
+func TestUrKeychainStartOverSaysWhetherItCanBeUndone(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*urTestTimeout)
+	defer cancel()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	engines := enginenet.NewEngines(t, net, nil)
+	instance, err := net.StartInstance("start-over", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	networkId, memberId := sidecar.NewId(), sidecar.NewId()
+	engines.Api().SetPersonalOwner(networkId, memberId)
+	if _, err := instance.AddSidecarIn(networkId, nil); err != nil {
+		t.Fatal(err)
+	}
+	words := bindTestUrRecoveryCode(t, ctx, engines, instance.Sidecar(networkId), memberId)
+	if err := instance.RestartWithoutKeys(); err != nil {
+		t.Fatal(err)
+	}
+	methodCount := 0
+	daemon := startTestUrDaemonWith(t, shortTestDirectory(t), testCallerTable{parent: "bash"}, func(daemon *sidecar.Daemon) {
+		if err := daemon.AddSidecar(networkId, instance.Sidecar(networkId)); err != nil {
+			t.Fatal(err)
+		}
+		network := &urDaemonNetwork{instance: instance.Instance(), daemon: daemon, log: sidecar.NewNoopLogger()}
+		if err := registerUrDaemonMethods(daemon, "test", network, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		methodCount = len(daemon.KeysLostMethods())
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"y", "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(ctx, []string{"ur", "keychain", "start-over"}); code != urExitOk || !strings.Contains(stdout.String(), "the old device is given up") {
+		t.Fatalf("exit %d, %q, %q", code, stdout, stderr)
+	}
+	params := &sidecar.DaemonKeychainRecoverParams{
+		DaemonRecoveryScope: sidecar.DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: memberId.String()}, Words: []byte(words)}
+	err = cli.callDaemon(ctx, sidecar.DaemonMethodKeychainRecover, params, true, &sidecar.DaemonKeychainRecoverReply{})
+	if err != nil && !strings.Contains(err.Error(), sidecar.ErrSidecarRecoveryUnlockUnavailable.Error()) {
+		t.Fatalf("the code after a start over: %v", err)
+	}
+	// a third act on lost keys is another way back
+	undone, says := err == nil || methodCount != 2, strings.Contains(tty.written.String(), urStartOverFinalWords)
+	if undone == says {
+		t.Errorf("a start over can be undone: %t, and the question says it can't: %t", undone, says)
 	}
 }

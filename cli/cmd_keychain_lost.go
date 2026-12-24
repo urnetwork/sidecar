@@ -96,7 +96,10 @@ const (
 	urStartOverWhoWords  = "If you have your recovery code, answer no and run ur keychain recover: it brings the keys back.\n" +
 		"Starting over adds this computer as a new device. Another device of yours that is in the network, or an admin of your Team, has to let it in.\n" +
 		"Is there one that can?"
-	urStartOverWords = "What only the old device held can't be read again. Start over?"
+	urStartOverWords = "What only the old device held can't be read again. " + urStartOverFinalWords + " Start over?"
+	// Decision 1175 lets the code or the old pass take a start over back until another device has let the new one in.
+	// This is false from then on, and TestUrKeychainStartOverSaysWhetherItCanBeUndone fails.
+	urStartOverFinalWords = "This can't be undone."
 
 	// What the answer no to the first question prints, whichever of the three reasons the person had for it.
 	urStartOverNoWords     = "nothing changed\n"
