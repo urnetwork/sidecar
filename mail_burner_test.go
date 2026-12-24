@@ -617,3 +617,40 @@ func TestMailBurnerLogsNoLabel(t *testing.T) {
 		}
 	}
 }
+
+// A burner's reply leaves through the sending edge, which screens the word of its label as it screens a network's own
+// name (smtpedgeservice's From row) and ends the reply where it refuses. So no key draws such a word, though the list
+// holds some; a key's other candidates stay the ones it drew before.
+func TestABurnerLabelsWordPassesTheSendingEdgesScreen(t *testing.T) {
+	settings := DefaultMailBurnerSettings()
+	words := map[string]bool{}
+	for _, word := range MailBurnerWords() {
+		words[word] = ScreenName(word, &ScreenFacts{}) == ScreenVerdictAllow && ScreenName(word, &ScreenFacts{Probation: true}) == ScreenVerdictAllow
+	}
+	for _, word := range []string{"apple", "honey", "snow"} {
+		if sends, ok := words[word]; !ok || sends {
+			t.Errorf("the list's %q: listed %t, passes the screen %t", word, ok, sends)
+		}
+	}
+	args := &MailBurnerLabelsArgs{CandidateCount: 4096, DrawsPerCandidate: settings.DrawsPerCandidate, LabelMaxByteCount: settings.LabelMaxByteCount}
+	labels, err := NewMailBurnerLabels(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unscreened, err := NewMailBurnerLabels(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unscreened.refusedWords = nil
+	drawn, before := labels.Draw([]byte("a key")), unscreened.Draw([]byte("a key"))
+	refused := func(label string) bool { return !words[label[:strings.LastIndexByte(label, '-')]] }
+	if !slices.ContainsFunc(before, refused) {
+		t.Fatal("the key drew no word the screen refuses")
+	}
+	if index := slices.IndexFunc(drawn, refused); index != -1 {
+		t.Errorf("a burner at %s could never reply", drawn[index])
+	}
+	if kept := slices.DeleteFunc(before, refused); len(drawn) != args.CandidateCount || !slices.Equal(drawn[:len(kept)], kept) {
+		t.Errorf("%d candidates, or another order than the key drew before", len(drawn))
+	}
+}

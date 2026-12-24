@@ -659,6 +659,10 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		}
 		outcome.UpdateTime = self.clock.Now()
 		self.forgetDomainRetry(message.EffectKey, domain)
+		if kind == SmtpOutcomeFailed && dsn != nil {
+			// a failure's reason is one of this sender's own sentences, which names no address, host or domain
+			self.log.Infof("[smtp]send %s: failed for good: %s\n", hex.EncodeToString(message.EffectKey), dsn.Reason)
+		}
 		if dsn != nil {
 			self.depositDsn(ctx, plan, domain, dsn)
 		}
