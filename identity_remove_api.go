@@ -203,6 +203,8 @@ func (self *Sidecar) pendingReplacedRemoves() ([]*sidecarPendingRemove, error) {
 	return self.readPendingRemoves(sidecarPendingReplacedPrefix)
 }
 
+// The pending removes kept under prefix, in id order: one that went while they were read is left out, and one that does
+// not read fails them all, since the device it names would stay admitted unseen.
 func (self *Sidecar) readPendingRemoves(prefix string) ([]*sidecarPendingRemove, error) {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {
