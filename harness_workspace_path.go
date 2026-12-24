@@ -24,6 +24,9 @@ var (
 	ErrHarnessWorkspaceRemoved = errors.New("the workspace was removed with its run")
 )
 
+// What the name of an agent's workspace folder begins with, where it has a folder.
+const harnessWorkspacePrefix = "ur-harness-"
+
 // What a workspace is made with.
 type harnessWorkspaceArgs struct {
 	volume harnessVolumeObserver

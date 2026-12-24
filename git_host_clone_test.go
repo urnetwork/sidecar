@@ -414,3 +414,77 @@ func TestGitHostStoreLeavesWithItsLastWorktree(t *testing.T) {
 		}
 	}
 }
+
+// iOS may give an app's files another place with an update. A session's worktree that moved with everything around it
+// keeps its store, though nothing stands where it was registered: the next command there registers it anew, and the
+// store then goes with it as any other. A worktree that is gone from a directory that still stands keeps nothing.
+func TestGitHostStoreStaysWithAMovedWorktree(t *testing.T) {
+	ctx := context.Background()
+	device := newTestGitHostDevice(t, false)
+	device.source.write("README.md", "one\n")
+	device.source.commit("First")
+	device.publish("main:main")
+	const workspace = "Caches/ur-harness-0123456789abcdef"
+	repository, _, err := device.clone("before/"+workspace+"/app", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stores := filepath.Join(device.root, "stores")
+	store := filepath.Join(stores, gitHostStoreName("code.example/acme/app")+".git")
+	client := &EvsClient{args: &EvsClientArgs{GitDirectory: stores, Git: device.settings}, settings: &EvsSettings{}}
+	registered := func() (int, []string) {
+		t.Helper()
+		opened, err := openGitStore(store, device.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer opened.Close()
+		worktrees, err := opened.worktrees()
+		if err != nil {
+			t.Fatal(err)
+		}
+		directories := []string{}
+		for _, worktree := range worktrees {
+			directories = append(directories, worktree.Directory)
+		}
+		return len(strings.Fields(gitStock(t, store, "rev-list", "--all", "--objects"))), directories
+	}
+	if err := os.Rename(filepath.Join(device.root, "before"), filepath.Join(device.root, "after")); err != nil {
+		t.Fatal(err)
+	}
+	client.sweepGitStores(ctx)
+	if err := client.UpkeepGitStores(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if count, _ := registered(); count == 0 {
+		t.Fatal("the store of a session whose files moved was emptied")
+	}
+
+	device.source.write("README.md", "two\n")
+	device.source.commit("Second")
+	device.publish("main:main")
+	moved := device.open("after/" + workspace + "/app")
+	if _, err := moved.Fetch(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if shown := gitStock(t, filepath.Join(device.root, "after", workspace, "app"), "show", "origin/main:README.md"); shown != "two\n" && shown != "two" {
+		t.Errorf("the moved worktree fetched %q", shown)
+	}
+	if err := moved.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, directories := registered(); len(directories) != 1 || directories[0] != filepath.Join(device.root, "after", workspace, "app") {
+		t.Errorf("registered at %q", directories)
+	}
+
+	if err := os.RemoveAll(filepath.Join(device.root, "after", workspace)); err != nil {
+		t.Fatal(err)
+	}
+	client.sweepGitStores(ctx)
+	if count, directories := registered(); count != 0 || len(directories) != 0 {
+		t.Errorf("%d objects and %q stayed after the last worktree", count, directories)
+	}
+}

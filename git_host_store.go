@@ -14,6 +14,9 @@
 //	leaves    with the last worktree of it. The network's own repositories stay a while (git_store_gc.go's forget), and
 //	          somebody else's private history stays no longer than the work on it: the client looks as it starts and
 //	          at each upkeep. What is left is an empty store under a name that is a hash of the repository's
+//	moved     iOS may give the app's files another place with an update, so a worktree whose workspace isn't where it
+//	          was, nor what the workspace stood in, may stand elsewhere: it counts for StoreForgetAge from when it was
+//	          last seen, and its next command registers it where it stands and forgets it here
 
 package sidecar
 
@@ -131,6 +134,9 @@ func (self *GitStore) leaveHost(ctx context.Context) error {
 	for id, worktree := range worktrees {
 		if worktree == nil {
 			return fmt.Errorf("%w: a worktree's registration does not read", ErrGitStoreUnproven)
+		}
+		if self.awaited(worktree) {
+			return nil
 		}
 		repository, closeRepository, err := self.openWorktree(id, worktree)
 		if err != nil {
