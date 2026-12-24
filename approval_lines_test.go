@@ -264,6 +264,10 @@ func testApprovalLineRenders(t *testing.T) map[string]*ApprovalRender {
 	disclosures := testComputeDisclosures()
 	disclosures["inference:other"] = "Other keeps what it is sent for 30 days."
 	for name, stored := range forms {
+		if renders[name] != nil {
+			// a kind that both versions build, whose later form has a name of its own besides (testComputeRenderForms)
+			continue
+		}
 		request := testDeviceActionRequest(t, stored)
 		detail, err := testComputeDetailOpener{}.OpenActionDetail5(request.Action)
 		if err != nil {
@@ -303,14 +307,20 @@ func testApprovalLineText(line *ApprovalLine) string {
 	return text
 }
 
+// Whether a sentence of what page's action does says the field of that name, which has no line then.
+func testApprovalFieldMeant(page *ApprovalPage, name string) bool {
+	id := map[string]string{"took_tainted": ApprovalNoteDoesInternetAfter, "require_default_egress": ApprovalNoteDoesInternetKept}[name]
+	return id != "" && slices.ContainsFunc(page.Meanings, func(note *ApprovalNote) bool { return note.Id == id })
+}
+
 // Every field and section of a request's text has its line, of the same value, and every line has one: nothing stands
 // in the text alone. What the page has elsewhere is named here.
 func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 	kinds := map[SidecarActionKind]bool{}
 	for name, render := range testApprovalLineRenders(t) {
 		kinds[render.Kind] = true
-		lines := map[string]*ApprovalLine{}
-		for _, line := range render.Page().Lines {
+		lines, page := map[string]*ApprovalLine{}, render.Page()
+		for _, line := range page.Lines {
 			if line.Name == "" || len(line.Values) == 0 || lines[line.Name] != nil {
 				t.Errorf("%s: the line %s", name, testApprovalLineText(line))
 			}
@@ -326,6 +336,9 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
 				// the page's count of uses, the host's line, and a calendar's cards (TestCalendarCardsHoldTheBlock)
+				continue
+			}
+			if testApprovalFieldMeant(page, field.Name) {
 				continue
 			}
 			line := lines[field.Name]
@@ -412,7 +425,7 @@ func TestApprovalLinesMail(t *testing.T) {
 		}), []string{"to | content alice@example.com | content bob@example.net",
 			"content_hash support | code " + strings.Repeat("42", 32), "from | content ops", "subject outside | content Re: Lease",
 			"conversation outside | content Lease", "files | count 2 | size 4096", "file_names outside | content lease.pdf, plan.pdf",
-			"content outside | content Hi Lee,\n\nboth attached\\u{202e}"}},
+			"content outside | content Hi Lee,\n\nboth attached\\u{202E}"}},
 		"mail_send with more files than can be named": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Files: many}),
 			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "files | count 4 | size 4", "file_names outside | content " + many[0].Name,
