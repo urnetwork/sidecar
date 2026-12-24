@@ -177,7 +177,11 @@ func daemonModelsPull(ctx context.Context, pulls *InferPulls, call *DaemonCall, 
 	if !params.Follow {
 		return pulls.Status(params.Name), nil
 	}
-	return pulls.Follow(ctx, params.Name, call.SessionDone, func(status *InferPullStatus) error {
+	// gigabytes take longer than any request may: its bound stands still while the pull is followed, which ends with the
+	// pull or with the caller's session
+	followCtx, end := call.PersonWait(ctx)
+	defer end()
+	return pulls.Follow(followCtx, params.Name, call.SessionDone, func(status *InferPullStatus) error {
 		if call.Notify == nil {
 			return nil
 		}
