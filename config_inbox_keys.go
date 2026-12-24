@@ -17,6 +17,15 @@
 // Owner's or Admin's reading of the admin inbox takes its keys along as a removal does, and is held the same way
 // (config_member_role.go). The revocation of a person's own lost or stolen device is never held, since each minute it
 // stands is the finder's: its plan names the rows, and confirming the plan confirms them.
+//
+// What the leaving devices moved into a repo from another store goes the same way (§11.13.1's vouch row): a device that
+// starts later takes it on the word of a repo admin that stands, so another one signs for it before they are gone. A repo
+// where that can't be is a row here too, Moved, so that every review and its confirmation carry it:
+//
+//	waiting  only this device may sign for it, and it has not verified what was moved in, or could not ask the store
+//	nobody   no device that stays may sign for it
+//	others   another device may, and does so by itself once it sees the removal
+//	unread   no device that stays may, and this one doesn't read the repo, so it can't tell whether anything was moved in
 
 package sidecar
 
@@ -38,20 +47,26 @@ const (
 	InboxKeysOthers  = "others"
 	// A sign-out's alone: others read the inbox, and none of them is known to hold its keys.
 	InboxKeysUnhanded = "unhanded"
+	// A moved repo's alone: this device doesn't read it, and nobody who stays may sign for it.
+	InboxKeysUnread = "unread"
 
 	inboxKeysHere = "here"
 )
 
 // A removal is held: a shared inbox would lose its keys with the devices it revokes.
-var ErrInboxKeysLost = errors.New("the removal is held: the keys of a shared inbox would be lost")
+var ErrInboxKeysLost = errors.New("the removal is held: the keys of a shared inbox, or what was moved into a repo, would be lost")
 
 // One shared inbox a removal may lose the keys of.
 type InboxKeys struct {
 	RepoId Id
 	// The inbox's kind, group or admin.
 	Inbox protocol.RepoInbox
-	// InboxKeysWaiting, InboxKeysNobody or InboxKeysOthers.
+	// InboxKeysWaiting, InboxKeysNobody or InboxKeysOthers; of a moved repo InboxKeysUnread too.
 	Keys string
+	// The row is of what was moved into the repo, no inbox's keys: Inbox is none.
+	Moved bool
+	// The moved repo's name where this device knows it, for the person alone: no error carries it.
+	Name string
 }
 
 // Whether a member's removal is held for it.
@@ -61,6 +76,9 @@ func (self *InboxKeys) Holds() bool {
 
 // The inbox's kind as a reply and a person's text carry it.
 func (self *InboxKeys) Kind() string {
+	if self.Moved {
+		return "moved"
+	}
 	if self.Inbox == protocol.RepoInbox_REPO_INBOX_ADMIN {
 		return "admin"
 	}
@@ -69,6 +87,9 @@ func (self *InboxKeys) Kind() string {
 
 // What the removal does to the inbox and what to do first, for the person who decides.
 func (self *InboxKeys) Notice() string {
+	if self.Moved {
+		return self.movedNotice()
+	}
 	name := fmt.Sprintf("the %s inbox %s", self.Kind(), self.RepoId)
 	switch self.Keys {
 	case InboxKeysWaiting:
@@ -82,6 +103,24 @@ func (self *InboxKeys) Notice() string {
 	return name + ": this device does not read it, so it cannot tell whether those who still do have its keys: ask one of them first"
 }
 
+// Notice of a moved repo.
+func (self *InboxKeys) movedNotice() string {
+	name := fmt.Sprintf("the repo %s", self.RepoId)
+	if self.Name != "" {
+		name = fmt.Sprintf("the repo %q (%s)", self.Name, self.RepoId)
+	}
+	lost := "what was moved into it can no longer be read on a device that starts or joins later"
+	switch self.Keys {
+	case InboxKeysWaiting:
+		return name + ": this device has not read what was moved into it yet, and nobody else can sign for that: open the repo here, then try again, or " + lost
+	case InboxKeysNobody:
+		return name + ": nobody who stays can sign for what was moved into it, and " + lost + ": make another device its admin first"
+	case InboxKeysUnread:
+		return name + ": nobody who stays administers it, and this device doesn't read it, so it can't tell whether anything was moved into it: if so, " + lost + ": ask somebody who reads it first"
+	}
+	return name + ": another device that administers it signs for what was moved into it, by itself once it is online: keep one on until then, or " + lost
+}
+
 // The inboxes that hold a removal.
 type InboxKeysError struct {
 	Inboxes []*InboxKeys
@@ -91,7 +130,9 @@ type InboxKeysError struct {
 func (self *InboxKeysError) Error() string {
 	notices := []string{}
 	for _, inbox := range self.Inboxes {
-		notices = append(notices, inbox.Notice())
+		unnamed := *inbox
+		unnamed.Name = ""
+		notices = append(notices, unnamed.Notice())
 	}
 	return fmt.Sprintf("%s: %s", ErrInboxKeysLost, strings.Join(notices, "; "))
 }
@@ -205,14 +246,22 @@ func (self *ConfigState) standingDeviceIds(memberId Id) []Id {
 	return deviceIds
 }
 
-// The inboxes whose keys revoking revokedIds may lose, after waiting up to timeout for those on their way here; not
+// The inboxes whose keys revoking revokedIds may lose, and the repos they moved something into that would lose it, after waiting up to timeout for those on their way here; not
 // positive looks once.
 func (self *Sidecar) inboxKeysAfter(ctx context.Context, state *ConfigState, revokedIds []Id, memberId *Id, timeout time.Duration) ([]*InboxKeys, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
-	return self.inboxKeysLost(ctx, state.inboxesLosingDevices(revokedIds, memberId, identity.SidecarId), timeout)
+	inboxes, err := self.inboxKeysLost(ctx, state.inboxesLosingDevices(revokedIds, memberId, identity.SidecarId), timeout)
+	if err != nil {
+		return nil, err
+	}
+	moved, err := self.movedReposAfter(ctx, state, revokedIds, memberId)
+	if err != nil {
+		return nil, err
+	}
+	return append(inboxes, moved...), nil
 }
 
 // Those of inboxes whose keys may be lost, once this device looked for the key of each it goes on reading, up to timeout.
