@@ -37,6 +37,10 @@ func writeConfigClientDocument(writer io.Writer, document *configClientDocument)
 		if document.AuthFeatures != 0 {
 			fields.scalar("auth_features", document.AuthFeatures)
 		}
+		if document.HoldLacks != 0 {
+			fields.scalar("hold_at", document.HoldAt)
+			fields.scalar("hold_lacks", document.HoldLacks)
+		}
 	})
 	return stream.err
 }

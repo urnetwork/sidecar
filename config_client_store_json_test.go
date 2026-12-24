@@ -22,6 +22,8 @@ func TestConfigClientStoreWritesTheExistingDocumentFields(t *testing.T) {
 			Entries:       [][]byte{[]byte("entry"), nil, {}},
 			Rows:          [][]byte{[]byte("rows"), nil},
 			AuthFeatures:  7,
+			HoldAt:        9,
+			HoldLacks:     16,
 			VerifiedHeads: []*configClientHeadRecord{
 				{
 					ConfigHeadSha256:            bytes.Repeat([]byte{0x34}, 32),
