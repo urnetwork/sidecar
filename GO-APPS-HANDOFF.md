@@ -1,0 +1,124 @@
+# Handoff to the implementation developer: Go apps
+
+*2026-12-24. For the developer who builds the Go toolchain, the wasm runner and the `ur` bridge. The design is entry 4 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#4-go-apps-built-and-run-on-every-app-co-187), to become DESIGN-COMPUTE.md §55. No product code has changed. Line numbers are at 7309d250c, on the `sidecar` branch.*
+
+## In short
+
+A person writes Go in any app, builds it there to one `.wasm` file, and runs that file on any of their devices. The file's own `main()` calls sidecar through a bridge: it publishes a name at the TLS edge, and reads and writes EVS. It holds no key and has only the permissions the person gave that file.
+
+| Step | What | Design | Waits for |
+|---|---|---|---|
+| 1 | Prove the toolchain and one bridge call in a web view inside our iOS and Android apps, on real phones | §55.4, §55.14 | the third pass |
+| 2 | The bridge on a desktop, against a real sidecar: `ListenTls`, EVS, permissions, the record | §55.5, §55.6 | step 1's numbers |
+| 3 | `ur go build` and `ur go run`: the driver, modules, the toolchain in every app | §55.3 | step 2 |
+| 4 | Phones and ur.io | §55.4 | step 3 |
+| 5 | "Keep running on", and the acceptance test | §55.7 | step 4 |
+| 6 | The remaining areas, then Go's own `net` | §55.5 | step 5 |
+
+**Decided by the owner (CO-188, CO-190 to CO-192):**
+
+- Every app builds and runs, phones included. Don't plan a version that builds only on desktops.
+- The Go app sets itself up. Nothing outside it publishes on its behalf.
+- It acts as itself, never as the person.
+- They are called Go apps, with `ur go build` and `ur go run`. `ur run` is taken.
+- Agents may build and run them on a person's device, in the sandbox.
+- The first version has "Keep running on". It has no sharing and no screens of a Go app's own.
+- None of it goes in the network extension or Android's VPN service.
+
+**Open, and yours to settle on the recommended answer:** Q-WASM-7 (modules from Go's proxy), Q-WASM-8 (a prebuilt library) and Q-WASM-9 (the desktop compiler is a file beside `ur`). Bring a different answer back as a question.
+
+**Not proven:** a real phone, a web view inside our apps, a real sidecar behind the bridge, and Apple's view of it. Apple has to be asked before step 4's iOS work starts (§55.9); settle with the owner who asks.
+
+## Read first
+
+1. Entry 4's "What was tried" and "What we have today", then §55.2 to §55.8.
+2. DESIGN §13.7 (the TLS front), §13.9 (publish grants) and §18.8 (the key origin).
+3. DESIGN-COMPUTE §7.8 (approvals and taint), and §2.4's IC-36, which this changes.
+4. `cmd/dist/buildtool.go` in the pinned Go release: how Go copies its own compiler.
+
+## Build this
+
+**The toolchain (steps 1 and 3)**
+
+| What | Where |
+|---|---|
+| A script that copies the packages in `cmd/dist`'s `bootstrapDirs` that start with `cmd/` or `internal/`, leaves out `cmd/asm` and `cmd/cgo`, keeps the wasm backend alone, and rewrites the import paths | new, a module of its own, so that no leg of the root sees its 868 files. The copy is made by the release build and checked by hash, not committed |
+| One program with two commands, `compile` and `link`, built natively and as wasm | the same module |
+| The driver: picks files with `go/build`, reads `go.mod` with `golang.org/x/mod`, orders the packages, writes the import config, calls the two tools | root, since every app needs it |
+| `ur go build`, `run`, `ls`, `stop`, `permissions` | `cli/` |
+| Rows for the Go toolchain (BSD-3-Clause) and wazero (Apache-2.0) | `dependencies.yml`, `NOTICE` |
+
+**The runner (steps 1, 2 and 4)**
+
+| What | Where |
+|---|---|
+| wazero, compiled, on desktops and in enclaves, with the compiled form cached by the file's hash | new; not linked by the sdk's phone or page legs |
+| A hidden web view with its own empty data store and no connections, speaking to the app by messages | the iOS and Android apps, behind an sdk interface |
+| A sandboxed frame of an opaque origin, speaking to the page Worker over a `MessagePort` | ur.io; never the key origin's Worker, which holds keys |
+| A small WASI host in JavaScript, with files in memory, shared by the phones and ur.io | new; a small one was enough to run the compiler and linker |
+
+**The bridge (step 2)**
+
+| What | Starts from |
+|---|---|
+| `ur.ListenTls`, a `net.Listener` | `Sidecar.ListenTls`, `tls_component.go:856`; its settings, line 688 |
+| `ur.Listen`, `ur.Dial` | `socket_listen.go:1459`, `socket_dial.go:861` |
+| Calls: files, mail, calendars, search, web, agents, enclaves | the root's `HarnessTool` handlers, `harness_tool.go:32`, with their tiers and checks |
+| `http.Get` and public addresses, in step 6 | §22's fetch, `fetch_client_sidecar.go:133` |
+| A caller kind for Go apps, and permissions held by the file's hash | `SidecarActOrigin`, `identity_act.go:52`; permissions in the person's vault |
+
+## Three things the prototype had to solve
+
+**1. The linker and the compiler clash over flags.** The linker claims flag names as the program starts, and the compiler then claims the same ones and stops. Give the compiler a fresh set:
+
+```go
+case "compile":
+	flag.CommandLine = flag.NewFlagSet("compile", flag.ExitOnError)
+	compile.Main()
+```
+
+Both tools keep global state and end by exiting. Use a new process, or a new wasm instance, for every call.
+
+**2. `main()` blocks, but a web engine can't wait.** Build the file as a reactor (`-buildmode=c-shared`), start `main` on a goroutine, run until every goroutine waits, and return to the host:
+
+```go
+//go:linkname programMain main.main
+func programMain()
+
+//go:wasmexport ur_start
+func start() { go programMain(); settle() }
+
+//go:wasmexport ur_done // the host answers call id
+func done(id uint32, code int32, n uint32) { /* hand it to the waiting goroutine */ settle() }
+```
+
+The prototype's `settle` yielded until `runtime/metrics` reported no runnable goroutine. Replace it with a hook in the runtime we ship, which also tells the host when the next timer is due. **`time.Sleep` and deadlines weren't tested, and need that hook.** Reaching `main.main` this way also needed the linker's `-checklinkname=0`.
+
+**3. The file should say what it can use.** Give each area its own import module:
+
+```go
+//go:wasmimport ur.mail send
+```
+
+Go's linker drops what isn't called, so an app that never sends mail has no `ur.mail` in its import list. One shared `call` import would lose this.
+
+## Easy to miss
+
+- **Don't use `mcp/` for the calls.** The sdk's test refuses the import (`dependency_boundary_test.go:1375`, in sdk), so phones would have none of it. DNS, sockets and TLS publishing have tools only there; move a handler to the root when its area is added.
+- **`ListenTls` can answer `*ApprovalPendingError`.** Sidecar expects the same call again after the decision. The bridge does that itself, so the Go app's call simply waits, then returns a listener or a refusal.
+- **ur.io can't listen.** Return an error that names the person's devices that can.
+- **wazero has no compiled mode on iOS or Android.** It falls back to its interpreter without saying so: 36 s for work a web engine did in 0.6 s. Fail the build of a phone leg that links it.
+- **A rebuilt file has no permissions.** They belong to the hash. Don't carry them over by name.
+- **A publish is each device's own grant.** "Keep running on" needs one for the second device, asked on the same card.
+- **A public Go app is a tainted run.** Outward acts and spending wait for the person while strangers can reach it.
+- **An app an agent runs gets no more than the agent's run has,** taint included, until the person approves the file.
+- **EVS writes can be refused.** Each is made on the version it read. Pass the conflict to the Go app as its own error; never merge or retry silently.
+- **On Community, "Keep running on" may need the data moved.** A store that lives on the phone alone stops with the app.
+- **The native compiler's output differed from the wasm compiler's** for the same program, first at byte 13,688. The cause is unknown, and may be only the source path each was given. WASM-3 needs them equal.
+- **`sidecar.wasm` is already over its size goal** (D-SDK-19). The toolchain and the runner are separate downloads.
+
+## Done when
+
+- **WASM-1 passes, the acceptance test:** an API built on a phone publishes itself, stores a note in EVS and reads it back through the TLS edge. The same file then runs on a second device, the phone's app closes, and the note is still served at the same address.
+- WASM-2 to WASM-14 pass. By step: WASM-4 to WASM-7, WASM-9 and WASM-10 with step 2; WASM-3, WASM-13 and WASM-14 with step 3; WASM-2, WASM-8, WASM-11 and WASM-12 with step 4; WASM-1 with step 5.
+- Step 1's report gives, for an older iPhone and a mid-range Android: time to load the compiler, to build the test program and one that uses `net/http`, to run them, and the peak memory. On the test Mac the builds took 0.6 to 0.8 s and 1.7 s, with 114 to 257 MB of wasm memory.
