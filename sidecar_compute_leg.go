@@ -245,6 +245,9 @@ func (self *Sidecar) startComputeComponents() {}
 // These legs have no Harness or session claims.
 func (self *Sidecar) drainHarnessClaims(ctx context.Context) {}
 
+// No sessions either, so none to end (identity_erase.go).
+func (self *Sidecar) endErasedSessions(ctx context.Context) bool { return true }
+
 // Closes nothing, since nothing was constructed.
 func (self *Sidecar) closeComputeComponents() {}
 
