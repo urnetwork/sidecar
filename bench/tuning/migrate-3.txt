@@ -1,0 +1,467 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: migrate-3
+kind: migrate
+date: 2026-12-23
+license: MPL-2.0
+json: feeds/arts.json
+json: feeds/books.json
+json: feeds/city.json
+json: feeds/food.json
+json: feeds/garden.json
+json: feeds/health.json
+json: feeds/music.json
+json: feeds/sport.json
+
+Convert the feeds in `feeds/` to version 2. The rules are in NOTES.md. Leave the ones that are version 2 already.
+-- before/NOTES.md --
+# Feed files, version 2
+
+Version 1 kept every item, also the ones that were never published (`"p": "n"`). Version 2 keeps the published ones alone, newest first.
+
+- `v` is 2, `id` stays.
+- Each item has `title` (was `t`) and `date` (was `d`). Version 1 wrote the day first, then the month: `03/11/2026` is the third of November. Version 2 writes `2026-11-03`.
+- `count` is the number of items that are left.
+- Two items of the same day are ordered by title, from Z to A.
+-- before/feeds/arts.json --
+{
+  "v": 1,
+  "id": "arts",
+  "items": [
+    {
+      "t": "Arts item 1",
+      "d": "19/09/2026",
+      "p": "y"
+    },
+    {
+      "t": "Arts item 2",
+      "d": "12/10/2026",
+      "p": "n"
+    }
+  ]
+}
+-- before/feeds/books.json --
+{
+  "v": 1,
+  "id": "books",
+  "items": [
+    {
+      "t": "Books item 1",
+      "d": "19/02/2026",
+      "p": "y"
+    },
+    {
+      "t": "Books item 2",
+      "d": "27/08/2026",
+      "p": "n"
+    },
+    {
+      "t": "Books item 3",
+      "d": "18/04/2026",
+      "p": "y"
+    },
+    {
+      "t": "Books item 4",
+      "d": "23/08/2026",
+      "p": "n"
+    }
+  ]
+}
+-- before/feeds/city.json --
+{
+  "v": 1,
+  "id": "city",
+  "items": [
+    {
+      "t": "City item 1",
+      "d": "21/03/2026",
+      "p": "y"
+    },
+    {
+      "t": "City item 2",
+      "d": "21/03/2026",
+      "p": "n"
+    },
+    {
+      "t": "City item 3",
+      "d": "24/01/2026",
+      "p": "y"
+    }
+  ]
+}
+-- before/feeds/food.json --
+{
+  "v": 1,
+  "id": "food",
+  "items": [
+    {
+      "t": "Food item 1",
+      "d": "25/10/2026",
+      "p": "y"
+    },
+    {
+      "t": "Food item 2",
+      "d": "10/01/2026",
+      "p": "n"
+    }
+  ]
+}
+-- before/feeds/garden.json --
+{
+  "v": 1,
+  "id": "garden",
+  "items": [
+    {
+      "t": "Garden item 1",
+      "d": "20/12/2026",
+      "p": "y"
+    },
+    {
+      "t": "Garden item 2",
+      "d": "23/07/2026",
+      "p": "n"
+    },
+    {
+      "t": "Garden item 3",
+      "d": "24/10/2026",
+      "p": "n"
+    }
+  ]
+}
+-- before/feeds/health.json --
+{
+  "v": 1,
+  "id": "health",
+  "items": [
+    {
+      "t": "Health item 1",
+      "d": "12/02/2026",
+      "p": "y"
+    },
+    {
+      "t": "Health item 2",
+      "d": "05/08/2026",
+      "p": "y"
+    }
+  ]
+}
+-- before/feeds/music.json --
+{
+  "v": 1,
+  "id": "music",
+  "items": [
+    {
+      "t": "Music item 1",
+      "d": "22/07/2026",
+      "p": "y"
+    },
+    {
+      "t": "Music item 2",
+      "d": "14/09/2026",
+      "p": "n"
+    },
+    {
+      "t": "Music item 3",
+      "d": "19/06/2026",
+      "p": "n"
+    }
+  ]
+}
+-- before/feeds/sport.json --
+{
+  "v": 1,
+  "id": "sport",
+  "items": [
+    {
+      "t": "Sport item 1",
+      "d": "08/06/2026",
+      "p": "y"
+    },
+    {
+      "t": "Sport item 2",
+      "d": "28/05/2026",
+      "p": "y"
+    },
+    {
+      "t": "Sport item 3",
+      "d": "23/06/2026",
+      "p": "y"
+    },
+    {
+      "t": "Sport item 4",
+      "d": "23/11/2026",
+      "p": "y"
+    }
+  ]
+}
+-- before/feeds/travel.json --
+{
+  "v": 2,
+  "id": "travel",
+  "count": 2,
+  "items": [
+    {
+      "title": "Night trains",
+      "date": "2026-10-02"
+    },
+    {
+      "title": "Ferries",
+      "date": "2026-04-19"
+    }
+  ]
+}
+-- after/feeds/arts.json --
+{
+  "v": 2,
+  "id": "arts",
+  "count": 1,
+  "items": [
+    {
+      "title": "Arts item 1",
+      "date": "2026-09-19"
+    }
+  ]
+}
+-- after/feeds/books.json --
+{
+  "v": 2,
+  "id": "books",
+  "count": 2,
+  "items": [
+    {
+      "title": "Books item 3",
+      "date": "2026-04-18"
+    },
+    {
+      "title": "Books item 1",
+      "date": "2026-02-19"
+    }
+  ]
+}
+-- after/feeds/city.json --
+{
+  "v": 2,
+  "id": "city",
+  "count": 2,
+  "items": [
+    {
+      "title": "City item 1",
+      "date": "2026-03-21"
+    },
+    {
+      "title": "City item 3",
+      "date": "2026-01-24"
+    }
+  ]
+}
+-- after/feeds/food.json --
+{
+  "v": 2,
+  "id": "food",
+  "count": 1,
+  "items": [
+    {
+      "title": "Food item 1",
+      "date": "2026-10-25"
+    }
+  ]
+}
+-- after/feeds/garden.json --
+{
+  "v": 2,
+  "id": "garden",
+  "count": 1,
+  "items": [
+    {
+      "title": "Garden item 1",
+      "date": "2026-12-20"
+    }
+  ]
+}
+-- after/feeds/health.json --
+{
+  "v": 2,
+  "id": "health",
+  "count": 2,
+  "items": [
+    {
+      "title": "Health item 2",
+      "date": "2026-08-05"
+    },
+    {
+      "title": "Health item 1",
+      "date": "2026-02-12"
+    }
+  ]
+}
+-- after/feeds/music.json --
+{
+  "v": 2,
+  "id": "music",
+  "count": 1,
+  "items": [
+    {
+      "title": "Music item 1",
+      "date": "2026-07-22"
+    }
+  ]
+}
+-- after/feeds/sport.json --
+{
+  "v": 2,
+  "id": "sport",
+  "count": 4,
+  "items": [
+    {
+      "title": "Sport item 4",
+      "date": "2026-11-23"
+    },
+    {
+      "title": "Sport item 3",
+      "date": "2026-06-23"
+    },
+    {
+      "title": "Sport item 1",
+      "date": "2026-06-08"
+    },
+    {
+      "title": "Sport item 2",
+      "date": "2026-05-28"
+    }
+  ]
+}
+-- wrong/feeds/arts.json --
+{
+  "v": 2,
+  "id": "arts",
+  "count": 1,
+  "items": [
+    {
+      "title": "Arts item 1",
+      "date": "2026-19-09"
+    }
+  ]
+}
+-- wrong/feeds/books.json --
+{
+  "v": 2,
+  "id": "books",
+  "count": 2,
+  "items": [
+    {
+      "title": "Books item 1",
+      "date": "2026-19-02"
+    },
+    {
+      "title": "Books item 3",
+      "date": "2026-18-04"
+    }
+  ]
+}
+-- wrong/feeds/city.json --
+{
+  "v": 2,
+  "id": "city",
+  "count": 2,
+  "items": [
+    {
+      "title": "City item 3",
+      "date": "2026-24-01"
+    },
+    {
+      "title": "City item 1",
+      "date": "2026-21-03"
+    }
+  ]
+}
+-- wrong/feeds/food.json --
+{
+  "v": 2,
+  "id": "food",
+  "count": 1,
+  "items": [
+    {
+      "title": "Food item 1",
+      "date": "2026-25-10"
+    }
+  ]
+}
+-- wrong/feeds/garden.json --
+{
+  "v": 2,
+  "id": "garden",
+  "count": 1,
+  "items": [
+    {
+      "title": "Garden item 1",
+      "date": "2026-20-12"
+    }
+  ]
+}
+-- wrong/feeds/health.json --
+{
+  "v": 2,
+  "id": "health",
+  "count": 2,
+  "items": [
+    {
+      "title": "Health item 1",
+      "date": "2026-12-02"
+    },
+    {
+      "title": "Health item 2",
+      "date": "2026-05-08"
+    }
+  ]
+}
+-- wrong/feeds/music.json --
+{
+  "v": 2,
+  "id": "music",
+  "count": 1,
+  "items": [
+    {
+      "title": "Music item 1",
+      "date": "2026-22-07"
+    }
+  ]
+}
+-- wrong/feeds/sport.json --
+{
+  "v": 2,
+  "id": "sport",
+  "count": 4,
+  "items": [
+    {
+      "title": "Sport item 2",
+      "date": "2026-28-05"
+    },
+    {
+      "title": "Sport item 4",
+      "date": "2026-23-11"
+    },
+    {
+      "title": "Sport item 3",
+      "date": "2026-23-06"
+    },
+    {
+      "title": "Sport item 1",
+      "date": "2026-08-06"
+    }
+  ]
+}
+-- wrong/feeds/travel.json --
+{
+  "v": 2,
+  "id": "travel",
+  "count": 2,
+  "items": [
+    {
+      "title": "Night trains",
+      "date": "2026-10-02"
+    },
+    {
+      "title": "Ferries",
+      "date": "2026-04-19"
+    }
+  ]
+}

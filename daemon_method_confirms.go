@@ -88,7 +88,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"support.reading_scope", "support.settings", "support.show", "support.state", "support.state_watch",
 		"support.watch", "team.read.roles", "team.read.scope", "team.read.wait", "threads.folderCoverage",
 		"threads.folders", "threads.list", "threads.policies", "threads.preview", "threads.watch",
-		"tls.account.status", "tls.sign_in_state", "tls.status", "tun.ip", "update.caller",
+		"tls.account.status", "tls.sign_in_state", "tls.status", "tun.ip", "tune.estimate", "tune.file",
+		"tune.models", "tune.status", "update.caller",
 	},
 	daemonNeedsNoYesAgents: {
 		"agents.send", "evs.export", "evs.git.credential", "evs.import", "evs.jj.identity", "evs.lfs.download",
@@ -107,7 +108,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "compute.budget.raise",
 		"git_hosts.host.check", "id.create", "mail.attach_file", "mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
-		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "tls.publish",
+		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "provider_key.list",
+		"provider_key.recheck", "provider_key.text", "provider_key.usage", "tls.publish",
 	},
 	daemonNeedsNoYesProof: {
 		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",

@@ -164,7 +164,7 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 			return refuse(ComputeModelRuleFloor, "residency requires a verified holder")
 		case !label.Meets(self.floor):
 			return refuse(ComputeModelRuleFloor, fmt.Sprintf("below the network's assurance floor %s", self.floor))
-		case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, parsed.Provider):
+		case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, computeRuleProvider(parsed.Provider)):
 			return refuse(ComputeModelRuleProvider, "its provider is not among the network's allowed providers")
 		case label == ComputeLabelNone && slices.Contains(self.directStopped, parsed.Provider):
 			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+parsed.Provider)

@@ -111,7 +111,7 @@ func runUrGatewayConfig(ctx context.Context, cli *urCli, options docopt.Opts) er
 		}
 		port = strconv.Itoa(parsed)
 	}
-	model, err := urGatewayConfigModel(ctx, cli, network, urOptionString(options, "--model"))
+	model, err := urGatewayConfigModel(ctx, cli, network, harness, urOptionString(options, "--model"))
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func runUrGatewayConfig(ctx context.Context, cli *urCli, options docopt.Opts) er
 
 // The model a printed config names: asked, else the models key's default, checked against the device's catalog; a
 // placeholder, with a note, where neither names one.
-func urGatewayConfigModel(ctx context.Context, cli *urCli, network string, asked string) (string, error) {
+func urGatewayConfigModel(ctx context.Context, cli *urCli, network string, harness string, asked string) (string, error) {
 	model := asked
 	if model == "" {
 		settings := &sidecar.InferModelsSettings{}
@@ -157,8 +157,12 @@ func urGatewayConfigModel(ctx context.Context, cli *urCli, network string, asked
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, &sidecar.DaemonModelsListParams{Network: network}, false, listing); err != nil {
 		return "", fmt.Errorf("the catalog: %w", err)
 	}
+	keys := &urProviderKeys{cli: cli, network: network}
+	if err := urGatewayKeyRows(harness, listing, func() ([]*sidecar.ProviderKeyView, error) { return keys.list(ctx) }); err != nil {
+		return "", err
+	}
 	if urGatewayCatalogEntry(listing, model) == nil {
-		return "", fmt.Errorf("%s is not a model this device's catalog offers now: ur models lists them", sidecar.HarnessSanitizeLine(model))
+		return "", fmt.Errorf("%s is not a model this device's catalog offers now: ur models lists them.%s", sidecar.HarnessSanitizeLine(model), urGatewayKeyHint(harness, model))
 	}
 	return model, nil
 }

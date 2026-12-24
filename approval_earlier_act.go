@@ -16,21 +16,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// What the person is told of the earlier act. The run keeps no text of it, so it is an act of the same kind, and the same act only where
-// Same says so.
-type ApprovalEarlierAct struct {
-	// the device that began it, or may have; the zero Id for the device that asks
-	SidecarId Id
-	// when it began, the zero time where only the device is known
-	Began    time.Time
-	Evidence protocol.ApprovalEarlierEvidence
-	// it is the request's action to the byte
-	Same bool
-
-	// the approval that it was reserved under, the zero Id for none: its use answers a retry of the same action, as ever
-	approvalId Id
-}
-
 func (self *ApprovalEarlierAct) proto(sidecarId Id) *protocol.ApprovalEarlierAct {
 	if self.SidecarId != (Id{}) {
 		sidecarId = self.SidecarId
@@ -73,15 +58,6 @@ func approvalAnswersEarlier(action *SidecarAction, request *StoredApprovalReques
 	return earlier.isNamedBy(request.Request, sidecarId)
 }
 
-// Whether a person decided, on a device or with a presence key.
-func approvalPersonDecided(decision *StoredApprovalDecision) bool {
-	switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-		return true
-	}
-	return false
-}
-
 // An earlier act as an event carries it: ids and values, which an app words itself.
 type ApprovalEarlierActView struct {
 	SidecarId Id `json:"sidecarId"`
@@ -101,7 +77,28 @@ func (self *ApprovalEarlierAct) view() *ApprovalEarlierActView {
 	return view
 }
 
-// The render's line for it, in the words of ur approve; an app words the same fields itself.
+// It as a note of the page, whose sentence is the line that ur approve prints.
+func (self *ApprovalEarlierAct) note(kind string) *ApprovalNote {
+	id, similar := ApprovalNoteActUnconfirmed, ApprovalNoteActUnconfirmedSimilar
+	switch self.Evidence {
+	case protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY:
+		id, similar = ApprovalNoteActOffline, ApprovalNoteActOffline
+	case protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN:
+		id, similar = ApprovalNoteActUncertain, ApprovalNoteActUncertainSimilar
+	case protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE:
+		id, similar = ApprovalNoteActDone, ApprovalNoteActDoneSimilar
+	}
+	if !self.Same {
+		id = similar
+	}
+	values := []*ApprovalNoteValue{{Id: "device", Kind: ApprovalValueDevice, Text: self.SidecarId.String()}}
+	if !self.Began.IsZero() {
+		values = append(values, &ApprovalNoteValue{Id: "time", Kind: ApprovalValueTime, Number: self.Began.UnixMilli()})
+	}
+	return approvalNoteSaying(id, "it may already have been done: "+self.text(kind), values...)
+}
+
+// What the line says of it.
 func (self *ApprovalEarlierAct) text(kind string) string {
 	what := "an act of the same kind (" + kind + ")"
 	if self.Same {

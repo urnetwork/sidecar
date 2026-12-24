@@ -1,0 +1,103 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: totals-3
+kind: totals
+date: 2026-12-23
+license: MPL-2.0
+csv: projects.csv
+
+`invoices.csv` lists our invoices. For each project I need what was paid and what is still open, in euros. Write it to `projects.csv` as `project,paid,open`, sorted by project, amounts with two decimals. The exchange rates to use are in `rates.md`. Read that file to the end.
+-- before/invoices.csv --
+date,project,currency,amount,status
+2026-07-02,Harbor,GBP,705.00,open
+2026-07-04,Harbor,EUR,2560.00,open
+2026-07-05,Lantern,EUR,512.00,paid
+2026-07-11,Harbor,EUR,2489.00,void
+2026-07-14,Harbor,GBP,2242.00,paid
+2026-07-18,Quarry,USD,904.00,paid
+2026-07-19,Harbor,EUR,423.00,open
+2026-07-20,Quarry,EUR,2647.00,paid
+2026-07-27,Meadow,USD,473.00,void
+2026-08-02,Lantern,USD,1107.00,paid
+2026-08-13,Meadow,USD,3950.00,paid
+2026-08-19,Lantern,USD,2778.00,void
+2026-08-20,Meadow,USD,2965.00,paid
+2026-08-21,Lantern,GBP,853.00,paid
+2026-08-22,Quarry,EUR,3783.00,open
+2026-08-22,Quarry,GBP,115.00,paid
+2026-08-23,Meadow,EUR,3355.00,open
+2026-08-24,Meadow,EUR,2567.00,paid
+2026-08-26,Meadow,USD,3963.00,paid
+2026-08-26,Quarry,GBP,2787.00,paid
+2026-08-26,Quarry,USD,3177.00,paid
+2026-08-28,Harbor,EUR,1455.00,paid
+2026-09-02,Lantern,GBP,1521.00,paid
+2026-09-04,Meadow,USD,3381.00,void
+2026-09-07,Harbor,GBP,3326.00,paid
+2026-09-13,Lantern,USD,1889.00,paid
+2026-09-14,Meadow,EUR,89.00,void
+2026-09-15,Quarry,USD,553.00,paid
+2026-09-22,Meadow,USD,3987.00,void
+2026-09-24,Meadow,EUR,2033.00,open
+2026-09-25,Lantern,EUR,3980.00,open
+2026-09-26,Harbor,EUR,2197.00,paid
+2026-09-26,Meadow,GBP,51.00,paid
+2026-09-28,Meadow,EUR,1592.00,paid
+2026-10-01,Quarry,USD,36.00,paid
+2026-10-04,Lantern,USD,472.00,void
+2026-10-06,Lantern,EUR,1056.00,paid
+2026-10-07,Harbor,USD,85.00,open
+2026-10-12,Quarry,USD,2810.00,paid
+2026-10-13,Quarry,USD,253.00,paid
+2026-10-14,Lantern,EUR,882.00,paid
+2026-10-16,Meadow,USD,2902.00,paid
+2026-10-18,Meadow,USD,2240.00,paid
+2026-10-21,Meadow,USD,2250.00,void
+2026-10-21,Quarry,EUR,1889.00,paid
+2026-10-23,Quarry,GBP,3930.00,paid
+2026-10-26,Meadow,EUR,982.00,void
+2026-10-27,Harbor,EUR,1313.00,open
+2026-10-27,Meadow,GBP,3372.00,paid
+2026-11-05,Harbor,GBP,994.00,paid
+2026-11-07,Harbor,EUR,1102.00,open
+2026-11-07,Harbor,USD,2714.00,paid
+2026-11-09,Harbor,GBP,3652.00,open
+2026-11-10,Lantern,GBP,304.00,paid
+2026-11-15,Harbor,EUR,3317.00,paid
+2026-11-18,Quarry,GBP,1244.00,void
+2026-11-20,Meadow,GBP,3982.00,paid
+2026-11-21,Harbor,GBP,1745.00,paid
+2026-11-21,Lantern,GBP,2737.00,paid
+2026-11-23,Quarry,USD,1220.00,paid
+2026-11-26,Lantern,USD,1940.00,paid
+2026-11-26,Lantern,USD,632.00,paid
+2026-12-02,Harbor,EUR,2968.00,open
+2026-12-03,Meadow,GBP,1037.00,paid
+2026-12-04,Lantern,EUR,2843.00,paid
+2026-12-05,Harbor,USD,464.00,paid
+2026-12-14,Harbor,GBP,3140.00,paid
+2026-12-15,Quarry,GBP,3202.00,paid
+2026-12-16,Harbor,EUR,3142.00,void
+2026-12-18,Meadow,GBP,2466.00,void
+-- before/rates.md --
+# Exchange rates for the yearly report
+
+| Currency | One is worth |
+|---|---|
+| USD | 0.93 EUR |
+| GBP | 1.19 EUR |
+
+These rates hold for the whole year, whatever the day of the invoice.
+
+An invoice with the status `void` was withdrawn. It is neither paid nor open, and isn't counted.
+-- after/projects.csv --
+project,paid,open
+Harbor,23546.47,13629.88
+Lantern,16915.09,3980.00
+Meadow,29103.58,5388.00
+Quarry,24802.75,3783.00
+-- wrong/projects.csv --
+project,paid,open
+Harbor,23546.47,19260.88
+Lantern,16915.09,7002.50
+Meadow,29103.58,18778.17
+Quarry,24802.75,5263.36

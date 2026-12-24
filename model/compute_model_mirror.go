@@ -151,8 +151,8 @@ type ComputeModelMirrorSettings struct {
 	// The largest SHA256SUMS the release tooling reads: 1 MiB, a line of about 90 bytes for each of a release's few
 	// dozen files many times over. A larger one is refused unread.
 	ReleaseSumsMaxByteCount int64
-	// The largest SHA256SUMS.sig it reads: 64 KiB, an armored SSHSIG of an RSA key of 16384 bits with room to spare.
-	// A larger one is refused unread.
+	// The largest SHA256SUMS.sig or SHA256SUMS.sigs it reads: 16 KiB, as ur update; an ML-DSA-87 signature is about
+	// 6 KiB there. A larger one is refused unread.
 	ReleaseSignatureMaxByteCount int64
 }
 
@@ -174,7 +174,7 @@ func DefaultComputeModelMirrorSettings() *ComputeModelMirrorSettings {
 		ServeTimeout:                 2 * time.Hour,
 		StagingDirectory:             "",
 		ReleaseSumsMaxByteCount:      1024 * 1024,
-		ReleaseSignatureMaxByteCount: 64 * 1024,
+		ReleaseSignatureMaxByteCount: 16 * 1024,
 	}
 }
 
