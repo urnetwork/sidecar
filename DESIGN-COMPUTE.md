@@ -6525,7 +6525,7 @@ In the member's harness config (`harness/config.json`, DESIGN §16.7), the `mode
 
 **Any verified seller and residency** (CO-113). `any_seller` names the TEE models whose runs may start at any equivalent verified seller (§6.6.1), and `residency` the person's own narrowing of the network's (§4.3.1). Only the person's own act writes either, as it writes the rest of the key.
 
-**A write while the network's config moves.** Each write of this file is judged and signed under one verified config, which every statement of any of the network's devices moves on, a wrap of the vault's own key among them. A write of the person's own of their standing instructions, their parallel and deadline defaults or the approvals mode that finds its config moved on starts over whole, its rights judged anew and signed under the config that stands, for at most 20 s (`ConfigWriteMovedTimeout`). Past it the device says that it is still taking in a change to the network, and to try again in a moment. A refusal, a store that is away and a lock end the write at once.
+**A write while the network's config moves.** Each write of this file is judged and signed under one verified config, which every statement of any of the network's devices moves on, a wrap of the vault's own key among them. A write of the person's own of their standing instructions, their parallel and deadline defaults or the approvals mode that finds its config moved on starts over whole, its rights judged anew and signed under the config that stands, for at most 20 s (`ConfigWriteMovedTimeout`). Past it the device says that it is still taking in a change to the network, and to try again in a moment. A refusal, the removal of this very device among them, a store that is away and a lock end the write at once, and so does a device that is another network's by then. A write that starts over never takes back a newer edit: where its change isn't in the file and the file was written twice or more since the attempt before, whose push may have landed unanswered, it ends and says that another device changed the setting. An app paired with a daemon sends such a write on a control session of its own, so its other calls don't wait behind it.
 
 **Deadlines** (CO-69). A run's deadline bounds it beside its budget (§35.20): the first pass may spend the run's whole budget, and later work, and the helping work of idle cores, only what's left after a reserve for the final checks, 10% of the run's budget, each stopping at whichever bound comes first. The person's deadline defaults live in their harness config's `deadlines` key, `{"default_min": 60, "cap_min": 240, "first_pass_notice": true}`: the deadline a run takes when nothing else gives one, the most an agent may propose, and whether "First pass ready" notifies them (§35.5, §35.7); only their own act writes it, as for the `models` key (DESIGN §16.6, §16.7).
 
@@ -13142,7 +13142,8 @@ repo      repo:<root>: git status, log, diff, show and grep read; every other gi
 evs       evs:<path>: evs_read, evs_list, search and rg over ur:// read; evs writes write
 conn      conn:<id>, a connection or a calendar link: reads read; writes and sends write
 enclave   enclave:<name>: enclave_list reads; create, stop, start and delete write
-agent     agent:<id>: agent_prompt, agent_stop and agent_send to that agent write; agent_wait reads
+agent     agent:<id>: agent_prompt, agent_stop and agent_send to that agent write; agent_wait reads. The id
+          stands for each name the call may give, a child's on another host too, <where>/<name>
 screen    screen: a ui_request writes it, so a device's dialogs come one at a time
 workspace workspace:<dir>, the command's directory on its host: bash, ssh_exec and enclave_exec read it when
           the command is on the read-only list, and write it otherwise
@@ -15354,6 +15355,11 @@ encoded   for each model text or reasoning block, also hold an unfinished spelli
 delivery  release safe prose promptly so the first ordinary callback can cancel. Preserve unchanged
           request identity and event boundaries through the extra hold. Deliver checked output before the
           terminal event. Keep a failed response partial and never append it as a completed assistant turn
+cut       what shows a part of a text, a cut line, a result past its cap, a preview, a card, a snippet or a
+          thread's title, has the redactor read the text whole first, for no part of a value reads as one. A
+          text cut before the redactor could read it, a stopped command's output or a page past its byte cap,
+          shows without the end that may hold the beginning of a value: as many characters as the longest
+          listed value has in its longest spelling, and a begun credential of ur's
 side      every side path takes the marker too: a provider's prompt cache, sidecar's own caches, the
           classifier's inputs (§27), the support log and any telemetry
 fills     each marker the redactor writes in a run is kept with its value in the run's fills, in the sealed

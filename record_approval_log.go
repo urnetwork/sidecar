@@ -655,8 +655,8 @@ func (self *RecordApprovals) Decision(ctx context.Context, approvalId Id) (*Stor
 }
 
 // The requester's poll: every decision on approvalId in its request's logs, up to a cancel, in each log's order, the
-// vault's first and the same bytes once. Each must name the request by its stored bytes (StoredApprovalDecision.Binds).
-// Several are one approval's where its rule asks several approvers (§16.6). ErrRecordApprovalPending while none is
+// vault's first and the same device's decision once. Each must name the request by its stored bytes
+// (StoredApprovalDecision.Binds). Several are one approval's where its rule asks several approvers (§16.6). ErrRecordApprovalPending while none is
 // there, ErrRecordApprovalCancelled where a cancel is and no decision came before it, and
 // ErrRecordApprovalUndeliverable to a deposit-only requester. A decision's signature, signer and channel, and whether
 // the approvals suffice, are the spender's to check (§16.6's spendable, MCP-M3-05's inbox).
@@ -674,7 +674,7 @@ func (self *RecordApprovals) Decisions(ctx context.Context, approvalId Id) ([]*S
 		}
 		cancelled = cancelled || logCancelled
 		for _, decision := range logDecisions {
-			if !slices.ContainsFunc(decisions, func(held *StoredApprovalDecision) bool { return bytes.Equal(held.Bytes, decision.Bytes) }) {
+			if !slices.ContainsFunc(decisions, func(held *StoredApprovalDecision) bool { return approvalSameDecision(held, decision) }) {
 				decisions = append(decisions, decision)
 			}
 		}
@@ -686,6 +686,12 @@ func (self *RecordApprovals) Decisions(ctx context.Context, approvalId Id) ([]*S
 		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalCancelled, approvalId)
 	}
 	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+}
+
+// Whether two decisions are one that was kept or filed twice. A member's two devices sign the same bytes where both answer
+// at one pin, and each answer counts for itself: the other stands when one of the devices is revoked.
+func approvalSameDecision(a *StoredApprovalDecision, b *StoredApprovalDecision) bool {
+	return bytes.Equal(a.Bytes, b.Bytes) && bytes.Equal(a.Signed.GetSignerId(), b.Signed.GetSignerId())
 }
 
 // The requester's poll for a cancel: the first ApprovalCancel on approvalId in its request's logs, its Signed as

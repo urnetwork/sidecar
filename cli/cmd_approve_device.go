@@ -47,7 +47,7 @@ func urDeviceApprovalMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, &args); err != nil {
 				return nil, err
 			}
-			return nil, call.Sidecar.ConfirmDeviceAdmission(ctx, args.Target, args.DeviceAdmissionPreview, network.presenceCheck(call.Sidecar))
+			return newUrAdmissionConfirmReply(call.Sidecar.ConfirmDeviceAdmission(ctx, args.Target, args.DeviceAdmissionPreview, network.presenceCheck(call.Sidecar)))
 		}}}
 }
 
@@ -81,8 +81,13 @@ func runUrApproveDevice(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodDeviceConfirm, args, true, nil); err != nil {
+	reply := &urAdmissionConfirmReply{}
+	if err := cli.callDaemon(ctx, urMethodDeviceConfirm, args, true, reply); err != nil {
 		return err
+	}
+	if reply.Pending {
+		cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
+		return nil
 	}
 	cli.printf("Device %s approved.\n", target)
 	return nil

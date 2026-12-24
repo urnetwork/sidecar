@@ -4842,6 +4842,9 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // status, never the migration bar
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
+	MovingRepo      string // a repo whose branches come over from a store that left this device, which its file
+	                       // changes wait for (§11.13.1's left row); "": none
+	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
 	HolderReachable bool   // the holder answered within Storage.HolderRetryInterval
 	MigrationBytes  int64  // local content outside the current store, which the migration bar shows; 0: no bar
 	Migrations      int    // migrations listed (5.8's storage.migrations), the bar's count
@@ -5993,7 +5996,9 @@ vetoes   a receiver verifies each veto and acts on it by §7.9's precedence rule
 FORK     alarm with both pins as evidence; stop sealing in the affected repo, or for auth in every shared group;
            a proof of entries only its prover signed, which api answers with another entry at that position, is
            a FORK naming the prover; if api answers "no such entry", sealing still stops, so an admitted sidecar
-           can stall its peers' shared-group writes until revoked, a denial any compromised device can cause
+           can stall its peers' shared-group writes until revoked, a denial any compromised device can cause;
+           a device's own FORK at an activation it refuses, holding a veto (§7.9's precedence row), ends once
+           its log goes on past it
 round    the first RPC or stream per peer per hour, and at each start and each HeadCheckInterval (1 h) up to
            HeadCheckRoundPeerCount (4) admitted sidecars sharing a repo, at random, else any: up to 2 of other
            members (their devices or the agents they sponsor), the rest own devices and agents; in the
@@ -8642,6 +8647,21 @@ precedence  a device that held a valid veto before it applied a refuses the acti
             log after it once that log reverses a: it revokes the device a admitted for compromise from a
             since_n at or before a (the cascade parking what that device signed), or restores what a changed
             by authority with no recovery-key signature; until then it stalls its shared-group sealing
+own veto    a device holds a veto it signs before it posts it, so one api keeps to itself counts all the same,
+            and keeps each veto it holds in its sealed authlog/ until its log closes the proposal, whichever
+            way, or a base drops it: a restart changes nothing, a peer's vetoes are bounded at 64, and nobody
+            else can make it let go. A device whose log starts at a base that folded a, a's effect standing in
+            its rows, refuses that base
+too late    a veto a device signs 72 h - 10 min or more both after it applied p and after T_p, by its own
+            clock, came too late: it is posted, and closes the window where it lands before a, but refuses
+            nothing at its signer, which applies a, raises recovery_unseen and offers the revocation. The
+            device had the whole window, so an honest recovery nobody vetoed in time stops no one. A veto
+            signed earlier, or by a device that applied p late, refuses a however late its post lands
+going on    a device that refuses a stands before it and reads the log past it rows-only, for three things: its
+            person's recovery_unseen, which says that the device refuses the recovery and offers to revoke the
+            recovered device from a, signed at the position it stands at; ur status's line; and the reversal.
+            At the reversal's entry r it applies a through r, held to the A_r it saw, and nothing (no commit,
+            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4)
 time        entry times are the sequencer's, api's or on Community the store's holder's: a device applying
             the activation under 72 h - 10 min after it applied p
             raises recovery_unseen, and every admin device offers to revoke the recovered device; a server
@@ -13608,8 +13628,10 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           path, the newest committed version (older ones on request, by number, a removed path's too, a number the
           path holds no version at answering its newest version below it, so History walks a removed path's
           versions and, across a removal, the life it ended, and stops with an alarm on a walk that does not
-          descend (owner decision 380); below a re-created path's entry and the window evs reads the ref's
-          statements, newest first through their log pages, in the epochs the request names the path in, at most
+          descend (owner decision 380); a standing directory keeps no versions and answers any number as it stands,
+          where History ends with no alarm once a head read shows it there; below a re-created path's entry and the
+          window evs reads the ref's statements, newest first through their log pages, in the epochs the request
+          names the path in, at most
           EvsSettings.ReadVersionScanCount versions (16,384, about 256 log pages), past which it answers 503,
           unfinished, never "nothing", History then ending with BelowUnknown, Lookup answering unknown and a mailcfg
           reader keeping the record unknown to Resolve, as one past its replay bound; the scan ends at the newest
@@ -13905,7 +13927,8 @@ first key   a device given a repo a moment ago holds no key of it until another 
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
             waits the same way for the first key of their vault, whose instructions it reads. So does what a person
             opens, saves, erases or drops of a repo in an app: the call is made again once the key comes, and past
-            the bound the app is told what is waited for
+            the bound the app is told what is waited for. With the store away no key can come, and the app is told of
+            the store at once
 new commit  one that no ref of this repo's local mirror reaches
 committer   a new commit's email is <client_id>@ur.invalid, where §5's binding log maps client_id to this
             sidecar_id (any generation); the name is the agent label, free-form; author fields stay free
@@ -14150,6 +14173,9 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
+          a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
+          waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
+          goes again there as it is;
           a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
           that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
@@ -14333,14 +14359,20 @@ file      a person erases one file, standing or removed, of a general repo's sha
           EvsSettings.FileEraseRetryInterval (10 min) later, doubling to 6 h. A try goes on only where the act would be
           let through now and the path is still removed at the version confirmed. Where the file was written again, the
           repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
-          resuming it, until a person erases the path again; and where the removal never committed nothing is done.
-          Until then only that device can list it, and erasing the path again finishes it from any admin's. A file
-          written again holds back only content that still stands: once the erasure's ERASE committed, a try
-          rewrites the index files that hold the erased versions, names the ERASE's keys to evs again, which
-          finishes any slot the commit left unwritten, leaves the new file as it is, and ends the erasure, as it
-          does where a directory took the path or the new file was erased since, whose own ERASE leaves out the
-          keys an earlier erasure's named, so that each keeps one its completion can name. The
-          ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
+          resuming it, until a later erasure of the path, any device's, has taken its versions; and where the removal
+          never committed nothing is done. Until then only that device can list it, and erasing the path again
+          finishes it from any admin's. A file
+          written again holds back only content that still stands: once the erasure's ERASE committed, a try names
+          the ERASE's keys to evs again, which finishes any slot the commit left unwritten, then rewrites the index
+          files that hold the erased versions, leaves the new file as it is, and ends the erasure, as it does where a
+          directory took the path or the new file was erased since, whose own ERASE leaves out the keys an earlier
+          erasure's named, so that each keeps one its completion can name. Where every key was named again all the
+          same, by a try that finished a slot, by an older build's erasure of the path or by two devices at once, its
+          completion names one that no completion has named since. A lock or a lost right puts such a try off for as
+          long as it lasts, and a device that erases the path takes up an earlier erasure of it that evs lists
+          unfinished, so that one ends though the device that began it is gone. A removed file whose versions wait
+          for their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the
+          DROP's, the one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
           state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
           path its lineages do not is listed as no erasure. What the path no longer names is not erased with it: a life
@@ -15420,8 +15452,15 @@ move      moving store to another indexer, or removing the store indexer, moves 
           together again they meet as two repos of one name. A change of the list of what the device listens on ends,
           for it writes its own again on its island. What an island cannot take stays on the device: a
           deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
-          makes one of, a tag, and a branch an import refuses; a full disk, or a git command cut off, is no
-          refusal, and the branch is tried again until it comes. It goes to the store left should that take the
+          makes one of, a tag, and a branch an import refuses, as one whose files need a git-lfs object that
+          neither the device nor its island holds, or one whose history the device no longer holds whole. Any other
+          failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
+          again until it comes, and only the file changes of its own repo wait behind it. The fetch out of the
+          mount has no bound while git says something new: it ends after GitCommandTimeout of silence, and each
+          that ends so gives the next twice as long, up to GitFetchSilentMaxTimeout. Until a repo's branches are
+          there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
+          their way, git was silent for too long, the disk is full, or another failure. What stays goes to the
+          store left should that take the
           device back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
@@ -15790,11 +15829,14 @@ between   a device takes the hosted store with the first repo that moved, and th
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
           the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
-          its cut, and its moved answer sends the call back to the hosted store. The hosted evs says where a key
-          group's repo is, before each of the group's calls until it serves the repo: the hosted gkm refuses the
-          group of a repo it does not hold with the 403 of any other refusal, and answers for an arriving one from
-          the keys that came so far. A new repo is placed in the hosted store. While the old holder is away such a
-          call says so, for a repo the log names, and never that the repo is not there
+          its cut, and its moved answer sends the call back to the hosted store. The hosted evs says where a repo or
+          a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
+          earlier word: a holder that came back from an older copy of its store takes writes to a repo that left it,
+          the hosted gkm refuses the group of a repo it does not hold with the 403 of any other refusal, and answers
+          for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
+          move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
+          store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
+          is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person

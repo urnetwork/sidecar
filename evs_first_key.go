@@ -54,11 +54,15 @@ func (self *EvsClient) awaitFirstKey(ctx context.Context, repoId Id, clock Clock
 // Makes call, which a person at this device asked for on one repo and waits for. Where it fails because this device holds
 // no key of the repo yet, it is made again once the first key came, and past EvsSettings.FirstKeyTimeout the answer is
 // ErrEvsFirstKeyWaits. Only a call made with no key held is made twice: it can have written nothing, since what it writes
-// is sealed under that key. Any other failure is call's own.
+// is sealed under that key. Any other failure is call's own, a store that is away among them: no key can come from it, and
+// the person is told of the store at once (D-SDK-37).
 func (self *EvsClient) CallWithFirstKey(ctx context.Context, repoId Id, call func() error) error {
 	keyless := self.firstKeyTaken(repoId) != nil
 	err := call()
 	if err == nil || !keyless || !gkmKeyOnItsWay(err) {
+		return err
+	}
+	if _, away := EvsHolderOfflineOf(err); away {
 		return err
 	}
 	waits, waitErr := self.awaitFirstKey(ctx, repoId, self.clock, self.settings.FirstKeyTimeout)

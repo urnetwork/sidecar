@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,25 +113,46 @@ func TestAnOwnerConfirmThatNeverLandedIsAskedAgain(t *testing.T) {
 	}
 }
 
-// An alarm's "not me" that never landed leaves the device it named in place, so it is asked again.
+// A revocation an alarm offers that never landed leaves the device in place, whichever alarm offered it, so it is asked
+// again.
 func TestAnAlarmsRevocationThatNeverLandedIsAskedAgain(t *testing.T) {
-	for _, lapsed := range []bool{true, false} {
-		world := newRevokeTestWorld(t)
-		byAdmin := NewId()
-		world.admit(byAdmin, world.memberId, world.n+1)
-		world.apply(func(entry *SidecarAuthorityEntry) {
-			entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, byAdmin, world.memberId, alarmTestSigner(NewId()))}
-		})
-		items := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)
-		if len(items) != 1 {
-			t.Fatalf("%d admission alarms", len(items))
-		}
-		again := testAskedAgain(t, world.sidecar, world.deltaApi, world.clock, world.events, items[0], SidecarDecisionRevoke, lapsed)
-		// another of the member's devices revokes it: nothing is left to ask
-		world.editRow(byAdmin, func(row *bridge.SidecarRow) { row.RevokedAt = world.n + 1 })
-		world.apply(nil)
-		if items := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm); len(items) != 0 {
-			t.Fatalf("lapsed %t: still asked about a revoked device: %+v", lapsed, again)
+	cases := []struct {
+		kind  string
+		alarm func(world *revokeTestWorld, entry *SidecarAuthorityEntry, suspect Id)
+	}{
+		{kind: SidecarApprovalAdmissionAlarm, alarm: func(world *revokeTestWorld, entry *SidecarAuthorityEntry, suspect Id) {
+			entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, suspect, world.memberId, alarmTestSigner(NewId()))}
+		}},
+		{kind: SidecarApprovalRecoveryRebind, alarm: func(world *revokeTestWorld, entry *SidecarAuthorityEntry, suspect Id) {
+			entry.VoidedBindings = []SidecarVoidedBinding{{MemberId: world.memberId, KeySha256: make([]byte, sha256.Size), Signer: suspect.Bytes()}}
+		}},
+		// a window this device never saw open
+		{kind: SidecarApprovalRecoveryUnseen, alarm: func(world *revokeTestWorld, entry *SidecarAuthorityEntry, suspect Id) {
+			proposalId := sha256.Sum256(suspect.Bytes())
+			entry.Windows = []SidecarRecoveryWindow{{ProposalId: proposalId[:], State: SidecarRecoveryWindowActivated, Start: world.n,
+				MemberId: world.memberId, SidecarId: &suspect, RecoverySigned: true}}
+		}},
+	}
+	for _, c := range cases {
+		for _, lapsed := range []bool{true, false} {
+			world := newRevokeTestWorld(t)
+			suspect := NewId()
+			world.admit(suspect, world.memberId, world.n+1)
+			world.apply(func(entry *SidecarAuthorityEntry) { c.alarm(world, entry, suspect) })
+			items := testPendingOfKind(t, world.sidecar, c.kind)
+			if len(items) != 1 {
+				t.Fatalf("%s: %d items", c.kind, len(items))
+			}
+			again := testAskedAgain(t, world.sidecar, world.deltaApi, world.clock, world.events, items[0], SidecarDecisionRevoke, lapsed)
+			if again.SidecarId == nil || *again.SidecarId != suspect {
+				t.Fatalf("%s, lapsed %t: another device is asked about: %+v", c.kind, lapsed, again)
+			}
+			// another of the member's devices revokes it: nothing is left to ask
+			world.editRow(suspect, func(row *bridge.SidecarRow) { row.RevokedAt = world.n + 1 })
+			world.apply(nil)
+			if items := testPendingOfKind(t, world.sidecar, c.kind); len(items) != 0 {
+				t.Fatalf("%s, lapsed %t: still asked about a revoked device: %+v", c.kind, lapsed, items)
+			}
 		}
 	}
 }
@@ -168,9 +190,9 @@ func TestAVetoThatNeverLandedIsAskedAgain(t *testing.T) {
 
 // The recovery takes effect after its whole window: silent where the person let it run, an alarm with the offer to revoke
 // its device where they vetoed it and the veto never landed, whether it still waits then, was dropped and asked again, or
-// lapses later.
+// lapses later. A window that starts anew under a late recovery cosign changes neither answer.
 func TestARecoveryThatTakesEffectDespiteAVetoAlarms(t *testing.T) {
-	for _, answer := range []string{"let run", "pending", "asked again", "let run when asked again"} {
+	for _, answer := range []string{"let run", "pending", "pending as it starts anew", "let run as it starts anew", "asked again", "let run when asked again"} {
 		world := newAlarmTestWorld(t)
 		delta := testDeltaOf(world.sidecar)
 		recovered := NewId()
@@ -183,10 +205,24 @@ func TestARecoveryThatTakesEffectDespiteAVetoAlarms(t *testing.T) {
 			if err := world.sidecar.DecideApproval(t.Context(), item.ApprovalId, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
 				t.Fatal(err)
 			}
-		case "pending":
+		case "pending", "pending as it starts anew", "let run as it starts anew":
 			delta.answers = []string{"lost"}
 			if err := world.sidecar.DecideApproval(t.Context(), item.ApprovalId, SidecarDecisionDeny, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
 				t.Fatal(err)
+			}
+			if answer == "pending" {
+				break
+			}
+			start = world.n + 1
+			world.moveWindow(proposalId, recovered, SidecarRecoveryWindowPending, start)
+			anew := testPendingOfKind(t, world.sidecar, SidecarApprovalRecoveryWindow)
+			if len(anew) != 1 || anew[0].ApprovalId == item.ApprovalId || anew[0].Position != start {
+				t.Fatalf("%s: the items: %+v", answer, anew)
+			}
+			if answer == "let run as it starts anew" {
+				if err := world.sidecar.DecideApproval(t.Context(), anew[0].ApprovalId, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
+					t.Fatal(err)
+				}
 			}
 		default:
 			again := testAskedAgain(t, world.sidecar, delta, world.clock, world.events, item, SidecarDecisionDeny, false)
@@ -198,13 +234,13 @@ func TestARecoveryThatTakesEffectDespiteAVetoAlarms(t *testing.T) {
 		}
 		world.clock.advance(world.sidecar.settings.alarmSettings().Recovery.Window)
 		world.moveWindow(proposalId, recovered, SidecarRecoveryWindowActivated, start)
-		vetoed := answer == "pending" || answer == "asked again"
+		vetoed := answer == "pending" || answer == "pending as it starts anew" || answer == "asked again"
 		unseen, offers := world.events.of(SidecarEventRecoveryUnseen), testPendingOfKind(t, world.sidecar, SidecarApprovalRecoveryUnseen)
 		if vetoed && (len(unseen) != 1 || *unseen[0].SidecarId != recovered || len(offers) != 1 || !slices.Contains(offers[0].Decisions, SidecarDecisionRevoke)) ||
 			!vetoed && len(unseen)+len(offers) != 0 {
 			t.Fatalf("%s: %d recovery_unseen, %d offers", answer, len(unseen), len(offers))
 		}
-		if answer == "pending" {
+		if strings.HasPrefix(answer, "pending") {
 			// the lapsed veto asks nothing of a window that is over
 			testDropPending(t, world.sidecar, delta, world.clock, true)
 		}

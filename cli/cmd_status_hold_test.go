@@ -33,6 +33,31 @@ func TestStatusNamesAHeldLog(t *testing.T) {
 	}
 }
 
+// A device that refuses a recovery says where it stands, what it waits for and which device to revoke, not that it
+// follows on (§7.9's precedence row).
+func TestStatusNamesARefusedRecovery(t *testing.T) {
+	recovered := sidecar.Id{1}
+	for _, test := range []struct {
+		refusal *sidecar.ConfigRecoveryAlarm
+		want    []string
+	}{
+		{want: []string{"  config:   followed, at position 40\n"}},
+		{refusal: &sidecar.ConfigRecoveryAlarm{Position: 41, SidecarId: &recovered, Refused: true},
+			want: []string{"stopped before position 41", "a recovery you vetoed", "device " + recovered.String() + " is revoked as compromised", "ur approve"}},
+		{refusal: &sidecar.ConfigRecoveryAlarm{Position: 41, Refused: true}, want: []string{"stopped before position 41", "what it changed is undone"}},
+	} {
+		network := &urNetworkStatus{Config: string(sidecar.SidecarConfigFollowerStanding), ConfigPin: 40}
+		network.setRefusal(test.refusal)
+		stdout := &bytes.Buffer{}
+		printUrNetworkConfig(&urCli{stdout: stdout}, network)
+		for _, want := range test.want {
+			if screen := stdout.String(); !strings.Contains(screen, want) {
+				t.Errorf("%+v reads %q, want %q in it", test.refusal, screen, want)
+			}
+		}
+	}
+}
+
 // A key change that no Owner's or Admin's device made for a day shows under the network's config line until one does.
 func TestStatusNamesAnOverdueSocketKey(t *testing.T) {
 	network := &urNetworkStatus{Config: string(sidecar.SidecarConfigFollowerStanding), ConfigPin: 40}

@@ -163,7 +163,10 @@ func storageMergeGit(ctx context.Context, args *StorageMergeArgs, refName []byte
 		if *destinationTip == source.Tip {
 			return nil
 		}
-		if _, err := runner.Run(ctx, sourceDir, "fetch", "--no-tags", destinationDir, gitRef+":refs/ur-merge/destination"); err != nil {
+		// a try knows nothing of the one before, so git may be silent for the longest at once
+		fetch := &EvsGitRunArgs{Dir: sourceDir, SilentTimeout: runner.settings.GitFetchSilentMaxTimeout,
+			Args: []string{"fetch", "--no-tags", "--progress", destinationDir, gitRef + ":refs/ur-merge/destination"}}
+		if _, err := runner.RunWith(ctx, fetch); err != nil {
 			return err
 		}
 		_, err := runner.Run(ctx, sourceDir, "merge-base", "--is-ancestor", source.Tip.String(), destinationTip.String())

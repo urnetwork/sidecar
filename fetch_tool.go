@@ -40,8 +40,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // The tool's name and its parts: identifiers.
@@ -561,6 +563,7 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 		}
 		self.runUrls.AddPageLinks(runId, links)
 	}
+	page = self.checkedPage(call.Run(), page)
 	render := &FetchRenderArgs{Parts: arguments.Parts, Start: arguments.Start, MaxChars: arguments.MaxChars}
 	details, err := json.Marshal(NewWebFetchDetails(page, render, !fetched))
 	if err != nil {
@@ -601,6 +604,59 @@ func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnli
 		return nil, fmt.Errorf("web_fetch: the approved fetch's outcome is uncertain and it is never sent again: %w", err)
 	}
 	return nil, errors.New("web_fetch: the approved fetch's outcome is uncertain and it is never sent again")
+}
+
+// page after the live check of run, which reads its text whole and each part the extractor cut without the end that may be
+// the beginning of a value: the call's window shows a part of the text, and of a value in a part there is nothing to find
+// (DESIGN-COMPUTE §37.8). The run cache keeps the page as it was fetched.
+func (self *WebFetchTool) checkedPage(run *HarnessRun, page *FetchedPage) *FetchedPage {
+	limits := self.settings.Extract
+	if limits == nil {
+		limits = DefaultFetchExtractSettings()
+	}
+	cut := func(text string, maxChars int) string {
+		if utf8.RuneCountInString(text) < maxChars-1 {
+			return text
+		}
+		return run.checkedStart(text)
+	}
+	checked := *page
+	if checked.Truncated {
+		checked.Text = run.checkedStart(page.Text)
+	} else {
+		checked.Text = run.checkedText(page.Text)
+	}
+	checked.Title, checked.Description = cut(page.Title, limits.MetaMaxChars), cut(page.Description, limits.MetaMaxChars)
+	checked.SiteName, checked.Byline = cut(page.SiteName, limits.MetaMaxChars), cut(page.Byline, limits.MetaMaxChars)
+	checked.Outline, checked.Links, checked.Media = slices.Clone(page.Outline), slices.Clone(page.Links), slices.Clone(page.Media)
+	for i, link := range page.Links {
+		copied := *link
+		copied.Text = cut(link.Text, limits.LinkTextMaxChars)
+		checked.Links[i] = &copied
+	}
+	for i, media := range page.Media {
+		copied := *media
+		copied.Alt = cut(media.Alt, limits.MetaMaxChars)
+		checked.Media[i] = &copied
+	}
+	at, count := 0, 0
+	for i, heading := range page.Outline {
+		copied := *heading
+		copied.Text = cut(heading.Text, limits.HeadingMaxChars)
+		if checked.Text != page.Text {
+			// a marker is not as long as what it stands for, so each heading is found again
+			if found := strings.Index(checked.Text[at:], copied.Text); 0 <= found {
+				count += utf8.RuneCountInString(checked.Text[at : at+found])
+				at += found
+			}
+			copied.Offset = count
+		}
+		checked.Outline[i] = &copied
+	}
+	if checked.Text != page.Text {
+		checked.TotalChars = utf8.RuneCountInString(checked.Text)
+	}
+	return &checked
 }
 
 // One fetch of rawUrl for runId's agentId: the policy, the rates taken, the fetcher, and the page kept in the run

@@ -47,8 +47,8 @@ type EvsSettings struct {
 	// The longest one call to evs takes, its body streamed: 55 s, the lb's 60 s idle bound less a margin, since a
 	// read reply streams up to 32 MiB of ranges (§11.9) and the push sender's own deadline is its caller's.
 	RequestTimeout time.Duration
-	// How many times a read retries a 429 or a 503 that refuses nothing, each after its retry_after_ms: 3. A push's
-	// retries are the push sender's (§11.8's retry id row), never this.
+	// How many times a read retries a 429 or a 503 that refuses nothing, evs's or the token exchange's, each after its
+	// retry_after_ms: 3. A push's retries are the push sender's (§11.8's retry id row), never this.
 	ReadRetryCount int
 	// The longest retry_after_ms a read waits out before giving up with the refusal: 30 s.
 	ReadRetryMaxWait time.Duration
@@ -138,6 +138,11 @@ type EvsSettings struct {
 	SegmentWholeByteCount int64
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
+	// The longest a local fetch, or the writing of a bundle, may go without a word of its progress: 1 h. A mount's fetch
+	// starts at GitCommandTimeout, which doubles each time one ends at it. One that moves has no other bound.
+	GitFetchSilentMaxTimeout time.Duration
+	// What is kept of the end of a git command's error output: 64 KiB, its progress being as long as its work.
+	GitErrorByteCount int
 	// How long a per-ref daemon lock waits before it gives up: 3 min, the hook's own bound (§11.11's journal row).
 	RefLockTimeout time.Duration
 
@@ -593,6 +598,8 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
+		GitFetchSilentMaxTimeout: time.Hour,
+		GitErrorByteCount:        64 * 1024,
 		RefLockTimeout:           3 * time.Minute,
 		GitNamesWaitTimeout:      20 * time.Second,
 		GitNamesPollInterval:     100 * time.Millisecond,
