@@ -219,6 +219,17 @@ func (self *DaemonCall) underHarness(ctx context.Context) bool {
 	return self.daemon != nil && daemonCallGuardOf(self.daemon, self.Hello).harness(ctx)
 }
 
+// Who asks for the statements the call of the method named name files (evs_statement_poster.go), once ruledContext has
+// judged the caller: a person for their confirmed call, never for one of the confirmed calls an agent may make as well
+// (daemonAgentConfirms) that comes from under a harness.
+func (self *DaemonCall) statementOrigin(ctx context.Context, name string) SidecarActOrigin {
+	origin := daemonConnectionOrigin(self)
+	if origin == SidecarActConfirmed && daemonAgentConfirms[name] != "" && self.underHarness(ctx) {
+		return SidecarActUnconfirmed
+	}
+	return origin
+}
+
 // Asks the guard for the whole of repo on behalf of a method that judges each push itself (git.run). Nil for a call no
 // harness run's process made.
 func (self *DaemonCall) admitRepo(ctx context.Context, repo *EvsRepo) error {

@@ -280,6 +280,8 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		if err != nil {
 			return nil, err
 		}
+		ctx, end := withStatementCall(ctx, call.statementOrigin(ctx, method.Name))
+		defer end()
 		return method.Handler(ctx, call)
 	})
 	if timedOut {

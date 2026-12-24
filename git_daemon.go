@@ -391,6 +391,12 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			runArgs.RunTainted = pid <= 0 || network.HarnessAncestor(ctx, pid)
 			if maker, ok := network.(daemonGitRepositoryMaker); ok && !runArgs.RunTainted && call.Agent == nil && call.Hello.Agent == "" && !call.Hello.fromContainer {
 				runArgs.CreateRepo = func(ctx context.Context, name string) (Id, error) {
+					if call.underHarness(ctx) {
+						return Id{}, ErrDaemonMethodPersonOnly
+					}
+					// the command in the person's own shell is their yes (§11.11, "A new repository")
+					ctx, end := withStatementCall(ctx, SidecarActConfirmed)
+					defer end()
 					return gitDaemonInitNew(ctx, maker, worktree, fileSystem)
 				}
 			}
