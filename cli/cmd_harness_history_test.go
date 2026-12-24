@@ -3,7 +3,7 @@
 // prints what the new run takes on the terminal, asks, and calls the person's confirmed act, a live run refused before
 // any question and --at asking a fork.
 
-package main
+package cli
 
 import (
 	"context"

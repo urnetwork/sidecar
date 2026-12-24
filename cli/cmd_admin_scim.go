@@ -9,7 +9,7 @@
 // The bearer is shown once, for the IdP alone; a replay's answer carries none, since the server keeps only its
 // SHA-256, and the part says to issue another.
 
-package main
+package cli
 
 import (
 	"context"

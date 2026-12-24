@@ -14,7 +14,7 @@
 // The sentences are the apps' own (localizations' team_ keys). A price is the server's: with none, nothing is for sale.
 // An answer that was lost is never asked for again by itself, since the seats may have changed: ur admin team reads them.
 
-package main
+package cli
 
 import (
 	"context"

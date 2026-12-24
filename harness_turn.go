@@ -67,6 +67,8 @@ type harnessRunEnd struct {
 	stopReason   string
 	aborted      bool
 	errorMessage string
+	// the device that has the session, where that is why
+	device Id
 }
 
 // Runs one prompt to its end, on its own goroutine, and marks the agent idle. It works only while it holds one of the
@@ -74,6 +76,13 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	if err := self.lease.wake(ctx); err != nil {
+		self.settle(ctx, nil, self.fatalEnd(ctx, err))
+		return
+	}
+	// a new session's prompt program is recorded before its run journals anything more, so the record's write
+	// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
+	self.recordPromptProgram(ctx, input.program)
 	self.startDeadline(input)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
@@ -84,6 +93,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		}
 	}
 	self.threadCheck = harnessThreadCheck{}
+	if !input.wake {
+		// a new prompt is new work, which a wake of the same run is not
+		self.lostSummary = nil
+	}
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -188,6 +201,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 
 // Takes up a run paused at an item boundary when the app left the foreground.
 func (self *harnessAgent) Resume(ctx context.Context) error {
+	if self.lease.isResting() {
+		// nothing is paused here
+		return nil
+	}
 	if err := self.lease.work(ctx); err != nil {
 		return err
 	}
@@ -335,6 +352,9 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	settled := NewHarnessAgentSettledEvent(end.aborted, end.stopReason)
 	if end.errorMessage != "" {
 		settled.SetField("errorMessage", end.errorMessage)
+	}
+	if end.device != (Id{}) {
+		settled.SetField("device", end.device)
 	}
 	self.markSettled()
 	self.emit(settled)
@@ -1245,9 +1265,23 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage) {
 // The response of one turn: the call, its retries, compaction and the failure choice (harness_failure.go). Answers the
 // message, or the run's end where the turn cannot go on.
 func (self *harnessAgent) respond(ctx context.Context) (*HarnessPiMessage, *harnessRunEnd) {
-	if err := self.compactIfDue(ctx); err != nil {
+	for {
+		err := self.compactIfDue(ctx)
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return nil, self.aborted()
+		}
+		if lost := inferMaybeChargedOf(err); lost != nil {
+			again, end := self.failureChoice(ctx, lost)
+			if end != nil {
+				return nil, end
+			}
+			if again {
+				self.lostSummary = nil
+			}
+			continue
 		}
 		return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: fmt.Sprintf("compaction failed: %v", err)}
 	}

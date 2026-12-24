@@ -3,7 +3,7 @@
 // publish; roll needs a yes and says when no change is due; and the daemon's methods refuse while no ACME directory is
 // configured, before any CA or evs is reached. The daemon here is scripted; Pebble's runs are tls_acme_pebble_test.go.
 
-package main
+package cli
 
 import (
 	"context"

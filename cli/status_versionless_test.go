@@ -1,7 +1,7 @@
 // `ur status`'s versionless lines (EVS2-M10-23): a fixture repo's lines carry its bytes and the person's own path names,
 // and the daemon with no evs client says so in one line.
 
-package main
+package cli
 
 import (
 	"strings"

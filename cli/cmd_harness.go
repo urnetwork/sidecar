@@ -28,7 +28,7 @@
 // the model. With --json, stdout holds the events alone and the view's own lines go to stderr; such a view answers no
 // dialog, which the person answers in another view or the app.
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -162,7 +162,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 
 	// the person's input comes from /dev/tty; with none, lines come from stdin, an unknown run's
-	view := &urHarnessView{planFirst: planFirst, cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1)}
+	view := &urHarnessView{planFirst: planFirst, cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1), held: make(chan struct{}, 1)}
 	tty, err := cli.openTty()
 	if err == nil {
 		defer tty.Close()
@@ -244,6 +244,8 @@ type urHarnessView struct {
 	questions urHarnessQuestionView
 	// takes one token at each agent_settled the view reads
 	settled chan struct{}
+	// takes one token once a view with no person reads that the run waits for one
+	held chan struct{}
 
 	stateLock sync.Mutex
 	// whether the agent runs a prompt now, from its agent_start and agent_settled
@@ -256,6 +258,8 @@ type urHarnessView struct {
 	pendingModel string
 	// what the last prompt's end left out of the person's memory, nil for nothing
 	notesNotStored *sidecar.HarnessNotesNotStored
+	// the question that nobody watching the run can answer, nil for none
+	unattended *sidecar.HarnessUiRequest
 }
 
 // /model's switch (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29): the first /model of a name shows what the switch
@@ -311,8 +315,8 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	// result followed by /quit gets the same transcript on every line-renderer route.
 	threadFeed := self.threadFeed(ctx)
 	if threadFeed != nil {
-		if review, ok := <-threadFeed; ok {
-			self.notice(urHarnessThreadBadge(review, false))
+		if left, ok := <-threadFeed; ok {
+			self.notice(urHarnessThreadBadge(left, false))
 		}
 	}
 	eventsDone := make(chan error, 1)
@@ -357,20 +361,24 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	}
 	for {
 		select {
-		case review, ok := <-threadFeed:
+		case left, ok := <-threadFeed:
 			if !ok {
 				threadFeed = nil
 				continue
 			}
-			self.notice(urHarnessThreadBadge(review, false))
+			self.notice(urHarnessThreadBadge(left, false))
 		case err := <-eventsDone:
 			return ended(err)
+		case <-self.held:
+			return self.waitsForPerson()
 		case <-inputDone:
 			// the end of input leaves the view, after the prompt it sent settles; the run stays open in the daemon
 			for self.awaitingSettle() && !self.questions.waiting() {
 				select {
 				case <-self.settled:
 				case <-self.questions.ready:
+				case <-self.held:
+					return self.waitsForPerson()
 				case err := <-eventsDone:
 					return ended(err)
 				case <-ctx.Done():
@@ -413,6 +421,39 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 			}
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+	}
+}
+
+// Ends a view with no person where the run holds a question for one: the view never answers it, and the run keeps it.
+func (self *urHarnessView) waitsForPerson() error {
+	self.stateLock.Lock()
+	message := ""
+	if self.unattended != nil {
+		message = self.unattended.Title + ". " + self.unattended.Message
+	}
+	self.stateLock.Unlock()
+	return &urExitError{code: urExitWaitsForPerson, err: fmt.Errorf(
+		"stopped, waiting for a person: %s Answer it with ur harness --agent=%s in a terminal, or in the app; the run keeps its work and the question",
+		sidecar.HarnessSanitize(message), self.agent.Name)}
+}
+
+// Follows the one question that nobody watching the run can answer, for a view with no person.
+func (self *urHarnessView) followUnattended(event *sidecar.HarnessEvent) {
+	if self.person || event.Enclave != "" || event.Agent != self.agent.Agent {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch event.Type {
+	case sidecar.HarnessEventUiRequest:
+		if request := event.UiRequest(); request != nil && request.Unattended {
+			self.unattended = request
+		}
+	case sidecar.HarnessEventUiResponse:
+		id := ""
+		if event.Decode("id", &id); self.unattended != nil && self.unattended.Id == id {
+			self.unattended = nil
 		}
 	}
 }
@@ -473,11 +514,27 @@ func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.Har
 		self.work.sampleEstimate(reply.WorkEstimate, self.notice)
 		self.work.showStatus(self.notice)
 	}
-	if self.renderer != nil && (after == 0 || reply.Gap) {
+	if after == 0 || reply.Gap {
 		// a dialog raised before this view read its event still asks; past the first poll the view reads its event,
 		// and one answered meanwhile is not raised again
 		for _, request := range reply.Pending {
-			self.renderer.Render(ctx, sidecar.NewHarnessUiRequestEvent(request))
+			if !self.person && request.Unattended {
+				self.stateLock.Lock()
+				self.unattended = request
+				self.stateLock.Unlock()
+			}
+			if self.renderer != nil {
+				self.renderer.Render(ctx, sidecar.NewHarnessUiRequestEvent(request))
+			}
+		}
+	}
+	// after the whole poll, since it may hold the answer too
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.unattended != nil {
+		select {
+		case self.held <- struct{}{}:
+		default:
 		}
 	}
 }
@@ -492,6 +549,7 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 		self.notice("(an event that does not read)")
 		return
 	}
+	self.followUnattended(event)
 	switch event.Type {
 	case sidecar.HarnessEventWorkUpdate:
 		if self.work != nil {
@@ -636,7 +694,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		if err != nil {
 			return urHarnessContinue, err
 		}
-		for _, text := range urThreadsLines(review) {
+		for _, text := range urThreadsLines(review, self.threadKept(ctx)) {
 			self.notice(text)
 		}
 		return urHarnessContinue, nil

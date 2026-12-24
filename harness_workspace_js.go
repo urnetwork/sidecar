@@ -41,6 +41,9 @@ func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocu
 	return nil
 }
 
+// See workspaceGoing beside the folders: there are none here.
+func (self *Harness) workspaceGoing(open *harnessOpenRun) bool { return false }
+
 // One name for all, so that a run's record says it had a workspace.
 func (self *harnessMemoryWorkspace) folderName() string {
 	return "memory"
@@ -96,7 +99,8 @@ func (self *Harness) SendKeptPush(ctx context.Context, name string, directory st
 	return nil, ErrHarnessKeptNotFound
 }
 
-func (self *Harness) UnsavedSessionCount(ctx context.Context) (int, error) {
+// See HarnessKept: none here.
+func (self *Harness) KeptFolderCount(ctx context.Context) (int, error) {
 	return 0, nil
 }
 

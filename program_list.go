@@ -1216,7 +1216,7 @@ func (self *ProgramList) Keep(ctx context.Context, id Id, version Id, planModels
 	}
 	return self.sources.Put(ctx, &ProgramPutArgs{
 		Program: &program, Replaces: &version, Source: RecordSourceApprover, Confirmed: true, PlanModels: planModels,
-		NoPending: true, keepsUnchecked: true,
+		NoPending: true, save: HarnessSaveProgram, keepsUnchecked: true,
 	})
 }
 

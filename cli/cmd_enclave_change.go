@@ -1,7 +1,7 @@
 // ur enclave stop and rm (§11.7). Confirm the exact member-owned target.
 // Removal also waits for the signed kind 22 decision on the member device.
 
-package main
+package cli
 
 import (
 	"context"

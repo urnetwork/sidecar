@@ -9,7 +9,7 @@
 //
 // A page is kept as its link and what it is for, in the person's own state directory. What can't be kept or read back is
 // said and stops no purchase.
-package main
+package cli
 
 import (
 	"context"

@@ -1,6 +1,6 @@
 // The person reviews the proposed route and the observed warning (§11.8).
 // This confirmation never substitutes for a signed decision at the gate.
-package main
+package cli
 
 import (
 	"context"

@@ -45,8 +45,16 @@ func (self *testDirectHotkeys) Hotkey(provider computeservice.ComputeProviderId)
 	return &computeservice.ComputeHotkey{Ss58: self.fake.Hotkey(), Scheme: self.fake.Scheme()}, nil
 }
 
+// See computeservice.ComputeHotkeySigner. It sets no limits.
+func (self *testDirectHotkeys) Permit(ctx context.Context, provider computeservice.ComputeProviderId, spend computeservice.ComputeHotkeySpend) error {
+	return ctx.Err()
+}
+
 // See computeservice.ComputeHotkeySigner.
-func (self *testDirectHotkeys) SignBtauth(ctx context.Context, provider computeservice.ComputeProviderId, message []byte) ([]byte, error) {
+func (self *testDirectHotkeys) SignBtauth(ctx context.Context, provider computeservice.ComputeProviderId, message []byte, spend *computeservice.ComputeHotkeySpend) ([]byte, error) {
+	if spend != nil {
+		return nil, errors.New("a read that names a cost")
+	}
 	self.stateLock.Lock()
 	self.messages = append(self.messages, bytes.Clone(message))
 	refuse := self.refuse

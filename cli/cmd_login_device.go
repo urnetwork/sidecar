@@ -20,7 +20,7 @@
 // device endpoint is refused here, naming it. Nothing here prints the token, the device code or the command's answer:
 // the person reads the url, the user code, the consent code and errors, which carry statuses and codes, never a body.
 
-package main
+package cli
 
 import (
 	"context"

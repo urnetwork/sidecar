@@ -12,7 +12,7 @@
 //
 // The words cross the control socket once, as the pass does, and the daemon's reply holds no secret (the reply walk).
 
-package main
+package cli
 
 import (
 	"context"

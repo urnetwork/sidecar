@@ -443,6 +443,8 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 		// it costs the most it could
 		most  bool
 		until bool
+		// the provider's answer doesn't say whether it is charged, though the key's month counts nothing
+		unsaid bool
 	}{
 		"busy, then answered":           {answers: []http.HandlerFunc{busy("2"), whole}, sent: 2, waited: []time.Duration{2 * time.Second}},
 		"busy without a time":           {answers: []http.HandlerFunc{busy("")}, code: InferErrorCapacity, sent: 1},
@@ -452,7 +454,8 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 		"refused twice":                 {answers: []http.HandlerFunc{refused}, code: InferErrorKeyRefused, sent: 2},
 		"refused by the check too":      {answers: []http.HandlerFunc{refused}, ended: true, code: InferErrorKeyRefused, sent: 1},
 		"no money there":                {answers: []http.HandlerFunc{testProviderKeyAnswer(http.StatusPaymentRequired, `{"type":"error","error":{"type":"billing_error","message":"no credit"}}`)}, code: InferErrorKeyLimit, reason: InferKeyLimitReasonProvider, sent: 1},
-		"it failed":                     {answers: []http.HandlerFunc{testProviderKeyAnswer(http.StatusInternalServerError, `{"type":"error","error":{"type":"api_error","message":"oops"}}`)}, code: InferErrorEngineFailed, sent: 1},
+		"it failed":                     {answers: []http.HandlerFunc{testProviderKeyAnswer(http.StatusInternalServerError, `{"type":"error","error":{"type":"api_error","message":"oops"}}`)}, code: InferErrorEngineFailed, sent: 1, unsaid: true},
+		"it has no room":                {answers: []http.HandlerFunc{testProviderKeyAnswer(http.StatusServiceUnavailable, `{"type":"error","error":{"type":"api_error","message":"later"}}`)}, code: InferErrorEngineFailed, sent: 1},
 		"cut short":                     {answers: []http.HandlerFunc{testProviderKeyStreams(cut)}, code: InferErrorEngineFailed, sent: 1, most: true},
 		"the connection drops":          {answers: []http.HandlerFunc{func(writer http.ResponseWriter, request *http.Request) { panic(http.ErrAbortHandler) }}, code: InferErrorEngineFailed, sent: 1, most: true},
 		"an error inside the answer":    {answers: []http.HandlerFunc{testProviderKeyStreams(cut + testProviderKeyEvents(`{"type":"error","error":{"type":"overloaded_error","message":"later"}}`))}, sent: 1, most: true, code: InferErrorCapacity},
@@ -484,6 +487,9 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 			}
 			if failed != nil && failed.unspent == answered {
 				t.Errorf("%s: it says unspent %t", name, failed.unspent)
+			}
+			if failed != nil && failed.MaybeCharged() != (answered || test.unsaid) {
+				t.Errorf("%s: it says that it may be charged: %t", name, failed.MaybeCharged())
 			}
 			if test.most && (spent < testProviderKeyTwoPrices().worst(1, 32_000) || usage.InputTokens != 0) {
 				t.Errorf("%s: a cut answer cost %d and counts %+v", name, spent, usage)
@@ -547,6 +553,43 @@ func TestProviderKeyCallEndsWaiting(t *testing.T) {
 				t.Errorf("the bounds were %v", armed)
 			}
 		})
+	}
+}
+
+// Words that never come.
+type testProviderKeySilentBody struct {
+	ctx context.Context
+}
+
+func (self *testProviderKeySilentBody) Read(buffer []byte) (int, error) {
+	<-self.ctx.Done()
+	return 0, self.ctx.Err()
+}
+
+func (self *testProviderKeySilentBody) Close() error {
+	return nil
+}
+
+// A failure whose words never come keeps its status, which says that the call may have been charged. A person who stops
+// meanwhile ends it as theirs.
+func TestProviderKeyFailureKeepsItsStatusWithoutItsWords(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		ctx, cancel := context.WithCancel(t.Context())
+		for _, stopped := range []bool{false, true} {
+			if stopped {
+				cancel()
+			}
+			watch := newProviderKeyWatch(ctx, RealClock{})
+			watch.within(time.Millisecond)
+			response := &http.Response{StatusCode: status, Header: http.Header{}, Body: &testProviderKeySilentBody{ctx: watch.ctx}}
+			err := readProviderKeyRefusal(ctx, watch, response, ProviderKeyAnthropic, []byte(testProviderKeyCanary), DefaultProviderKeySettings())
+			answered := (*ProviderKeyError)(nil)
+			if stopped != errors.Is(err, context.Canceled) || !stopped && (!errors.As(err, &answered) || answered.Status != status) {
+				t.Errorf("%d, stopped %t: %v", status, stopped, err)
+			}
+			watch.stop()
+		}
+		cancel()
 	}
 }
 

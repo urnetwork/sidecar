@@ -1,7 +1,7 @@
 // ur keychain recover and start-over against a fake daemon: which network they act on and for whom, that the code comes
 // from the terminal alone and is never shown, that a no changes nothing, and what each refusal says.
 
-package main
+package cli
 
 import (
 	"context"
