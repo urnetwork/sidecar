@@ -16,6 +16,7 @@ package sidecar
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -397,6 +398,30 @@ func (self *SidecarApi) Bind(ctx context.Context, signedBinding []byte) (int64, 
 		return 0, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
 	return reply.Generation, nil
+}
+
+// POST /network/member-invite-join's body.
+type sidecarMemberInviteJoinWire struct {
+	InviteId  Id     `json:"invite_id"`
+	SidecarId Id     `json:"sidecar_id"`
+	Mac       []byte `json:"mac"`
+}
+
+// POST /network/member-invite-join (§7.5): hands api this device's join MAC, which the inviting device alone can check.
+// api takes it for the caller's own bound sidecar, member and network, and a repeat answers alike. A refusal is a
+// *SidecarApiError.
+func (self *SidecarApi) MemberInviteJoin(ctx context.Context, inviteId Id, sidecarId Id, mac []byte) error {
+	route := "POST /network/member-invite-join"
+	if inviteId == (Id{}) || sidecarId == (Id{}) || len(mac) != sha256.Size {
+		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	return self.sendJson(ctx, &sidecarApiRequest{
+		route:     route,
+		operation: "member_invite_join",
+		method:    "POST",
+		url:       self.settings.ApiUrl + "/network/member-invite-join",
+		bearer:    true,
+	}, &sidecarMemberInviteJoinWire{InviteId: inviteId, SidecarId: sidecarId, Mac: mac}, &struct{}{})
 }
 
 // What api holds about one sidecar's identity (§5.15), never its user_id. All of it is unverified:

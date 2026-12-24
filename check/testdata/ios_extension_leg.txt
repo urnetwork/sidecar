@@ -267,6 +267,7 @@ identity_committer.go
 identity_credential.go
 identity_devices.go
 identity_extension.go
+identity_first_device.go
 identity_host_stores_other.go
 identity_keys.go
 identity_pending.go

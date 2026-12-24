@@ -148,8 +148,11 @@ type sidecarAct struct {
 	// set by CountersignedBytes and Countersign
 	countersigned []byte
 	presence      bool
-	evidence      *bridge.WebAuthnEvidence
-	ran           bool
+	// asked once the check passed and right before the first signature, nil for nothing to ask: what the person confirmed
+	// may no longer hold by then, and an error signs nothing
+	ready    func() error
+	evidence *bridge.WebAuthnEvidence
+	ran      bool
 	// each statement's Signed bytes once Run signed them, in act order
 	signed [][]byte
 }
@@ -568,6 +571,11 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}
 		if err := self.Countersign(evidence); err != nil {
+			return nil, err
+		}
+	}
+	if self.ready != nil {
+		if err := self.ready(); err != nil {
 			return nil, err
 		}
 	}

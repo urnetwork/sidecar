@@ -63,6 +63,10 @@ type sidecarMemberJoin struct {
 type sidecarMemberJoins struct {
 	stateLock sync.Mutex
 	holds     map[sidecarMemberJoin]int
+
+	// taken around an invite's record while it is read and written, so an approval binds it once and a refusal erases it
+	// for good
+	inviteLock sync.Mutex
 }
 
 // Holds a join the caller verified until release, which may be called more than once.
@@ -120,11 +124,11 @@ func (self *Sidecar) checkFirstDeviceSign(signedType bridge.SignedType, body []b
 	if err := proto.Unmarshal(body, admit); err != nil {
 		return fmt.Errorf("%w: an admission that does not parse", ErrSidecarSignRefused)
 	}
-	return self.checkFirstDevice(authority, admit)
+	return self.checkFirstDevice(authority, admit, self.memberJoins.held)
 }
 
-// checkFirstDeviceSign for one admission.
-func (self *Sidecar) checkFirstDevice(authority SidecarAuthority, admit *protocol.SidecarAdmit) error {
+// checkFirstDeviceSign for one admission, whose join proven answers for.
+func (self *Sidecar) checkFirstDevice(authority SidecarAuthority, admit *protocol.SidecarAdmit, proven func(join sidecarMemberJoin) bool) error {
 	invited := admit.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED) != 0
 	if !sidecarFirstDeviceKind(len(admit.GetTagIds()), admit.GetEphemeral(), admit.GetCapabilities()) {
 		if invited {
@@ -158,7 +162,7 @@ func (self *Sidecar) checkFirstDevice(authority SidecarAuthority, admit *protoco
 	switch {
 	case first:
 		join := sidecarMemberJoin{memberId: memberId, sidecarId: sidecarId, identityKeySha256: bridge.SigningKeyHash(admit.GetIdentityPublicKey())}
-		if !invited || !self.memberJoins.held(join) {
+		if !invited || !proven(join) {
 			return ErrSidecarFirstDeviceProof
 		}
 		return nil
@@ -176,6 +180,9 @@ func (self *Sidecar) checkFirstDevice(authority SidecarAuthority, admit *protoco
 
 // What keeps this device from admitting the item's device by the same rule, whatever its own right; nil for nothing.
 func (self *Sidecar) firstDeviceRefusal(authority SidecarAuthority, item *sidecarApprovalRecord) error {
+	if item.Join != nil {
+		return self.memberJoinRefusal(authority, item)
+	}
 	if item.SidecarId == nil || item.MemberId == nil {
 		return nil
 	}
@@ -184,5 +191,5 @@ func (self *Sidecar) firstDeviceRefusal(authority SidecarAuthority, item *sideca
 		IdentityPublicKey: item.IdentityPublicKey,
 		MemberId:          item.MemberId.Bytes(),
 		Capabilities:      item.Capabilities,
-	})
+	}, self.memberJoins.held)
 }

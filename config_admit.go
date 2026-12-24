@@ -508,6 +508,27 @@ func (self *ConfigState) AdmissionSigning(signerId Id, sidecarId Id, memberId Id
 	return signing
 }
 
+// What signerId's signature is worth on a MemberAdmit of memberId, as configCheckMemberAdmit counts it at this state: one
+// Owner's or Admin's device, not the member's own, or k where the member is in the AdminSet. As AdmissionSigning's, the
+// signer must be approval-capable.
+func (self *ConfigState) MemberAdmitSigning(signerId Id, memberId Id) SidecarAdmissionSigning {
+	signing := SidecarAdmissionSigning{SignaturesNeeded: 1}
+	acl, err := self.Acl()
+	if err != nil || !acl.ApprovalCapable(signerId) {
+		return signing
+	}
+	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}}
+	if configRoleInAdminSet(self.members[memberId].GetRole()) {
+		signing.SignaturesNeeded, _ = self.Threshold()
+		signing.Counts = 0 < len(self.countedAt(signers, ConfigTargets{MemberIds: []Id{memberId}}, self.timeMs))
+		return signing
+	}
+	_, signing.Counts = self.anyMemberDevice(signers, self.timeMs, func(_ Id, signerMemberId Id, role bridge.MemberRole) bool {
+		return configRoleAdmitsMembers(role) && signerMemberId != memberId
+	})
+	return signing
+}
+
 // The open proposals admitting an untagged device that a further signer's cosign counts for (configCheckCosign), by the
 // entry that carried each: the k of n of an AdminSet member's device, and a recovery-scoped one, which one admission
 // signer completes. One in Recovery's window takes no such cosign, and an agents' enclave's is its own kind's.
