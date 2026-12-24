@@ -24,6 +24,8 @@ type ModelsKeySettings struct {
 	// (DESIGN-COMPUTE §16.6's reading row), each a round with evs: 256. The next read goes on from there, and until one
 	// reaches the end the file is not read to its end, never an older copy. Must be positive.
 	ConfigReadVersionMaxCount int
+	// The most devices the file names whose versions count no longer: 16. Must be positive.
+	ConfigPassedOverMaxCount int
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
@@ -58,6 +60,7 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 	return &ModelsKeySettings{
 		ConfigMaxByteCount:        64 * 1024,
 		ConfigReadVersionMaxCount: 256,
+		ConfigPassedOverMaxCount:  16,
 		ConfigWriteAttemptCount:   4,
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,

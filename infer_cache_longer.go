@@ -20,7 +20,7 @@ const (
 
 // Unknown values and unreadable settings allow only the shortest retention.
 func harnessCacheLongerMode(config *MemberHarnessConfigRead) string {
-	if config == nil || config.isUnanswered("harness", harnessCacheLongerKey) {
+	if config == nil || config.Source == MemberHarnessConfigSourceUnreadable {
 		return HarnessCacheLongerOff
 	}
 	if parent, present := config.Key("harness"); present {
