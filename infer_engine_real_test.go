@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -125,6 +126,46 @@ func TestLocalEngineReal(t *testing.T) {
 			_, marked := testInferRealAnswer(t, router, "Say yes. "+strings.Repeat(mark+" ", count))
 			if marked.InputTokens < plain.InputTokens+3*count {
 				t.Errorf("%d of %s took %d tokens", count, mark, marked.InputTokens-plain.InputTokens)
+			}
+		}
+	})
+	// what ur infer --file sends: a prompt, an empty line and a private text, whose words no record may hold
+	t.Run("a private text through infer.run", func(t *testing.T) {
+		text := "Notes of the garden club, 3 May.\n" +
+			"Present: Ada, Bram, Chidi and Dena.\n" +
+			"The greenhouse roof leaks above the tomatoes.\n" +
+			"Bram asked two firms for a price.\n" +
+			"The cheaper one wants 840 crowns and can come in June.\n" +
+			"Dena would rather repair it with the club's own hands.\n" +
+			"Chidi said that the ladder is too short for that.\n" +
+			"The club voted three to one for the firm.\n" +
+			"Ada will call them on Monday.\n" +
+			"The next meeting is on 7 June at Dena's."
+		host := newTestInferDaemonHost(router)
+		ctx, cancel := context.WithTimeout(t.Context(), testInferRealWait)
+		defer cancel()
+		reply, err := daemonInferRun(ctx, host.host, &DaemonInferRunParams{Model: testInferRealModel,
+			Prompt: "Who will call the firm, and on which day? Answer in one short sentence.\n\n" + text}, host.notify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply.Error != nil || !reply.Recorded || reply.Model != testInferRealModel {
+			t.Fatalf("infer.run answered %+v, its error %+v", reply, reply.Error)
+		}
+		answer := ""
+		for _, event := range host.events {
+			if event.Kind == InferEventText {
+				answer += event.Text
+			}
+		}
+		t.Logf("%q: %+v", answer, *reply.Usage)
+		if !strings.Contains(answer, "Ada") || !strings.Contains(answer, "Monday") {
+			t.Errorf("the answer was %q", answer)
+		}
+		kept := fmt.Sprintf("%+v %+v", host.runs[0], host.writer.drafts[0].Body)
+		for _, word := range []string{"greenhouse", "Chidi", "Monday", "crowns"} {
+			if strings.Contains(kept, word) {
+				t.Errorf("the run or its record holds %q: %s", word, kept)
 			}
 		}
 	})
