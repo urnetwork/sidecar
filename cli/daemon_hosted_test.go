@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// A signal ends the daemon, and its open runs' coverage is still sealed by Sidecars that run, once, before they stop.
-// Without a signal they run on, so each releases its claims as it is closed.
+// A signal ends the daemon, and its open runs' coverage is still sealed by Sidecars that run, once, and then their records
+// sent, once, before they stop. Without a signal they run on, so each sends its record and releases its claims as it is
+// closed.
 func TestDaemonSealsRunsBeforeItsSidecarsStop(t *testing.T) {
 	for _, signalled := range []bool{true, false} {
 		ctx, signal := context.WithCancel(t.Context())
@@ -16,6 +17,13 @@ func TestDaemonSealsRunsBeforeItsSidecarsStop(t *testing.T) {
 			sealed += 1
 			if err := hosted.ctx.Err(); err != nil {
 				t.Errorf("signalled %v: the runs are sealed by stopped sidecars: %v", signalled, err)
+			}
+		}
+		flushed := 0
+		hosted.flushRecords = func() {
+			flushed += 1
+			if err := hosted.ctx.Err(); err != nil || sealed != 1 {
+				t.Errorf("signalled %v: the records are sent after %d seals by sidecars that ended with %v", signalled, sealed, err)
 			}
 		}
 		if signalled {
@@ -29,6 +37,9 @@ func TestDaemonSealsRunsBeforeItsSidecarsStop(t *testing.T) {
 		hosted.end()
 		if sealed != 1 {
 			t.Errorf("signalled %v: the runs were sealed %d times", signalled, sealed)
+		}
+		if sent := flushed == 1; sent != signalled || 1 < flushed {
+			t.Errorf("signalled %v: the records were sent %d times", signalled, flushed)
 		}
 		if stopped := hosted.ctx.Err() != nil; stopped != signalled {
 			t.Errorf("signalled %v: the sidecars stopped is %v", signalled, stopped)
