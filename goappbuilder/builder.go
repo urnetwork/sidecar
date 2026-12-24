@@ -42,10 +42,6 @@ type PreparedCompiler struct {
 	RemoveKept    func() error
 }
 
-// GoAppPhasePrepare is a build's phase while the compiler is made ready for this computer, once after an update of the app,
-// by thousandths.
-const GoAppPhasePrepare = "prepare"
-
 // ErrTooLittleMemory is what a person reads when this computer has less memory free than a build needs.
 var ErrTooLittleMemory = errors.New("This computer has too little free memory to build a Go app now. Close something else and try again.")
 
@@ -58,6 +54,7 @@ type GoAppBuilder struct {
 }
 
 var _ sidecar.GoAppBuilder = (*GoAppBuilder)(nil)
+var _ sidecar.GoAppBuilderPreparer = (*GoAppBuilder)(nil)
 
 func NewGoAppBuilder(args *GoAppBuilderArgs) *GoAppBuilder {
 	return &GoAppBuilder{args: args}
@@ -79,7 +76,7 @@ func (self *GoAppBuilder) PrepareGoApps(ctx context.Context, progress func(progr
 	}
 	return self.args.Prepared.Prepare(ctx, func(thousandths int64) {
 		if progress != nil {
-			progress(&sidecar.GoAppBuildProgress{Phase: GoAppPhasePrepare, DoneCount: thousandths, TotalCount: 1000})
+			progress(&sidecar.GoAppBuildProgress{Phase: sidecar.GoAppPhasePrepare, DoneCount: thousandths, TotalCount: 1000})
 		}
 	})
 }
