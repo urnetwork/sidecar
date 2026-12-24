@@ -185,7 +185,7 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if err != nil {
 			return err
 		}
-		if err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey}); err != nil {
+		if _, err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey}); err != nil {
 			return err
 		}
 	}

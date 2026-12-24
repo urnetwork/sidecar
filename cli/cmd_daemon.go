@@ -123,6 +123,8 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
+	Standing *urNetworkStanding `json:"standing,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -322,6 +324,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
 		}
+		networkStatus.Standing = newUrNetworkStanding(network.Sidecar)
 		if policies, err := network.Sidecar.ComputePolicyStore(); err == nil {
 			networkStatus.PolicyIgnored = policies.IgnoredOptionalLines()
 		}

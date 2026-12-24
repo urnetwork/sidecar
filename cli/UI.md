@@ -220,6 +220,8 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
   still, and a line on stderr says that these can't be.
 - `ur approve device` asks on /dev/tty, never through MCP. It prints the safety number, to be compared with the one the
   waiting device shows, the name it says it has, and what a yes gives: a device of the person's own like this one.
+- The computer that waits shows its own number: `ur login` prints it once the daemon has read the network's log, and `ur
+  status` under the network until a device lets it in, each with who can do that. `ur login` waits at most 15 s for it.
 - Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
   with the page's own access.
 

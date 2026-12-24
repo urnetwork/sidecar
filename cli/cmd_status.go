@@ -95,6 +95,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkStanding(out, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}
 	for _, listener := range reply.LocalListeners {
