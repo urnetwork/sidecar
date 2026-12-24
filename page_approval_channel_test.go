@@ -144,7 +144,7 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) || world.decisionCount() != 0 {
 		t.Fatalf("signed after the shown entry changed: %v", err)
 	}
-	wrong := &SidecarRequestDecision{Decision: decision.Decision, pageEntry: item.entry}
+	wrong := &SidecarRequestDecision{Decision: decision.Decision, RequestSha256: item.entry.RequestSha256, pageEntry: item.entry}
 	if err := world.approver.Decide(t.Context(), request.ApprovalId(), wrong, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalUnknown) {
 		t.Fatalf("the final lookup accepted a different entry: %v", err)
 	}

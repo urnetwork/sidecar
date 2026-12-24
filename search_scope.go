@@ -90,6 +90,8 @@ type SearchScopeRef struct {
 	// The index is off, or not built yet (owner decision 156).
 	IndexOff bool
 	Unbuilt  bool
+	// An admin's settings were not reached yet, so the index counts as off.
+	SettingsUnread bool
 	// A previously verified local pin must still match when a result page or hit is used.
 	valid func() bool
 }
@@ -191,9 +193,12 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 				}
 			}
 			selected = true
-			if ref.IndexOff || ref.Unbuilt {
+			if ref.IndexOff || ref.Unbuilt || ref.SettingsUnread {
 				reason := SearchExcludedUnbuilt
-				if ref.IndexOff {
+				switch {
+				case ref.SettingsUnread:
+					reason = SearchExcludedSettingsUnread
+				case ref.IndexOff:
 					reason = SearchExcludedIndexOff
 				}
 				if breadth != SearchBreadthRepo && !repo.privateScan {
