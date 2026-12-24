@@ -292,7 +292,16 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		return refuse(DeviceRevokeCodeSelf)
 	}
 	target := authority.Admission(sidecarId)
-	if target == nil || target.Row == nil || 0 < len(target.TagIds) || target.MemberId != own.MemberId {
+	if refuses, ok := authority.(SidecarRefusalAuthority); ok && target == nil {
+		// a device of a recovery this one refuses is judged where the log admitted it: only its revocation reverses that
+		if past := refuses.PastRefusal(); past != nil {
+			if pastRevokes, ok := past.(SidecarRevokeAuthority); ok {
+				authority, revokes, target = past, pastRevokes, past.Admission(sidecarId)
+			}
+		}
+	}
+	if target == nil || target.Row == nil || 0 < len(target.TagIds) ||
+		target.MemberId != own.MemberId && !(reason == DeviceRevokeCompromise && sinceFixed && self.offersRecoveredRevoke(authority, own.MemberId, sidecarId)) {
 		return refuse(DeviceRevokeCodeNotOwn)
 	}
 	pin := authority.Pin()

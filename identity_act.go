@@ -707,6 +707,9 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 	if err != nil {
 		return nil, err
 	}
+	for _, pending := range signedStatements {
+		self.sidecar.holdSignedVeto(pending.signed)
+	}
 	// every statement is kept before any is posted, so a kill between two posts retries the rest's same bytes
 	for index, pending := range signedStatements {
 		if err := self.sidecar.keepPendingStatement(pending); err != nil {
