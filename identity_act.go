@@ -323,9 +323,14 @@ func (self *sidecarAct) proposalId(index int) []byte {
 	if index < 0 || len(self.statements) <= index || self.statements[index].signedType != bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
 		return nil
 	}
+	return self.statementId(index)
+}
+
+// The id the log knows the act's statement at index by, a proposal's proposal_id among them.
+func (self *sidecarAct) statementId(index int) []byte {
 	statement := self.statements[index]
-	proposalId := bridge.SignedBytesSha256(statement.purpose, statement.signedType, statement.body)
-	return proposalId[:]
+	statementId := bridge.SignedBytesSha256(statement.purpose, statement.signedType, statement.body)
+	return statementId[:]
 }
 
 // A statement's expiry uses the sequencer's clock. Its HTTP Date was reached by the time the response arrived,

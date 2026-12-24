@@ -745,20 +745,29 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 
 // See mailStoreAtHolder: a fresh read of the holder's head that never waits, refused where a change of path waits.
 func (self *mailEvsStore) readAtHolder(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	content, info, err := self.readInfoAtHolder(ctx, path, maxByteCount)
+	if err != nil {
+		return nil, 0, err
+	}
+	return content, info.Version, nil
+}
+
+// readAtHolder with all the version's push says of it.
+func (self *mailEvsStore) readInfoAtHolder(ctx context.Context, path string, maxByteCount int) ([]byte, *EvsFileInfo, error) {
 	ctx = self.readContext(ctx)
 	if _, waiting, err := self.repo.QueuedVersion(self.refName, path); err != nil || waiting {
-		return nil, 0, errors.Join(err, mailStoreQueuedErr(waiting))
+		return nil, nil, errors.Join(err, mailStoreQueuedErr(waiting))
 	}
 	out := &mailBoundedBuffer{maxByteCount: maxByteCount}
 	_, _, segment := parseMailIndexPath(path)
 	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Fresh: true, NoWait: true}, out, segment)
 	if err != nil {
 		if errors.Is(err, ErrMailStoreTooLarge) {
-			return nil, 0, ErrMailStoreTooLarge
+			return nil, nil, ErrMailStoreTooLarge
 		}
-		return nil, 0, err
+		return nil, nil, err
 	}
-	return out.buffer.Bytes(), info.Version, nil
+	return out.buffer.Bytes(), info, nil
 }
 
 // ErrMailStoreQueued where waiting, else nil.

@@ -273,13 +273,16 @@ identity_extension.go
 identity_first_device.go
 identity_host_stores_other.go
 identity_keys.go
+identity_member_invite_extension.go
 identity_pending.go
 identity_readonly.go
 identity_recover.go
 identity_remove_api.go
 identity_revoke_cloud.go
 identity_revoke_device.go
+identity_revoke_keep_other.go
 identity_revoke_plan.go
+identity_revoke_read.go
 identity_revoke_self.go
 identity_sign.go
 keys_instance.go
@@ -347,7 +350,9 @@ record_export_ocsf.go
 record_export_otel.go
 record_file_opening.go
 record_hash.go
+record_hidden.go
 record_ingest.go
+record_judged_word.go
 record_kind.go
 record_ledger.go
 record_log.go
@@ -366,6 +371,7 @@ record_receipt.go
 record_redact.go
 record_redact_entropy.go
 record_redact_rules.go
+record_refused.go
 record_route.go
 record_run.go
 record_run_index.go
@@ -375,6 +381,7 @@ record_slot.go
 record_spool.go
 record_spool_locked.go
 record_team.go
+record_unchecked.go
 record_verify.go
 record_verify_ahead.go
 record_verify_packet.go

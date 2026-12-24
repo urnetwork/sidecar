@@ -23,8 +23,8 @@
 //	          every key the walk came to goes all the same, nothing says complete, and its state gives the time of the
 //	          try (SidecarErasure.Unreached)
 //	trust     a stretch counts for the erasure whose ERASE says it, as its complete does, and for every erasure of the
-//	          device that signed it. It names each end by version and push, and one the history doesn't show is walked
-//	          as if it weren't there
+//	          device that signed it; none of an ERASE that nobody here can vouch for does (evs_erase_judged.go). It names
+//	          each end by version and push, and one the history doesn't show is walked as if it weren't there
 //
 // On desktop and mobile legs. Not safe for concurrent use: a walk and its portions are one eraser's.
 
@@ -132,7 +132,7 @@ func parseEvsErasedStretch(note []byte) (*evsErasedStretch, []byte, error) {
 func evsErasedStretchesOf(erasures []*EvsErasure, erasureId Id, sidecarId Id) []*evsErasedStretch {
 	stretches := []*evsErasedStretch{}
 	for _, erasure := range erasures {
-		if erasure.stretch != nil && !erasure.Completion && (erasure.ErasureId == erasureId || erasure.EraserSidecarId == sidecarId) {
+		if erasure.stretch != nil && !erasure.Completion && !erasure.Unchecked && (erasure.ErasureId == erasureId || erasure.EraserSidecarId == sidecarId) {
 			stretches = append(stretches, erasure.stretch)
 		}
 	}

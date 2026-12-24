@@ -573,6 +573,55 @@ func TestGoAppBuildTaintsTheAgentThatReadsIt(t *testing.T) {
 	build(true, "a file from outside")
 }
 
+// Where the first build downloads the compiler, the person sees its size and starts it. An agent's build doesn't, whether
+// the size is known yet or not.
+func TestGoAppAgentStartsNoDownloadOfTheTools(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	builder := &goAppTestBuilder{}
+	host := world.host()
+	host.Builder = builder
+	device := world.addDevice("browser", host)
+	world.storage.put("notes-api/go.mod", "module notes.example\n", device.id, &EvsPushProvenance{})
+	world.storage.put("notes-api/main.go", goAppTestSource, device.id, &EvsPushProvenance{})
+	agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher"}
+	for _, toolsByteCount := range []int64{-1, 60_000_000} {
+		builder.toolsByteCount = toolsByteCount
+		if err := device.apps.Build(t.Context(), world.key, false, agent); !isGoAppRefusal(err, GoAppRefusedNotAllowed) || device.apps.isBuilding(world.key) {
+			t.Errorf("an agent's build with %d bytes to come: %v", toolsByteCount, err)
+		}
+	}
+	builder.toolsByteCount = 0
+	if err := device.apps.Build(t.Context(), world.key, false, agent); err != nil {
+		t.Errorf("an agent's build with the tools here: %v", err)
+	}
+	world.await("the build", func() bool { return !device.apps.isBuilding(world.key) })
+}
+
+// A device that interprets Go apps says so of a run that it made slow, here and elsewhere, and of no other.
+func TestGoAppSaysWhereItIsSlow(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	mac, laptop := world.addDevice("mac", world.host()), world.addDevice("laptop", world.host())
+	slow := make(chan struct{})
+	mac.build(goAppTestSource, func(program *goAppTestProgram) int {
+		<-slow
+		program.run.Slow()
+		<-program.ctx.Done()
+		return 0
+	})
+	mac.run()
+	if view := mac.awaitState(GoAppStateRunning); view.Slow {
+		t.Error("it is slow before it was")
+	}
+	close(slow)
+	world.await("both devices to say so", func() bool {
+		apps, err := laptop.apps.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mac.view().Slow && len(apps) == 1 && len(apps[0].Runs) == 1 && apps[0].Runs[0].Slow
+	})
+}
+
 // An agent can end what it started and no run of the person's, can't take the place of one, and adds no module.
 func TestGoAppAgentLeavesThePersonsRunAlone(t *testing.T) {
 	world := newGoAppTestWorld(t)
@@ -921,6 +970,59 @@ func TestGoAppBuildWithFaultsKeepsTheLastFile(t *testing.T) {
 		remote + "x/notes-api": "", remote + "@other/notes-api": "", "ur://another/notes-api": "", remote + "/../notes-api": ""} {
 		if key, err := device.apps.Resolve(t.Context(), address); key != want || (err != nil) != (want == "") {
 			t.Errorf("%s belongs to %q, %v", address, key, err)
+		}
+	}
+}
+
+// In a folder that is a git repository a build commits what it changed, once, and leaves the file out of git. The
+// person's other device runs it all the same.
+func TestGoAppInAGitRepository(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	world.storage.git = true
+	laptop, desktop := world.addDevice("laptop", world.host()), world.addDevice("desktop", world.host())
+	program := func(program *goAppTestProgram) int {
+		wrote := program.call("evs.write", map[string]any{"path": "data/one.txt"}, "one")
+		wrote.want(t, "writing in a git repository", 0)
+		if wrote.head["version"] != "1" {
+			t.Errorf("the write answered the version %v", wrote.head["version"])
+		}
+		return 0
+	}
+	sha256 := laptop.build(goAppTestSource, program)
+	laptop.build(goAppTestSource+"// again\n", program)
+	if want := []string{": go.sum, as the build of notes-api changed it"}; !slices.Equal(world.storage.commits, want) {
+		t.Errorf("the builds committed %q, want %q", world.storage.commits, want)
+	}
+	if _, ok := world.storage.newest("notes-api/notes-api.wasm"); ok {
+		t.Error("the file is in the git repository")
+	}
+	page, err := desktop.apps.Page(t.Context(), world.key)
+	if err != nil || !page.App.File.InVault || page.App.File.Sha256 == sha256 || page.Build.SourceMoved {
+		t.Fatalf("the page elsewhere: %+v, %v", page, err)
+	}
+	if kept, ok := world.vault.newest(page.App.File.Path); !ok || goAppSha256([]byte(kept)) != page.App.File.Sha256 || !GoAppProtectedPath(page.App.File.Path) {
+		t.Errorf("the vault holds %q at %s", kept, page.App.File.Path)
+	}
+	desktop.run()
+	desktop.answer("data", &GoAppAnswer{Access: GoAppAccessReadWrite})
+	desktop.awaitState(GoAppStateFinished)
+	if want := "notes-api: one.txt, by the Go app notes-api"; len(world.storage.commits) != 2 || world.storage.commits[1] != want {
+		t.Errorf("after the run the commits are %q, want %q last", world.storage.commits, want)
+	}
+}
+
+// Why nothing can be built on this device is on the page while no build is out.
+func TestGoAppPageSaysWhyNothingIsBuiltHere(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	builder := &goAppTestBuilder{}
+	host := world.host()
+	host.Builder = builder
+	device := world.addDevice("browser", host)
+	for _, code := range []string{"", GoAppCannotBuildTools, GoAppCannotBuildEngine} {
+		builder.cannotBuild = code
+		page, err := device.apps.Page(t.Context(), world.key)
+		if err != nil || page.Build.CannotBuild != code {
+			t.Errorf("the page has %+v, not %q: %v", page, code, err)
 		}
 	}
 }

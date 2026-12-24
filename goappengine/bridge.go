@@ -1,3 +1,5 @@
+//go:build ((darwin && (!ios || macos)) || (linux && !android) || windows) && !ios_extension && !sidecar_http && !sidecar_page
+
 package goappengine
 
 import (
@@ -46,6 +48,8 @@ type bridge struct {
 	taking *bridgeAnswer
 	// why the file ends, where it broke a rule
 	failure error
+	// tells that an interpreted file computes for long; nil for one that is compiled
+	slow func()
 
 	outputByteCount int64
 
@@ -203,6 +207,9 @@ func (self *bridge) run(instance api.Module) *sidecar.GoAppEnd {
 			return broken("it has no %s", name)
 		}
 		self.due = -1
+		if self.slow != nil {
+			defer time.AfterFunc(self.settings.SlowTurnTimeout, self.slow).Stop()
+		}
 		_, err := function.Call(self.ctx, params...)
 		if err == nil && self.failure != nil {
 			err = self.failure

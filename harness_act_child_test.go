@@ -507,11 +507,17 @@ func TestHarnessRemoteChildIsAskedAboutWhereItsLinkBreaks(t *testing.T) {
 func (self *testActWorld) succeed(child HarnessAgent) {
 	self.t.Helper()
 	self.keeper.Close()
-	self.keeper = self.agent(self.t, &HarnessAgentSpec{Name: "successor"})
-	if err := self.approval.runs.Create(self.t.Context(), &RunFile{RunId: self.runId(), Harness: HarnessRunHarnessName}); err != nil {
+	self.keeper = self.goOn("successor", child)
+}
+
+// An agent that goes on with the session here while child is open.
+func (self *testActWorld) goOn(name string, child HarnessAgent) HarnessAgent {
+	self.t.Helper()
+	agent := self.agent(self.t, &HarnessAgentSpec{Name: name})
+	if err := self.approval.runs.Create(self.t.Context(), &RunFile{RunId: agent.Run().Id(), Harness: HarnessRunHarnessName}); err != nil {
 		self.t.Fatal(err)
 	}
-	successor, named := self.keeper.(*harnessAgent), &harnessOpenAct{id: child.Run().Id(), isChild: true, began: time.UnixMilli(1000), evidence: testActNoResult}
+	successor, named := agent.(*harnessAgent), &harnessOpenAct{id: child.Run().Id(), isChild: true, began: time.UnixMilli(1000), evidence: testActNoResult}
 	known := (&SessionContinue{harness: successor.harness}).childActs(self.t.Context(), named, nil, nil)
 	if known.isRead || !known.mayDoMore {
 		self.t.Fatalf("the child is here and at work, and this is known of it: %+v", known)
@@ -520,6 +526,30 @@ func (self *testActWorld) succeed(child HarnessAgent) {
 	if err := successor.carryActs(self.t.Context(), []*harnessOpenAct{named}); err != nil {
 		self.t.Fatal(err)
 	}
+	return agent
+}
+
+// The session was forked while its child worked, and then the child sends a mail and closes with nothing left open. The agent that launched
+// it heard so and sends the next one by itself; the fork heard nothing, and its person is asked, once.
+func TestHarnessForkIsAskedAboutAChildThatClosed(t *testing.T) {
+	world := newTestActWorld(t)
+	world.harness.runReader = &harnessTestRunReader{journal: world.journal}
+	child := world.launch("helper")
+	fork := world.goOn("fork", child)
+	world.askOf(child, testActTo)
+	world.wantSent(1, "the child has a standing grant")
+	child.Close()
+	world.ask(testActTo)
+	world.wantSent(2, "the child told the agent that launched it")
+	world.wantNobodyAsked("the child told the agent that launched it")
+	world.askOf(fork, testActTo)
+	world.wantSent(2, "nobody told the fork of the mail that the child sent")
+	world.script(harnessTextCall("It went out."))
+	world.approve(world.wantAsked(testActDone, true))
+	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 3 })
+	world.idleOf(fork)
+	world.askOf(fork, testActTo)
+	world.wantSent(4, "the person has decided")
 }
 
 // The agent that went on hears nothing of what the child does just then either, and the child's own calls are no question to itself.

@@ -19,13 +19,31 @@ import (
 // A Harness of a device that is in two networks, over the state of its own installation.
 func newTestHarnessDeviceStarts(t *testing.T) (*testHarnessStarts, *SidecarInstance) {
 	t.Helper()
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	backend, _ := newTestOsBackend(t)
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
 	if err := instance.Unlock(nil); err != nil {
 		t.Fatal(err)
 	}
 	enrollTestNetwork(t, instance, testNetworkId)
 	enrollTestNetwork(t, instance, otherTestNetworkId)
-	return newTestHarnessStartsOn(t, instance, testNetworkId), instance
+	starts := newTestHarnessStartsOn(t, instance, testNetworkId)
+	starts.within(instance)
+	return starts, instance
+}
+
+// Leaves the folders in instance's own state, where its Harness and an erase of it look.
+func (self *testHarnessStarts) within(instance *SidecarInstance) {
+	self.t.Helper()
+	self.parent = instance.workspaceDirectory()
+	if err := os.MkdirAll(self.parent, 0o700); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// The device this installation was in owner's network before, which no record names any more.
+func testEarlierDevice(owner harnessWorkspaceOwner) harnessWorkspaceOwner {
+	owner.Device = workspaceOwnerName(NewId(), NewId())
+	return owner
 }
 
 func newTestHarnessStartsOn(t *testing.T, instance *SidecarInstance, networkId Id) *testHarnessStarts {
@@ -283,13 +301,15 @@ func TestHarnessSignOutTakesEveryFolder(t *testing.T) {
 }
 
 // The control: nothing cuts the sign-out short. The open session closes, and its folder goes with the commit it hadn't
-// pushed; a later enrollment in the same network has nothing of it, and loses none of its own.
+// pushed, and so does the one that an earlier device of this installation left there. A later enrollment in the same
+// network has nothing of them, and loses none of its own.
 func TestHarnessSignOutTakesAnOpenSession(t *testing.T) {
 	starts, instance := newTestHarnessDeviceStarts(t)
 	device := newTestHarnessGitDevice(t, newTestHarnessGitRepository(t), starts.args())
 	starts.first(device.world)
 	device.commitNote("Goes.\n", "Add the note")
 	folder := starts.registered()[device.agent.Run().Id()]
+	earlier := starts.unsaved(testEarlierDevice(starts.device.workspaceOwners().owner))
 	if err := instance.eraseWorkspaces(testNetworkId); err != nil {
 		t.Fatal(err)
 	}
@@ -307,6 +327,9 @@ func TestHarnessSignOutTakesAnOpenSession(t *testing.T) {
 	unsaved := starts.unsaved(owner)
 	starts.nextIn(instance, testNetworkId)
 	starts.holdsItsCommit(unsaved)
+	if starts.stands(earlier) || starts.stands(earlier+harnessWorkspaceLockSuffix) {
+		t.Error("the folder of an earlier device in the network stayed after the sign-out")
+	}
 }
 
 // A sign-out that api refuses, as one with no connection is, leaves the device in the network: the next start finds the

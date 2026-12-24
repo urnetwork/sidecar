@@ -250,7 +250,7 @@ func runUrAgentsLs(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		_, err = cli.stdout.Write(encoded)
 		return err
 	}
-	if len(list.Agents) == 0 {
+	if len(list.Agents) == 0 && list.NotRead == 0 {
 		cli.printf("no agents are registered in your member's agents repo\n")
 		return nil
 	}
@@ -258,6 +258,9 @@ func runUrAgentsLs(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		for _, line := range urAgentsLsLines(agent) {
 			cli.printf("%s\n", urSearchSafe(line))
 		}
+	}
+	if 0 < list.NotRead {
+		cli.printf("%s\n", urSearchSafe("-- "+list.NotReadNote()))
 	}
 	if 0 < list.UntrustedWithheld {
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d agents' text withheld: untrusted writers wrote it; --untrusted include shows it", list.UntrustedWithheld)))
@@ -308,6 +311,8 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 		for _, line := range strings.Split(agent.Summary, "\n") {
 			lines = append(lines, "    "+line)
 		}
+	} else if agent.SummaryNotRead {
+		lines = append(lines, "  summary: not found yet under many versions of other writers, the next list reads on")
 	}
 	return lines
 }

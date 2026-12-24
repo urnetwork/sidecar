@@ -1503,6 +1503,13 @@ func (self *harnessAgent) stopWork(person bool) {
 	}
 }
 
+// Whether the agent was stopped since its last prompt.
+func (self *harnessAgent) wasStopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped
+}
+
 // Whether a person stopped the agent, itself or with one that launched it.
 func (self *harnessAgent) wasStoppedByPerson() bool {
 	self.stateLock.Lock()
@@ -1735,8 +1742,9 @@ func (self *harnessAgent) closeAgent() bool {
 	close(done)
 	self.releaseWorkStatus()
 	outcome := self.closeOutcome(stopping)
-	if err := self.workspaceRef.leave(outcome); err != nil {
-		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
+	left := self.workspaceRef.leave(outcome)
+	if left != nil {
+		self.harness.log.Warningf("[harness]a workspace did not remove: %v", left)
 	}
 	self.subscribers.close()
 	func() {
@@ -1752,6 +1760,10 @@ func (self *harnessAgent) closeAgent() bool {
 	if outcome != harnessRunStays {
 		self.harness.actsClosed(self)
 		self.harness.openRunClosed(self)
+	}
+	if left != nil && outcome == harnessRunEnds {
+		// the device tries by itself to save what the folder holds (harness_kept.go), and passes over an open run's folder
+		self.harness.kept.wake(self.harness)
 	}
 	// before the lease, so a reopen elsewhere in this process never meets it half freed
 	self.forgetRun()

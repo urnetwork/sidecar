@@ -28,7 +28,8 @@
 //     balance's answer while reads, downloads, exports, deletes, erasures, maintenance pushes and the migration wizard
 //     go on, and nothing is deleted. A top-up that funds the target takes it off the list at the next hour.
 //   - Suspended: the hourly charges go on drawing the reserve, so Q-TIER-22's 30 days before deletion are paid from
-//     it, never from a negative balance.
+//     it, never from a negative balance. A store that stays longer is charged no further (compute_storage.go), and the
+//     sample goes on naming it, so what its reserve still holds stays set aside.
 //   - A chargeback's suspension (§9.11): where the balance, the reserve left out, is below zero, the reserve, taken
 //     last, is cut by what the balance lacks; the cut is gone, neither drawn nor returned.
 //   - One a network (Q-TIER-32): a Team's whichever member's device adds the bytes, on its shared balance.

@@ -469,6 +469,8 @@ type MailIngestArgs struct {
 	Waits func() bool
 	// Nil is real time.
 	Clock Clock
+	// What dates the flags a pass writes, a blocked sender's trash (MailClient.flagClock); nil is Clock.
+	FlagClock Clock
 	// Nil logs nothing.
 	Log Logger
 	// Nil takes DefaultMailIngestSettings.
@@ -550,8 +552,12 @@ func newMailIngestor(repoId Id, repo mailIngestRepo, store mailStore, args *Mail
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	flagClock := args.FlagClock
+	if flagClock == nil {
+		flagClock = args.Clock
+	}
 	return &MailIngestor{
-		blockFlags: NewMailFlagWriter(store, NewMailHlc(args.Clock), args.SidecarId, storeSettings),
+		blockFlags: NewMailFlagWriter(store, NewMailHlc(flagClock), args.SidecarId, storeSettings),
 		repoId:     repoId,
 		sidecarId:  args.SidecarId,
 		root:       args.Root,
@@ -756,8 +762,9 @@ func (self *MailIngestor) ingestRef(ctx context.Context, depositorId Id, pass *M
 }
 
 // A deposit that did not open. One an erasure names is consumed with no message (FS-13): settled. One whose slot or
-// key is gone with no erasure naming it stands, with an alarm, and the read goes on past it. Any other failure, a
-// transport's among them, is not passable: the read stops there.
+// key is gone with no erasure naming it stands, with an alarm, and the read goes on past it; without one where an
+// ERASE names it that nobody here can vouch for. Any other failure, a transport's among them, is not passable: the
+// read stops there.
 func (self *MailIngestor) unopened(depositorId Id, openError *EvsDepositOpenError, pass *MailIngestPass) (settled bool, passable bool) {
 	messageId := Id(openError.Deposit.EntryId)
 	if _, erased := self.erased.erased(messageId); erased {
@@ -765,7 +772,9 @@ func (self *MailIngestor) unopened(depositorId Id, openError *EvsDepositOpenErro
 		return true, true
 	}
 	if errors.Is(openError.Err, ErrEvsSealInvalid) || errors.Is(openError.Err, ErrEvsObjectMissing) || errors.Is(openError.Err, ErrEvsEntryRefused) {
-		self.alarm(MailIngestAlarmUnopened, depositorId, messageId)
+		if _, named := self.erased.uncheckedMessage(messageId); !named {
+			self.alarm(MailIngestAlarmUnopened, depositorId, messageId)
+		}
 		return false, true
 	}
 	return false, false

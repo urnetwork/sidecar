@@ -557,6 +557,8 @@ func TestEvsEraseWalkBelievesOnlyAStretchTheHistoryShows(t *testing.T) {
 	}
 	forged := said(erasureId, otherId, 2, 15)
 	forged.stretch.oldestPushId = NewId()
+	unvouched := said(erasureId, otherId, 2, 15)
+	unvouched.Unchecked = true
 	otherPath := said(erasureId, otherId, 2, 15)
 	otherPath.stretch.path = "m/202612/ab/another path"
 	for _, c := range []struct {
@@ -571,6 +573,7 @@ func TestEvsEraseWalkBelievesOnlyAStretchTheHistoryShows(t *testing.T) {
 		{name: "one after the other", erasures: []*EvsErasure{said(erasureId, otherId, 0, 9), said(erasureId, otherId, 10, 19)}, givenCount: 0},
 		{name: "another device's of another erasure", erasures: []*EvsErasure{said(NewId(), otherId, 2, 15)}, givenCount: 20},
 		{name: "one with an end the history doesn't show", erasures: []*EvsErasure{forged}, givenCount: 20},
+		{name: "one that nobody here can vouch for", erasures: []*EvsErasure{unvouched}, givenCount: 20},
 		{name: "another path's", erasures: []*EvsErasure{otherPath}, givenCount: 20},
 	} {
 		read := func(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) { return c.erasures, nil }

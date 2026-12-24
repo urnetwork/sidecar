@@ -229,11 +229,11 @@ func TestDeviceGrantDropsToken(t *testing.T) {
 		}
 		return dial(ctx, socketPath, hello)
 	}
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		t.Error("ur login --device ran the browser login")
 		return "", nil, errors.New("not this login")
 	}
-	cli.loginDevice = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.loginDevice = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		authKey, drop, err := urcliDeviceLogin(ctx, cli, invite)
 		return authKey, func() {
 			if drop != nil {
@@ -266,7 +266,7 @@ func TestDeviceGrantRefusals(t *testing.T) {
 	for _, code := range []string{"access_denied", "expired_token"} {
 		fake := newTestUrcliDeviceServer(t, urcliDeviceAuthorizationPending, code)
 		installTestUrcliDeviceEnv(t, fake)
-		_, drop, err := urcliDeviceLogin(context.Background(), &urCli{}, "")
+		_, drop, err := urcliDeviceLogin(context.Background(), &urCli{}, nil)
 		if drop != nil {
 			drop()
 		}
@@ -279,13 +279,10 @@ func TestDeviceGrantRefusals(t *testing.T) {
 	none := newTestUrcliDeviceServer(t)
 	none.omit = "endpoint"
 	installTestUrcliDeviceEnv(t, none)
-	if _, _, err := urcliDeviceLogin(context.Background(), &urCli{}, ""); err == nil || !strings.Contains(err.Error(), "no device sign-in") {
+	if _, _, err := urcliDeviceLogin(context.Background(), &urCli{}, nil); err == nil || !strings.Contains(err.Error(), "no device sign-in") {
 		t.Fatalf("an issuer without the device grant: %v", err)
 	}
 
-	if _, _, err := urcliDeviceLogin(context.Background(), &urCli{}, "https://invite.example/invite#synthetic"); err == nil {
-		t.Fatal("an invite login ran before Team invitations exist")
-	}
 	if urcliDeviceLoginEntry == nil {
 		t.Fatal("ur login --device has no ur-cli")
 	}
@@ -314,7 +311,7 @@ func TestDeviceGrantStopsAtItsDeadline(t *testing.T) {
 		return env, nil
 	}
 	t.Cleanup(func() { newUrcliDeviceEnv = previous })
-	_, _, err := urcliDeviceLogin(context.Background(), &urCli{}, "")
+	_, _, err := urcliDeviceLogin(context.Background(), &urCli{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "in time") {
 		t.Fatalf("a login past its deadline: %v", err)
 	}
