@@ -194,6 +194,9 @@ func (self *repository) deviceImportFindings(t testing.TB) []string {
 // The package that builds Go apps (DESIGN-COMPUTE §58.3).
 const goAppPackage = "goapp"
 
+// The package that gives it to a Sidecar.
+const goAppBuilderPackage = "goappbuilder"
+
 // The module that goapp reads go.mod files with.
 const goAppModModule = "golang.org/x/mod"
 
@@ -227,7 +230,7 @@ func (self *repository) goAppLegFindings(t testing.TB) []string {
 		}
 		for _, listed := range self.closure(t, leg) {
 			relative, ours := repositoryRelative(listed.ImportPath)
-			if (ours && underPath(relative, goAppPackage)) || underPath(listed.ImportPath, goAppModModule) {
+			if (ours && (underPath(relative, goAppPackage) || underPath(relative, goAppBuilderPackage))) || underPath(listed.ImportPath, goAppModModule) {
 				findings = append(findings, findingf("%s links %s, which builds Go apps", leg.name, listed.ImportPath))
 			}
 		}

@@ -25,10 +25,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/goapp"
 )
 
 // The release the copy is made from. go.mod names it too, so the go command that runs this fetches it.
-const goVersion = "go1.27.5"
+const goVersion = goapp.ToolchainGoVersion
 
 const sumsFile = "toolchain.sum"
 

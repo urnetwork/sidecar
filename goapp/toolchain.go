@@ -61,6 +61,10 @@ type ToolchainManifest struct {
 	ToolTags []string `json:"toolTags"`
 }
 
+// The Go release that cmd/gotoolchain makes the toolchain from, for an app to name before it has read a manifest. An app
+// and its toolchain come in one release.
+const ToolchainGoVersion = "go1.27.5"
+
 // The manifest's format this driver reads.
 const manifestFormatVersion = 1
 
