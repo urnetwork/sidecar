@@ -277,7 +277,18 @@ func (self *urDaemonNetwork) furtherSidecar() (*sidecar.Sidecar, error) {
 		return nil, err
 	}
 	self.further = further
+	if self.daemon != nil {
+		self.daemon.SetWaitingSidecar(further)
+	}
 	return further, nil
+}
+
+// The further Sidecar is in a network now, and hosted there: the next furtherSidecar starts another.
+func (self *urDaemonNetwork) joined() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.further = nil
+	self.daemon.SetWaitingSidecar(nil)
 }
 
 func (self *urDaemonNetwork) status() (sidecar.SidecarStatus, string) {
@@ -402,9 +413,7 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		if err := self.addSidecar(*networkId, target); err != nil {
 			return 0, err
 		}
-		self.stateLock.Lock()
-		self.further = nil
-		self.stateLock.Unlock()
+		self.joined()
 	}
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
 	return target.BoundGeneration(), nil
@@ -441,9 +450,7 @@ func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*s
 		if err := self.addSidecar(networkId, target); err != nil {
 			return nil, err
 		}
-		self.stateLock.Lock()
-		self.further = nil
-		self.stateLock.Unlock()
+		self.joined()
 	}
 	return &sidecar.DaemonPairReply{NetworkId: networkId, Generation: target.BoundGeneration()}, nil
 }
