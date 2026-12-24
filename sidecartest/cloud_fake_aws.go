@@ -621,6 +621,19 @@ func (self *FakeAws) Vm(stackId sidecar.Id) (string, string, int64, bool) {
 	return instance.state, instance.instanceType, size, true
 }
 
+// Every stack whose VM the account holds, running or stopped.
+func (self *FakeAws) VmStacks() []sidecar.Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stackIds := []sidecar.Id{}
+	for _, stack := range self.stacks {
+		if instance := self.instances[stack.instanceId]; instance != nil && instance.state != "terminated" {
+			stackIds = append(stackIds, stack.stackId)
+		}
+	}
+	return stackIds
+}
+
 // Whether the stack's volume and trust anchors are gone.
 func (self *FakeAws) VolumeAndAnchorsGone(stackId sidecar.Id) bool {
 	self.stateLock.Lock()
