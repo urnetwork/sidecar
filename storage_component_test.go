@@ -11,6 +11,7 @@ package sidecar
 // directory. Synthetic values only.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -172,6 +173,33 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	if component.Service() != nil {
 		t.Fatal("Close left the store open")
 	}
+}
+
+// An app host that reports no foreground policy, as a page, runs its store's jobs from the open on.
+func TestStorageComponentRunsTheJobsOfAnAppWithNoForegroundPolicy(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	ran := make(chan struct{})
+	service.tasks.Register("storage_component_test.job", func(ctx context.Context, args []byte) error {
+		close(ran)
+		return nil
+	})
+	if err := service.tasks.Schedule(t.Context(), &TaskRequest{Name: "storage_component_test.job", OnceKey: "job"}); err != nil {
+		t.Fatal(err)
+	}
+	testAwait(t, ran, "the store's job")
 }
 
 // The network store: a daemon host holding it holds the instance; an app host refuses it; another holder's network

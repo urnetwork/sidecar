@@ -23,6 +23,11 @@
 //	Locked   drains, fsyncs and closes the store (StorageService.Close)
 //	Close    the same, for good
 //
+// An app's store runs its maintenance jobs, the shreds, erasure finishes and drops that take what a person deleted off
+// the disk, only while the app is in front (§11.13.1's work row): syncAppOpen gives the service what the host last
+// reported, at each report and as the store opens. A run cut off by the app closing starts again from the store's own
+// objects at the next opening. A host with no foreground policy, a page among them, counts as in front while it runs.
+//
 // While it holds the network store it holds the instance (SidecarInstance.Hold), so a store indexer never auto-locks
 // (§5.9's busy rule); an island takes no hold, its device locking as before. The service's figures (StoreBytes,
 // CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
@@ -83,6 +88,8 @@ type storageComponent struct {
 	fs      StorageFs
 	// an app host's or a browser's role
 	appHost bool
+	// held from the read of the host's report to its effect on the store, so of two reports the newer one stands
+	appOpenLock sync.Mutex
 	// D-PROTO-25's switch, Sidecar.SetRestrictedSessions; nil on a build without it
 	restrictedSessions func(on bool)
 
@@ -121,7 +128,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 		sidecar: sidecar,
 		engines: settings.Connect.StorageEngines,
 		fs:      settings.Connect.StorageFs,
-		appHost: sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker,
+		appHost: sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker || sidecar.foregroundOnly(),
 	}
 	if restricted, ok := any(sidecar).(storageRestrictedSessionsSwitch); ok {
 		component.restrictedSessions = restricted.SetRestrictedSessions
@@ -131,6 +138,30 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 		sidecar.instance.resumeLeftStores(elsewhere)
 	}
 	return component
+}
+
+func init() {
+	sidecarStorageAppOpen = func(sidecar *Sidecar) {
+		if storage := sidecar.storageComponent(); storage != nil {
+			storage.syncAppOpen()
+		}
+	}
+}
+
+// Starts or pauses the held store's jobs by whether the app is in front. A daemon's store runs them always.
+func (self *storageComponent) syncAppOpen() {
+	if !self.appHost {
+		return
+	}
+	self.appOpenLock.Lock()
+	defer self.appOpenLock.Unlock()
+	open := self.sidecar.appInFront()
+	self.stateLock.Lock()
+	service := self.service
+	self.stateLock.Unlock()
+	if service != nil {
+		service.SetAppOpen(open)
+	}
 }
 
 // The component's name, "storage" (§5.4).
@@ -463,6 +494,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
 	self.stateLock.Unlock()
+	// after the store is published, so a report that came while it opened is not lost
+	self.syncAppOpen()
 	self.sidecar.StorageChanged()
 	return nil
 }
