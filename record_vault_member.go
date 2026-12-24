@@ -1,0 +1,184 @@
+//go:build !sidecar_http && !ios_extension
+
+// The member's vault on an enrolled device (§11.12's owner-bound repos; RECORD.md 4.1). The record component runs it
+// beside the push loop, on each client generation, for as long as the network's verified config stands:
+//
+//	no vault    the first of the member's consented, not read_only devices to stand makes it (RecordVault.Ensure), with
+//	            no entry waiting: what a person saves first, a program, a thread or a setting, writes to the vault and
+//	            never spools, and an agent's deposit waits for a vault that only a device of its owner's may make
+//	admin       this device files RepoAdmin{add} for itself in the vault once it holds the key, as in a mailbox
+//	            (MailRepos.EnsureRepoAdmin), so erasure and retention never wait on the device that made the vault
+//	otherwise   nothing: a tagged, ephemeral, paired, read_only, suspended or parked sidecar files neither
+//
+// It looks again at each entry of the network's log. After a failure, and while the vault's key is not here yet, it
+// also does so after RetryDelay, doubling to RetryDelayMax.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The vault's key hasn't reached this device yet.
+var errRecordVaultNoKey = errors.New("record vault: waiting for the vault's key")
+
+// A member's own device under the newest verified state.
+type recordVaultMember struct {
+	sidecarId Id
+	config    *ConfigClient
+	evs       *EvsClient
+	vault     *RecordVault
+	settings  *RecordVaultSettings
+	clock     Clock
+	log       Logger
+	wake      chan struct{}
+	// Waits until the network's follower stands on config, before which no statement is filed.
+	standing func(ctx context.Context) error
+
+	// The vault this device filed its RepoAdmin for, read and set by the one run alone.
+	adminFiledId Id
+}
+
+// The vault's keeper for record's own device, on the config and evs clients its streams are bound to.
+func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsClient, standing func(ctx context.Context) error) (*recordVaultMember, error) {
+	writer := record.writer
+	self := &recordVaultMember{
+		sidecarId: writer.sidecarId,
+		config:    config,
+		evs:       evs,
+		settings:  DefaultRecordVaultSettings(),
+		clock:     writer.clock,
+		log:       writer.log,
+		wake:      make(chan struct{}, 1),
+		standing:  standing,
+	}
+	vault, err := NewRecordVault(&RecordVaultArgs{
+		SidecarId: self.sidecarId,
+		Client:    evs,
+		Auth:      writer.auth,
+		Authority: self,
+		Store:     writer.store,
+		Clock:     self.clock,
+		Settings:  self.settings,
+	})
+	if err != nil {
+		return nil, err
+	}
+	self.vault = vault
+	return self, nil
+}
+
+// RecordVaultAuthority over the newest verified state.
+func (self *recordVaultMember) VaultCreator(sidecarId Id, memberId Id) bool {
+	acl := self.acl()
+	return acl != nil && recordVaultCreator(acl, sidecarId, memberId)
+}
+
+// Whether the sidecar makes memberId's vault: a consented device of the member's that signs for a person (§16.6's
+// config_signer), so neither read_only nor suspended.
+func recordVaultCreator(acl *AclState, sidecarId Id, memberId Id) bool {
+	return acl.ConsentedFor(sidecarId, memberId) && acl.ApprovalCapable(sidecarId)
+}
+
+// The newest verified access state, nil for none.
+func (self *recordVaultMember) acl() *AclState {
+	state := self.config.State()
+	if state == nil {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil
+	}
+	return acl
+}
+
+// Looks at each entry of the network's log until ctx ends, and again after a failure.
+func (self *recordVaultMember) run(ctx context.Context) {
+	if err := self.standing(ctx); err != nil {
+		return
+	}
+	remove := self.config.AddEntryCallback(func(*SidecarAuthorityEntry) {
+		select {
+		case self.wake <- struct{}{}:
+		default:
+		}
+	})
+	defer remove()
+	var delay time.Duration
+	for ctx.Err() == nil {
+		err := self.tend(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		var retry <-chan time.Time
+		if err != nil {
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[record]the member's vault is not settled: %s", err)
+			}
+			delay = min(max(self.settings.RetryDelay, 2*delay), self.settings.RetryDelayMax)
+			retry = self.clock.After(delay)
+		} else {
+			delay = 0
+		}
+		select {
+		case <-ctx.Done():
+		case <-self.wake:
+		case <-retry:
+		}
+	}
+}
+
+// One look: the vault made where the member has none, then this device its admin.
+func (self *recordVaultMember) tend(ctx context.Context) error {
+	acl := self.acl()
+	if acl == nil {
+		return nil
+	}
+	memberId, ok := self.vault.auth().Member(self.sidecarId)
+	if !ok || !self.VaultCreator(self.sidecarId, memberId) {
+		return nil
+	}
+	vaultId, err := self.vault.Ensure(ctx)
+	if err != nil {
+		return err
+	}
+	return self.ensureAdmin(ctx, vaultId)
+}
+
+// Files RepoAdmin{add} for this device in its member's vault once it holds the key, and once a process.
+func (self *recordVaultMember) ensureAdmin(ctx context.Context, vaultId Id) error {
+	acl := self.acl()
+	if acl == nil || self.adminFiledId == vaultId {
+		return nil
+	}
+	repo := acl.Repo(vaultId)
+	for _, admin := range repo.GetAdmins() {
+		// a removed row of this device's, which the rows keep a while (QD-743), makes it no admin
+		if adminId, err := IdFromBytes(admin.GetSidecarId()); err == nil && adminId == self.sidecarId && AclRepoAdminStands(admin) {
+			return nil
+		}
+	}
+	key, err := self.evs.args.Gkm.CurrentRepoKey(ctx, vaultId)
+	switch {
+	case errors.Is(err, ErrGkmKeyMissing), errors.Is(err, ErrGkmUnavailable), errors.Is(err, ErrGkmAuthAhead), err == nil && key == nil:
+		return errRecordVaultNoKey
+	case err != nil:
+		return err
+	}
+	admin := &protocol.RepoAdmin{RepoId: vaultId.Bytes(), SidecarId: self.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
+	if self.evs.args.FileStatement == nil {
+		return ErrEvsNoStatementPoster
+	}
+	if err := self.evs.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
+		return fmt.Errorf("record vault: RepoAdmin: %w", err)
+	}
+	self.adminFiledId = vaultId
+	return nil
+}
