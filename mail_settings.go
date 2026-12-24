@@ -79,6 +79,9 @@ type MailSettings struct {
 	// How long turning mail on waits for the first binding on a device that was just enrolled, and a send for the detail
 	// of the policy that names its From (awaitPolicyDetail). Nonpositive asks once.
 	EnableBindTimeout time.Duration
+	// How many times one approval to replace a mail key is taken up where the mail component bound the client again to the
+	// same network meanwhile, each a full look at the records and the person's authority: 3.
+	RecordReplaceAttemptCount int
 	// How long an act a person asks for on a device enrolled a moment ago waits in all for the first binding and for the
 	// first keys of mailcfg and the mailbox (mail_seat.go), before it answers that mail is not ready here.
 	// Nonpositive asks once.
@@ -129,6 +132,7 @@ func DefaultMailSettings() *MailSettings {
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
 		EnableBindTimeout:           20 * time.Second,
+		RecordReplaceAttemptCount:   3,
 		SeatTimeout:                 20 * time.Second,
 		GroupWatchMaxCount:          64,
 		IndexerKeyTimeout:           10 * time.Second,

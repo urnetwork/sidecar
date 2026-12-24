@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -108,8 +109,8 @@ func (self *MailClient) mailRecordAuthority(binding *MailBinding) func() bool {
 // client again, most to the same repos, state and routes: a read that a pass overlapped shows an admin what they may
 // see, by the authority the device holds under the new binding. An approved repair has the same second look, for api tells
 // the device of the very repair it approved and that wakes a pass: it posts the device's own lost keys again, as the
-// preview named them, and replaces none. A key that replaces another takes no second look: it holds to the binding the
-// person was shown.
+// preview named them, and replaces none. A key that replaces another takes no second look: it holds to one binding from
+// its read to its post, and MailRecords takes it up anew under the next.
 func (self *MailClient) readsMailRecordsAsAdmin(binding *MailBinding, allowed func() bool) bool {
 	if allowed() {
 		return true
@@ -370,42 +371,62 @@ func (self *MailClient) GetMailRecords(ctx context.Context, check bool) (*MailRe
 
 // The local and paired daemon paths share approval validation. A stale
 // preview or changed replacement key cannot authorize a new operation.
+//
+// A server's check of the records hints the device, and that wakes a pass which binds the client again: one that falls
+// into the milliseconds of an approved replacement ends it before its post, though nothing the person approved changed.
+// It is then taken up from the start under the new binding, RecordReplaceAttemptCount times at most: the records are read
+// again, and the same key must stand to be replaced, on this device, by an admin of the same network.
 func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsRequest) (*MailRecords, error) {
+	for attempt := 1; ; attempt++ {
+		result, rebound, err := self.mailRecordsUnderBinding(ctx, request)
+		if errors.Is(err, ErrMailRecordsApproval) && attempt < self.settings.RecordReplaceAttemptCount && ctx.Err() == nil &&
+			rebound != nil && rebound() {
+			continue
+		}
+		return result, err
+	}
+}
+
+// MailRecords under the binding that stands as it begins. rebound is set for a replacement that was begun: whether the
+// binding or the state it began under ended, with the person's authority still standing at the same network.
+func (self *MailClient) mailRecordsUnderBinding(ctx context.Context, request *MailRecordsRequest) (result *MailRecords, rebound func() bool, err error) {
 	if request == nil || !slices.Contains([]string{"read", "refresh", "check", "preview", "apply", "replace"}, request.Action) ||
 		(request.Preview != "") != (request.Action == "apply" || request.Action == "replace") {
-		return nil, ErrMailRecordsApproval
+		return nil, rebound, ErrMailRecordsApproval
 	}
 	if request.Action == "replace" && !self.settings.Profile.MayIndex() {
-		return nil, ErrMailRecordsApproval
+		return nil, rebound, ErrMailRecordsApproval
 	}
 	binding, _, err := self.bound()
 	if err != nil {
-		return nil, err
+		return nil, rebound, err
 	}
 	api, ok := binding.Api.(mailRecordsApi)
 	if !ok {
-		return nil, ErrMailUnbound
+		return nil, rebound, ErrMailUnbound
 	}
 	allowed := self.mailRecordAuthority(binding)
 	if request.Action == "apply" {
 		shown := allowed
 		allowed = func() bool { return self.readsMailRecordsAsAdmin(binding, shown) }
 	}
-	var result *MailRecords
+	if request.Action == "replace" {
+		rebound = func() bool { return !allowed() && self.readsMailRecordsAsAdmin(binding, allowed) }
+	}
 	if request.Action == "check" {
 		result, err = api.CheckMailRecords(ctx)
 	} else {
 		result, err = api.GetMailRecords(ctx, request.Action == "refresh")
 	}
 	if err != nil {
-		return nil, err
+		return nil, rebound, err
 	}
 	if result == nil {
-		return nil, ErrSidecarApiReply
+		return nil, rebound, ErrSidecarApiReply
 	}
 	keys, err := self.mailRecordKeys(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, rebound, err
 	}
 	// A current server denial applies to this network, including selectors
 	// recovered on this device that the server snapshot does not yet list.
@@ -424,10 +445,10 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 	switch request.Action {
 	case "apply":
 		if result.Preview != request.Preview || !allowed() {
-			return nil, ErrMailRecordsApproval
+			return nil, rebound, ErrMailRecordsApproval
 		}
 		if _, err := api.RepairMailRecords(ctx); err != nil {
-			return nil, err
+			return nil, rebound, err
 		}
 	case "replace":
 		for _, domain := range result.Domains {
@@ -440,22 +461,22 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 			}
 		}
 		if approval == "" {
-			return nil, ErrMailRecordsApproval
+			return nil, rebound, ErrMailRecordsApproval
 		}
 	default:
-		return result, nil
+		return result, rebound, nil
 	}
 	if !allowed() {
-		return nil, ErrMailRecordsApproval
+		return nil, rebound, ErrMailRecordsApproval
 	}
 	changed, err := self.mailRecordKeys(ctx, &mailRecordRepair{approval: approval, allowed: allowed})
 	if err != nil {
-		return nil, err
+		return nil, rebound, err
 	}
 	if approval != "" && !slices.ContainsFunc(changed, func(row *MailRecord) bool {
 		return row.Replacement == approval && row.State == "propagating"
 	}) {
-		return nil, ErrMailRecordsApproval
+		return nil, rebound, ErrMailRecordsApproval
 	}
 	for _, domain := range result.Domains {
 		if domain.Prompt != "fix" {
@@ -474,5 +495,5 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 	}
 	result.Preview = ""
 	result.Fixes = nil
-	return result, nil
+	return result, rebound, nil
 }

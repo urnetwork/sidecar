@@ -287,8 +287,9 @@ func TestMailRecordsRestoreBeforeSigning(t *testing.T) {
 	}
 }
 
-// A receiver must check the approved generation again after the final
-// authority lookup. A different current membership cannot inherit the post.
+// A receiver must check the approved generation again after the final authority lookup. A pass that binds the same network
+// again there has the approval taken up anew, with every look repeated under the new binding (MAILDNS-9). Other routes, or
+// a different current membership, cannot inherit the post.
 func TestMailRecordsReceiverRechecksBinding(t *testing.T) {
 	world := newMailReceiverTestWorld(t, nil)
 	receiver := world.newReceiver(nil)
@@ -299,10 +300,11 @@ func TestMailRecordsReceiverRechecksBinding(t *testing.T) {
 	binding.Api = &mailRecordsTestApi{mailClientTestApi: member.api, want: "proposed"}
 	client.Bind(&binding)
 	reads := 0
+	rebind := &binding
 	receiver.recordLookup = func(context.Context, string, uint16) ([]string, error) {
 		reads++
 		if reads == 3 {
-			client.Bind(&binding)
+			client.Bind(rebind)
 		}
 		return []string{"other key"}, nil
 	}
@@ -315,7 +317,20 @@ func TestMailRecordsReceiverRechecksBinding(t *testing.T) {
 		t.Fatal("missing receiver approval", err)
 	}
 	request := &MailRecordsRequest{Action: "replace", Preview: result.Domains[1].Records[0].Replacement}
+	other := binding
+	other.Api = &mailRecordsTestApi{mailClientTestApi: member.api, want: "proposed"}
+	rebind = &other
 	if _, err := client.MailRecords(t.Context(), request); !errors.Is(err, ErrMailRecordsApproval) || reads != 3 || len(world.publisher.publishes()) != before {
+		t.Fatal("receiver published over other routes than the approved ones", err)
+	}
+	client.Bind(&binding)
+	rebind, reads = &binding, 1
+	if _, err := client.MailRecords(t.Context(), request); err != nil || reads != 5 || len(world.publisher.publishes()) != before+1 {
+		t.Fatalf("a pass during the approved replacement: %d publishes after %d reads: %v", len(world.publisher.publishes())-before, reads, err)
+	}
+	client.settings.RecordReplaceAttemptCount = 1
+	reads = 1
+	if _, err := client.MailRecords(t.Context(), request); !errors.Is(err, ErrMailRecordsApproval) || reads != 3 || len(world.publisher.publishes()) != before+1 {
 		t.Fatal("receiver published across a binding change", err)
 	}
 }
