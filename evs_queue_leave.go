@@ -316,9 +316,6 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, g
 		return false, errors.Join(errs...)
 	}
 	self.changed()
-	if waits != nil {
-		return false, waits
-	}
 	return true, self.forgetLeft(store)
 }
 
