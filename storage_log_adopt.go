@@ -230,6 +230,8 @@ type configAdoptEntry struct {
 	digest   [sha256.Size]byte
 	rows     *[sha256.Size]byte
 	bytes    []byte
+	// a base's header, nil for any other entry
+	base *bridge.ProjectionHeader
 }
 
 // Evidence consumed by WriteRun. An entry's original bytes and the signed
@@ -361,7 +363,7 @@ func newConfigAdoptedRun(settings *ConfigLogSettings, genesis []byte, from *brid
 func (self *ConfigAdoptedRun) add(entry *configSequencerEntry, rows map[[sha256.Size]byte][]byte) error {
 	part := configAdoptEntry{
 		position: entry.pin.GetVersion(), chain: [sha256.Size]byte(entry.pin.GetChain()),
-		digest: sha256.Sum256(entry.bytes), bytes: entry.bytes,
+		digest: sha256.Sum256(entry.bytes), bytes: entry.bytes, base: entry.header,
 	}
 	if entry.header != nil {
 		digest := [sha256.Size]byte(entry.header.GetRowsSha256())
@@ -442,8 +444,9 @@ func verifyConfigAdoptRun(settings *ConfigLogSettings, genesis []byte, entries [
 
 // Verifies the run a handoff, an upgrade or a downgrade delivers, as a new
 // device would at its newest base: every chain, signature and signer rule
-// from its first base, and the config head's descent from C_0 through
-// configPushes. Uses the default keyless rules.
+// from its first base, and the config head's descent through configPushes.
+// They start where ConfigHandoffPushesAfter says. Uses the default keyless
+// rules.
 func VerifyConfigHandoff(genesis []byte, entries [][]byte, rows [][]byte, configPushes [][]byte) (*ConfigAdoptedRun, error) {
 	return verifyConfigHandoff(DefaultConfigLogSettings(), genesis, entries, rows, configPushes)
 }
@@ -459,11 +462,75 @@ func verifyConfigHandoff(settings *ConfigLogSettings, genesis []byte, entries []
 	if err != nil {
 		return nil, err
 	}
-	if err := run.checkDescent(nil, configPushes); err != nil {
+	if err := run.checkHandoffDescent(nil, configPushes); err != nil {
 		return nil, err
 	}
 	run.descended = true
 	return run, nil
+}
+
+// The config version after which the pushes start that go with a handoff's
+// entries: 0, every push of the config repo from its first, where the entries
+// start with base 1 or their first base names at most ConfigPushesMaxCount
+// versions, and else that base's own version.
+func ConfigHandoffPushesAfter(networkId Id, entries [][]byte) (uint64, error) {
+	for i, body := range entries {
+		entry, err := parseConfigSequencerEntry(networkId, body)
+		if err != nil {
+			return 0, err
+		}
+		if i == 0 && entry.pin.GetVersion() == 1 {
+			return 0, nil
+		}
+		if entry.header != nil {
+			if entry.header.GetConfigVersion() <= ConfigPushesMaxCount {
+				return 0, nil
+			}
+			return entry.header.GetConfigVersion(), nil
+		}
+	}
+	return 0, ErrConfigAdoptNoRun
+}
+
+// Checks that configPushes lead through the config head of each base of the
+// run in turn, from previous's head or, with none, from C_0, each base adding
+// at most ConfigPushesMaxCount versions as at its own append, so a config repo
+// may be of any length. A run that starts past base 1 may leave out the pushes
+// before its first base: the log keeps no base before it that would divide
+// them, and that base is taken on its signer's word as its rows are. The
+// pushes before it would add nothing to that word, since only the config
+// repo's readers check who signed a push.
+func (self *ConfigAdoptedRun) checkHandoffDescent(previous *bridge.ProjectionHeader, configPushes [][]byte) error {
+	repo, err := IdFromBytes(self.state.Genesis().GetConfigRepoId())
+	if err != nil {
+		return err
+	}
+	bases := []*bridge.ProjectionHeader{}
+	for _, entry := range self.entries {
+		if entry.base != nil {
+			bases = append(bases, entry.base)
+		}
+	}
+	if previous == nil && 0 < len(bases) && self.entries[0].position != 1 {
+		first, newest := bases[0].GetConfigVersion(), bases[len(bases)-1].GetConfigVersion()
+		if first <= newest && uint64(len(configPushes)) == newest-first {
+			previous, bases = bases[0], bases[1:]
+		}
+	}
+	for _, base := range bases {
+		count := 0
+		if from := previous.GetConfigVersion(); from <= base.GetConfigVersion() {
+			count = int(min(base.GetConfigVersion()-from, uint64(len(configPushes))))
+		}
+		if err := CheckConfigPushes(repo, previous, base, configPushes[:count]); err != nil {
+			return err
+		}
+		previous, configPushes = base, configPushes[count:]
+	}
+	if len(configPushes) != 0 {
+		return fmt.Errorf("%w: config pushes: %d past the newest base", ErrConfigRule, len(configPushes))
+	}
+	return nil
 }
 
 // Checks that configPushes lead to the config head the run's base names, from
@@ -542,12 +609,13 @@ func (self *ConfigLog) VerifyContinuation(entries [][]byte, rows [][]byte, confi
 		if err != nil {
 			return nil, err
 		}
-		if err := CheckConfigPushes(repo, nil, base, configPushes[:oldVersion]); err != nil {
+		// as many as the log itself says there are, of any number
+		if err := checkConfigPushesWalk(repo, nil, base, configPushes[:oldVersion]); err != nil {
 			return nil, err
 		}
-		base = nil
+		configPushes = configPushes[oldVersion:]
 	}
-	if err := run.checkDescent(base, configPushes); err != nil {
+	if err := run.checkHandoffDescent(base, configPushes); err != nil {
 		return nil, err
 	}
 	run.descended = true
