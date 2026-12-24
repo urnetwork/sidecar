@@ -14932,8 +14932,11 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           for observe's retained count staying flat while purge is on (owner decision 206), whose start reads the
           purge mode of the taskworker running it and, while that host reads anything but on, returns ErrSweepRetry
           for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
-          never finishes under observe having deleted nothing (owner decision 412); §22.8's testHookBarrier sites
-          include the purge's hold/ reread and evacuation's staged decision
+          never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
+          that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
+          version stays for its readers in flight, and the pass runs once more over the same window when the last of
+          them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and evacuation's staged
+          decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```
@@ -15303,7 +15306,10 @@ work      every taskworker job of 11.12 and 11.13 runs in the service: GC, hourl
           and TIME_ERROR are unsure, adjtimex's maxerror reported but not bounded, and otherwise, and on every
           other system, the step check, CLOCK_REALTIME against CLOCK_BOOTTIME, deleting nothing after a step
           (QD-1715) for one of two pauses, each a setting: 1 h after a jump of at most 10 minutes, longer than any
-          attempt in flight, and 26 h after a larger one (QD-1726); an app's jobs run only while the app is in use
+          attempt in flight, and 26 h after a larger one (QD-1726); the view is unsure as a store opens too, until it
+          has two readings, a second apart, and a sweep's pass due meanwhile, as the turn-on's is at each open of a
+          store that purges, waits for it, looking again every 10 s, no job having failed; an app's jobs run only
+          while the app is in use
 reading   wherever 11.6 to 11.14 say evs or the server, for a local store its holder's service is meant, the cluster
           being its store, taskworker its service and api's checks and appends of the log (§7.9) the holder's;
           usage events, §20's stored count, §19's metrics and §19.4's receipt-key rotation reach no local store, the
