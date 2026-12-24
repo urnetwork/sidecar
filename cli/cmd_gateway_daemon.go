@@ -6,21 +6,22 @@
 // port across the daemon's restarts, and where another process holds the port it names that process, where the OS
 // shows it (gateway_holder_*.go). An ephemeral daemon, whose state stays in memory, runs no gateway.
 
-package main
+package cli
 
 import (
 	"fmt"
+	"net"
 
 	"github.com/urnetwork/sidecar"
 )
 
-// The gateway a daemon of stateDirectory runs, not started: its unit's sockets taken now, before anything else
-// opens a file, so their numbers are still the unit's.
-func newUrDaemonGateway(stateDirectory string, settings *sidecar.SidecarSettings, log sidecar.Logger) *sidecar.GatewayServer {
+// The gateway a daemon of stateDirectory runs, not started. inherited are its unit's sockets, which the caller takes
+// before anything else opens a file, so their numbers are still the unit's.
+func newUrDaemonGateway(stateDirectory string, settings *sidecar.SidecarSettings, inherited []net.Listener, log sidecar.Logger) *sidecar.GatewayServer {
 	return sidecar.NewGatewayServer(&sidecar.GatewayServerArgs{
 		StateDirectory: stateDirectory,
 		Settings:       settings.Gateway,
-		Inherited:      urGatewayInheritedListeners(log),
+		Inherited:      inherited,
 		Holder:         urGatewayPortHolder(settings.Gateway),
 		Clock:          settings.Clock,
 		Log:            log,

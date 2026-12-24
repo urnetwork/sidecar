@@ -13,10 +13,12 @@ import (
 func TestErasingAStateThatNobodyHasOpen(t *testing.T) {
 	world := newTestNetworkEraseWorld(t)
 	starts := newTestHarnessStarts(t)
+	starts.within(world.instance)
 	otherNetworkId := NewId()
 	enrollTestNetwork(t, world.instance, otherNetworkId)
 	other := (&Sidecar{instance: world.instance, networkId: &otherNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
-	mine, theirs := starts.unsaved(world.sidecar.workspaceOwners().owner), starts.unsaved(other)
+	own := world.sidecar.workspaceOwners().owner
+	mine, earlier, theirs := starts.unsaved(own), starts.unsaved(testEarlierDevice(own)), starts.unsaved(other)
 	memberId, colleagueId := NewId(), NewId()
 	func() {
 		world.instance.operationLock.Lock()
@@ -41,8 +43,9 @@ func TestErasingAStateThatNobodyHasOpen(t *testing.T) {
 		if wrap != nil {
 			backend = wrap(backend.(*osStoreBackend))
 		}
+		// the state has a place for the folders, so the app's isn't asked
 		return EraseSidecarState(t.Context(), &SidecarInstanceArgs{Backend: backend, KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()},
-			starts.parent, networkId, signIn, origin)
+			t.TempDir(), networkId, signIn, origin)
 	}
 	for _, origin := range []SidecarActOrigin{SidecarActUnconfirmed, SidecarActMcp, SidecarActHook} {
 		if err := erase(nil, world.networkId, person, origin); !errors.Is(err, ErrSidecarActMode) {
@@ -72,13 +75,23 @@ func TestErasingAStateThatNobodyHasOpen(t *testing.T) {
 	if world.exists(t, keychainWrapPath(world.networkId)) {
 		t.Error("the key stayed after an erase that could not finish")
 	}
+	// something still works in a folder, and in one of the other network, which holds up nothing
+	held, beside := starts.hold(mine), starts.hold(theirs)
+	defer beside()
+	if err := erase(nil, world.networkId, person, SidecarActConfirmed); !errors.Is(err, ErrSidecarErasePending) || !errors.Is(err, errHarnessFolderHeld) {
+		t.Fatalf("an erase while something works in a folder answers %v", err)
+	}
+	starts.holdsItsCommit(mine)
+	held()
 	for range 2 {
 		if err := erase(nil, world.networkId, person, SidecarActConfirmed); err != nil {
 			t.Fatal(err)
 		}
 		world.assertOwn(t, false)
-		if starts.stands(mine) || starts.stands(mine+harnessWorkspaceLockSuffix) {
-			t.Error("a session's folder of the erased network stayed")
+		for _, name := range []string{mine, earlier} {
+			if starts.stands(name) || starts.stands(name+harnessWorkspaceLockSuffix) {
+				t.Errorf("a session's folder %s of the erased network stayed", name)
+			}
 		}
 		starts.holdsItsCommit(theirs)
 	}
@@ -93,6 +106,7 @@ func TestErasingAStateThatNobodyHasOpen(t *testing.T) {
 func TestGoingOnWithAnEraseThatWasMarked(t *testing.T) {
 	world := newTestNetworkEraseWorld(t)
 	starts := newTestHarnessStarts(t)
+	starts.within(world.instance)
 	otherNetworkId := NewId()
 	enrollTestNetwork(t, world.instance, otherNetworkId)
 	mine := starts.unsaved(world.sidecar.workspaceOwners().owner)
@@ -102,7 +116,7 @@ func TestGoingOnWithAnEraseThatWasMarked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return ResumeSidecarStateErase(t.Context(), &SidecarInstanceArgs{Backend: backend, KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()}, starts.parent, networkId)
+		return ResumeSidecarStateErase(t.Context(), &SidecarInstanceArgs{Backend: backend, KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()}, t.TempDir(), networkId)
 	}
 	for range 2 {
 		if ended, err := resume(world.networkId); ended || err != nil {
@@ -121,6 +135,12 @@ func TestGoingOnWithAnEraseThatWasMarked(t *testing.T) {
 		t.Fatal(err)
 	}
 	instance.Close()
+	held := starts.hold(mine)
+	if ended, err := resume(world.networkId); !ended || !errors.Is(err, ErrSidecarErasePending) {
+		t.Fatalf("while something works in the folder: %t %v", ended, err)
+	}
+	starts.holdsItsCommit(mine)
+	held()
 	for range 2 {
 		if ended, err := resume(world.networkId); !ended || err != nil {
 			t.Fatalf("with the mark: %t %v", ended, err)

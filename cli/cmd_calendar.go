@@ -26,7 +26,7 @@
 // check to a caller with a harness process among its ancestors, so an agent's shell can neither save, remove nor
 // redirect a link. Every string the daemon answers reaches the terminal through HarnessSanitizeLine.
 
-package main
+package cli
 
 import (
 	"context"

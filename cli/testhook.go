@@ -3,7 +3,7 @@
 // This package's test seams, as the root's testhook.go describes: empty in every release build, so a call costs only
 // its arguments. testhook_enabled.go is the sidecar_testhooks half.
 
-package main
+package cli
 
 // At every key creation, derivation and unwrap: reports the key to the privacy harness (§22.7). See the root's
 // testHookSecret.

@@ -119,6 +119,10 @@ type SmtpTlsRefusal struct {
 	Level SmtpTlsLevel
 	// The pin's level, for a refused downgrade.
 	PinLevel SmtpTlsLevel
+	// Whether an MTA-STS policy would have lifted the MX to the level it lacks, and the domain names one that this
+	// device could not fetch: the refusal stands for this connection, and a later one may find the policy. A party on
+	// the way can cause it, so it is no reason to give the message back.
+	PolicyUnfetched bool
 }
 
 // The kind in words, with the levels where they say why.
@@ -312,7 +316,7 @@ func (self *SmtpTlsPolicy) Authenticate(ctx context.Context, request *SmtpTlsReq
 	var policyErr error
 	var lookups sync.WaitGroup
 	lookups.Go(func() {
-		authentication.mtaStsPolicy, policyErr = self.mtaSts.Policy(ctx, domain)
+		authentication.mtaStsPolicy, authentication.mtaStsUnfetched, policyErr = self.mtaSts.policy(ctx, domain)
 	})
 	lookups.Go(func() {
 		authentication.mxView = self.lookupMx(ctx, domain)
@@ -478,6 +482,8 @@ type SmtpTlsAuthentication struct {
 	messageAllowed bool
 	// TL2's policy, nil when none applies
 	mtaStsPolicy *SmtpMtaStsPolicy
+	// whether the domain names a policy that could not be fetched
+	mtaStsUnfetched bool
 	// TL3's view, nil when no usable answer came
 	mxView *smtpTlsMxView
 
@@ -537,6 +543,13 @@ func (self *SmtpTlsAuthentication) VerifyPeer(chain []*x509.Certificate) error {
 		return errSmtpTlsCheckedTwice
 	}
 	refuse := func(refusal *SmtpTlsRefusal) error {
+		// a policy makes TL2, which is enough for all but a pin of TL1 and an MX that failed outright
+		switch refusal.Kind {
+		case SmtpTlsRefusalUnauthenticated, SmtpTlsRefusalRequireTls:
+			refusal.PolicyUnfetched = self.mtaStsUnfetched
+		case SmtpTlsRefusalBelowPin:
+			refusal.PolicyUnfetched = self.mtaStsUnfetched && SmtpTlsLevelMtaSts <= refusal.PinLevel
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.refusal = refusal

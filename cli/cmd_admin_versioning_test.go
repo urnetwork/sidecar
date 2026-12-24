@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur admin versioning's show (cmd_admin_versioning.go) over a stand-in target: stdout is the rules as --rules takes
 // them, whatever is carried, and stderr names a carried record's signer and why it no longer stands (QD-1207), or says

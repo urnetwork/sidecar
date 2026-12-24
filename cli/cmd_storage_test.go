@@ -4,7 +4,7 @@
 // relays storage's plain methods and refuses storage.cap before the daemon. export, import and migrate are tested in
 // cmd_storage_migrate_test.go, and the root's handlers in daemon_storage_test.go.
 
-package main
+package cli
 
 import (
 	"context"

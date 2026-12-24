@@ -1,7 +1,7 @@
 // ur install <binary>'s who-reads line (DESIGN-COMPUTE §47.7; D-FL-4, D-FL-7; FL-7, whose end-to-end test is the
 // integration developer's): on standard output after the diff and above the question, on a user install, a --project
 // one and a --gateway one, again on the next install after a no, and not at all where nothing changes.
-package main
+package cli
 
 import (
 	"bytes"

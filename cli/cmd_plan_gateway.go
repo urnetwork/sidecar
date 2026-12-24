@@ -1,6 +1,6 @@
 // ur plan gateway turns a particular desktop harness's access to a personal
 // plan on or off. A human reads the risk and confirms on the controlling tty.
-package main
+package cli
 
 import (
 	"context"

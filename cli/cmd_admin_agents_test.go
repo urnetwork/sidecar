@@ -3,7 +3,7 @@
 // a pipe with no /dev/tty acts on nothing; and the act methods Confirm ones, so MCP and unconfirmed calls never reach
 // them (FS-82).
 
-package main
+package cli
 
 import (
 	"context"

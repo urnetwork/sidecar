@@ -1,6 +1,6 @@
 // ur provider-key through its registered command, over a local daemon whose methods record what they are asked. Every key
 // here is a canary, and no provider is called.
-package main
+package cli
 
 import (
 	"bytes"

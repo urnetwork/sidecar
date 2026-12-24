@@ -13,7 +13,7 @@
 // Where a removed device wrote much, the notes from before it may not have been read (HarnessMemory.OlderBelow). ls says
 // so, and --older reads on until it finds them. No agent is given them, and no edit reaches them.
 
-package main
+package cli
 
 import (
 	"context"

@@ -228,7 +228,7 @@ func (self *agentsMergeTest) trust(repoId Id, path string) *AgentMessageTrust {
 	world := self.world
 	repo := &testAgentsRepoAs{repo: world.repo(repoId), signer: world.laptop}
 	authority := &testAgentsAuthority{world: world}
-	first, err := world.client(world.laptop).readMessageFirst(world.ctx, repo, path)
+	first, err := world.client(world.laptop).readMessageFirst(world.ctx, repoId, repo, path)
 	if err != nil {
 		self.t.Fatalf("%s: %v", path, err)
 	}
@@ -510,8 +510,8 @@ func TestAgentsMergeLabelsBindOnlyWhatTheDestinationsLogHolds(t *testing.T) {
 // No copy reads more trusted than its source: a card and status a tainted run wrote land tainted; a message the
 // person sent from another device, a tainted run's, an agent's, and one evs gave no provenance of land tainted, only
 // this device's own clean push untainted; a support notice from a device of the member lands, one from another
-// member's device stays behind with the rest no reader takes: a message rewritten keeps its first version, one
-// withheld for its history and a file under inbox/ that is no message stay behind.
+// member's device stays behind with the rest no reader takes: a message rewritten keeps its first version, however often
+// it was written over, and a file under inbox/ that is no message stays behind.
 func TestAgentsMergeCopiesReadNoMoreTrustedThanTheirSources(t *testing.T) {
 	test := newAgentsMergeTest(t)
 	test.settings.MessageHistoryMaxCount = 2
@@ -541,9 +541,10 @@ func TestAgentsMergeCopiesReadNoMoreTrustedThanTheirSources(t *testing.T) {
 	rewritten, rewrittenData := test.message(thread, 6, person, "the first version")
 	test.put(test.sourceId, laptop, rewritten.Path(), rewrittenData, false, nil)
 	test.put(test.sourceId, phone, rewritten.Path(), []byte("another write over it"), false, nil)
-	withheld, withheldData := test.message(thread, 7, person, "rewritten past its history's bound")
-	for range 3 {
-		test.put(test.sourceId, laptop, withheld.Path(), withheldData, false, nil)
+	often, oftenData := test.message(thread, 7, person, "written over more often than one read walks")
+	test.put(test.sourceId, laptop, often.Path(), oftenData, false, nil)
+	for range 5 {
+		test.put(test.sourceId, phone, often.Path(), []byte("another write over it"), false, nil)
 	}
 	test.put(test.sourceId, laptop, AgentThreadPath(thread)+"/readme.txt", []byte("no message"), false, nil)
 	notice := func(seq uint32) (*AgentMessage, []byte) {
@@ -567,8 +568,8 @@ func TestAgentsMergeCopiesReadNoMoreTrustedThanTheirSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// fix's card and status, six messages and the member's notice
-	if result.Written != 9 || result.Kept != 0 {
+	// fix's card and status, seven messages and the member's notice
+	if result.Written != 10 || result.Kept != 0 {
 		t.Fatalf("the merge: %+v", result)
 	}
 	if !test.landed(AgentCardPath("fix")).tainted || !test.landed("status/fix.json").tainted {
@@ -591,10 +592,13 @@ func TestAgentsMergeCopiesReadNoMoreTrustedThanTheirSources(t *testing.T) {
 	if copied := test.landed(rewritten.Path()); !bytes.Equal(copied.data, rewrittenData) || copied.tainted {
 		t.Errorf("the rewritten message: %+v", copied)
 	}
+	if copied := test.landed(often.Path()); !bytes.Equal(copied.data, oftenData) || copied.tainted {
+		t.Errorf("the message rewritten often: %+v", copied)
+	}
 	if trust := test.trust(test.destinationId, memberNotice.Path()); trust.Class != AgentMessageTrustSupport {
 		t.Errorf("the member's notice in the destination: %+v", trust)
 	}
-	for _, path := range []string{withheld.Path(), AgentThreadPath(thread) + "/readme.txt", otherNotice.Path()} {
+	for _, path := range []string{AgentThreadPath(thread) + "/readme.txt", otherNotice.Path()} {
 		if test.holds(path) {
 			t.Errorf("%s landed", path)
 		}

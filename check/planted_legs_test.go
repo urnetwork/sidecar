@@ -1089,7 +1089,7 @@ func TestLegsFailsOnATestOnlyJsCompiles(t *testing.T) {
 func TestLegsFailsOnACliFileOnlyWindowsArm64Compiles(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("cli windows/amd64", "cli windows/arm64")
-	fixture.write("cli/planted_windows_arm64.go", "package main\n\n"+plantedUncompiledBody)
+	fixture.write("cli/planted_windows_arm64.go", "package cli\n\n"+plantedUncompiledBody)
 	wantFindings(t, plantedCompileFindings(t, fixture, "planted_windows_arm64.go"), "cli windows/arm64 does not compile")
 }
 

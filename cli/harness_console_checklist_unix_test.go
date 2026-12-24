@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // A real controlling terminal verifies raw keys, resize handling, cancellation and terminal restoration.
-package main
+package cli
 
 import (
 	"io"

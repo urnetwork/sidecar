@@ -374,8 +374,10 @@ type EvsWorld struct {
 	// the devices that no longer read the repo, the position the repo's holders last shrank at, and how many
 	// positions the log holds
 	droppedReaders map[string]bool
-	shrunkAt       uint64
-	viewCount      uint64
+	// the devices a compromise revocation removed, each by its since_n and its own position (RemoveCompromised)
+	compromised map[string]*bridge.CascadeSpanRow
+	shrunkAt    uint64
+	viewCount   uint64
 	// the sidecars an instance's auth state takes no scope of, by instance
 	scopeDenials map[string]map[sidecar.Id]bool
 	// by path, every write started, in order
@@ -461,6 +463,7 @@ func NewEvsWorld(net *Net, settings *EvsWorldSettings) *EvsWorld {
 		devices:         map[string]*EvsWorldDevice{},
 		staleViews:      map[string]*sidecartest.FakeGkmAuthView{},
 		droppedReaders:  map[string]bool{},
+		compromised:     map[string]*bridge.CascadeSpanRow{},
 		scopeDenials:    map[string]map[sidecar.Id]bool{},
 		pathWrites:      map[string][]*evsWorldWrite{},
 		pushes:          map[sidecar.Id]*EvsWorldPush{},
@@ -697,6 +700,7 @@ func (self *EvsWorld) appendView() *sidecartest.FakeGkmAuthView {
 	for name, dropped := range self.droppedReaders {
 		droppedReaders[name] = dropped
 	}
+	compromised := maps.Clone(self.compromised)
 	shrunkAt := self.shrunkAt
 	deletionRow := self.deletionRowWithLock()
 	locked := self.locked
@@ -716,6 +720,9 @@ func (self *EvsWorld) appendView() *sidecartest.FakeGkmAuthView {
 	}
 	for _, name := range self.deviceNames {
 		device := self.devices[name]
+		if compromised[name] != nil {
+			continue
+		}
 		if device.settings.Admin {
 			repoRow.Admins = append(repoRow.Admins, &protocol.AclRepoAdminRow{SidecarId: device.Signer.SidecarId.Bytes()})
 		}
@@ -735,7 +742,7 @@ func (self *EvsWorld) appendView() *sidecartest.FakeGkmAuthView {
 		device := self.devices[name]
 		fixture.IdentityKeys[device.Signer.SidecarId] = device.Signer.PublicKey()
 		sidecarIds = append(sidecarIds, device.Signer.SidecarId)
-		if droppedReaders[name] {
+		if droppedReaders[name] || compromised[name] != nil {
 			continue
 		}
 		fixture.RepoReaders[self.RepoId] = append(fixture.RepoReaders[self.RepoId], device.Signer.SidecarId)
@@ -750,6 +757,13 @@ func (self *EvsWorld) appendView() *sidecartest.FakeGkmAuthView {
 		}
 	}
 	sidecarRows, memberRow := sidecartest.FakeGkmAuthMemberDevices(self.MemberId, sidecarIds...)
+	for name, span := range compromised {
+		for _, row := range sidecarRows {
+			if bytes.Equal(row.GetSidecarId(), self.devices[name].Signer.SidecarId.Bytes()) {
+				row.RevokedAt, row.Cascades = span.GetUntil(), []*bridge.CascadeSpanRow{span}
+			}
+		}
+	}
 	fixture.Rows.Sidecars = sidecarRows
 	fixture.Rows.Members = []*bridge.MemberRow{memberRow}
 	view := self.log.Append(fixture)
@@ -765,6 +779,17 @@ func (self *EvsWorld) appendView() *sidecartest.FakeGkmAuthView {
 		}
 	}
 	return view
+}
+
+// Removes device at the next position as compromised from there, so whatever it signed before is older than its since_n.
+func (self *EvsWorld) RemoveCompromised(device string) {
+	next := self.currentView().Pin().GetVersion() + 1
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.compromised[device] = &bridge.CascadeSpanRow{From: next, Until: next}
+	}()
+	self.appendView()
 }
 
 // view as device holds it: the world's, or for a forger one that lists it among the repo's writers.

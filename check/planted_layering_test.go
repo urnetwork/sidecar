@@ -5,6 +5,7 @@
 package check
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -98,7 +99,7 @@ func TestLayeringFailsOnANewPackageImportingAnEngine(t *testing.T) {
 func TestLayeringFailsOnCliImportingAnEngine(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.write("gkmservice/engine.go", "package gkmservice\n")
-	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/gkmservice\"\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport _ \"@module@/gkmservice\"\n")
 	wantFindings(t, fixture.open().clientEngineImportFindings(t), "the client package cli imports @module@/gkmservice")
 }
 
@@ -110,7 +111,7 @@ func TestLayeringAllowsTheStorageEnginesPackageAlone(t *testing.T) {
 	fixture.write("gkmservice/engine.go", "package gkmservice\n")
 	fixture.write("mailservice/engine.go", "package mailservice\n")
 	fixture.write("storageengines/engines.go", "package storageengines\n\nimport (\n\t_ \"@module@/evsservice\"\n\t_ \"@module@/evsservice/dropverify\"\n\t_ \"@module@/gkmservice\"\n\t_ \"@module@/mailservice\"\n)\n")
-	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/evsservice\"\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport _ \"@module@/evsservice\"\n")
 	wantFindings(t, fixture.open().clientEngineImportFindings(t),
 		"cli/planted.go:3: the client package cli imports @module@/evsservice",
 		"storageengines/engines.go:7: the client package storageengines imports @module@/mailservice")
@@ -124,7 +125,7 @@ func TestLayeringFailsOnACliLegLinkingAStorageEngineThroughAnotherPackage(t *tes
 	fixture.write("evsservice/engine.go", "package evsservice\n\nimport _ \"@module@/gkmservice\"\n")
 	fixture.write("mcp/mcp.go", "package mcp\n\nimport _ \"@module@/gkmservice\"\n")
 	fixture.write("storageengines/engines.go", "package storageengines\n\nimport _ \"@module@/evsservice\"\n")
-	fixture.write("cli/planted.go", "package main\n\nimport (\n\t_ \"@module@/mcp\"\n\t_ \"@module@/storageengines\"\n)\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport (\n\t_ \"@module@/mcp\"\n\t_ \"@module@/storageengines\"\n)\n")
 	wantFindings(t, fixture.open().legEngineFindings(t), "cli linux/amd64 links @module@/gkmservice")
 }
 
@@ -153,7 +154,7 @@ func TestLayeringFailsOnAnEngineThroughSidecartest(t *testing.T) {
 	fixture.write("evsservice/engine.go", "package evsservice\n")
 	fixture.write("sidecartest/net.go", "package sidecartest\n\nimport _ \"@module@/evsservice\"\n")
 	fixture.write("mcp/mcp.go", "package mcp\n\nimport _ \"@module@/sidecartest\"\n")
-	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/mcp\"\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport _ \"@module@/mcp\"\n")
 	wantFindings(t, fixture.open().legEngineFindings(t),
 		"cli linux/amd64 links @module@/evsservice",
 		"cli linux/amd64 links @module@/sidecartest")
@@ -217,4 +218,19 @@ func TestLayeringFailsOnThePageWorkerLinkingGoapp(t *testing.T) {
 	wantFindings(t, fixture.open().goAppLegFindings(t),
 		"sidecar_http js/wasm links @module@/goapp, which builds Go apps",
 		sidecarPageLegName+" links @module@/goapp, which builds Go apps")
+}
+
+func TestLayeringFailsOnAPhoneLinkingTheGoAppEngine(t *testing.T) {
+	fixture := newFixture(t)
+	legNames := []string{"root linux/amd64", "gomobile android/arm64", "gomobile ios/arm64", "gomobile ios/arm64 extension", sidecarPageLegName}
+	fixture.keepLegs(legNames...)
+	fixture.write("goappengine/engine.go", "package goappengine\n")
+	wantFindings(t, fixture.open().goAppEngineLegFindings(t))
+	fixture.write("planted_engine.go", "package sidecar\n\nimport _ \"@module@/goappengine\"\n")
+	want := []string{}
+	for _, name := range legNames[1:] {
+		want = append(want, name+" links @module@/goappengine, which runs Go apps on desktops alone")
+	}
+	slices.Sort(want)
+	wantFindings(t, fixture.open().goAppEngineLegFindings(t), want...)
 }

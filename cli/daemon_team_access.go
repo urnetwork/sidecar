@@ -1,7 +1,7 @@
 // The daemon's methods for a remote-mode app's Team pages (DESIGN-UI TM5 to TM7): the root's team.access methods
 // (daemon_team_access.go).
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

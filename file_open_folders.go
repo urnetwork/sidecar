@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // A directory the person explicitly adds to the device's monitor is
 // immediately available to the same watch used by attached sessions.
@@ -26,15 +26,20 @@ func (self *harnessSidecarThreads) threadFileFolder(folder string, added bool) {
 		self.sidecar.UnwatchFileFolder(folder)
 		return
 	}
-	home, err := os.UserHomeDir()
+	homes, err := personHomes()
 	if err != nil {
 		return
+	}
+	for _, home := range homes[1:] {
+		if _, err := fileFolderPath(folder, home); err != nil {
+			return
+		}
 	}
 	editors := self.sidecar.editors()
 	editors.stateLock.Lock()
 	watch := editors.watchFolder
 	editors.stateLock.Unlock()
-	_ = self.sidecar.WatchFilePaths(folder, home, watch)
+	_ = self.sidecar.WatchFilePaths(folder, homes[0], watch)
 }
 
 // On Windows the volume serial and file index come from the confined

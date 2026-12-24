@@ -376,6 +376,9 @@ type EvsSettings struct {
 	LfsPruneWindowFloor time.Duration
 	LfsWindowMaxDays    uint32
 	LfsPruneRerunCount  int
+	// The most versions of a store's settings file a prune reads for the newest one an admin signed: 10,000, past which
+	// it prunes nothing. Positive.
+	LfsSettingsVersionMaxCount int
 
 	// The drop engine (evs_drop_lineage.go, evs_drop_preview.go). A head-mode device walks at most this much history
 	// for one drop, 4 MiB, counted at a statement's bound a version, past which a device that mirrors the repo drops
@@ -563,6 +566,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LfsPruneWindowFloor:            7 * 24 * time.Hour,
 		LfsWindowMaxDays:               365,
 		LfsPruneRerunCount:             3,
+		LfsSettingsVersionMaxCount:     10000,
 		HeadDropFetchByteCount:         4 * 1024 * 1024,
 		DropPreviewPollInterval:        2 * time.Second,
 		DropPreviewPollCount:           300,

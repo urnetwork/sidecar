@@ -21,7 +21,7 @@
 // manages it, a plain read a remote-mode app's Burner calls for its groups (B1, B16; sdk-mail-wiring); no command
 // prints it yet. The group writes can take expected_repo_id from that list, and id.group_create returns the repo id.
 
-package main
+package cli
 
 import (
 	"context"
@@ -399,6 +399,8 @@ func urIdWaiting(ctx context.Context, cli *urCli, reply *urIdReply) error {
 }
 
 func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.waitsForMail = true
+	defer func() { cli.waitsForMail = false }()
 	params := &urIdParams{Network: urOptionString(options, "--network")}
 	switch {
 	case options["create"] == true:

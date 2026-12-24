@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur models (cmd_models.go; INFER-M11-08): the list with its labels, efforts, file states and disclosure lines, its
 // filters reaching the daemon, an unsigned name between the markers; a pull followed by chunks done, resumed where a cut

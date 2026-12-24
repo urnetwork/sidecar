@@ -154,7 +154,8 @@ func TestErasingANetworkOnItsWayBack(t *testing.T) {
 	world.backend.failReturn.Store(false)
 	for _, when := range []string{"after the erase", "after a restart"} {
 		requireNetworkForgotten(t, world.backend, networkId, when)
-		if records, pending := world.instance.Networks(), world.instance.PendingStartOverNetworks(); len(records) != 0 || len(pending) != 0 {
+		// the computer's other network stays
+		if records, pending := world.instance.Networks(), world.instance.PendingStartOverNetworks(); len(records) != 1 || records[0].NetworkId != otherTestNetworkId || len(pending) != 0 {
 			t.Fatalf("%s: records %+v, waiting %+v", when, records, pending)
 		}
 		world.close(t)

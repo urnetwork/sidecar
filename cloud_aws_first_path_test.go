@@ -487,3 +487,35 @@ func TestCloudAwsDeleteLeavesNoVmDiskOrAnchor(t *testing.T) {
 		t.Fatalf("the device made a stack itself: %v", err)
 	}
 }
+
+// What AWS says of a stack's instance: the one with the stack's tag, else the one a record names, which then has no
+// label and nothing to delete by. A device that didn't make the stack can't ask.
+func TestCloudAwsStackFacts(t *testing.T) {
+	ctx := t.Context()
+	clock := &cloudAwsTestClock{now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	aws := sidecartest.NewFakeAws(clock.Now, cloudAwsTestTemplateUrl)
+	device := newCloudAwsTestDevice(t, aws, clock, true)
+	resources := device.createStack(t, aws, "ur-authkey-synthetic")
+	madeAt := clock.now
+	clock.now = clock.now.Add(time.Minute)
+	teller := device.adapter.(sidecar.CloudFactsAdapter)
+	facts, err := teller.StackFacts(ctx, resources.StackId, cloudAwsTestResources(resources, map[string]string{"instance": "i-0123456789abcdef0"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Name != resources.Names["instance"] || facts.Account != resources.Account || facts.Region != "eu-west-1" || facts.Zone != "eu-west-1a" ||
+		facts.Label != "ur:stack="+resources.StackId.String() || facts.CreatedMillis != madeAt.UnixMilli() || facts.State != "running" || facts.DataDiskGiB == 0 {
+		t.Fatalf("%+v", facts)
+	}
+	aws.SetInstanceStackTag(resources.Names["instance"], "another")
+	if facts, err = teller.StackFacts(ctx, resources.StackId, resources); err != nil || facts == nil || facts.Name != resources.Names["instance"] || facts.Label != "" {
+		t.Fatalf("without the tag: %+v, %v", facts, err)
+	}
+	if facts, err = teller.StackFacts(ctx, resources.StackId, nil); err != nil || facts != nil {
+		t.Fatalf("without the tag or a name: %+v, %v", facts, err)
+	}
+	other := newCloudAwsTestDevice(t, aws, clock, true)
+	if _, err := other.adapter.(sidecar.CloudFactsAdapter).StackFacts(ctx, resources.StackId, resources); sidecar.CloudErrorCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("another device: %v", err)
+	}
+}

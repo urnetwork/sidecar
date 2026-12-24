@@ -30,6 +30,9 @@ var (
 	ErrProgramNotFound             = errors.New("program not found")
 	ErrProgramConfirmationRequired = errors.New("a program change requires the person's confirmation")
 	ErrProgramVersionConflict      = errors.New("program version conflicts with its history")
+	// The newest text was written by a device whose right ended before this device checked it. Neither it nor an older
+	// one starts until the person keeps one (ProgramList.Keep).
+	ErrProgramUnchecked = errors.New("the newest version of the program was not checked")
 )
 
 // A read that crossed other work rather than found the vault unavailable: a sync that moved the definition view as it
@@ -60,6 +63,14 @@ type ProgramVersion struct {
 	Seq             uint64
 	PushTimeMillis  int64
 	Source          RecordSource
+}
+
+// A program that no text of starts, since its newest was not checked (ErrProgramUnchecked).
+type ProgramUncheckedVersion struct {
+	// The newest text. WriterSidecarId names the device it is from.
+	Unchecked *ProgramVersion
+	// The newest text that was checked, nil for none.
+	Checked *ProgramVersion
 }
 
 // The verified definitions of one member's vault in program-id order, with their local reader revision.
@@ -100,6 +111,8 @@ type ProgramPutArgs struct {
 	// Refuses the write while this writer's journal holds a version of the program not yet published, so an edit on
 	// the published newest, such as a star, cannot drop it.
 	NoPending bool
+	// The person saves a version again that Replaces names and that may be an unchecked one (ProgramList.Keep).
+	keepsUnchecked bool
 }
 
 // The member's program view over their verified vault record.
@@ -255,6 +268,11 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 				return nil, nil, fmt.Errorf("%w: the program already has a version", ErrProgramVersionConflict)
 			}
 		}
+		if slices.ContainsFunc(history.loose, func(entry *programHistoryEntry) bool {
+			return entry.version != nil && entry.version.Program.Id == program.Id
+		}) {
+			return nil, nil, fmt.Errorf("%w: the program already has a version", ErrProgramVersionConflict)
+		}
 		if syncErr != nil || !complete {
 			return nil, nil, errors.Join(fmt.Errorf("%w: the program history is incomplete", ErrProgramVaultUnavailable), syncErr)
 		}
@@ -268,6 +286,9 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 			}
 		}
 	} else {
+		if args.keepsUnchecked {
+			history.takeLoose(*args.Replaces)
+		}
 		lineage := programVersionLineage(history)
 		predecessor := lineage[*args.Replaces]
 		if predecessor == nil || predecessor.version.Program.Id != program.Id {
@@ -290,7 +311,10 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 			}
 		}
 		content = []*RecordContentRef{&predecessor.ref}
-		previous = predecessor.version.Program
+		if !predecessor.unchecked {
+			// a plan's model picked in a text that was not checked is picked again
+			previous = predecessor.version.Program
+		}
 	}
 	if err := programPlanSelections(&program, previous, args.Source, args.PlanModels); err != nil {
 		return nil, nil, err
@@ -300,7 +324,9 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		return nil, nil, err
 	}
 	var terms *programSaveTerms
-	if confirmed != nil || gate.waits(nil) && args.Source != RecordSourceObserved && !programSavesNothingNew(previous, &program, args.Replaces, &self.settings) {
+	// a text that is kept starts to run again, also where it is the one that ran before
+	savesNew := args.keepsUnchecked || !programSavesNothingNew(previous, &program, args.Replaces, &self.settings)
+	if confirmed != nil || gate.waits(nil) && args.Source != RecordSourceObserved && savesNew {
 		content, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
 		if err != nil {
 			return nil, nil, err
@@ -443,13 +469,15 @@ func (self *ProgramStore) pendingJournal(vaultId Id) (*programJournal, error) {
 
 // Reads the newest definition of id with a proved and unambiguous lineage.
 func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, error) {
-	scope, newest, err := self.versions(ctx, &id, nil)
+	scope, newest, unchecked, err := self.versions(ctx, &id, nil)
 	if err != nil {
 		return nil, err
 	}
 	version := newest[id]
 	var lookupErr error
-	if version == nil {
+	if unchecked[id] != nil {
+		lookupErr = ErrProgramUnchecked
+	} else if version == nil {
 		lookupErr = ErrProgramNotFound
 	}
 	if err := self.checkReadVault(ctx, scope.vaultId); err != nil {
@@ -458,9 +486,31 @@ func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, erro
 	return version, lookupErr
 }
 
+// Reads the programs that List and DefinitionSnapshot leave out and Get refuses since their newest text was not
+// checked, in program-id order, from the vault as it was synced last.
+func (self *ProgramStore) Unchecked(ctx context.Context) ([]*ProgramUncheckedVersion, error) {
+	scope, err := self.readableVaultScope()
+	if err != nil {
+		return nil, err
+	}
+	history, _, err := self.readProgramHistory(ctx, scope.vaultId, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	unchecked := history.uncheckedPrograms(programVersionLineage(history))
+	versions := make([]*ProgramUncheckedVersion, 0, len(unchecked))
+	for _, id := range slices.SortedFunc(maps.Keys(unchecked), Id.Cmp) {
+		versions = append(versions, unchecked[id])
+	}
+	if err := self.checkReadVault(ctx, scope.vaultId); err != nil {
+		return nil, err
+	}
+	return versions, nil
+}
+
 // Reads each program's newest verified version, in program-id order.
 func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
-	scope, newest, err := self.versions(ctx, nil, nil)
+	scope, newest, _, err := self.versions(ctx, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +526,7 @@ func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
 // a *programReadCrossed, which reads as ErrProgramVaultUnavailable: read it again, and its sync waits that one out.
 func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
 	var view programDefinitionView
-	scope, newest, err := self.versions(ctx, nil, &view)
+	scope, newest, _, err := self.versions(ctx, nil, &view)
 	if err != nil {
 		return nil, err
 	}
@@ -594,31 +644,39 @@ func (self *ProgramStore) checkReadVault(ctx context.Context, vaultId Id) error 
 	return ctx.Err()
 }
 
-// Captures and syncs the current vault, then selects the newest version of each linked program in it.
-func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDefinitionView) (programVaultScope, map[Id]*ProgramVersion, error) {
+// Captures and syncs the current vault, then selects the newest version of each linked program in it, apart from the
+// programs whose newest was not checked.
+func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDefinitionView) (
+	programVaultScope, map[Id]*ProgramVersion, map[Id]*ProgramUncheckedVersion, error) {
 	scope, err := self.readableVaultScope()
 	if err != nil {
-		return programVaultScope{}, nil, err
+		return programVaultScope{}, nil, nil, err
 	}
 	reader := self.record.Reader()
 	if err := reader.Sync(ctx, scope.vaultId); err != nil {
-		return programVaultScope{}, nil, err
+		return programVaultScope{}, nil, nil, err
 	}
 	if current, err := self.readableVaultScope(); err != nil || current.vaultId != scope.vaultId ||
 		(view != nil && current.memberId != scope.memberId) {
-		return programVaultScope{}, nil, ErrProgramVaultUnavailable
+		return programVaultScope{}, nil, nil, ErrProgramVaultUnavailable
 	}
 	history, _, err := self.readProgramHistory(ctx, scope.vaultId, nil, view)
 	if err != nil {
-		return programVaultScope{}, nil, err
+		return programVaultScope{}, nil, nil, err
 	}
 	if id != nil && history.unavailable[*id] {
-		return programVaultScope{}, nil, ErrProgramStandingHistoryUnproved
+		return programVaultScope{}, nil, nil, ErrProgramStandingHistoryUnproved
 	}
 	if view != nil && (view.log == nil || len(history.unavailable) != 0) {
-		return programVaultScope{}, nil, ErrProgramVaultUnavailable
+		return programVaultScope{}, nil, nil, ErrProgramVaultUnavailable
 	}
-	return scope, history.latestProgramVersions(programVersionLineage(history), id), nil
+	lineage := programVersionLineage(history)
+	newest := history.latestProgramVersions(lineage, id)
+	unchecked := history.uncheckedPrograms(lineage)
+	for programId := range unchecked {
+		delete(newest, programId)
+	}
+	return scope, newest, unchecked, nil
 }
 
 // Readers and the import writer precondition select the same winning
@@ -665,6 +723,8 @@ type programHistoryEntry struct {
 	version        *ProgramVersion
 	replaces       *Id
 	content        *protocol.ContentRef
+	// Its writer's right was not judged (record_unchecked.go).
+	unchecked bool
 }
 
 // The entries and gaps used to select a program's first definition and its proved versions.
@@ -677,6 +737,9 @@ type programHistory struct {
 	journalProved bool
 	// An existing reader pin anchors the journal past a gap. Only a committed program can be edited there.
 	journalPinned bool
+	// Versions whose writer's right was not judged and that no judged one goes back to: none is among entries. The
+	// newest of a program, where nothing later is judged, keeps the program from starting in any text.
+	loose []*programHistoryEntry
 }
 
 // The reader log and revision sampled with a complete definition history.
@@ -722,13 +785,23 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 			if view != nil && (mayHaveMissingEntries || !programDefinitionChainsComplete(log)) {
 				return
 			}
-			for _, entry := range log.ordered {
+			for _, entry := range log.shownWithLock() {
 				if !programScheduleHasHeader(entry) {
 					complete = false
 					clear(history.entries)
 					return
 				}
 				if entry.Kind() != RecordKindProgram {
+					continue
+				}
+				if entry.Right != RecordEntryRightJudged {
+					if view != nil && entry.State.BodyAway() {
+						return
+					}
+					if version := self.programHistoryEntry(entry, false); version != nil && entry.State != RecordEntryForked {
+						version.unchecked = true
+						history.loose = append(history.loose, version)
+					}
 					continue
 				}
 				if view != nil && !entry.State.KeyGone() && (entry.State.BodyAway() || entry.BodyInvalid || entry.BodyGeneric) {
@@ -754,6 +827,7 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 		if pending != nil {
 			history.journalProved = history.addJournal(log, self.record.writer.sidecarId, pending)
 		}
+		history.takeLine()
 		for _, entry := range history.entries {
 			if entry == nil || entry.replaces == nil {
 				continue
@@ -779,6 +853,106 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 	return history, complete, err
 }
 
+// Moves the unchecked versions a judged one goes back to from loose to entries.
+func (self *programHistory) takeLine() {
+	if len(self.loose) == 0 {
+		return
+	}
+	versions := slices.Clone(self.loose)
+	for _, entry := range self.entries {
+		if entry != nil {
+			versions = append(versions, entry)
+		}
+	}
+	line, loose := recordVersionLines(versions, func(entry *programHistoryEntry) recordVersionLink {
+		link := recordVersionLink{entryId: entry.ref.EntryId, unchecked: entry.unchecked}
+		if entry.replaces != nil {
+			link.replaces = *entry.replaces
+		}
+		return link
+	})
+	for _, entry := range line {
+		if _, seen := self.entries[entry.ref.EntryId]; !seen {
+			self.entries[entry.ref.EntryId] = entry
+		} else if entry.unchecked {
+			// its id is one that did not read
+			loose = append(loose, entry)
+		}
+	}
+	self.loose = loose
+}
+
+// Takes the loose version under id and those it goes back to for the line, since a person's own next version replaces
+// it. False where there is none, or it carries what a runner saw of its template, which only a judged line proves.
+func (self *programHistory) takeLoose(id Id) bool {
+	taken := map[Id]*programHistoryEntry{}
+	for {
+		index := slices.IndexFunc(self.loose, func(entry *programHistoryEntry) bool { return entry.ref.EntryId == id })
+		if index < 0 || taken[id] != nil || self.entries[id] != nil {
+			break
+		}
+		entry := self.loose[index]
+		if entry.version != nil && entry.version.health != nil {
+			return false
+		}
+		taken[id] = entry
+		if entry.replaces == nil {
+			break
+		}
+		id = *entry.replaces
+	}
+	maps.Copy(self.entries, taken)
+	self.loose = slices.DeleteFunc(self.loose, func(entry *programHistoryEntry) bool { return taken[entry.ref.EntryId] == entry })
+	return len(taken) != 0
+}
+
+// The programs an unchecked version keeps from starting, by id: those whose newest text in lineage is one, and those with
+// a loose one that a person has not saved since. A runner's note of a template's checks is no person's act.
+func (self *programHistory) uncheckedPrograms(lineage map[Id]*programHistoryEntry) map[Id]*ProgramUncheckedVersion {
+	judged := map[Id]*programHistoryEntry{}
+	personMillis := map[Id]int64{}
+	for id, entry := range lineage {
+		if entry.unchecked {
+			continue
+		}
+		judged[id] = entry
+		if entry.source == RecordSourceApprover {
+			programId := entry.version.Program.Id
+			personMillis[programId] = max(personMillis[programId], entry.pushTimeMillis)
+		}
+	}
+	if len(judged) == len(lineage) && len(self.loose) == 0 {
+		return nil
+	}
+	stopped := map[Id]*ProgramUncheckedVersion{}
+	hold := func(version *ProgramVersion) {
+		id := version.Program.Id
+		if held := stopped[id]; held == nil {
+			stopped[id] = &ProgramUncheckedVersion{Unchecked: version}
+		} else if cmp.Or(cmp.Compare(held.Unchecked.PushTimeMillis, version.PushTimeMillis),
+			held.Unchecked.EntryId.Cmp(version.EntryId)) < 0 {
+			held.Unchecked = version
+		}
+	}
+	for _, version := range self.latestProgramVersions(lineage, nil) {
+		if judged[version.EntryId] == nil {
+			hold(version)
+		}
+	}
+	for _, entry := range self.loose {
+		if entry.version != nil && !self.unavailable[entry.version.Program.Id] &&
+			personMillis[entry.version.Program.Id] <= entry.pushTimeMillis {
+			hold(entry.version)
+		}
+	}
+	for id, version := range self.latestProgramVersions(judged, nil) {
+		if held := stopped[id]; held != nil {
+			held.Checked = version
+		}
+	}
+	return stopped
+}
+
 // Rechecks the links through each writer's pinned head. Seeing all sequence numbers alone cannot prove their links.
 func programDefinitionChainsComplete(log *recordReadLog) bool {
 	if log.pins == nil {
@@ -789,7 +963,7 @@ func programDefinitionChainsComplete(log *recordReadLog) bool {
 			return false
 		}
 		head := programVerifiedHead(log, chain, RecordChainHead{})
-		if head.Seq != uint64(len(chain.seqLeafs)) || log.pins.writerHeads[writerId] != head {
+		if head.Seq != uint64(len(chain.seqLeafs)) || len(chain.unjudged) == 0 && log.pins.writerHeads[writerId] != head {
 			return false
 		}
 	}

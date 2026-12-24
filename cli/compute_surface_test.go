@@ -1,4 +1,4 @@
-package main
+package cli
 
 // DESIGN-COMPUTE §15.1's commands held to ur's registry (CSURF-M11-02): every form §15.1 gives, with the task that
 // builds it, is a registered command whose docopt usage holds the form's words, else it is listed unbuilt, so a form
@@ -158,6 +158,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "program show", owner: "PROG-M13-04"},
 	{form: "program run --input --enclave", owner: "PROG-M13-05"},
 	{form: "program stop", owner: "PROG-M13-04"},
+	{form: "program keep --model", owner: "PROG-M13-04"},
 	{form: "program export --history -o", owner: "PROG-M13-08"},
 	{form: "program export --goal", owner: "PROG-M13-09"},
 	{form: "program import", owner: "PROG-M13-10"},

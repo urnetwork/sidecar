@@ -29,7 +29,7 @@
 // `ur share get <link>` names (owner decision 336), and `ur compute redeem -` keeps it out of argv, ps and the
 // shell's history.
 
-package main
+package cli
 
 import (
 	"context"

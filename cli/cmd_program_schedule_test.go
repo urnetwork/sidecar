@@ -1,5 +1,5 @@
 // Check the terminal review and the exact schedule arguments sent for approval.
-package main
+package cli
 
 import (
 	"strings"

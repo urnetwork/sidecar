@@ -12,7 +12,7 @@
 // address under another's text. What ur itself says of a message stands above the empty line and the message's own
 // words below it, so a message can't add to what ur says.
 
-package main
+package cli
 
 import (
 	"context"

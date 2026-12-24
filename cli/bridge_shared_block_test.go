@@ -3,7 +3,7 @@
 // of the block on the device and drops what is bound there, and a cycle that moves either block clears it all. Every
 // wait is on a channel, bounded by urTestTimeout.
 
-package main
+package cli
 
 import (
 	"bytes"

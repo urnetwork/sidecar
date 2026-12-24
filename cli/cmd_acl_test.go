@@ -2,7 +2,7 @@
 // way; push is refused with no terminal and from a non-writer, saves only on a yes and names the preview's digest, and
 // its save method is a Confirm one; log lists the change audit.
 
-package main
+package cli
 
 import (
 	"context"

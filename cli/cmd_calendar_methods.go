@@ -6,7 +6,7 @@
 // the caller cannot set. A caller the daemon cannot name is refused too, the closed reading. ur native-host relays
 // none of these.
 
-package main
+package cli
 
 import (
 	"context"

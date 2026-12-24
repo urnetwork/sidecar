@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur admin scopes (admin_scopes_cmd.go; QD-1163): add sends nothing with no terminal or on a no, and goes confirmed on a
 // yes carrying the label and its one owner; a binding naming both owners, neither or a member that is no member_id

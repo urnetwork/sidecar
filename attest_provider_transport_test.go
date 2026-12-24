@@ -132,9 +132,8 @@ func TestComputePolicyTeeTransportValidatesSignedDescriptor(t *testing.T) {
 	testAttestWantFormatRefusal(t, "model id spanning segments", bytes.Replace(withTransport, anchor, replacement, 1))
 }
 
-// With TeeTransportSignable set, as a sitting sets it once the release that reads the descriptor is the oldest in use
-// (QD-1794), a provider's replacement carrying transport builds, checks as signable and signs, a device verifies it
-// and a reissue keeps it; the default builder, which would refuse to sign it, still verifies what was signed.
+// With TeeTransportSignable on (QD-1794), a provider's replacement carrying transport builds, checks as signable and
+// signs, a device verifies it and a reissue keeps it; another builder verifies what was signed.
 func TestPolicyBuilderPreservesTeeTransport(t *testing.T) {
 	guarded, keys, clock := newTestAttestBuilder(t, false, testAttestNow)
 	legacy := testAttestBuildFirst(t, guarded)

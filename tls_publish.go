@@ -174,6 +174,9 @@ type TlsPublishResult struct {
 	// The grant's open_routes, and its visitors-pay mode's word: off, ask or required.
 	OpenRoutes  bool
 	VisitorPays string
+	// A re-file turned visitors' paying off, and api has not ended yet what they agreed to pay (tls_publish_refile.go's
+	// step 4; QD-1868).
+	ChargesToEnd bool
 	// TlsPublishPassthrough.
 	Passthrough string
 	// A raw link: the client key and certificate's file, mode 0600. Empty otherwise.
@@ -240,9 +243,6 @@ type tlsPublish struct {
 	alpn []string
 	// 16 random bytes naming this one live publication, which a re-file's action carries (publish_generation; QD-1867)
 	generation []byte
-	// a re-file turned its visitors' paying off and api has not ended the endpoint's charges yet (QD-1868); under the
-	// publisher's stateLock
-	chargesToEnd bool
 }
 
 // What a publish's action is kept by (GrantActionKeeper): the name, audience, app mode and sign-in fields its action

@@ -145,6 +145,8 @@ type deviceRevokeDerivation struct {
 	at             *bridge.AuthPin
 	targetMemberId Id
 	cloudScope     deviceCloudRevokeScope
+	// what the person was shown of the target's notes and settings, nil before they are asked; under the plans' lock
+	shown *deviceRevokeFiles
 }
 
 // The plan's key item ids.
@@ -167,11 +169,13 @@ type sidecarRevokePreview struct {
 type sidecarRevokePlanSettings struct {
 	// The number of previews kept for this Sidecar, with the oldest dropped first.
 	previewMaxCount int
+	// How long a removal waits for the member's vault to be read first (identity_revoke_read.go).
+	vaultReadTimeout time.Duration
 }
 
 // The preview limits a Sidecar starts with.
 func defaultSidecarRevokePlanSettings() *sidecarRevokePlanSettings {
-	return &sidecarRevokePlanSettings{previewMaxCount: 32}
+	return &sidecarRevokePlanSettings{previewMaxCount: 32, vaultReadTimeout: 5 * time.Second}
 }
 
 // The previews a Sidecar holds, in memory only, under their own lock.
@@ -191,6 +195,7 @@ type sidecarRevokePlans struct {
 	// Removing an effect leaves cloud access unconfirmed in the same enrollment.
 	cloudKnownEnrollment deviceCloudEnrollment
 	cloudAttempts        map[CloudRevokeAttempt]struct{}
+	keeping              sidecarRevokeKeeping
 }
 
 // Keeps a derived plan for RevokeDevice, replacing one of the same PlanId.

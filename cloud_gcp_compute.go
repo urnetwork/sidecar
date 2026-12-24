@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The VM states Compute Engine reports, as the engine names them.
@@ -238,6 +239,7 @@ type cloudGcpInstance struct {
 	Name        string            `json:"name"`
 	Zone        string            `json:"zone"`
 	Status      string            `json:"status"`
+	Created     time.Time         `json:"creationTimestamp"`
 	MachineType string            `json:"machineType"`
 	Labels      map[string]string `json:"labels"`
 	Metadata    struct {
@@ -253,8 +255,23 @@ type cloudGcpInstance struct {
 // the project holds none. Two such VMs are refused, as no run makes two.
 func (self *cloudGcpApi) findInstance(ctx context.Context, token []byte, project string, stackId Id) (*cloudGcpInstance, error) {
 	stack := newCloudGcpStack(stackId, project, "", "", "")
+	return self.oneInstance(ctx, token, project, "labels."+cloudGcpStackLabel+"="+stack.label(), func(instance *cloudGcpInstance) bool {
+		return instance.Labels[cloudGcpStackLabel] == stack.label() && instance.Name == stack.Instance
+	})
+}
+
+// The VM of the name stackId derives, whatever it is labelled; nil without error where the project holds none.
+func (self *cloudGcpApi) namedInstance(ctx context.Context, token []byte, project string, stackId Id) (*cloudGcpInstance, error) {
+	stack := newCloudGcpStack(stackId, project, "", "", "")
+	return self.oneInstance(ctx, token, project, "name="+stack.Instance, func(instance *cloudGcpInstance) bool {
+		return instance.Name == stack.Instance
+	})
+}
+
+// The one VM in any zone of the project that filter lists and is takes, nil for none.
+func (self *cloudGcpApi) oneInstance(ctx context.Context, token []byte, project string, filter string, is func(instance *cloudGcpInstance) bool) (*cloudGcpInstance, error) {
 	query := url.Values{}
-	query.Set("filter", "labels."+cloudGcpStackLabel+"="+stack.label())
+	query.Set("filter", filter)
 	query.Set("returnPartialSuccess", "true")
 	var found *cloudGcpInstance
 	pageToken := ""
@@ -274,7 +291,7 @@ func (self *cloudGcpApi) findInstance(ctx context.Context, token []byte, project
 		}
 		for _, scope := range page.Items {
 			for _, instance := range scope.Instances {
-				if instance == nil || instance.Labels[cloudGcpStackLabel] != stack.label() || instance.Name != stack.Instance {
+				if instance == nil || !is(instance) {
 					continue
 				}
 				if found != nil {
@@ -351,20 +368,26 @@ func (self *cloudGcpApi) status(ctx context.Context, token []byte, stack *cloudG
 	if err != nil {
 		return "", "", 0, err
 	}
-	state := cloudGcpVmStarting
-	switch instance.Status {
-	case "RUNNING":
-		state = cloudGcpVmRunning
-	case "TERMINATED", "SUSPENDED":
-		state = cloudGcpVmStopped
-	case "STOPPING", "SUSPENDING":
-		state = cloudGcpVmStopping
-	case "PROVISIONING", "STAGING", "REPAIRING":
-		state = cloudGcpVmStarting
-	default:
-		return "", "", 0, fmt.Errorf("%w: a VM state that does not read", errCloudGcpResponse)
+	state, err := cloudGcpVmState(instance.Status)
+	if err != nil {
+		return "", "", 0, err
 	}
 	return state, cloudGcpLastSegment(instance.MachineType), diskGiB, nil
+}
+
+// The adapter's word for Google's.
+func cloudGcpVmState(status string) (string, error) {
+	switch status {
+	case "RUNNING":
+		return cloudGcpVmRunning, nil
+	case "TERMINATED", "SUSPENDED":
+		return cloudGcpVmStopped, nil
+	case "STOPPING", "SUSPENDING":
+		return cloudGcpVmStopping, nil
+	case "PROVISIONING", "STAGING", "REPAIRING":
+		return cloudGcpVmStarting, nil
+	}
+	return "", fmt.Errorf("%w: a VM state that does not read", errCloudGcpResponse)
 }
 
 // Posts an act to the stack's VM (start, stop, setMachineType, setMetadata) and waits for its operation.

@@ -4,7 +4,7 @@
 // LAN: a record and a service registered there are browsed, resolved and looked up there, an update and a withdrawal
 // follow, and a closed connection refuses. Each name is random, so runs side by side never meet.
 
-package main
+package cli
 
 import (
 	"crypto/rand"

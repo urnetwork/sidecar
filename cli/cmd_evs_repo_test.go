@@ -2,7 +2,7 @@
 // with its state, one this device ignores marked so, and one a later repair wrote over marked with that repair's
 // version. What History answers against evs, and which versions it marks, is the root's (evs_prefix_repair_test.go).
 
-package main
+package cli
 
 import (
 	"fmt"

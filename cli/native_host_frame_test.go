@@ -1,4 +1,4 @@
-package main
+package cli
 
 // Native messaging's frames: a round trip in this machine's byte order, a reply past a frame split into chunks that
 // join to it, and a length the host refuses ending the session.

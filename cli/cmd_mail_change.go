@@ -13,7 +13,7 @@
 // The steps of a block are the apps' (mail_block_control.go): the card of the sender is read, the person confirms it,
 // and it is decided and finished only while the mailbox still holds that very card.
 
-package main
+package cli
 
 import (
 	"context"

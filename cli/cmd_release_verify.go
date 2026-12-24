@@ -9,7 +9,7 @@
 // Once everything passes it prints the commit of github.com/urnetwork/sidecar that ur-release.json says ur was built
 // from, so anyone can build it again.
 
-package main
+package cli
 
 import (
 	"context"

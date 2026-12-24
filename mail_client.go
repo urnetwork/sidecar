@@ -109,6 +109,14 @@ type MailBinding struct {
 	Gate MailConfigGate
 	// The mail routes, which *SidecarApi answers.
 	Api MailApi
+	// The time now by our server's clock (SidecarApi.serverTime), false before its first answer: what a flag is dated by
+	// where it is known (MailClient.flagClock), and what the trash's shred judges by (MailEraserArgs.ServerTime). Nil
+	// knows none, and shreds no trash.
+	ServerTime func() (time.Time, bool)
+	// Whether the mail repos stand in our servers' storage, or in the network's own, and false for known until api told
+	// it since the app started (Sidecar.mailStorageHosted): whose clock dated what is in trash
+	// (MailEraserArgs.HostedStorage). Nil knows nothing, and shreds no trash.
+	HostedStorage func() (hosted bool, known bool)
 	// Whether a mail indexer stands for the network (§7.9's IndexerSet for mail, §15.6); nil reads unknown.
 	MailIndexer func() (bool, error)
 	// §7.9's verified config, which the designations and team_mail are read from (mail_indexer.go); nil leaves the
@@ -180,6 +188,9 @@ type mailClientParts interface {
 	repos(args *MailReposArgs) *MailRepos
 	ingestor(repoId Id, args *MailIngestArgs) (*MailIngestor, error)
 	groupRefs(groupId, mailboxId Id) (*MailGroupRefs, error)
+	eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error)
+	// The newest push time this device has verified in the repo, zero for none.
+	pushTime(repoId Id) time.Time
 	// Calls wake, which never blocks, at each change of the repo's refs until stop, as an ingestor's watch does
 	// (mailIngestRepo.Watch); an error where no watch stands.
 	watch(ctx context.Context, repoId Id, wake func()) (stop func(), err error)
@@ -217,6 +228,17 @@ func (self *mailEvsClientParts) groupRefs(groupId, mailboxId Id) (*MailGroupRefs
 func (self *mailEvsClientParts) ingestor(repoId Id, args *MailIngestArgs) (*MailIngestor, error) {
 	args.Repo = self.evs.Repo(repoId)
 	return NewMailIngestor(args)
+}
+
+// See mailClientParts.
+func (self *mailEvsClientParts) pushTime(repoId Id) time.Time {
+	return self.evs.newestPushTime(repoId)
+}
+
+// The repo's eraser.
+func (self *mailEvsClientParts) eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error) {
+	args.Repo = self.evs.Repo(repoId)
+	return NewMailEraser(args)
 }
 
 // A subscription to every ref of the repo, as its ingestor holds one.
@@ -297,9 +319,15 @@ type MailClientStatus struct {
 	MailIndexerKnown bool
 	// §15.6's prompt while mail is on and no mail indexer stands; empty once one does, or where that cannot be told.
 	Prompt string
+	// What the network's rules want before this device's person can have an address (mail_rules.go), nil for nothing.
+	// Each device tells it of its own person, so a paired device's receiver never does.
+	Rules *MailRulesStatus `json:"-"`
 	// What another device began of turning mail on here and never finished, which a person may have this device start
 	// again (EnableOver); nil for nothing, and where that can't be told.
 	Unfinished *MailUnfinished
+	// Where the trash isn't emptied as promised, on the device whose mail this is; nil where it is
+	// (mail_trash_status.go).
+	Trash *MailTrashStatus
 }
 
 // What NewMailClient builds on.
@@ -424,6 +452,8 @@ type MailClient struct {
 	remoteLookupRemoves []func()
 	// one-click unsubscribe's effect keys and Lookup registration, on the legs that send one (mail_unsubscribe.go)
 	unsubscribe any
+	// what the trash's looks left, by repo, nil before the first look, under stateLock (mail_trash_status.go)
+	trashNotes map[Id]*mailTrashNote
 	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
 	// closed with the client (mail_remote_wake.go)
 	pairedWake any
@@ -1141,7 +1171,8 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 		}
 		create.MailboxRepoId = mailboxId
 	}
-	return config.CreateAddress(ctx, create)
+	lookup, err := config.CreateAddress(ctx, create)
+	return lookup, self.rulesRefusal(err)
 }
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
@@ -1202,12 +1233,13 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 	if err != nil {
 		return nil, err
 	}
-	return config.CreateAddress(ctx, &MailCreateAddressArgs{
+	lookup, err := config.CreateAddress(ctx, &MailCreateAddressArgs{
 		LocalPart:     args.Agent,
 		Kind:          protocol.MailAddressKind_MAIL_ADDRESS_AGENT,
 		MailboxRepoId: mailboxId,
 		Action:        args.Action,
 	})
+	return lookup, self.rulesRefusal(err)
 }
 
 // A group's creation on a device paired with the Community receiver (the file header's remote row), which a paired
@@ -1234,7 +1266,8 @@ func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupAr
 	if err != nil {
 		return nil, err
 	}
-	return repos.CreateGroup(ctx, config, args)
+	repo, err := repos.CreateGroup(ctx, config, args)
+	return repo, self.rulesRefusal(err)
 }
 
 // A member joined to a group (`ur id group-add`, the only way in, §16.11): the mailcfg record and the RepoGrant.
@@ -1340,10 +1373,15 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 		if err != nil {
 			return nil, err
 		}
-		// the receiver's word on the network's mail, its own receiver and sender among it
-		return remote.status(ctx)
+		// the receiver's word on the network's mail, its own receiver and sender among it; the rules are this person's
+		status, err := remote.status(ctx)
+		if err != nil {
+			return nil, err
+		}
+		status.Rules = self.rulesStatus()
+		return status, nil
 	}
-	status := &MailClientStatus{}
+	status := &MailClientStatus{Rules: self.rulesStatus()}
 	binding := func() *MailBinding {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1376,6 +1414,7 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 	if unfinished, err := self.Unfinished(ctx); err == nil {
 		status.Unfinished = unfinished
 	}
+	status.Trash = self.trashStatus()
 	return status, nil
 }
 

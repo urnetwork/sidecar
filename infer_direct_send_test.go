@@ -9,6 +9,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -156,6 +157,7 @@ func TestDirectStreamEndsAtNineMinutes(t *testing.T) {
 	if sidecar.InferErrorCodeOf(err) != sidecar.InferErrorEngineFailed || !strings.Contains(err.Error(), "bound") {
 		t.Fatalf("err %v", err)
 	}
+	testDirectMaybeCharged(t, err, true)
 	<-ended
 	calls := world.provider.Calls()
 	if len(calls) != 1 || calls[0].State != computetest.FakeInferenceCallClosed {
@@ -222,5 +224,38 @@ func TestDirectPathByChoiceUnavailable(t *testing.T) {
 	sessions, _, dials := world.egress.state()
 	if len(sessions) != 1 || sessions[0].RequiredCountry != "ca" || dials != 0 {
 		t.Fatal("another way was tried")
+	}
+}
+
+// Fails unless err says that its call may have been paid as want does (decision 1246).
+func testDirectMaybeCharged(t *testing.T, err error, want bool) {
+	t.Helper()
+	var failure *sidecar.InferError
+	if !errors.As(err, &failure) || failure.MaybeCharged() != want {
+		t.Errorf("%v says that it may be charged: %t", err, !want)
+	}
+}
+
+// What a direct call's failure says of its cost. A refusal costs nothing. A failure inside the provider and an answer that
+// broke off may be charged, for no receipt says that they aren't. Each is one call.
+func TestDirectFailureSaysWhetherItMayBeCharged(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		turn    computetest.FakeInferenceTurn
+		charged bool
+	}{
+		{name: "too many requests", turn: computetest.FakeInferenceTurn{ErrorStatus: http.StatusTooManyRequests}},
+		{name: "no room", turn: computetest.FakeInferenceTurn{ErrorStatus: http.StatusServiceUnavailable}},
+		{name: "it failed", turn: computetest.FakeInferenceTurn{ErrorStatus: http.StatusInternalServerError}, charged: true},
+		{name: "a gateway before it failed", turn: computetest.FakeInferenceTurn{ErrorStatus: http.StatusBadGateway}, charged: true},
+		{name: "it broke off", turn: computetest.FakeInferenceTurn{Deltas: []string{"Hel", "lo"}, CutAfterDeltas: 1}, charged: true},
+	} {
+		world := newTestDirectPathWorld(t, nil)
+		world.provider.Script(&test.turn)
+		_, err := world.infer(world.call("hello"))
+		if calls := len(world.provider.Calls()) + len(world.provider.Refusals()); err == nil || calls != 1 {
+			t.Fatalf("%s: %v after %d calls", test.name, err, calls)
+		}
+		testDirectMaybeCharged(t, err, test.charged)
 	}
 }

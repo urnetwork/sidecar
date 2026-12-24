@@ -1,6 +1,6 @@
 // ur plan on a desktop. Authorization pages and user codes go straight
 // to the controlling terminal. Confirmation never comes from standard input.
-package main
+package cli
 
 import (
 	"context"

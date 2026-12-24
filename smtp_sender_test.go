@@ -142,6 +142,45 @@ func TestSmtpSenderOutcomesReachTheResult(t *testing.T) {
 	}
 }
 
+// A domain known under its MTA-STS policy, whose policy has run out and can't be fetched: whoever is on the way can cause
+// that at will, so the mail waits and goes once the policy is there, and is given back only at the end of the retries.
+func TestSmtpSenderHoldsAMailWhosePolicyCannotBeFetched(t *testing.T) {
+	world := newTestSenderWorld(t, nil)
+	world.tls.publishPolicy(t, "20261108", testTlsPolicy)
+	send := func(message *sidecar.SmtpOutboundMessage) *sidecar.SmtpDomainOutcome {
+		t.Helper()
+		return testDomainOutcome(t, world.send(message), testTlsDomain)
+	}
+	if outcome := send(world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")); outcome.Outcome != sidecar.SmtpOutcomeSent || outcome.TlsLevel != sidecar.SmtpTlsLevelMtaSts {
+		t.Fatalf("under the policy: %+v", outcome)
+	}
+
+	world.tls.clock.Advance(testTlsPolicyMaxAge + time.Minute)
+	world.tls.mtaStsWay.down.Store(true)
+	message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	held := send(message)
+	if held.Outcome != sidecar.SmtpOutcomeDeferred || held.RetryAfter <= 0 || len(world.mx.Transactions()) != 1 || len(world.mailbox.Dsns()) != 0 {
+		t.Fatalf("with no policy: %+v, %d transactions, dsns %s", held, len(world.mx.Transactions()), testDsnText(world.mailbox.Dsns()))
+	}
+	world.tls.mtaStsWay.down.Store(false)
+	world.tls.clock.Advance(held.RetryAfter + world.settings.MtaStsFetchRetryTimeout)
+	if outcome := send(message); outcome.Outcome != sidecar.SmtpOutcomeSent || outcome.TlsLevel != sidecar.SmtpTlsLevelMtaSts || len(world.mx.Transactions()) != 2 {
+		t.Fatalf("with the policy again: %+v, %d transactions", outcome, len(world.mx.Transactions()))
+	}
+
+	world.tls.clock.Advance(testTlsPolicyMaxAge + time.Minute)
+	world.tls.mtaStsWay.down.Store(true)
+	message = world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	if outcome := send(message); outcome.Outcome != sidecar.SmtpOutcomeDeferred {
+		t.Fatalf("with no policy: %+v", outcome)
+	}
+	world.tls.clock.Advance(world.settings.RetryGiveUpTimeout)
+	outcome := send(message)
+	if dsns := world.mailbox.Dsns(); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || len(world.mx.Transactions()) != 2 || len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte(sidecar.SmtpTlsRefusalStatus)) {
+		t.Fatalf("at the end: %+v, %d transactions, dsns %s", outcome, len(world.mx.Transactions()), testDsnText(dsns))
+	}
+}
+
 // A host with no ready key set only queues: no dial, no or/, nothing else.
 func TestSmtpSenderWithNoProverQueues(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})

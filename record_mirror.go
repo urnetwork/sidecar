@@ -388,6 +388,12 @@ func (self *RecordMirrors) depositCommitted(logId Id, commit *RecordStreamCommit
 // The composition's word that logId's network resumed after a site loss, so its deposit ref was placed afresh
 // (§19.10): what this depositor keeps of it goes again at the next Tend. Calling it for a log that lost nothing
 // deposits its kept batches once more, which an ingester reads as entries it already wrote.
+//
+// Nothing calls it yet. Whoever connects it must first give the depositor a way to see who consumed its deposits: it
+// lets its kept copies go on evs's word alone (consumed_through), no reader but an admitted one may read the CONSUME
+// (FS-23), and a removed device's key signs one at an old pin still. Such a CONSUME, or a server saying there was one,
+// would leave the copies gone and the entries nowhere. That takes an answer of evs that carries the CONSUME's
+// statement, held here to an ERASE's rule (evs_erase_judged.go).
 func (self *RecordMirrors) Resumed(logId Id) error {
 	self.tendLock.Lock()
 	defer self.tendLock.Unlock()

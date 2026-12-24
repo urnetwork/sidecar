@@ -161,7 +161,7 @@ func harnessUrRefusal(words []string) error {
 		return errors.New("Use the web_fetch tool.")
 	}
 	switch name {
-	case "models set", "program share":
+	case "models set", "program share", "settings confirm":
 		return errors.New("Only the person can run that command.")
 	case "agents send", "agents broadcast", "agents prompt", "agents launch":
 		return fmt.Errorf("Use the agent_%s tool.", words[1])

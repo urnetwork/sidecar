@@ -322,7 +322,7 @@ func mailMergeMonth(ctx context.Context, args *MailMergeArgs, settings *MailMerg
 			return nil
 		}
 		message, _, err := args.Source.ReadBlob(ctx, path, settings.DepositMaxByteCount)
-		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing) {
+		if mailBodyGone(err) {
 			// a row whose message is gone, an erasure's since the read: nothing to carry
 			return nil
 		}

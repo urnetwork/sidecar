@@ -88,8 +88,9 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 	}
 	// A later cancellation still counts. Look only in the same synced,
 	// verified vault that supplied the approval and the decision.
-	for _, answer := range approvals.reader.Entries(log) {
-		if answered, ok := recordAnswerApprovalId(answer); ok && answered == id && answer.Kind() == RecordKindApprovalCancel {
+	for _, answer := range approvals.answers(log) {
+		if answered, ok := recordAnswerApprovalId(answer); ok && answered == id &&
+			(answer.Kind() == RecordKindApprovalCancel || answer.Right != RecordEntryRightJudged) {
 			return nil, ErrProgramScheduleRefused
 		}
 	}

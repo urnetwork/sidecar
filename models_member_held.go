@@ -2,7 +2,8 @@
 
 // The member's harness config as this device last verified it, for a start and a turn without a network (DESIGN-COMPUTE 7.10, 16.7).
 //
-// The device keeps one copy, whatever the read gave: the file, no file, or a file that doesn't read. It is sealed in the network's local
+// The device keeps one copy, whatever the read gave: the file, no file, or a file that doesn't read, with what a removed device left for
+// the person to confirm, at the values that count until then. It is sealed in the network's local
 // state, which signing out and leaving the network remove, and it names the member, the vault, the store and the version it is of.
 //
 // ReadOnDevice alone uses it, for the standing instructions of a start and for a model on the device, and only while the store doesn't
@@ -18,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"sync"
 	"time"
 )
@@ -64,6 +66,14 @@ type memberHarnessConfigCopy struct {
 	Source          MemberHarnessConfigSource `json:"source"`
 	Reason          string                    `json:"reason,omitempty"`
 	Data            []byte                    `json:"data,omitempty"`
+	// What counts in Data's place while the person has settings to confirm, those settings, and the devices passed over
+	Shown       []byte                            `json:"shown,omitempty"`
+	TimeMillis  int64                             `json:"time_ms,omitempty"`
+	OlderBelow  uint64                            `json:"older_below,omitempty"`
+	Unconfirmed []*MemberHarnessConfigUnconfirmed `json:"unconfirmed,omitempty"`
+	PassedOver  []*MemberHarnessConfigPassedOver  `json:"passed_over,omitempty"`
+	// see MemberHarnessConfigRead.isOwnPassedOver
+	OwnPassedOver bool `json:"own_passed_over,omitempty"`
 }
 
 func (self *memberHarnessConfigCopy) sameFile(other *memberHarnessConfigCopy) bool {
@@ -78,12 +88,17 @@ func (self *memberHarnessConfigHeld) keep(place *memberHarnessConfigPlace, read 
 	}
 	file := &memberHarnessConfigCopy{
 		Format: memberHarnessConfigCopyFormat, MemberId: place.memberId, VaultId: place.vaultId, StoreId: storeId, Newest: read.base,
-		Version: read.Version, WriterSidecarId: read.WriterSidecarId, Source: read.Source, Reason: read.Reason, Data: read.data,
+		Version: read.Version, WriterSidecarId: read.WriterSidecarId, Source: read.Source, Reason: read.Reason, Data: read.fileBytes(),
+		TimeMillis: read.TimeMillis, OlderBelow: read.OlderBelow, Unconfirmed: read.Unconfirmed, PassedOver: read.PassedOverDevices,
+		OwnPassedOver: read.isOwnPassedOver,
+	}
+	if read.isShown {
+		file.Shown = read.data
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if last := self.last; last.sameFile(file) && (file.Newest < last.Newest ||
-		file.Newest == last.Newest && file.Version == last.Version && file.Source == last.Source) {
+		file.Newest == last.Newest && reflect.DeepEqual(file, last)) {
 		// a read that began before the one kept, or nothing new
 		return nil
 	}
@@ -148,9 +163,13 @@ func (self *memberHarnessConfigHeld) load(ctx context.Context, place *memberHarn
 		return nil, false
 	}
 	read := &MemberHarnessConfigRead{Source: file.Source, VaultId: file.VaultId, Version: file.Version, WriterSidecarId: file.WriterSidecarId,
-		OnDevice: true, base: file.Newest}
+		OnDevice: true, base: file.Newest, writer: place.writer, owned: place.owned, isOwnPassedOver: file.OwnPassedOver}
 	switch file.Source {
 	case MemberHarnessConfigSourceMissing:
+	case MemberHarnessConfigSourceNotReadToEnd:
+		if file.Shown == nil {
+			return nil, false
+		}
 	case MemberHarnessConfigSourceUnreadable:
 		readUnreadable(read, file.Reason)
 	case MemberHarnessConfigSourceFile:
@@ -161,6 +180,15 @@ func (self *memberHarnessConfigHeld) load(ctx context.Context, place *memberHarn
 		read.setFile(file.Data, object)
 	default:
 		return nil, false
+	}
+	// the walk that found these can't be made without the store
+	read.TimeMillis, read.OlderBelow, read.Unconfirmed, read.PassedOverDevices = file.TimeMillis, file.OlderBelow, file.Unconfirmed, file.PassedOver
+	if file.Shown != nil {
+		object, err := parseHarnessJsonObject(file.Shown, 0, len(file.Shown))
+		if err != nil {
+			return nil, false
+		}
+		read.stored, read.data, read.object, read.isShown = read.data, file.Shown, object, true
 	}
 	self.last = file
 	return read, true

@@ -33,6 +33,7 @@ require (
 	github.com/pkg/sftp v1.13.13
 	github.com/russellhaering/goxmldsig v1.6.1
 	github.com/teambition/rrule-go v1.8.2
+	github.com/tetratelabs/wazero v1.12.0
 	github.com/urnetwork/connect v0.0.0
 	github.com/urnetwork/operator-core v0.0.0
 	golang.org/x/crypto v0.60.0

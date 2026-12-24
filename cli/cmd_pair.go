@@ -15,7 +15,7 @@
 // sent without the person's yes on a terminal: a pairing admits a device on a comparison only the person can make.
 // This file's names say island pairing: `Pair` and `pair` alone are the app and daemon pairing's (CORE-M8-02).
 
-package main
+package cli
 
 import (
 	"context"

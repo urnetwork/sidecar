@@ -2,7 +2,7 @@
 
 // Register a member's reviews on the daemon's local control socket, for an app that has no core of its own.
 
-package main
+package cli
 
 import "github.com/urnetwork/sidecar"
 

@@ -1,11 +1,13 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
-package main
+package cli
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -13,13 +15,32 @@ import (
 
 // A person's device on a network of its own, behind a daemon with every method of ur daemon's that these tests call.
 // The daemon files its statements itself, and the network's log is read back: nothing stands in for its poster. It
-// comes back once the daemon has made the person's vault, which it does with no call of theirs.
-func newTestUrPosterDevice(t *testing.T) (*testUrGitDevice, *testUrFollowWorld) {
+// comes back once the daemon has made the person's vault, which it does with no call of theirs. confirm makes a call
+// the person confirmed while the network's clock goes on: the storage may not have read the call's statement yet, and
+// the daemon then asks it again, all within the 30 s that a call may take.
+func newTestUrPosterDevice(t *testing.T) (device *testUrGitDevice, world *testUrFollowWorld, confirm func(method string, params any, reply any)) {
 	t.Helper()
-	world, _, pairs := newDaemonHostedReaderWorld(t, 1, false)
-	device := newTestUrGitDevice(t, world, pairs[0].writer, urEvsRepoMethods, urMailMethods, urIdMethods, urBurnerMethods)
+	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
+	device = newTestUrGitDevice(t, world, pairs[0].writer, urEvsRepoMethods, urMailMethods, urIdMethods, urBurnerMethods)
 	device.awaitVault()
-	return device, world
+	// right after a start ur says that mail has nothing to work on yet, and refuses to turn it on whoever asks
+	world.member(engines, 5, 2*time.Minute).await("mail has started", func() (bool, string) {
+		status := &urMailStatusReply{}
+		err := device.client.Call(device.ctx, urMethodMailStatus, &urNetworkParams{}, false, status)
+		return err == nil && status.NetworkKnown && !strings.Contains(status.Problem, "nothing to work on yet"), fmt.Sprintf("%+v, %v", status, err)
+	})
+	return device, world, func(method string, params any, reply any) {
+		t.Helper()
+		world.member(engines, 1, 30*time.Second).during(method, func() error {
+			for {
+				// a network's mail starts beside the daemon, which every ur command waits for
+				if err := device.client.Call(device.ctx, method, params, true, reply); !isUrMailUnready(err) || device.ctx.Err() != nil {
+					return err
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
+	}
 }
 
 // Waits until the person's vault stands with one of their devices as its admin, the last the daemons file for it.
@@ -67,7 +88,7 @@ func (self *testUrGitDevice) logEnd() uint64 {
 // Everything a person does from ur that files a statement for a repo, on a daemon as ur daemon wires it: a repository
 // made, deleted and brought back, and mail turned on. A new address and a burner file none: they wait for a yes.
 func TestDaemonFilesWhatAPersonAsksForARepository(t *testing.T) {
-	device, world := newTestUrPosterDevice(t)
+	device, world, confirm := newTestUrPosterDevice(t)
 	made := device.create("Field notes")
 	if made.Refusal != nil || made.Repository == nil {
 		t.Fatalf("%+v", made)
@@ -75,15 +96,11 @@ func TestDaemonFilesWhatAPersonAsksForARepository(t *testing.T) {
 	repoId := made.Repository.RepoId
 	params := &urEvsRepoParams{RepoId: repoId.String()}
 	deletion := func() *protocol.AclRepo { return device.running.ConfigFollower().VerifiedState().Repo(repoId) }
-	if err := device.client.Call(device.ctx, urMethodEvsDelete, params, true, &urEvsRepoReply{}); err != nil {
-		t.Fatal(err)
-	}
+	confirm(urMethodEvsDelete, params, &urEvsRepoReply{})
 	if held := deletion().GetDeletion(); held.GetDeletedAt() == 0 || held.GetRestoredAt() != 0 {
 		t.Fatalf("after the deletion: %+v", held)
 	}
-	if err := device.client.Call(device.ctx, urMethodEvsRestore, params, true, &urEvsRepoReply{}); err != nil {
-		t.Fatal(err)
-	}
+	confirm(urMethodEvsRestore, params, &urEvsRepoReply{})
 	if held := deletion().GetDeletion(); held.GetRestoredAt() == 0 {
 		t.Fatalf("after the restore: %+v", held)
 	}
@@ -91,9 +108,7 @@ func TestDaemonFilesWhatAPersonAsksForARepository(t *testing.T) {
 	for range 2 {
 		// the second time finds what the first one made
 		reply := &urMailEnableReply{}
-		if err := device.client.Call(device.ctx, urMethodMailEnable, &urNetworkParams{}, true, reply); err != nil {
-			t.Fatal(err)
-		}
+		confirm(urMethodMailEnable, &urNetworkParams{}, reply)
 		if reply.EnabledTimeMillis <= 0 {
 			t.Errorf("mail is on since %d", reply.EnabledTimeMillis)
 		}
@@ -128,14 +143,12 @@ func TestDaemonFilesWhatAPersonAsksForARepository(t *testing.T) {
 // An agent's program, whose calls come from a process of its harness, makes, deletes and restores no repository, turns
 // no mail on and gets no address by itself, whether it says its call is confirmed or not. Nothing reaches the log.
 func TestDaemonFilesNothingForAnAgentsProgram(t *testing.T) {
-	device, world := newTestUrPosterDevice(t)
+	device, world, confirm := newTestUrPosterDevice(t)
 	kept, deleted := device.create("Field notes"), device.create("Old notes")
 	if kept.Refusal != nil || deleted.Refusal != nil {
 		t.Fatalf("%+v, %+v", kept.Refusal, deleted.Refusal)
 	}
-	if err := device.client.Call(device.ctx, urMethodEvsDelete, &urEvsRepoParams{RepoId: deleted.Repository.RepoId.String()}, true, &urEvsRepoReply{}); err != nil {
-		t.Fatal(err)
-	}
+	confirm(urMethodEvsDelete, &urEvsRepoParams{RepoId: deleted.Repository.RepoId.String()}, &urEvsRepoReply{})
 
 	// from here on this process is a harness of a run on this network, and what it calls is an agent's
 	process, err := sidecar.SystemProcessTable().Process(os.Getpid())

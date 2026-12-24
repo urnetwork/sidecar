@@ -52,7 +52,7 @@ func (self *Prover) Measure(ctx context.Context) (measure *sidecar.SmtpProverMea
 			self.measured = nil
 		}
 	}()
-	hashCommitments := proverUsesHashCommitments(self.backend)
+	hashCommitments := backendHashCommitments(self.backend)
 	var slowest time.Duration
 	var slowestFamily ShapeFamily
 	capacity := 0

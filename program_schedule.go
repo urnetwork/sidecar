@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -36,6 +37,9 @@ type programScheduleCatalog struct {
 	revision uint64
 	// read while the store's holder was away, from what this device last verified (program_community.go)
 	cached bool
+	// Approvals no schedule runs on for an entry whose writer's right was not judged, with that writer
+	// (programUncheckedApprovals).
+	uncheckedApprovals map[Id]Id
 }
 
 // An entry with no readable header could conceal a newer grant, a revocation
@@ -80,7 +84,8 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 		writer := record.writer.sidecarId
 		disputed := programScheduleDisputed(log, writer, journal)
 		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, writer, journal)
-		for _, entry := range log.ordered {
+		catalog.uncheckedApprovals = programUncheckedApprovals(log)
+		for _, entry := range log.shownWithLock() {
 			if !programScheduleHasHeader(entry) {
 				catalog.complete = false
 				continue
@@ -104,12 +109,17 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 			version := &programScheduleVersion{
 				writer: author, enclaveWriter: entry.Header.programRunner,
 				entryId: entry.EntryId, leaf: entry.Leaf, actionId: bytes.Clone(entry.Header.Header.GetActionId()), writtenMillis: entry.Header.Header.GetTimeMillis(),
+				pushTimeMillis: entry.PushTimeMillis, unchecked: entry.Right != RecordEntryRightJudged,
 			}
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
 				body := &protocol.ProgramScheduleBody{}
 				if proto.Unmarshal(entry.Body, body) == nil {
 					version.body = body
 				}
+			}
+			if version.unchecked && version.body == nil && !entry.State.KeyGone() && !entry.BodyInvalid && len(entry.Body) == 0 {
+				// its body may come yet and say which schedule it stops
+				catalog.complete = false
 			}
 			catalog.versions = append(catalog.versions, version)
 		}
@@ -125,6 +135,65 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 	// a cache proves nothing complete: the holder may hold more
 	catalog.complete = catalog.complete && !cached
 	return catalog, err
+}
+
+// The approvals no schedule runs on for an entry of log whose writer's right was not judged, with that writer: one that
+// cancels or denies it, or, where no judged one stands beside it, its request or its approval. The reader's lock is held.
+func programUncheckedApprovals(log *recordReadLog) map[Id]Id {
+	if len(log.apart) == 0 {
+		return nil
+	}
+	type part struct {
+		approvalId Id
+		kind       RecordKind
+	}
+	// a refusal is a part no judged entry takes away
+	partOf := func(entry *RecordReadEntry) (part, bool) {
+		if len(entry.Body) == 0 {
+			return part{}, false
+		}
+		switch entry.Kind() {
+		case RecordKindApproval:
+			request, err := ParseStoredApprovalRequest(entry.Body)
+			if err != nil {
+				return part{}, false
+			}
+			return part{approvalId: recordIdOf(request.Request.GetApprovalId()), kind: RecordKindApproval}, true
+		case RecordKindApprovalDecision:
+			decision, err := ParseStoredApprovalDecision(entry.Body)
+			if err != nil {
+				return part{}, false
+			}
+			kind := RecordKindApprovalDecision
+			if protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+				kind = RecordKindApprovalCancel
+			}
+			return part{approvalId: recordIdOf(decision.Decision.GetApprovalId()), kind: kind}, true
+		case RecordKindApprovalCancel:
+			approvalId, ok := recordAnswerApprovalId(entry)
+			return part{approvalId: approvalId, kind: RecordKindApprovalCancel}, ok
+		}
+		return part{}, false
+	}
+	unchecked := map[part]Id{}
+	for _, entry := range log.apart {
+		if held, ok := partOf(entry); ok {
+			unchecked[held] = recordIdOf(entry.Header.Header.GetWriterSidecarId())
+		}
+	}
+	if len(unchecked) == 0 {
+		return nil
+	}
+	for _, entry := range log.ordered {
+		if held, ok := partOf(entry); ok && held.kind != RecordKindApprovalCancel {
+			delete(unchecked, held)
+		}
+	}
+	writers := map[Id]Id{}
+	for held, writerId := range unchecked {
+		writers[held.approvalId] = writerId
+	}
+	return writers
 }
 
 // Recovery can use a signed journal header despite an incomplete read. A known
@@ -217,12 +286,29 @@ func (self *programScheduleCatalog) admit(ctx context.Context, store *ProgramSto
 	return previous, nil
 }
 
+// The versions the schedules' lines are proved over, and those that can only stop their own schedule.
+func (self *programScheduleCatalog) lines() (line []*programScheduleVersion, loose []*programScheduleVersion) {
+	return recordVersionLines(self.versions, func(version *programScheduleVersion) recordVersionLink {
+		return recordVersionLink{entryId: version.entryId, replaces: recordIdOf(version.body.GetReplaces()), unchecked: version.unchecked}
+	})
+}
+
+// This version as the head of a schedule that writerId's unchecked entry stops: off, until a person approves it again.
+func (self *programScheduleVersion) stoppedBy(writerId Id) *programScheduleVersion {
+	stopped := *self
+	stopped.body = proto.Clone(self.body).(*protocol.ProgramScheduleBody)
+	stopped.body.State, stopped.uncheckedWriter = programScheduleStateOff, writerId
+	return &stopped
+}
+
 // Each schedule must have one unbroken line of versions of the same program, in any
 // arrival order. A branch or missing body could hide a different state or last fire.
+// A schedule that a version or an approval not judged stops is off and names its writer; it stops no other.
 func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, error) {
 	entries := map[Id]*programScheduleVersion{}
 	replaced := map[Id]bool{}
-	for _, version := range self.versions {
+	line, loose := self.lines()
+	for _, version := range line {
 		body := version.body
 		if version.entryId == (Id{}) || entries[version.entryId] != nil || body == nil ||
 			len(body.GetScheduleId()) != len(Id{}) || recordIdOf(body.GetScheduleId()) == (Id{}) ||
@@ -243,6 +329,7 @@ func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, err
 		}
 	}
 	heads := map[Id]*programScheduleVersion{}
+	activations := map[Id]*programScheduleVersion{}
 	remaining := len(entries)
 	for id, version := range entries {
 		if replaced[id] {
@@ -270,10 +357,52 @@ func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, err
 		if !programCheckRunnerWriters(chain) {
 			return nil, ErrProgramStandingHistoryUnproved
 		}
+		for _, version := range chain {
+			if !bytes.Equal(version.body.GetApprovalId(), chain[0].body.GetApprovalId()) {
+				break
+			}
+			activations[schedule] = version
+		}
 	}
 	if remaining != 0 {
 		// A cycle has no head.
 		return nil, ErrProgramStandingHistoryUnproved
 	}
+	for schedule, head := range heads {
+		if writerId, unchecked := self.uncheckedApprovals[recordIdOf(head.body.GetApprovalId())]; unchecked && head.body.GetState() != programScheduleStateOff {
+			heads[schedule] = head.stoppedBy(writerId)
+		}
+	}
+	for schedule, version := range programScheduleStops(loose) {
+		head := heads[schedule]
+		if head == nil && version.body.GetState() == programScheduleStateOff {
+			// off by the person's own act, as far as this device can tell: nothing waits for them
+			heads[schedule] = version
+		} else if head == nil {
+			heads[schedule] = version.stoppedBy(version.writer)
+		} else if activations[schedule].pushTimeMillis <= version.pushTimeMillis && head.body.GetState() != programScheduleStateOff {
+			heads[schedule] = head.stoppedBy(version.writer)
+		}
+	}
 	return heads, nil
+}
+
+// The newest of the loose versions of each schedule they name. One whose body does not read names none.
+func programScheduleStops(loose []*programScheduleVersion) map[Id]*programScheduleVersion {
+	replaced := map[Id]bool{}
+	for _, version := range loose {
+		replaced[recordIdOf(version.body.GetReplaces())] = true
+	}
+	stops := map[Id]*programScheduleVersion{}
+	for _, version := range loose {
+		if replaced[version.entryId] || len(version.body.GetScheduleId()) != len(Id{}) || len(version.body.GetProgramId()) != len(Id{}) {
+			continue
+		}
+		schedule := recordIdOf(version.body.GetScheduleId())
+		held := stops[schedule]
+		if held == nil || cmp.Or(cmp.Compare(held.pushTimeMillis, version.pushTimeMillis), held.entryId.Cmp(version.entryId)) < 0 {
+			stops[schedule] = version
+		}
+	}
+	return stops
 }

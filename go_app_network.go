@@ -38,6 +38,8 @@ type goAppNetwork interface {
 	noteGrant(sha256 string, permissionKey string, grantId []byte)
 	// a repo's files as this device reads and writes them, nil while there is no storage client
 	evsRepo(repoId Id) goAppEvsRepo
+	// the person's vault as such a repo, for the files built from folders that are git repositories
+	vaultRepo() (goAppEvsRepo, error)
 	// whether a mail would wait for a person by the mail's own rules
 	mailAsks(ctx context.Context, args *MailSendArgs) (bool, error)
 	sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error)
@@ -174,6 +176,14 @@ func (self *goAppSidecarNetwork) evsRepo(repoId Id) goAppEvsRepo {
 		return nil
 	}
 	return client.Repo(repoId)
+}
+
+func (self *goAppSidecarNetwork) vaultRepo() (goAppEvsRepo, error) {
+	repo, err := (&goAppVault{sidecar: self.sidecar}).repo()
+	if err != nil {
+		return nil, err
+	}
+	return repo, nil
 }
 
 func (self *goAppSidecarNetwork) mailAsks(ctx context.Context, args *MailSendArgs) (bool, error) {

@@ -19,7 +19,7 @@
 // reads the share, and shows the share there rather than on stdout: what the person confirms reaches the person, and
 // no process reading ur's output sees it.
 
-package main
+package cli
 
 import (
 	"context"

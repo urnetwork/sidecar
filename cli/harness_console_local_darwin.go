@@ -1,5 +1,5 @@
 // Reads the controlling tty device of this process on Darwin.
-package main
+package cli
 
 import (
 	"os"

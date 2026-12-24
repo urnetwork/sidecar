@@ -215,7 +215,7 @@ func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.
 // Runs program as a CGI script with env, input as its body, and writes its answer: the status and headers it prints
 // before the blank line, then the rest as the body.
 func evsServeCgi(ctx context.Context, writer http.ResponseWriter, input io.Reader, program string, args []string, env []string, dir string) error {
-	command := exec.CommandContext(ctx, program, args...)
+	command := CommandWithoutWindow(exec.CommandContext(ctx, program, args...))
 	command.Env = env
 	command.Dir = dir
 	command.Stdin = input

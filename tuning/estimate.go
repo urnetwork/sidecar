@@ -40,7 +40,7 @@ func (self *search) estimate(ctx context.Context, runs map[Key]*Run) (*Estimate,
 	if self.settings.MeasuredRunCount <= len(runs) {
 		spent, took := uint64(0), time.Duration(0)
 		for _, run := range runs {
-			spent = addCapped(spent, run.Cost)
+			spent = addCapped(spent, self.subject.charge(&run.Usage))
 			took += time.Duration(run.ElapsedMs) * time.Millisecond
 		}
 		cost, elapsed, estimate.MeasuredRuns = spent/uint64(len(runs)), took/time.Duration(len(runs)), len(runs)

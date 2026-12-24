@@ -5,6 +5,7 @@ package tuning
 import (
 	"context"
 	jsonv2 "encoding/json/v2"
+	"errors"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -49,10 +50,66 @@ func (self *Service) Methods(underHarness func(ctx context.Context, call *sideca
 		}),
 	}
 	for _, name := range []string{MethodModels, MethodEstimate, MethodStatus} {
-		methods = append(methods, method(name, false, plain(name)))
+		methods = append(methods, method(name, false, func(ctx context.Context, call *sidecar.DaemonCall, params *Params) (any, error) {
+			answer, err := plain(name)(ctx, call, params)
+			switch {
+			case outside(ctx, call):
+				return answer, err
+			case errors.Is(err, sidecar.ErrInferModelUnavailable):
+				// its reason may name the person's key and what stopped it
+				return nil, sidecar.ErrInferModelUnavailable
+			case err != nil:
+				return nil, err
+			}
+			return withoutKeys(answer), nil
+		}))
 	}
 	for _, name := range []string{MethodStart, MethodStop, MethodGo, MethodUse, MethodBack, MethodSend, MethodForget} {
 		methods = append(methods, method(name, true, plain(name)))
 	}
 	return methods
+}
+
+// answer as an agent reads it. Of a person's own key it says that the model exists and at most that it can't be used
+// now: no price, no amount or limit a price could be told from, and not what stopped it (DESIGN-THIRD-PASS §56.12).
+func withoutKeys(answer any) any {
+	hidden := func(subject *Subject) *Subject {
+		clone := *subject
+		clone.Price = nil
+		return &clone
+	}
+	uncounted := func(estimate *Estimate) *Estimate {
+		if estimate == nil {
+			return nil
+		}
+		clone := *estimate
+		clone.LikelyNanoUsd, clone.MostNanoUsd, clone.PriceUnknown, clone.Limit = 0, 0, false, Limit{}
+		return &clone
+	}
+	switch answer := answer.(type) {
+	case []*ModelView:
+		for _, view := range answer {
+			if view.Pays == paysKey && view.WhyId != "" {
+				view.WhyId, view.Why = WhyUnavailable, "it can't be used now"
+			}
+		}
+	case *EstimateView:
+		if answer.Subject.Counting == CountEntered {
+			return &EstimateView{Subject: hidden(answer.Subject), Estimate: uncounted(answer.Estimate)}
+		}
+	case *StatusView:
+		for i, view := range answer.Tunings {
+			if view.Subject.Counting != CountEntered {
+				continue
+			}
+			clone := *view
+			clone.Subject, clone.Left = hidden(view.Subject), uncounted(view.Left)
+			clone.Limit, clone.SpentNanoUsd = Limit{}, 0
+			if clone.Pause == PauseKeyLimit {
+				clone.Pause = PauseRefused
+			}
+			answer.Tunings[i] = &clone
+		}
+	}
+	return answer
 }

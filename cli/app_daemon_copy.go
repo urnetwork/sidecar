@@ -9,7 +9,7 @@
 //
 // A copy no daemon runs from is removed once a newer one is made.
 
-package main
+package cli
 
 import (
 	"crypto/sha256"

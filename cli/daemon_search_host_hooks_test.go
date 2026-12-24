@@ -6,7 +6,7 @@
 // sidecar 777f3daa). A search opening beside a read waits it out, and one already open pages on through a sync that
 // changes nothing it reads (record_reader.go's search row; QD-1718; D-MCP-25).
 
-package main
+package cli
 
 import (
 	"fmt"

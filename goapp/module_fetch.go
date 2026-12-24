@@ -39,11 +39,13 @@ type SessionModuleFetcherArgs struct {
 type SessionModuleFetcher struct {
 	settings *BuildSettings
 	client   *http.Client
+	open     func(ctx context.Context) (ModuleSession, error)
+	// until Close. The transport's dials go on after the request they were for, which only this ends
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	stateLock sync.Mutex
-	open      func(ctx context.Context) (ModuleSession, error)
 	session   ModuleSession
-	closed    bool
 }
 
 func NewSessionModuleFetcher(args *SessionModuleFetcherArgs) *SessionModuleFetcher {
@@ -51,7 +53,8 @@ func NewSessionModuleFetcher(args *SessionModuleFetcherArgs) *SessionModuleFetch
 	if settings == nil {
 		settings = DefaultBuildSettings()
 	}
-	fetcher := &SessionModuleFetcher{settings: settings, open: args.Open}
+	ctx, cancel := context.WithCancel(context.Background())
+	fetcher := &SessionModuleFetcher{settings: settings, open: args.Open, ctx: ctx, cancel: cancel}
 	transport := &http.Transport{
 		DialContext:         fetcher.dial,
 		ForceAttemptHTTP2:   true,
@@ -87,6 +90,9 @@ func (self *SessionModuleFetcher) dial(ctx context.Context, network string, addr
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(self.ctx, cancel)()
 	session, err := self.openSession(ctx)
 	if err != nil {
 		return nil, err
@@ -124,7 +130,7 @@ func (self *SessionModuleFetcher) dropSession(session ModuleSession) {
 func (self *SessionModuleFetcher) openSession(ctx context.Context) (ModuleSession, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closed {
+	if self.ctx.Err() != nil {
 		return nil, net.ErrClosed
 	}
 	if self.session == nil {
@@ -170,9 +176,10 @@ func (self *SessionModuleFetcher) FetchModuleUrl(ctx context.Context, url string
 }
 
 func (self *SessionModuleFetcher) Close() error {
+	// first, since who opens the session holds the lock meanwhile
+	self.cancel()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.closed = true
 	self.client.CloseIdleConnections()
 	if self.session == nil {
 		return nil

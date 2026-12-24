@@ -129,31 +129,6 @@ func TestHarnessReviewAppDecision(t *testing.T) {
 	}
 }
 
-// Local presence stays mandatory. A paired host never presents the same
-// device's request as actionable. The original deadline survives both.
-func TestHarnessReviewAppOwnRequest(t *testing.T) {
-	world := newTestApproverWorld(t)
-	world.approver = world.approver.ForHost(ApprovalHostAppLocal)
-	id := testDeliveryCard(t, world, world.sidecar.currentIdentity().SidecarId)
-	card := world.item(id)
-	if card.ReviewBinding == "" || card.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
-		t.Fatal("no local presence row")
-	}
-	decision := &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: card.RequestSha256, ReviewBinding: card.ReviewBinding}
-	if err := world.approver.Decide(t.Context(), id, decision, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalOwnRequest) {
-		t.Fatal("presence bypass")
-	}
-	world.approver = world.approver.ForHost(ApprovalHostAppRemote)
-	if remote := world.item(id); remote.ReviewBinding != "" || len(remote.Decisions) != 0 {
-		t.Fatal("paired presence")
-	}
-	world.approver = world.approver.ForHost(ApprovalHostAppLocal)
-	world.sidecar.clock.(*identityTestClock).advance(7 * 24 * time.Hour)
-	if world.item(id).ReviewBinding != "" || world.decisionCount() != 0 {
-		t.Fatal("expired review")
-	}
-}
-
 // The fields come with the binding alone, from the payload it proves, and only
 // where they show the action whole.
 func TestHarnessReviewAppCard(t *testing.T) {

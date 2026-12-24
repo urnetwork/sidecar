@@ -356,6 +356,9 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 		self.writer.log.Infof("[record]a direct writer awaits its stream: %s", err)
 	}
 	self.accounting.mirrorQueued(ctx)
+	if err := self.accounting.giveWords(ctx); err != nil && self.writer.log.V(1).Enabled() {
+		self.writer.log.Infof("[record]%s", err)
+	}
 	self.log.Tick(ctx)
 	self.export.Tick(ctx)
 	hooks := func() []func(ctx context.Context) {

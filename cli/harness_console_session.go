@@ -1,5 +1,5 @@
 // The daemon keeps an unfinished draft in memory. Prompt history comes from the person's verified records.
-package main
+package cli
 
 import (
 	"cmp"

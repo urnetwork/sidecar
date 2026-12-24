@@ -16,8 +16,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +46,9 @@ type testEnclaveVault struct {
 	writer Id
 	// every write's content, in order
 	written [][]byte
+	// what a listing and the next write answer instead
+	listErr  error
+	writeErr error
 }
 
 func newTestEnclaveVault() *testEnclaveVault {
@@ -83,6 +88,24 @@ func (self *testEnclaveVault) History(ctx context.Context, args *EvsReadArgs) (*
 	return testVaultHistory(listed, args), nil
 }
 
+// The files directly under a directory whose newest version is no removal, in the order of their names.
+func (self *testEnclaveVault) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if self.listErr != nil {
+		return nil, self.listErr
+	}
+	listing := &EvsListing{Path: args.Path}
+	for _, path := range slices.Sorted(maps.Keys(self.paths)) {
+		name, found := strings.CutPrefix(path, args.Path+"/")
+		if versions := self.paths[path]; found && !strings.Contains(name, "/") && !versions[len(versions)-1].removed {
+			listing.Entries = append(listing.Entries, &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE})
+		}
+	}
+	if len(listing.Entries) == 0 {
+		return nil, ErrEvsPathAbsent
+	}
+	return listing, nil
+}
+
 func (self *testEnclaveVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	for _, version := range self.paths[args.Path] {
 		if version.version == args.Version && !version.removed {
@@ -98,6 +121,10 @@ func (self *testEnclaveVault) ReadHead(ctx context.Context, args *EvsReadArgs, o
 func (self *testEnclaveVault) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	if len(args.Writes) != 1 {
 		return nil, errors.New("one write of an enclave's settings")
+	}
+	if err := self.writeErr; err != nil {
+		self.writeErr = nil
+		return nil, err
 	}
 	write := args.Writes[0]
 	if write.IfBaseVersion == nil || *write.IfBaseVersion != self.newest(write.Path) {

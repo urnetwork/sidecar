@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 // An enrolled Sidecar on a disk, with a store component, and the directories the store, the TLS certificates and the
@@ -331,6 +332,69 @@ func TestErasingTakesWhatACutOffEnrollmentLeft(t *testing.T) {
 	}
 	if records := reopened.Networks(); len(records) != 1 || records[0].NetworkId != world.networkId {
 		t.Errorf("the records left: %+v", records)
+	}
+	world.assertOwn(t, true)
+}
+
+// A sign-out where an enrollment was cut off takes the keys it left, when the caller names the network the person is signed
+// in to. Storage that an earlier sign-out left there stays, and a network that another Sidecar here is in loses nothing.
+func TestASignOutTakesWhatACutOffEnrollmentLeft(t *testing.T) {
+	world := newTestNetworkEraseWorld(t)
+	unenrolled := newTestRunningSidecar(t, world.instance, nil, testSidecarSettings(newTestSidecarPlatform()))
+	networkId := NewId()
+	opened, err := world.instance.createKeychain(networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := opened.secrets(sidecarCoreSecretsNamespace).Put("seed", []byte("synthetic")); err != nil {
+		t.Fatal(err)
+	}
+	object := "store/" + StorageStoreDirectoryName(networkId, nil) + "/seg/object"
+	file := filepath.Join(world.directory, filepath.FromSlash(object))
+	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte("synthetic"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	leftAt := time.UnixMilli(1_700_000_000_000)
+	if err := func() error {
+		world.instance.operationLock.Lock()
+		defer world.instance.operationLock.Unlock()
+		return world.instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
+			document.leaveStores(networkId, true, false, leftAt)
+			return nil
+		})
+	}(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, refused := range []struct {
+		args SidecarLogoutArgs
+		want error
+	}{
+		{args: SidecarLogoutArgs{Origin: SidecarActConfirmed}, want: ErrSidecarNoIdentity},
+		{args: SidecarLogoutArgs{NetworkId: networkId}, want: ErrSidecarActMode},
+		{args: SidecarLogoutArgs{NetworkId: networkId, Origin: SidecarActConfirmed, HarnessAncestor: true}, want: ErrSidecarActMode},
+		{args: SidecarLogoutArgs{NetworkId: world.networkId, Origin: SidecarActConfirmed}, want: ErrSidecarNoIdentity},
+	} {
+		if err := unenrolled.LogoutWith(t.Context(), &refused.args); !errors.Is(err, refused.want) {
+			t.Fatalf("%+v: %v", refused.args, err)
+		}
+		if !world.exists(t, networkDirectoryPath(networkId)) || world.instance.networkErasePending(networkId) || world.instance.networkErasePending(world.networkId) {
+			t.Fatalf("%+v: a refused sign-out changed something", refused.args)
+		}
+	}
+	args := &SidecarLogoutArgs{NetworkId: networkId, Origin: SidecarActConfirmed}
+	for range 2 {
+		// the second one finds nothing, and says no other than the first
+		if err := unenrolled.LogoutWith(t.Context(), args); err != nil {
+			t.Fatal(err)
+		}
+		if world.exists(t, networkDirectoryPath(networkId)) || world.instance.networkErasePending(networkId) {
+			t.Error("the keys of the enrollment stayed")
+		}
+	}
+	kept := world.instance.KeptStorage()
+	if !world.exists(t, object) || len(kept) != 1 || kept[0].NetworkId != networkId || kept[0].KeptAtMs != leftAt.UnixMilli() {
+		t.Errorf("the storage of the earlier sign-out: there %t, %+v", world.exists(t, object), kept)
 	}
 	world.assertOwn(t, true)
 }

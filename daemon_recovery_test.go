@@ -75,7 +75,16 @@ func startTestRecoveryDaemon(t *testing.T, core *Sidecar, edit func(settings *Da
 			t.Fatal(err)
 		}
 	}
-	if err := started.daemon.AddSidecar(core.currentIdentity().NetworkId, core); err != nil {
+	networkId := core.currentIdentity().NetworkId
+	func() {
+		core.stateLock.Lock()
+		defer core.stateLock.Unlock()
+		if core.networkId == nil {
+			// the daemon reads the callers of a network it hosts from that network's runs, which a Sidecar in no network has none of
+			core.networkId = &networkId
+		}
+	}()
+	if err := started.daemon.AddSidecar(networkId, core); err != nil {
 		t.Fatal(err)
 	}
 	return started

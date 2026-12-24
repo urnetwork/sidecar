@@ -1,5 +1,5 @@
 // The same reserve choice and price apply to create and start.
-package main
+package cli
 
 import (
 	"errors"

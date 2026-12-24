@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build (!ios || macos) && !ios_extension && !sidecar_http
 
 // Delivery from the serial FSEvents queue into the owning watch.
 package fileevents

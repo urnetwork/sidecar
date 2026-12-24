@@ -4,7 +4,7 @@
 // with systemd-resolved's MulticastDNS on for that link while it runs (tun_linux.go's SetMulticastDns), and nothing at
 // all sent while Avahi's reflector is on, as avahi-daemon.conf sets it.
 
-package main
+package cli
 
 import (
 	"context"

@@ -12,7 +12,7 @@
 // the release's conformance run pins (§8.13). Nothing is written and no grant is made: ur gateway run makes the
 // harness's grant at the agent's default budget where none stands.
 
-package main
+package cli
 
 import (
 	"context"

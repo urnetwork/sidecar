@@ -95,8 +95,9 @@ func TestTlsRefileReplacesThePublicationsGrantInOneTransition(t *testing.T) {
 	}
 }
 
-// Turning visitors' paying off from ask says the endpoint's charges are to end until they are recorded ended under the
-// successor; a record under another grant changes nothing.
+// Turning visitors' paying off from ask says the endpoint's charges are to end, in its answer and in the publication's
+// list, until they are recorded ended under the successor or paying is turned on again; a record under another grant
+// changes nothing.
 func TestTlsRefileOffSaysTheChargesAreToEnd(t *testing.T) {
 	world, publisher, _, _, target := newTlsPublishGateTest(t)
 	world.publishRequests("blog")
@@ -121,6 +122,9 @@ func TestTlsRefileOffSaysTheChargesAreToEnd(t *testing.T) {
 	if err != nil || !again.ChargesToEnd {
 		t.Fatalf("asked again: %+v, %v", again, err)
 	}
+	if listed := publisher.list(); len(listed) != 1 || !listed[0].ChargesToEnd {
+		t.Errorf("the publication lists %+v before the charges are ended", listed)
+	}
 	if err := publisher.chargesEnded("blog", 0, published.GrantId); err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +137,33 @@ func TestTlsRefileOffSaysTheChargesAreToEnd(t *testing.T) {
 	if again, _ := publisher.refile(t.Context(), &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembers}); again.ChargesToEnd {
 		t.Error("the charges are still to end once recorded ended")
 	}
+	if listed := publisher.list(); len(listed) != 1 || listed[0].ChargesToEnd {
+		t.Errorf("the publication lists %+v once they are", listed)
+	}
 	if err := publisher.chargesEnded("other", 0, result.Publish.GrantId); !errors.Is(err, ErrTlsPublishAbsent) {
 		t.Errorf("a record for a name not published: %v", err)
+	}
+
+	// paying turned on again leaves nothing to end
+	approved := func(visitorPays string) *TlsRefileResult {
+		t.Helper()
+		settings := &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembers, VisitorPays: visitorPays}
+		_, err := publisher.refile(t.Context(), settings)
+		settings.Decision = world.decision(world.pendingRequest(err))
+		result, err := publisher.refile(t.Context(), settings)
+		if err != nil {
+			t.Fatalf("the re-file to %s: %v", visitorPays, err)
+		}
+		return result
+	}
+	if on := approved(TlsPublishVisitorPaysAsk); on.ChargesToEnd {
+		t.Error("charges are to end while visitors pay")
+	}
+	if off := approved(TlsPublishVisitorPaysOff); !off.ChargesToEnd {
+		t.Error("the second off says no charges are to end")
+	}
+	if on := approved(TlsPublishVisitorPaysRequired); on.ChargesToEnd || publisher.list()[0].ChargesToEnd {
+		t.Error("the charges are still to end once visitors pay again")
 	}
 }
 

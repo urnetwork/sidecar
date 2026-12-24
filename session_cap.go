@@ -411,7 +411,7 @@ func sessionReadVault(reader *RecordReader, logId Id, visit func([]*RecordReadEn
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
 	if log := reader.logs[logId]; log != nil {
-		visit(log.ordered)
+		visit(log.shownWithLock())
 	}
 }
 
@@ -432,7 +432,7 @@ func sessionVaultTotals(reader *RecordReader, logId Id) (recordSessionTotals, er
 		}
 		return log.sessionTotalsWithLock(reader, log)
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		totals.add(entry, sessionEntryByteCount(entry))
 	}
 	return totals, nil

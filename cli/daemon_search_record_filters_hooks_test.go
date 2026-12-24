@@ -5,7 +5,7 @@
 // 777f3daa, where the search found the log mid-read, scanned nothing and answered no hits. The search now waits the
 // read out (record_reader.go's search row; QD-1718).
 
-package main
+package cli
 
 import (
 	"fmt"

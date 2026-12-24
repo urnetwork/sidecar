@@ -4,7 +4,7 @@
 // name as entropy and no UI, one blob a name in <state>\keystore. The directory sits under %LOCALAPPDATA%, whose ACL
 // is the user's, so no Unix mode check applies.
 
-package main
+package cli
 
 import (
 	"io/fs"

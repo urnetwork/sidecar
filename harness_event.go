@@ -138,6 +138,7 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventJobUpdate:        {origin: harnessEventOriginSidecar},
 	HarnessEventJobEnd:           {origin: harnessEventOriginSidecar},
 	HarnessEventLoop:             {origin: harnessEventOriginSidecar},
+	HarnessEventSessionLeft:      {origin: harnessEventOriginSidecar},
 	HarnessEventProviderOnce:     {origin: harnessEventOriginSidecar},
 }
 
@@ -375,6 +376,9 @@ const (
 	HarnessStopCheckFailed = "check_failed"
 	// The model failed and the person chose nothing more, or no one was attached to choose.
 	HarnessStopError = "error"
+	// A call that may have been paid was lost in a run nobody watched, and nobody came to say whether to make it again
+	// (harness_failure.go).
+	HarnessStopLostCall = "lost_call"
 	// A none model waits for a disclosure no attached person acknowledged (§2.8): the reason names it.
 	HarnessStopDisclosureRequired = "disclosure_required"
 	// The app left the foreground and the agent paused at an item boundary (§6.5, §20.7).
@@ -383,6 +387,11 @@ const (
 	// certificate isn't the store's, or the store answered and didn't confirm it. The next prompt asks again.
 	HarnessStopConnectionUnsafe   = "connection_unsafe"
 	HarnessStopSessionUnconfirmed = "session_unconfirmed"
+	HarnessStopSessionNotAsked    = "session_not_asked"
+	// Another device has the session, and the event's device names it: it went on there for good, or somebody takes it there just now. The
+	// prompt wasn't taken where the session was at rest here, and nothing of it is in the record.
+	HarnessStopSessionMoved = "session_moved"
+	HarnessStopSessionHeld  = "session_held"
 )
 
 // agent_settled: no automatic work remains. aborted is Pi's; stopReason is the Harness's (§7.4), appended where

@@ -19,7 +19,7 @@
 // device of the person holds them (owner decisions 1167 and 1171). The daemon takes the call as the person's own yes,
 // which a process below an agent's harness can't give.
 
-package main
+package cli
 
 import (
 	"context"
@@ -98,6 +98,15 @@ func (self *urDaemonNetwork) logoutStorage(ctx context.Context, networkId sideca
 
 // What a person reads of the storage that a sign-out would delete, a line each.
 func urLogoutLossLines(storage *sidecar.SidecarLogoutStorage) []string {
+	lines := []string{"Only this device uses this network's storage, " + urStorageSizeText(storage.StoreByteCount) + "."}
+	if held := urStorageHeldText(storage); held != "" {
+		lines = append(lines, strings.TrimSpace(held))
+	}
+	return append(lines, "Signing out deletes it for good: files, mail, saved logins and sessions. URnetwork has no copy.")
+}
+
+// What a storage has, a sentence with a space after it, and "" where it has nothing to name.
+func urStorageHeldText(storage *sidecar.SidecarLogoutStorage) string {
 	held := []string{}
 	for _, kind := range []struct {
 		count int
@@ -114,11 +123,10 @@ func urLogoutLossLines(storage *sidecar.SidecarLogoutStorage) []string {
 			held = append(held, fmt.Sprintf("%d %s", kind.count, kind.many))
 		}
 	}
-	lines := []string{"Only this device uses this network's storage, " + urStorageSizeText(storage.StoreByteCount) + "."}
-	if 0 < len(held) {
-		lines = append(lines, "It has "+strings.Join(held, ", ")+".")
+	if len(held) == 0 {
+		return ""
 	}
-	return append(lines, "Signing out deletes it for good: files, mail, saved logins and sessions. URnetwork has no copy.")
+	return "It has " + strings.Join(held, ", ") + ". "
 }
 
 // Who else uses the storage, a line each, and what the person can do.

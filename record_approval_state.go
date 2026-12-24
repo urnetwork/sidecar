@@ -915,6 +915,16 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 // Asks the log for one approval's decision, as Poll does.
 func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 	decision, err := self.args.Approvals.Decision(ctx, approvalId)
+	if err == nil {
+		// both arrived while this device was away: the action hasn't run, so the person's cancel holds
+		cancelled, cancelErr := self.cancelsDecision(ctx, approvalId, decision)
+		if cancelErr != nil {
+			return cancelErr
+		}
+		if cancelled {
+			err = ErrRecordApprovalCancelled
+		}
+	}
 	switch {
 	case err == nil:
 		storedSigned, err := proto.Marshal(decision.Signed)
@@ -948,6 +958,31 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 		return nil
 	}
 	return err
+}
+
+// Whether the log holds a cancel of approvalId that takes back decision, which this device hasn't taken up yet.
+func (self *ApprovalInbox) cancelsDecision(ctx context.Context, approvalId Id, decision *StoredApprovalDecision) (bool, error) {
+	storedSigned, err := self.args.Approvals.Cancel(ctx, approvalId)
+	switch {
+	case errors.Is(err, ErrRecordApprovalPending), errors.Is(err, ErrRecordApprovalUndeliverable),
+		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(storedSigned, signed); err != nil {
+		return false, nil
+	}
+	states, err := self.args.states()
+	if err != nil {
+		return false, err
+	}
+	if err := CheckApprovalCancel(signed, decision, states); err != nil {
+		self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
+		return false, nil
+	}
+	return true, nil
 }
 
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur calendar link set --google|--microsoft (cmd_calendar_link.go; MAILCAL-M13-12; DESIGN-COMPUTE §25.13): no secret is
 // asked; the check names the connection, the calendar is picked by its id on the terminal and saved by the Confirm

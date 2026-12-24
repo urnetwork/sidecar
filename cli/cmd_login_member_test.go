@@ -1,6 +1,6 @@
 // ur login and ur connect on a computer set up for another person of the same network (sidecar's identity_member.go):
 // refused with the command that signs that one out, and the enrolled sidecar goes on.
-package main
+package cli
 
 import (
 	"context"
@@ -95,7 +95,7 @@ func TestLoginAndConnectSayWhoseComputerThisIs(t *testing.T) {
 	daemon := startTestControlDaemon(t, &testUrOtherMemberTarget{}, nil)
 	for command, saysKey := range map[string]bool{"login": false, "connect --token=ur-authkey-synthetic": true} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 			return "ur-authkey-synthetic", func() {}, nil
 		}
 		if code := cli.main(t.Context(), append([]string{"ur"}, strings.Fields(command)...)); code != urExitFailed {

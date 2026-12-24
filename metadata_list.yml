@@ -1,4 +1,4 @@
-# metadata_list.yml v97; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v98; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -429,6 +429,9 @@
 # v97, updated 2026-12-24 for a Team's invites. api-3 names who made an invitation and, once it is accepted, the person,
 # the membership and the number of keys it gave, so the same person can ask again after a lost answer. In the server, not
 # joined yet.
+# v98, updated 2026-12-24 for the files of the models that run on a device (owner decision 1278). compute-12: they stand
+# in config as a dated version, and the api serves them from there. The object family in the blob store and the taskworker's
+# job go. The code still has both.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1277,12 +1280,12 @@ compute-11:
   ttl: the hourly counts 400 days; no report kept
   owner: DESIGN-COMPUTE §14.6 (§21.8)
 compute-12:
-  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n}) and taskworker (compute_model_mirror)
-  store: server's blob store, the object family compute-models/<sha256>/, its index at index, each chunk at chunks/<n> and the file's state (copied, indexed, served) at state, written last; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix
+  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n})
+  store: config, which every api host carries, as a dated version all/models/<version>/, each file whole, with manifest.json, which gives each file's size, its SHA-256 and its index's SHA-256, and LICENSE; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix
   sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history"
-  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3, §14.5; owner decision 795)
+  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3; owner decisions 795 and 1278)
   ttl: while a supported release's manifest names the file
-  owner: DESIGN-COMPUTE §14.6 (§6.5, §14.5)
+  owner: DESIGN-COMPUTE §14.6 (§6.5)
 support-1:
   service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1), under FB's G4, which may narrow this row
   store: FB's entries, their events and attachments (FB section 10.4) in server's Postgres under a migration group of its own, MG-F1, as feedback_entry, feedback_event, feedback_thread, feedback_attachment, feedback_coalesced_ref, feedback_blob_cleanup and feedback_pause, the attachments' bytes in the minio bucket ops names; Redis {fbread_<client_id>}, a token's reads in a minute, and {fbstream_<sidecar_id>}, the one event stream a sidecar holds

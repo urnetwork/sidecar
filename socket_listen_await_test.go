@@ -285,6 +285,7 @@ func TestMailReceiverRegistersAFreshGrantOnItsFirstListen(t *testing.T) {
 	gate, service := newTestListenAwaitWorld(t, DefaultSidecarSocketSettings())
 	gate.requestsWithin("smtp/25/mx", testListenExpiresRuleMax, 0)
 	world := newMailReceiverTestWorld(t, nil)
+	gate.alignTo(world.clock)
 	receiver := world.newReceiver(func(args *MailReceiverArgs) {
 		args.Listen = func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error) {
 			listener, err := gate.listen(address, settings)

@@ -1,5 +1,5 @@
 // File-only harness discovery. The release list gates even the probes for each row.
-package main
+package cli
 
 import (
 	"encoding/json"

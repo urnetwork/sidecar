@@ -40,6 +40,11 @@ func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	runId, agentId := run.harness.Id(), run.harness.AgentId()
 	draft := &MailSendArgs{From: args.From, To: args.To, Cc: args.Cc, Subject: args.Subject, Text: args.Text,
 		Action: MailConfigActionArgs{RunId: &runId, AgentId: &agentId, Summary: "Sent by the Go app " + run.name + "."}}
+	marked := &goAppActKind{kind: request.name(), digest: goAppDigest(args)}
+	// before the gate is asked whether it asks: the person decides once, on this mail, and gives no permission beside it
+	if _, err := run.doubts(ctx, marked); err != nil {
+		return nil, nil, err
+	}
 	asks, err := run.network.mailAsks(ctx, draft)
 	if err != nil {
 		return nil, nil, goAppMailError(err)
@@ -55,9 +60,9 @@ func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest
 		}
 	}
 	var result *MailSendResult
-	marked := &goAppActKind{kind: request.name(), digest: goAppDigest(args)}
-	err = run.outward(ctx, request, need, marked, func() error {
+	err = run.outward(ctx, request, need, marked, func(earlier *ApprovalEarlierAct) error {
 		var err error
+		draft.Action.earlier = earlier
 		result, err = run.network.sendMail(ctx, draft)
 		return err
 	})

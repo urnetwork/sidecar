@@ -1,6 +1,6 @@
 // Test ur plan through its registered command, using a local daemon and
 // the same fixture disclosure that the signed policy tests render.
-package main
+package cli
 
 import (
 	"context"

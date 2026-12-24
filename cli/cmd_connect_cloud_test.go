@@ -1,7 +1,7 @@
 // ur connect --token-file (MCP-M4-02): the key file reaches the daemon once and is gone, and a key in ur's
 // environment enrolls nothing, by either flag, and leaves the file where it was.
 
-package main
+package cli
 
 import (
 	"context"

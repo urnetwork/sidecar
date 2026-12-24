@@ -193,17 +193,12 @@ func TestParseAclPolicyImplicitDocument(t *testing.T) {
 				Allow: []protocol.AclAction{testActionDial},
 				Ip:    []AclPortRange{{Protocol: 6, First: 443, Last: 443}},
 			},
-			{
-				Src:   []AclSelector{testAutogroupMember},
-				Dst:   []AclResource{testNamed(AclResourceMail, aclMailOwnName)},
-				Allow: []protocol.AclAction{testActionListen, testActionSend},
-			},
 		},
 		Requests: []AclRequest{
 			{
 				Src: []AclSelector{testAutogroupNetwork},
 				Dst: []AclResource{
-					testNamed(AclResourceDns, "*"), testNamed(AclResourceSocket, "tls/*"),
+					testNamed(AclResourceDns, "*"), testNamed(AclResourceSocket, "tls/*"), testNamed(AclResourceSocket, "smtp/*"),
 				},
 				Allow:     []protocol.AclAction{testActionListen, testActionPublish},
 				Approver:  []AclSelector{testAutogroupAdmin},
@@ -240,14 +235,6 @@ func TestParseAclPolicyImplicitDocument(t *testing.T) {
 				Approvers: 1,
 				MaxExpiry: 30 * 24 * time.Hour,
 				Evidence:  testEvidenceTwo,
-			},
-			{
-				Src:       []AclSelector{testAutogroupNetwork},
-				Dst:       []AclResource{testNamed(AclResourceSocket, "smtp/*")},
-				Allow:     []protocol.AclAction{testActionListen},
-				Approver:  []AclSelector{testAutogroupAdmin},
-				Approvers: 1,
-				MaxExpiry: AclMaxExpiryNone,
 			},
 		},
 		ExpiresDefault:  time.Hour,

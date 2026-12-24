@@ -20,7 +20,9 @@
 //	add     AddRule saves the plan's document as the person confirmed it (D-CORE-13): never from MCP, a hook, a harness
 //	        or an unconfirmed call; may_not_edit on a device that may not save the policy at the newest verified state,
 //	        whose person asks instead; and only while the writer's head is the one the plan stood on, else stale, which a new
-//	        plan answers. A plan is used once
+//	        plan answers. A plan is used once. In a browser the person's presence key confirms the document over that head,
+//	        right before the save (owner decision 1165; harness_save.go), since whoever runs the page could add a rule
+//	        otherwise
 //
 // "A role that may edit rules" is an Owner's, an Admin's or a Network admin's config writer at the newest verified state
 // (CheckAclPolicyWriter; DESIGN §7.5), what every save checks. A policy save needs no k of n (DESIGN §7.9: only
@@ -34,6 +36,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -724,13 +727,45 @@ func (self *listenersSidecarRules) MayEdit() bool {
 
 // See ListenersRules: the writer's own plan of document at its exact head, which must be base's, then AclSave.
 func (self *listenersSidecarRules) Save(ctx context.Context, document []byte, base *ListenersRuleBase) error {
-	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, nil, false)
+	writer, plan, err := self.planAt(ctx, document, base)
 	if err != nil {
 		return err
 	}
-	if plan.ref == nil || plan.ref.Version != base.Version || plan.ref.Chain != base.Chain {
-		return ErrListenersRuleStale
+	asked, err := self.sidecar.confirmListenersRule(ctx, document, base)
+	if err != nil {
+		return err
+	}
+	if asked {
+		// the network can have gone on while the person was asked
+		if writer, plan, err = self.planAt(ctx, document, base); err != nil {
+			return err
+		}
 	}
 	_, err = AclSave(ctx, writer, plan)
 	return err
+}
+
+// The writer, and its plan of document while its head is base's; ErrListenersRuleStale once it is another.
+func (self *listenersSidecarRules) planAt(ctx context.Context, document []byte, base *ListenersRuleBase) (*ConfigWriter, *AclSavePlan, error) {
+	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, nil, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if plan.ref == nil || plan.ref.Version != base.Version || plan.ref.Chain != base.Chain {
+		return nil, nil, ErrListenersRuleStale
+	}
+	return writer, plan, nil
+}
+
+// Has the person's presence key confirm, in a browser, that document takes base's place, and answers whether it was
+// asked: an app's own confirmation stands before the add. ErrSidecarActPresence for every answer but the person's yes.
+func (self *Sidecar) confirmListenersRule(ctx context.Context, document []byte, base *ListenersRuleBase) (asked bool, err error) {
+	content := binary.BigEndian.AppendUint64(nil, base.Version)
+	content = append(content, base.Chain[:]...)
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveAccessRule, content: append(content, document...)})
+	if err != nil || !gate.waits(nil) {
+		return false, err
+	}
+	// the policy is the network's, which every question names, and in no vault
+	return true, gate.confirm(ctx, Id{})
 }

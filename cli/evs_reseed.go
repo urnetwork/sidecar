@@ -24,7 +24,7 @@
 // What it prints is counts and opaque ids: each ref's version returned of the versions mirrored, why a ref stopped,
 // the segments sent and the slots taken, and each slot evs did not take.
 
-package main
+package cli
 
 import (
 	"context"

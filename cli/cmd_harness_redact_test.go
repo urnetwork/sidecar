@@ -1,6 +1,6 @@
 // A personal command may suspend the next terminal read. A prompt,
 // reply or unrelated command must keep its existing question binding.
-package main
+package cli
 
 import "testing"
 

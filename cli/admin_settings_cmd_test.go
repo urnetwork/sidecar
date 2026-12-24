@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur admin settings (admin_settings_cmd.go; §7.9's Settings fields): the change sends nothing with no terminal or on a
 // no, and goes confirmed on a yes carrying exactly the options given; a value other than on or off refuses before
@@ -186,6 +186,7 @@ func testUrAdminSettingsFeatureShow(pausing []sidecar.Id, admins []sidecar.Id) *
 			{Name: "listeners", Implemented: false, SupportKnown: true, AdminMemberIds: admins},
 			{Name: "enclaves", On: true, Implemented: true, Supported: true, SupportKnown: true, AdminMemberIds: admins},
 			{Name: "implicit_tag_owners", Implemented: true, Supported: true, SupportKnown: true, AdminMemberIds: admins},
+			{Name: "mail_rules", Implemented: true, Supported: true, SupportKnown: true, MayTurnOn: true, AdminMemberIds: admins, PausingKnown: true},
 		},
 	}
 }

@@ -20,7 +20,8 @@
 //	          run (SendAsPerson, the device's input path's alone)
 //	read      Thread reads every message of a directory: each file's first version is the message, a later one
 //	          passed over and alarmed (EVS does not stop one writer rewriting another's path); a file whose history
-//	          does not reach its first version is withheld; each judged by its provenance (agents_trust.go), one an
+//	          does not reach its first version is withheld, and one written over more often than one read walks is
+//	          counted until later reads have come to its first (agents_walk.go); each judged by its provenance (agents_trust.go), one an
 //	          ingest wrote by its ingester's word for its depositor (agents_deposit.go); ordered by (seq, id), so every
 //	          reader shows one order
 //	across    a recipient in another member (AgentSendArgs.ToAddress) is named by its member, name and agent repo,
@@ -370,7 +371,7 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 		if len(thread.Messages) == 0 {
 			return nil, fmt.Errorf("%w: %s", ErrAgentThreadAbsent, args.Thread)
 		}
-		if self.settings.ThreadMessageMax <= len(thread.Messages)+thread.Withheld {
+		if self.settings.ThreadMessageMax <= len(thread.Messages)+thread.Withheld+thread.NotRead {
 			return nil, ErrAgentThreadFull
 		}
 		if prepared.crossMember() && prepared.repoId != args.ThreadRepoId {
@@ -427,44 +428,29 @@ func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPrepa
 }
 
 // A message path's first version as a reader takes it: its bytes, signer, time and provenance; withheld where the
-// path's history does not reach it or runs past SkillSettings.MessageHistoryMaxCount.
+// path's history does not reach it.
 type agentMessageFirst struct {
 	data       []byte
 	version    *EvsHistoryVersion
 	provenance *EvsPushProvenance
-	// the versions after the first, each another write over a message
+	// the versions after the first, each another write over a message, newest first and at most
+	// SkillSettings.MessageHistoryMaxCount of them
 	later []*EvsHistoryVersion
 }
 
 // A message file's path withheld from its reader.
 var errAgentMessageWithheld = errors.New("agents: a message whose first version cannot be judged")
 
-// The first version of path in repo: see agentMessageFirst. ErrEvsPathAbsent where evs shows nothing.
-func (self *AgentsClient) readMessageFirst(ctx context.Context, repo AgentsRepoAccess, path string) (*agentMessageFirst, error) {
-	history, err := repo.History(ctx, &EvsReadArgs{Path: path})
-	if err != nil {
-		return nil, err
-	}
-	if !history.Whole || len(history.Versions) == 0 || self.settings.MessageHistoryMaxCount < len(history.Versions) {
-		return nil, errAgentMessageWithheld
-	}
-	first := history.Versions[len(history.Versions)-1]
-	if first.Removed || first.Ignored {
-		return nil, errAgentMessageWithheld
-	}
-	buffer := &agentCardBuffer{maxByteCount: self.settings.MessageMaxByteCount}
-	info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: path, Version: first.Version, Provenance: true}, buffer)
-	if errors.Is(err, errAgentCardOversize) {
-		return nil, errAgentMessageWithheld
-	}
-	if err != nil {
-		return nil, err
-	}
-	read := &agentMessageFirst{data: buffer.data, version: first, later: history.Versions[:len(history.Versions)-1]}
-	if info != nil {
-		read.provenance = info.Provenance
-	}
-	return read, nil
+// The first version of path in repoId's repo: see agentMessageFirst. ErrEvsPathAbsent where evs shows nothing, and
+// errAgentMessageUnfinished where more versions were written over it than SkillSettings.MessageHistoryMaxCount a read:
+// the next read goes on (agents_walk.go).
+func (self *AgentsClient) readMessageFirst(ctx context.Context, repoId Id, repo AgentsRepoAccess, path string) (*agentMessageFirst, error) {
+	return self.walks.readMessageFirst(ctx, repo, repoId, path, self.settings)
+}
+
+// readMessageFirst gone on with until the first version is reached, at most agentsWalkReadMaxCount reads.
+func (self *AgentsClient) readWholeMessageFirst(ctx context.Context, repoId Id, repo AgentsRepoAccess, path string) (*agentMessageFirst, error) {
+	return self.walks.readWholeMessageFirst(ctx, repo, repoId, path, self.settings)
 }
 
 // Writes message create-only, carrying the inbox guard's grant, and drops it from the outbox once it landed: a path
@@ -479,7 +465,7 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 		return false, err
 	}
 	landedAlready := func() (bool, error) {
-		first, err := self.readMessageFirst(ctx, repo, path)
+		first, err := self.readWholeMessageFirst(ctx, repoId, repo, path)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			return false, nil
 		}
@@ -602,6 +588,8 @@ type AgentThreadRead struct {
 	Closed bool
 	// Files that are no message a reader takes: withheld, unreadable or refused, each alarmed.
 	Withheld int
+	// Messages not shown yet, each written over more often than one read walks: the next read goes on with them.
+	NotRead int
 }
 
 // The cards of this member a judge confirms from's name and repo by, read once a name.
@@ -613,7 +601,7 @@ func (self *AgentsClient) cardLookup(ctx context.Context, place *agentsPlace) fu
 		}
 		var card *AgentCard
 		if place.agentsRepo != nil {
-			if read, err := self.readCard(ctx, place, name); err == nil {
+			if read, err := self.readListedCard(ctx, place, name); err == nil {
 				card = read.Card
 			}
 		}
@@ -629,7 +617,7 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 	if !ok {
 		return nil, nil
 	}
-	first, err := self.readMessageFirst(ctx, repo, path)
+	first, err := self.readMessageFirst(ctx, repoId, repo, path)
 	if errors.Is(err, errAgentMessageWithheld) || errors.Is(err, ErrEvsPathAbsent) {
 		return nil, nil
 	}
@@ -704,6 +692,10 @@ func (self *AgentsClient) readThread(ctx context.Context, place *agentsPlace, re
 			continue
 		}
 		message, err := self.readMessage(ctx, place, repoId, repo, judge, path)
+		if errors.Is(err, errAgentMessageUnfinished) {
+			read.NotRead += 1
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

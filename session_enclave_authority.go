@@ -78,7 +78,7 @@ func (self *RecordReader) enclaveObservations(vault Id) []*RecordReadEntry {
 		return nil
 	}
 	var entries []*RecordReadEntry
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.matchesKind([]RecordKind{RecordKindEnclave}) {
 			entries = append(entries, entry.clone())
 		}
@@ -88,7 +88,9 @@ func (self *RecordReader) enclaveObservations(vault Id) []*RecordReadEntry {
 
 // Independent sponsor devices can observe the same loss before either
 // revokes the machine. Verify all witnesses, then compare the least
-// signed ID on each read. No observation grants a second lease.
+// signed ID on each read. No observation grants a second lease. One
+// from a writer whose right was not judged is no witness of a loss, but
+// its stop still refuses one (record_unchecked.go).
 func (self sessionEnclaveAdmissionPair) observedLoss(entries []*RecordReadEntry, vault Id, writer func(Id) bool) (Id, bool) {
 	expected := &protocol.EnclaveEntryBody{
 		EnclaveId: self.Previous.EnclaveId.Bytes(), Incarnation: self.Previous.Incarnation,
@@ -98,6 +100,14 @@ func (self sessionEnclaveAdmissionPair) observedLoss(entries []*RecordReadEntry,
 	witnesses := make(map[Id]Id)
 	var loss Id
 	for _, entry := range entries {
+		if entry.Right != RecordEntryRightJudged {
+			var body protocol.EnclaveEntryBody
+			if entry.State.BodyAway() || proto.Unmarshal(entry.Body, &body) == nil && body.Event == enclaveRecordStop &&
+				bytes.Equal(body.EnclaveId, expected.EnclaveId) && body.Incarnation == expected.Incarnation {
+				return Id{}, false
+			}
+			continue
+		}
 		if !entry.matchesKind([]RecordKind{RecordKindEnclave}) || entry.LogId != vault ||
 			entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric || len(entry.Body) == 0 || entry.Flagged {
 			return Id{}, false

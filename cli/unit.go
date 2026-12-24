@@ -18,7 +18,7 @@
 // socket, so there the daemon binds the port itself at its start. An uninstall takes the socket unit away whatever it
 // held.
 
-package main
+package cli
 
 import (
 	"bytes"

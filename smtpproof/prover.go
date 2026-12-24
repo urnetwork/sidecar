@@ -269,7 +269,7 @@ func newProverSessionStatement(result *tlsHandshakeResult, preamble *sessionPrea
 // then the host only queues (D-SMTP-18).
 func (self *Prover) KeySet() []byte {
 	if self.keys == nil {
-		if proverUsesHashCommitments(self.backend) {
+		if backendHashCommitments(self.backend) {
 			// the new proof has no key set: its preamble names the proof version (PROOF-V2.md section 2)
 			version := PartProofVersion()
 			return version[:]
@@ -290,7 +290,12 @@ func (self *Prover) PrepareKeys(ctx context.Context) (*sidecar.SmtpProverReadine
 		return nil, err
 	}
 	if self.keys == nil {
-		return &sidecar.SmtpProverReadiness{Done: true}, nil
+		readiness := &sidecar.SmtpProverReadiness{Done: true}
+		if backendHashCommitments(self.backend) {
+			// the new proof has nothing to fetch or check, and one circuit for each suite
+			readiness.KeySets = []*sidecar.SmtpProverKeySet{{Id: self.KeySet(), ReadySuites: slices.Clone(self.settings.SuiteOrder)}}
+		}
+		return readiness, nil
 	}
 	return self.keys.prepare(ctx)
 }
@@ -379,7 +384,7 @@ func (self *Prover) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.Sm
 		serverIn: make(chan *proverServerEvent),
 		nextPart: 1,
 
-		hashCommitments: proverUsesHashCommitments(backend),
+		hashCommitments: backendHashCommitments(backend),
 	}
 	result, err := run.run(ctx)
 	if result == nil && run.offered {

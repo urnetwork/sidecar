@@ -7,7 +7,7 @@
 // reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release (DESIGN-COMPUTE §45.10;
 // cmd_update_status.go), and §18.9's host probes, the rung and any interception (cmd_status_hosts.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -48,6 +48,13 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if callErr == nil {
 		if reply.Version != "" && reply.Version != sidecar.Version {
 			cli.statusNeedsDoctor = true
+		}
+		networks := []string{}
+		for _, network := range reply.Networks {
+			networks = append(networks, network.NetworkId.String())
+		}
+		for i, kept := range urKeptCounts(ctx, cli, networks) {
+			reply.Networks[i].kept = &kept
 		}
 		printUrStatus(cli, reply)
 		for _, section := range urStatusSections {
@@ -94,10 +101,21 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			state += " (" + network.Reason + ")"
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
-		if network.LostPassOpens {
-			fmt.Fprintln(out, "  keys:     lost; ur unlock opens it with the pass you had then")
+		switch {
+		case network.LostPassOpens:
+			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur unlock opens it with the pass you had then, or ur keychain recover with your recovery code")
+		case network.Reason == string(sidecar.SidecarReasonKeystoreLost):
+			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur keychain recover with your recovery code, or ur keychain start-over without it")
+		case 0 < len(network.KeptDevices):
+			fmt.Fprintln(out, "  keys:     this computer started over here: ur keychain start-over --undo takes it back until another device lets it in")
 		}
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkStanding(out, &network)
+		if network.kept != nil {
+			if line := network.kept.line(); line != "" {
+				fmt.Fprintf(out, "  unsaved:  %s\n", line)
+			}
+		}
 		printUrNetworkIndexShare(cli, &network)
 	}
 	for _, listener := range reply.LocalListeners {

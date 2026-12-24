@@ -19,7 +19,7 @@
 // runs whose paths cross into it. What the person confirms is what is erased: the erasure takes the entries listed,
 // never those a live run journals after the list.
 
-package main
+package cli
 
 import (
 	"context"

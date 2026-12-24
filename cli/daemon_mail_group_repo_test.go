@@ -1,7 +1,7 @@
 // The daemon passes a selected group repo to native mail and keeps the
 // existing confirmation and alias approval boundaries.
 
-package main
+package cli
 
 import (
 	"context"

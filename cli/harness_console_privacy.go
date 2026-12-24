@@ -2,7 +2,7 @@
 // The normal draft, history, completion, search, clipboard, events and
 // display frame see only masks. Escape releases the buffer and leaves a
 // pending human prompt with its owner.
-package main
+package cli
 
 import (
 	"bytes"

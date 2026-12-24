@@ -1,5 +1,5 @@
 // The status route accepts a remote app's connection edges without accepting diagnostic text.
-package main
+package cli
 
 import (
 	"testing"

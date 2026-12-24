@@ -17,7 +17,7 @@
 //
 // Every wait is bounded by urTestTimeout.
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,6 +1,6 @@
 //go:build pagestack_member && !js && !sidecar_http && !ios_extension
 
-package main
+package cli
 
 import (
 	"encoding/json"

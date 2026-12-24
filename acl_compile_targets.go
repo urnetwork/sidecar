@@ -73,7 +73,7 @@ func (self *aclCompiler) targets(resource AclResource) ([]*protocol.AclTarget, e
 	case AclResourceDns:
 		return []*protocol.AclTarget{{PublicName: resource.Name}}, nil
 	case AclResourceMail:
-		return []*protocol.AclTarget{{MailSend: true}}, nil
+		return self.mailTargets(resource)
 	case AclResourceModel, AclResourceCompute, AclResourceListener:
 		// DESIGN-COMPUTE §16.2's, under their feature (acl_compute_resources.go)
 		return self.computeTargets(resource)

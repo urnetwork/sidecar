@@ -25,7 +25,7 @@
 // untrusted writer's text withheld off a terminal unless --untrusted include, which taints first each run this ur's
 // ancestry binds, as ur agents ls does. Every text is printed safe: controls and bidi controls dropped.
 
-package main
+package cli
 
 import (
 	"context"
@@ -218,6 +218,9 @@ func runUrAgentsInbox(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	if 0 < inbox.Withheld {
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d messages' text withheld: untrusted writers wrote it; --untrusted include shows it", inbox.Withheld)))
+	}
+	if 0 < inbox.NotRead {
+		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d messages not shown yet: they were written over many times, and the next call reads on", inbox.NotRead)))
 	}
 	if 0 < inbox.More {
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d more messages: --thread shows one thread whole", inbox.More)))

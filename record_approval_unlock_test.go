@@ -433,7 +433,11 @@ func TestUnlockLetsThisComputerReceiveMail(t *testing.T) {
 		"more than to listen": testMailListenAction(t, world.hostId, func(action *protocol.CanonicalAction) {
 			action.GrantAllow = append(action.GrantAllow, "dial")
 		}),
-		"a share": testMailListenAction(t, world.hostId, func(action *protocol.CanonicalAction) { action.ShareNetworkId = NewId().Bytes() }),
+		// which no builder makes of a listen
+		"a share": {Action: &protocol.CanonicalAction{
+			Version: canonicalActionVersionSealedGrant, Kind: uint32(SidecarActionListen), RuleId: testSocketId("mail rule").Bytes()[:aclAtomByteCount],
+			Subject: world.hostId.Bytes(), GrantDst: []string{"sock:" + aclMailReceiverName}, GrantAllow: []string{"listen"}, ShareNetworkId: NewId().Bytes(),
+		}},
 	} {
 		if err := approvalUnlockTakes(action, world.hostId); !errors.Is(err, ErrApprovalUnlockLasting) {
 			t.Errorf("%s: %v", name, err)

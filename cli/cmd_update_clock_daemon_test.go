@@ -1,5 +1,5 @@
 // The running daemon's update job reads in process. Explicit checks receive a bounded local snapshot.
-package main
+package cli
 
 import (
 	"context"

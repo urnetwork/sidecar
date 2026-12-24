@@ -1,5 +1,5 @@
 // Exercise the CLI and daemon together with public, synthetic DNS values.
-package main
+package cli
 
 import (
 	"context"

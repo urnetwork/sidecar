@@ -9,7 +9,7 @@
 // A module is somebody else's text, so the daemon taints each run whose harness process is ur's ancestor before it
 // answers, as for ur fetch (Q-FETCH-5). What comes back is held to go.sum and the checksum database in ur (goapp).
 
-package main
+package cli
 
 import (
 	"context"

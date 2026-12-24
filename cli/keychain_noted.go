@@ -12,7 +12,7 @@
 //	none     in either                                 Present, and noted
 //	none     in neither                                Unsure: a first run creates, a recorded identity is Locked
 
-package main
+package cli
 
 import (
 	"context"

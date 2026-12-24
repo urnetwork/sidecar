@@ -39,6 +39,10 @@ const (
 	HarnessPlanStop  = "Stop"
 )
 
+// What a question's message ends with, or is, where its facts say MaybeCharged. An app that says it in the person's
+// language leaves this out of the message.
+const HarnessUiMaybeChargedText = "The first try may have been charged, so the call is only made again when you say so."
+
 // The facts of a question with a purpose: those that its purpose has.
 type HarnessUiFacts struct {
 	// the model the run is on, and the provider that was picked for it
@@ -47,6 +51,8 @@ type HarnessUiFacts struct {
 	// why its call failed, and for a quota which one
 	Code   InferErrorCode `json:"code,omitempty"`
 	Reason string         `json:"reason,omitempty"`
+	// the try that failed may have been charged, so only the person's Retry makes the call again
+	MaybeCharged bool `json:"maybe_charged,omitempty"`
 	// who may add credit, where the person may not
 	Buyer string `json:"buyer,omitempty"`
 	// what the company of a provider key said: its words, never ours, and for this person's screen alone
@@ -56,6 +62,10 @@ type HarnessUiFacts struct {
 	ResetAtMs int64  `json:"reset_at_ms,omitempty"`
 	// the revision of the plan under review
 	PlanRevision uint64 `json:"plan_revision,omitempty"`
+	// the settings to confirm, each with the value that counts until then and why it waits
+	Settings []*MemberHarnessConfigUnconfirmed `json:"settings,omitempty"`
+	// the device whose settings aren't used since it was removed, the newest where there are several
+	SettingsDevice *Id `json:"settings_device,omitempty"`
 	// the paid models, in the order of the options
 	Prices []HarnessUiPrice `json:"prices,omitempty"`
 }

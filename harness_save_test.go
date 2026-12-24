@@ -661,6 +661,7 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
+		"models_member_unconfirmed.go":  {""},
 		"program_refine_owner.go":       {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},
@@ -668,7 +669,7 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"program_import_publication.go":    {"HarnessSaveProgram"},
 		"program_import_record.go":         {"HarnessSaveProgram"},
 		"program_import_versions.go":       {"HarnessSaveProgram"},
-		"program_list.go":                  {"HarnessSaveProgram"},
+		"program_list.go":                  {"HarnessSaveProgram", "HarnessSaveProgram"},
 		"program_pick.go":                  {"HarnessSaveProgram"},
 		"program_session.go":               {"harnessSaveRunPrompt"},
 		"program_single_attempt.go":        {"HarnessSaveProgram"},

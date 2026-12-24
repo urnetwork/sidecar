@@ -8,7 +8,7 @@
 // again finishes a repository that was cut short, and never makes a second one. The address and the folder to clone
 // into are the daemon's; a teammate chose a team repository's title, so every line goes out through HarnessSanitizeLine.
 
-package main
+package cli
 
 import (
 	"context"

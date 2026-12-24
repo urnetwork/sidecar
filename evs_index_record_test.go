@@ -587,3 +587,35 @@ func TestRecordCardsRideTheBackfill(t *testing.T) {
 		t.Fatalf("the card's row: title %q tools %q", row.fields[indexFieldTitle], row.fields[indexFieldFirstRegistered+6])
 	}
 }
+
+// An ERASE nobody here can vouch for (record_hidden.go) is none the index masks by, and the entry it hides is one the
+// index has no text of. One that counts masks as before.
+func TestRecordIndexTakesNoUncheckedErase(t *testing.T) {
+	writer, refId, logId := evsTestId("stream writer"), evsTestId("ref"), evsTestId("vault")
+	note := testRecordEntry(t, "hidden note", RecordKindNote, evsTestId("run"), 1, &protocol.CoordinationBody{Text: "hidden"})
+	reader := &testRecordLogReader{
+		streams: []*RecordReadStream{{StreamSidecarId: writer, RefId: refId, Pushes: []*RecordReadPush{{Version: 1}}}},
+		entries: []*RecordReadEntry{testRecordReadEntry(note, RecordEntryHidden, &RecordEntryCopy{StreamSidecarId: writer, Version: 1, Path: "e/0/0/1", SlotId: evsTestId("slot")})},
+	}
+	unchecked := testRecordErase(t, evsTestId("unchecked"), true, 1, nil, evsTestId("entry hidden note"))
+	unchecked.Unchecked = true
+	counts := testRecordErase(t, evsTestId("counts"), true, 2, nil, evsTestId("another entry"))
+	log, err := newIndexRecordLog(reader, &testRecordErasureStreams{erasures: []*RecordStreamErasure{unchecked, counts}}, logId,
+		protocol.RepoKind_REPO_KIND_VAULT, nil, testNewHeadWorld().settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.ReadErasures(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if held := log.heldErasures(); len(held) != 1 || held[0].ErasureId != counts.ErasureId {
+		t.Fatalf("the index masks by %+v", held)
+	}
+	stream, ok := log.stream(refId)
+	if !ok {
+		t.Fatal("no stream")
+	}
+	if entries, err := stream.Entries(t.Context(), 1); err != nil || len(entries) != 1 || !entries[0].keyGone {
+		t.Fatalf("the hidden entry as the index reads it: %+v, %v", entries, err)
+	}
+}

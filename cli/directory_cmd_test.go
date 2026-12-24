@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur directory and ur admin directory (directory_cmd.go, admin_directory_cmd.go; RECORD-M6-23): ls withholds prose on a
 // non-terminal whatever it is asked, and on a terminal asks the daemon for it, which taints the caller's ancestor runs

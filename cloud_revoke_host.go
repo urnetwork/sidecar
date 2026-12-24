@@ -19,7 +19,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -109,16 +108,8 @@ func (self *cloudVaultStackStore) cloudStackIds(ctx context.Context) ([]Id, erro
 	}
 	ids := make([]Id, 0, len(listing.Entries))
 	for _, entry := range listing.Entries {
-		if entry == nil || entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
-			return nil, ErrCloudStackUnreadable
-		}
-		name := string(entry.Name)
-		var id Id
-		encoded, ok := strings.CutSuffix(name, ".json")
-		if !ok || len(encoded) != hex.EncodedLen(len(id)) {
-			return nil, ErrCloudStackUnreadable
-		}
-		if _, err := hex.Decode(id[:], []byte(encoded)); err != nil || id == (Id{}) || CloudStackPath(id) != cloudStackDirectory+name {
+		id, ok := cloudStackEntryId(entry)
+		if !ok {
 			return nil, ErrCloudStackUnreadable
 		}
 		ids = append(ids, id)
@@ -210,7 +201,7 @@ func (self *cloudRevokeHost) stack(ctx context.Context, id Id, authority Sidecar
 		if err != nil || place.memberId != memberId || place.sidecarId != self.enrollment.identity.SidecarId {
 			return nil, ErrCloudStackUnreadable
 		}
-		current, err := vault.read(ctx, id, true)
+		current, err := vault.readFresh(ctx, id)
 		if err != nil || current == nil || place.vaultId != current.vaultId {
 			return nil, ErrCloudStackUnreadable
 		}

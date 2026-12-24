@@ -867,6 +867,8 @@ func (self *ConfigLog) reapplyTail(next *configStateBuilder, foldedThrough uint6
 		taken := take && !kept.verdictHeld
 		if taken {
 			kept.verdictHeld = true
+			// the refusal of a spend this reader could not judge ends here
+			kept.verdict.Refusal = nil
 			if verdict == configTailRefused && kept.entry.GetKind() != bridge.AuthEntryKindBase {
 				kept.verdict.Refusal = fmt.Errorf("%w: at its own position, as base %d's tail_verdicts carry", ErrConfigRefused, n)
 			}

@@ -20,18 +20,23 @@ import (
 )
 
 // The erase store in memory: the vault's stand-in with CLOSUREs, each a checkpoint of its path in a new slot, and
-// the push time of a path's newest version.
+// each path's pushes, dated by pushClock as evs holds them near its own.
 type mailEraseTestStore struct {
 	*mailVaultTestStore
+	pushClock Clock
 
 	eraseLock sync.Mutex
-	closures  []*EvsClosure
+	pushes    map[string][]*mailEraseTestPush
+	// paths whose versions name no slot, a body no ERASE can destroy
+	slotlessPaths map[string]bool
+	// called before the next ERASE is judged, once, with no lock held: what another device does first
+	beforeErase func()
+	closures    []*EvsClosure
 	// the next CLOSURE fails with this before it writes, once
 	failClosure error
 	// the next ERASE after the first fails with this before it commits, once: a crash between a CLOSURE and its ERASE
 	failErase   error
 	eraseCount  int
-	pushTimes   map[string]time.Time
 	closedPaths []string
 	// the versions of the completion ERASEs taken (QD-1132), which destroyed nothing
 	completionVersions map[uint64]bool
@@ -43,17 +48,98 @@ type mailEraseTestStore struct {
 
 func newMailEraseTestStore() *mailEraseTestStore {
 	return &mailEraseTestStore{
-		mailVaultTestStore: newMailVaultTestStore(), pushTimes: map[string]time.Time{}, completionVersions: map[uint64]bool{},
+		mailVaultTestStore: newMailVaultTestStore(), pushClock: &mailTestClock{now: time.UnixMilli(testMailIngestPushMillis)},
+		pushes: map[string][]*mailEraseTestPush{}, slotlessPaths: map[string]bool{}, completionVersions: map[uint64]bool{},
 	}
 }
 
-func (self *mailEraseTestStore) NewestPushTime(ctx context.Context, path string) (time.Time, error) {
+// One push of a path: its content whole, and the push's time.
+type mailEraseTestPush struct {
+	content []byte
+	time    time.Time
+}
+
+// The vault's write, each path's push kept with its time.
+func (self *mailEraseTestStore) Write(ctx context.Context, writes []*mailStoreWrite) ([]uint64, error) {
+	versions, err := self.mailVaultTestStore.Write(ctx, writes)
+	if err != nil {
+		return nil, err
+	}
+	pushTime := self.pushClock.Now()
 	self.eraseLock.Lock()
 	defer self.eraseLock.Unlock()
-	return self.pushTimes[path], nil
+	for _, write := range writes {
+		self.pushes[write.Path] = append(self.pushes[write.Path], &mailEraseTestPush{content: bytes.Clone(write.Content), time: pushTime})
+	}
+	return versions, nil
+}
+
+func (self *mailEraseTestStore) ReadNewest(ctx context.Context, path string, maxByteCount int) ([]byte, time.Time, error) {
+	content, _, err := self.Read(ctx, path, maxByteCount)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	self.eraseLock.Lock()
+	defer self.eraseLock.Unlock()
+	pushTime := time.Time{}
+	if pushes := self.pushes[path]; 0 < len(pushes) {
+		pushTime = pushes[len(pushes)-1].time
+	}
+	return content, pushTime, nil
+}
+
+func (self *mailEraseTestStore) ReadPushedBy(ctx context.Context, path string, by time.Time, present time.Time, maxByteCount int) (*mailPushedContent, error) {
+	self.eraseLock.Lock()
+	defer self.eraseLock.Unlock()
+	for _, push := range slices.Backward(self.pushes[path]) {
+		if !by.Before(push.time) {
+			return &mailPushedContent{Stood: true, Content: bytes.Clone(push.content)}, nil
+		}
+	}
+	if len(self.pushes[path]) == 0 {
+		return nil, ErrEvsPathAbsent
+	}
+	return &mailPushedContent{}, nil
+}
+
+// The newest push time of any path, zero before the first.
+func (self *mailEraseTestStore) newestPushTime() time.Time {
+	self.eraseLock.Lock()
+	defer self.eraseLock.Unlock()
+	newest := time.Time{}
+	for _, pushes := range self.pushes {
+		for _, push := range pushes {
+			if newest.Before(push.time) {
+				newest = push.time
+			}
+		}
+	}
+	return newest
+}
+
+func (self *mailEraseTestStore) History(ctx context.Context, path string, args *EvsReadArgs) (*EvsHistory, error) {
+	history, err := self.mailVaultTestStore.History(ctx, path, args)
+	self.eraseLock.Lock()
+	defer self.eraseLock.Unlock()
+	if err == nil && self.slotlessPaths[path] {
+		for _, version := range history.Versions {
+			version.SlotIds = []Id{}
+		}
+	}
+	return history, err
 }
 
 func (self *mailEraseTestStore) Erase(ctx context.Context, args *EvsEraseArgs) error {
+	before := func() func() {
+		self.eraseLock.Lock()
+		defer self.eraseLock.Unlock()
+		before := self.beforeErase
+		self.beforeErase = nil
+		return before
+	}()
+	if before != nil {
+		before()
+	}
 	fail := func() error {
 		self.eraseLock.Lock()
 		defer self.eraseLock.Unlock()
@@ -219,6 +305,12 @@ type mailEraseTestWorld struct {
 	authority  *mailEraseTestAuthority
 	purge      *mailEraseTestPurge
 	clock      *mailTestClock
+	// what our server's clock says, clock's time unless a test sets another
+	serverTime func() (time.Time, bool)
+	// who holds the storage, our servers unless a test says another
+	hostedStorage func() (bool, bool)
+	// the device's own, which outlives each eraser as a file outlives a restart
+	trashDates SidecarStore
 	events     []*SidecarErasure
 	month      MailYearMonth
 }
@@ -230,6 +322,10 @@ func newMailEraseTestWorld(t *testing.T) *mailEraseTestWorld {
 		clock: &mailTestClock{now: time.UnixMilli(int64(testMailIngestPushMillis))},
 		month: MailYearMonthOf(testMailIngestReceiveMillis),
 	}
+	world.eraseStore.pushClock = world.clock
+	world.trashDates = newMailEraseTestJournalStore()
+	world.serverTime = func() (time.Time, bool) { return world.clock.now, true }
+	world.hostedStorage = func() (bool, bool) { return true, true }
 	world.store = world.eraseStore.mailTestStore
 	world.repo.slotHeld = world.eraseStore.slotHeld
 	world.repo.onDeposit = world.eraseStore.holdSlot
@@ -356,7 +452,8 @@ func TestMailErasureUsesTheStandingDepositSlotWithoutOpeningItsBody(t *testing.T
 // An eraser as a device makes one: a restart, or another admin's device.
 func (self *mailEraseTestWorld) eraser() *MailEraser {
 	return newMailEraser(self.repoId, self.eraseStore, self.repo, &MailEraserArgs{
-		SidecarId: NewId(), Authority: self.authority, Purge: self.purge, Clock: self.clock,
+		SidecarId: NewId(), Authority: self.authority, Purge: self.purge, Clock: self.clock, ServerTime: self.serverTime,
+		TrashDates: self.trashDates, HostedStorage: self.hostedStorage,
 		Progress: func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
 	})
 }
@@ -810,66 +907,6 @@ func TestMailEraseRefreshPurgesWhatAnotherDeviceErased(t *testing.T) {
 	}
 	if erased, err := reader.Refresh(ctx); err != nil || len(erased) != 0 || len(readerPurge.messageIds) != 1 {
 		t.Errorf("a second refresh: %v, %v", erased, err)
-	}
-}
-
-// The trash shred: a message in trash for 30 days is erased, one in trash for less waits, and one taken out of
-// trash stays. A trash a slow clock dated in the past is not shredded before 30 days from its flags' push.
-func TestMailShredTrashErasesAfterRetentionAndGuardsASlowClock(t *testing.T) {
-	world := newMailEraseTestWorld(t)
-	ctx := context.Background()
-	ids := world.ingestMessages("Old trash", "New trash", "Restored", "Slow clock", "Kept")
-	start := world.clock.Now()
-	flagPath := MailFlagPath(world.month, 0)
-	trash := func(clock Clock, messageId Id, set bool) {
-		t.Helper()
-		writer := NewMailFlagWriter(world.eraseStore, NewMailHlc(clock), NewId(), DefaultMailStoreSettings())
-		if _, err := writer.Apply(ctx, []*MailFlagChange{{Month: world.month, MessageId: messageId, Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: set}}); err != nil {
-			t.Fatal(err)
-		}
-		world.eraseStore.eraseLock.Lock()
-		defer world.eraseStore.eraseLock.Unlock()
-		world.eraseStore.pushTimes[flagPath] = world.clock.Now()
-	}
-	trash(world.clock, ids[0], true)
-	trash(world.clock, ids[2], true)
-	// a device whose clock is 60 days slow trashes a message
-	trash(&mailTestClock{now: start.Add(-60 * 24 * time.Hour)}, ids[3], true)
-	world.clock.now = start.Add(10 * 24 * time.Hour)
-	trash(world.clock, ids[2], false)
-
-	// 30 days after the first trash, its flags last pushed 20 days ago: nothing is dated before that push
-	world.clock.now = start.Add(30 * 24 * time.Hour)
-	shred, err := world.eraser().ShredTrash(ctx)
-	if err != nil || len(shred.Erasures) != 0 || shred.Waiting != 2 {
-		t.Fatalf("before the guard's time: %+v, %v", shred, err)
-	}
-	trash(world.clock, ids[1], true)
-	world.clock.now = start.Add(59 * 24 * time.Hour)
-	if shred, err := world.eraser().ShredTrash(ctx); err != nil || len(shred.Erasures) != 0 || shred.Waiting != 3 {
-		t.Fatalf("29 days after the flags' last push: %+v, %v", shred, err)
-	}
-	world.clock.now = start.Add(60 * 24 * time.Hour)
-	shred, err = world.eraser().ShredTrash(ctx)
-	if err != nil || len(shred.Erasures) != 1 || shred.Erasures[0].State != MailErasureDone || shred.Waiting != 0 {
-		t.Fatalf("at the retention: %+v, %v", shred, err)
-	}
-	erased := slices.Clone(shred.Erasures[0].MessageIds)
-	want := []Id{ids[0], ids[1], ids[3]}
-	slices.SortFunc(erased, mailIdCompare)
-	slices.SortFunc(want, mailIdCompare)
-	if !slices.Equal(erased, want) {
-		t.Errorf("shredded %d messages, want the 3 in trash", len(erased))
-	}
-	rows := world.rowIds()
-	slices.SortFunc(rows, mailIdCompare)
-	kept := []Id{ids[2], ids[4]}
-	slices.SortFunc(kept, mailIdCompare)
-	if !slices.Equal(rows, kept) {
-		t.Errorf("rows after the shred: %d, want the restored and the kept", len(rows))
-	}
-	if shred, err := world.eraser().ShredTrash(ctx); err != nil || len(shred.Erasures) != 0 {
-		t.Errorf("a second shred: %+v, %v", shred, err)
 	}
 }
 

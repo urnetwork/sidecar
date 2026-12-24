@@ -37,7 +37,7 @@
 // left on it, its own routes included. A host route leaves by another interface, so one a daemon that died left stays
 // until the host restarts or a person removes it: it reads as another program's route, which ur tun leaves alone.
 
-package main
+package cli
 
 import (
 	"encoding/binary"

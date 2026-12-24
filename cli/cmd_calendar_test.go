@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur calendar link (cmd_calendar.go, cmd_calendar_link.go; MAILCAL-M13-04): a link's secret read only from /dev/tty,
 // never argv, the environment or a pipe; the check shown there and the person's yes before the Confirm method saves;

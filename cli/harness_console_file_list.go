@@ -1,6 +1,6 @@
 // Expand file previews only on the person's request. Group the names
 // by location without opening or transferring the remaining files.
-package main
+package cli
 
 import (
 	"context"

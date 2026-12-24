@@ -581,9 +581,16 @@ func TestRepoShredUnderAHoldKeepsCiphertextAndDeletesKeys(t *testing.T) {
 	probe := &shredProbe{}
 	host := fixture.host.ServiceHost()
 	args := EvsShredArgs(repoId, deletion.DeletionId, false)
-	outcome, err := RunShred(fixture.ctx, host, probe.deps(nil), args)
+	lines := []string{}
+	deps := probe.deps(nil)
+	deps.Log = &capturingLogger{lines: &lines}
+	outcome, err := RunShred(fixture.ctx, host, deps, args)
 	if err != nil || outcome != EvsShredHeld {
 		t.Fatalf("held: %v %v", outcome, err)
+	}
+	// the hold shows nowhere, the log included (owner decision 184)
+	if len(lines) != 0 {
+		t.Errorf("the log says of a held repo: %q", lines)
 	}
 	families := fixture.repoFamilies(repoId)
 	if slices.Contains(families, "slot") || len(probe.groupCalls) != 1 || !slices.Contains(families, "idx") || !slices.Contains(families, "seg") {

@@ -50,6 +50,7 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 		{"list", harnessToolUr, `{"command":"ls"}`},
 		{"boundary", harnessToolUr, `{"command":"agents send"}`},
 		{"person", harnessToolUr, `{"command":"models set"}`},
+		{"settings", harnessToolUr, `{"command":"ur settings confirm models.tee_only"}`},
 		{"shell", harnessToolUr, `{"command":"ls; bash"}`},
 		{"input", harnessToolUr, `{"command":"ls","stdin":"⟦secret:key⟧"}`},
 	}, "Done.")
@@ -59,7 +60,7 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 		failed       bool
 	}{
 		{id: "h", contains: "ur ls", failed: false}, {id: "list", contains: "", failed: false}, {id: "boundary", contains: "agent_send", failed: true},
-		{id: "person", contains: "person", failed: true}, {id: "shell", contains: "shell", failed: true}, {id: "input", contains: "stand-in", failed: true},
+		{id: "person", contains: "person", failed: true}, {id: "settings", contains: "Only the person", failed: true}, {id: "shell", contains: "shell", failed: true}, {id: "input", contains: "stand-in", failed: true},
 	} {
 		result := harnessToolsLoadResult(t, world, agent, row.id)
 		if result.ToolName() != harnessToolUr || result.IsError() != row.failed || !strings.Contains(result.Text(), row.contains) {

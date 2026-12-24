@@ -1049,8 +1049,11 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 		// nothing reaches out before a version's content is whole and checked, so a failed pass wrote none of it
 		info, err := self.readFile(ctx, refId, args, fresh, out, mailSegment)
 		if args.Version != 0 || !errors.Is(err, ErrEvsCollected) {
-			if err == nil && info != nil && observe != nil {
-				observe(info)
+			if err == nil && info != nil {
+				self.client.notePushTime(self.repoId, info.Time)
+				if observe != nil {
+					observe(info)
+				}
 			}
 			return info, err
 		}

@@ -9,7 +9,7 @@
 //	ur evs lock <repo_id>
 //	ur evs unlock <repo_id>
 
-package main
+package cli
 
 import (
 	"context"

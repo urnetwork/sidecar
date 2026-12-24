@@ -244,6 +244,7 @@ func (self *chutesProvider) teeAdapter(route computeTeeRoute) (*computeChutesTee
 		route:     route,
 		apiKey:    self.apiKey,
 		authorize: self.authorizeGammaRequest(payment),
+		permit:    self.permitGammaSpend(payment),
 		canInvoke: self.canInvoke,
 		transport: transport,
 		now:       self.args.Clock.Now,

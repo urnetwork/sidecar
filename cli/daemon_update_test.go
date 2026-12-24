@@ -3,7 +3,7 @@
 // `ur update --restart now`; through its unit, by ending, or not at all when run by hand. The steps run on a test clock
 // the test moves; one test runs the job beside a real daemon, which it closes.
 
-package main
+package cli
 
 import (
 	"context"

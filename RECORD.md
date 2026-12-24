@@ -90,7 +90,7 @@ A log is a repo holding `RecordEntry` files, and `log_id` is its `repo_id`. §16
 
 **Where a log lives** (owner decision 816). A log is in its network's current store: the hosted store on compute plans and Team; on Community and on Pro without a compute plan (CO-125), whose personal networks keep every repo off URnetwork's servers, on their own devices, a VM in their own cloud among them, or on the network's indexer enclave's persistent volume, a cloud enclave's disk among them, the network store its store indexer holds or, while there is none, each device's island, whose vault holds only that device's entries and its admitted sidecars' deposits, which no other device reads until a migration gathers them (§11.12, §11.13.1). The holder runs evs's own code, so nothing in this document reads otherwise there: streams, deposits, chains, pins, erasure, retention and exports are the same, and a writer away from the holder seals and journals each entry as always, its push waiting in its write queue until the holder returns (§11.11; section 5.3). D and T, which only a Team holds, are never local.
 
-**A log in a migration** (owner decision 816; D-RECORD-16). A whole move carries a log as it carries any repo, the store's authorization log with it, its entries keeping their ids, paths, chains, key slots and erasures (§11.13.1). In a merge, a member's vault, one of its kind for its owner, is a singleton (§11.12): where it meets the destination's it is merged or skipped, never kept beside, since two vaults would leave section 4.2's routing two logs for one author; an R log is another record repo, kept beside or skipped, never merged. The merge is §11.12's for a vault: every entry from both, in time order, each of the source's, a deposit not yet ingested among them, written again into the destination's vault through a deposit by a device that may write there and its ingest (section 5.4), so it keeps its bytes, its signature and its writer's chain and takes a new key slot; each writer's chain then verifies across the destination's streams (section 5.5's step 4), an entry the source erased stays erased, since nothing opens it to deposit, and the source's runs continue on any device that reads the destination. Such an entry's signed `log_id` still names the source vault, and its right was judged in the source's log, so the destination's ingest and readers take it as §11.13.1's boundary row takes a merged repo's history below its `EvsMoved`: its signature and chain checked, the source's `log_id` accepted for it alone, and no pin judged. The vault's merge is written (record_merge.go) and not wired in: no daemon registers it and the evs binding holds no merge refs, so until both land a clash of two vaults offers skip alone.
+**A log in a migration** (owner decision 816; D-RECORD-16). A whole move carries a log as it carries any repo, the store's authorization log with it, its entries keeping their ids, paths, chains, key slots and erasures (§11.13.1). In a merge, a member's vault, one of its kind for its owner, is a singleton (§11.12): where it meets the destination's it is merged or skipped, never kept beside, since two vaults would leave section 4.2's routing two logs for one author; an R log is another record repo, kept beside or skipped, never merged. The merge is §11.12's for a vault: every entry from both, in time order, each of the source's, a deposit not yet ingested among them, written again into the destination's vault through a deposit by a device that may write there and its ingest (section 5.4), so it keeps its bytes, its signature and its writer's chain and takes a new key slot; each writer's chain then verifies across the destination's streams (section 5.5's step 4), an entry the source erased stays erased, since nothing opens it to deposit, and the source's runs continue on any device that reads the destination. Such an entry's signed `log_id` still names the source vault, and its right was judged in the source's log, so the destination's ingest and readers take it as §11.13.1's boundary row takes a merged repo's history below its `EvsMoved`: its signature and chain checked, the source's `log_id` accepted for it alone, and no pin judged. A source that holds an entry whose right its reader did not judge (section 5.5's old pin row; owner decision 1125) is refused, naming the writers, since a merged entry reads as judged there. The vault's merge is written (record_merge.go) and not wired in: no daemon registers it and the evs binding holds no merge refs, so until both land a clash of two vaults offers skip alone.
 
 ### 4.2 Modes and routing
 
@@ -404,20 +404,30 @@ order       per deposit ref, in version order (§11.12); per entry, no outcome h
             since_n at or before it (§7.10), and no log entry after it ending the right more than 10 min before that
             push's time_ms; a merged vault's entry, whose right its source's log judged, at no pin (D-RECORD-16); any
             failure: consume unrecorded, alarm. Only a judgement consumes, a pin off this chain being one: a deposit
-            whose pin this state has not reached waits, and one whose pin or a later position the ingester no longer
-            retains, or whose state did not read, stands with record_alarm deposit_unjudged, once a depositor, since
-            its CONSUME would lose it for good. It is judged before it opens, so a standing deposit is not fetched.
+            whose pin this state has not reached waits. At a pin the ingester no longer retains its state's rows
+            answer (record_auth_past.go): a depositor that could deposit there and still may today has its deposit
+            taken in, a receipt-only one its receipts. A deposit the rows leave open, one at a position no longer
+            retained, or one whose state did not read stands with record_alarm deposit_unjudged, once a depositor, and
+            counted in ur record log status, since its CONSUME would lose it for good. It is judged before it opens,
+            so a standing deposit is not fetched.
             A vault's merge, which closes its source, ends on a state that did not read, to run again; it refuses
             while the source holds a deposit at a pin or position no longer retained, naming its device, and once that
             device holds no right there goes on, each device's standing deposits counted and alarmed
   4 body    open with the deposit's key, recompute body_commitment; a body that does not open or a mismatch: consume
             unrecorded, alarm
   5 class   a receipt-only depositor: only kind read with source observed, else consume unrecorded, alarm (§11.12)
-  6 erased  an entry_id an erasure entry or an ERASE's note names: consume unrecorded, so a spool re-uploaded after a
-            site loss (§16.8) or a late deposit brings no erased body back
+  6 erased  an entry_id an erasure entry or the note of an ERASE that counts names (section 5.5's hidden row): consume
+            unrecorded, so a spool re-uploaded after a site loss (§16.8) or a late deposit brings no erased body back
   7 chain   as section 5.5's step 4: a gap or fork is kept and alarmed, never dropped
   8 write   a new slot row, then the entry in the ingester's next push, unless it reads this leaf in a stream already;
             once it commits or is found there, CONSUME, declaring consumed_through (§11.12)
+refused     what steps 2 to 5 refuse the ingester keeps on its own device before the CONSUME that covers it, sealed, as
+            deposited: 1,024 entries of 64 MiB together a log, for 30 days, the depositor that holds the most losing its
+            oldest first; an entry past 16 MiB, or whose header does not parse, is not kept, and one that could not be
+            written leaves its deposit standing. Most are honest, such as those of an agent that worked offline and was
+            removed meanwhile, and the CONSUME deletes them everywhere, the depositor's copy too. A person may read them
+            there. They are in no log, no search and no agent's reading, and nothing starts, stops or is allowed by them;
+            an erasure that names one removes it at the next pass. ur record log status counts them by device
 twice       two ingesters may each hold a copy of one entry, in its own stream under its own slot row, the same key and
             salt in both; readers show one by leaf and keep every copy's (ref, path, key_slot_id, key_index), which is
             what an erasure names (section 8); a crash between step 8's commit and CONSUME leaves the deposit, and a
@@ -452,15 +462,15 @@ verify      per entry, in stream order, on every reader:
             pin, so a member removed before ingest keeps what it filed while admitted; the ingester judged the
             deposit's own pin (section 5.4) and is trusted for that one judgment; no compromise revocation of the
             writer from a since_n at or before that position (§7.10); a merged vault's history at no pin (D-RECORD-16);
-            any failure: ignore and alarm
+            a position before the ones this reader's state keeps: the old pin row; any failure: ignore and alarm
   4 chain   per writer, across every stream of the log once this sync has read them all, since two ingesters can
-            split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16); a
-            leaf already held is a copy, shown once with every copy's location kept (section 5.4); a seq at or below
-            the head with another leaf is a fork, and so is an entry its successor, read before it, does not name:
-            keep both, alarm (§16.8), showing a fork's later branch as forked; which branch that is depends on the
-            order read, where the chain forks does not: the lowest seq its writer signed two entries for, read or
-            named by a prev_sha256, and no program, schedule or share is written on a chain that forks at or below the
-            head it extends;
+            split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16), as
+            far as the old pin row leaves it judged; a leaf already held is a copy, shown once with every copy's
+            location kept (section 5.4); a seq at or below the head with another leaf is a fork, and so is an entry
+            its successor, read before it, does not name: keep both, alarm (§16.8), showing a fork's later branch as
+            forked; which branch that is depends on the order read, where the chain forks does not: the lowest seq its
+            writer signed two entries for, read or named by a prev_sha256, and no program, schedule or share is
+            written on a chain that forks at or below the head it extends;
             a higher seq is a gap, kept and alarmed at once from a writer with no deposit ref on this log, whose
             stream lands in seq order, and from a writer that deposits held open and alarmed only past
             ChainGapTimeout (1 h), since one ingester's push can land before another's; an entry whose own
@@ -468,6 +478,68 @@ verify      per entry, in stream order, on every reader:
             out, and its version once nothing else in it stands, so it reads here as a gap, alarmed so and read
             past, every later entry shown: no record client sends such an ERASE, so a header destroyed is an
             admin acting outside the record (owner decision 672)
+  old pin   a position before the ones this reader's config state keeps, which a device that starts keeps from the
+            newest base alone (§7.9): no state answers step 3 there, so the state's rows do, each sidecar's admission,
+            confirmations, revocation, parks and cascades standing with their positions for the network's life (owner
+            decision 1125). Every other check holds as at any pin, a compromise revocation's position included. The
+            rows say no: ignore and alarm. Yes, and the writer has the right still: judged, as any entry. Yes, but it
+            ended since, or the rows do not say: unchecked, unless one of three grounds judges it. The entry lies in
+            the stream of an ingester that wrote there at its push's pin, writes there still and is under no
+            compromise revocation reaching that pin, whose own signed push so took it in as a deposit it judged. Or
+            this reader judged it before, by its pinned head, which rises over judged entries alone, or by its sealed
+            judged/<log_id>, which names the log, the reader and its member and holds, of each writer with an entry it
+            did not judge, the head read {seq, leaf}, the seqs up to it not judged and how far up others vouched; a
+            chain without that leaf gets nothing from it but the alarm. Or a device that stands judged it before and
+            says so (the word row). An unchecked entry with a judged one above it on its writer's unforked chain,
+            which signed over it, is vouched for: shown as any other, and still not judged, since its writer may have
+            had less right at its pin than at the later one. Nothing starts or allows anything on an entry that is not
+            judged. Those are kept apart from the log's entries and counted by writer, beside what each stream held
+            that was refused, and an unchecked one is shown only named so; an erasure entry among them erases nothing,
+            and a vault that holds one is not merged. A redaction at such a pin is ignored and alarmed. Three things
+            leave no row, and a position inside one reads as the rows around it do: a Suspend since lifted, a deletion
+            of the vault that a later one replaced, and a sponsor set away and back. Nothing vouches in a chain cut
+            from below, whose head does not reach from seq 1
+  word      once a device of member M is removed, each other consented device of M's writes one membership entry of
+            that removal, event 2, with judged_heads: for each writer with no right in the vault any more and an entry
+            the removed device wrote or took in, the {seq, leaf} up to which this device judged the writer's whole
+            chain itself, never on another's word nor over an entry not judged. Once a writer; of a device removed
+            before this device was admitted, once this device is JudgedWordAge (14 days) old. The device that signs
+            the removal reads the vault to its end first, for at most 5 s, so that it judges what the removed device
+            wrote while that one stands. Before it signs it seals on itself that its word is owed, with the notes and
+            settings the person keeps (identity_revoke_answer.go), so a restart in between leads to both. That is
+            bound to the id of the statement or proposal it signs: where another removal lands first, nothing kept is
+            written and the person is told. The entry names the revocation's auth_position and no statement, and
+            readers show one a removal. A reader takes such a head while the entry's own writer is a device of the
+            vault's owner that writes there, as judging every entry of that chain at or below it, and neither pins nor
+            keeps that as its own judgement. A leaf that is not on the chain, or two devices' heads that name other
+            leaves at one seq, make every head named on that chain count for nothing, alarmed chain_fork, naming the
+            writer and the device; a seq the whole log does not hold makes that head alone count for nothing, alarmed
+            chain_gap. A compromise revocation refuses what it reaches before any head is asked. A build from before
+            the field reads the entry as any removal's
+  stops     an entry that is not judged may stop a thing and never starts one, and it stops that thing alone. A
+            schedule, a share and a program hold while the newest version of their line is unchecked, whatever that
+            version says: they stay in their lists as off_unchecked, with the device that wrote it, until the person's
+            own version follows, and no older text of the program runs meanwhile. An unchecked cancel or deny closes
+            its approval request, an unchecked approve counts for nothing. A class whose newest policy is unchecked
+            waits, so nothing of it expires. An unchecked word that a run's enclave was lost or stopped ends the work
+            there, though the machine may cost money still. An unchecked problem report of a run refuses that run's
+            next one, whose count nothing gives. A session continues or forks from a judged node alone, every node
+            above it judged or vouched for, and is refused otherwise with the last judged node named. Listings, pages,
+            sizes, caps and search take these entries with the rest, each with its right, and an export and a record
+            check say how many they left out
+  hidden    an ERASE counts where the state at its pin made its signer the repo's admin, or this device judged it so
+            before, or its signer is an admin today, or it lies within a merged repo's history, which the merge's admin
+            signed for (owner decision 1125). One of a device removed as compromised, whatever its pin, counts only
+            where this device judged it before that removal reached it, at a pin before the revocation's since. Any
+            other is unchecked: whoever holds a removed device's key can sign one at an old pin. It hides the text of
+            the entries it names, by key or in its note, whose keys stand: they read hidden, are given to no search
+            and no agent, and are counted by eraser. An entry something acts on (an approval, a schedule, a policy) is
+            not hidden, since that could start what it stopped. No device goes on from an unchecked ERASE: no late
+            pass, no take-over, no BASE, no refused deposit, no merge, no index mask, no ERASE sent again on a
+            restored store. What a person then erases here is this device's own ERASE. An erasure entry of a
+            compromised writer hides in the same way. An entry whose key is gone reads erased whoever took it.
+            A BASE counts by the same rule, though never by an earlier judgement: one that doesn't destroyed no key,
+            so a reader goes on reading the entry files it removed while their keys stand
   expired   a gap, or a chain whose first readable entry is past seq 1, raises nothing once committed BASEs account for
             it (§11.8): where n equals seq, they removed those seqs' own paths; in an ingested stream, where paths do
             not map to seqs, they removed at least as many of the log's paths as the gap holds; any other gap stands;
@@ -481,7 +553,8 @@ verify      per entry, in stream order, on every reader:
   6 kind    known: parse as the kind's one message, keeping the stored bytes; unknown: keep, verify steps 1-5, show
             generically (§16.8); a known kind from a writer section 6.3 does not admit: ignore and alarm
 states      live; erased (an ERASE named a key of any copy; header kept, but for an ERASE of the entry file's
-            own key, which reads as a gap at step 4; owner decision 672); expired (past keep_days and erased; after
+            own key, which reads as a gap at step 4; owner decision 672); hidden (the hidden row); expired (past
+            keep_days and erased; after
             BASE and GC only its push statement and any checkpoint leaf remain); archived (section 8); forked; lost
             (a checkpoint leaf with no entry, after a site loss); and for a session entry's body deferred, withheld
             and dropped (the bodies row)
@@ -587,8 +660,8 @@ CanonicalAction.kind        1 publish, 2 listen, 3 forward, 4 expose, 5 egress_c
                             (SidecarActionKind in §5.4's order, QD-1923. New kinds append.)
 ApprovalRequest.risk        1 normal, 2 high (SidecarRisk; numeric order is the max §5.4 takes)
 ApprovalDecision.decision   1 approve, 2 deny (ApprovalVerdict)
-ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto, 5 standing (ApprovalChannel, which AclRequestRule.evidence
-                            takes too; §16.6)
+ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto, 5 standing, 6 unlock (ApprovalChannel, which
+                            AclRequestRule.evidence takes too; §16.6)
 ReachReceipt.kind           1 listen, 2 publish, 3 forward, 4 route, 5 send, 6 receive, 7 ssh (§16.8's four
                             endpoints, and DESIGN-COMPUTE.md 12.7's SSH sessions, one receipt a session; section 21)
 RetentionPolicy.class       section 8
@@ -596,7 +669,7 @@ zero                        as §6.11's edge codes: no writer sets 0 where this 
                             as unknown
 ```
 
-`CanonicalAction.kind`, `ApprovalRequest.risk` and `ApprovalDecision.decision` and `channel` stay uint32 on the wire, as §16.8 writes them, and `record.proto` declares the four enums whose values they carry, `SidecarActionKind`, `SidecarRisk`, `ApprovalVerdict` and `ApprovalChannel`, each 0 UNSPECIFIED, which no one writes (QD-429). `publish` and `listen` cover tls/ and smtp/ alike, `alias_create` covers burners too (§15.8), and kind 18 is §14.4's TL4 allowance (owner decision 436). Kinds 19 to 29, 31 and 32, and channel 4 `auto` are DESIGN-COMPUTE.md's (section 21), 27, `support_send`, being the support skill's outward kind (owner decision 783), the kinds at `CanonicalAction` version 5 alone and `auto` at `ApprovalDecision` version 3 alone (§16.8's Compute's record primitives). §16.8's `values` row gives the rest: how `audience` and `app_mode` hold acl.proto's values, what an approver, spender or gate refuses, and which kinds `NewCanonicalAction` refuses until their owners name their fields.
+`CanonicalAction.kind`, `ApprovalRequest.risk` and `ApprovalDecision.decision` and `channel` stay uint32 on the wire, as §16.8 writes them, and `record.proto` declares the four enums whose values they carry, `SidecarActionKind`, `SidecarRisk`, `ApprovalVerdict` and `ApprovalChannel`, each 0 UNSPECIFIED, which no one writes (QD-429). `publish` and `listen` cover tls/ and smtp/ alike, `alias_create` covers burners too (§15.8), and kind 18 is §14.4's TL4 allowance (owner decision 436). Kinds 19 to 29, 31 and 32, and channel 4 `auto` are DESIGN-COMPUTE.md's (section 21), 27, `support_send`, being the support skill's outward kind (owner decision 783), the kinds at `CanonicalAction` version 5 alone and `auto` at `ApprovalDecision` version 3 alone (§16.8's Compute's record primitives). Channel 6 `unlock`, the requesting computer's own unlock, is §16.6's (owner decision 1151), at `ApprovalDecision` version 5 alone. §16.8's `values` row gives the rest: how `audience` and `app_mode` hold acl.proto's values, what an approver, spender or gate refuses, and which kinds `NewCanonicalAction` refuses until their owners name their fields.
 
 ### 6.3 The registry
 
@@ -689,7 +762,7 @@ problem   0, no subtype. Group by normalized title and program (empty outside a 
           A changed replay or a sixth distinct call in the run is refused.
 ```
 
-`ThreadClose.evidence` is 1 the person's answer, 2 the agent's withdrawal, 3 the person's next message, 4 reachable from the default branch, 5 a merged pull request, 6 each commit's patch id, 7 the whole diff's patch id, 8 pushed, 9 a settled leftover, 10 dropped, 11 finished or 12 cleared (committed changes, cleared stash, cleaned or removed worktree, repository readable again). Keep the evidence in Recently closed. A deleted branch whose work is missing or a pull request closed unmerged stays counted.
+`ThreadClose.evidence` is 1 the person's answer, 2 the agent's withdrawal, 3 the person's next message, 4 reachable from the default branch, 5 a merged pull request, 6 each commit's patch id, 7 the whole diff's patch id, 8 pushed, 9 a settled leftover, 10 dropped, 11 finished, 12 cleared (committed changes, cleared stash, cleaned or removed worktree, repository readable again), and, of a waiting action that the person dropped on another device than the one that asked for it, that device's own word: 13 its request is taken back or 14 the action had already started. Keep the evidence in Recently closed. A deleted branch whose work is missing or a pull request closed unmerged stays counted.
 
 **Program versions (CA-115, QD-1516).** The registry includes `program` (58), `program_schedule` (59) and `program_share` (60) under the exception in section 6.1. Each is class 2, action, owner-bound, sealed and V only in both modes. A member’s device writes them. Personal acts use the approver source. Observe the prompt at start and record the person’s acts, reading launches from the run as QD-1647 requires. Each version names the entry it replaces, empty on the first. Use section 5.5’s newest row.
 
@@ -894,6 +967,11 @@ message MembershipBody {                    // membership: §16.8's mirror of §
   bytes assertion = 8;                      // evidence 1: the WebAuthnEvidence as stored (§6.9)
   uint32 reason = 9;                        // the revocation's reason, as its statement gives it
   uint32 signed_type = 10;                  // §6.11's SignedType of the statement that raised it, such as SidecarAdmit
+  repeated RecordJudgedHead judged_heads = 11;  // event 2: <= 64 chains of this log with an entry sidecar_id wrote or
+                                            // took in, as far as the device that writes this one judged them itself
+}
+message RecordJudgedHead {                  // every entry of the writer's chain from seq 1 to this one was judged
+  bytes writer_sidecar_id = 1; uint64 seq = 2; bytes leaf = 3;  // the entry's RFC 9162 leaf, as prev_sha256 has it
 }
 message KeyBody {                           // key: §5.4's key_changed
   uint32 event = 1;                         // 1 key_changed
@@ -961,6 +1039,7 @@ message ThreadWhere {
   bool at_risk = 9;                         // a worktree under a temporary folder
   int64 refs_read_ms = 10;                  // the remote-tracking refs' age where the host was not read; 0 where it was
   bytes fingerprint = 11;                   // SHA-256 of uncommitted state, or the problem digest above
+  repeated bytes approval_ids = 12;         // a parked call's requests, the newest last: its Drop takes them back
 }
 
 message ThreadClose {
@@ -1696,7 +1775,7 @@ T           per-run totals (tokens by model and reported amounts) go to T by def
             keeps in the vault, so P5:845's per-client cost and MK2:688's cost in the ledger hold (section 6.3); a Team
             turns that off with ServiceSettings.record_cost (§7.9's field 8), signed by an Owner or Admin, and every
             member's ur status names the setting; every Team's admins then hold a per-person cost series from the
-            first run; counsel reviews alongside (Q-RECORD-6; owner decisions 302, 1196)
+            first run; counsel reviews alongside (Q-RECORD-6; owner decision 302; owner decision 1196)
 ```
 
 ```text
@@ -1912,6 +1991,7 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	SignatureCheckCount      int           // half the device's cores: header signatures a sync checks at once (section 5.5)
 	TimeSkewTimeout          time.Duration // 10 min past its push reads as skewed (section 5.3)
 	ChainGapTimeout          time.Duration // 1 h a depositing writer's gap stays open (section 5.5)
+	JudgedWordAge            time.Duration // 14 days: how old a device is that speaks of one removed before it came (section 5.5)
 	CardInterval             time.Duration // 5 min (§16.10's re-index)
 	ExpiryInterval           time.Duration // 24 h (section 8)
 	ExpiryDelay              time.Duration // up to 10 min after first syncing the work (section 8)

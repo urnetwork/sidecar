@@ -13,7 +13,7 @@
 //
 // Spellings follow plan-ACL-small-readings #13 until cli/UI.md is copied in (QD-024).
 
-package main
+package cli
 
 import (
 	"context"

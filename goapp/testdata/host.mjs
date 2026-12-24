@@ -21,9 +21,11 @@ class Exit extends Error {
 
 const [file, folder] = process.argv.slice(2);
 const wasi = new WASI({ version: 'preview1', args: [file], env: {}, preopens: folder ? { '/': folder } : {} });
+// through functions of ours, for the reason in tool.mjs
+const wasiCalls = Object.fromEntries(Object.entries(wasi.wasiImport).map(([name, call]) => [name, (...args) => call(...args)]));
 const imports = {
   wasi_snapshot_preview1: {
-    ...wasi.wasiImport,
+    ...wasiCalls,
     proc_exit: (code) => { throw new Exit(code); },
     // a Go app that sleeps in here holds the engine, which the runtime's hook is there to prevent
     poll_oneoff: () => { throw new Error('the file waits inside poll_oneoff'); },

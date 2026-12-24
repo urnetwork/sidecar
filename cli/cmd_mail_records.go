@@ -1,6 +1,6 @@
 // One preview and one human approval for the proposed fixes. A substituted
 // key has its own approval, on the device whose key the person sees.
-package main
+package cli
 
 import (
 	"context"

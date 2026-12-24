@@ -1,6 +1,7 @@
 // ur devices and ur devices revoke (§5.6's revocation, D-CORE-20, D-CORE-13, CORE-M3-04; FS-98, FS-124's CLI cases):
 //
-//	ur devices                         this member's devices, this one first (5.4's Devices)
+//	ur devices                         this member's devices, this one first (5.4's Devices), then the ones that were
+//	                                   set up and wait to be let in, each for ur approve device
 //	ur devices revoke <name|sidecar_id> [--still-have | --compromise [--since=<time|position>]]
 //	                  [--keep-key=<key_id>]...
 //	                                   revokes another of the member's devices: with --still-have the ordinary way
@@ -21,9 +22,10 @@
 //
 // A compromise revocation with no --since asks the loss time on the terminal, since nothing else says where P starts.
 
-package main
+package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -46,7 +48,7 @@ func init() {
 			"  ur devices [--network=<name>]",
 			"  ur devices revoke <device> [--still-have] [--compromise] [--since=<since>] [--keep-key=<key_id>]... [--network=<name>]",
 		}, "\n"),
-		summary: "list this member's devices, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
+		summary: "list this member's devices and those that wait to be let in, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
 		run:     runUrDevices,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDevicesMethods)
@@ -124,6 +126,28 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			notes = append(notes, "last change "+time.UnixMilli(device.LastChangeMs).UTC().Format(time.RFC3339))
 		}
 		cli.printf("%s  %s  %s\n", device.SidecarId, urDeviceName(device.Name), strings.Join(notes, ", "))
+	}
+	for _, sidecarId := range reply.Saving {
+		cli.printf("what is kept of removed device %s is still being saved\n", sidecarId)
+	}
+	for _, sidecarId := range reply.NotKept {
+		cli.printf("the notes and settings of removed device %s were not kept: another removal of it came first. "+
+			"The settings ask again in ur settings, and the notes are in the history of your memory\n", sidecarId)
+	}
+	waiting := &sidecar.DaemonDevicesWaitingReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesWaiting, &sidecar.DaemonDevicesListParams{Network: network}, false, waiting); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		// the server lists these, so the devices that are in are listed without it
+		fmt.Fprintf(cli.stderr, "Devices that wait to be let in can't be listed now: %v\n", err)
+		return nil
+	}
+	for _, device := range waiting.Devices {
+		cli.printf("%s  %s  waits to be let in, set up %s\n", device.SidecarId, urDeviceName(sidecar.ApprovalPrintable(device.DeviceName)), device.CreateTime.UTC().Format(time.RFC3339))
+	}
+	if 0 < len(waiting.Devices) {
+		cli.printf("To let one in: ur approve device <sidecar_id>\n")
 	}
 	return nil
 }
@@ -334,6 +358,10 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintln(tty, "  the authenticator then asks for biometry, a passcode or a touch")
 	}
 	tty.Close()
+	keep, err := urAskRevokeKeep(ctx, cli, network, plan)
+	if err != nil {
+		return err
+	}
 	confirmed, err := confirmOnTty(cli, "Revoke it?")
 	if err != nil {
 		return err
@@ -344,7 +372,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	reply := &sidecar.DaemonDevicesRevokeReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesRevoke,
-		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds}, true, reply); err != nil {
+		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep}, true, reply); err != nil {
 		return err
 	}
 	for _, item := range reply.Joined {
@@ -353,9 +381,13 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	for _, keyId := range reply.RevokedKeyIds {
 		cli.printf("key %s revoked\n", keyId)
 	}
-	switch {
-	case reply.Refusal != nil:
+	if reply.Refusal != nil {
 		return urDeviceRefusalError(reply.Refusal)
+	}
+	if !reply.VaultRead {
+		cli.printf("your vault was not read before the removal: some of what the device wrote may show as not checked\n")
+	}
+	switch {
 	case reply.ProposalId != "":
 		cli.printf("authority_pending: device %s is suspended, and revoked once another admin's device runs\n  ur approve %s\n", plan.SidecarId, reply.ProposalId)
 	case reply.Pending:
@@ -363,5 +395,46 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	default:
 		cli.printf("device %s revoked at entry %d\n", plan.SidecarId, reply.Position)
 	}
+	if keep {
+		urPrintRevokeKept(cli, reply.Kept)
+	}
 	return nil
+}
+
+// Asks whether the person keeps the device's notes and settings, where the removal would leave any behind.
+func urAskRevokeKeep(ctx context.Context, cli *urCli, network string, plan *sidecar.DaemonDeviceRevokePlan) (bool, error) {
+	if plan.Reason == sidecar.DeviceRevokeCompromise {
+		return false, nil
+	}
+	reply := &sidecar.DaemonDevicesKeepReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesKeep, &sidecar.DaemonDevicesKeepParams{Network: network, PlanId: plan.PlanId}, false, reply); err != nil {
+		cli.printf("the device's notes and settings could not be read now: what it changed last goes with it\n")
+		return false, nil
+	}
+	last := max(reply.MemoryMs, reply.ConfigMs)
+	if last == 0 {
+		return false, nil
+	}
+	return askOnTty(cli, fmt.Sprintf("Keep the notes and settings from %s? It last changed them at %s.",
+		cmp.Or(plan.Name, plan.SidecarId.String()), time.UnixMilli(last).UTC().Format(time.RFC3339)))
+}
+
+// What came of keeping them.
+func urPrintRevokeKept(cli *urCli, kept *sidecar.DaemonDeviceRevokeKept) {
+	if kept == nil {
+		kept = &sidecar.DaemonDeviceRevokeKept{}
+	}
+	if kept.Saving {
+		cli.printf("the device's notes and settings are still being saved: ur devices says while they are\n")
+	} else {
+		if !kept.Memory {
+			cli.printf("the device's notes were not kept\n")
+		}
+		if !kept.Config {
+			cli.printf("the device's settings were not kept\n")
+		}
+	}
+	for _, name := range kept.SetAgain {
+		cli.printf("to set again: %s\n", name)
+	}
 }

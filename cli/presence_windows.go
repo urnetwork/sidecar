@@ -6,7 +6,7 @@
 // webauthn.h is laid out here yet, so a Windows host has no presence provider, every prompt refuses, ur keys
 // add-presence answers that the host has none, and this sidecar's own requests wait for another device's decision.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

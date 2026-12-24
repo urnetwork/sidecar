@@ -2,7 +2,7 @@
 // a run with no terminal declares nothing, show asks nothing, only the set method is a Confirm one, a manifest's
 // fields print with how each is known, and a cost report prints the daemon's rows in the order given.
 
-package main
+package cli
 
 import (
 	"context"

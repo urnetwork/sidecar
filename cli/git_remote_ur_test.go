@@ -2,7 +2,7 @@
 // builds no evs client; git-remote-ur needs git's two arguments; ur mount share refuses until the statement poster
 // lands; and git's credential helper does nothing for store and erase.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -2,7 +2,7 @@
 // decision 1149): nothing of a release before its signatures verify. Every key is a throwaway
 // one made here.
 
-package main
+package cli
 
 import (
 	"context"

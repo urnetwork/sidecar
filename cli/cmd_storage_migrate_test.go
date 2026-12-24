@@ -6,7 +6,7 @@
 // native host relays the plain reads and refuses the acts. The root's handlers are tested in
 // daemon_storage_migrate_test.go.
 
-package main
+package cli
 
 import (
 	"bytes"

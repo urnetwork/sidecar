@@ -2,7 +2,7 @@
 
 // macOS and Windows show their unlock on the computer's screen alone (unlock_terminal_linux.go is Linux's).
 
-package main
+package cli
 
 import "context"
 

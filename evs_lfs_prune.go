@@ -3,7 +3,8 @@
 // The git-lfs store's daily prune (§11.11's prune row; R-EVS-20, D-EVS-41, I-EVS-9, FS-73; EVS2-M10-28). Daily, an
 // indexer or another device holding every ref runs it (reading 10): a second prune loses at path-level CAS harmlessly.
 //
-//	start    s, the clock at the start, and N, the store's window at s (evs_lfs_settings.go), never under 7 days
+//	start    s, the clock at the start, and N, the store's window at s (evs_lfs_settings.go), never under 7 days; a
+//	         window that can't be told prunes nothing (ErrEvsLfsWindowUnknown)
 //	tips     every git-mode ref's head read from evs at s (ur/lfs itself no tip), each held to a tip the mount holds at
 //	         that version, synced first where it lacks one (EvsLfsMountTips); a ref still lacking its tip refuses the
 //	         prune (ErrEvsLfsPruneRefMissing), since a tip it cannot see could need an object

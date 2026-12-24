@@ -10,7 +10,7 @@
 // the pid it read off the socket, and no MCP tool reaches it. On the team record a life from 1 to 364 days, or
 // searchable from 1 to 89, is refused; 0 keeps entries, or leaves them searchable, with no limit.
 
-package main
+package cli
 
 import (
 	"context"
@@ -60,6 +60,8 @@ type urRecordRetentionPolicy struct {
 	// no retention entry governs: the log's default
 	Default bool        `json:"default,omitempty"`
 	EntryId *sidecar.Id `json:"entry_id,omitempty"`
+	// a newer policy was not checked: nothing of the class expires until an admin sets one again
+	Waits bool `json:"waits,omitempty"`
 }
 
 // A log's policies, a plan's current policy and whether the asked one shortens it, or the entry a set wrote.
@@ -97,7 +99,7 @@ func parseUrRecordRetentionClass(text string) (sidecar.RecordClass, error) {
 // A policy as printed.
 func urRecordRetentionPolicyOf(policy *sidecar.RecordRetentionPolicy) *urRecordRetentionPolicy {
 	printed := &urRecordRetentionPolicy{
-		Class: policy.Class.String(), KeepDays: policy.KeepDays, SearchableDays: policy.SearchableDays, Archive: policy.Archive, Default: policy.Default,
+		Class: policy.Class.String(), KeepDays: policy.KeepDays, SearchableDays: policy.SearchableDays, Archive: policy.Archive, Default: policy.Default, Waits: policy.Waits,
 	}
 	if !policy.Default {
 		entryId := policy.EntryId
@@ -260,6 +262,9 @@ func printUrRecordRetentionPolicy(out interface{ Write([]byte) (int, error) }, p
 	}
 	fmt.Fprintf(out, "  %-12s  keep %s, then %s; searchable %s  (%s)\n", policy.Class, urRecordRetentionDays(policy.KeepDays), after,
 		urRecordRetentionDays(policy.SearchableDays), source)
+	if policy.Waits {
+		fmt.Fprintf(out, "  %-12s  nothing expires: a newer policy was not checked on this device; set the policy again\n", "")
+	}
 }
 
 // A count of days an option holds: absent is 0.

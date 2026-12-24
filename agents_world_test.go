@@ -29,6 +29,8 @@ type testAgentsVersion struct {
 	removed bool
 	created bool
 	data    []byte
+	// the authorization pin its push was signed at
+	authVersion uint64
 	// the push's sealed provenance: the run's bit and the agent it names; noProvenance where evs gives none
 	tainted      bool
 	agentId      *Id
@@ -71,6 +73,7 @@ func (self *testAgentsRepo) putAs(signer Id, path string, data []byte, tainted b
 	self.paths[path] = append(self.paths[path], &testAgentsVersion{
 		version: version, pushId: NewId(), signer: signer, time: self.world.now(), removed: data == nil,
 		created: newest == nil || newest.removed, data: bytes.Clone(data), tainted: tainted, agentId: agent,
+		authVersion: self.world.authVersion,
 	})
 	self.world.notifyWithLock(self.repoId, path)
 	return version
@@ -89,17 +92,18 @@ func (self *testAgentsRepoAs) History(ctx context.Context, args *EvsReadArgs) (*
 	if len(versions) == 0 {
 		return nil, ErrEvsPathAbsent
 	}
-	history := &EvsHistory{Path: args.Path, HeadVersion: versions[len(versions)-1].version, Whole: true}
-	for i := len(versions) - 1; 0 <= i; i -= 1 {
-		version := versions[i]
-		history.Versions = append(history.Versions, &EvsHistoryVersion{
+	listed := []*EvsHistoryVersion{}
+	for _, version := range versions {
+		listed = append(listed, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Time: version.time,
-			Removed: version.removed, Created: version.created,
+			Removed: version.removed, Created: version.created, AuthVersion: version.authVersion,
 		})
-		if args.NewestLife && version.created {
-			break
-		}
 	}
+	history := testVaultHistory(listed, args)
+	if created := slices.IndexFunc(history.Versions, func(version *EvsHistoryVersion) bool { return version.Created }); args.NewestLife && 0 <= created {
+		history.Versions = history.Versions[:created+1]
+	}
+	self.repo.world.versionReadCount += len(history.Versions)
 	return history, nil
 }
 
@@ -107,6 +111,7 @@ func (self *testAgentsRepoAs) ReadHead(ctx context.Context, args *EvsReadArgs, o
 	version := func() *testAgentsVersion {
 		self.repo.world.stateLock.Lock()
 		defer self.repo.world.stateLock.Unlock()
+		self.repo.world.byteReadCount += 1
 		for _, version := range self.repo.paths[args.Path] {
 			if (args.Version == 0 && version == self.repo.newest(args.Path)) || version.version == args.Version {
 				return version
@@ -322,6 +327,10 @@ type testAgentCardsWorld struct {
 	labelKey        *AgentRepoLabelKey
 	writeRefused    map[Id]bool
 	writeCount      int
+	// the versions listed and the contents read by every device so far, and the pin the next version is signed at
+	versionReadCount int
+	byteReadCount    int
+	authVersion      uint64
 	// how many of the next writes land and lose their answers
 	loseAnswers int
 	beforeWrite func()

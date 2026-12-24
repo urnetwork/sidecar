@@ -1,6 +1,6 @@
 // The managed Google plan's terminal-only sign-in relay (§46.6).
 // No code is read from arguments, environment, standard input or a file.
-package main
+package cli
 
 import (
 	"context"

@@ -40,6 +40,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 )
 
 // The account's settings (QD-702), each default set only by DefaultComputeChutesUsdcSettings. An account reads its
@@ -58,6 +59,12 @@ type ComputeChutesUsdcSettings struct {
 	// The retry time a capacity refusal carries: 30 seconds, as the direct path's provider refusals carry
 	// (ComputeBrokerSettings.DirectCapacityRetryAfter). It must be positive.
 	CapacityRetryAfter time.Duration
+	// The most one network's open calls may hold at their worst case, in the account's unit; one call is always let
+	// through (owner decision 1266). 0, the default, sets no share: compute_gamma.yml's day_max_usd and
+	// network_open_percent give gamma's.
+	NetworkOpenUnits int64
+	// The retry time that refusal carries: 10 seconds, about a short answer's length. It must be positive.
+	NetworkRetryAfter time.Duration
 }
 
 // The defaults, a new value each call: no account configured.
@@ -65,6 +72,7 @@ func DefaultComputeChutesUsdcSettings() *ComputeChutesUsdcSettings {
 	return &ComputeChutesUsdcSettings{
 		BalanceMaxAge:      2 * time.Hour,
 		CapacityRetryAfter: 30 * time.Second,
+		NetworkRetryAfter:  10 * time.Second,
 	}
 }
 
@@ -75,6 +83,9 @@ func (self *ComputeChutesUsdcSettings) Validate() error {
 	}
 	if self.CapacityRetryAfter <= 0 {
 		return fmt.Errorf("chutes usdc: the capacity retry time %s is not positive", self.CapacityRetryAfter)
+	}
+	if self.NetworkOpenUnits < 0 || self.NetworkRetryAfter <= 0 {
+		return fmt.Errorf("chutes usdc: a network's share %d is negative or its retry time %s is not positive", self.NetworkOpenUnits, self.NetworkRetryAfter)
 	}
 	return nil
 }
@@ -88,6 +99,8 @@ const (
 	ComputeChutesUsdcCapacityAccount = "account"
 	// capacity: no balance of the account is newer than BalanceMaxAge.
 	ComputeChutesUsdcCapacityAccountStale = "account_stale"
+	// held: the network's own open calls hold its share of the account, so another of them has to end first.
+	ComputeChutesUsdcHeldNetwork = sidecar.InferHeldNetworkCalls
 	// invalid: the call names no request id.
 	ComputeChutesUsdcInvalidRequest = "request"
 	// invalid: the request id was reserved before, whether or not it was settled or released since.
@@ -99,6 +112,8 @@ var (
 	errComputeUsdcRequestReserved = errors.New("compute usdc: the request is reserved already")
 	// No open reservation stands for the request.
 	errComputeUsdcRequestNotReserved = errors.New("compute usdc: no reservation stands for the request")
+	// The network's open reservations leave no room for the call in its share.
+	errComputeUsdcNetworkShare = errors.New("compute usdc: the network's open reservations fill its share")
 	// No store is installed: no durable records exist for the account.
 	errComputeChutesUsdcNoStore = errors.New("chutes usdc: no account store is installed")
 )
@@ -109,9 +124,12 @@ var (
 type computeChutesUsdcStore interface {
 	// Reads account's newest balance and its exposure, asks check, and where check answers nil records units reserved
 	// under requestId. errComputeUsdcRequestReserved where requestId was reserved before, settled, released or open;
-	// else check's error, writing nothing.
+	// check's error; or errComputeUsdcNetworkShare where the open reservations of share's network leave no room in it,
+	// nil for no share. An error writes nothing.
 	reserve(ctx context.Context, account computeUsdcAccountRef, requestId operator.Id, units computeUsdcUnits,
-		check func(balance *computeUsdcBalance, exposure computeUsdcExposure) error) error
+		share *model.ComputeUsdcNetworkShare, check func(balance *computeUsdcBalance, exposure computeUsdcExposure) error) error
+	// Whether share leaves no room for units more now. Reserves nothing.
+	networkFull(ctx context.Context, account computeUsdcAccountRef, share *model.ComputeUsdcNetworkShare, units computeUsdcUnits) (bool, error)
 	// Asks reconcile, with the store's own lookup of the request each billing id was claimed for, and where it answers
 	// matched claims the charge's billing key for its request and moves the request's reservation to served cost at the
 	// charge's units. A charge above the reservation answers mismatch. A request settled before answers matched again
@@ -195,9 +213,35 @@ func (self computeChutesUsdcGate) qualifiedUnder(ctx context.Context, policy *si
 	return self.qualifiedAt(ctx, policy.Provider(string(ComputeProviderIdChutes)), self.now(), policy.NotAfter())
 }
 
-// Admits one new Chutes call under requestId, reserving units, the call's worst case in the account's unit under its
+// networkId's share of the account, nil where the settings set none.
+func (self *computeChutesUsdcAccount) networkShare(networkId operator.Id) *model.ComputeUsdcNetworkShare {
+	if self.settings.NetworkOpenUnits <= 0 {
+		return nil
+	}
+	return &model.ComputeUsdcNetworkShare{NetworkId: networkId, OpenUnits: self.settings.NetworkOpenUnits}
+}
+
+// The refusal of a call that waits for another of its network's to end.
+func (self *computeChutesUsdcAccount) networkHeld() *ComputeRefusal {
+	return &ComputeRefusal{Code: ComputeRefusalHeld, Reason: ComputeChutesUsdcHeldNetwork, RetryAfter: self.settings.NetworkRetryAfter}
+}
+
+// The refusal of a call of units that has to wait for another of networkId's to end, asked before a device seals
+// anything: nil where it need not or the store does not tell, since admit decides.
+func (self *computeChutesUsdcAccount) waits(ctx context.Context, networkId operator.Id, units computeUsdcUnits) *ComputeRefusal {
+	share := self.networkShare(networkId)
+	if share == nil || self.store == nil {
+		return nil
+	}
+	if full, err := self.store.networkFull(ctx, self.account(), share, units); err != nil || !full {
+		return nil
+	}
+	return self.networkHeld()
+}
+
+// Admits one new Chutes call of networkId under requestId, reserving units, the call's worst case in the account's unit under its
 // price contract: nil once the store holds the reservation, else the refusal, having reserved nothing.
-func (self *computeChutesUsdcAccount) admit(ctx context.Context, requestId operator.Id, units computeUsdcUnits) *ComputeRefusal {
+func (self *computeChutesUsdcAccount) admit(ctx context.Context, networkId operator.Id, requestId operator.Id, units computeUsdcUnits) *ComputeRefusal {
 	capacity := func(reason string) *ComputeRefusal {
 		return &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: reason, RetryAfter: self.settings.CapacityRetryAfter}
 	}
@@ -219,7 +263,7 @@ func (self *computeChutesUsdcAccount) admit(ctx context.Context, requestId opera
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	account := self.account()
-	err := self.store.reserve(ctx, account, requestId, units, func(balance *computeUsdcBalance, exposure computeUsdcExposure) error {
+	err := self.store.reserve(ctx, account, requestId, units, self.networkShare(networkId), func(balance *computeUsdcBalance, exposure computeUsdcExposure) error {
 		// the clock read inside the transaction, so the balance's age is judged when the reservation is written
 		return computeUsdcCheckCapacity(self.gate.now(), self.settings.BalanceMaxAge, account, balance, exposure, units)
 	})
@@ -238,6 +282,8 @@ func (self *computeChutesUsdcAccount) admit(ctx context.Context, requestId opera
 		return capacity(ComputeChutesUsdcCapacityAccountStale)
 	case errors.Is(err, errComputeUsdcRequestReserved):
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeChutesUsdcInvalidRequestReused}
+	case errors.Is(err, errComputeUsdcNetworkShare):
+		return self.networkHeld()
 	default:
 		// a balance or exposure the store answered for another account (errComputeUsdcInput), or a store that did not
 		// answer: the broker cannot tell what the account holds, so it admits nothing

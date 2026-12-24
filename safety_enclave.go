@@ -157,7 +157,9 @@ func (self *approvalEnclaveActor) sameDestination(ctx context.Context, daemon *S
 	if enclave == (Id{}) {
 		return false
 	}
-	read, err := models.enclaves.readAt(ctx, (*enclaveSettingsPlace)(place), enclave)
+	read, err := models.enclaves.readAt(ctx, &enclaveSettingsPlace{
+		authority: place.authority, sidecarId: place.sidecarId, memberId: place.memberId, vaultId: place.vaultId, vault: place.vault,
+	}, enclave)
 	if err != nil || read == nil || read.File == nil {
 		return false
 	}

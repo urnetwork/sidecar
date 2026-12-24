@@ -843,7 +843,7 @@ func (self *EvsRequest) RefuseRepo(refusal *EvsRepoRefusal) {
 		self.Unavailable(nil)
 		return
 	}
-	self.Refuse(&protocol.EvsRefusalReply{Code: refusal.Code, MovedTo: refusal.MovedTo})
+	self.Refuse(&protocol.EvsRefusalReply{Code: refusal.Code, MovedTo: refusal.MovedTo, RetryAfterMs: uint32(refusal.RetryAfter.Milliseconds())})
 }
 
 // Notes ref ids for evs-7's line.

@@ -6,7 +6,7 @@
 // answers the end whatever else was ready. The proof is sidecartest.EndingClock, which ends the context as a wait's
 // timer fires, over 64 rounds.
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,5 +1,5 @@
 // Resolve the Linux command path for persistent settings (DESIGN-COMPUTE §45.6).
-package main
+package cli
 
 import (
 	"os"

@@ -98,7 +98,11 @@ func gitWritePackIndex(out io.Writer, rows []gitPackIndexRow, packSum [sha1.Size
 // git's name hash (pack-objects.h's pack_name_hash): the last 16 characters weigh, the last most, so files of one
 // name or extension sort together.
 func gitPackNameHash(name []byte) uint32 {
-	hashed := uint32(0)
+	return gitPackNameHashFrom(0, name)
+}
+
+// The name hash of a path whose beginning hashes to hashed and which goes on with name.
+func gitPackNameHashFrom(hashed uint32, name []byte) uint32 {
 	for _, c := range name {
 		if c == ' ' || '\t' <= c && c <= '\r' {
 			continue

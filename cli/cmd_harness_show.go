@@ -9,7 +9,7 @@
 // run's text goes only to a terminal: off one, the daemon answers stubs alone, each node's place, type and size with
 // no text, so an agent's shell that runs ur reads none of it.
 
-package main
+package cli
 
 import (
 	"context"

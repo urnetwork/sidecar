@@ -134,10 +134,19 @@ func TestAwaitIdentityAnswersAtTheUnlock(t *testing.T) {
 		t.Fatalf("an open keychain: %v", err)
 	}
 
+	// a lock takes the keys and leaves the ids, which are no secret
 	instance.Lock()
-	if err := running.WaitSettled(ctx); err != nil || running.Identity() != nil {
+	if err := running.WaitSettled(ctx); err != nil || running.Status().State != SidecarStateLocked || running.Identity() == nil {
 		t.Fatalf("a keychain locked again: %+v, %v", running.Status(), err)
 	}
+	if err := running.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
+
+	// one that closes while a caller waits for its first unlock
+	running = newTestRunningSidecar(t, newInstanceOn(t, first.backend, newFakeKeyStore()), &first.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	running.sidecarApi.setTransport(first.api)
 	waiting = wait()
 	if err := running.CloseAndWait(ctx); err != nil {
 		t.Fatal(err)

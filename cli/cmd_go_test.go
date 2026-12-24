@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur go (cmd_go.go) over a stand-in compiler, and its module downloads (cmd_go_modules.go) through a test daemon whose
 // session leads to a stand-in proxy: goapp's own tests hold the build itself.
@@ -337,6 +337,40 @@ func TestUrGoBuildSaysWhatIsMissing(t *testing.T) {
 	want := "main.go:3:8: no module in go.mod has the package text.example/fold\nur go build --add-modules adds the modules that are missing.\n"
 	if !strings.HasPrefix(stderr.String(), want) {
 		t.Errorf("printed %q", stderr)
+	}
+}
+
+// An app's own toolchain comes before one beside its program, and is told by its manifest and its compiler's file.
+func TestUrGoDaemonOpensTheAppsToolchain(t *testing.T) {
+	setTestUrGoToolchain(t, &testUrGoRunner{})
+	t.Cleanup(func() { urInAppArgs.Store(nil) })
+	urInAppArgs.Store(&sidecar.InAppDaemonArgs{})
+	if folder, err := urInAppGoAppsFolder(); err != nil || !filepath.IsAbs(folder) || filepath.Base(folder) != "go-apps" {
+		t.Errorf("beside the app's program: %q, %v", folder, err)
+	}
+	helperDirectory := t.TempDir()
+	folder := filepath.Join(helperDirectory, "go-apps")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	urInAppArgs.Store(&sidecar.InAppDaemonArgs{HelperDirectory: helperDirectory})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if builder, err := newUrGoAppBuilder(ctx, &sidecar.Sidecar{}, t.TempDir()); builder != nil || err != nil {
+		t.Errorf("an app without the compiler: %v, %v", builder, err)
+	}
+	manifest := strings.Replace(testUrGoManifest, `"packages"`, `"wasmTool":{"file":"go-tool.wasm"},"packages"`, 1)
+	for name, content := range map[string]string{"manifest.json": manifest, "go-tool.wasm": "no program"} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	builder, err := newUrGoAppBuilder(ctx, &sidecar.Sidecar{}, t.TempDir())
+	if err != nil || builder == nil {
+		t.Fatalf("an app with the compiler: %v, %v", builder, err)
+	}
+	if _, err := builder.BuildGoApp(ctx, &sidecar.GoAppBuildRun{Source: fstest.MapFS{"main.go": {Data: []byte(testUrGoMain)}}}); err == nil {
+		t.Error("the compiler beside ur was taken")
 	}
 }
 

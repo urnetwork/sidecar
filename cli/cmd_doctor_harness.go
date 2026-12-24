@@ -1,6 +1,6 @@
 // A repair is an install planned from the release's template and the original scope. A changed config alone
 // can never become a new seal. Competing entries are diagnosed independently and remain the person's.
-package main
+package cli
 
 import (
 	"context"

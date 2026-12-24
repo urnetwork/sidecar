@@ -2,7 +2,7 @@
 // answers: and sign-in at the TLS edge's flags (owner decisions 811 to 813), their refusals, the routes and invites
 // sent only after the person's yes on /dev/tty, a non-writer's publish going on, --rules and --status's sign-in lines.
 
-package main
+package cli
 
 import (
 	"context"

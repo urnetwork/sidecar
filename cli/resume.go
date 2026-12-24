@@ -10,7 +10,7 @@
 // cap their own waits at device.BridgeSettings.ClockCheckInterval, on in the daemon's bridge settings, and the daemon
 // runs the core's checks at that same interval (runClockCap), so one interval caps both.
 
-package main
+package cli
 
 import (
 	"context"

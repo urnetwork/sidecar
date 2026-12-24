@@ -2,7 +2,7 @@
 // offline since a time; a receiver it is not paired with, named by a short id, or none listed. No line names the
 // receiver's whole id.
 
-package main
+package cli
 
 import (
 	"strings"

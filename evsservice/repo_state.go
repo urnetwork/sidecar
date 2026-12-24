@@ -32,6 +32,8 @@ type EvsRepoRefusal struct {
 	Reason string
 	// MOVED's destination mode, as repo/ names it (§11.12's Migration).
 	MovedTo protocol.EvsStoreMode
+	// BUSY's wait where it is known, else 0.
+	RetryAfter time.Duration
 }
 
 // The code and why.

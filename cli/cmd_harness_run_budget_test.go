@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur harness --run-budget (the root's harness_run_budget.go): the flag reaches the daemon's harness.agent as the new
 // agent's run budget, and the view opens as it does without it. Synthetic values only.

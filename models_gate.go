@@ -42,6 +42,9 @@ const (
 	ComputeModelRuleTeeOnly ComputeModelRule = "tee_only"
 	// The person's allow.
 	ComputeModelRuleAllow ComputeModelRule = "allow"
+	// The person's settings, which a device that counts no longer wrote last and which aren't known to their end: they
+	// wait for the person's answer (models_member_unconfirmed.go).
+	ComputeModelRuleToConfirm ComputeModelRule = "settings_to_confirm"
 )
 
 // A model the gate refuses: ComputeModelRefusedError says by which rule.
@@ -102,9 +105,12 @@ type ComputeModelGate struct {
 	teeOnly              bool
 	// nil allows every model
 	allow []string
-	// the key did not read, and nothing is allowed
+	// the key did not read, and nothing is allowed; or it waits for the person's answer, and why
 	unreadable bool
-	infer      *InferSettings
+	toConfirm  string
+	// only how calls leave this device waits, so a local model runs
+	localRuns bool
+	infer     *InferSettings
 }
 
 // The gate over the network's floor and providers, nil for CO-18's defaults, and the person's key as read, nil for the
@@ -120,7 +126,10 @@ func NewComputeModelGate(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 	gate.residency = network.Residency != ""
 	gate.unsupportedResidency = gate.residency && !network.ResidencyEnforced
 	if key != nil {
-		gate.unreadable = key.Unreadable
+		gate.unreadable = key.Unreadable && !(key.ToConfirm && key.LocalRuns)
+		if key.ToConfirm {
+			gate.toConfirm, gate.localRuns = key.Reason, key.LocalRuns
+		}
 		if key.Key != nil {
 			gate.teeOnly = key.Key.TeeOnly
 			gate.residency = gate.residency || key.Key.Residency != ""
@@ -170,11 +179,13 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+parsed.Provider)
 		case label == ComputeLabelNone && slices.Contains(self.directPaused, parsed.Provider):
 			return refuse(ComputeModelRuleProviderPaused, parsed.Provider+" is paused for your network")
-		case self.teeOnly && !label.Meets(ComputeLabelAp):
-			return refuse(ComputeModelRuleTeeOnly, "tee_only allows TEE models alone")
 		}
 	}
 	switch {
+	case self.toConfirm != "" && !(local && self.localRuns):
+		return refuse(ComputeModelRuleToConfirm, self.toConfirm)
+	case !local && self.teeOnly && !label.Meets(ComputeLabelAp):
+		return refuse(ComputeModelRuleTeeOnly, "tee_only allows TEE models alone")
 	case self.unreadable:
 		return refuse(ComputeModelRuleAllow, "the models key does not read")
 	case self.allow == nil:

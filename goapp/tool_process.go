@@ -75,8 +75,8 @@ func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*To
 	command.Dir = callDirectory
 	// not nil, which would hand on this process's own
 	command.Env = []string{}
-	stdout := &limitedBuffer{maxByteCount: self.settings.ToolOutputMaxByteCount}
-	stderr := &limitedBuffer{maxByteCount: self.settings.ToolOutputMaxByteCount}
+	stdout := &ToolOutput{MaxByteCount: self.settings.ToolOutputMaxByteCount}
+	stderr := &ToolOutput{MaxByteCount: self.settings.ToolOutputMaxByteCount}
 	command.Stdout, command.Stderr = stdout, stderr
 	command.WaitDelay = time.Second
 	err = command.Run()
@@ -88,7 +88,7 @@ func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*To
 		// it didn't start, or a signal ended it
 		return nil, fmt.Errorf("Go's %s: %w", call.Arguments[0], err)
 	}
-	result := &ToolResult{ExitCode: command.ProcessState.ExitCode(), Stdout: stdout.content, Stderr: stderr.content, PathOutputs: map[string][]byte{}}
+	result := &ToolResult{ExitCode: command.ProcessState.ExitCode(), Stdout: stdout.Content, Stderr: stderr.Content, PathOutputs: map[string][]byte{}}
 	for _, name := range call.OutputPaths {
 		outputPath, err := toolFilePath(callDirectory, name)
 		if err != nil {
@@ -135,13 +135,14 @@ func (self *ProcessToolRunner) place(callDirectory string, name string, file *To
 	return errors.Join(err, placed.Close())
 }
 
-// Keeps the first maxByteCount bytes and takes the rest without keeping it, so a tool never waits on a full pipe.
-type limitedBuffer struct {
-	content      []byte
-	maxByteCount int
+// What a runner keeps of one of a tool's two output streams: the first MaxByteCount bytes. It takes the rest without
+// keeping it, so a tool never waits on a full pipe.
+type ToolOutput struct {
+	Content      []byte
+	MaxByteCount int
 }
 
-func (self *limitedBuffer) Write(content []byte) (int, error) {
-	self.content = append(self.content, content[:min(len(content), max(0, self.maxByteCount-len(self.content)))]...)
+func (self *ToolOutput) Write(content []byte) (int, error) {
+	self.Content = append(self.Content, content[:min(len(content), max(0, self.MaxByteCount-len(self.Content)))]...)
 	return len(content), nil
 }

@@ -113,6 +113,7 @@ func newTestActWorld(t *testing.T, changes ...func(world *testActWorld, args *Ha
 	}
 	self.harnessTestWorld = newHarnessTestWorld(t, nil, self.tools, args)
 	self.journal.isStrict = true
+	self.harness.runReader = &harnessTestRunReader{journal: self.journal}
 	// the approvals and the run read one clock
 	self.clock.stateLock.Lock()
 	self.clock.now = approval.clock.Now()
@@ -140,11 +141,34 @@ func (self *testActWorld) idleOf(agent HarnessAgent) {
 	}
 }
 
-// The model's next answers. What a turn that ended early left of the last ones is gone.
+// The model's next answers to the keeper. What a turn that ended early left of the last ones is gone.
 func (self *testActWorld) script(calls ...*harnessScriptedCall) {
+	self.scriptOf(self.keeper, calls...)
+}
+
+// The model's next answers to agent. Any other, as the keeper that is told how its child's turn ended, has nothing to add.
+func (self *testActWorld) scriptOf(agent HarnessAgent, calls ...*harnessScriptedCall) {
 	self.router.stateLock.Lock()
 	defer self.router.stateLock.Unlock()
-	self.router.calls = slices.Clone(calls)
+	self.router.scriptedId, self.router.calls = agent.Id(), slices.Clone(calls)
+}
+
+// The person lets the mail of request go, and agent has heard that it went out.
+func (self *testActWorld) letGo(request *StoredApprovalRequest, agent HarnessAgent) {
+	self.t.Helper()
+	sent := self.sent()
+	self.scriptOf(agent, harnessTextCall("It went out."))
+	self.approve(request)
+	evsTestAwait(self.t, "the approved mail goes out", func() bool { return self.sent() == sent+1 })
+	self.idleAfter(agent)
+}
+
+// Waits until agent has heard of each act that the person decided on, and rests.
+func (self *testActWorld) idleAfter(agent HarnessAgent) {
+	self.t.Helper()
+	agent.(*harnessAgent).parkedWorkers.Wait()
+	self.idleOf(agent)
+	self.idle()
 }
 
 // The person asks for the mail to recipient, and the agent's model calls the tool once. A later answer of the model is only text.
@@ -156,10 +180,12 @@ func (self *testActWorld) ask(recipient string) {
 func (self *testActWorld) askOf(agent HarnessAgent, recipient string) {
 	self.t.Helper()
 	self.calls += 1
-	self.script(harnessToolsCall([3]string{fmt.Sprintf("call-%d", self.calls), self.tool.Name(), fmt.Sprintf(`{"to":%q}`, recipient)}),
+	self.scriptOf(agent, harnessToolsCall([3]string{fmt.Sprintf("call-%d", self.calls), self.tool.Name(), fmt.Sprintf(`{"to":%q}`, recipient)}),
 		harnessTextCall("Here."))
 	harnessPromptIdle(self.t, agent, "Send it to "+recipient)
 	self.idleOf(agent)
+	// a child's turn that ended has woken it
+	self.idle()
 }
 
 // The keeper launches an agent, which nobody has asked for anything yet.
@@ -353,10 +379,7 @@ func TestHarnessRestartDoesNoActTwiceUnasked(t *testing.T) {
 			world.wantSent(1, "nobody has decided")
 			request := world.wantAsked(protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT, c.isSame)
 
-			world.script(harnessTextCall("It went out."))
-			world.approve(request)
-			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 2 })
-			world.idle()
+			world.letGo(request, world.keeper)
 
 			// the open act is settled: the standing grant counts again
 			world.ask("carol@example.test")
@@ -515,10 +538,7 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			}
 			world.ask("ada@example.test")
 			world.wantSent(0, "nobody has decided")
-			world.script(harnessTextCall("It went out."))
-			world.approve(waiting(1))
-			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
-			world.idle()
+			world.letGo(waiting(1), world.keeper)
 			world.ask("bob@example.test")
 			world.wantSent(1, "another act, and nobody has decided on it")
 			waiting(2)

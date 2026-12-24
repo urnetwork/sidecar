@@ -2,7 +2,7 @@
 // reads anything, a refused taint reading nothing; a run's text prints only to a terminal, off one the daemon is asked
 // for stubs and the view prints each node's and message's place and size alone; and --call names a call from 1.
 
-package main
+package cli
 
 import (
 	"context"

@@ -13,7 +13,7 @@
 // rebind's signer, last (g0-recheck-2-compromise-rebind-backups #1): each is revoked with ur devices revoke
 // --compromise, which is CORE-M3-04's.
 
-package main
+package cli
 
 import (
 	"context"

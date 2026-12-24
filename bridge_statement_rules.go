@@ -1797,7 +1797,7 @@ func (self *ConfigState) CheckBridgeApproval(statement *BridgeLogStatement, body
 		return nil, errors.New("an approval with no decision")
 	}
 	payloadSha256 := bound.PayloadSha256()
-	spendCheck := self.aclSpendCheck()
+	spends := &aclSpendAsk{check: self.aclSpendCheck()}
 	facts := &BridgeApprovalFacts{Uses: math.MaxUint32, NotAfterMs: math.MaxInt64}
 	approvers := []Id{}
 	var first *protocol.ApprovalDecision
@@ -1824,7 +1824,7 @@ func (self *ConfigState) CheckBridgeApproval(statement *BridgeLogStatement, body
 		case decisionBody.GetNotAfterMillis()+aclDecisionSkewMs < statement.TimeMs:
 			return nil, errors.New("a decision expired before the entry")
 		}
-		if err := spendCheck.Spendable(acl, decision, bound, statement.Signer, self.Pin(), aclTime(statement.TimeMs)); err != nil {
+		if err := spends.Spendable(acl, decision, bound, statement.Signer, self.Pin(), aclTime(statement.TimeMs)); err != nil {
 			return nil, err
 		}
 		if first == nil {
@@ -1833,6 +1833,9 @@ func (self *ConfigState) CheckBridgeApproval(statement *BridgeLogStatement, body
 		approvers = append(approvers, approver)
 		facts.Uses = min(facts.Uses, max(1, decisionBody.GetUses()))
 		facts.NotAfterMs = min(facts.NotAfterMs, decisionBody.GetNotAfterMillis())
+	}
+	if spends.unbuilt != nil {
+		return nil, spends.unbuilt
 	}
 	facts.ApprovalId = Id(first.GetApprovalId())
 	ruleId := BridgeRuleId(ApprovalEffectKey(facts.ApprovalId, action.ActionId(facts.ApprovalId)))

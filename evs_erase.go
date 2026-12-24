@@ -100,8 +100,11 @@ type EvsErasure struct {
 	Complete bool
 	// Flagged COMPLETION: it destroyed nothing (QD-1137).
 	Completion bool
-	Keys       []*EvsErasedKey
-	Note       []byte
+	// Nothing says that the eraser was the repo's admin when it signed (evs_erase_judged.go): what the ERASE names is
+	// not this device's to destroy.
+	Unchecked bool
+	Keys      []*EvsErasedKey
+	Note      []byte
 
 	// the versions of one path whose every key is gone, as its note says (evs_erase_versions.go)
 	stretch *evsErasedStretch
@@ -308,16 +311,29 @@ func (self *EvsRepo) postErase(ctx context.Context, attempt *evsPushAttempt) (*p
 	return reply, nil
 }
 
-// The repo's committed ERASEs after afterVersion of its erasure ref, oldest first, each with its erased keys and its
-// note opened: see the file header's read row.
-func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
-	refId := EvsErasureRefId(self.repoId)
-	head, err := self.readHeadAlone(ctx, refId, true)
+// The erasure ref's head and its statements from the first, with the versions of the ERASEs that don't count in full
+// (evs_erase_judged.go); no statements where the head is at afterVersion or below.
+func (self *EvsRepo) walkErasures(ctx context.Context, afterVersion uint64) (*EvsVerifiedHead, []*EvsVerifiedStatement, map[uint64]bool, error) {
+	head, err := self.readHeadAlone(ctx, EvsErasureRefId(self.repoId), true)
 	if err != nil || head.Version <= afterVersion {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	walked, err := self.client.verifier.walkToHead(ctx, head)
 	if err != nil {
+		return nil, nil, nil, err
+	}
+	unchecked, err := self.uncheckedErasures(walked)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return head, walked, unchecked, nil
+}
+
+// The repo's committed ERASEs after afterVersion of its erasure ref, oldest first, each with its erased keys and its
+// note opened: see the file header's read row.
+func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
+	head, walked, unchecked, err := self.walkErasures(ctx, afterVersion)
+	if err != nil || walked == nil {
 		return nil, err
 	}
 	// each ERASE read, by its index in walked, an earlier one read only where a completion needs it
@@ -333,18 +349,16 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 		read[index] = erasure
 		return erasure, nil
 	}
-	isErase := func(statement *EvsVerifiedStatement) bool {
-		return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0
-	}
 	erasures := []*EvsErasure{}
 	for index, statement := range walked {
-		if statement.Version <= afterVersion || !isErase(statement) {
+		if statement.Version <= afterVersion || !evsIsErase(statement) {
 			continue
 		}
 		erasure, err := readAt(index)
 		if err != nil {
 			return nil, err
 		}
+		erasure.Unchecked = unchecked[statement.Version]
 		if erasure.Completion {
 			// QD-1137's readers: a completion ends its erasure only where an earlier ERASE of the erasure named each
 			// key it names; else it completes nothing
@@ -353,7 +367,7 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 				unnamed[*key] = true
 			}
 			for earlier := index - 1; 0 <= earlier && 0 < len(unnamed); earlier -= 1 {
-				if !isErase(walked[earlier]) {
+				if !evsIsErase(walked[earlier]) {
 					continue
 				}
 				named, err := readAt(earlier)
@@ -435,12 +449,14 @@ func (self *EvsRepo) erasureNoteOf(ctx context.Context, head *EvsVerifiedHead, s
 
 // The repo's erasures as this device sees them from evs's state (§18.5, §11.12's reconcile row): one per erasure the
 // committed ERASEs name, done while its newest applicable ERASE completes it, stalled 25 h after the newest ERASE, else
-// rewriting. Erasures with no committed ERASE yet, a crash before the first, are their devices' journals'.
+// rewriting. Erasures with no committed ERASE yet, a crash before the first, are their devices' journals'. One this
+// device can't vouch for is none it runs (evs_erase_judged.go).
 func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	erasures, err := self.ReadErasures(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
+	erasures = evsErasuresJudged(erasures)
 	now := self.client.clock.Now()
 	byId := map[Id]*SidecarErasure{}
 	last := map[Id]time.Time{}

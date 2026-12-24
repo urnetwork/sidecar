@@ -355,8 +355,8 @@ modules:
     leg: [client, engine, cli, test]
   - module: github.com/tetratelabs/wazero
     spdx: Apache-2.0
-    reason: runs a Go app's .wasm file on a desktop and on a cloud computer, behind cli/goappengine (DESIGN-COMPUTE §58.2), at v1.12.0. No phone and no page links it, which cli/goappengine/phone.go holds; read from its LICENSE
-    leg: [cli]
+    reason: runs a Go app's .wasm file on a desktop and on a cloud computer, behind goappengine (DESIGN-COMPUTE §58.2), at v1.12.0. No phone, no page and no network extension links it, which check holds; read from its LICENSE
+    leg: [client, cli, test]
   - module: github.com/theodorsm/covert-dtls
     spdx: MIT
     reason: connect's DTLS fingerprints

@@ -76,6 +76,49 @@ func (self *testConfigNet) cosign(signer testConfigDevice, proposalId []byte) Co
 	return self.post(signer, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{Header: self.header(), ProposalId: proposalId})
 }
 
+// An entry carries its own statement, or the proposal its cosign completed, and no other's, for a log that applied it, for
+// one restored from what that keeps, and for a statement alone once the entry itself is gone.
+func TestAnEntryCarriesItsOwnStatementAlone(t *testing.T) {
+	team := newTestConfigTeam(t)
+	member, phone := team.consentedMember("m")
+	laptop, tablet := team.device("m laptop", member), team.device("m tablet", member)
+	team.admitDevice(phone, laptop, 0)
+	team.admitDevice(phone, tablet, 0)
+	lost := bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST
+	first := team.mustPost(phone, bridge.SignedType_SIGNED_SIDECAR_REVOKE, team.revocation(laptop, lost))
+	second := team.mustPost(phone, bridge.SignedType_SIGNED_SIDECAR_REVOKE, team.revocation(tablet, lost))
+	_, openId := team.propose(team.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, team.revocation(team.adminC, lost))
+	_, proposalId := team.propose(team.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, team.revocation(team.adminC, lost))
+	third := team.cosign(team.adminB, proposalId)
+	if row := team.log.State().SidecarRow(team.adminC.sidecarId); row.GetRevokedAt() != third.Pin.GetVersion() {
+		t.Fatalf("admin c was removed at %d, %v", row.GetRevokedAt(), third.Refusal)
+	}
+	restored, err := RestoreConfigLog(testConfigLogSettings(), team.log.Retained(), team.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string, log *ConfigLog, held []ConfigVerdict) {
+		t.Helper()
+		ids := [][sha256.Size]byte{first.StatementId, second.StatementId, [sha256.Size]byte(proposalId), [sha256.Size]byte(openId)}
+		for i, verdict := range []ConfigVerdict{first, second, third} {
+			for j, id := range ids {
+				want := i == j && slices.ContainsFunc(held, func(one ConfigVerdict) bool { return one.StatementId == verdict.StatementId })
+				if got := log.entryCarries(verdict.Pin.GetVersion(), id); got != want {
+					t.Errorf("%s: entry %d and statement %d: %t", label, i, j, got)
+				}
+			}
+		}
+	}
+	check("the log that applied them", team.log, []ConfigVerdict{first, second, third})
+	check("a log restored", restored, []ConfigVerdict{first, second, third})
+	team.fold(team.owner, team.n, 2)
+	team.fold(team.owner, team.n, 3)
+	if team.log.keptEntry(third.Pin.GetVersion()) != nil {
+		t.Fatal("the entries are still kept")
+	}
+	check("the entries gone", team.log, []ConfigVerdict{first, second})
+}
+
 // k is 1 whenever n <= 2, 2 by default from n = 3, and the AdminSet's threshold when set.
 func TestThresholdDefaultsAndTheForcedOne(t *testing.T) {
 	net := newTestConfigNet(t)

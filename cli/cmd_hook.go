@@ -20,7 +20,7 @@
 // daemon answering, a refusal, an answer past the bound or a failed call. A payload that could not be read is not
 // the daemon's to take, so it fails open as before.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -68,6 +68,13 @@ func TestApprovalNoteEverySentenceNamed(t *testing.T) {
 						}
 					}
 				}
+			case *ast.AssignStmt:
+				// an id chosen before the call that says it
+				for _, value := range node.Rhs {
+					if id, ok := value.(*ast.Ident); ok && strings.HasPrefix(id.Name, "ApprovalNote") {
+						used[strings.TrimPrefix(id.Name, "ApprovalNote")] = true
+					}
+				}
 			case *ast.CallExpr:
 				name := ""
 				switch called := node.Fun.(type) {

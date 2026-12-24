@@ -1,5 +1,5 @@
 // A local control socket carrying only synthetic names and queries.
-package main
+package cli
 
 import (
 	"context"

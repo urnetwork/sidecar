@@ -3,7 +3,7 @@
 // migrate's wizard where one waits; and --purge names each store this device holds with its size, offers ur storage
 // export, and deletes nothing until the person confirms the loss, a no or an unreadable store keeping everything.
 
-package main
+package cli
 
 import (
 	"context"

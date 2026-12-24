@@ -6,14 +6,15 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 )
 
 // Erases what the state behind args keeps of deletedNetworkId, in the order of Sidecar.EraseDeletedNetwork: the mark, the
 // sessions' folders, the files. Nothing else may have the state open. signIn is the person who confirmed it, as their
-// sign-in there named them. workspaceDirectory is where the app lets its agents work, "" for the OS's temp directory:
-// only a start of this state would look there again, and none comes.
+// sign-in there named them. workspaceDirectory is where the app lets its agents work where that state has no place for them,
+// "" for the OS's temp directory: only a start of this state would look there again, and none comes.
 //
 // No key is read, so a locked key store holds nothing up. nil once all of it is gone, also where nothing was.
 // ErrSidecarActMode without the person's confirmation, and ErrSidecarOtherMember where the sidecar is another member's,
@@ -69,13 +70,15 @@ func ResumeSidecarStateErase(ctx context.Context, args *SidecarInstanceArgs, wor
 	return true, err
 }
 
-// Removes the folders workspaces.json says the person had erased, as a Harness of this instance would.
+// Removes the folders workspaces.json says the person had erased, as a Harness of this instance would, and where one looks:
+// in the state itself, and in workspaceDirectory for a state that has no place for them.
 func (self *SidecarInstance) removeErasedWorkspaces(ctx context.Context, workspaceDirectory string) error {
 	owners := (&Sidecar{instance: self, log: self.log}).workspaceOwners()
 	if owners == nil || len(owners.erased) == 0 {
 		return nil
 	}
-	sweep := &harnessFolderSweep{parent: (&harnessWorkspaceArgs{Parent: workspaceDirectory}).parent(), owners: owners, left: true, erasedOnly: true}
+	place := &harnessWorkspaceArgs{Parent: cmp.Or(self.workspaceDirectory(), workspaceDirectory)}
+	sweep := &harnessFolderSweep{parent: place.parent(), owners: owners, left: true, erasedOnly: true}
 	_, err := sweep.run(ctx)
 	return err
 }

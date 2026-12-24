@@ -189,6 +189,51 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	}
 }
 
+// A call its network's own open calls hold is tried again at each of the broker's times, past HeldRetryCount, until one
+// has ended, and then answers; past HeldCallsWait the run reports it, offering nothing.
+func TestHarnessWaitsForAnotherCallOfItsNetwork(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		held  int
+		calls int
+		stop  string
+	}{
+		{"a call ends", 6, 7, HarnessStopEnded},
+		// at 0, 10, ... 900 seconds: fifteen minutes hold 91 calls
+		{"none ends", 100, 91, HarnessStopError},
+	} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		start := world.clock.Now()
+		for i := 1; i <= c.held; i += 1 {
+			router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonHeld,
+				HeldBy: InferHeldNetworkCalls, RetryAtMs: start.Add(time.Duration(i) * 10 * time.Second).UnixMilli(), Model: harnessTestModel,
+				Message: "Another call has to end first."}})
+		}
+		router.script(harnessTextCall("done"))
+		agent.Prompt(context.Background(), "go", nil)
+		for i := 1; i < c.calls; i += 1 {
+			<-router.called
+			if err := world.clock.AwaitTimers(context.Background(), 1); err != nil {
+				t.Fatal(err)
+			}
+			world.clock.Advance(10 * time.Second)
+		}
+		<-router.called
+		events := log.until(t, HarnessEventAgentSettled)
+		for _, event := range events {
+			if event.Type == HarnessEventUiRequest {
+				t.Fatalf("%s: a held call offered a choice", c.name)
+			}
+		}
+		if calls := len(router.made()); calls != c.calls || harnessStopReason(events[len(events)-1]) != c.stop {
+			t.Fatalf("%s: %d calls, stop %q", c.name, calls, harnessStopReason(events[len(events)-1]))
+		}
+	}
+}
+
 // BAL's purchase rights as a test fixes them.
 type harnessTestPurchases struct {
 	mayBuy bool

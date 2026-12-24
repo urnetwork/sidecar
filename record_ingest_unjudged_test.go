@@ -426,3 +426,39 @@ func TestRecordEvsStreamsFetchesNoDepositLeftStanding(t *testing.T) {
 		t.Fatalf("requests to open none %d, one %d, all %d", len(noneSent), len(oneSent), len(allSent))
 	}
 }
+
+// Two saved settings after a deposit nobody here keeps the state of its pin. The rows still say that its depositor could
+// file there: one that may today has it taken in, and every device then holds its entries judged. One removed since
+// stands, named once and counted, and nothing of it is lost.
+func TestRecordIngestTakesADepositItsRowsVouchFor(t *testing.T) {
+	world := newTestRecordPastWorld(t)
+	gone := world.device(false)
+	gone.auth = world.network.Running
+	world.network.AdmitDevice(nil, world.memberId, gone.sidecarId, gone.key)
+	world.write(world.helper, 2, "helper")
+	world.write(gone, 1, "gone")
+	standing := world.waitingIds(world.laptop, gone)
+	world.network.Revoke(world.laptop.sidecarId, gone.sidecarId, 0)
+	world.network.SaveConfig()
+	world.network.SaveConfig()
+
+	world.laptop.auth = world.network.Started
+	record := world.laptop.cold()
+	for range 2 {
+		testRecordIngestThrough(t, record, world.testRecordWorld)
+	}
+	if waiting := world.waitingIds(world.laptop, world.helper); len(waiting) != 0 {
+		t.Errorf("%d deposits of a device that may file still wait", len(waiting))
+	}
+	if waiting := world.waitingIds(world.laptop, gone); len(standing) == 0 || !slices.Equal(waiting, standing) {
+		t.Errorf("the removed device's deposits are %v, not %v", waiting, standing)
+	}
+	counts := record.Ingester().StandingDeposits(world.vaultId)
+	if len(counts) != 1 || counts[0].DepositorSidecarId != gone.sidecarId || counts[0].DepositCount != len(standing) {
+		t.Errorf("it counts %+v as standing", counts)
+	}
+	if reasons := world.laptop.alarmReasons(); !slices.Equal(reasons, []sidecar.SidecarRecordAlarm{sidecar.SidecarRecordAlarmDepositUnjudged}) {
+		t.Errorf("it raised %v", reasons)
+	}
+	world.check("a new device", world.start(world.fresh), []string{"helper 1", "helper 2"}, nil)
+}

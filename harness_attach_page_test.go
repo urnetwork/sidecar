@@ -103,6 +103,7 @@ func TestPageAttachDesktopOverCarrier(t *testing.T) {
 	devices := newTestSshDevices(t)
 	core, remote, network := testPageHarnessClient(t, devices)
 	_, _, _, registration := testHarnessManagementHost(t, devices, false)
+	testHarnessAtWork(devices.agent)
 	devices.server.target.viewLog()
 	agent := registration.AgentId
 	if err := devices.server.target.Emit(agent, NewHarnessAgentStartEvent()); err != nil {

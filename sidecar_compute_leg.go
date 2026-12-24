@@ -245,6 +245,11 @@ func (self *Sidecar) startComputeComponents() {}
 // These legs have no Harness or session claims.
 func (self *Sidecar) drainHarnessClaims(ctx context.Context) {}
 
+// No sessions' folders either.
+func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocument, networkId Id) []string {
+	return nil
+}
+
 // No sessions either, so none to end (identity_erase.go).
 func (self *Sidecar) endErasedSessions(ctx context.Context) error { return nil }
 

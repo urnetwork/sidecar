@@ -1,7 +1,7 @@
 // Release templates at the terminal. The gallery needs no daemon. A preview cannot
 // authorize writes. An install binds the preview the person saw to a single tty answer.
 
-package main
+package cli
 
 import (
 	"context"

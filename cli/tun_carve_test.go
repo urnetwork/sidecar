@@ -1,7 +1,7 @@
 // The carve as the platforms follow it (tun_carve.go): one family at a time, and the IPv6 addresses a route may take
 // off the host (QD-971).
 
-package main
+package cli
 
 import (
 	"net/netip"

@@ -315,6 +315,9 @@ func TestScheduledBudgetReachedStops(t *testing.T) {
 		world.runBudgets.room(run.root, harnessRunBudgetTestWorstCase) != 0 {
 		t.Fatal("a refused turn changed the ledger or the run outcome", err)
 	}
+	if reason := programScheduleReasonOf(run.wait(t.Context())); reason != ProgramScheduleReasonBudget {
+		t.Fatal("the schedule doesn't learn that the budget is used up", reason)
+	}
 }
 
 // The taint from the real mail tool precedes both the journal's summary

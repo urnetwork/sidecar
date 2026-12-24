@@ -2,7 +2,7 @@
 // each asks of the daemon, that nothing an outside message says reaches the terminal as a control, that nothing goes out
 // and nobody is blocked without a yes on the terminal, and that a send that waits can be taken back.
 
-package main
+package cli
 
 import (
 	"context"
@@ -41,6 +41,15 @@ type testUrMailTerminalClient struct {
 	changes bool
 	// the last step answers this after it is done
 	finishErr error
+	// where this device's mail is, its own store while nil
+	place *sidecar.MailPlace
+}
+
+func (self *testUrMailTerminalClient) Place(ctx context.Context) (*sidecar.MailPlace, error) {
+	if self.place == nil {
+		return &sidecar.MailPlace{Kind: sidecar.MailPlaceLocal, Online: true}, nil
+	}
+	return self.place, nil
 }
 
 func (self *testUrMailTerminalClient) ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error) {

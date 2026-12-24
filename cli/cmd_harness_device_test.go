@@ -1,6 +1,6 @@
 // Exercise all three device selectors through the real terminal parser
 // and local daemon socket. The remote operations stay on this fake host.
-package main
+package cli
 
 import (
 	"context"

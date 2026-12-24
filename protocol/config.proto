@@ -249,7 +249,8 @@ message ServiceSettings {
   repeated TeamScopeRow team_scopes = 10;  // Team scopes' first bindings, in label order (QD-1163)
   uint32 auth_features = 11;           // the authorization features the network turned on (DESIGN-COMPUTE §16.6;
                                        // owner decision 775): agent_repos 1, compute_policy 2, listeners 4,
-                                       // enclaves 8; bits only accumulate, each on from the first base whose head
+                                       // enclaves 8, implicit_tag_owners 16, mail_rules 32 (the default policies'
+                                       // mail rules); bits only accumulate, each on from the first base whose head
                                        // sets it, and compiled into ProjectionSettings.auth_features
 
   // QD-1587's reviewed inventory (QD-1754, QD-1801): the 32-byte commitment to the head's tags file an Owner's or

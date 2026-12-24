@@ -13,7 +13,7 @@
 // Each answers for one asking and keeps nothing. Where a system cannot ask, or would say yes by itself, it is a
 // refusal with a reason: no file here has a weaker way.
 
-package main
+package cli
 
 import (
 	"context"

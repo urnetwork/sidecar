@@ -882,16 +882,12 @@ func gitWalkStanding(ctx context.Context, open gitObjectOpen, roots []EvsGitOid,
 // missing or does not read, since what it names cannot be told then. A blob is in the map by the tree that names it,
 // true only where it was read.
 func gitWalkReached(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, reached map[EvsGitOid]bool) error {
-	queue := slices.Clone(roots)
-	for 0 < len(queue) {
+	queue := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return reached[oid] }, roots...)
+	for 0 < queue.count() {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		oid := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		if reached[oid] {
-			continue
-		}
+		oid := queue.takeLast()
 		kind, size, content, err := open(ctx, oid)
 		if errors.Is(err, ErrEvsGitObjectMissing) {
 			return fmt.Errorf("%w: an object a root names is missing", ErrGitStoreUnproven)
@@ -920,7 +916,7 @@ func gitWalkReached(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, 
 				switch EvsGitCanonMode(entry.Mode) {
 				case EvsGitModeGitlink:
 				case EvsGitModeDirectory:
-					queue = append(queue, entry.Oid)
+					queue.push(entry.Oid)
 				default:
 					// a tree may call by a blob's mode what is none, so only a read marks it walked
 					reached[entry.Oid] = reached[entry.Oid]
@@ -931,13 +927,14 @@ func gitWalkReached(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, 
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrGitStoreUnproven, err)
 			}
-			queue = append(append(queue, treeOid), parentOids...)
+			queue.push(treeOid)
+			queue.push(parentOids...)
 		case evsGitTagKind:
 			tag, err := EvsGitTagDecode(buffer.Bytes())
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrGitStoreUnproven, err)
 			}
-			queue = append(queue, tag.ObjectOid)
+			queue.push(tag.ObjectOid)
 		}
 	}
 	return nil

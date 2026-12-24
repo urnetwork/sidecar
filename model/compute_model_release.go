@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/urnetwork/connect/releasesig"
 
@@ -39,7 +40,9 @@ const computeModelDraftPinLabel = "urnetwork compute model draft pin "
 
 // The line of a release's sums that names it a release of ur, and its version: the archive every release of ur lists
 // (build/all/ur/artifacts.txt). The same keys sign the apps' releases, whose sums list none.
-var computeModelReleaseArchiveRegex = regexp.MustCompile(`(?m)^[0-9a-f]{64}  (ur-([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)-linux-amd64\.tar\.gz)$`)
+var computeModelReleaseArchiveRegex = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[0-9a-f]{64}  (ur-([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)-linux-amd64\.tar\.gz)$`)
+})
 
 // A release's sums or their signatures refused: past their bounds, not shasum's form, not signed by both release keys,
 // or not a release of ur's.
@@ -177,7 +180,7 @@ func VerifyComputeModelReleaseSums(files *ComputeModelReleaseFiles, releaseKeys 
 			settings.ReleaseSumsMaxByteCount, settings.ReleaseSignatureMaxByteCount)
 	}
 	// read before anything is verified, but only as what the check is then held to: these same sums must be signed
-	archive := computeModelReleaseArchiveRegex.FindSubmatch(sums)
+	archive := computeModelReleaseArchiveRegex().FindSubmatch(sums)
 	if archive == nil {
 		return nil, fmt.Errorf("%w: %w: it lists no archive of ur", ErrComputeModelReleaseRefused, errComputeModelReleaseSignature)
 	}

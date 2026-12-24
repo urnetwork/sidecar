@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"testing/iotest"
 
@@ -165,5 +166,19 @@ func TestFirstConfigDraftRestoresItsBridgeBlock(t *testing.T) {
 	head, err = team.restoreHead(retry)
 	if err != nil || !bytes.Equal(head.File(ConfigHeadBridgeBlockPath), kept) || string(head.File(ConfigHeadPolicyPath)) != "{}" {
 		t.Fatalf("a Team's retry: %v", err)
+	}
+	// a file that policies have only since a later release is none of the sealed head's, and a draft with no policy is broken
+	for _, path := range aclSaveHeadPaths {
+		if path == ConfigHeadPolicyPath {
+			continue
+		}
+		delete(policyFiles, path)
+		if head, err = team.restoreHead(retry); err != nil || slices.Contains(head.Paths(), path) || string(head.File(ConfigHeadPolicyPath)) != "{}" {
+			t.Errorf("a Team's draft from before %s: %v", path, err)
+		}
+	}
+	delete(policyFiles, ConfigHeadPolicyPath)
+	if _, err := team.restoreHead(retry); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Errorf("a Team's draft without its policy: %v", err)
 	}
 }

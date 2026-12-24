@@ -11,6 +11,8 @@
 //	members.invite.forget    Confirm: erases one
 //	members.joins.take       every join api lists now, each with its admission item or why it has
 //	                         none. The app sends it as it reads, so it is no act of the person's; it signs nothing
+//	members.joins.read       the same for `ur`, which has no sign-in to read them with: the daemon reads the joins of its
+//	                         own member's invites by the device's credential, and takes them
 //	members.join.ask         Confirm: the invited person's own device asks to be let in, with the link they were sent
 //	members.join.state       whether the log let it in, whether it asked and still waits, and its own safety number, which
 //	                         the inviting person compares; it sends the join again while it waits
@@ -37,6 +39,7 @@ const (
 	DaemonMethodMembersInviteList   = "members.invite.list"
 	DaemonMethodMembersInviteForget = "members.invite.forget"
 	DaemonMethodMembersJoinsTake    = "members.joins.take"
+	DaemonMethodMembersJoinsRead    = "members.joins.read"
 	DaemonMethodMembersJoinAsk      = "members.join.ask"
 	DaemonMethodMembersJoinState    = "members.join.state"
 )
@@ -58,6 +61,8 @@ type DaemonMembersInviterReply struct {
 	PinChain          []byte `json:"pin_chain"`
 	SidecarId         Id     `json:"sidecar_id"`
 	IdentityPublicKey []byte `json:"identity_public_key"`
+	// The network, which the request for the invite names, so that api refuses a sign-in to another one.
+	NetworkId Id `json:"network_id"`
 }
 
 // The inviter as an app makes a link with it.
@@ -142,6 +147,16 @@ type DaemonMembersJoinsTakeReply struct {
 	Results []*DaemonMemberJoinResult `json:"results"`
 }
 
+func newDaemonMembersJoinsTakeReply(results []*SidecarMemberJoinResult) *DaemonMembersJoinsTakeReply {
+	reply := &DaemonMembersJoinsTakeReply{Results: []*DaemonMemberJoinResult{}}
+	for _, result := range results {
+		reply.Results = append(reply.Results, &DaemonMemberJoinResult{
+			SidecarId: result.SidecarId, ApprovalId: result.ApprovalId, RefusalId: SidecarAdmissionRefusalId(result.Err),
+		})
+	}
+	return reply
+}
+
 type DaemonMembersJoinAskParams struct {
 	Network string `json:"network,omitempty"`
 	// The invite as the person was sent it: a secret, which this device erases once it asked.
@@ -221,7 +236,7 @@ func daemonMembersMethods() []*DaemonMethod {
 				}
 				return &DaemonMembersInviterReply{
 					GenesisSha256: inviter.GenesisSha256, PinVersion: inviter.Pin.GetVersion(), PinChain: inviter.Pin.GetChain(),
-					SidecarId: inviter.SidecarId, IdentityPublicKey: inviter.IdentityPublicKey,
+					SidecarId: inviter.SidecarId, IdentityPublicKey: inviter.IdentityPublicKey, NetworkId: call.NetworkId,
 				}, nil
 			},
 		},
@@ -289,13 +304,21 @@ func daemonMembersMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				reply := &DaemonMembersJoinsTakeReply{Results: []*DaemonMemberJoinResult{}}
-				for _, result := range results {
-					reply.Results = append(reply.Results, &DaemonMemberJoinResult{
-						SidecarId: result.SidecarId, ApprovalId: result.ApprovalId, RefusalId: SidecarAdmissionRefusalId(result.Err),
-					})
+				return newDaemonMembersJoinsTakeReply(results), nil
+			},
+		},
+		{
+			Name:    DaemonMethodMembersJoinsRead,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := decodeDaemonMembersParams(call, &DaemonMembersParams{}); err != nil {
+					return nil, err
 				}
-				return reply, nil
+				results, err := call.Sidecar.ReadMemberJoins(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return newDaemonMembersJoinsTakeReply(results), nil
 			},
 		},
 		{

@@ -96,6 +96,22 @@ func TestErasingANetworkEndsAnOpenSession(t *testing.T) {
 	starts.holdsItsCommit(theirs)
 }
 
+// All that is left of a network is the folder of a device that an earlier build signed out of it. That is kept of the
+// network too, so nobody's word but the server's erases it, and the question leaves it alone.
+func TestAnEarlierDevicesFolderNeedsTheServersWordToo(t *testing.T) {
+	starts, instance := newTestHarnessDeviceStarts(t)
+	waiting := newTestRunningSidecar(t, instance, nil, testSidecarSettings(newTestSidecarPlatform()))
+	networkId := NewId()
+	if err := waiting.HearNetworkDeleted(t.Context(), networkId, ""); err != nil {
+		t.Fatalf("a network of which nothing is kept: %v", err)
+	}
+	owner := (&Sidecar{instance: instance, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
+	owner.Network = workspaceOwnerName(instance.currentDocument().InstanceId, networkId)
+	folder := starts.unsaved(testEarlierDevice(owner))
+	requireError(t, waiting.HearNetworkDeleted(t.Context(), networkId, ""), ErrSidecarDeletionNoSignIn)
+	starts.holdsItsCommit(folder)
+}
+
 // Killed right after the mark: the next start names the folders from the mark alone, the network's record being gone,
 // and the first Harness of any network takes them.
 func TestAnEraseCutShortTakesTheFoldersAtTheNextStart(t *testing.T) {

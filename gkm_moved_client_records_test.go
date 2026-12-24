@@ -523,8 +523,10 @@ func TestGkmMovedClientSingleFormRoutesKeepLegacyAndRejectDifferentGroups(t *tes
 	if _, err := client.serviceForm(t.Context(), repoId, Id{}); !IsGkmStatus(err, http.StatusForbidden) {
 		t.Fatalf("a refused read: %v", err)
 	}
-	if count := len(transport.taken()); count != 8 {
-		t.Fatalf("lookup retried through a different route: %d requests", count)
+	// each read is one request, and the refused one goes once more on its own route, with the role it needs alone (QD-1179)
+	taken := transport.taken()
+	if len(taken) != 9 || taken[8].path != taken[7].path || taken[8].query != taken[7].query {
+		t.Fatalf("lookup retried through a different route: %d requests", len(taken))
 	}
 }
 

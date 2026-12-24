@@ -12,7 +12,7 @@
 // The watch is IP Helper's change notifications for unicast addresses, routes and interfaces of both families, each a
 // change; a resolver that changes with none of those is the tun's LocalPollInterval's to see.
 
-package main
+package cli
 
 import (
 	"context"

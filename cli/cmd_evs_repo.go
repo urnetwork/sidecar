@@ -26,7 +26,7 @@
 // Delete and restore are Confirm methods, so nothing but a control call a person confirmed reaches them. Paths and ref
 // names are the person's own and go only between ur and its daemon on this device.
 
-package main
+package cli
 
 import (
 	"context"

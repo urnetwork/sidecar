@@ -295,8 +295,18 @@ func TestWhatTheServerSaysOfAStartOver(t *testing.T) {
 		}
 	}
 
-	// the network's store lies here (Community)
-	if err := os.MkdirAll(EnclaveDataDiskStoreDirectory(world.sidecar.storageStateDirectory(), networkId), 0o700); err != nil {
+	// the network's store lies here (Community), under the directory of an instance on the plain backend, as a host's is
+	world.close(t)
+	world.instance = newInstanceOn(t, world.backend.osStoreBackend, world.keyStore)
+	if err := world.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar = world.newSidecar(t, &networkId, world.api)
+	stateDirectory := world.sidecar.storageStateDirectory()
+	if stateDirectory == "" {
+		t.Fatal("the instance has no directory")
+	}
+	if err := os.MkdirAll(EnclaveDataDiskStoreDirectory(stateDirectory, networkId), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if admission, err := ask(local); err != nil || *admission != (SidecarStartOverAdmission{By: SidecarAdmitterItself}) {
@@ -338,7 +348,7 @@ func TestWhatIsLostHere(t *testing.T) {
 	requireError(t, world.instance.Unlock(nil), ErrSidecarKeystoreLost)
 	world.sidecar = world.newSidecar(t, &world.api.networkId, world.api)
 	awaitSidecarStatus(t, world.sidecar, startOverTestLost)
-	require("the key store's key", SidecarLostKeys{SidecarId: world.oldSidecarId, OtherNetworkCount: 1, OtherPass: true})
+	require("the key store's key", SidecarLostKeys{SidecarId: world.oldSidecarId, PassOpens: true, OtherNetworkCount: 1, OtherPass: true})
 
 	world.confirm(t)
 	if lost, ok := world.sidecar.LostKeys(); ok {

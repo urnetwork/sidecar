@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // §7.4's iat window, as server's session.DpopSettings and sidecartest's fake api hold it.
@@ -518,5 +519,60 @@ func TestDpopSignerSignsIatByTheApiClockOffset(t *testing.T) {
 			t.Errorf("iat %d, not %d", iat, want)
 		}
 		offset = -offset
+	}
+}
+
+// A reading of the system's clock as time.Now gives one, at wall and with its own monotonic reading: two of them are
+// apart by the monotonic one, whatever a person set the clock to between them.
+func testClockReading(t *testing.T, wall time.Time, monotonic time.Duration) time.Time {
+	t.Helper()
+	reading := time.Now()
+	// time.Time's words: with a monotonic reading, the seconds over 30 bits of nanoseconds, and then that reading
+	words := (*[2]uint64)(unsafe.Pointer(&reading))
+	words[0] += uint64(wall.Unix()-reading.Unix()) << 30
+	words[0] = words[0]&^(1<<30-1) | uint64(wall.Nanosecond())
+	words[1] = uint64(monotonic)
+	if later := reading.Add(time.Second); !reading.Round(0).Equal(wall) || later.Sub(reading) != time.Second || later.Round(0).Sub(wall) != time.Second {
+		t.Fatalf("a clock reading of %s made %s", wall, reading)
+	}
+	return reading
+}
+
+// serverTime is the newest answer's date and the time since by the device's monotonic clock. Setting the device's clock
+// ahead or back moves nothing, and a sleep that clock does not count leaves it early.
+func TestApiServerTimeIsNotTheDevicesClock(t *testing.T) {
+	apiTime := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Time{}
+	transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		return syntheticResponse(request, http.StatusOK, "{}", http.Header{"Date": {apiTime.Format(http.TimeFormat)}}), nil
+	}}
+	api, err := newSidecarApi(validSidecarSettings(), transport, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt(testByJwt)
+	now = testClockReading(t, apiTime, time.Hour)
+	if serverTime, ok := api.serverTime(); ok {
+		t.Fatalf("before an answer: %s", serverTime)
+	}
+	if err := api.RemoveClient(t.Context(), NewId()); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		name      string
+		wall      time.Duration
+		monotonic time.Duration
+		want      time.Duration
+	}{
+		{name: "at the answer"},
+		{name: "a minute on", wall: time.Minute, monotonic: time.Minute, want: time.Minute},
+		{name: "set 40 days ahead", wall: 40 * 24 * time.Hour, monotonic: time.Minute, want: time.Minute},
+		{name: "set 40 days back", wall: -40 * 24 * time.Hour, monotonic: time.Minute, want: time.Minute},
+		{name: "after 8 hours asleep", wall: 8 * time.Hour, monotonic: 2 * time.Minute, want: 2 * time.Minute},
+	} {
+		now = testClockReading(t, apiTime.Add(item.wall), time.Hour+item.monotonic)
+		if serverTime, ok := api.serverTime(); !ok || !serverTime.Equal(apiTime.Add(item.want)) {
+			t.Errorf("%s: %s %t, want %s on", item.name, serverTime, ok, item.want)
+		}
 	}
 }

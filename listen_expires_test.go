@@ -325,12 +325,14 @@ func TestMailReceiverAsksItsListenExpires(t *testing.T) {
 }
 
 // The receiver's listen through the gate, under a requests rule of a network's own that gives at most 7 days, less than
-// the receiver would like: its one request asks 7 days from now, the receiver shows the approval it waits on, and once the member decides, its
-// listen asked again activates a grant the log holds for those 7 days, so a person approves it once a week.
+// the receiver would like: its one request asks 7 days from now, the receiver shows the approval it waits on, and once
+// the member decides, its listen asked again activates a grant the log holds for those 7 days, so a person approves it
+// once a week.
 func TestMailReceiverListenAsksItsLifetimeAtTheGate(t *testing.T) {
 	gate := newTestListenGateWorld(t)
 	gate.requestsWithin("smtp/25/mx", testListenExpiresRuleMax, 0)
 	world := newMailReceiverTestWorld(t, nil)
+	gate.alignTo(world.clock)
 	receiver := world.newReceiver(func(args *MailReceiverArgs) {
 		args.Listen = func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error) {
 			listener, err := gate.listen(address, settings)

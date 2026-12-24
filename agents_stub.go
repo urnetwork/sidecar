@@ -177,6 +177,8 @@ type AgentsRead struct {
 	// Agents past the stub cap, counted and not listed, and the name a next read starts from; zero and "" for none.
 	More   int
 	Cursor AgentName
+	// Agents left out because their cards have more versions than one read walks: the next read goes on with them.
+	NotRead int
 	// The result carries an untrusted writer's text: the caller's TaintFirst ran.
 	Untrusted bool
 }
@@ -206,7 +208,11 @@ func (self *AgentsClient) ReadAgents(ctx context.Context, args *AgentsReadArgs) 
 		if args.Cursor != "" && name < args.Cursor {
 			continue
 		}
-		card, err := self.readCard(ctx, place, name)
+		card, err := self.readListedCard(ctx, place, name)
+		if errors.Is(err, ErrAgentCardUnfinished) {
+			result.NotRead += 1
+			continue
+		}
 		if errors.Is(err, ErrAgentCardWithheld) {
 			continue
 		}
@@ -220,7 +226,7 @@ func (self *AgentsClient) ReadAgents(ctx context.Context, args *AgentsReadArgs) 
 		if read.Status, err = agentsReadStatus(ctx, place.agentsRepo, place.authority, place.memberId, card.Card, self.settings, now, alarm); err != nil {
 			return nil, err
 		}
-		if read.Summary, err = agentsReadSummary(ctx, place.agentsRepo, place.authority, place.memberId, card.Card, self.settings, alarm); err != nil {
+		if read.Summary, err = self.readSummary(ctx, place, card.Card); err != nil {
 			return nil, err
 		}
 		read.Trusted = agentsTextTrusted(place.authority, place.memberId, card.WriterSidecarId, card.Provenance) &&

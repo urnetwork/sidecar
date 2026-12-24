@@ -307,7 +307,8 @@ func TestHarnessPhonePausesAtItemBoundary(t *testing.T) {
 		t.Fatalf("%d requests before resuming", len(router.made()))
 	}
 	foreground.set(true)
-	if err := agent.(*harnessAgent).Resume(context.Background()); err != nil {
+	// the run may still look once whether the app came back, and then takes itself up
+	if err := agent.(*harnessAgent).Resume(context.Background()); err != nil && !errors.Is(err, ErrHarnessAgentRunning) {
 		t.Fatal(err)
 	}
 	events = log.until(t, HarnessEventAgentSettled)

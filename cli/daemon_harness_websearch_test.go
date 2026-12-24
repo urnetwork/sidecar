@@ -1,6 +1,6 @@
 //go:build sidecar_e2e && (darwin || linux)
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
@@ -37,10 +38,24 @@ func TestMcpWebSearchTaintsTheBoundRunOfClaudeCode(t *testing.T) {
 // Each installed harness kind uses the ordinary hook command and MCP relay. The daemon's own binder and run store
 // see the synthetic process ancestry. Search answers from an in-memory provider fixture.
 func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
+	world, engines, pairs := newDaemonSearchReaderWorld(t, 1, false)
+	network, running := world.networks[0], pairs[0].writer
+	// the person's settings are in their vault, and each call reads them first
+	world.awaitVault(engines, running, pairs[0].reader)
+	testMcpWebSearch(t, world, network, running, kind, false)
+}
+
+// The person's settings are in their vault, and the service that holds its key can't be reached. The search is refused before a harness gives
+// the call up, and nothing is asked of the provider.
+func TestMcpWebSearchIsRefusedWhereTheKeysCantBeReached(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
 	running := world.host(network, nil)
 	world.standing(running, network)
+	testMcpWebSearch(t, world, network, running, sidecartest.FakeHarnessCodex, true)
+}
+
+func testMcpWebSearch(t *testing.T, world *testUrFollowWorld, network *sidecartest.AdmissionNet, running *sidecar.Sidecar, kind string, isRefused bool) {
 	ctx := world.ctx
 	project := t.TempDir()
 	state := shortTestDirectory(t)
@@ -120,7 +135,33 @@ func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
 		t.Fatalf("expected one untainted run bound to the installed harness: %+v, %v", before, err)
 	}
 
-	checkHarnessMcpWebSearch(t, ctx, daemon.socketPath, project, kind)
+	if isRefused {
+		began := clock.Now()
+		func() {
+			answered, stood := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(stood)
+				for {
+					select {
+					case <-answered:
+						return
+					case <-time.After(5 * time.Millisecond):
+						clock.Advance(25 * time.Millisecond)
+					}
+				}
+			}()
+			defer func() {
+				close(answered)
+				<-stood
+			}()
+			checkHarnessMcpWebSearch(t, ctx, daemon.socketPath, project, kind, true)
+		}()
+		if took := clock.Now().Sub(began); time.Minute < took || fixture.calls.Load() != 0 {
+			t.Fatalf("refused after %s, and the provider was asked %d times", took, fixture.calls.Load())
+		}
+		return
+	}
+	checkHarnessMcpWebSearch(t, ctx, daemon.socketPath, project, kind, false)
 	if fixture.calls.Load() != 1 {
 		t.Fatalf("the fixture provider received %d calls, want one", fixture.calls.Load())
 	}
@@ -131,7 +172,7 @@ func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
 	}
 }
 
-func checkHarnessMcpWebSearch(t *testing.T, ctx context.Context, socket, project, harness string) {
+func checkHarnessMcpWebSearch(t *testing.T, ctx context.Context, socket, project, harness string, isRefused bool) {
 	t.Helper()
 	cli, _, stderr := newTestUrCli(socket)
 	cli.cwd = func() (string, error) { return project, nil }
@@ -176,6 +217,9 @@ func checkHarnessMcpWebSearch(t *testing.T, ctx context.Context, socket, project
 				continue
 			}
 			if len(answer.Error) != 0 {
+				if isRefused && method == "tools/call" {
+					return answer.Error
+				}
 				t.Fatalf("%s returned an MCP error: %s", method, answer.Error)
 			}
 			return answer.Result
@@ -196,6 +240,12 @@ func checkHarnessMcpWebSearch(t *testing.T, ctx context.Context, socket, project
 	answer := call(2, "tools/call", map[string]any{"name": "web_search", "arguments": map[string]any{
 		"objective": "Find a shoreline survey", "queries": []string{harnessSearchFixtureQuery},
 	}})
+	if isRefused {
+		if !strings.Contains(string(answer), "model_refused") {
+			t.Fatalf("the search wasn't refused: %s", answer)
+		}
+		return
+	}
 	var result struct {
 		IsError           bool
 		StructuredContent struct {

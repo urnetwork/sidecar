@@ -15,7 +15,7 @@ import (
 // One share's versions, as a test writes them: the first under an approval, each later one over the one it names.
 type testProgramShareLine struct {
 	share    *protocol.ProgramShareBody
-	versions []*programCommunityShareVersion
+	versions []*programShareVersion
 }
 
 // A line whose first version says audience, written under an approval.
@@ -29,28 +29,28 @@ func newTestProgramShareLine(audience uint32) *testProgramShareLine {
 }
 
 // A version over prior that says audience, the person's own act, changed by change.
-func (self *testProgramShareLine) write(prior *programCommunityShareVersion, audience uint32, change func(body *protocol.ProgramShareBody)) *programCommunityShareVersion {
+func (self *testProgramShareLine) write(prior *programShareVersion, audience uint32, change func(body *protocol.ProgramShareBody)) *programShareVersion {
 	body := proto.Clone(self.share).(*protocol.ProgramShareBody)
 	body.Audience = audience
 	if prior != nil {
 		body.Replaces = prior.entryId.Bytes()
 	}
 	change(body)
-	version := &programCommunityShareVersion{entryId: NewId(), body: body}
+	version := &programShareVersion{entryId: NewId(), body: body}
 	self.versions = append(self.versions, version)
 	return version
 }
 
 // Every order of versions.
-func testProgramShareOrders(versions []*programCommunityShareVersion) [][]*programCommunityShareVersion {
+func testProgramShareOrders(versions []*programShareVersion) [][]*programShareVersion {
 	if len(versions) <= 1 {
-		return [][]*programCommunityShareVersion{versions}
+		return [][]*programShareVersion{versions}
 	}
-	orders := [][]*programCommunityShareVersion{}
+	orders := [][]*programShareVersion{}
 	for index := range versions {
-		rest := append(append([]*programCommunityShareVersion{}, versions[:index]...), versions[index+1:]...)
+		rest := append(append([]*programShareVersion{}, versions[:index]...), versions[index+1:]...)
 		for _, order := range testProgramShareOrders(rest) {
-			orders = append(orders, append([]*programCommunityShareVersion{versions[index]}, order...))
+			orders = append(orders, append([]*programShareVersion{versions[index]}, order...))
 		}
 	}
 	return orders
@@ -150,14 +150,14 @@ func TestProgramShareLineGivesTheNarrowestAudience(t *testing.T) {
 		}, 0},
 		{"a version over one that did not come", func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
-			line.write(&programCommunityShareVersion{entryId: NewId()}, accounts, same)
+			line.write(&programShareVersion{entryId: NewId()}, accounts, same)
 			return line
 		}, 0},
 	} {
 		line := test.write()
 		other := newTestProgramShareLine(accounts)
 		var served Id
-		for _, versions := range testProgramShareOrders(append(append([]*programCommunityShareVersion{}, line.versions...), other.versions...)) {
+		for _, versions := range testProgramShareOrders(append(append([]*programShareVersion{}, line.versions...), other.versions...)) {
 			heads, err := programCommunityActiveShares(versions)
 			if err != nil {
 				t.Fatalf("%s: %v", test.label, err)

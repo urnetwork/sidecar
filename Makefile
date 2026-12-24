@@ -86,7 +86,7 @@ go-apps-toolchain:
 # wait and end as in Go (WASM-10). They need node 22, whose wasi module stands in for a web view's host, and minutes of
 # compiling, so make check leaves them out.
 go-apps-test: go-apps-toolchain
-	GO_APPS_TOOLCHAIN="$(GO_APPS_TOOLCHAIN)" $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_go_toolchain ./goapp
+	GO_APPS_TOOLCHAIN="$(GO_APPS_TOOLCHAIN)" $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_go_toolchain ./goapp ./goappbuilder
 
 proto:
 	$(MAKE) -C protocol GO="$(GO)"

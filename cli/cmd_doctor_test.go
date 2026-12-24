@@ -1,5 +1,5 @@
 // Offline doctor fixtures use a private home, a stopped daemon and recorded service commands.
-package main
+package cli
 
 import (
 	"bytes"

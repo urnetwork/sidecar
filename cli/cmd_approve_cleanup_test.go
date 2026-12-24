@@ -3,7 +3,7 @@
 // revocation that awaits another admin's cosign. approvals.cleanup_list, which signs nothing, and
 // approvals.cleanup_revoke, a Confirm method, are served only by a target that answers them.
 
-package main
+package cli
 
 import (
 	"context"

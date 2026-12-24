@@ -265,17 +265,13 @@ func gitGraphNodes(ctx context.Context, open gitObjectOpen, roots []EvsGitOid) (
 		}
 		return oidNodes[oid]
 	}
-	queue := slices.Clone(roots)
 	read := map[EvsGitOid]bool{}
-	for 0 < len(queue) {
+	queue := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return read[oid] }, roots...)
+	for 0 < queue.count() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		oid := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		if read[oid] {
-			continue
-		}
+		oid := queue.takeLast()
 		read[oid] = true
 		kind, size, content, err := open(ctx, oid)
 		if errors.Is(err, ErrEvsGitObjectMissing) {
@@ -303,7 +299,7 @@ func gitGraphNodes(ctx context.Context, open gitObjectOpen, roots []EvsGitOid) (
 			if err != nil || oidNodes[oid] != nil {
 				return nil, nil
 			}
-			queue = append(queue, tag.ObjectOid)
+			queue.push(tag.ObjectOid)
 			continue
 		}
 		treeOid, parentOids, err := EvsGitCommitGraph(buffer.Bytes())
@@ -319,7 +315,7 @@ func gitGraphNodes(ctx context.Context, open gitObjectOpen, roots []EvsGitOid) (
 		}
 		for _, parentOid := range parentOids {
 			commit.parents = append(commit.parents, node(parentOid))
-			queue = append(queue, parentOid)
+			queue.push(parentOid)
 		}
 	}
 	nodes := make([]*gitGraphNode, 0, len(oidNodes))

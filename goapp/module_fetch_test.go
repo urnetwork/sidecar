@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A session that answers one address for every host and dials the test's server.
@@ -123,4 +124,70 @@ func TestSessionModuleFetcherOpensAnotherSession(t *testing.T) {
 	if gone.closeCount.Load() != 1 || there.closeCount.Load() != 0 {
 		t.Errorf("closed %d and %d", gone.closeCount.Load(), there.closeCount.Load())
 	}
+}
+
+// A build that is stopped while its session is being opened or dials ends both, though the transport lets a dial go on
+// after its request.
+func TestSessionModuleFetcherClosesInADial(t *testing.T) {
+	for _, way := range []string{"the session opens", "it dials"} {
+		waits, ended := make(chan struct{}), make(chan struct{})
+		wait := func(ctx context.Context) error {
+			close(waits)
+			<-ctx.Done()
+			close(ended)
+			return ctx.Err()
+		}
+		session := &waitingModuleSession{wait: wait}
+		fetcher := NewSessionModuleFetcher(&SessionModuleFetcherArgs{Open: func(ctx context.Context) (ModuleSession, error) {
+			if way == "the session opens" {
+				return nil, wait(ctx)
+			}
+			return session, nil
+		}})
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			<-waits
+			cancel()
+		}()
+		if _, err := fetcher.FetchModuleUrl(ctx, "https://example.com/file", 7); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v", way, err)
+		}
+		closed := make(chan error, 1)
+		go func() { closed <- fetcher.Close() }()
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Errorf("%s: %v", way, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: Close waits", way)
+		}
+		select {
+		case <-ended:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: it goes on after Close", way)
+		}
+		if isOpened := way == "it dials"; session.isClosed.Load() != isOpened {
+			t.Errorf("%s: the session was closed: %t", way, !isOpened)
+		}
+	}
+}
+
+// A session whose dials wait.
+type waitingModuleSession struct {
+	wait     func(ctx context.Context) error
+	isClosed atomic.Bool
+}
+
+func (self *waitingModuleSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("192.0.2.7")}, nil
+}
+
+func (self *waitingModuleSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
+	return nil, self.wait(ctx)
+}
+
+func (self *waitingModuleSession) Close() error {
+	self.isClosed.Store(true)
+	return nil
 }

@@ -14,6 +14,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 )
 
 var errTestChutesUsdcStore = errors.New("test chutes usdc store did not answer")
@@ -27,6 +28,8 @@ type testChutesUsdcStore struct {
 	releasedRequestIds map[operator.Id]bool
 	// the served requests a balance reflects, whose cost has left the exposure
 	reflectedRequestIds map[operator.Id]bool
+	// whose each reservation under a share is, which the real store reads from the operation's row
+	requestIdNetworkIds map[operator.Id]operator.Id
 	// a balance answered in place of the ledger's, as a store that read another account's would; nil for none
 	foreignBalance *computeUsdcBalance
 	// the store does not answer
@@ -38,11 +41,33 @@ func newTestChutesUsdcStore(ledger *testComputeUsdcAccount) *testChutesUsdcStore
 		ledger:              ledger,
 		releasedRequestIds:  map[operator.Id]bool{},
 		reflectedRequestIds: map[operator.Id]bool{},
+		requestIdNetworkIds: map[operator.Id]operator.Id{},
 	}
 }
 
+// Whether the network's reservations still held leave no room for units in share. The caller holds stateLock.
+func (self *testChutesUsdcStore) shareFull(share *model.ComputeUsdcNetworkShare, units computeUsdcUnits) bool {
+	open := int64(0)
+	for requestId, networkId := range self.requestIdNetworkIds {
+		if networkId == share.NetworkId {
+			open += int64(self.ledger.heldRequestIdUnits[requestId])
+		}
+	}
+	return 0 < open && share.OpenUnits < open+int64(units)
+}
+
+func (self *testChutesUsdcStore) networkFull(ctx context.Context, account computeUsdcAccountRef, share *model.ComputeUsdcNetworkShare,
+	units computeUsdcUnits) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.failing {
+		return false, errTestChutesUsdcStore
+	}
+	return self.shareFull(share, units), nil
+}
+
 func (self *testChutesUsdcStore) reserve(ctx context.Context, account computeUsdcAccountRef, requestId operator.Id,
-	units computeUsdcUnits, check func(balance *computeUsdcBalance, exposure computeUsdcExposure) error) error {
+	units computeUsdcUnits, share *model.ComputeUsdcNetworkShare, check func(balance *computeUsdcBalance, exposure computeUsdcExposure) error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.failing {
@@ -64,6 +89,12 @@ func (self *testChutesUsdcStore) reserve(ctx context.Context, account computeUsd
 	}
 	if err := check(balance, ledger.exposure); err != nil {
 		return err
+	}
+	if share != nil {
+		if self.shareFull(share, units) {
+			return errComputeUsdcNetworkShare
+		}
+		self.requestIdNetworkIds[requestId] = share.NetworkId
 	}
 	ledger.heldRequestIdUnits[requestId] = units
 	ledger.exposure.heldUnits += units
@@ -268,7 +299,7 @@ func (self *testChutesUsdcTeeWorld) serveInfer(request *ComputeRequest) {
 		request.RefuseCode(ComputeRefusalInvalid)
 		return
 	}
-	if refusal := self.account.admit(request.Ctx, requestId, worstUnits); refusal != nil {
+	if refusal := self.account.admit(request.Ctx, request.Caller.NetworkId, requestId, worstUnits); refusal != nil {
 		request.Refuse(refusal)
 		return
 	}
@@ -641,7 +672,7 @@ func TestComputeChutesUsdcEngineAccountRefusesEveryCall(t *testing.T) {
 					request.Unavailable()
 					return
 				}
-				if refusal := account.admit(request.Ctx, request.RequestId, 8); refusal != nil {
+				if refusal := account.admit(request.Ctx, request.Caller.NetworkId, request.RequestId, 8); refusal != nil {
 					request.Refuse(refusal)
 					return
 				}

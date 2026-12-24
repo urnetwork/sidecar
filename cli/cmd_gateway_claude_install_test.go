@@ -1,7 +1,7 @@
 // The real command parser and plan, with an in-memory catalog and grant.
 // The daemon, unit manager and provider are never contacted.
 
-package main
+package cli
 
 import (
 	"bytes"

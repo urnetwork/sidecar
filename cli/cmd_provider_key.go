@@ -16,7 +16,7 @@
 //
 // The key itself is read from the controlling terminal alone: never an argument, an environment variable or stdin. The
 // daemon refuses a caller under an agent program, whatever the terminal is (provider_key_daemon.go).
-package main
+package cli
 
 import (
 	"cmp"

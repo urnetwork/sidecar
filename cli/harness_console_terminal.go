@@ -1,6 +1,6 @@
 // Owns terminal modes while a Harness console view is attached.
 
-package main
+package cli
 
 import (
 	"context"

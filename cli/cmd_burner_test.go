@@ -3,7 +3,7 @@
 // confirmed call; and burner.rotate, a remote-mode app's, plain as create is, answering the rotation or its hold, with
 // burner.ls carrying the chain.
 
-package main
+package cli
 
 import (
 	"context"

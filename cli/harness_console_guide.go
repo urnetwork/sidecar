@@ -1,6 +1,6 @@
 // Formats the signed English full welcome as a local transcript document.
 
-package main
+package cli
 
 import "strings"
 

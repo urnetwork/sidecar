@@ -2,7 +2,7 @@
 // (sidecar.DaemonMethodRuleOf): each has a row, whose confirmation is the method's own, and no row stands for a method
 // that is gone.
 
-package main
+package cli
 
 import (
 	"slices"

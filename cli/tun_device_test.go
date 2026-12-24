@@ -9,7 +9,7 @@
 // nowhere there, refused at once; and the daemon refuses a platform with no tun, a network with no bridge, a second
 // network and an app's held block. Every wait is on a channel, bounded by urTestTimeout.
 
-package main
+package cli
 
 import (
 	"bytes"

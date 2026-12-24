@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur fetch (cmd_fetch.go; FETCH-M13-03): through a daemon serving the root's fetch method over stand-in backends (a
 // fetch that answers a page, and the caller's runs' taint), ur sends the URL and its form, and prints what the daemon

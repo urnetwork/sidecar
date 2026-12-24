@@ -9,7 +9,7 @@
 // a mark on it that it came from the internet, as on one that an app saves, and warn before it opens. The daemon gives a
 // file's bytes to a person alone, never under a harness (mail.read_file).
 
-package main
+package cli
 
 import (
 	"context"

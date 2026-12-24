@@ -15,7 +15,7 @@
 // reading as pruned. --auto-expire on or off is the switch that does so again at each cap. Each is the person's act,
 // asked on the terminal and refused under a harness process, as an erasure is.
 
-package main
+package cli
 
 import (
 	"context"

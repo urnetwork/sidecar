@@ -23,8 +23,9 @@
 // (attest_policy_production_release.go). A production release's own rules, the operator's staging-only identifiers,
 // the approved display identities and the audit's line, are checked when a policy is signed (CheckSignable) and
 // published (CheckProductionRelease). A provider line's transport descriptor (§6.6) is refused by Build and by
-// CheckSignable, naming the provider, until a sitting sets ComputePolicyBuildSettings.TeeTransportSignable once the
-// oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it. A
+// CheckSignable, naming the provider, while ComputePolicyBuildSettings.TeeTransportSignable is off, since a release from
+// before its reader refuses a whole policy carrying it (QD-1794). It is on: the first release that reads a policy at all
+// reads the descriptor (lead's decision 1248). A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
 // CloudEndorsementSignable.
 //
@@ -125,11 +126,11 @@ type ComputePolicyBuildSettings struct {
 	// How near its batch's expiry the newest ticket's horizon is reported as near: 7 days, the page §14.7 names, the
 	// slack a missed weekly sitting leaves (§14.10). Non-positive reports only a horizon passed.
 	TicketHorizonWarning time.Duration
-	// Whether Build and CheckSignable take a provider line that carries a transport descriptor (§6.6, D-TEEP-4): false,
-	// so both refuse one, naming the provider, since a release from before the one that reads the descriptor refuses a
-	// whole policy carrying it (attest_policy.go's strict parse) and would take no newer policy. A sitting turns it on,
-	// deliberately, once the release that reads the descriptor is the oldest one in use (QD-1794). It holds staging
-	// and production alike.
+	// Whether Build and CheckSignable take a provider line that carries a transport descriptor (§6.6, D-TEEP-4). Off,
+	// both refuse one, naming the provider, since a release from before the one that reads the descriptor refuses a
+	// whole policy carrying it (attest_policy.go's strict parse) and would take no newer policy (QD-1794). On since no
+	// release reads a policy without reading the descriptor (lead's decision 1248). It holds staging and production
+	// alike.
 	TeeTransportSignable bool
 	// Whether all releases in use can read the new provider and model fields (QD-2130).
 	SellerPolicySignable bool
@@ -156,7 +157,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		PolicyMaxLifetime:          90 * 24 * time.Hour,
 		PolicyExpiryWarning:        14 * 24 * time.Hour,
 		TicketHorizonWarning:       7 * 24 * time.Hour,
-		TeeTransportSignable:       false,
+		TeeTransportSignable:       true,
 		SellerPolicySignable:       false,
 		CacheSignable:              false,
 		CloudEndorsementSignable:   false,

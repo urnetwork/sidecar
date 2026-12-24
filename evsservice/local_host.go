@@ -40,6 +40,9 @@ func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
 	gate := sidecar.DefaultAclGateSettings()
 	gate.LoadConcurrency = 1
 	gate.UnloadedCount = 1
+	// it reads this device's own disk, and the first load of a new store fails, since gkm asks before there is a log:
+	// the network's start waits for this pause (storage_service.go's follow)
+	gate.FailureBackoff = 250 * time.Millisecond
 	if memoryByteCount > 0 {
 		gate.ByteBudget = min(gate.ByteBudget, memoryByteCount)
 	}

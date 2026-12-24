@@ -1,6 +1,6 @@
 // Block Wizard's confirmed app calls, following the caller checks of
 // mail.flags and mail.unsubscribe. No native-host or MCP relay is registered.
-package main
+package cli
 
 import (
 	"context"

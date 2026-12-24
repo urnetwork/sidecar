@@ -428,7 +428,7 @@ func AgentMessageEffectLookup(client func() (*AgentsClient, error)) SidecarEffec
 			return uncertain(err)
 		}
 		path := AgentMessagePath(thread, id)
-		first, err := agents.readMessageFirst(ctx, repo, path)
+		first, err := agents.readWholeMessageFirst(ctx, repoId, repo, path)
 		switch {
 		case err == nil:
 			message, parseErr := ParseAgentMessage(first.data, agents.settings)

@@ -379,6 +379,15 @@ func (self *SidecarInstance) readRetainedWrap(retained sidecarRetainedNetwork) (
 	return wrap, nil
 }
 
+// Whether this instance is open and each root of wrap is under a U it holds.
+func (self *SidecarInstance) holdsKeysOf(wrap *keychainWrap) bool {
+	return !slices.ContainsFunc(wrap.roots, func(root keychainRoot) bool {
+		unlockKey, err := self.unlockKeyOf(root.unlockGeneration)
+		clear(unlockKey)
+		return err != nil
+	})
+}
+
 // The newest U any file here names, zero for none.
 func (self *SidecarInstance) highestUnlockGenerationWithLock(wrap *unlockWrap) (uint64, error) {
 	networkIdGenerations, err := self.networkUnlockGenerationsWithLock()

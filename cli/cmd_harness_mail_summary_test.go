@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur harness's Mark these read (cmd_harness.go's /read; MAILCAL-M13-10; DESIGN-COMPUTE §23.4's Seen row): after a
 // mail_summary card, /read typed on the terminal sends the daemon's mail.flags confirmed with the seen flag on the

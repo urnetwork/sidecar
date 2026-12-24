@@ -33,6 +33,9 @@ var (
 	// Past §5.4's attempts in its interval, of the pass and of a recovery code together, whether or not this one was
 	// right.
 	ErrSidecarPassLimited = errors.New("too many wrong attempts")
+	// A caller that may not open a keychain (DaemonCall.MayOpenKeychain) asked to.
+	ErrDaemonUnlockRefused = errors.New(
+		"only the person can open the keychain, and under an agent or an editor ur can't tell the two apart: use the URnetwork app, or ur unlock in an ordinary terminal")
 )
 
 // A confirmation of a new device with no loss to confirm, which changes nothing: only a loss may go
@@ -55,8 +58,13 @@ var (
 	ErrSidecarStartOverNoPass = errors.New("the old device kept here had no pass")
 	// The network's log shows the new device admitted, so the start over stands.
 	ErrSidecarStartOverAdmitted = errors.New("the new device has been let into this network, so starting over can't be taken back any more")
-	// The network's log was not read to its tip, so nobody can say whether the new device was admitted.
-	ErrSidecarStartOverUnchecked = errors.New("whether the new device has been let into this network could not be checked: try again once this device is online")
+	// The network's log was not read to its tip, so nobody can say whether the start over stands, or who counts on the
+	// device in place.
+	ErrSidecarStartOverUnchecked = errors.New("whether starting over can be taken back couldn't be checked, so it isn't possible now: try again once this device is online")
+	// Another device or person uses the storage that the device in place holds.
+	ErrSidecarStartOverShared = errors.New("others use the storage on this device, so it stays in place while they do: remove them first, then go back to the old device")
+	// The kept device's keys are not under the unlock key in use.
+	ErrSidecarStartOverNeedsSecret = errors.New("this old device opens with its recovery code or the pass it had")
 	// The network's log shows the old device revoked, so it would come back to nothing.
 	ErrSidecarStartOverRevoked = errors.New("the old device was revoked in this network, so it can't come back")
 	// The new device has cloud computers or servers in its log, which nothing here could list or stop once it is gone.
@@ -64,6 +72,38 @@ var (
 	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
 	ErrSidecarStartOverCommitPending = errors.New("the start-over commit needs the state store reopened")
 )
+
+// Why no kept device can come back to its network now, as a daemon's answer and its status name it.
+const (
+	// Others use the storage of the device in place.
+	SidecarTakeBackShared = "take_back_shared"
+	// The device in place has cloud computers or servers that only it can stop.
+	SidecarTakeBackMachines = "take_back_machines"
+	// Another device let the one in place in.
+	SidecarTakeBackAdmitted = "take_back_admitted"
+	// Nobody can tell now.
+	SidecarTakeBackUnchecked = "take_back_unchecked"
+)
+
+var sidecarTakeBackRefusals = []struct {
+	reason string
+	err    error
+}{
+	{SidecarTakeBackShared, ErrSidecarStartOverShared},
+	{SidecarTakeBackMachines, ErrSidecarStartOverMachines},
+	{SidecarTakeBackAdmitted, ErrSidecarStartOverAdmitted},
+	{SidecarTakeBackUnchecked, ErrSidecarStartOverUnchecked},
+}
+
+// The fixed id of a refusal above, "" for any other error.
+func SidecarTakeBackRefusalReason(err error) string {
+	for _, refusal := range sidecarTakeBackRefusals {
+		if errors.Is(err, refusal.err) {
+			return refusal.reason
+		}
+	}
+	return ""
+}
 
 // A record with an id unset, which a reader of sidecar.json would refuse.
 var errNetworkRecord = errors.New("a network record is missing an id")
@@ -218,6 +258,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		self.log.Warningf("[identity]a start over that was taken back is not finished")
 	}
 	self.operationLock.Unlock()
+	self.resumeKeptRemovals(nil)
 	if 0 < self.settings.AutoLockTimeout {
 		go self.run()
 	}
@@ -443,6 +484,10 @@ func (self *SidecarInstance) commitCheckedNetworkRecord(record SidecarNetworkRec
 				if other.NetworkId == record.NetworkId && other.ReplaceRequired && !replace {
 					return ErrSidecarRestored
 				}
+				if other.NetworkId == record.NetworkId && other.SidecarId == record.SidecarId {
+					// the same device's next generation goes on in its own storage
+					record.StorePlaceId = other.StorePlaceId
+				}
 			}
 			if hash := stateMachineIdHash(document.InstanceId, self.machineId); hash != "" {
 				document.MachineIdHash = hash
@@ -452,8 +497,8 @@ func (self *SidecarInstance) commitCheckedNetworkRecord(record SidecarNetworkRec
 				return other.NetworkId == record.NetworkId
 			})
 			document.NetworkRecords = append(document.NetworkRecords, record)
-			// storage a sign-out left here for this network is this device's again
-			document.dropLeftStores(record.NetworkId)
+			// storage a sign-out left here for this network is this device's again if its log can take it, which is told as
+			// the store opens (storage_place.go); the note on it stays until then
 			return nil
 		}
 		if !self.startOverPending(record.NetworkId) {
@@ -938,7 +983,7 @@ func (self *SidecarInstance) lockWithLock(isEnd bool) []Id {
 // Ends auto-lock and locks, leaving the state as an older version reads it. Safe to call again.
 func (self *SidecarInstance) Close() {
 	self.cancel()
-	self.foldDocuments()
+	self.foldDocuments(func(Id) bool { return true })
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	self.forgetLoggedWithLock(self.lockWithLock(true))

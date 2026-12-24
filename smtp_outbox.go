@@ -314,7 +314,8 @@ func smtpOutcomesEnded(outcomes []*SmtpDomainOutcome, domainCount int) bool {
 	}
 	for _, outcome := range outcomes {
 		switch outcome.Outcome {
-		case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed, SmtpOutcomeCancelled, SmtpOutcomeUnconfirmed:
+		case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed, SmtpOutcomeCancelled,
+			SmtpOutcomeUnconfirmed:
 		default:
 			return false
 		}

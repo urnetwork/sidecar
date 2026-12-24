@@ -129,15 +129,36 @@ func testAwaitLease(t *testing.T, what string, clock *harnessTestClock, lease *h
 	}
 }
 
-// When lease.keep asks the next time.
+// When lease.keep asks the next time, or gives the session up.
 func testAsksAgainAt(lease *harnessSessionLease) time.Time {
 	lease.stateLock.Lock()
 	defer lease.stateLock.Unlock()
 	settings := lease.claims.settings
-	if lease.standing == sessionHeld {
-		return lease.start.Add(settings.SessionClaimRenewAfter)
+	next := lease.start.Add(settings.SessionClaimRenewAfter)
+	if lease.standing != sessionHeld {
+		next = lease.askedAt.Add(settings.SessionClaimAskAgainAfter)
 	}
-	return lease.askedAt.Add(settings.SessionClaimAskAgainAfter)
+	if restAt, mayRest := lease.restAtWithLock(); mayRest && restAt.Before(next) {
+		return restAt
+	}
+	return next
+}
+
+// Waits until done, and moves clock on by every whenever a loop that steps that often has set its next step.
+func testAwaitSteps(t *testing.T, what string, clock *harnessTestClock, every time.Duration, done func() bool) {
+	t.Helper()
+	evsTestAwait(t, what, func() bool {
+		if done() {
+			return true
+		}
+		if clock.isAwaitedAt(clock.Now().Add(every)) {
+			clock.Advance(every)
+		}
+		return false
+	})
+	if !done() {
+		t.FailNow()
+	}
 }
 
 func (self *testOfflineSession) await(t *testing.T, what string, lease *harnessSessionLease, done func() bool) {

@@ -5,7 +5,7 @@
 // code; control characters and bidi controls dropped from text and escaped in json; every flag mapped to its argument,
 // the unbuilt ones refused; jsonl's pages on one session; status and sync; and a fuzz of the flags.
 
-package main
+package cli
 
 import (
 	"context"

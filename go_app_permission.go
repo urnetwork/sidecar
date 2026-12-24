@@ -9,6 +9,8 @@
 //	go-apps/files/<sha256>       what the person allowed that file (GoAppGrants)
 //	go-apps/apps/<app>           the Go app of a source folder: its last file, and where it is kept running
 //	go-apps/devices/<device>/<app>   how it runs on that device, written by that device alone
+//	go-apps/built/<app>          the file itself, where its source folder is a git repository: git would keep each build
+//	                             for good, and send it to everyone who clones it
 //
 // Each is written on the version that was read, so two devices of the person never undo one another: the later one
 // reads again. The vault's own rules hold for all of it: only the member's consented devices open it.
@@ -24,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +40,7 @@ const (
 	goAppVaultFileDirectory   = "go-apps/files"
 	goAppVaultAppDirectory    = "go-apps/apps"
 	goAppVaultDeviceDirectory = "go-apps/devices"
+	goAppVaultBuiltDirectory  = "go-apps/built"
 )
 
 // The access that a permission gives, and what the person answers a question with.
@@ -249,9 +253,9 @@ type goAppVault struct {
 	maxByteCount int
 }
 
-// Whether a path is one the vault keeps for Go apps, for the guard.
-func GoAppProtectedPath(path string) bool {
-	return harnessGuardFamily(path, goAppVaultDirectory)
+// Whether a path of the vault is one it keeps for Go apps, however it is written, for the agents' guards.
+func GoAppProtectedPath(name string) bool {
+	return harnessGuardFamily(name, goAppVaultDirectory) || harnessGuardFamily(path.Clean("/"+name), "/"+goAppVaultDirectory)
 }
 
 func (self *goAppVault) repo() (*EvsRepo, error) {
@@ -393,6 +397,28 @@ func goAppEvsBase(args *EvsWriteArgs, version string) bool {
 func goAppEvsMoved(err error) bool {
 	conflict := &EvsPathConflictError{}
 	return errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict)
+}
+
+// Writes or removes a file on the version that was read. A folder kept as a git repository takes it as one commit, in
+// label's name with this message, and what may be kept only for a while makes none: ErrEvsGitRef.
+func writeGoAppEvsFile(ctx context.Context, repo goAppEvsRepo, write *EvsWriteArgs, content []byte, message string, label string) (*EvsWriteResult, error) {
+	if !write.Remove {
+		write.Content, write.Size = bytes.NewReader(content), int64(len(content))
+	}
+	result, err := repo.Write(ctx, write)
+	if !errors.Is(err, ErrEvsGitRef) || write.IfBaseVersion == nil || write.LimitedUse {
+		return result, err
+	}
+	commit := &EvsWriteAtTipArgs{Path: write.Path, BaseVersion: *write.IfBaseVersion, Remove: write.Remove, Message: message, AgentLabel: label,
+		AgentId: write.AgentId, Tainted: write.Tainted}
+	if !write.Remove {
+		commit.Content = bytes.NewReader(content)
+	}
+	committed, err := repo.WriteAtTip(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	return &EvsWriteResult{PushId: committed.PushId, Version: committed.Version, PathVersion: committed.PathVersion}, nil
 }
 
 // The newest version of a file: from the storage where it can be reached, else the copy this device kept. Its sealed

@@ -13,6 +13,9 @@
 //	        made from the host's refs, and the push is held to what they saw, as an agent's is. Only commits are sent. Where
 //	        the host's branch has moved, they go there under another name, and nothing on the host is replaced
 //	delete  takes the folder with everything in it, by an act the person confirmed on this device
+//	count   how many there are, for Bot's indicator (T1; owner decision 1273). Where none was found and something that
+//	        may be one couldn't be read, the list and the count are an error, never none: the person may wipe the device
+//	        on their word
 //
 // The browser keeps nothing: its workspaces are memory.
 
@@ -44,6 +47,8 @@ var (
 	ErrHarnessKeptNothing = errors.New("harness: there is nothing here to push")
 	// What the push would do isn't what the person saw.
 	ErrHarnessKeptChanged = errors.New("harness: the push has changed since it was shown")
+	// Whether anything is kept can't be told. Without the reason, which may hold a path (I-13).
+	ErrHarnessKeptUnread = errors.New("harness: the folders of sessions on this device can't be read")
 )
 
 // The codes of what a kept folder's acts refuse, besides those of git hosts (GitHostRefusal).
@@ -155,7 +160,8 @@ func harnessKeptSettingsOr(settings *HarnessKeptSettings) *HarnessKeptSettings {
 
 // The daemon's methods for them, private to the network's person, for ur and the desktop apps.
 const (
-	DaemonMethodKeptList   = "kept.list"
+	DaemonMethodKeptList = "kept.list"
+	// How many kept.list has, without a look into them, so it can be asked often.
 	DaemonMethodKeptCount  = "kept.count"
 	DaemonMethodKeptDelete = "kept.delete"
 	// Reads what a push would do, and does it.
@@ -176,6 +182,6 @@ type DaemonKeptReply struct {
 	Refusal *GitHostRefusal  `json:"refusal,omitempty"`
 	Kept    *HarnessKept     `json:"kept,omitempty"`
 	Push    *HarnessKeptPush `json:"push,omitempty"`
-	// Of the sessions here, how many hold work that a sign-out on this device deletes.
+	// kept.count's.
 	Count int `json:"count,omitempty"`
 }

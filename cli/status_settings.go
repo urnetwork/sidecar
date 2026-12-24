@@ -8,7 +8,7 @@
 // (urDaemonRecordRequired). The lines carry network ids, harness names and the person's own directories, nothing
 // else (I-13).
 
-package main
+package cli
 
 import (
 	"context"

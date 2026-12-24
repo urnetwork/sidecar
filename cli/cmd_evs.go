@@ -6,7 +6,7 @@
 // (cmd_evs_rules.go, cmd_evs_repair.go), lfs window EVS2-M10-28's (cmd_evs_lfs.go), index SEARCH-M10-15's
 // (cmd_evs_index.go), and EVS2's add the rest.
 
-package main
+package cli
 
 import (
 	"context"

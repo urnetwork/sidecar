@@ -186,7 +186,8 @@ func TestHarnessTunedOutOfDate(t *testing.T) {
 }
 
 // TUNE-13. A row last changed on a device the person removed doesn't count, and neither does one below a version such a
-// device wrote. The release's settings do, until the person changes something on a device that counts.
+// device wrote. The release's settings do, until the person sets the row again: no other change of theirs brings back
+// what the removed device may have taken back. Only a device that was removed is called one.
 func TestHarnessTunedOfARemovedDevice(t *testing.T) {
 	world, config, entry := newTestTunedWorld(t, `"measured_on":"2026-12-14","parse_gates":true`)
 	row := testTunedRow(entry, HarnessTunedSettings{ParseGates: HarnessSwitchOff})
@@ -198,6 +199,7 @@ func TestHarnessTunedOfARemovedDevice(t *testing.T) {
 		t.Fatalf("the row doesn't name its device: %s", mine)
 	}
 	theirs := bytes.ReplaceAll(mine, []byte(config.phone.String()), []byte(config.laptop.String()))
+	stale := HarnessTunedStaleDevice
 	counts := func(want bool, why string) {
 		t.Helper()
 		agent := world.agent(t, testTunedModel)
@@ -208,7 +210,7 @@ func TestHarnessTunedOfARemovedDevice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if row := instructions.tuned[testTunedModel]; row == nil || (row.stale(entry) == HarnessTunedStaleDevice) == want {
+		if row := instructions.tuned[testTunedModel]; row == nil || want && row.stale(entry) != "" || !want && row.stale(entry) != stale {
 			t.Fatalf("%s is shown as %+v", why, row)
 		}
 	}
@@ -224,10 +226,33 @@ func TestHarnessTunedOfARemovedDevice(t *testing.T) {
 	config.vault.put(config.laptop, []byte(`{"version":1}`))
 	config.authority.consented[config.laptop] = false
 	counts(false, "a row a removed device had taken back")
+	other := &MemberHarnessConfigEdit{Path: []string{"instructions"}, Value: json.RawMessage(`"Be brief."`)}
+	if _, err := config.store.Update(t.Context(), testMemberConfigConfirmed, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		return []*MemberHarnessConfigEdit{other}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := config.store.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, brief := read.Key("instructions"); !brief || read.isPassedOver() {
+		t.Fatalf("the other change isn't there: %s", read.Bytes())
+	}
+	if _, tuned := read.Key(harnessTunedKey); tuned {
+		t.Fatalf("another change brought the row back: %s", read.Bytes())
+	}
+	if agent := world.agent(t, testTunedModel); agent.controls.ParseGates == HarnessSwitchOff || agent.personal != nil {
+		t.Fatalf("after another change: %+v", agent.controls)
+	}
 	if err := setHarnessTuned(t.Context(), config.store, testTunedModel, row, testMemberConfigConfirmed); err != nil {
 		t.Fatal(err)
 	}
 	counts(true, "the row set again")
+	// an agent's enclave has no say in it, and isn't a device the person removed
+	config.vault.put(config.enclave, []byte(`{"version":1}`))
+	stale = HarnessTunedStaleOther
+	counts(false, "a row below what an enclave wrote")
 }
 
 // A restart keeps the settings the run started with and still knows which were the person's.

@@ -5,7 +5,7 @@
 // caller's ancestry from the peer's pid, which the caller cannot set. A caller the daemon cannot name is refused too,
 // the closed reading. ur native-host relays none of these (QD-1253): its allow-list holds no compute method.
 
-package main
+package cli
 
 import (
 	"context"

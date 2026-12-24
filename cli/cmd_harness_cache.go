@@ -1,6 +1,6 @@
 // The console shows the setting and its provider line before offering
 // a write through the existing confirmed models.set path.
-package main
+package cli
 
 import (
 	"context"

@@ -10,7 +10,7 @@
 // production's root in code (QD-1407). A daemon whose settings name none, as one that runs no Sidecar, reads no label
 // and resolves no <net> by name, a network id or the only network still naming one.
 
-package main
+package cli
 
 import (
 	"errors"

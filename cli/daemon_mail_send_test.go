@@ -2,7 +2,7 @@
 // mail.send, each on its call's network, none a Confirm one, none relayed by ur native-host, registered once beside
 // every other method of the daemon; a target that hosts no Sidecars serves none.
 
-package main
+package cli
 
 import (
 	"slices"

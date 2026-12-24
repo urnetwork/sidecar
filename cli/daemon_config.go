@@ -18,7 +18,7 @@
 // names does it install SCIM's queue source over the Sidecar's api, GET /sidecar/scim-changes (urDaemonScimSource), which
 // its ConfigScimSigner signs the queued removals of members outside the AdminSet from (§7.6, D-TEAM-25).
 
-package main
+package cli
 
 import (
 	"context"

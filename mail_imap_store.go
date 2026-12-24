@@ -575,7 +575,7 @@ func (self *MailClient) ImapStore() (*MailImapStore, error) {
 		Groups: func(ctx context.Context, repoId Id) (mailStore, error) {
 			return parts.store(repoId), nil
 		},
-		Hlc:           NewMailHlc(self.clock),
+		Hlc:           NewMailHlc(self.flagClock(mailboxId)),
 		SidecarId:     self.sidecarId,
 		State:         self.store,
 		Clock:         self.clock,

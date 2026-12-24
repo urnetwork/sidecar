@@ -17,7 +17,7 @@
 // No subtype is gathered: DNS-SD browses a subtype only by its name, and no list names them. Not safe for concurrent
 // use: the gatherer's one goroutine owns it.
 
-package main
+package cli
 
 import (
 	"net/netip"

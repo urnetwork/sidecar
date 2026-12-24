@@ -4,7 +4,7 @@
 // and `ur status` run from their argv. The end-to-end TestE2eUserUpd8 and TestE2eUserUpd9 in Linux containers stay
 // the integration developer's.
 
-package main
+package cli
 
 import (
 	"context"

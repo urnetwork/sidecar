@@ -10,7 +10,7 @@
 // one, leaves by that link, its exit's own addresses refused, and refuses closed once the exit's route ends. The link's
 // build is waited on at device's publish barrier.
 
-package main
+package cli
 
 import (
 	"bytes"

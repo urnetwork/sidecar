@@ -18,7 +18,7 @@
 // them apart and the tun routes the block again. Logs name network ids alone (I-13); ur status shows the block, on the
 // person's own terminal.
 
-package main
+package cli
 
 import (
 	"cmp"

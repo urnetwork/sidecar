@@ -10,7 +10,7 @@ This section decides where code lives and how it is built, branched, versioned, 
 |---|---|---|
 | R-REPO-1 | CLI and components in sidecar; services, team management and access control in server; sdk exposes the components | PLAN.md:5 |
 | R-REPO-2 | Of first-party modules sidecar imports only connect and operator-core, never server or sdk; server and sdk import sidecar | PLAN.md:7; owner decision 251 |
-| R-REPO-3 | go.mod, sidecar.go, protocol/, mcp/, cli/main.go; service code in the root | PLAN.md:9-21 |
+| R-REPO-3 | go.mod, sidecar.go, protocol/, mcp/, cli/; service code in the root. PLAN.md's cli/main.go is cli/ur/main.go since the apps link cli as a library (owner decision 1227) | PLAN.md:9-21 |
 | R-REPO-4 | New pieces, MLS included, in sidecar; all work on `sidecar` branches | owner rules 1, 4 |
 | R-REPO-5 | No parent package imports a child; commits carry no AI attribution | connect/CODESTYLE.md:24-47, 80-83 |
 | R-REPO-6 | Go 1.27.5, pinned siblings, rollout classes, no cgo in sidecar packages | server/README.md:5-14; sdk/js/Makefile:69; owner decision 272 |
@@ -432,8 +432,8 @@ sdk        sdk's own step restores each untagged nested module's path after the 
            cgo and js, github.com/urnetwork/sdk/v2026/<module>/... goes back to .../sdk/<module>/... in every
            .go file and Makefile, since those modules keep their unversioned paths, so sdk/cgo's tests keep
            importing .../sdk/cgo/abitest and any later subpackage of a nested module is covered (owner
-           decision 555); this repository's cli/ and mlsinterop/ stay one package each instead, which check/
-           holds
+           decision 555); this repository's mlsinterop/ stays one package instead, and cli/ one library with
+           its programs' mains in folders of their own under it (owner decision 1227), which check/ holds
 make check run.sh's, in v2026/ once both tags exist, so each test holds in the release layout: one that reads
            the tree finds cli/ at the repository's top when the module root is a version directory, and one
            that compares a path builds both sides from one value, so the rewrite reaches both or neither

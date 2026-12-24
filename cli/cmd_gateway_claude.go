@@ -19,7 +19,7 @@
 // An interrupt reaches Claude Code from its terminal as it reaches ur; ur waits for it, and once its own context ends
 // it waits GatewaySettings.RunnerStopWait and then kills it, as ur gateway run does.
 
-package main
+package cli
 
 import (
 	"context"

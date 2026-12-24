@@ -97,7 +97,7 @@ func TestSessionViewRunSnapshot(t *testing.T) {
 	}}
 	record.writer.authFunc = func() RecordAuthView { return member }
 	for pass := range 2 {
-		view, err := session.viewWithParts(log.logId, run, 7, sessionTreeParts{})
+		view, err := session.viewWithParts(log.logId, run, 7, sessionTreeParts{}, false)
 		if err != nil || view.Fetched != 7 || len(view.Nodes) != 4 || len(view.Blobs) != 1 || len(view.Calls) != 2 || calls != (pass+1)*4 {
 			t.Fatalf("pass %d: view %+v, lookups %d, error %v", pass, view, calls, err)
 		}

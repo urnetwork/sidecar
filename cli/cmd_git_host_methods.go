@@ -6,7 +6,7 @@
 // agent's shell that could dial a host to look at its key would reach past its own way out. The daemon reads the caller's ancestry from the peer's pid, which the caller
 // can't set, and refuses a caller it can't name. ur native-host relays none of these.
 
-package main
+package cli
 
 import (
 	"context"

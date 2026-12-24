@@ -1,5 +1,5 @@
 // Suspend the first prompt until the user has a valid choice for this task.
-package main
+package cli
 
 import (
 	"context"

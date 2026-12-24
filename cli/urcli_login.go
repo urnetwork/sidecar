@@ -3,7 +3,7 @@
 // drops the token and its DPoP key at once and hands the key to the daemon over the control socket; nothing here
 // prints the key.
 
-package main
+package cli
 
 import (
 	"context"
@@ -42,27 +42,44 @@ type urcliAuthKeyResult struct {
 }
 
 // ur login's ur-cli: an auth key of at most 5 minutes for the daemon, and drop, which erases the admin token and
-// its DPoP key. --invite joins a Team's network, which is TEAM-M6-04's, and refuses until then.
-func urcliLogin(ctx context.Context, cli *urCli, invite string) (authKey string, drop func(), err error) {
-	if invite != "" {
-		return "", nil, errors.New("ur login --invite joins a Team, which is not built yet")
-	}
+// its DPoP key. An invite's key is for its Team's network (cmd_login_invite.go).
+func urcliLogin(ctx context.Context, cli *urCli, invite *urLoginInvite) (authKey string, drop func(), err error) {
 	env, err := newUrcliEnv(cli)
 	if err != nil {
 		return "", nil, err
 	}
-	command, err := urcliLoginCommand()
+	return urcliLoginKey(ctx, env, invite, func(command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
+		return urcliAdminToken(ctx, env, command)
+	})
+}
+
+// Runs a login's one command, v0's or invite's, with the token that token gets for it, and answers the key.
+func urcliLoginKey(
+	ctx context.Context, env *urcliEnv, invite *urLoginInvite, token func(command *sidecar.AdminCommand) (*urcliAdminGrant, error),
+) (authKey string, drop func(), err error) {
+	newCommand := urcliLoginCommand
+	if invite != nil {
+		newCommand = invite.command
+	}
+	command, err := newCommand()
 	if err != nil {
 		return "", nil, err
 	}
-	grant, err := urcliAdminToken(ctx, env, command)
+	grant, err := token(command)
 	if err != nil {
 		return "", nil, err
 	}
 	drop = grant.erase
+	if invite != nil {
+		grant.header = invite.header()
+	}
 	body, err := urcliRunCommand(ctx, env, grant)
 	if err != nil {
 		return "", drop, err
+	}
+	if invite != nil {
+		authKey, err = invite.authKey(body)
+		return authKey, drop, err
 	}
 	result := &urcliAuthKeyResult{}
 	if err := json.Unmarshal(body, result); err != nil {

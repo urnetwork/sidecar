@@ -146,7 +146,7 @@ func goAppTlsListenCall(ctx context.Context, run *goAppRun, request *goAppReques
 	var listener goAppListener
 	var result *TlsPublishResult
 	// asking twice for one name is one publish, so nothing has to be known of an earlier one
-	err = run.outward(ctx, request, need, nil, func() error {
+	err = run.outward(ctx, request, need, nil, func(*ApprovalEarlierAct) error {
 		var err error
 		listener, result, err = run.network.publish(ctx, settings, func() error {
 			// once it is granted, before the name opens

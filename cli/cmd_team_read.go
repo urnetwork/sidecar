@@ -2,7 +2,7 @@
 
 // Register the native SDK's Team reads on the daemon's local control socket (AN-12, AN-86).
 
-package main
+package cli
 
 import "github.com/urnetwork/sidecar"
 

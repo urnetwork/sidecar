@@ -4,7 +4,7 @@
 // file are refused before anything is asked or sent; ur keys ls lists the member's SSH keys; and keys.add_ssh is a
 // Confirm method. Synthetic keys from fixed seeds and labels.
 
-package main
+package cli
 
 import (
 	"context"

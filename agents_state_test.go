@@ -106,9 +106,21 @@ func TestAgentsStateRefusesWithheldCardHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.forge(world.laptop, registration.Card)
+	world.forge(world.laptop, registration.Card)
 	world.settings.CardHistoryMaxCount = 1
-	if state, err := laptop.State(world.ctx); state != nil || !errors.Is(err, errAgentsStateIncomplete) {
+	reader := world.client(world.phone)
+	if state, err := reader.State(world.ctx); state != nil || !errors.Is(err, errAgentsStateIncomplete) {
 		t.Fatalf("the withheld card gave %+v, %v", state, err)
+	}
+	// the next counts read on, a version each, down to the card's first and up again, and then hold its status
+	var state *AgentsState
+	for range 6 {
+		if state, err = reader.State(world.ctx); err == nil {
+			break
+		}
+	}
+	if err != nil || state.ActiveCount != 1 {
+		t.Fatalf("the card read to its first version gave %+v, %v", state, err)
 	}
 }
 

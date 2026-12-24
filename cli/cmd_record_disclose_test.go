@@ -2,7 +2,7 @@
 // nothing, the packet written only after the daemon answered, a file never replaced, the caller's pid handed to the
 // daemon's ancestry check, and verify's three exit codes on the committed packet vector with no daemon at all.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -97,8 +97,12 @@ func (self *Sidecar) checkPairable() error {
 // before; unenrolled, it enrolls in the child's network as generation 1. The token stays in the keychain and the
 // generation's holders; nothing returns it.
 func (self *Sidecar) Pair(ctx context.Context, childJwt string) error {
-	_, err := self.pair(ctx, childJwt)
-	return err
+	if _, err := self.pair(ctx, childJwt); err != nil {
+		return err
+	}
+	// a device that went to a client of the account's to start its network (StartNetwork) is its app's child again
+	self.endNetworkStart()
+	return nil
 }
 
 // The generation the keychain's identity record names now, which a pairing or an enrollment just bound and the run

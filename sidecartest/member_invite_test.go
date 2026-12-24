@@ -629,8 +629,10 @@ func TestADeviceAsksInTheLinksNetworkAlone(t *testing.T) {
 		t.Error("the lost post answered")
 	}
 	posts := func() int { return world.api.RouteCount(fakeApiInviteJoinRoute) }
-	looks := func() int {
+	// the posts of the time that passes and the looks after it, the generation's own among them
+	looks := func(passes time.Duration) int {
 		before := posts()
+		world.admission.Clock().Advance(passes)
 		for range 3 {
 			if state, err := phone.JoinState(world.admission.Context()); err != nil || !state.Waits {
 				t.Fatalf("the phone: %+v, %v", state, err)
@@ -639,23 +641,60 @@ func TestADeviceAsksInTheLinksNetworkAlone(t *testing.T) {
 		return posts() - before
 	}
 	// however often the page looks, api is asked rarely: it takes 20 posts a day of a person
-	if count := looks(); count != 0 {
+	if count := looks(0); count != 0 {
 		t.Errorf("%d posts right after the lost one", count)
 	}
 	settings := sidecar.DefaultSidecarSettings()
-	world.admission.Clock().Advance(settings.MemberJoinRetryInterval)
-	if count := looks(); count != 1 {
+	if count := looks(settings.MemberJoinRetryInterval); count != 1 {
 		t.Errorf("%d posts a while after the lost one", count)
 	}
-	world.admission.Clock().Advance(settings.MemberJoinRetryInterval)
-	if count := looks(); count != 0 {
+	if count := looks(settings.MemberJoinRetryInterval); count != 0 {
 		t.Errorf("%d posts a while after one that api took", count)
 	}
 	world.take(world.listed(phone, memberId))
 	world.offered(phone)
-	world.admission.Clock().Advance(settings.MemberJoinInterval)
-	if count := looks(); count != 1 {
+	if count := looks(settings.MemberJoinInterval); count != 1 {
 		t.Errorf("%d posts long after one that api took", count)
+	}
+}
+
+// While nobody looks, a device whose join api does not take, as for a person who waits for a paid seat, sends it again
+// by itself, each time after twice the wait, and rarely once api took it.
+func TestAWaitingDeviceSendsItsJoinAgainUnasked(t *testing.T) {
+	world := newTestInviteWorld(t)
+	phone := world.enrolled("lin phone")
+	const missedCount = 3
+	if _, err := world.world.net.Faults().Add(&FaultPlan{
+		Op: FaultOpHttp, KeyPrefix: "/network/member-invite-join", Result: FailBeforeApply, Repeat: missedCount - 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	link := world.invite(bridge.MemberRole_MEMBER_ROLE_MEMBER, 24*time.Hour)
+	if err := phone.AskToJoin(world.admission.Context(), testParseInvite(t, link), sidecar.NewId(), false); err == nil {
+		t.Fatal("the lost post answered")
+	}
+	clock, settings := world.admission.Clock(), sidecar.DefaultSidecarSettings()
+	// waits until the phone means to send again wait after its last post, and lets that time pass
+	pass := func(wait time.Duration) {
+		t.Helper()
+		due := time.UnixMilli(clock.Now().UnixMilli()).Add(wait)
+		if err := clock.AwaitDeadline(world.admission.Context(), due); err != nil {
+			t.Fatalf("no post is due after %s: %v", wait, err)
+		}
+		clock.AdvanceTo(due)
+	}
+	wait := settings.MemberJoinRetryInterval
+	for range missedCount {
+		if world.api.InviteJoin(phone.Identity().SidecarId) != nil {
+			t.Fatalf("api took the join %s before it was due", wait)
+		}
+		pass(wait)
+		wait *= 2
+	}
+	// the next one is due long after the one api took, so that one has come
+	pass(settings.MemberJoinInterval)
+	if world.api.InviteJoin(phone.Identity().SidecarId) == nil {
+		t.Error("the join never came")
 	}
 }
 

@@ -34,7 +34,7 @@
 // one. This file also gives ur harness the registry's texts for its disclosure prompt and, where ur reads the person's
 // lines from a terminal, the acknowledgment (urHarnessDisclosureEntry).
 
-package main
+package cli
 
 import (
 	"context"

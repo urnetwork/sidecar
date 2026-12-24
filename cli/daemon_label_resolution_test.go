@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur daemon's label resolution through its composition (daemon_labels.go; sidecar's daemon_labels.go and
 // dns_label_refresh.go): a daemon hosting two networks of one instance, each composed as network.start composes one

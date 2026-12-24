@@ -261,13 +261,20 @@ func enrollTestNetwork(t *testing.T, instance *SidecarInstance, networkId Id) *k
 	if err := opened.secrets("identity").Put("seed", []byte("synthetic seed of "+networkId.String())); err != nil {
 		t.Fatal(err)
 	}
-	err = instance.RecordNetwork(SidecarNetworkRecord{
+	record := SidecarNetworkRecord{
 		NetworkId:         networkId,
 		ClientId:          NewId(),
 		SidecarId:         NewId(),
 		ConnectInstanceId: NewId(),
 		MemberId:          testEnrolledSignIn.MemberId,
-	})
+	}
+	if instance.startOverPending(networkId) {
+		// the new device of a network that was started over, whose first generation this is
+		record.Generation = 1
+		err = instance.commitNetworkRecord(record, false, func() error { return nil })
+	} else {
+		err = instance.RecordNetwork(record)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

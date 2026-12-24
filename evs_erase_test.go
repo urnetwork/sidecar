@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A CLOSURE across a cut-over: one upload for its checkpoint, the retoken keeping it, its statement carrying CLOSURE
@@ -77,6 +78,43 @@ func TestEvsClosureAcrossACutOverUploadsOnce(t *testing.T) {
 	if err != nil || len(metadata.GetErasureNote()) != 0 {
 		t.Fatalf("a plain write's erasure note: %x %v", metadata.GetErasureNote(), err)
 	}
+}
+
+// A CLOSURE counts by the state at its pin, and past what this device retains by its signer's right today: a removed
+// admin's, or a compromised device's at any pin, replaces no chain another device then destroys the keys of.
+func TestEvsClosureOfARemovedAdminIsUnchecked(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	if _, err := writer.write(t, "index.bin", []byte("index")); err != nil {
+		t.Fatal(err)
+	}
+	erased := []*EvsErasedKey{{SlotId: evsTestId("old chain's slot")}}
+	if _, err := writer.repo.Closure(t.Context(), &EvsClosureArgs{
+		ErasureId: evsTestId("the erasure"), Writes: []*EvsPathWrite{{Path: "index.bin", Content: bytes.NewReader([]byte("index again"))}}, Erased: erased,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	config, signerId := writer.world.config, writer.world.signer.sidecarId
+	want := func(name string, unchecked bool) {
+		t.Helper()
+		closures, err := writer.repo.ReadClosures(t.Context(), nil, 0)
+		if err != nil || len(closures) != 1 || closures[0].Unchecked != unchecked {
+			t.Errorf("%s: %+v, %v", name, closures, err)
+		}
+	}
+	config.repo.Admins = append(config.repo.Admins, &protocol.AclRepoAdminRow{SidecarId: signerId.Bytes()})
+	set := func(atErr error, row *bridge.SidecarRow) {
+		config.stateLock.Lock()
+		defer config.stateLock.Unlock()
+		config.atErr, config.rows = atErr, map[Id]*bridge.SidecarRow{signerId: row}
+	}
+	set(nil, &bridge.SidecarRow{RevokedAt: 9})
+	want("at a pin still retained", false)
+	set(ErrGkmAuthNotRetained, &bridge.SidecarRow{})
+	want("past it, by an admin of today", false)
+	set(ErrGkmAuthNotRetained, &bridge.SidecarRow{RevokedAt: 9})
+	want("past it, by a removed admin", true)
+	set(nil, &bridge.SidecarRow{RevokedAt: 9, Cascades: []*bridge.CascadeSpanRow{{From: 5, Until: 9}}})
+	want("at a retained pin, by a compromised device", true)
 }
 
 // A CLOSURE replaces committed file versions alone: one that would create a path is refused, nothing sent.

@@ -10,7 +10,7 @@
 //	hint      the console's hint line as ur opens, "ur 0.4.3 is out · ur update", once a HintInterval for each
 //	          release, kept in the state; the console's runner takes it (cli-bare-ur-console wires bare ur's console)
 
-package main
+package cli
 
 import (
 	"context"

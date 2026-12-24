@@ -298,7 +298,7 @@ func (self *MailClient) passGroupInbox(run *mailComponentRun, inbox *mailGroupIn
 	retry := false
 	if role.ingest {
 		if inbox.ingestor == nil || inbox.ingestorBinding != binding {
-			inbox.ingestor, err = parts.ingestor(inbox.groupId, self.ingestArgs(run, binding))
+			inbox.ingestor, err = parts.ingestor(inbox.groupId, self.ingestArgs(run, binding, inbox.groupId))
 			inbox.ingestorBinding = binding
 			if err != nil {
 				inbox.ingestor = nil

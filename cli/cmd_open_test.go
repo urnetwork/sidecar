@@ -1,5 +1,5 @@
 // Terminal gestures and private-copy behavior use synthetic content.
-package main
+package cli
 
 import (
 	"bufio"

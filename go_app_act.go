@@ -6,8 +6,9 @@
 // The mark is the same guard against doing something twice that an agent's act has (harness_act_mark.go): an act that
 // was begun and never settled may have been done, because the app closed or the answer was lost. It belongs to the Go
 // app and not to one run or one file, so it outlives a crash, a restart and a rebuild. While one stands open, the next
-// act of its kind is decided by a person: its run is tainted first, so no standing grant and no approved recipient
-// lets it go. The person's yes to that next act settles the ones before it.
+// act of its kind is decided by a person, who is told of the open one (approval_earlier_act.go): the same act if there
+// is one, else the newest of the kind. Its run is tainted first, so that a mail to members, which passes no gate
+// otherwise, asks too. The person's yes settles the act that they were told of, and no other.
 //
 // A mark that can't be written stops the act. A mark holds the act's digest, never its text. The entry holds no content
 // either: the call, what it was about, how it went, the Go app and its file.
@@ -22,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -48,6 +50,29 @@ type goAppActMark struct {
 	Kind   string `json:"kind"`
 	Sha256 string `json:"sha256"`
 	Millis int64  `json:"millis"`
+	// the approval that it was begun under, nil for none
+	ApprovalId *Id `json:"approval,omitempty"`
+	// the open act that the person was told of when they let this one go: settled with it
+	Settles *Id `json:"settles,omitempty"`
+	// it ended, and its answer didn't say whether it was done
+	Uncertain bool `json:"uncertain,omitempty"`
+}
+
+// What the person is told of it beside an act of this digest, nil for no mark.
+func (self *goAppActMark) earlier(digest string) *ApprovalEarlierAct {
+	if self == nil {
+		return nil
+	}
+	earlier := &ApprovalEarlierAct{Began: time.UnixMilli(self.Millis), Same: self.Sha256 == digest,
+		Evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT}
+	if self.Uncertain {
+		earlier.Evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
+	}
+	if self.ApprovalId != nil {
+		// the same act asked for again in its own run is a retry, which answers with what became of the first
+		earlier.approvalId = *self.ApprovalId
+	}
+	return earlier
 }
 
 // The open acts of one Go app on this device. Safe for concurrent use.
@@ -59,6 +84,8 @@ type goAppActs struct {
 	stateLock sync.Mutex
 	loaded    bool
 	open      []*goAppActMark
+	// those that were begun here and haven't ended yet, which nobody has to doubt: a program may have two on their way
+	underWayIds map[Id]bool
 }
 
 // The name of a Go app's own files in the local store and the vault, from its key, which holds a path.
@@ -71,7 +98,7 @@ func newGoAppActs(localStore SidecarStore, clock Clock, appKey string) (*goAppAc
 	if err != nil {
 		return nil, err
 	}
-	return &goAppActs{store: store, clock: clock, name: "acts-" + goAppFileName(appKey)}, nil
+	return &goAppActs{store: store, clock: clock, name: "acts-" + goAppFileName(appKey), underWayIds: map[Id]bool{}}, nil
 }
 
 // Reads what stands open, once. The caller holds the lock. A file that doesn't read stops every act: what may have been
@@ -105,41 +132,83 @@ func (self *goAppActs) saveWithLock(open []*goAppActMark) error {
 	return nil
 }
 
-// Whether an act of that kind may have been done and nobody knows.
-func (self *goAppActs) isOpen(kind string) (bool, error) {
+// The open act that one of this kind and digest may repeat, nil for none: the newest that is the same, else the newest
+// of the kind, since a program that asks again may word it anew.
+func (self *goAppActs) openFor(act *goAppActKind) (*goAppActMark, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
-		return false, err
+		return nil, err
 	}
-	return slices.ContainsFunc(self.open, func(mark *goAppActMark) bool { return mark.Kind == kind }), nil
+	var found *goAppActMark
+	for _, mark := range slices.Backward(self.open) {
+		if mark.Kind != act.kind || self.underWayIds[mark.ActId] {
+			continue
+		}
+		if mark.Sha256 == act.digest {
+			return mark, nil
+		}
+		if found == nil {
+			found = mark
+		}
+	}
+	return found, nil
 }
 
-// Notes that an act begins next, durable when this returns.
-func (self *goAppActs) begin(kind string, digest string) (Id, error) {
+// Notes that an act begins next, durable when this returns. approvalId is the person's approval of it, nil for none yet,
+// and told the open act that they were told of with it, nil for none.
+func (self *goAppActs) begin(act *goAppActKind, approvalId *Id, told *goAppActMark) (Id, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
 		return Id{}, err
 	}
-	mark := &goAppActMark{ActId: NewId(), Kind: kind, Sha256: digest, Millis: self.clock.Now().UnixMilli()}
-	return mark.ActId, self.saveWithLock(append(slices.Clone(self.open), mark))
+	mark := &goAppActMark{ActId: NewId(), Kind: act.kind, Sha256: act.digest, Millis: self.clock.Now().UnixMilli(), ApprovalId: approvalId}
+	if told != nil {
+		mark.Settles = &told.ActId
+	}
+	if err := self.saveWithLock(append(slices.Clone(self.open), mark)); err != nil {
+		return Id{}, err
+	}
+	self.underWayIds[mark.ActId] = true
+	return mark.ActId, nil
 }
 
-// The act's end is known. With whole, a person decided on it having been asked because others stood open, so those are
-// settled with it.
-func (self *goAppActs) settle(actId Id, whole bool) error {
+// The act ended without an answer that says whether it was done.
+func (self *goAppActs) doubt(actId Id) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	kind := ""
-	for _, mark := range self.open {
+	delete(self.underWayIds, actId)
+	open := slices.Clone(self.open)
+	for i, mark := range open {
 		if mark.ActId == actId {
-			kind = mark.Kind
+			// the old one may be in a caller's hands
+			doubted := *mark
+			doubted.Uncertain = true
+			open[i] = &doubted
 		}
 	}
-	return self.saveWithLock(slices.DeleteFunc(slices.Clone(self.open), func(mark *goAppActMark) bool {
-		return mark.ActId == actId || whole && mark.Kind == kind
-	}))
+	return self.saveWithLock(open)
+}
+
+// The act's end is known. told is the open act that a person decided on with this one, nil for none: it is settled too,
+// and so is each that they were told of before, when they let that one go.
+func (self *goAppActs) settle(actId Id, told *goAppActMark) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.underWayIds, actId)
+	settledIds := map[Id]bool{actId: true}
+	for next := told; next != nil; {
+		settledIds[next.ActId] = true
+		settles := next.Settles
+		next = nil
+		for _, mark := range self.open {
+			if settles != nil && mark.ActId == *settles && !settledIds[mark.ActId] {
+				next = mark
+			}
+		}
+	}
+	return self.saveWithLock(slices.DeleteFunc(slices.Clone(self.open), func(mark *goAppActMark) bool { return settledIds[mark.ActId] }))
 }
 
 func readGoAppLocalFile(store SidecarStore, name string) ([]byte, error) {
@@ -172,35 +241,58 @@ type goAppActKind struct {
 	digest string
 }
 
-// Does one act outward: attempt passes the gate and has the effect, and is made again once the person decided on what it
-// waits for. marked is nil for an act that asking twice does once.
-func (self *goAppRun) outward(ctx context.Context, request *goAppRequest, need *goAppNeed, marked *goAppActKind, attempt func() error) error {
-	if marked == nil {
-		err := self.approved(ctx, need, attempt)
-		self.recordAct(request.name(), need.name, goAppOutcomeOf(err), "")
-		return err
-	}
-	open, err := self.acts.isOpen(marked.kind)
-	if err == nil && open {
+// The act before this one that may have been done without anybody knowing, nil for none. The run is tainted from then on,
+// so that the next one goes to the person alone.
+func (self *goAppRun) doubts(ctx context.Context, act *goAppActKind) (*goAppActMark, error) {
+	open, err := self.acts.openFor(act)
+	if err == nil && open != nil {
 		err = self.taint(ctx, RunTaintActUnknown)
 	}
 	if err != nil {
-		return newGoAppError(GoAppCodeFailed, "the app couldn't look up what this Go app did before", err)
+		return nil, newGoAppError(GoAppCodeFailed, "the app couldn't look up what this Go app did before", err)
 	}
-	err = self.approved(ctx, need, func() error {
-		actId, err := self.acts.begin(marked.kind, marked.digest)
+	return open, nil
+}
+
+// Does one act outward: attempt passes the gate and has the effect, and is made again once the person decided on what it
+// waits for. It hands the gate what may already have been done, nil for nothing. marked is nil for an act that asking
+// twice does once.
+func (self *goAppRun) outward(ctx context.Context, request *goAppRequest, need *goAppNeed, marked *goAppActKind, attempt func(earlier *ApprovalEarlierAct) error) error {
+	if marked == nil {
+		err := self.approved(ctx, need, func(*Id) error { return attempt(nil) })
+		self.recordAct(request.name(), need.name, goAppOutcomeOf(err), "")
+		return err
+	}
+	// the open act that this one may repeat, which stays until the person decided, though another act settles it meanwhile
+	var open *goAppActMark
+	err := self.approved(ctx, need, func(approvalId *Id) error {
+		// what the person was told of when they decided: nothing at the first attempt, which is before that
+		told := open
+		if open == nil {
+			var err error
+			if open, err = self.doubts(ctx, marked); err != nil {
+				return err
+			}
+		}
+		actId, err := self.acts.begin(marked, approvalId, told)
 		if err != nil {
 			return newGoAppError(GoAppCodeFailed, "the app couldn't note the act, so it wasn't done", err)
 		}
-		err = attempt()
-		if goAppActIsKnown(err) {
-			if settleErr := self.acts.settle(actId, open && err == nil); settleErr != nil && err == nil {
-				// it was done. The mark stands, so the next one asks
-				self.log.note("the app couldn't note that " + request.name() + " was done")
-			}
-			return err
+		err = attempt(open.earlier(marked.digest))
+		if !goAppActIsKnown(err) {
+			// a mark that keeps no word of this still stands, and says that the act began
+			_ = self.acts.doubt(actId)
+			return newGoAppError(GoAppCodeUncertain, "it isn't certain whether this was done", err)
 		}
-		return newGoAppError(GoAppCodeUncertain, "it isn't certain whether this was done", err)
+		settled := open
+		if err != nil {
+			settled = nil
+		}
+		if settleErr := self.acts.settle(actId, settled); settleErr != nil && err == nil {
+			// it was done. The mark stands, so the next one asks
+			self.log.note("the app couldn't note that " + request.name() + " was done")
+		}
+		return err
 	})
 	self.recordAct(request.name(), need.name, goAppOutcomeOf(err), "")
 	return err

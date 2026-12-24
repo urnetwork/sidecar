@@ -321,6 +321,20 @@ func TestSessionEnclaveLossIsIndependentOfRevocation(t *testing.T) {
 			}
 		}
 	}
+	// one whose writer's right was not judged is no witness, and its stop still counts
+	uncheckedLoss := event(enclaveRecordLost, enclaveRecordLoss)
+	uncheckedLoss.EntryId, uncheckedLoss.Right = Id{}, RecordEntryRightUnchecked
+	if id, ok := pair.observedLoss([]*RecordReadEntry{uncheckedLoss, loss}, vault, writer); !ok || id != loss.EntryId {
+		t.Fatal("an unchecked loss hid the verified one")
+	}
+	if _, ok := pair.observedLoss([]*RecordReadEntry{uncheckedLoss}, vault, writer); ok {
+		t.Fatal("an unchecked loss accepted")
+	}
+	uncheckedStop := event(enclaveRecordStop, enclaveRecordPerson)
+	uncheckedStop.Right = RecordEntryRightVouched
+	if _, ok := pair.observedLoss([]*RecordReadEntry{loss, uncheckedStop}, vault, writer); ok {
+		t.Fatal("a loss accepted over an unchecked stop")
+	}
 	loss.Header.Header.WriterSidecarId = NewId().Bytes()
 	if _, ok := pair.observedLoss([]*RecordReadEntry{loss}, vault, writer); ok {
 		t.Fatal("wrong signer accepted")

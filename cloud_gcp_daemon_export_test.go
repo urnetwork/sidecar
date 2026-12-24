@@ -116,3 +116,39 @@ func (self *CloudGcpDaemonWorldForTest) PostedIndexerSets(t *testing.T) int {
 	}
 	return count
 }
+
+// Hands the stack's record to another device of the member, which wrote it and was removed since, with change made to it.
+// This device keeps no credential for the stack. Answers the removed device.
+func (self *CloudGcpDaemonWorldForTest) RemoveRecordWriter(t *testing.T, stackId Id, change func(record *CloudStackRecord)) Id {
+	t.Helper()
+	world := self.world
+	read, err := world.wizard.args.Stacks.Read(t.Context(), stackId)
+	if err != nil || read.Record == nil {
+		t.Fatalf("the stack's record: %+v, %v", read, err)
+	}
+	change(read.Record)
+	data, err := marshalCloudStackRecord(read.Record, DefaultCloudSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := testConfigId("a removed phone")
+	world.authority.members[removed] = world.memberId
+	delete(world.vault.paths, CloudStackPath(stackId))
+	world.vault.put(CloudStackPath(stackId), removed, data)
+	if err := NewCloudCredentialStore(world.sidecar.currentCoreSecrets()).Delete(stackId); err != nil {
+		t.Fatal(err)
+	}
+	// whether a claimed server holds the network's store is asked of the verified state, which designates none here
+	t.Cleanup(world.sidecar.InstallAuthority(&testCloudStateAuthority{revokeTestAuthority: world.revokeTestWorld.authority, state: newTestConfigNet(t).log.State()}))
+	return removed
+}
+
+// The world's authority with a verified state of its own.
+type testCloudStateAuthority struct {
+	*revokeTestAuthority
+	state *ConfigState
+}
+
+func (self *testCloudStateAuthority) configVerifiedState() *ConfigState {
+	return self.state
+}

@@ -1,6 +1,6 @@
 // The daemon starts a network's mail of its own accord, once the keychain gives the Sidecar its identity.
 
-package main
+package cli
 
 import (
 	"context"

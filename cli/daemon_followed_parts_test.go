@@ -1,7 +1,7 @@
 // What the daemon builds over a network's config follower, and builds again: the bridge, with the approval gate that
 // comes with it, after a build that failed, on the follower that takes another's place, and never for a device that left.
 
-package main
+package cli
 
 import (
 	"context"

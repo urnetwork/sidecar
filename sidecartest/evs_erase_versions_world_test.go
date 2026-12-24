@@ -152,7 +152,15 @@ func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.
 	_, versionCount := eraseVersionsSlots(t, writer, path)
 	before := len(freshTransport.requests())
 	finish()
-	requestCount := len(freshTransport.requests()) - before
+	requests := freshTransport.requests()[before:]
+	requestCount := len(requests)
+	routeCounts := map[string]int{}
+	for _, request := range requests {
+		address, _, _ := bytes.Cut(request, []byte{0})
+		route, _, _ := strings.Cut(string(address), "?")
+		routeCounts[route[strings.LastIndex(route, "/")+1:]] += 1
+	}
+	t.Logf("the restart sent %d requests for %d versions: %v", requestCount, versionCount, routeCounts)
 	left, completes = eraseVersionsLeft(t, size, writer, path)
 	if left != 0 {
 		t.Fatalf("%d keys of %s are left", left, path)

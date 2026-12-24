@@ -1,7 +1,7 @@
 // The app's "Keep running in the background" (app_daemon_sign_in.go), over a service manager and a Run key that the test
 // stands in.
 
-package main
+package cli
 
 import (
 	"context"

@@ -4,7 +4,7 @@
 // person's session to show the prompt, pkttyagent asks for their password on the command's terminal. polkit takes it
 // for the daemon's process alone and prefers a desktop's agent to it (--fallback).
 
-package main
+package cli
 
 import (
 	"context"

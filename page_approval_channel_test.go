@@ -187,7 +187,7 @@ func TestPageApprovalShowsItsOwnRequestToReceiveMail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := world.put(own, action, "")
+	request := world.putDetail(own, action, &SidecarActionDetail{SocketName: aclMailReceiverName})
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
 	if err != nil {
 		t.Fatal(err)

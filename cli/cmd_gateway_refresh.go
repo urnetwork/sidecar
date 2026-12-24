@@ -24,7 +24,7 @@
 //
 // Safe for concurrent use.
 
-package main
+package cli
 
 import (
 	"bytes"

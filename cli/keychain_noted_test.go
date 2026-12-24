@@ -1,7 +1,7 @@
 // The noted key store (keychain_noted.go) under a real SidecarInstance: what a start reads with the store that holds the
 // key, without it and with the other one.
 
-package main
+package cli
 
 import (
 	"context"

@@ -80,9 +80,9 @@ func (self *GoApps) fileBytes(ctx context.Context, repoId Id, file *GoAppFile) (
 			return content, nil
 		}
 	}
-	repo := self.network().evsRepo(repoId)
-	if repo == nil {
-		return nil, ErrGoAppUnavailable
+	repo, err := self.builtRepo(repoId, file.InVault)
+	if err != nil {
+		return nil, err
 	}
 	content, _, err := readGoAppEvsFile(ctx, repo, file.Path, self.parts.settings.FileByteCount)
 	if err != nil {
@@ -93,6 +93,18 @@ func (self *GoApps) fileBytes(ctx context.Context, repoId Id, file *GoAppFile) (
 	}
 	self.keepFile(file.Sha256, content)
 	return content, nil
+}
+
+// The repo that a built file lies in.
+func (self *GoApps) builtRepo(repoId Id, inVault bool) (goAppEvsRepo, error) {
+	if inVault {
+		return self.network().vaultRepo()
+	}
+	repo := self.network().evsRepo(repoId)
+	if repo == nil {
+		return nil, ErrGoAppUnavailable
+	}
+	return repo, nil
 }
 
 // Keeps a file on this device. One that can't be kept is read from the storage at the next start.
@@ -196,6 +208,7 @@ func (self *GoApps) runFile(engine GoAppEngine, live *goAppLive, content []byte)
 			run.active()
 			run.log.write(content, droppedByteCount)
 		},
+		Slow: run.setSlow,
 		Call: run.call,
 	})
 	cause := context.Cause(run.ctx)
@@ -307,7 +320,7 @@ func (self *GoApps) ownRun(ctx context.Context, key string) *GoAppRunView {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	view.State, view.ErrorText, view.EndedAtMillis = live.state, live.errorText, live.endMillis
-	view.PublishRefused = live.run.wasPublishDenied()
+	view.PublishRefused, view.Slow = live.run.wasPublishDenied(), live.run.isSlow()
 	if live.endMillis == 0 {
 		view.Names, view.Questions, view.Idle = names, questions, idle
 		if waits {
@@ -322,6 +335,20 @@ func (self *goAppRun) waits() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return 0 < len(self.keyQuestions)+len(self.keyApprovals)
+}
+
+func (self *goAppRun) setSlow() {
+	self.stateLock.Lock()
+	self.slow = true
+	self.stateLock.Unlock()
+	self.log.note("this device interprets Go apps, which makes this one slow")
+	self.changed()
+}
+
+func (self *goAppRun) isSlow() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.slow
 }
 
 func (self *goAppRun) wasPublishDenied() bool {

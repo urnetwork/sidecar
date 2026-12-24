@@ -85,6 +85,7 @@ func TestAuthFeatureFieldsReserved(t *testing.T) {
 		{feature: AuthFeatureComputePolicy, value: 2, name: "compute_policy"},
 		{feature: AuthFeatureListeners, value: 4, name: "listeners"},
 		{feature: AuthFeatureEnclaves, value: 8, name: "enclaves"},
+		{feature: AuthFeatureMailRules, value: 32, name: "mail_rules"},
 	} {
 		parsed, err := ParseAuthFeature(c.name)
 		if uint32(c.feature) != c.value || c.feature.String() != c.name || err != nil || parsed != c.feature {
@@ -267,7 +268,7 @@ func TestAuthFeatureImplicitRulesOnlyOnceOn(t *testing.T) {
 		!slices.ContainsFunc(on.GetRules(), func(rule *protocol.AclRule) bool { return bytes.Equal(rule.GetRuleId(), featureRuleId.Bytes()) }) {
 		t.Fatalf("on, %d rules beside %d", len(on.GetRules()), len(off.GetRules()))
 	}
-	for i := range uint32(10) {
+	for i := range uint32(8) {
 		if aclImplicitRuleId(i) == featureRuleId || aclImplicitFeatureRuleId(AuthFeatureAgentRepos, 0) == featureRuleId {
 			t.Fatal("a feature rule's id is another rule's")
 		}

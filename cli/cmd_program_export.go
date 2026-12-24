@@ -10,7 +10,7 @@
 //
 // --goal=- reads the person's goal on the controlling terminal. --history separately selects the projected history.
 
-package main
+package cli
 
 import (
 	"context"

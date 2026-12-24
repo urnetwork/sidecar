@@ -46,7 +46,7 @@
 // send and report are refused release_off, whose line says support is reached through the app's form, nothing is
 // posted, and the conversation the other forms read stays empty (§28.21).
 
-package main
+package cli
 
 import (
 	"context"

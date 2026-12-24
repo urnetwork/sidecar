@@ -1,5 +1,5 @@
 // The terminal never translates a remote operand into a local file.
-package main
+package cli
 
 import (
 	"context"

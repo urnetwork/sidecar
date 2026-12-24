@@ -1,5 +1,5 @@
 // Subcommands selected by the separately named helper in the Windows archive.
-package main
+package cli
 
 import (
 	"io"

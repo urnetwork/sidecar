@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur hook (§16.7, D-MCP-5): the payload reaches the daemon whole in hook mode, the hook exits 0 within its bound with
 // a stalled daemon, a PreToolUse naming paths waits for the daemon's ack, a dead daemon is failed open, and only

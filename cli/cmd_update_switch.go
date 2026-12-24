@@ -22,7 +22,7 @@
 // a plain system command, install, tar, ln, mv or rm, shown in the preview as it will run; ur itself never runs as
 // root. Without a terminal, --yes goes on only where `sudo -n true` passes, and each step then runs as `sudo -n`.
 
-package main
+package cli
 
 import (
 	"archive/tar"

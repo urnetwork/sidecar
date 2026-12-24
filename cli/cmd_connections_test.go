@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur connect's service forms, ur connections and ur disconnect (cmd_connect.go, cmd_connections.go,
 // cmd_connections_connect.go; CONN-M13-10): each form to its method with its params, the acts confirmed on /dev/tty

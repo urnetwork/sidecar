@@ -1,7 +1,7 @@
 //go:build !darwin && !linux && !windows
 
 // Do not read a file editor request from a pipe on unsupported hosts.
-package main
+package cli
 
 import (
 	"bufio"

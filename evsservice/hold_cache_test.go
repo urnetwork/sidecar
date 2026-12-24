@@ -666,9 +666,15 @@ func TestRepoShredStopsStepFiveAtAHoldAcknowledgedDuringAStall(t *testing.T) {
 		}
 	}
 	probe := &shredProbe{}
-	outcome, err := RunShred(fixture.ctx, host, probe.deps(nil), EvsShredArgs(repoId, deletion.DeletionId, false))
+	lines := []string{}
+	deps := probe.deps(nil)
+	deps.Log = &capturingLogger{lines: &lines}
+	outcome, err := RunShred(fixture.ctx, host, deps, EvsShredArgs(repoId, deletion.DeletionId, false))
 	if err != nil || outcome != EvsShredHeld {
 		t.Fatalf("a step 5 stall under a new hold: %v %v", outcome, err)
+	}
+	if len(lines) != 0 {
+		t.Errorf("the log says of a held repo: %q", lines)
 	}
 	families := fixture.repoFamilies(repoId)
 	if !stalled || slices.Contains(families, "idx") || !slices.Contains(families, "head") || !slices.Contains(families, "seg") {

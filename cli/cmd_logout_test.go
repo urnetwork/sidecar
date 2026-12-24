@@ -1,7 +1,7 @@
 // What `ur logout` says is lost for good before it asks (owner decisions 1167 and 1171): the keys of the person's only
 // device, and a storage this device holds alone.
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,7 +1,7 @@
 // ur status's storage line (status_storage.go): the mode and holder, full and the queue count where they show, and
 // nothing when the daemon answers no storage state.
 
-package main
+package cli
 
 import (
 	"context"

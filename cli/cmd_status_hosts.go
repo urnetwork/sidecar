@@ -8,7 +8,7 @@
 // The probe verifies each chain against the system's roots, since a proxy that intercepts installs its CA there,
 // and reads the issuers of the verified chains, or of the chain as presented when none verifies.
 
-package main
+package cli
 
 import (
 	"context"

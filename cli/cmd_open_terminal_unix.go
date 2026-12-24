@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Raw mode belongs only to the controlling terminal's descriptor.
-package main
+package cli
 
 import (
 	"bufio"

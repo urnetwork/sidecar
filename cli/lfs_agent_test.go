@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur lfs-agent's daemon side (EVS2-M10-25): a store's failures cross the socket as a kind and a message and come back as
 // the root's errors, a pruned object keeping when its prune committed; --repo takes id:<repo_id> alone or after

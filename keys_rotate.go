@@ -119,10 +119,44 @@ func (self *SidecarInstance) rotateWithLock(ctx context.Context, passphrase []by
 			failed = err
 		}
 	}
+	if failed == nil {
+		failed = self.rewrapRetainedWithLock()
+	}
 	if failed != nil {
 		return failed
 	}
 	return self.finishRotationWithLock(networkIds)
+}
+
+// The devices kept beside the ones in place move under the current U as a lost network does: their files stay where they
+// are, under the roots they have, and each keeps a wrap that something opens once step 3 drops the old U. Written on every
+// run. One whose wrap doesn't read, or that no U in use opens, stays as it is.
+func (self *SidecarInstance) rewrapRetainedWithLock() error {
+	for _, retained := range self.currentDocument().RetainedNetworks {
+		wrap, err := self.readRetainedWrap(retained)
+		if errors.Is(err, ErrSidecarStoreAbsent) || errors.Is(err, errKeychainWrapFormat) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !self.holdsKeysOf(wrap) {
+			continue
+		}
+		roots, err := self.openRoots(wrap)
+		if err != nil {
+			return err
+		}
+		next, err := self.rewrappedWithLock(wrap, roots)
+		clearUnlockKeys(roots)
+		if err != nil {
+			return err
+		}
+		if err := self.writeWrapWithLock(retained.path()+"/"+keychainWrapName, next.encode()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Every network with a keychain.wrap on disk, recorded or not, since a killed enrollment's still rides

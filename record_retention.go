@@ -123,6 +123,9 @@ type RecordRetentionPolicy struct {
 	// The entry that governs, and who wrote it; zero for a default.
 	EntryId         Id
 	WriterSidecarId Id
+	// A newer policy of the class stands whose writer's right this device could not judge (record_unchecked.go), so it
+	// neither governs nor can be passed over: nothing of the class expires here until an admin sets one again.
+	Waits bool
 }
 
 // A retention entry a reader does not take.
@@ -321,6 +324,14 @@ func RecordRetentionGoverning(auth RecordAuthView, logId Id, entries []*RecordRe
 	ignored := []*RecordRetentionIgnored{}
 	// each admin's newest by seq, a class
 	classWriterNewest := map[RecordClass]map[Id]*standing{}
+	// the newest push time of a class's policies that were not judged
+	classWaitMillis := map[RecordClass]int64{}
+	notJudged := func(entry *RecordReadEntry) {
+		if policy, _, err := recordRetentionParse(entry); err == nil && bytes.Equal(policy.GetLogId(), logId[:]) {
+			class := RecordClass(policy.GetClass())
+			classWaitMillis[class] = max(classWaitMillis[class], entry.PushTimeMillis)
+		}
+	}
 	for _, entry := range entries {
 		if entry == nil || entry.Kind() != RecordKindRetention || entry.State == RecordEntryForked || entry.Body == nil || entry.BodyInvalid {
 			continue
@@ -333,9 +344,15 @@ func RecordRetentionGoverning(auth RecordAuthView, logId Id, entries []*RecordRe
 			ignore(false, "no push pin")
 			continue
 		}
+		if entry.Right != RecordEntryRightJudged {
+			ignore(false, "its writer's right was not judged")
+			notJudged(entry)
+			continue
+		}
 		judged, err := auth.At(entry.Copies[0].AuthPin)
 		if err != nil {
 			// not judged at a pin this state cannot answer for, and so not taken: the closed reading
+			notJudged(entry)
 			ignore(false, "a pin this state does not answer for")
 			continue
 		}
@@ -383,8 +400,10 @@ func RecordRetentionGoverning(auth RecordAuthView, logId Id, entries []*RecordRe
 				newest = held
 			}
 		}
+		waitMillis, waits := classWaitMillis[class]
 		if newest == nil {
 			policies[class] = recordRetentionDefault(auth, logId, class, record, settings)
+			policies[class].Waits = waits
 			continue
 		}
 		policies[class] = &RecordRetentionPolicy{
@@ -395,6 +414,7 @@ func RecordRetentionGoverning(auth RecordAuthView, logId Id, entries []*RecordRe
 			Archive:         newest.policy.GetArchive(),
 			EntryId:         newest.entry.EntryId,
 			WriterSidecarId: recordIdOf(newest.entry.Header.Header.GetWriterSidecarId()),
+			Waits:           waits && newest.entry.PushTimeMillis <= waitMillis,
 		}
 	}
 	return policies, ignored
@@ -416,7 +436,7 @@ func recordRetentionResidentRows(log *recordReadLog) []*RecordReadEntry {
 		return nil
 	}
 	entries := []*RecordReadEntry{}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.Kind() != RecordKindRetention {
 			continue
 		}
@@ -429,7 +449,7 @@ func recordRetentionResidentRows(log *recordReadLog) []*RecordReadEntry {
 func recordRetentionRow(entry *RecordReadEntry, body []byte) *RecordReadEntry {
 	row := &RecordReadEntry{
 		EntryId: entry.EntryId, Header: entry.Header, PushTimeMillis: entry.PushTimeMillis,
-		State: entry.State, BodyInvalid: entry.BodyInvalid, Body: body,
+		State: entry.State, BodyInvalid: entry.BodyInvalid, Body: body, Right: entry.Right,
 	}
 	if len(entry.Copies) != 0 {
 		first := &RecordEntryCopy{}
@@ -626,10 +646,10 @@ func (self recordArchiveObserver) due(logId Id, archive bool, hold func(entry *R
 		if log == nil {
 			return
 		}
-		for _, entry := range log.ordered {
+		for _, entry := range log.shownWithLock() {
 			class := entry.Kind().Class()
 			policy := policies[class]
-			if class == RecordClassLog || policy == nil || policy.Archive != archive || entry.State.KeyGone() || entry.State == RecordEntryLost {
+			if class == RecordClassLog || policy == nil || policy.Archive != archive || !archive && policy.Waits || entry.State.KeyGone() || entry.State == RecordEntryLost {
 				continue
 			}
 			if !self.settings.past(entry.PushTimeMillis, policy.KeepDays, now) {
@@ -963,8 +983,8 @@ func (self *RecordRetention) rebase(ctx context.Context, logId Id) (int, error) 
 // immutable strings and value IDs. No entry, copy or payload is retained.
 type recordRetentionBasePaths map[Id]map[string]struct{}
 
-// The paths of logId's erased entries' copies, by stream, that a base pass removes; log-class entries and those pending
-// names are left out.
+// The paths of the copies, by stream, that a base pass removes: those of logId's entries that an ERASE that counts
+// erased; log-class entries and those pending names are left out.
 func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) recordRetentionBasePaths {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -973,8 +993,12 @@ func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) reco
 		return nil
 	}
 	streams := recordRetentionBasePaths{}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if !entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] {
+			continue
+		}
+		if !log.erasedEntryIds[entry.EntryId] && !log.erasedCopyWithLock(entry) {
+			// its key is gone, and no ERASE that counts says why (record_hidden.go): a copy may still open
 			continue
 		}
 		for _, entryCopy := range entry.Copies {

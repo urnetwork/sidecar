@@ -6,7 +6,7 @@
 // named; and closed clients hear no more moves. That a peer-authenticated endpoint sends no Authorization and mints
 // no token is the root's (sidecar_store_handle_test.go): the service strips the header before its engines.
 
-package main
+package cli
 
 import (
 	"context"

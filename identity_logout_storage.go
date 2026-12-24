@@ -58,6 +58,8 @@ type SidecarLogoutStorage struct {
 	VaultCount   int `json:"vault_count,omitempty"`
 	// The bytes on this device.
 	StoreByteCount int64 `json:"store_byte_count,omitempty"`
+	// How many of the storages counted here are an old device's, which a start over left beside this one's.
+	OlderCount int `json:"older_count,omitempty"`
 	// Who else uses it, for shared.
 	Others []SidecarLogoutOther `json:"others,omitempty"`
 	// Unknown because the storage is being moved, which the person can finish first.

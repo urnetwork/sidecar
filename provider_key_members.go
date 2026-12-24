@@ -68,11 +68,15 @@ func memberProviderKeysOf(providers []string) string {
 	return MemberProviderKeysSome
 }
 
-// What the network's rules say now. ErrComputePolicyUnread while this device has read none.
+// What the network's rules say now. ErrComputePolicyUnread while this device has read none, and ErrAuthFeatureOff in a
+// network that takes no rules for compute, where nobody could write one.
 func (self *Sidecar) MemberProviderKeys() (*MemberProviderKeys, error) {
 	view, err := self.ComputePolicy()
 	if err != nil {
 		return nil, err
+	}
+	if !view.FeatureOn() {
+		return nil, ErrAuthFeatureOff
 	}
 	members := &MemberProviderKeys{Allowed: memberProviderKeysOf(view.NetworkModels().Providers)}
 	authority, ok := self.authority().(*ConfigAuthority)

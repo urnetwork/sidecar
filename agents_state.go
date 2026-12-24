@@ -68,7 +68,7 @@ func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, 
 	observation := &agentsStateObservation{state: AgentsState{Version: 1}}
 	alarm := func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) }
 	for _, name := range names {
-		card, err := self.readCard(ctx, place, name)
+		card, err := self.readListedCard(ctx, place, name)
 		if errors.Is(err, ErrAgentCardWithheld) {
 			return nil, errAgentsStateIncomplete
 		}

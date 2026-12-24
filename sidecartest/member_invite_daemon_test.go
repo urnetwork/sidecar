@@ -133,7 +133,7 @@ func TestADaemonsInvitesAreThePersonsOwn(t *testing.T) {
 	world := newTestInviteWorld(t)
 	for name, confirm := range map[string]bool{
 		sidecar.DaemonMethodMembersInviter: false, sidecar.DaemonMethodMembersInviteKeep: true, sidecar.DaemonMethodMembersInviteList: false,
-		sidecar.DaemonMethodMembersInviteForget: true, sidecar.DaemonMethodMembersJoinsTake: false, sidecar.DaemonMethodMembersJoinAsk: true,
+		sidecar.DaemonMethodMembersInviteForget: true, sidecar.DaemonMethodMembersJoinsTake: false, sidecar.DaemonMethodMembersJoinsRead: false, sidecar.DaemonMethodMembersJoinAsk: true,
 		sidecar.DaemonMethodMembersJoinState: false,
 	} {
 		if method := testMembersMethod(t, name); method.Confirm != confirm || !method.Network {
@@ -142,7 +142,7 @@ func TestADaemonsInvitesAreThePersonsOwn(t *testing.T) {
 	}
 	link := world.invite(bridge.MemberRole_MEMBER_ROLE_MEMBER, 24*time.Hour)
 	personOnly := []string{sidecar.DaemonMethodMembersInviter, sidecar.DaemonMethodMembersInviteKeep, sidecar.DaemonMethodMembersInviteList,
-		sidecar.DaemonMethodMembersInviteForget, sidecar.DaemonMethodMembersJoinsTake, sidecar.DaemonMethodMembersJoinAsk}
+		sidecar.DaemonMethodMembersInviteForget, sidecar.DaemonMethodMembersJoinsTake, sidecar.DaemonMethodMembersJoinsRead, sidecar.DaemonMethodMembersJoinAsk}
 	for _, name := range personOnly {
 		if reply, err := world.call(world.running(), sidecar.DaemonModeMcp, name, &sidecar.DaemonMembersParams{}); !errors.Is(err, sidecar.ErrSidecarActMode) {
 			t.Errorf("an agent calls %s: %s, %v", name, reply, err)
@@ -189,7 +189,7 @@ func TestAnAgentsTerminalInvitesNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{sidecar.DaemonMethodMembersInviter, sidecar.DaemonMethodMembersInviteKeep, sidecar.DaemonMethodMembersInviteList,
-		sidecar.DaemonMethodMembersInviteForget, sidecar.DaemonMethodMembersJoinsTake, sidecar.DaemonMethodMembersJoinAsk} {
+		sidecar.DaemonMethodMembersInviteForget, sidecar.DaemonMethodMembersJoinsTake, sidecar.DaemonMethodMembersJoinsRead, sidecar.DaemonMethodMembersJoinAsk} {
 		if reply, err := world.call(running, sidecar.DaemonModeControl, name, &sidecar.DaemonMembersParams{}); !errors.Is(err, sidecar.ErrSidecarActMode) {
 			t.Errorf("an agent's shell calls %s: %s, %v", name, reply, err)
 		}

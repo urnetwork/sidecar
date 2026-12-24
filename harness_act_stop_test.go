@@ -99,7 +99,7 @@ func TestHarnessStoppedTurnRepeatsNoActUnasked(t *testing.T) {
 			} else {
 				calls = append(calls, [3]string{"second", testActWait, `{}`})
 			}
-			world.script(harnessToolsCall(calls...))
+			world.scriptOf(sender, harnessToolsCall(calls...))
 			harnessPromptIdle(t, sender, "Send it")
 			if !c.isAlone {
 				evsTestAwait(t, "the second call runs", func() bool {

@@ -33,7 +33,7 @@ func TestStorageComponentGivesARestoreItsDiskAlone(t *testing.T) {
 		t.Fatalf("another network's restore: %v", err)
 	}
 
-	const name = "restored-by-a-test"
+	const name = "migrate/restored-by-a-test"
 	failure := errors.New("planted")
 	for _, planted := range []error{nil, failure} {
 		err := component.restoreAlone(t.Context(), testNetworkId, func(backend *StorageBackend) error {

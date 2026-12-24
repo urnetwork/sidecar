@@ -192,17 +192,7 @@ func (self *configRecordAuth) ReceiptOnly(repoId Id, sidecarId Id) bool {
 // A compromise span reaching a permanent revocation voids the writer from its start. A later compromise can extend a
 // lost revocation backwards. A collateral park that ended before a revocation does not permanently void the writer.
 func (self *configRecordAuth) CompromisedSince(sidecarId Id) (uint64, bool) {
-	row := self.state.SidecarRow(sidecarId)
-	revokedAt := row.GetRevokedAt()
-	var since uint64
-	if revokedAt != 0 {
-		for _, span := range row.GetCascades() {
-			if revokedAt <= span.GetUntil() && (since == 0 || span.GetFrom() < since) {
-				since = span.GetFrom()
-			}
-		}
-	}
-	return since, since != 0
+	return sidecarRowCompromisedSince(self.state.SidecarRow(sidecarId))
 }
 
 // Folds the live record logs once per snapshot. Repo ids break ties in the earliest retained creator rows.

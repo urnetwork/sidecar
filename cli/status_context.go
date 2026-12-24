@@ -4,7 +4,7 @@
 // (context_partial). The daemon answers from each network's gateway recorder as it stands, building none, so a
 // network whose gateway has recorded nothing prints nothing. The lines name a harness and a run id, never a prompt.
 
-package main
+package cli
 
 import (
 	"context"
