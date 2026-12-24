@@ -42,7 +42,7 @@ func TestUpdateUsesHostedApiClock(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
 	signed := testUpdateStart.Add(-time.Hour)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-61*24*time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-61*24*time.Hour), false)
 	cli, out, stderr := newTestUrCli(daemon.socketPath)
 	cli.settings.Update = world.settings
 	world.host.apiTime = cli.updateHost.apiTime
@@ -69,19 +69,19 @@ func TestUpdateUsesHostedApiClock(t *testing.T) {
 		}
 		assertReport := func(command string, report string) {
 			t.Helper()
-			if strings.Count(report, "This computer's clock is") != 1 || !strings.Contains(report, direction) || strings.Count(report, "expired on") != expiryCount {
+			if strings.Count(report, "This computer's clock is") != 1 || !strings.Contains(report, direction) || strings.Count(report, "too old to rely on") != expiryCount {
 				t.Errorf("%s with clock %s: %s", command, direction, report)
 			}
 		}
 		assertReport("preview", run(urExitOk, "update", "--dry-run"))
-		before := len(world.urio.recorded())
+		before := len(world.github.recorded())
 		assertReport("status", run(urExitOk, "status"))
 		out.Reset()
 		checks := []urDoctorCheck{{name: "Updates", read: doctor.updates}, {name: "Clock", read: doctor.clock}}
 		if err := doctor.report(ctx, checks, true, false); err == nil || !strings.Contains(out.String(), "system time settings") || strings.Contains(out.String(), "statement expired") != expired {
 			t.Errorf("doctor with clock %s: %v, %s", direction, err, out)
 		}
-		if before != len(world.urio.recorded()) || len(world.github.recorded()) != 0 {
+		if before != len(world.github.recorded()) {
 			t.Fatal("a diagnostic or preview fetched an extra release file")
 		}
 	}
@@ -93,12 +93,12 @@ func TestUpdateUsesHostedApiClock(t *testing.T) {
 		t.Fatalf("expiry blocked a newer release: %+v", state)
 	}
 	// A fast clock cannot fake expiry. A verified signing in the future is itself evidence of skew.
-	world.promote(testUpdateNext, 1, signed, false)
+	world.release(testUpdateNext, 1, signed, false)
 	world.clock = testUpdateStart.Add(90 * 24 * time.Hour)
 	check("ahead", false)
 	world.clock = testUpdateStart.Add(-30 * 24 * time.Hour)
 	check("earlier than", false)
-	world.promote(testUpdateNew, 1, signed, false)
+	world.release(testUpdateNew, 1, signed, false)
 	run(urExitFailed, "update", "--check")
 	if !strings.Contains(stderr.String(), "older release statement") || world.readState().Floor != testUpdateNext {
 		t.Fatalf("replay changed the release floor: %s", stderr)

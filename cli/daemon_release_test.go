@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -146,5 +147,18 @@ func TestUpdateNamesTheAppsUr(t *testing.T) {
 	}
 	if install, err := world.updater().findInstall(t.Context()); err != nil || install.kind != urUpdateInstallApp {
 		t.Fatalf("on macOS: %+v, %v", install, err)
+	}
+
+	// it takes no release of ur's, so it asks GitHub for none, though a newer one is out
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	want := "This ur came with the URnetwork app, whose own updates update it."
+	if code, stdout, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitOk || strings.TrimSpace(stdout) != want || stderr != "" {
+		t.Fatalf("ur update: %d %q %q", code, stdout, stderr)
+	}
+	if code, stdout, stderr := world.update(nil, "--check"); code != urExitFailed || stdout != "" || !strings.Contains(stderr, want) {
+		t.Fatalf("ur update --check: %d %q %q", code, stdout, stderr)
+	}
+	if paths := world.github.requestPaths(); len(paths) != 0 {
+		t.Fatalf("the app's ur asked for %v", paths)
 	}
 }
