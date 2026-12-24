@@ -293,7 +293,7 @@ func (self *proverRun) noteReply(command int, reply *smtpReply) {
 // before any message record (3.5).
 func (self *proverRun) coverBefore(ctx context.Context, part *proverPart, through uint64) (*sidecar.SmtpProofResult, error) {
 	statement, _ := self.statementOf(part, self.gateState(), through)
-	if _, err := partShapeFor(self.settings.Proof, statement); err == nil {
+	if self.partFits(statement) == nil {
 		return nil, nil
 	}
 	covered, err := self.coverServerRecords(ctx, through)
@@ -325,7 +325,7 @@ func (self *proverRun) coverServerRecords(ctx context.Context, through uint64) (
 			}
 			candidate := &proverPart{replyCount: uint32(cuts[count])}
 			statement, _ := self.statementOf(candidate, self.gateState(), start+uint64(count))
-			if _, err := partShapeFor(self.settings.Proof, statement); err != nil {
+			if self.partFits(statement) != nil {
 				// a longer run only takes more blocks
 				break
 			}
@@ -501,11 +501,12 @@ func (self *proverRun) sealMessage(headerBlock []byte, body sidecar.BlobSource) 
 	var parts []*proverPart
 	for i, record := range headerRecords {
 		part := &proverPart{
-			sealed:        []*tlsSealedRecord{record},
-			plaintexts:    [][]byte{self.opened(record, string(contents[i]))},
-			carryOut:      carries[i].commitment,
-			carryOutBlind: carries[i].blind,
-			wireCarry:     true,
+			sealed:            []*tlsSealedRecord{record},
+			plaintexts:        [][]byte{self.opened(record, string(contents[i]))},
+			carryOut:          carries[i].commitment,
+			carryOutBlind:     carries[i].blind,
+			carryOutHashBlind: carries[i].hashBlind,
+			wireCarry:         true,
 		}
 		if i == 0 {
 			part.headerRecordCount = uint32(k)
@@ -517,6 +518,7 @@ func (self *proverRun) sealMessage(headerBlock []byte, body sidecar.BlobSource) 
 			part.carryIn = carries[i-1].commitment
 			part.carryInState = carries[i-1].state
 			part.carryInBlind = carries[i-1].blind
+			part.carryInHashBlind = carries[i-1].hashBlind
 		}
 		part.writes = part.sealed
 		parts = append(parts, part)
@@ -563,10 +565,10 @@ func (self *proverRun) sealMessage(headerBlock []byte, body sidecar.BlobSource) 
 		bodyContents = append(bodyContents, content)
 	}
 	// the body scans from the start again: the gate's carry after the header block's last record
-	carry := proverStartCarry()
+	carry := self.startCarry(commitHashDomainBody)
 	for i := 0; i < len(bodyContents) || i == 0; i += 1 {
 		last := len(bodyContents) <= i+1
-		part := &proverPart{carryIn: carry.commitment, carryInState: carry.state, carryInBlind: carry.blind}
+		part := &proverPart{carryIn: carry.commitment, carryInState: carry.state, carryInBlind: carry.blind, carryInHashBlind: carry.hashBlind}
 		if i < len(bodyContents) {
 			record, err := self.seal(bodyContents[i])
 			if err != nil {
@@ -577,7 +579,7 @@ func (self *proverRun) sealMessage(headerBlock []byte, body sidecar.BlobSource) 
 				// the relation refuses this body; the part that opens it says so
 				state = 0
 			}
-			next, err := newProverCarry(state)
+			next, err := self.newCarry(commitHashDomainBody, state)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -585,12 +587,14 @@ func (self *proverRun) sealMessage(headerBlock []byte, body sidecar.BlobSource) 
 			part.plaintexts = [][]byte{self.opened(record, string(bodyContents[i]))}
 			part.carryOut = next.commitment
 			part.carryOutBlind = next.blind
+			part.carryOutHashBlind = next.hashBlind
 			part.wireCarry = true
 			carry = next
 		} else {
 			// an empty body's last part leaves the start state as it was, and carries none
 			part.carryOut = carry.commitment
 			part.carryOutBlind = carry.blind
+			part.carryOutHashBlind = carry.hashBlind
 		}
 		part.writes = part.sealed
 		if last {
