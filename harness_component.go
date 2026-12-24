@@ -427,13 +427,14 @@ func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
 		return nil
 	}
 	name := func(id Id) string { return workspaceOwnerName(document.InstanceId, id) }
-	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, former: map[string]bool{}, erased: map[string]bool{}}
+	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, kept: map[string]bool{}, erased: map[string]bool{}}
 	for _, record := range document.NetworkRecords {
 		owners.networks[name(record.NetworkId)] = true
 	}
 	for _, retained := range document.RetainedNetworks {
-		// its sessions come back with it where the person takes the start over back
+		// its sessions come back with it where the person takes the start over back, after the new device's login too
 		owners.networks[name(retained.NetworkId)] = true
+		owners.kept[name(retained.OldSidecarId)] = true
 	}
 	if networkId := self.enrolledNetworkId(); networkId != nil {
 		owners.owner.Network, owners.owner.Device = name(*networkId), document.workspaceDevice(*networkId)
@@ -443,9 +444,6 @@ func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
 	workspaces, err := self.instance.workspacesDocument()
 	if err != nil {
 		self.log.Warningf("[harness]what was signed out of here doesn't read: %v", err)
-	}
-	for _, former := range workspaces.Former {
-		owners.former[former] = true
 	}
 	for _, erased := range workspaces.Erased {
 		owners.erased[erased] = true

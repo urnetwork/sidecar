@@ -583,6 +583,11 @@ func (self *Sidecar) Close() {
 	}
 }
 
+// Whether Close was called: the Sidecar runs nothing any more, and its host opens another one for the network.
+func (self *Sidecar) Closed() bool {
+	return self.isClosed()
+}
+
 // Gives open runs a chance to release their claims while still enrolled,
 // then closes and joins the generation and components until ctx ends.
 // Never call this from a callback or component it would have to join.

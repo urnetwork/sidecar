@@ -172,7 +172,9 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 			self.log.Warningf("[keys]keychain.wrap's recovery copy was not brought to the current binding: %s", err)
 		}
 	}
+	self.wakeForAdmittedStartOver(authority)
 	remove := authority.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
+		self.wakeForAdmittedStartOver(authority)
 		self.applyRecoverySealEntry(authority, entry)
 		self.applyAlarmEntry(authority, entry)
 		self.applyRevokeEntry(authority, entry)
@@ -189,6 +191,22 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 		self.alarms.removeCallback = remove
 	}()
 	self.notifySidecarEntryListeners(nil)
+}
+
+// Has the run loop drop what this network's start overs kept, once authority names the device in place admitted.
+func (self *Sidecar) wakeForAdmittedStartOver(authority SidecarAuthority) {
+	networkId := self.enrolledNetworkId()
+	if self.instance == nil || networkId == nil {
+		return
+	}
+	if _, kept := self.instance.retainedStartOverNetwork(*networkId); kept && self.letInBy(authority) {
+		self.wake()
+	}
+}
+
+// Whether authority's log shows this device admitted by an act of the network's, and not only by having started that log.
+func (self *Sidecar) letInBy(authority SidecarAuthority) bool {
+	return self.admittedBy(authority) && !foundedAlone(authority, self.currentIdentity().SidecarId)
 }
 
 // The record as persisted, or a fresh one.

@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -49,11 +48,11 @@ type harnessFolderSweep struct {
 func (self *harnessFolderSweep) fate(mark *harnessFolderMark) harnessFolderFate {
 	owner := &self.owners.owner
 	switch {
-	case mark.Instance == "" || mark.Instance != owner.Instance && !self.owners.former[mark.Instance]:
+	case mark.Instance == "" || mark.Instance != owner.Instance:
 		return harnessFolderNotOurs
 	case mark.Going || self.owners.erased[mark.Device]:
 		return harnessFolderErased
-	case mark.Network == "" || self.erasedOnly:
+	case mark.Network == "" || self.erasedOnly || self.owners.kept[mark.Device]:
 		return harnessFolderNotOurs
 	case mark.Network == owner.Network && !self.left:
 		return harnessFolderMayBeOpen
@@ -183,21 +182,8 @@ func (self *Harness) workspaceErased(workspace *harnessWorkspace) bool {
 	return owners != nil && owners.erased[workspace.lock.owner().Device]
 }
 
-// Whether a repository in a workspace holds work that stands nowhere else, by its own files alone: what the last fetch
-// and push left says what its remote has. One that doesn't read does.
+// Whether a workspace's folder has to stay for what isn't saved in it (harnessFolderUnsaved): one that doesn't read does.
 func (self *Harness) workspaceUnsaved(ctx context.Context, hostPath string) bool {
-	settings := threadSettingsOr(self.settings.Threads)
-	ctx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
-	defer cancel()
-	repositories, err := threadFolderRepositories(ctx, hostPath)
-	if err != nil {
-		return true
-	}
-	return slices.ContainsFunc(repositories, func(repository string) bool {
-		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Settings: settings})
-		return err != nil || scan.Unverified != nil || 0 < scan.AloneCount || slices.ContainsFunc(scan.Findings, func(finding *Thread) bool {
-			// a branch that is pushed and not merged is saved
-			return finding.Unverified || finding.What != ThreadWhatUnmerged && finding.What != ThreadWhatPullRequest
-		})
-	})
+	unsaved, err := harnessFolderUnsaved(ctx, self.settings.Threads, hostPath)
+	return unsaved || err != nil
 }
