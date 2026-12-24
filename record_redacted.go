@@ -429,9 +429,11 @@ type recordRedactedOwed struct {
 	entryIds  []Id
 	source    RecordSource
 	// the replacements' writer and the newest of their times: who erases them first
-	writerId   Id
-	timeMillis int64
-	// an earlier or a second replacement that another took the place of: no replacement names its erasure
+	writerId Id
+	// since when it is owed
+	sinceMillis int64
+	// an earlier or a second replacement that another took the place of, or an entry whose first replacement is gone: no
+	// replacement that stands names its erasure
 	superseded bool
 }
 
@@ -455,7 +457,7 @@ func (self *RecordReader) redactionsOwed(logId Id) []*recordRedactedOwed {
 		if RecordSource(header.GetSource()) == RecordSourceApprover {
 			erasure.source = RecordSourceApprover
 		}
-		erasure.timeMillis = max(erasure.timeMillis, header.GetTimeMillis())
+		erasure.sinceMillis = max(erasure.sinceMillis, row.entry.sinceMillis())
 		if !slices.Contains(erasure.entryIds, entryId) {
 			erasure.entryIds = append(erasure.entryIds, entryId)
 		}
@@ -466,12 +468,14 @@ func (self *RecordReader) redactionsOwed(logId Id) []*recordRedactedOwed {
 			continue
 		}
 		tip := log.redactedTipWithLock(root)
+		named := false
 		for _, row := range rows {
 			if !row.standing() || !row.of(root) {
 				continue
 			}
 			if original := log.entryIds[row.originalId]; original != nil && row.complete() && !log.keyGoneWithLock(original) {
 				owe(row.erasureId, row, row.originalId, false)
+				named = named || row.originalId == rootId
 			}
 			if tip != nil && row != tip && !slices.ContainsFunc(rows, func(other *recordRedactedRow) bool {
 				return other.standing() && other.originalId == row.entry.EntryId && other.complete()
@@ -481,12 +485,27 @@ func (self *RecordReader) redactionsOwed(logId Id) []*recordRedactedOwed {
 				owe(row.entry.EntryId, row, row.entry.EntryId, true)
 			}
 		}
+		if tip != nil && !named && !log.keyGoneWithLock(root) {
+			// the replacement that named the entry went before the entry did: its writer stopped there, and another device
+			// replaced it in turn
+			owe(tip.entry.EntryId, tip, rootId, true)
+		}
 	}
 	list := slices.SortedFunc(maps.Values(owed), func(a *recordRedactedOwed, b *recordRedactedOwed) int { return a.erasureId.Cmp(b.erasureId) })
 	for _, erasure := range list {
 		slices.SortFunc(erasure.entryIds, Id.Cmp)
 	}
 	return list
+}
+
+// When the entry stood for every reader: its writer's time, and no later than evs's for its push, so that a device whose
+// clock runs ahead holds up nobody who waits from then on.
+func (self *RecordReadEntry) sinceMillis() int64 {
+	timeMillis := self.Header.Header.GetTimeMillis()
+	if self.PushTimeMillis != 0 {
+		return min(timeMillis, self.PushTimeMillis)
+	}
+	return timeMillis
 }
 
 // Whether an ERASE took a key of entry, or an erasure named it.

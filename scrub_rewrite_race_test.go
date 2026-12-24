@@ -148,3 +148,108 @@ func TestRedactionRewriteStoppedAmongAPartsCopies(t *testing.T) {
 		}
 	}
 }
+
+// A device stopped between a replacement and its erasure, and another goes on in its place before the first had its time
+// to erase. No device says that the value is gone while the entry that holds it still opens, nor once another value was
+// redacted there meanwhile, whose replacement took the place of the first one's; and a stopped device whose clock runs
+// ahead holds nothing up for longer.
+func TestRedactionIsNotDoneWhileAnotherDevicesErasureIsOwed(t *testing.T) {
+	for _, c := range []struct {
+		again bool
+		// how far the laptop's clock runs ahead, and whether the phone decided and the laptop goes on in its place
+		ahead time.Duration
+		other bool
+	}{{}, {again: true}, {ahead: 24 * time.Hour}, {ahead: 24 * time.Hour, other: true}} {
+		again := c.again
+		world := newTestRecordWorld(t)
+		device, tap := world.eraserDevice()
+		device.clock = world.clock.WithOffset(c.ahead)
+		list, err := sidecar.NewRedactionList(&sidecar.RedactionListArgs{Clock: device.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		laptop := &testShareDevice{testRecordDevice: device, list: list, record: device.open()}
+		laptop.share = sidecar.NewScrubShareForTest(laptop.record, list, func() error { return nil })
+		phone := world.shareDevice(2, nil)
+		world.admit(phone.testRecordDevice)
+		for _, joins := range []*testShareDevice{laptop, phone} {
+			if err := joins.list.JoinKeysForTest(list); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ref := laptop.write(testRecordNote(nil, "the violet key and the amber lock"))[0]
+		// neither can replace anything yet, so both confirm before the laptop does
+		laptop.locks = func(body []byte) bool {
+			header, err := sidecar.ParseStoredRecordHeader(body)
+			return err == nil && sidecar.RecordKind(header.Header.GetKind()) == sidecar.RecordKindRedacted
+		}
+		if !c.other {
+			laptop.redact("violet key")
+			laptop.attempt(2)
+			phone.step()
+		} else {
+			// by the laptop's clock the phone had its time
+			phone.locks = laptop.locks
+			phone.redact("violet key")
+			phone.attempt(2)
+			laptop.attempt(2)
+		}
+		takeover := sidecar.DefaultScrubSettings().RewriteTakeoverTimeout
+		world.clock.Advance(takeover - time.Minute)
+		func() {
+			tap.stateLock.Lock()
+			defer tap.stateLock.Unlock()
+			tap.failDepositRefs = 1
+		}()
+		laptop.locks = nil
+		stopped := false
+		for range 4 {
+			if _, err := laptop.share.Step(t.Context()); errors.Is(err, errTestEraseKilled) {
+				stopped = true
+				break
+			}
+		}
+		if !stopped {
+			t.Fatal("no erasure met the fault")
+		}
+		if entry := phone.shown(ref.EntryId); entry.State != sidecar.RecordEntryRedacted {
+			t.Fatalf("the entry reads %s after the laptop's replacement", entry.State)
+		}
+		// whether the vault's entry still opens, and holds what was redacted
+		opens := func() bool {
+			for _, stored := range world.storedEntries(laptop.sidecarId) {
+				if strings.Contains(string(stored.body), "violet key") {
+					return true
+				}
+			}
+			return false
+		}
+		if !opens() {
+			t.Fatal("the stopped erasure took the entry's key")
+		}
+		world.clock.Advance(2 * time.Minute)
+		phone.locks = nil
+		if again {
+			phone.redact("amber lock")
+		}
+		for range 30 {
+			if err := phone.attempt(1); err == nil && phone.done() && opens() {
+				t.Fatalf("%+v: the phone says that the value is gone while its entry still opens", c)
+			}
+			world.clock.Advance(30 * time.Second)
+		}
+		if opens() {
+			t.Fatalf("%+v: the entry still opens a quarter of an hour later: %+v", c, phone.view().Progress)
+		}
+		// the laptop is back, and says that it dropped what the phone erased
+		testShareSettle(6, laptop, phone)
+		if !phone.done() || !laptop.done() {
+			t.Fatalf("%+v: the redactions end as %+v", c, phone.view().Progress)
+		}
+		world.requireGone("violet key", laptop, phone)
+		if again {
+			world.requireGone("amber lock", laptop, phone)
+		}
+		testShareAlarms(t, laptop.testRecordDevice, phone.testRecordDevice)
+	}
+}

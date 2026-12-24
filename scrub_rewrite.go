@@ -216,7 +216,7 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 		made = append(made, erasureId)
 	}
 	for _, owed := range self.record.reader.redactionsOwed(self.vault) {
-		if owed.writerId != self.record.writer.sidecarId && now.Before(time.UnixMilli(owed.timeMillis).Add(settings.RewriteTakeoverTimeout)) {
+		if owed.writerId != self.record.writer.sidecarId && now.Before(time.UnixMilli(owed.sinceMillis).Add(settings.RewriteTakeoverTimeout)) {
 			continue
 		}
 		for batch := range slices.Chunk(owed.entryIds, settings.RewriteBatchCount) {
