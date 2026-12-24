@@ -252,6 +252,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				}
 			}
 		}
+		if notStored := event.NotesNotStored(); notStored != nil {
+			self.noteWithLock(prefix, notStored.Text())
+		}
 		var status, detail string
 		if event.Decode("check", &status) {
 			event.Decode("checkDetail", &detail)
