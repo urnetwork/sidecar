@@ -9,6 +9,7 @@ package sidecar
 // the method does not take are refused.
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -123,6 +124,25 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 	decision := world.lastDecision()
 	if decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE) || !decision.Binds(other) || world.decisionCount() != 1 {
 		t.Errorf("the app's decision: %+v", decision.Decision)
+	}
+}
+
+// Requests the daemon can't read now are told apart from none, so that the app never shows an unread list as an empty one.
+func TestApprovalsAppMethodsSayThatTheRequestsAreUnread(t *testing.T) {
+	world := newTestApproverWorld(t)
+	daemon := newTestApprovalsAppDaemon(t, world)
+	world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
+	for _, pendingErr := range []error{context.DeadlineExceeded, nil} {
+		world.log.stateLock.Lock()
+		world.log.pendingErr = pendingErr
+		world.log.stateLock.Unlock()
+		reply := &DaemonApprovalsAppReply{}
+		if refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequests, &DaemonApprovalsAppParams{}, false, reply); refusal != nil {
+			t.Fatal(refusal)
+		}
+		if unread := pendingErr != nil; reply.Unread != unread || unread != (len(reply.Items) == 0) {
+			t.Errorf("read with %v: %d items, unread %t", pendingErr, len(reply.Items), reply.Unread)
+		}
 	}
 }
 

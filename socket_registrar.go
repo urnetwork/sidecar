@@ -571,6 +571,9 @@ type socketRegistrarState struct {
 	ring          *SocketKeyRing
 	ringEpoch     uint64
 	identityEpoch uint64
+	// the newest ring that was set, kept while there is none: what the streams open since then are named by
+	// (SocketListener.streamNameTokens)
+	standingRing *SocketKeyRing
 	// some entry's rows are not current, and when the registrar may next try to make them, after a failure
 	rowsStale bool
 	remakeAt  time.Time
@@ -744,6 +747,9 @@ func (self *socketRegistrarState) eagerMoved(entry *socketRegistrarEntry) bool {
 // A newer ring: blinded names' rows are made again under it.
 func (self *socketRegistrarState) setRing(ring *SocketKeyRing) {
 	self.ring = ring
+	if ring != nil {
+		self.standingRing = ring
+	}
 	self.ringEpoch += 1
 	self.rowsStale = true
 	self.remakeAt = time.Time{}

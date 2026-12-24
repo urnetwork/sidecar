@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -203,6 +204,55 @@ func templateNoteLines(notes []ProgramTemplateRunNote, tree map[string]string) {
 			notes[i].Line = templateLineDigest(lines[line-1])
 		}
 	}
+}
+
+// What a run's result knows a finding by: its rule, its file and the digest of its line, which are what a question about
+// it covers (§41.11). Eight bytes in hex: it only tells one finding of a schedule's from another.
+func templateStandingKey(rule, file, digest string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s%d\x00%s%s", len(rule), rule, len(file), file, digest))
+	return hex.EncodeToString(sum[:8])
+}
+
+// The keys of every finding of these reports of tree, the paused and the unexplained among them, by the names a note has
+// for it: its rule's, and in a sweep its finder's. nil for more than the settings name. A row and finding that missing
+// has stands as the base had it, since nothing could show a fix.
+func (self *templateRun) standing(reports []*templateMachineReport, tree map[string]string, missing map[templateRowFinding]string) []string {
+	keys, limit := []string{}, self.settings.TemplateResultTextMaxCharCount
+	add := func(rule, place string, tree map[string]string) {
+		file, line, ok := templatePlaceOf(place)
+		lines := strings.Split(tree[file], "\n")
+		if !ok || len(lines) < line {
+			return
+		}
+		if digest := templateLineDigest(lines[line-1]); digest != "" {
+			keys = append(keys, templateStandingKey(templateResultText(rule, limit), templateResultText(file, limit), digest))
+		}
+	}
+	for i, report := range reports {
+		if report == nil {
+			continue
+		}
+		for _, finding := range report.findings {
+			trees := []map[string]string{tree}
+			if missing[templateRowFinding{row: i, finding: finding}] != "" {
+				trees = append(trees, self.guard.base)
+			}
+			for _, tree := range trees {
+				rule, place := templateFindingPlace(self.checks[i], finding)
+				add(rule, place, tree)
+				if self.template.Id == "dead-code" {
+					item := templateSweepItemOf(self.checks[i], finding, tree)
+					rule, _, _ := strings.Cut(self.checks[i].Tool, " ")
+					add(rule, templatePlaceText(item.file, item.line), tree)
+				}
+			}
+		}
+	}
+	slices.Sort(keys)
+	if keys = slices.Compact(keys); self.settings.TemplateResultStandingMaxCount < len(keys) {
+		return nil
+	}
+	return keys
 }
 
 // The SHA-256, in hex, of a line without its indent and its end, "" for one that is only space.

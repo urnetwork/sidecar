@@ -467,6 +467,24 @@ func TestLongMethodRunsWhileItsCallerWaits(t *testing.T) {
 	<-stopped
 }
 
+// Somebody waits for every answer of the daemon's, a Long and a Finishes method's too: a store holder that call finds
+// away is redialed soon (DESIGN 9.9's offline row).
+func TestEveryMethodsCallerWaitsForTheHolder(t *testing.T) {
+	started := startTestDaemon(t, nil)
+	waited := func(ctx context.Context, call *DaemonCall) (any, error) { return HolderWaited(ctx), nil }
+	for _, method := range []*DaemonMethod{
+		{Name: "synthetic.short", Handler: waited}, {Name: "synthetic.long", Long: true, Handler: waited}, {Name: "synthetic.finishes", Finishes: true, Handler: waited},
+	} {
+		if err := started.daemon.RegisterMethod(method); err != nil {
+			t.Fatal(err)
+		}
+		var answer bool
+		if err := dialTestDaemon(t, started, DaemonModeControl).Call(t.Context(), method.Name, nil, false, &answer); err != nil || !answer {
+			t.Errorf("%s: its caller waits %v, %v", method.Name, answer, err)
+		}
+	}
+}
+
 // A Finishes method's work runs on past the request bound and past its caller, as a confirmed launch does once a machine
 // was asked for (ATTACH-16).
 func TestFinishesMethodRunsOnWithoutItsCaller(t *testing.T) {
