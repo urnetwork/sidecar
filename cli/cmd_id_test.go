@@ -29,6 +29,9 @@ type testUrMailClient struct {
 	enables      int
 	// what turning mail on answers, while set
 	enableErr error
+	// what the person had replaced, each with a repo's id. It ends enableErr, or answers overErrs, one each
+	overs    []sidecar.Id
+	overErrs []error
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
 	status  *sidecar.MailClientStatus
@@ -42,6 +45,23 @@ func (self *testUrMailClient) Enable(ctx context.Context) (*sidecar.MailEnabled,
 	}
 	self.enables += 1
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
+}
+
+func (self *testUrMailClient) EnableOver(ctx context.Context, repoId sidecar.Id, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error) {
+	if origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrSidecarActMode
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.overs = append(self.overs, repoId)
+		self.enableErr = nil
+		if 0 < len(self.overErrs) {
+			self.enableErr = self.overErrs[0]
+			self.overErrs = self.overErrs[1:]
+		}
+	}()
+	return self.Enable(ctx)
 }
 
 func (self *testUrMailClient) Status(ctx context.Context) (*sidecar.MailClientStatus, error) {
