@@ -585,7 +585,7 @@ func (self *McpServer) call(ctx context.Context, session *McpSession, network st
 	}
 	switch host.Status().State {
 	case sidecar.SidecarStateLocked:
-		return nil, errMcpLocked
+		return nil, errMcpLocked.wire()
 	case sidecar.SidecarStateUnenrolled:
 		return nil, newMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	case sidecar.SidecarStateRevoked:
