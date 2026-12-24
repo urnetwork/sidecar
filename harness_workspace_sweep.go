@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -205,7 +204,7 @@ func (self *Harness) foldersRemoved(ctx context.Context) {
 // What this device's workspaces are told apart by, nil where it has none or an app hasn't said where they are.
 func (self *Harness) folderSweep(erasedOnly bool) *harnessFolderSweep {
 	registry, ok := self.openRuns.(harnessWorkspaceRegistry)
-	if !ok || self.owners == nil || self.profile() != HarnessProfileLocal || harnessLegHosted() && self.appHost() == nil {
+	if !ok || self.owners == nil || self.profile() != HarnessProfileLocal || !self.workspacesPlaced() {
 		return nil
 	}
 	owners := self.owners()
@@ -225,24 +224,9 @@ func (self *Harness) workspaceErased(workspace *harnessWorkspace) bool {
 	return owners != nil && owners.erased[workspace.lock.owner().Device]
 }
 
-// Whether a repository in a workspace made at since (ThreadScanArgs.AloneSince) holds work that stands nowhere else, by
-// its own files alone: what the last fetch and push left says what its remote has. One that doesn't read does.
+// Whether a workspace made at since has to stay for what isn't saved in it (harnessFolderUnsaved): one that doesn't read
+// does.
 func (self *Harness) workspaceUnsaved(ctx context.Context, hostPath string, since int64) bool {
-	settings := threadSettingsOr(self.settings.Threads)
-	ctx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
-	defer cancel()
-	repositories, err := threadFindFolderRepositories(ctx, hostPath)
-	if err != nil {
-		return true
-	}
-	return slices.ContainsFunc(repositories.gitDirectories, func(directory string) bool {
-		count, err := threadGitDirectoryAlone(ctx, directory, since, settings)
-		return err != nil || 0 < count
-	}) || slices.ContainsFunc(repositories.worktrees, func(repository string) bool {
-		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Settings: settings, AloneSince: &since})
-		return err != nil || scan.Unverified != nil || 0 < scan.AloneCount || slices.ContainsFunc(scan.Findings, func(finding *Thread) bool {
-			// a branch that is pushed and not merged is saved
-			return finding.Unverified || finding.What != ThreadWhatUnmerged && finding.What != ThreadWhatPullRequest
-		})
-	})
+	unsaved, err := harnessFolderUnsaved(ctx, self.settings.Threads, hostPath, since)
+	return unsaved || err != nil
 }

@@ -81,6 +81,19 @@ func (self *harnessKept) mark(name string) *harnessFolderMark {
 	return nil
 }
 
+// What the lock files of the folders in an act say, by name.
+func (self *harnessKept) marks() map[string]*harnessFolderMark {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	marks := map[string]*harnessFolderMark{}
+	for name, act := range self.acts {
+		if act.mark != nil {
+			marks[name] = act.mark
+		}
+	}
+	return marks
+}
+
 // Whether a folder is in an act now, and whether its save was refused for good.
 func (self *harnessKept) state(name string) (bool, bool) {
 	self.stateLock.Lock()

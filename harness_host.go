@@ -108,6 +108,11 @@ func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	return args
 }
 
+// Whether it is known where the workspaces stand: in this device's own state, or where an app that runs agents says.
+func (self *Harness) workspacesPlaced() bool {
+	return self.workspaceState != "" || !harnessLegHosted() || self.appHost() != nil
+}
+
 // Whose the workspaces made now are, the zero value for nobody's.
 func (self *Harness) workspaceOwner() harnessWorkspaceOwner {
 	if self.owners == nil {

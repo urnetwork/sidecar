@@ -24,8 +24,8 @@ type threadFolderRepositories struct {
 	gitDirectories []string
 }
 
-// Finds every repository in folder, hidden or inside another one. A folder that can't be read is an error. Links are
-// never followed.
+// Finds every repository in folder, hidden or inside another one. A folder that can't be read is an error, beside what
+// was found before it. Links are never followed.
 func threadFindFolderRepositories(ctx context.Context, folder string) (*threadFolderRepositories, error) {
 	found := &threadFolderRepositories{}
 	var walk func(directory string) error
@@ -66,10 +66,8 @@ func threadFindFolderRepositories(ctx context.Context, folder string) (*threadFo
 		}
 		return nil
 	}
-	if err := walk(filepath.Clean(folder)); err != nil {
-		return nil, err
-	}
-	return found, nil
+	err := walk(filepath.Clean(folder))
+	return found, err
 }
 
 // How many commits the git directory at path takes with it: those its branches, tags, stash and HEAD name that no remote
