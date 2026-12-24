@@ -18,7 +18,9 @@
 //	         given back resume nothing
 //	index    a file written again after the erasure's ERASE holds back nothing: the keys are gone, and what is left is to
 //	         clear the search index of the erased versions and say the erasure complete, which every device lists as
-//	         unfinished until then. A try does that alone and touches nothing of the new file's. So it does where the
+//	         unfinished until then. A try does that alone and touches nothing of the new file's. A directory made at
+//	         the path is the same, and evs shows no version below one, so the record keeps what a try needs, the
+//	         erased version and the size that bounds its search documents. So it does where the
 //	         new file was erased too: that erasure takes away the records of earlier ones that destroyed nothing, and
 //	         leaves one with its index to finish
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once
@@ -51,8 +53,10 @@ type evsFileEraseRecord struct {
 	path     string
 	// The newest version with content, as the person was shown it.
 	version uint64
-	route   EvsFileEraseRoute
-	begunAt time.Time
+	// The greatest padded size of the versions with content, which bounds the search documents cut.
+	paddedSize uint64
+	route      EvsFileEraseRoute
+	begunAt    time.Time
 	// When a try may go on, and how many failed since the last that moved it.
 	nextTry  time.Time
 	tryCount int
@@ -68,19 +72,28 @@ func (self *evsFileEraseRecord) erasureId() Id {
 	return evsFileErasureId(self.repoId, self.refId, self.path, self.version)
 }
 
+// The path as the person confirmed it, from the record alone: its newest version then, and no key.
+func (self *evsFileEraseRecord) target() *evsFileEraseTarget {
+	version := &EvsHistoryVersion{Version: self.version, paddedSize: self.paddedSize}
+	return &evsFileEraseTarget{
+		refName: self.refName, refId: self.refId, path: self.path, route: self.route, version: version, versions: []*EvsHistoryVersion{version},
+	}
+}
+
 // A record as its file holds it.
 type evsFileEraseFile struct {
-	RepoId    string `json:"repo_id"`
-	RefId     string `json:"ref_id"`
-	RefName   []byte `json:"ref_name"`
-	Path      string `json:"path"`
-	Version   uint64 `json:"version"`
-	Route     string `json:"route"`
-	BegunAtMs int64  `json:"begun_at_ms"`
-	NextTryMs int64  `json:"next_try_ms"`
-	TryCount  int    `json:"try_count,omitempty"`
-	Held      bool   `json:"held,omitempty"`
-	Erased    bool   `json:"erased,omitempty"`
+	RepoId     string `json:"repo_id"`
+	RefId      string `json:"ref_id"`
+	RefName    []byte `json:"ref_name"`
+	Path       string `json:"path"`
+	Version    uint64 `json:"version"`
+	PaddedSize uint64 `json:"padded_size,omitempty"`
+	Route      string `json:"route"`
+	BegunAtMs  int64  `json:"begun_at_ms"`
+	NextTryMs  int64  `json:"next_try_ms"`
+	TryCount   int    `json:"try_count,omitempty"`
+	Held       bool   `json:"held,omitempty"`
+	Erased     bool   `json:"erased,omitempty"`
 }
 
 // The client's records.
@@ -185,7 +198,7 @@ func (self *evsFileEraseJournal) read(name string) (*evsFileEraseRecord, error) 
 	record := &evsFileEraseRecord{
 		recordId: recordId, refName: file.RefName, path: file.Path, version: file.Version, route: EvsFileEraseRoute(file.Route),
 		begunAt: time.UnixMilli(file.BegunAtMs), nextTry: time.UnixMilli(file.NextTryMs), tryCount: file.TryCount, held: file.Held,
-		erased: file.Erased,
+		erased: file.Erased, paddedSize: file.PaddedSize,
 	}
 	if record.repoId, err = ParseId(file.RepoId); err != nil {
 		return nil, err
@@ -203,7 +216,7 @@ func (self *evsFileEraseJournal) write(record *evsFileEraseRecord) error {
 	}
 	data, err := json.Marshal(&evsFileEraseFile{
 		RepoId: record.repoId.String(), RefId: record.refId.String(), RefName: record.refName, Path: record.path,
-		Version: record.version, Route: string(record.route), BegunAtMs: record.begunAt.UnixMilli(),
+		Version: record.version, PaddedSize: record.paddedSize, Route: string(record.route), BegunAtMs: record.begunAt.UnixMilli(),
 		NextTryMs: record.nextTry.UnixMilli(), TryCount: record.tryCount, Held: record.held, Erased: record.erased,
 	})
 	if err != nil {
@@ -230,7 +243,7 @@ func (self *evsFileEraseJournal) begin(repoId Id, target *evsFileEraseTarget) (*
 	now := self.clock.Now()
 	record := &evsFileEraseRecord{
 		recordId: NewId(), repoId: repoId, refId: target.refId, refName: target.refName, path: target.path,
-		version: target.version.Version, route: target.route,
+		version: target.version.Version, paddedSize: target.paddedSize(), route: target.route,
 	}
 	for _, earlier := range records {
 		if earlier.erasureId() == record.erasureId() {
@@ -394,9 +407,16 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 	}
 	target, err := self.fileEraseTarget(ctx, record.refName, record.path)
 	ended := errors.Is(err, ErrEvsFileErased)
-	if record.route == EvsFileEraseKeys && (ended || errors.Is(err, ErrEvsFileErasePath)) {
-		// the path's last file is erased, this record's or a later one, or a directory took the path
+	switch {
+	case record.route != EvsFileEraseKeys:
+	case ended:
+		// the path's last file is erased, this record's or a later one
 		target, err = self.fileEraseRecorded(ctx, record)
+	case errors.Is(err, ErrEvsFileErasePath), errors.Is(err, ErrEvsSlotKeysIncomplete):
+		// a directory stands at the path, or stood there since, and evs shows no version below one
+		if self.resumeFileEraseIndex(ctx, record, record.target()) {
+			return
+		}
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -416,15 +436,12 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 		hold()
 		return
 	case target.version.Version != record.version:
-		switch destroyed, err := self.resumeFileEraseIndex(ctx, record, target.at(record.version)); {
-		case ctx.Err() != nil:
-		case err != nil:
-			self.client.log.Warningf("[evs]a file erasure's index rewrite was not carried on: %s", err)
-			journal.later(record, time.Time{})
-		case !destroyed && ended:
+		switch {
+		case self.resumeFileEraseIndex(ctx, record, target.at(record.version)):
+		case ended:
 			// the later erasure took this one's version with it
 			journal.forget(record)
-		case !destroyed:
+		default:
 			hold()
 		}
 		return
@@ -441,8 +458,7 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 	}
 }
 
-// The target of a recorded erasure on the keys route whose path no file erasure takes now. Its version is the path's
-// newest with content, a directory's included, as newer than what the person confirmed as a file written again there is.
+// The target of a recorded erasure on the keys route whose path's last file is erased: its version is that file's.
 func (self *EvsRepo) fileEraseRecorded(ctx context.Context, record *evsFileEraseRecord) (*evsFileEraseTarget, error) {
 	refId, err := self.resolveRefId(ctx, record.refName, nil)
 	if err != nil {
@@ -461,16 +477,31 @@ func (self *EvsRepo) fileEraseRecorded(ctx context.Context, record *evsFileErase
 	return nil, ErrEvsPathAbsent
 }
 
-// One try of what an erasure's ERASE left to do, target being the path as the person confirmed it and another file
-// standing there since: see the file header's index row. False where no ERASE of it committed, so nothing is destroyed
-// and the new file is not what they confirmed.
-func (self *EvsRepo) resumeFileEraseIndex(ctx context.Context, record *evsFileEraseRecord, target *evsFileEraseTarget) (bool, error) {
+// One try of what an erasure's ERASE left to do, target being the path as the person confirmed it and something else
+// standing there since: see the file header's index row. A try that fails is made again later. False where no ERASE of
+// it committed, so nothing is destroyed and what stands there is not what they confirmed.
+func (self *EvsRepo) resumeFileEraseIndex(ctx context.Context, record *evsFileEraseRecord, target *evsFileEraseTarget) bool {
 	if target == nil || target.route != EvsFileEraseKeys {
-		return false, nil
+		return false
+	}
+	later := func(err error) bool {
+		if ctx.Err() == nil {
+			// the record of a try cut off is due already
+			self.client.log.Warningf("[evs]a file erasure's index rewrite was not carried on: %s", err)
+			self.client.fileEraseJournal().later(record, time.Time{})
+		}
+		return true
+	}
+	refId, err := self.resolveRefId(ctx, record.refName, nil)
+	if err != nil {
+		return later(err)
+	}
+	if refId != record.refId {
+		return false
 	}
 	erasures, err := self.ReadErasures(ctx, 0)
 	if err != nil {
-		return false, err
+		return later(err)
 	}
 	erasureId := record.erasureId()
 	var newest *EvsErasure
@@ -480,23 +511,22 @@ func (self *EvsRepo) resumeFileEraseIndex(ctx context.Context, record *evsFileEr
 		}
 	}
 	if newest == nil {
-		return false, nil
+		return false
 	}
 	erased := &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}
 	if !newest.Complete {
 		index, err := self.fileEraseIndex(ctx, target, erasureId)
 		if err != nil {
-			return true, err
+			return later(err)
 		}
 		if index != nil {
 			erased = self.fileEraseRewrite(ctx, index, erasureId, newest.Note)
 		}
 	}
 	if ctx.Err() == nil {
-		// the record of a try cut off is due already
 		self.fileEraseSettle(record, target, erased)
 	}
-	return true, nil
+	return true
 }
 
 // Carries this device's erasures on until ctx ends, at once and then as each is due. It asks the clock for nothing
