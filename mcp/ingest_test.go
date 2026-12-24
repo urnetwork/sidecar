@@ -327,6 +327,19 @@ func TestEveryCutIsAGap(t *testing.T) {
 				env.t.Errorf("the cut line: %d entries %+v", len(transcripts), transcripts)
 			}
 		}},
+		{"a transcript line cut inside a token", sidecar.RecordCoverageGapTruncation, func(env *ingestTestEnv, harness *sidecartest.FakeHarness) {
+			line := "{\"long\":\"" + strings.Repeat("y", 990) + " "
+			env.writeTranscript("s1", line+"ur_sk_"+strings.Repeat("A7", 40)+"\"}\n")
+			env.server.settings.Ingest.PayloadByteCount = 1024
+			harness.Hook(harness.Payload("s1", "Stop", nil))
+			transcripts := env.writer.of(sidecar.RecordKindTranscript)
+			if len(transcripts) != 1 {
+				env.t.Fatalf("the cut line: %d entries %+v", len(transcripts), transcripts)
+			}
+			if body := transcripts[0].Body.(*protocol.TranscriptBody); !body.Truncated || strings.Contains(string(body.Lines), "ur_sk_") || !strings.HasPrefix(string(body.Lines), line) {
+				env.t.Errorf("the line cut inside a token is recorded as %q", body.Lines)
+			}
+		}},
 		{"a missed event while Locked", sidecar.RecordCoverageGapMissedEvent, func(env *ingestTestEnv, harness *sidecartest.FakeHarness) {
 			env.network.setState(sidecar.SidecarStateLocked)
 			harness.Hook(harness.Payload("s1", "Stop", nil))

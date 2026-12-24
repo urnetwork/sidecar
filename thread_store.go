@@ -30,6 +30,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -209,6 +210,40 @@ func (self *ThreadStore) redactWords(thread *Thread) {
 		redact(&thread.Close.Text, settings.WhyMaxCharCount)
 		redact(&thread.Close.Who, settings.WhereMaxCharCount)
 	}
+}
+
+// text cut as threadTextCut cuts it, what is too long to stand whole read by the vault's redactor first: what File redacts
+// afterwards could not tell the beginning of a value. runId is the thread's run, whose coverage counts it.
+func (self *ThreadStore) Words(runId *Id, text string, maxCharCount int) string {
+	if utf8.RuneCountInString(text) <= maxCharCount {
+		return threadTextCut(text, maxCharCount)
+	}
+	words, count := self.cutWords(text, maxCharCount)
+	if log, ok := self.log.(*threadRecordLog); ok {
+		for range count {
+			log.record.writer.countGap(runId, RecordCoverageGapRedaction)
+		}
+	}
+	return words
+}
+
+// Whether field, a thread's, is what File kept of text.
+func (self *ThreadStore) holds(field string, text string, maxCharCount int) bool {
+	if field == threadTextCut(text, maxCharCount) {
+		return true
+	}
+	kept, _ := self.cutWords(text, maxCharCount)
+	return field == kept
+}
+
+// text as File keeps it, redacted and then cut, and the values the redactor met in it.
+func (self *ThreadStore) cutWords(text string, maxCharCount int) (string, int) {
+	log, ok := self.log.(*threadRecordLog)
+	if !ok {
+		return threadTextCut(text, maxCharCount), 0
+	}
+	clean, matches := log.redactor.RedactKind(RecordKindThread, []byte(text))
+	return threadTextCut(string(clean), maxCharCount), len(matches)
 }
 
 // The device this store writes for, zero for a store with no record.

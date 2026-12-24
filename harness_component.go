@@ -642,6 +642,15 @@ func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
 	return store, nil
 }
 
+// Cuts text for a thread of runId as the store does. With no store to open, none is filed either.
+func (self *harnessSidecarThreads) Words(runId *Id, text string, maxCharCount int) string {
+	store, err := self.opened()
+	if err != nil {
+		return threadTextCut(text, maxCharCount)
+	}
+	return store.Words(runId, text, maxCharCount)
+}
+
 // Files in the store, opening it first.
 func (self *harnessSidecarThreads) File(ctx context.Context, args *ThreadFileArgs) (*ThreadFiling, error) {
 	store, err := self.opened()

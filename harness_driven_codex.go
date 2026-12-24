@@ -309,7 +309,7 @@ func (self *harnessCodexLink) begin(text string, turn *harnessDrivenTurn) (<-cha
 			err = errors.New("it gave the turn no id")
 		}
 		if err != nil {
-			self.finish(turn, fmt.Errorf("codex did not start the turn: %s", harnessDrivenCut(harnessDrivenLine(err.Error()), harnessDrivenQuestionCharCount)))
+			self.finish(turn, fmt.Errorf("codex did not start the turn: %s", harnessDrivenCut(harnessDrivenLine(turn.agent.run.checkedText(err.Error())), harnessDrivenQuestionCharCount)))
 			return
 		}
 		self.stateLock.Lock()
@@ -452,7 +452,7 @@ func (self *harnessCodexLink) receive(line []byte) error {
 		case params.Turn.Status == "completed":
 			self.finish(turn, nil)
 		case params.Turn.Error != nil && params.Turn.Error.Message != "":
-			self.finish(turn, fmt.Errorf("the harness's turn failed: %s", harnessDrivenCut(harnessDrivenLine(params.Turn.Error.Message), harnessDrivenQuestionCharCount)))
+			self.finish(turn, fmt.Errorf("the harness's turn failed: %s", harnessDrivenCut(harnessDrivenLine(turn.agent.run.checkedText(params.Turn.Error.Message)), harnessDrivenQuestionCharCount)))
 		default:
 			self.finish(turn, fmt.Errorf("the harness's turn ended as %q", harnessDrivenLine(params.Turn.Status)))
 		}
@@ -590,13 +590,13 @@ func (self *harnessCodexLink) asked(message *harnessCodexMessage, params *harnes
 			go self.log(decide(false, ""))
 			return
 		}
-		turn.ask(newHarnessDrivenPermission(id, act, decide))
+		turn.ask(newHarnessDrivenPermission(id, act, turn.agent.run.checkedText, decide))
 	case "item/tool/requestUserInput":
 		if turn == nil || params == nil {
 			go self.log(reply(map[string]any{"answers": map[string]any{}}))
 			return
 		}
-		turn.ask(self.questions(id, params.Questions, reply))
+		turn.ask(self.questions(id, params.Questions, turn.agent.run.checkedText, reply))
 	case "mcpServer/elicitation/request":
 		self.elicited(id, params, turn, reply)
 	case "item/permissions/requestApproval":
@@ -657,7 +657,7 @@ func (self *harnessCodexLink) act(method string, params *harnessCodexParams) *ha
 
 // The prompt for its own questions. A question the person can't be shown gets that as its answer, so the model asks
 // another way instead of waiting for one.
-func (self *harnessCodexLink) questions(id string, questions []*harnessCodexQuestion, reply func(result any) error) *harnessDrivenAsk {
+func (self *harnessCodexLink) questions(id string, questions []*harnessCodexQuestion, check func(text string) string, reply func(result any) error) *harnessDrivenAsk {
 	asked := []harnessDrivenQuestion{}
 	secret := slices.ContainsFunc(questions, func(one *harnessCodexQuestion) bool { return one == nil || one.IsSecret })
 	for _, one := range questions {
@@ -670,7 +670,7 @@ func (self *harnessCodexLink) questions(id string, questions []*harnessCodexQues
 		}
 		asked = append(asked, question)
 	}
-	return newHarnessDrivenQuestions(id, asked, func(answers [][]string, why string) error {
+	return newHarnessDrivenQuestions(id, asked, check, func(answers [][]string, why string) error {
 		given := map[string]any{}
 		for i, one := range questions {
 			if one == nil {
@@ -711,5 +711,5 @@ func (self *harnessCodexLink) elicited(id string, params *harnessCodexParams, tu
 	} else {
 		shown += "\nCodex did not say with which arguments."
 	}
-	turn.ask(newHarnessDrivenPermission(id, &harnessDrivenAct{wants: "Codex wants to use a tool of the pack's.", shown: shown}, answer))
+	turn.ask(newHarnessDrivenPermission(id, &harnessDrivenAct{wants: "Codex wants to use a tool of the pack's.", shown: shown}, turn.agent.run.checkedText, answer))
 }

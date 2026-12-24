@@ -15336,6 +15336,11 @@ encoded   for each model text or reasoning block, also hold an unfinished spelli
 delivery  release safe prose promptly so the first ordinary callback can cancel. Preserve unchanged
           request identity and event boundaries through the extra hold. Deliver checked output before the
           terminal event. Keep a failed response partial and never append it as a completed assistant turn
+cut       what shows a part of a text, a cut line, a result past its cap, a preview, a card, a snippet or a
+          thread's title, has the redactor read the text whole first, for no part of a value reads as one. A
+          text cut before the redactor could read it, a stopped command's output or a page past its byte cap,
+          shows without the end that may hold the beginning of a value: as many characters as the longest
+          listed value has in its longest spelling, and a begun credential of ur's
 side      every side path takes the marker too: a provider's prompt cache, sidecar's own caches, the
           classifier's inputs (§27), the support log and any telemetry
 fills     each marker the redactor writes in a run is kept with its value in the run's fills, in the sealed

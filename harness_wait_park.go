@@ -745,6 +745,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	text := ""
 	if answer.keep {
 		text = answer.text
+		if self.harness.settings.ParkedResultByteCount < len(text) {
+			// checked whole before its beginning alone is shown
+			text = entry.agent.run.checkedText(text)
+		}
 	}
 	entry.decided = answer
 	self.settleWithCalendar(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,

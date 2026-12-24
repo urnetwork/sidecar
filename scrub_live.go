@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // text redacted by the list: live is the check before a model call, where a value asked about or kept goes as
@@ -367,4 +368,79 @@ func (self *ScrubLiveCheck) redactWithKey(text []byte, alwaysOnly bool, fills *S
 	}
 	out, _ := scrubApply(text, spans)
 	return out
+}
+
+// The most bytes one byte of a value takes in any form §37.5 decodes, JSON's \u00XX the longest, with room for a second
+// layer.
+const scrubEncodedByteCount = 8
+
+// checked's part that can hold no half value, checked being a cut text after its check, which knows whole values alone: as
+// much of its end goes as the longest value of list takes in any form the check decodes, and one of ur's own tokens its
+// end began.
+func scrubUncut(list *RedactionList, checked string) string {
+	if list != nil {
+		held := 0
+		func() {
+			list.stateLock.Lock()
+			defer list.stateLock.Unlock()
+			if list.loadWithLock() == nil {
+				held = list.longestWithLock() * scrubEncodedByteCount
+			}
+		}()
+		cut := max(len(checked)-held, 0)
+		for 0 < cut && cut < len(checked) && !utf8.RuneStart(checked[cut]) {
+			cut -= 1
+		}
+		checked = checked[:cut]
+	}
+	last := strings.LastIndexAny(checked, " \r\n\t") + 1
+	for _, rule := range redactRules {
+		if !scrubAlwaysRuleIds[rule.id] {
+			continue
+		}
+		for _, prefix := range rule.keywords {
+			// a key block that has begun is marked without its end
+			if at := strings.Index(checked[last:], prefix); 0 <= at && !strings.HasPrefix(prefix, "-") {
+				checked = checked[:last+at]
+			}
+		}
+	}
+	return checked
+}
+
+// checked's part that can hold no half value, checked being the text of a cut source after RedactText.
+func (self *ScrubLiveCheck) uncut(checked string) string {
+	return scrubUncut(self.activeList(), checked)
+}
+
+// redacted without the end that may be the beginning of a value, for a text its source cut before this redactor read it.
+func (self *Redactor) WithoutCutEnd(redacted []byte) []byte {
+	return redacted[:len(scrubUncut(self.activeList(), string(redacted)))]
+}
+
+// text[start:end], a part about to show alone, narrowed so that it holds no part of a value the list hides, only whole ones,
+// which the check of what shows then finds. Nothing of text shows where the list does not read.
+func (self *RedactionList) wholeValues(text []byte, start int, end int) (int, int) {
+	self.stateLock.Lock()
+	err := self.loadWithLock()
+	reach := self.longestWithLock() * scrubEncodedByteCount
+	self.stateLock.Unlock()
+	if err != nil {
+		return start, start
+	}
+	from := max(start-reach, 0)
+	_, matches, err := self.redactText(text[from:min(end+reach, len(text))], false, nil, true, nil)
+	if err != nil {
+		return start, start
+	}
+	for _, match := range matches {
+		matchStart, matchEnd := from+match.Start, from+match.End
+		if matchStart < start && start < matchEnd {
+			start = min(matchEnd, end)
+		}
+		if matchStart < end && end < matchEnd {
+			end = max(matchStart, start)
+		}
+	}
+	return start, end
 }

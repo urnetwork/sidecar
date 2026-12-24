@@ -8,6 +8,8 @@
 //	        (§7.4's threshold until the bench sets one, §31.8), in bytes at TokenEstimateByteCount a token
 //	record  the whole result stays in the record: the tool result entry keeps its whole text, with a resultCap member
 //	        naming where the turn's view cuts it, so the record, `ur harness show` and every rebuild read it whole
+//	check   a result past the cap passes the live check whole before it is cut, and is kept as the check left it; so does
+//	        what result_read reads a part of (§37.8)
 //	view    the renderer (session_render_harness.go) sends the text's first lines up to ResultCapHeadFraction of the
 //	        cap, a line saying how much is left out, and its last lines in the rest, fenced as the result's trust has
 //	        it; then the notice, the Harness's own text, before the meter: the lines left out, the entry's id, and
@@ -325,7 +327,7 @@ func (self *harnessResultReadTool) Execute(ctx context.Context, callId string, a
 	} else {
 		capByteCount = harnessResultCapByteCount(self.harness.settings, 0)
 	}
-	read := harnessResultLines(text, from, lines, capByteCount)
+	read := harnessResultLines(agent.run.checkedText(text), from, lines, capByteCount)
 	trust := HarnessToolTrusted
 	if untrusted {
 		trust = HarnessToolUntrusted
