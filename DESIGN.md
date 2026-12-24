@@ -6909,20 +6909,22 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             joins nothing, and a refusal is shown and signs in nowhere; so is a join that waits for a seat (20.9),
             after which the person signs the device in with ur login, from the Team, and an admin lets it in
   app       an app accepts a link with the person's own sign-in, posting the bearer alone, and keeps the whole link in
-            its device's secret store under one item, urnetwork-sidecar-v1/team-joins, one link a Team, at most 16 and
-            none longer than 30 days, the time the inviting device keeps the join secret past the invite's end: the
-            person's sign-in then goes to the Team, whose own sidecar enrolls next, and the app may stop between any two
-            of these. That enrollment, a child of the app's device client or a daemon's pairing the app hands the link
-            to (5.8), joins by it, and the app erases it once the device is bound. A refused or cut enrollment keeps it,
-            and a store that is locked or fails refuses the enrollment, so no device that holds an invite falls back to
-            trust on first use. The answer says whether the link was kept; where it was not, the person opens it again,
-            which api answers the same. Until the join is approved the app shows its device's safety number, a daemon's
-            read by login.admission for the Team it paired in
-  join      the device takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
-            invite's id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a
-            device already enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key or
-            an app's child of its own device client are refused. api takes a join only from a lasting, untagged client of the member who accepted that invite,
-            or showed it last, so one person's invite, and the role it names, joins no other's device
+            its device's secret store under one item, urnetwork-sidecar-v1/team-joins, one link a person and Team, at
+            most 16 and none longer than 30 days, the time the inviting device keeps the join secret past the invite's
+            end: the person's sign-in then goes to the Team, whose own sidecar enrolls next, and the app may stop
+            between any two of these. That enrollment, a child of the app's device client or a daemon's pairing the app
+            hands the link to (5.8), joins by it, and the app erases it once the device is bound, or, stopped before it
+            could, when it next shows where the device stands. A refused or cut enrollment keeps it, and a store that
+            is locked or fails refuses the enrollment, so no device that holds an invite falls back to trust on first
+            use. The answer says whether the link was kept; where it was not, the person opens it again, which api
+            answers the same. Until the join is approved the app shows its device's safety number, a daemon's read by
+            login.admission for the Team it paired in
+  join      the device takes its anchor from the fragment (5.6), so another genesis is refused, and posts the invite's
+            id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a device already
+            enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key or an app's child
+            of its own device client are refused. api takes a join only from a lasting, untagged client of the member
+            who accepted that invite, or showed it last, so one person's invite, and the role it names, joins no
+            other's device
   admit     api names the device to the Team's Owners and Admins (5.15). Only the inviting device holds the join
             secret, so it alone verifies the MAC and asks its person, with the new device's safety number, whatever
             self_admit says; the approval signs a MemberAdmit for a member the log does not hold, then the
