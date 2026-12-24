@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+//go:build sidecar_testhooks && !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // The ticks a store's holder appends to its own log (storage_log_tick.go): the ends of recovery windows, and the
 // ephemeral admissions whose clients api shows gone. Synthetic values only.
