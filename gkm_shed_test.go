@@ -72,6 +72,26 @@ func TestGkmCreateGroupSendsAgainWhatGkmShed(t *testing.T) {
 	}
 }
 
+// A gkm process that was given no share of the write budget sheds for up to three of its intervals (HOME-8, two mailboxes
+// made at once beside a third). A creation waits that out, and ends with the refusal where gkm goes on shedding.
+func TestGkmCreateGroupWaitsOutAProcessWithoutAShare(t *testing.T) {
+	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	create := func() error {
+		_, err := world.flows[world.a].client.CreateGroup(world.ctx, world.createArgs())
+		return err
+	}
+	sendCount := sidecar.DefaultGkmSettings().CreateShedSendCount
+	world.store.refuseTimes("CreateGroup", http.StatusTooManyRequests, sendCount)
+	if err := world.afterShed(sendCount-1, create); !sidecar.IsGkmStatus(err, http.StatusTooManyRequests) || world.store.callCount("CreateGroup") != sendCount {
+		t.Fatalf("a creation gkm shed %d times: %v", world.store.callCount("CreateGroup"), err)
+	}
+	// three intervals of 5 s
+	world.store.refuseTimes("CreateGroup", http.StatusTooManyRequests, 3)
+	if err := world.afterShed(3, create); err != nil || world.store.callCount("CreateGroup") != sendCount+4 {
+		t.Fatalf("a creation gkm shed for 15 s, after %d sends in all: %v", world.store.callCount("CreateGroup"), err)
+	}
+}
+
 // A rotation whose deliveries gkm sheds at every send ends with that refusal, nothing claimed and the draft kept. The
 // next try lands.
 func TestGkmRotateEndsWithTheRefusalWhereGkmShedsEverySend(t *testing.T) {

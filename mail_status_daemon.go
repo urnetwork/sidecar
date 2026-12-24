@@ -22,6 +22,9 @@ type DaemonMailStatus struct {
 	Prompt           string            `json:"prompt,omitempty"`
 	// What the member is told of an indexer enclave that reads their incoming mail (DESIGN-COMPUTE §11.10).
 	IndexerNotice *MailIndexerNotice `json:"indexer_notice,omitempty"`
+	// The mail apps on other computers that connect without post-quantum protection, or were refused for their TLS
+	// (Daemon.MailApps, which the daemon sets).
+	MailApps []*MailAppConnection `json:"mail_apps,omitempty"`
 }
 
 // mail.status's sender part (MailClientSenderStatus): whether this device's sender runs, and why not where it does not.
