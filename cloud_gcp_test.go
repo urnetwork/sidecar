@@ -795,13 +795,13 @@ func TestCloudGcpAdapterDeletesAPartialStack(t *testing.T) {
 		t.Fatalf("found with no VM: %+v, %v", found, err)
 	}
 	partial := sidecar.CloudPartialStackDeleter(device.adapter)
-	if err := partial.DeletePartialStack(ctx, stackId, testCloudGcpRegion); err != nil {
+	if err := partial.DeletePartialStack(ctx, stackId, testCloudGcpProject, testCloudGcpRegion); err != nil {
 		t.Fatal(err)
 	}
 	if left := world.fake.Resources(); len(left) != 0 {
 		t.Fatalf("left after the partial delete: %q", left)
 	}
-	err = partial.DeletePartialStack(ctx, stackId, testCloudGcpRegion)
+	err = partial.DeletePartialStack(ctx, stackId, testCloudGcpProject, testCloudGcpRegion)
 	testCloudGcpRefusedWith(t, "a partial delete on a spent sign-in", err, sidecar.CloudCodeSignIn)
 }
 

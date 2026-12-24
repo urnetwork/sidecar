@@ -710,7 +710,7 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 	}
 	var found *CloudStackResources
 	if err := self.try(ctx, func() error {
-		found, err = self.adapter.FindStack(ctx, record.StackId)
+		found, err = findCloudStack(ctx, self.adapter, record)
 		return err
 	}); err != nil {
 		return "", err
@@ -726,8 +726,20 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 			Cloud: record.Cloud, Kind: record.Kind, Shape: record.Shape, Region: record.Region,
 			MachineType: record.MachineType, DataDiskGiB: record.DataDiskGiB,
 		}
+		if picker, ok := self.adapter.(CloudAccountAdapter); ok {
+			// known before the cloud is asked for anything, or a create that stops half way leaves a disk that bills in an
+			// account nothing names
+			if record.Account == "" {
+				if record.Account, err = picker.CreateAccount(record.StackId); err != nil {
+					return "", err
+				}
+			}
+			if err := self.persist(ctx, record); err != nil {
+				return "", err
+			}
+		}
 		args := &CloudCreateArgs{
-			StackId: record.StackId, Plan: plan, Invite: self.invite.text, Identity: identity,
+			StackId: record.StackId, Plan: plan, Account: record.Account, Invite: self.invite.text, Identity: identity,
 			Bootstrap: bytes.Clone(record.Bootstrap), Nonce: bytes.Clone(record.Nonce),
 		}
 		if creator, ok := self.adapter.(CloudConsoleCreator); ok {
@@ -754,11 +766,19 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 		(cloudEnclaveKind(record.Kind) && found.Region != record.Region) {
 		return "", fmt.Errorf("%w: the adapter answered another stack", ErrCloud)
 	}
-	record.Resources = found
+	record.Resources, record.Account = found, ""
 	if !slices.ContainsFunc(record.Devices, func(device CloudStackDevice) bool { return device.SidecarId == selfId }) {
 		record.Devices = append(record.Devices, CloudStackDevice{SidecarId: selfId, CertificateSha256: identity.CertificateSha256})
 	}
 	return "", nil
+}
+
+// The stack as its cloud finds it, in the account its create went to where the record names one.
+func findCloudStack(ctx context.Context, adapter CloudAdapter, record *CloudStackRecord) (*CloudStackResources, error) {
+	if picker, ok := adapter.(CloudAccountAdapter); ok && record.Account != "" {
+		return picker.FindStackIn(ctx, record.StackId, record.Account)
+	}
+	return adapter.FindStack(ctx, record.StackId)
 }
 
 // Reads the serial console until its boot line, replacing a lapsed invite once where the adapter can.
@@ -1045,7 +1065,7 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	resources := record.Resources
 	if resources == nil {
 		// a create that made the stack before its record kept it
-		if resources, err = adapter.FindStack(ctx, stackId); err != nil {
+		if resources, err = findCloudStack(ctx, adapter, record); err != nil {
 			return err
 		}
 	}
@@ -1062,7 +1082,7 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 			return err
 		}
 	} else if partial, ok := adapter.(CloudPartialStackDeleter); ok {
-		if err := partial.DeletePartialStack(ctx, stackId, record.Region); err != nil {
+		if err := partial.DeletePartialStack(ctx, stackId, record.Account, record.Region); err != nil {
 			return err
 		}
 	}
@@ -1127,6 +1147,9 @@ func (self *CloudWizard) signInScope(ctx context.Context, stackId Id) (*cloudSig
 		scope.account = resources.Account
 	} else if sidecarId != record.CreatorSidecarId || cloudStepIndex(CloudStepInvite) < cloudStepIndex(record.Step) {
 		return nil, nil, cloudRefusal(CloudCodeInvalid, "only the creator signs in before the stack is made")
+	} else {
+		// a create that began in an account is gone on with, or deleted, there alone
+		scope.account, scope.stopped = record.Account, record.Account != ""
 	}
 	return scope, record, nil
 }
