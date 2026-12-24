@@ -368,12 +368,27 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 		t.Fatalf("an act after that: %v after %d dials", err, count.Load())
 	}
 
+	// So did one that ended between the act's look at it, which found it up and dialed none, and its use (ENC-2).
+	checked := live()
+	authorize := checked.authorize
+	checked.authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {
+		checked.codec.Close()
+		return authorize(ctx, link, peer)
+	}
+	if err := view.link.Command(t.Context(), agentId, HarnessRpcPrompt, "Go on."); !errors.Is(err, ErrHarnessRpcRefused) ||
+		!errors.Is(view.unsent(t.Context(), err), ErrHarnessRemoteReconnecting) || count.Load() != 6 {
+		t.Fatalf("a prompt whose link ended as its use was checked: %v after %d dials", err, count.Load())
+	}
+	if _, err := act("manage", `{}`); err != nil || count.Load() != 7 {
+		t.Fatalf("an act after that: %v after %d dials", err, count.Load())
+	}
+
 	end()
 	devices.local.active = func() bool { return false }
 	if view.answered(t.Context()) {
 		t.Fatal("an answer was given after the right to it ended")
 	}
-	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 6 || len(host.harness.Agents()) != 1 {
+	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 7 || len(host.harness.Agents()) != 1 {
 		t.Fatalf("a launch without the right to it: %v after %d dials", err, count.Load())
 	}
 }
