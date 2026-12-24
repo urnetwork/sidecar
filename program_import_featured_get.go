@@ -122,7 +122,7 @@ func (self *ProgramSettings) PreviewFeaturedSkill(ctx context.Context, name stri
 	return self.previewFeatured(ctx, name, ProgramImportOptions{})
 }
 
-// PreviewFeaturedSkill with the model, size, network, idle stop and budget the person chose. configure sets the rest from
+// PreviewFeaturedSkill with the model, size, network, idle stop, setup time and budget the person chose. configure sets the rest from
 // the pin, whatever options says.
 func (self *ProgramSettings) previewFeatured(ctx context.Context, name string, options ProgramImportOptions) (*ProgramPackReview, error) {
 	if self == nil || self.ImportHost == nil {

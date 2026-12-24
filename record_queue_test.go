@@ -425,13 +425,6 @@ func TestRecordQueueHoldsItsOriginAndPlanBeforeUpload(t *testing.T) {
 	writer.test.client.args.QueueFirst = nil
 	writer.restart(t)
 	record = queuedRecordDepositor(t, writer, store)
-	holder := writer.holder.holderId
-	writer.holder.holderId = NewId()
-	writer.hold(t)
-	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(writer.server.uploads) != 0 {
-		t.Fatalf("another holder started this plan: %v", err)
-	}
-	writer.holder.holderId = holder
 	writer.holder.genesis = [32]byte{2}
 	writer.hold(t)
 	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(writer.server.uploads) != 0 {
@@ -443,6 +436,9 @@ func TestRecordQueueHoldsItsOriginAndPlanBeforeUpload(t *testing.T) {
 	if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, ErrEvsQueueContent) || len(seen.requests) != 0 {
 		t.Fatalf("delivery without the writer's plan: %v", err)
 	}
+	// the store moved whole to another device meanwhile, which takes the plan as it stands
+	writer.holder.holderId = NewId()
+	writer.hold(t)
 	queuedRecordDepositor(t, writer, store)
 	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)

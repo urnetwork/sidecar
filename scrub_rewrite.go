@@ -111,7 +111,8 @@ type scrubRewrite struct {
 	scanned map[Id]Id
 	// each entry a scan of this process found a value in, by value: a copy keeps no marker that says so afterwards
 	placed map[string]map[Id]bool
-	// the erasures a replacement names that did not finish, by id: nothing counts as gone until each did
+	// the erasures that did not finish, by id, those this device's journals hold among them (finish): nothing counts as
+	// gone until each did
 	unmade map[Id]*RecordEraseArgs
 	// the person's memory, a file of the vault beside its record (scrub_rewrite_memory.go); nil for a record no Sidecar
 	// holds
@@ -205,10 +206,17 @@ func scrubRewriteTurn(holders []scrubHolder, self Id, firstId Id, timeout time.D
 	return time.Duration(turn) * timeout, found
 }
 
-// Finishes every erasure a replacement in the vault names and nobody made: this device's own at once, another's once
-// it had its time. Answers the erasures it made.
+// Finishes every erasure a replacement in the vault names and nobody made: this device's own at once, one an earlier pass
+// or process of it began among them, another's once it had its time. Answers the erasures it made.
 func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *ScrubSettings) ([]Id, error) {
 	made := []Id{}
+	begun, _, err := self.record.Eraser().redactionsBegun(self.vault)
+	if err != nil {
+		return made, err
+	}
+	for _, args := range begun {
+		self.leaveUnmade(args)
+	}
 	for _, erasureId := range slices.SortedFunc(maps.Keys(self.unmade), Id.Cmp) {
 		if err := self.erase(ctx, self.unmade[erasureId]); err != nil {
 			return made, err
@@ -216,7 +224,7 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 		made = append(made, erasureId)
 	}
 	for _, owed := range self.record.reader.redactionsOwed(self.vault) {
-		if owed.writerId != self.record.writer.sidecarId && now.Before(time.UnixMilli(owed.timeMillis).Add(settings.RewriteTakeoverTimeout)) {
+		if owed.writerId != self.record.writer.sidecarId && now.Before(time.UnixMilli(owed.sinceMillis).Add(settings.RewriteTakeoverTimeout)) {
 			continue
 		}
 		for batch := range slices.Chunk(owed.entryIds, settings.RewriteBatchCount) {
@@ -238,6 +246,18 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 	return made, nil
 }
 
+// Whether an erasure of a redaction in the vault has more to do, those of made aside where this device finished them: its
+// entries may still open, or the search index still list them.
+func (self *scrubRewrite) erasing(made []Id) (bool, error) {
+	begun, waits, err := self.record.Eraser().redactionsBegun(self.vault)
+	if err != nil {
+		return true, err
+	}
+	return waits || 0 < len(begun) || slices.ContainsFunc(self.record.reader.redactionsOpen(self.vault), func(id Id) bool {
+		return !slices.Contains(made, id)
+	}), nil
+}
+
 // Whether the last finished scan looked for all of values in log as it stands at revision.
 func (self *scrubRewrite) current(log *recordReadLog, revision uint64, values map[string]*RedactionEntry) bool {
 	for id := range values {
@@ -251,15 +271,20 @@ func (self *scrubRewrite) current(log *recordReadLog, revision uint64, values ma
 // Makes one erasure, kept as unmade until it is through: a refused one leaves its entries' keys standing while this
 // device's reader counts them erased already.
 func (self *scrubRewrite) erase(ctx context.Context, args *RecordEraseArgs) error {
-	if self.unmade == nil {
-		self.unmade = map[Id]*RecordEraseArgs{}
-	}
-	self.unmade[*args.ErasureId] = args
+	self.leaveUnmade(args)
 	if _, err := self.record.Eraser().Erase(ctx, args); err != nil {
 		return err
 	}
 	delete(self.unmade, *args.ErasureId)
 	return nil
+}
+
+// Keeps args as an erasure still to make.
+func (self *scrubRewrite) leaveUnmade(args *RecordEraseArgs) {
+	if self.unmade == nil {
+		self.unmade = map[Id]*RecordEraseArgs{}
+	}
+	self.unmade[*args.ErasureId] = args
 }
 
 // Has the scans look for values: from the start where one of them is new.
@@ -637,6 +662,38 @@ func (self *scrubRewritePart) first() Id {
 	return first
 }
 
+// The part's pieces as they are replaced together, one unit for each time its writer wrote it whole, since a pass may stop
+// before any of them. A writer that stopped between two pieces wrote the part again from the first: what it left goes with
+// the last unit and before the pieces of it, which alone make that one whole, so a pass that stops among them leaves the
+// part as it was.
+func (self *scrubRewritePass) copiesOf(part *scrubRewritePart) [][]Id {
+	if part.count == 1 {
+		// each stands by itself
+		return [][]Id{part.entries[0]}
+	}
+	whole := len(part.entries[0])
+	for index, ids := range part.entries {
+		// the newest first
+		slices.SortFunc(ids, func(a Id, b Id) int {
+			return cmp.Or(cmp.Compare(self.rows[b].seq, self.rows[a].seq), a.Cmp(b))
+		})
+		whole = min(whole, len(part.entries[index]))
+	}
+	units, left := [][]Id{}, []Id{}
+	for copyIndex := range whole {
+		unit := []Id{}
+		for index := range part.count {
+			unit = append(unit, part.entries[index][copyIndex])
+		}
+		units = append(units, unit)
+	}
+	for index := range part.count {
+		left = append(left, part.entries[index][whole:]...)
+	}
+	units[whole-1] = append(left, units[whole-1]...)
+	return units
+}
+
 // Whether no piece of the part was read at one of its places.
 func (self *scrubRewritePart) lacks() bool {
 	return len(self.entries) < self.count
@@ -797,23 +854,26 @@ func (self *scrubRewritePass) rewriteParts() (map[[sha256.Size]byte]*protocol.Se
 		clean = clean[:harnessCutAtRune(string(clean), min(len(clean), part.count*limit))]
 		sum := sha256.Sum256(clean)
 		step := max(1, (len(clean)+part.count-1)/part.count)
-		jobs := []*scrubRewriteJob{}
-		for index, ids := range part.entries {
-			piece := &protocol.SessionBlobBody{
+		bodies := [][]byte{}
+		for index := range part.count {
+			body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.SessionBlobBody{
 				PartSha256: sum[:], Index: uint32(index), Count: uint32(part.count),
 				Content: clean[min(index*step, len(clean)):min((index+1)*step, len(clean))],
-			}
-			body, err := proto.MarshalOptions{Deterministic: true}.Marshal(piece)
+			})
 			if err != nil {
 				return nil, err
 			}
-			for _, id := range ids {
-				jobs = append(jobs, &scrubRewriteJob{row: self.rows[id], body: body})
-			}
+			bodies = append(bodies, body)
 		}
-		// one unit, however many pieces a batch takes: a part stands replaced once all of them were written together
-		if err := self.replace(jobs, nil); err != nil {
-			return nil, err
+		for _, unit := range self.copiesOf(part) {
+			jobs := []*scrubRewriteJob{}
+			for _, id := range unit {
+				jobs = append(jobs, &scrubRewriteJob{row: self.rows[id], body: bodies[self.pieces[id].index]})
+			}
+			// one unit, however many pieces a batch takes: a part stands replaced once one of each was written with it
+			if err := self.replace(jobs, nil); err != nil {
+				return nil, err
+			}
 		}
 		moved[part.sha256] = &protocol.SessionPart{Sha256: sum[:], Size: uint64(len(clean))}
 	}

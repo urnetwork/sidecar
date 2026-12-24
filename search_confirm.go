@@ -178,6 +178,8 @@ type searchConfirmer struct {
 	settings  *SearchResultSettings
 	repoId    Id
 	acceptRow func(*indexRow) bool
+	// The person's redaction list, nil for none: a snippet shows no part of a value on it (DESIGN-COMPUTE §37.8).
+	redactions func() *RedactionList
 }
 
 // A row's values as a confirmation reads them, normalized and padded once each.
@@ -544,7 +546,7 @@ func (self *searchConfirmer) snippetIn(original []byte, needle string) (string, 
 		return "", err
 	}
 	if blockStart < 0 {
-		return indexRowText(string(indexCutUtf8(original, windowByteCount))), nil
+		return self.snippetText(original, 0, windowByteCount), nil
 	}
 	block := original[blockStart:blockEnd]
 	windowStart, windowEnd, err := find(block, windowByteCount, max(1, windowByteCount/2))
@@ -552,9 +554,20 @@ func (self *searchConfirmer) snippetIn(original []byte, needle string) (string, 
 		return "", err
 	}
 	if windowStart < 0 {
-		return indexRowText(string(indexCutUtf8(block, windowByteCount))), nil
+		return self.snippetText(original, blockStart, blockStart+windowByteCount), nil
 	}
-	return indexRowText(string(indexCutUtf8(block[windowStart:windowEnd], windowByteCount))), nil
+	return self.snippetText(original, blockStart+windowStart, blockStart+windowEnd), nil
+}
+
+// original[start:end], at most SnippetMaxByteCount of it, without the part of a hidden value it would begin or end with.
+func (self *searchConfirmer) snippetText(original []byte, start int, end int) string {
+	end = start + len(indexCutUtf8(original[start:min(end, len(original))], self.settings.SnippetMaxByteCount))
+	if self.redactions != nil {
+		if list := self.redactions(); list != nil {
+			start, end = list.wholeValues(original, start, end)
+		}
+	}
+	return indexRowText(string(original[start:end]))
 }
 
 // Finds a query's unscoped needles in a document's normalized text as it streams past, counting where each occurs and

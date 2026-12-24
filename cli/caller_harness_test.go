@@ -1,6 +1,6 @@
 // Who may confirm what only a person does (caller_harness.go): a caller a harness runs is refused whichever hosted
-// network the harness runs under, and where a network's runs cannot be read, as a lost one's cannot, the process names
-// decide, so the person starts a lost network over and an agent's shell does not.
+// network the harness runs under, and where a network's runs cannot be read, as a lost or damaged one's cannot, the
+// process names decide, so the person starts a lost network over and an agent's shell does not.
 
 package main
 
@@ -31,6 +31,19 @@ func (self *testCallerProcesses) Process(pid int) (*sidecar.ProcessInfo, error) 
 
 // A running Sidecar whose network's keychain is lost, by the state the instance finds after its wrap was removed.
 func newTestLostSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net) (sidecar.Id, *sidecar.Sidecar) {
+	t.Helper()
+	networkId, lost := newTestUnopenedSidecar(ctx, t, net, sidecar.SidecarStateUnenrolled, func(backend sidecar.SidecarStoreBackend, wrap string) error {
+		return backend.Remove(wrap)
+	})
+	if status := lost.Status(); status.Reason != sidecar.SidecarReasonKeystoreLost {
+		t.Fatalf("the fixture's network is not lost: %+v", status)
+	}
+	return networkId, lost
+}
+
+// A Sidecar enrolled in a network, whose keychain's wrap harm then changed, started again and in state.
+func newTestUnopenedSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net, state sidecar.SidecarState,
+	harm func(backend sidecar.SidecarStoreBackend, wrap string) error) (sidecar.Id, *sidecar.Sidecar) {
 	t.Helper()
 	prepared, err := net.StartSidecar("lost", nil)
 	if err != nil {
@@ -77,27 +90,24 @@ func newTestLostSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net)
 	if err != nil {
 		t.Fatal(err)
 	}
-	removed := 0
+	harmed := 0
 	for _, entry := range entries {
 		if strings.Contains(entry.Name, networkId.String()) && strings.HasSuffix(entry.Name, "/keychain.wrap") {
-			if err := backend.Remove(entry.Name); err != nil {
+			if err := harm(backend, entry.Name); err != nil {
 				t.Fatal(err)
 			}
-			removed += 1
+			harmed += 1
 		}
 	}
-	if removed != 1 {
-		t.Fatalf("%d wraps of the network's keychain were removed", removed)
+	if harmed != 1 {
+		t.Fatalf("%d wraps of the network's keychain were changed", harmed)
 	}
-	lost, end := open(&networkId)
+	unopened, end := open(&networkId)
 	t.Cleanup(end)
-	if err := sidecartest.AwaitSidecarState(ctx, lost, sidecar.SidecarStateUnenrolled); err != nil {
+	if err := sidecartest.AwaitSidecarState(ctx, unopened, state); err != nil {
 		t.Fatal(err)
 	}
-	if status := lost.Status(); status.Reason != sidecar.SidecarReasonKeystoreLost {
-		t.Fatalf("the fixture's network is not lost: %+v", status)
-	}
-	return networkId, lost
+	return networkId, unopened
 }
 
 // A confirmed start over is refused to an agent's shell and leaves the network lost; the person's own terminal gets it.
@@ -149,6 +159,9 @@ func TestStartOverRefusesACallerAHarnessRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("a harness under another hosted network", pid)
+	if err := target.logout(ctx, other.NetworkId(), &urLogoutParams{}, pid); !errors.Is(err, errUrCallerUnderHarness) {
+		t.Fatalf("a harness's shell signs the device out: %v", err)
+	}
 	if daemon.RemoveSidecar(other.NetworkId()) == nil {
 		t.Fatal("the harness's network was not hosted")
 	}
@@ -165,7 +178,8 @@ func TestStartOverRefusesACallerAHarnessRuns(t *testing.T) {
 }
 
 // With every hosted network's runs read, a runtime other programs run on too is no harness, and a harness ur is not set
-// up in, which reports no run, is one by its name.
+// up in, which reports no run, is one by its name. A network whose keychain does not open leaves the others to the
+// person, by the names, and a run file that does not open in an open keychain leaves them to nobody.
 func TestCallerUnderHarnessByName(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
 	defer cancel()
@@ -178,6 +192,27 @@ func TestCallerUnderHarnessByName(t *testing.T) {
 	read := []sidecar.DaemonNetwork{{NetworkId: home.NetworkId(), Sidecar: home.Sidecar()}}
 	unread := append([]sidecar.DaemonNetwork{{NetworkId: sidecar.NewId(), Sidecar: &sidecar.Sidecar{}}}, read...)
 	pid := os.Getpid()
+	damagedId, damaged := newTestUnopenedSidecar(ctx, t, net, sidecar.SidecarStateLocked, func(backend sidecar.SidecarStoreBackend, wrap string) error {
+		file, err := backend.CreateTemp()
+		if err != nil {
+			return err
+		}
+		defer file.Discard()
+		if _, err := file.Write([]byte("not a wrap")); err != nil {
+			return err
+		}
+		if err := file.Sync(); err != nil {
+			return err
+		}
+		return file.Rename(wrap)
+	})
+	if _, err := damaged.HarnessAncestorKnown(ctx, pid); !errors.Is(err, sidecar.ErrSidecarStoreFailed) {
+		t.Fatalf("the fixture's network is not damaged: %v", err)
+	}
+	if urRunsUnreadable(home.Sidecar(), sidecar.ErrSidecarStoreFailed) {
+		t.Error("a run file that does not open in an open keychain leaves the caller to the names")
+	}
+	beside := append([]sidecar.DaemonNetwork{{NetworkId: damagedId, Sidecar: damaged}}, read...)
 	for _, row := range []struct {
 		hosted []sidecar.DaemonNetwork
 		names  []string
@@ -189,6 +224,9 @@ func TestCallerUnderHarnessByName(t *testing.T) {
 		{read, nil, true},
 		{unread, []string{"ur", "zsh"}, false},
 		{unread, []string{"ur", "bash", "node"}, true},
+		{beside, []string{"ur", "zsh"}, false},
+		{beside, []string{"ur", "bash", "node"}, true},
+		{beside, []string{"ur", "bash", "codex"}, true},
 	} {
 		table := &testCallerProcesses{pid: pid, names: row.names}
 		if under := urCallerUnderHarness(ctx, row.hosted, table, defaultUrUpdateSettings(), pid); under != row.under {

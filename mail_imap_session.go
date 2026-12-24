@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"slices"
 	"sync"
 
@@ -60,6 +61,8 @@ type mailImapSession struct {
 	account *MailImapAccount
 	signIn  *MailLocalSignIn
 	store   *MailImapStore
+	// what the person is told of the app's TLS while the session lasts, nil for nothing (mail_app_tls.go)
+	appTold *mailAppKey
 	// the selected folder's snapshot as the client last saw it; nil when none is selected
 	snapshot *MailImapSnapshot
 	// the folder was opened with EXAMINE
@@ -86,28 +89,30 @@ func (self *mailImapSession) Login(username string, password string) error {
 	defer self.commandLock.Unlock()
 	ctx, done := self.server.commandContext()
 	defer done()
-	client := mailImapClient(nil)
+	var conn net.Conn
 	if self.conn != nil {
-		client = mailImapClient(self.conn.NetConn())
+		conn = self.conn.NetConn()
 	}
 	accounts := self.server.accounts()
 	credentials := make([]*MailLocalCredential, len(accounts))
 	for index, account := range accounts {
 		credentials[index] = account.Credential
 	}
-	index := self.server.login.Check(ctx, client, username, password, credentials)
+	index := self.server.login.Check(ctx, mailImapClient(conn), username, password, credentials)
 	if index < 0 {
 		return imapserver.ErrAuthFailed
 	}
+	self.appTold = self.server.apps.signedIn(DaemonLocalImap, accounts[index].NetworkId, conn)
 	self.account = accounts[index]
 	self.signIn = newMailLocalSignIn(credentials[index], username, password)
 	return nil
 }
 
-// Nil while the credential LOGIN took stands. Once another replaced it the connection ends with BYE, and the command
-// that asked reads and changes nothing.
+// Nil while the credential LOGIN took stands, the app told of as still connected. Once another replaced it the
+// connection ends with BYE, and the command that asked reads and changes nothing.
 func (self *mailImapSession) standsWithLock() error {
 	if self.signIn == nil || !self.signIn.Replaced() {
+		self.server.apps.stillSignedIn(self.appTold)
 		return nil
 	}
 	if self.conn != nil {

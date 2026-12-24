@@ -355,7 +355,7 @@ func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiv
 	if err != nil || budget.SpentNanoUsd > math.MaxInt64 {
 		return nil, nil, ErrProgramImportChanged
 	}
-	copy.Live, err = s.view(ctx, &copy, budget, charges.admits(budget))
+	copy.Live, err = s.view(ctx, &copy, budget, charges.admits(budget) == nil)
 	if err != nil {
 		return nil, nil, err
 	}

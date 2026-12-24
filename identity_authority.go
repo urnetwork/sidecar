@@ -55,6 +55,9 @@ type SidecarRecoveryWindow struct {
 	// Whether a recovery-key signature opened it (§5.6's signers row): every window's, since nothing else opens one
 	// (QD-1034).
 	RecoverySigned bool
+	// activated: the log reversed it since. This device refused the activation, holding a veto, and applies it only now,
+	// with the reversal (§7.9's precedence row).
+	Reversed bool
 }
 
 // The states SidecarRecoveryWindow.State takes.

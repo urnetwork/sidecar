@@ -8,8 +8,9 @@
 //	                     M's included, and each binding of M a cascade voids
 //	recovery_window      on every member device, while an authority statement with a recovery-key signature is
 //	                     pending, from its window start p
-//	recovery_unseen      when the window activates under 72 h minus 10 min after this device applied p, or a valid
-//	                     veto first verifies only after this device applied the activation
+//	recovery_unseen      when the window activates under 72 h minus 10 min after this device applied p, or though
+//	                     this device's person vetoed it, their veto never having landed, or a valid veto first
+//	                     verifies only after this device applied the activation
 //	admissions_near_cap  on admin devices, from 90% of config_admissions, once each time the count rises past it,
 //	                     with one cleanup item open while the count stays there (§7.10's cleanup row,
 //	                     identity_cleanup.go); the cap is the entry's where the authority gives one, else the one GET
@@ -19,8 +20,8 @@
 // the watcher keeps, per window, the time this device applied p, by its own clock. What it has raised persists in
 // the core namespace's alarms record with the newest entry it applied, so an entry a restarted follower delivers
 // again raises nothing twice (at least once: a kill between an alarm and its record raises it once more). Each alarm
-// that a person answers also opens an approval item, which PendingApprovals lists until DecideApproval closes it
-// (identity_approvals.go).
+// that a person answers also opens an approval item, which PendingApprovals lists until DecideApproval closes it, and
+// again, under a new id, where the statement of their answer was refused or lapsed (identity_approvals.go).
 //
 // head_alarm, member_added, member_removed, key_changed and refused come from the components that see them (§6.4's
 // HeadStopState, gkm's upkeep, the MLS groups), which relay them through Sidecar.Alarm. Evidence and events carry
@@ -98,8 +99,10 @@ type sidecarApprovalRecord struct {
 	// the entry that opened it, where a compromise revocation's since_n starts
 	Position   uint64 `json:"position"`
 	RaisedAtMs int64  `json:"raised_at_ms"`
-	Decided    bool   `json:"decided,omitempty"`
-	Decision   string `json:"decision,omitempty"`
+	// this device refuses the recovery the item is about, and its log goes no further until that is reversed
+	Refused  bool   `json:"refused,omitempty"`
+	Decided  bool   `json:"decided,omitempty"`
+	Decision string `json:"decision,omitempty"`
 	// an admission request's: the new device's identity key and the capabilities its admission carries
 	IdentityPublicKey []byte                 `json:"identity_public_key,omitempty"`
 	Capabilities      uint32                 `json:"capabilities,omitempty"`
@@ -108,6 +111,12 @@ type sidecarApprovalRecord struct {
 	InviteId *Id `json:"invite_id,omitempty"`
 	// the role an approval signs the device's person in at by that invite, none for a member the log holds
 	JoinsAs bridge.MemberRole `json:"joins_as,omitempty"`
+	// how often a statement that answered the item was dropped before it landed, and the newest such answer: an open
+	// item with one is asked again (askAgainAfter)
+	DropCount       int    `json:"drop_count,omitempty"`
+	DroppedDecision string `json:"dropped_decision,omitempty"`
+	// the id the item was first opened under, once it is asked again under another
+	FirstItemId *Id `json:"first_item_id,omitempty"`
 }
 
 // The persisted record.
@@ -189,6 +198,8 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 		defer self.alarms.stateLock.Unlock()
 		self.alarms.removeCallback = remove
 	}()
+	// what this authority's state holds already comes in no entry
+	self.closeSettledItems(authority)
 	self.notifySidecarEntryListeners(nil)
 	self.recoveryBindingChanged()
 }
@@ -261,14 +272,33 @@ func sidecarApprovalItemId(kind string, subject []byte, position uint64) Id {
 	return id
 }
 
-// Opens an item once.
-func (self *sidecarAlarmRecord) open(item *sidecarApprovalRecord) {
+// Opens an item once, and answers the id it goes by: its own, or a newer one where it is asked again.
+func (self *sidecarAlarmRecord) open(item *sidecarApprovalRecord) Id {
 	for _, existing := range self.Items {
-		if existing.ItemId == item.ItemId {
-			return
+		if existing.ItemId == item.ItemId || existing.FirstItemId != nil && *existing.FirstItemId == item.ItemId {
+			return existing.ItemId
 		}
 	}
 	self.Items = append(self.Items, item)
+	return item.ItemId
+}
+
+// Whether this device's person last answered a proposal's window with a veto. A late recovery cosign restarts the
+// window under an item of its own, and one they left open takes back nothing they answered before.
+func (self *sidecarAlarmRecord) vetoed(proposalId string) bool {
+	for _, item := range slices.Backward(self.Items) {
+		if item.Kind != SidecarApprovalRecoveryWindow || item.ProposalId != proposalId {
+			continue
+		}
+		answer := item.Decision
+		if !item.Decided {
+			answer = item.DroppedDecision
+		}
+		if answer != "" {
+			return answer == SidecarDecisionDeny
+		}
+	}
+	return false
 }
 
 // Whether signers include one of devices, each a sidecar's admission.
@@ -376,6 +406,7 @@ func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarA
 	}
 	facts := sidecarReadAlarmFacts(authority, identity, entry)
 	events := []SidecarEvent{}
+	askedAgain := false
 	err := func() error {
 		self.alarms.stateLock.Lock()
 		defer self.alarms.stateLock.Unlock()
@@ -389,6 +420,7 @@ func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarA
 			return nil
 		}
 		events = self.alarmsOfEntry(facts, identity, entry, record)
+		askedAgain = slices.ContainsFunc(record.Items, (*sidecarApprovalRecord).asksAgain)
 		record.AppliedThrough = n
 		return self.persistAlarmRecord(record)
 	}()
@@ -397,6 +429,9 @@ func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarA
 	}
 	for _, event := range events {
 		self.emitEvent(event)
+	}
+	if askedAgain {
+		self.closeSettledItems(authority)
 	}
 }
 
@@ -484,7 +519,9 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			// a window this device never applied p of is one it could not have seen at all
 			alarmSettings := self.settings.alarmSettings()
 			tooSoon := held == nil || time.Duration(nowMs-held.AppliedAtMs)*time.Millisecond < alarmSettings.Recovery.Window-alarmSettings.RecoveryUnseenTolerance
-			if tooSoon {
+			// a veto the log took would have closed the window, so this person's never landed in time: they believe the
+			// recovery stopped, and it did not
+			if !window.Reversed && (tooSoon || record.vetoed(proposalId)) {
 				events = append(events, SidecarEvent{Kind: SidecarEventRecoveryUnseen, SidecarId: window.SidecarId})
 				itemId := sidecarApprovalItemId(SidecarApprovalRecoveryUnseen, window.ProposalId, n)
 				windowMemberId := window.MemberId
@@ -496,6 +533,9 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			}
 			held.ActivatedAtMs = nowMs
 			record.closeItems(SidecarApprovalRecoveryWindow, proposalId)
+			if window.Reversed {
+				record.closeItems(SidecarApprovalRecoveryUnseen, proposalId)
+			}
 		case SidecarRecoveryWindowVetoed:
 			if held != nil && held.ActivatedAtMs != 0 {
 				// a valid veto this device first verifies after applying the activation

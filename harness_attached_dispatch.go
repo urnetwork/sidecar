@@ -34,6 +34,8 @@ type attachedReservation struct {
 	// says it, one however often it is tried. The first end is the run's.
 	ending   *AgentAttachedRun
 	endingId AgentMessageId
+	// Since when the run's thread does not verify, zero while it does (reread).
+	staleAt time.Time
 }
 
 // Whether the run is the open session's own turn. One that ended is not, though
@@ -428,6 +430,24 @@ func (self *attachedReservation) latest(ctx context.Context, vault *attachedVaul
 	return card, thread, nil
 }
 
+// latest, for a caller that gives the run up where its thread no longer
+// verifies. again says that this read decides nothing and the next one may: the
+// store did not answer, or it left the read halfway. That one does not verify
+// either, since the cards that vouch for the senders are read beside the thread.
+// Only a thread that stays so for as long as an attached session's work may take
+// a store is given up.
+func (self *attachedReservation) reread(ctx context.Context, vault *attachedVault, now time.Time) (card *attachedCard, thread *AgentThreadRead, again bool, err error) {
+	card, thread, err = self.latest(ctx, vault)
+	if !errors.Is(err, errAttachedStale) {
+		self.staleAt = time.Time{}
+		return card, thread, err != nil, err
+	}
+	if self.staleAt.IsZero() {
+		self.staleAt = now
+	}
+	return nil, nil, now.Before(self.staleAt.Add(vault.agents.settings.Attached.WatchTimeout)), err
+}
+
 // The local session lock covers both gate checks, queue transition and
 // durable receipt. A missing record or failed write delivers nothing.
 func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation) (*AttachedDelivery, error) {
@@ -435,7 +455,12 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		return nil, errAttachedStale
 	}
 	id := held.opening.Message.Thread
-	card, _, err := held.latest(ctx, vault)
+	card, _, again, err := held.reread(ctx, vault, self.clock.Now())
+	if again {
+		// the run keeps its place and is tried again: an acknowledged one that lost it here would be refused as left by a
+		// session that is gone
+		return nil, errAttachedStale
+	}
 	if err != nil || card.finished() || card.started {
 		self.release(session, id)
 		return nil, errAttachedStale
@@ -564,7 +589,12 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 		}
 	}
 	if promoted, ok := self.queue.Idle(session.key()); ok {
-		return self.begin(ctx, vault, session, session.tasks[AgentThreadId(promoted.Id)])
+		held := session.tasks[AgentThreadId(promoted.Id)]
+		if held != nil {
+			// it has the session's place from here on, whether or not it can start now
+			held.queued = false
+		}
+		return self.begin(ctx, vault, session, held)
 	}
 	return nil, nil
 }

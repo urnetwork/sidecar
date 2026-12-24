@@ -143,7 +143,7 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	}
 	local := running.searchOf().local
 	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: settings, Cache: cache, Sync: syncer, Policy: policy, Format: format, Scope: source, Gkm: memberSearchKeys{running: running},
-		Scan: source.scan, Text: source.text, Tail: source.tail, Members: source.memberSidecars, Join: source, Display: source.display, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
+		Scan: source.scan, Text: source.text, Tail: source.tail, Members: source.memberSidecars, Join: source, Display: source.display, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer, Redactions: running.activeRedactions,
 		Dropped: func(repoId *Id) {
 			local.drop(repoId)
 			evs.searchTexts.drop(repoId)

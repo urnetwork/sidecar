@@ -266,10 +266,14 @@ type harnessRgOutput struct {
 	unsearched string
 	// The counts of every file --json printed, or --stats searched, for the summary.
 	json rgPrintJsonStats
+	// The whole output of a search over refs is checked before it is shown (withheld). Only there are lines kept.
+	checked bool
 	// The lines that printed in parts, or in another form as --json's base64 and escapes are: as the files hold them, which
 	// the check for a protected credential reads beside the output, and as the live check left them, which the check for a
-	// token it left reads.
+	// token it left reads. The two are one text until the live check hid something in a line, and only then is there a
+	// second copy, since either can be as long as the search's read budget.
 	read, shown []byte
+	hid         bool
 }
 
 // Shares the staging allowance across files and diagnostics.
@@ -472,12 +476,26 @@ func (self harnessRgFileOutput) lineVisitor(hasContext bool) func(rgPrintLineRec
 
 // Keeps a line for the checks of the whole output where printed does not hold it as it is.
 func (self *harnessRgOutput) keepLine(printed []byte, read []byte, shown []byte) {
+	if !self.checked {
+		return
+	}
+	if !self.hid && !bytes.Equal(read, shown) {
+		self.hid, self.shown = true, bytes.Clone(self.read)
+	}
 	if !bytes.Contains(printed, bytes.TrimSuffix(read, []byte{'\n'})) {
 		self.read = append(self.read, read...)
 	}
-	if !bytes.Contains(printed, bytes.TrimSuffix(shown, []byte{'\n'})) {
+	if self.hid && !bytes.Contains(printed, bytes.TrimSuffix(shown, []byte{'\n'})) {
 		self.shown = append(self.shown, shown...)
 	}
+}
+
+// The kept lines as the live check left them.
+func (self *harnessRgOutput) shownLines() []byte {
+	if self.hid {
+		return self.shown
+	}
+	return self.read
 }
 
 // Admits whole lines, or one of --json's objects. read is the file's own text they are of, and shown the same as the live

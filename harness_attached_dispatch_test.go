@@ -407,11 +407,119 @@ func TestAttachedStartLandedUndelivered(t *testing.T) {
 	}
 }
 
+// A device's repo whose store answers for everything but the agents' cards, as
+// where it went away halfway through a read, or answers for only part of each
+// card's versions.
+type testAttachedNoCardsRepo struct {
+	AgentsRepoAccess
+	withheld bool
+}
+
+func (self *testAttachedNoCardsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if !strings.HasPrefix(args.Path, agentCardDirectory) {
+		return self.AgentsRepoAccess.History(ctx, args)
+	}
+	if !self.withheld {
+		return nil, errTestAttachedOffline
+	}
+	history, err := self.AgentsRepoAccess.History(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	part := *history
+	part.Whole = false
+	return &part, nil
+}
+
+func (self *testAttachedNoCardsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if !self.withheld && strings.HasPrefix(args.Path, agentCardDirectory) {
+		return nil, errTestAttachedOffline
+	}
+	return self.AgentsRepoAccess.List(ctx, args)
+}
+
+// A device's repo whose store goes away after it answered so many reads of the agents' cards.
+type testAttachedFewCardsRepo struct {
+	AgentsRepoAccess
+	reads *int
+	limit int
+}
+
+func (self *testAttachedFewCardsRepo) away(path string) bool {
+	if !strings.HasPrefix(path, agentCardDirectory) {
+		return false
+	}
+	*self.reads++
+	return self.limit < *self.reads
+}
+
+func (self *testAttachedFewCardsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if self.away(args.Path) {
+		return nil, errTestAttachedOffline
+	}
+	return self.AgentsRepoAccess.History(ctx, args)
+}
+
+func (self *testAttachedFewCardsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if self.away(args.Path) {
+		return nil, errTestAttachedOffline
+	}
+	return self.AgentsRepoAccess.List(ctx, args)
+}
+
+// A store that goes away halfway through the last read before a waiting run starts loses the run nothing: it keeps its
+// place, though its asker was told that it waits, and starts at the session's next turn. A thread that stays unverified
+// for a minute is given up.
+func TestAttachedWaitingTaskKeptPastAStaleRead(t *testing.T) {
+	for _, stays := range []bool{false, true} {
+		d := newTestAttachedDispatch(t)
+		clock := newHarnessTestClock()
+		clock.now = d.host.clock.Now()
+		d.host.clock = clock
+		repo := d.local.agents.args.Repo
+		reads := 0
+		cards := func(limit int) {
+			reads = 0
+			d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+				return &testAttachedFewCardsRepo{AgentsRepoAccess: repo(repoId), reads: &reads, limit: limit}
+			}
+		}
+		if d.next(t, false) != nil || !d.card(t).Acknowledged {
+			t.Fatal("the run does not wait in the session's queue")
+		}
+		held := d.session.tasks[d.sent.Message.Thread]
+		// the store goes away one read later each time, until the run left the queue and the read before its start fails
+		for limit := 0; held.queued; limit++ {
+			cards(limit)
+			if task, err := d.host.Next(t.Context(), d.relay, "session", "hook", true); task != nil || err == nil || len(d.session.tasks) != 1 {
+				t.Fatalf("a store that went away after %d reads left %d runs, %+v, %v", limit, len(d.session.tasks), task, err)
+			}
+		}
+		if !stays {
+			d.local.agents.args.Repo = repo
+			if task := d.next(t, true); task == nil || task.Thread != d.sent.Message.Thread {
+				t.Fatalf("the run did not start at the next turn: %+v, %+v", task, d.card(t))
+			}
+			continue
+		}
+		// the store answers again, and the cards are withheld
+		d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: true}
+		}
+		for _, left := range []int{1, 0} {
+			if task, err := d.host.begin(t.Context(), d.local, d.session, held); task != nil || !errors.Is(err, errAttachedStale) || len(d.session.tasks) != left {
+				t.Fatalf("a thread that stays unverified left %d runs, want %d, %+v, %v", len(d.session.tasks), left, task, err)
+			}
+			clock.Advance(d.local.agents.settings.Attached.WatchTimeout)
+		}
+	}
+}
+
 // The result of a turn whose thread can't be read or written as it ends is kept
 // and told once it can be, or by the session's end. The turns after it answer for
 // nothing. A result longer than a message holds is cut to fit.
 func TestAttachedResultKeptUntilTold(t *testing.T) {
-	for _, away := range []string{"writes", "reads", "hook", "closed"} {
+	for _, away := range []string{"writes", "reads", "cards", "withheld", "hook", "closed"} {
 		d := newTestAttachedDispatch(t)
 		if err := d.host.publish(t.Context()); err != nil {
 			t.Fatal(err)
@@ -428,6 +536,10 @@ func TestAttachedResultKeptUntilTold(t *testing.T) {
 			d.world.writeRefused[d.world.laptop] = true
 		case "reads":
 			d.local.agents.args.Repo = func(Id) AgentsRepoAccess { return nil }
+		case "cards", "withheld":
+			d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+				return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: away == "withheld"}
+			}
 		case "hook":
 			leave()
 		}
@@ -461,9 +573,31 @@ func TestAttachedResultKeptUntilTold(t *testing.T) {
 		}
 	}
 
+	// a thread that stays unverified is given up, and not tried for as long as the session is open
 	d := newTestAttachedDispatch(t)
 	task := d.next(t, true)
 	if task == nil {
+		t.Fatal("missing delivery")
+	}
+	clock := newHarnessTestClock()
+	clock.now = d.host.clock.Now()
+	d.host.clock = clock
+	repo := d.local.agents.args.Repo
+	d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: true}
+	}
+	if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "the report", "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, held := range []int{1, 0} {
+		if d.host.pollNewSessions(t.Context(), d.session); len(d.session.tasks) != held {
+			t.Fatalf("%d runs are held, want %d", len(d.session.tasks), held)
+		}
+		clock.Advance(d.local.agents.settings.Attached.WatchTimeout)
+	}
+
+	d = newTestAttachedDispatch(t)
+	if task = d.next(t, true); task == nil {
 		t.Fatal("missing delivery")
 	}
 	long := strings.Repeat("a", d.local.agents.settings.BodyByteCount+1)

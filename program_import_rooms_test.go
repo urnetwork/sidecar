@@ -231,6 +231,14 @@ type importRoomsTestWorld struct {
 	billing error
 }
 
+// Whether the device that calls room is the person's. The answer may be long in coming, so nothing may ask while it
+// holds the room's state, which this takes to show it.
+func (self *importRoomsTestWorld) authorized(room *ProgramImportRoom) bool {
+	room.stateLock.Lock()
+	defer room.stateLock.Unlock()
+	return self.mine
+}
+
 func (self *importRoomsTestWorld) bill(agentId Id) error {
 	self.billed = append(self.billed, agentId)
 	return self.billing
@@ -333,7 +341,8 @@ func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 		vault: self.vault, store: instance.Store(&testNetworkId), clock: RealClock{},
 		open: func(ctx context.Context, target EnclaveLifecycleTarget) (net.Conn, error) {
 			near, far := net.Pipe()
-			if err := self.room.Serve(far, func() bool { return self.mine }); err != nil {
+			room := self.room
+			if err := room.Serve(far, func(context.Context) bool { return self.authorized(room) }); err != nil {
 				near.Close()
 				return nil, err
 			}
@@ -387,7 +396,7 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 	}
 	settings := DefaultProgramImportRoomSettings()
 	self.room, err = NewProgramImportRoom(self.ctx, &ProgramImportRoomArgs{
-		Settings: settings, EnclaveId: self.target.EnclaveId, Incarnation: incarnation, Authorize: func(Id) bool { return self.mine },
+		Settings: settings, EnclaveId: self.target.EnclaveId, Incarnation: incarnation, Authorize: func(context.Context, Id) bool { return self.mine },
 		Exits:     &importRoomTestExits{importGateTestWorld: self.gate, check: importGateTestCheck(self.t)},
 		LayerPath: self.layer, ScratchPath: filepath.Join(self.t.TempDir(), "scratch"), ResolverAddress: netip.MustParseAddr("127.83.0.1"),
 		StartSetup: func(ctx context.Context) (ProgramImportRoomContainer, error) {
@@ -666,6 +675,14 @@ func TestProgramImportRoomsRestoreWithoutGrant(t *testing.T) {
 	}
 }
 
+// Every step of a setup has the minutes its values name, which its caller holds, and none a shorter bound of its own: what
+// a restore may take is StepTimeout's.
+func TestProgramImportRoomsSetupTime(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	world.rooms.settings.StepTimeout = time.Nanosecond
+	world.get()
+}
+
 // A room that never answers holds the message that woke its import no longer than the room and a step may take (K-123).
 func TestProgramImportRoomsRestoreEnds(t *testing.T) {
 	world := newImportRoomsTestWorld(t)
@@ -889,7 +906,7 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if bound == nil || bound.host == nil || bound.name != "sketch" || bound.entryId != entryId || bound.programId != programId || bound.enclaveId != world.target.EnclaveId {
 		t.Fatalf("%+v", bound)
 	}
-	if bound.owner == nil || !bound.owner(world.claim.agentId) {
+	if bound.owner == nil || !bound.owner(t.Context(), world.claim.agentId) {
 		t.Fatal("the room does not know which devices are its person's")
 	}
 	run, err := bound.host.CurrentImportRun(world.ctx)
@@ -922,6 +939,17 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	}
 	if refusal = errors.Join(ErrProgramImportBudget, paid); !errors.Is(check(world.ctx), ErrProgramImportBudget) {
 		t.Fatal("a turn started past the month")
+	}
+	// the enclave says why its owner refused a turn. One of an older release asks for no reason and is told of the budget
+	// in the words it has, as it was before
+	for _, reason := range []error{ErrProgramImportBudget, ErrProgramImportBudgetHeld, ErrProgramImportBudgetOther} {
+		refusal = errors.Join(reason, paid)
+		if err := check(world.ctx); err == nil || err.Error() != reason.Error() {
+			t.Errorf("a turn refused because %q was said to be refused because %v", reason, err)
+		}
+		if err := bound.host.(*programImportRoomHost).ask(world.ctx, programImportAskCheck, struct{}{}, nil); err != ErrProgramImportBudget {
+			t.Errorf("an older enclave whose turn was refused because %q was told %v", reason, err)
+		}
 	}
 	world.rooms.stateLock.Lock()
 	link := world.rooms.links[world.target.EnclaveId]

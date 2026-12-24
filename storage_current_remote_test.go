@@ -60,6 +60,8 @@ type storageCurrentRemoteTestHolder struct {
 	// the holder takes requests and answers none, telling each here, and its streams end as a silent peer's do; nil while
 	// it answers
 	silent chan string
+	// its streams end as a silent peer's do though it answers (restartUnsaid)
+	unsaid bool
 	// the holder each remote store's dial is checked against
 	checked []*StorageHolder
 	headers []http.Header
@@ -180,7 +182,7 @@ func (self *storageCurrentRemoteTestConn) Read(b []byte) (int, error) {
 	count, err := self.Conn.Read(b)
 	self.holder.stateLock.Lock()
 	defer self.holder.stateLock.Unlock()
-	if err != nil && self.holder.silent != nil {
+	if err != nil && (self.holder.silent != nil || self.holder.unsaid) {
 		err = &net.OpError{Op: "read", Net: "ur", Err: &SocketCodeError{Err: ErrSocketReset, ResetCode: protocol.StreamResetCode_RST_PEER_TIMEOUT}}
 	}
 	return count, err
@@ -249,6 +251,14 @@ func (self *storageCurrentRemoteTestHolder) restart() {
 	for _, conn := range conns {
 		conn.Close()
 	}
+}
+
+// Restarts and answers again, while nothing but the keepalive tells the dialer that its streams ended.
+func (self *storageCurrentRemoteTestHolder) restartUnsaid() {
+	self.stateLock.Lock()
+	self.silent, self.unsaid = nil, true
+	self.stateLock.Unlock()
+	self.restart()
 }
 
 // Drops the routes served so far.
@@ -1493,7 +1503,8 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 }
 
 // A holder that is switched off ends none of its streams: a request on one that was open ends by the keepalive, and says
-// the holder is offline, as a dial of it does. One that a present holder leaves unanswered keeps its own error.
+// the holder is offline, as a dial of it does. Where the holder is back, one that only reads goes again on a new stream
+// and is answered (HOME-7), and one that changes something keeps its own error, since the holder may have taken it.
 func TestStorageCurrentRemoteHolderSwitchedOffInRequest(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
@@ -1509,10 +1520,10 @@ func TestStorageCurrentRemoteHolderSwitchedOffInRequest(t *testing.T) {
 	if err := read(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	unanswered := func(ctx context.Context, end func()) error {
+	unansweredCall := func(ctx context.Context, call func(ctx context.Context) error, end func()) error {
 		t.Helper()
 		silent, answers := holder.fallSilent(true), make(chan error, 1)
-		go func() { answers <- read(ctx) }()
+		go func() { answers <- call(ctx) }()
 		select {
 		case <-silent:
 		case <-time.After(testSocketAwaitTimeout):
@@ -1527,11 +1538,29 @@ func TestStorageCurrentRemoteHolderSwitchedOffInRequest(t *testing.T) {
 			return nil
 		}
 	}
+	unanswered := func(ctx context.Context, end func()) error {
+		t.Helper()
+		return unansweredCall(ctx, read, end)
+	}
 
+	if err := unanswered(t.Context(), holder.restartUnsaid); err != nil || !device.StorageStatus().HolderReachable {
+		t.Errorf("the holder restarted under a read: %v", err)
+	}
+	write := func(ctx context.Context) error {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, StorageServiceUrl+"/evs/v1/repos/"+evsUrlId(world.repoId)+"/push", strings.NewReader("a push"))
+		if err != nil {
+			return err
+		}
+		response, err := device.storageRemoteInUse().transport.RoundTrip(request)
+		if err == nil {
+			response.Body.Close()
+		}
+		return err
+	}
 	var ended *SocketCodeError
-	err := unanswered(t.Context(), holder.restart)
+	err := unansweredCall(t.Context(), write, holder.restart)
 	if errors.Is(err, ErrEvsHolderOffline) || !errors.As(err, &ended) || !device.StorageStatus().HolderReachable {
-		t.Errorf("a present holder left the request unanswered: %v", err)
+		t.Errorf("a present holder left the write unanswered: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

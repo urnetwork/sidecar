@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -349,13 +350,14 @@ func TestAMemberDeviceAlarmsOnAnOverdueSocketKeyRotation(t *testing.T) {
 	if count := len(overdue); count != 0 {
 		t.Fatalf("socket_key_overdue came %d more times", count)
 	}
-	settled := time.After(configFollowTestTimeout)
+	guard := time.After(configFollowTestTimeout)
 	for !running.ConfigFollower().Status().SocketKeyOverdueSince.IsZero() {
 		select {
-		case <-settled:
+		case <-guard:
 			t.Fatal("the status still names a key that rotated")
-		case <-time.After(time.Millisecond):
+		default:
 		}
+		runtime.Gosched()
 	}
 }
 

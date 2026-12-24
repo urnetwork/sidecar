@@ -113,7 +113,7 @@ func (self *gitContainerGuard) history(ctx context.Context, id Id) error {
 		if err != nil {
 			return self.refuse("who made a push could not be read")
 		}
-		if !self.permits(provenance) && !self.ownImport(entry.Statement, provenance) {
+		if !self.permits(provenance) && !self.ownImport(ctx, entry.Statement, provenance) {
 			return self.refuse(fmt.Sprintf("push %d of a branch is held", entry.Version))
 		}
 		ref.statements[entry.Statement.Sha256], ref.chains[entry.Version] = true, entry.Chain
@@ -140,13 +140,13 @@ func (self *gitContainerGuard) permits(provenance *EvsPushProvenance) bool {
 // as narrowly as it serves an import (§43.12). Its agent pushed it, or its person's device did, with only the messages
 // and the committer changed for their pull request. Anyone else's tainted push stays held, another enclave's of the same
 // member included.
-func (self *gitContainerGuard) ownImport(statement *EvsStatement, provenance *EvsPushProvenance) bool {
+func (self *gitContainerGuard) ownImport(ctx context.Context, statement *EvsStatement, provenance *EvsPushProvenance) bool {
 	if self.importWrites == nil || self.view == nil || self.view.Settings == nil || self.view.Settings.File == nil ||
 		provenance == nil || provenance.LimitedUse {
 		return false
 	}
 	signer, ok := programImportPusher(statement, provenance, self.execution.AgentId)
-	return ok && (slices.Contains(enclaveIncarnationDevices(self.view.Settings.File), signer) || self.importWrites.owner != nil && self.importWrites.owner(signer))
+	return ok && (slices.Contains(enclaveIncarnationDevices(self.view.Settings.File), signer) || self.importWrites.owner != nil && self.importWrites.owner(ctx, signer))
 }
 
 // A revoked grant or changed reach invalidates the complete call.

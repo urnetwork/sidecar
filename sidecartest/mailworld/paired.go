@@ -182,10 +182,21 @@ func NewMailPairedWorld(t testing.TB, net *sidecartest.Net, settings *MailPaired
 	return newMailPairedWorldOn(t, net, settings, m8, m8.OwnerMail)
 }
 
+// The host's settings: the defaults, but a store request ends at 1,000 h, which no test reaches. D's follower reads
+// mailcfg by itself, so a test's clock jump can find one of its reads on the way to the store. Past the default 10 s
+// that read would be refused, and the follower would wait out evs's retry on the stopped clock, holding every Sync of
+// D's behind it (MailWorldSettings.ProbeInterval has the same reason).
+func mailPairedHostSettings() *sidecartest.FakeHostSettings {
+	settings := sidecartest.DefaultFakeHostSettings()
+	settings.Blobs.RequestTimeout = 1000 * time.Hour
+	return settings
+}
+
 // D's island store's host: M8World's fake host, the mail repos on a disk of D's own (the file header's mail row).
 func newMailPairedHost(t testing.TB, net *sidecartest.Net) *sidecartest.FakeHost {
 	t.Helper()
-	host := NewM8FakeHost(t, net)
+	host := sidecartest.NewFakeHost(t.Context(), net.Clock(), nil, nil, mailPairedHostSettings())
+	t.Cleanup(host.Redis.Close)
 	if err := host.Blobs.UseLocal(nil); err != nil {
 		t.Fatal(err)
 	}

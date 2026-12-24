@@ -16,7 +16,8 @@
 // 503 that refuses nothing, after retry_after_ms, and hosted evs's answer lost with its connection (storeAnswerLost),
 // before its first byte or in its middle (sendRead), after ReadRetryWait, so a clone or a fetch goes on over a network
 // that drops, a read of long ranges from where its answer was cut (evs_read_resume.go); a store it never reached it
-// reports at once, and what a holder's link lost is the link's to tell (storage_current_remote.go).
+// reports at once, and what a holder's link lost is the link's to tell (storage_current_remote.go), a read on a stream
+// from before the holder restarted going once more on a new one (askStoreAgain).
 // Nothing else retries here, since a push's retries are the push sender's, under its one push id, and the uploads',
 // each with its same bytes (§11.8's retry id row).
 //
@@ -173,6 +174,14 @@ func (self storeTransportFailure) Unwrap() []error {
 		return []error{self.error}
 	}
 	return []error{self.error, self.cause}
+}
+
+// Has net/http send a request that changes nothing once more, on a new stream, where the one it went on ended unanswered
+// and was open since before: a holder that restarted holds none of those, and it may be back before this device knows.
+// net/http does so for a GET by itself, and for another method by this header, which it does not send while it holds
+// no value.
+func askStoreAgain(request *http.Request) {
+	request.Header["Idempotency-Key"] = []string{}
 }
 
 // Whether err is an answer lost with a connection that stood: it ended, or its read or write failed. A store the dial
@@ -356,7 +365,7 @@ type evsCall struct {
 	// A segment PUT's raw bytes instead, or a push part's or a path-map part's request, streamed afresh on each attempt
 	// and never held whole (owner decisions 814 and 815).
 	rawBody *evsRawBody
-	// Whether a 429 or a 503 that refuses nothing goes again (reads only).
+	// Whether a 429 or a 503 that refuses nothing, of evs or of the token exchange, goes again (reads only).
 	retry bool
 	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
 	cutOnce bool
@@ -543,6 +552,8 @@ type evsHttpEndpoint struct {
 	peerAuthenticated bool
 	// The selection that sent the attempt receives any typed move refusal.
 	observeStoreMove func(error)
+	// The same of a repo that stands stopped for a move.
+	observeStoreStop func(repoId Id)
 }
 
 // A durable queue operation may use only the endpoint selected for the operation.
@@ -588,6 +599,7 @@ func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	self.endpoint.Store(&evsHttpEndpoint{
 		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
 		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
+		observeStoreStop: endpoint.observeStoreStop,
 	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -812,6 +824,21 @@ func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
 	return call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
 }
 
+// Whether api answered a read's token exchange with a 429 or a 5xx, which refuse nothing, as an api that has just started
+// answers until it has loaded the network's state, and the read may ask once more, after the wait it answers.
+func (self *evsHttp) asksTokenAgain(call *evsCall, err error, attempt int) (time.Duration, bool) {
+	var apiErr *SidecarApiError
+	if !call.retry || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
+		return 0, false
+	}
+	refusal := sidecarServiceTokenRefusalOf(err)
+	wait := refusal.retryAfter
+	if wait <= 0 {
+		wait = self.settings.ReadRetryWait
+	}
+	return wait, !refusal.final && wait <= self.settings.ReadRetryMaxWait
+}
+
 // Waits before a retry, for wait or until ctx ends, whose error it answers.
 func (self *evsHttp) awaitRetry(ctx context.Context, wait time.Duration) error {
 	select {
@@ -843,6 +870,12 @@ func (self *evsHttp) sendCounted(ctx context.Context, call *evsCall, attempts *i
 		}
 		if self.asksAgain(call, err, attempt) {
 			if err := self.awaitRetry(ctx, self.settings.ReadRetryWait); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if wait, asks := self.asksTokenAgain(call, err, attempt); asks {
+			if err := self.awaitRetry(ctx, wait); err != nil {
 				return nil, err
 			}
 			continue
@@ -942,6 +975,8 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	}
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
+	} else if call.retry {
+		askStoreAgain(request)
 	}
 	if call.beforeSend != nil {
 		err = call.beforeSend()
@@ -1011,9 +1046,13 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 		refusalBody, more, readErr = readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
 	}
 	refusal := evsErrorOfAnswer(response, refusalBody)
-	if readErr == nil && !more && ctx.Err() == nil && endpoint.observeStoreMove != nil &&
-		refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
-		endpoint.observeStoreMove(refusal)
+	if readErr == nil && !more && ctx.Err() == nil {
+		switch {
+		case endpoint.observeStoreMove != nil && refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED:
+			endpoint.observeStoreMove(refusal)
+		case endpoint.observeStoreStop != nil && refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVING:
+			endpoint.observeStoreStop(call.repoId)
+		}
 	}
 	return nil, refusal
 }

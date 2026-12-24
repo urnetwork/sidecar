@@ -558,7 +558,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		succeeded = "the editor released the file and the checked write ran: "
 	}
 
-	claim := entry.agent.workspaceRef.keyQueue.reserveCall(entry.agent.id, harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
+	claim := entry.agent.workspaceRef.keyQueue.reserveCall(entry.agent.id, entry.agent.callKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
 	release := func() { entry.agent.workspaceRef.keyQueue.release(claim) }
 	transferred := false
 	defer func() {
@@ -745,6 +745,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	text := ""
 	if answer.keep {
 		text = answer.text
+		if self.harness.settings.ParkedResultByteCount < len(text) {
+			// checked whole before its beginning alone is shown
+			text = entry.agent.run.checkedText(text)
+		}
 	}
 	entry.decided = answer
 	self.settleWithCalendar(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,

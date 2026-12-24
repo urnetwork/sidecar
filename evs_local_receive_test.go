@@ -811,7 +811,8 @@ func TestEvsLocalReceivePublishesBranchesBeforeTags(t *testing.T) {
 	}
 }
 
-// The same holder may open another Genesis. Its old Git journal is only eligible on the original store.
+// The same holder may open another Genesis. Its old Git journal is only eligible on the original store, whichever device
+// holds that now.
 func TestEvsLocalReceiveKeepsQueuedGitAtItsOriginalStore(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	receiver := newEvsTestReceiver(t, publisher)
@@ -846,6 +847,8 @@ func TestEvsLocalReceiveKeepsQueuedGitAtItsOriginalStore(t *testing.T) {
 	if version := receiver.headVersion(owned); version != 0 {
 		t.Fatalf("the Git update committed on another Genesis at %d", version)
 	}
+	// its store, which another device holds since it moved whole
+	holderId = evsTestId("the next git store holder")
 	setHolder(1)
 	if err := git.publishQueued(t.Context(), refId); err != nil {
 		t.Fatal(err)

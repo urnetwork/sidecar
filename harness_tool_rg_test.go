@@ -2466,3 +2466,26 @@ func TestHarnessRgWorkspacePartsKeepHiddenValuesHidden(t *testing.T) {
 		}
 	}
 }
+
+// Only a search over refs has its whole output checked, so only it keeps the lines that print in parts, and one copy of
+// them until the live check hid something in one. What each check reads is the same as with two.
+func TestHarnessRgKeepsNoSecondCopyOfALine(t *testing.T) {
+	first, second, third := []byte("a long first line\n"), []byte("key hunter2-orchard end\n"), []byte("a long third line\n")
+	shown := []byte("key [REDACTED:1] end\n")
+	output := harnessRgOutput{remaining: 1024}
+	output.trustedFile().wholeLine([]byte("x\n"), first, first)
+	output.trustedFile().wholeLine([]byte("x\n"), second, shown)
+	if len(output.read) != 0 || len(output.shown) != 0 {
+		t.Fatalf("a search of the workspace keeps %q and %q", output.read, output.shown)
+	}
+	output = harnessRgOutput{remaining: 1024, checked: true}
+	output.trustedFile().wholeLine([]byte("x\n"), first, first)
+	if string(output.read) != string(first) || len(output.shown) != 0 || string(output.shownLines()) != string(first) {
+		t.Fatalf("a line with nothing hidden is kept as %q and %q", output.read, output.shown)
+	}
+	output.trustedFile().wholeLine([]byte("x\n"), second, shown)
+	output.trustedFile().wholeLine([]byte("x\n"), third, third)
+	if string(output.read) != string(first)+string(second)+string(third) || string(output.shownLines()) != string(first)+string(shown)+string(third) {
+		t.Fatalf("the lines are kept as %q and %q", output.read, output.shownLines())
+	}
+}

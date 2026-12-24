@@ -75,7 +75,7 @@ func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordP
 		}
 		return ctx, nil
 	}
-	if source == nil || plan.Order.Source != recordReceiptStore(*source) || plan.Order.QueueId == (Id{}) {
+	if source == nil || !source.sameStore(evsCacheStoreRef(plan.Order.Source)) || plan.Order.QueueId == (Id{}) {
 		return ctx, errEvsQueueStoreChanged
 	}
 	return ctx, nil
@@ -136,7 +136,7 @@ func (self *evsQueue) admitRecord(writer *recordWriter, plan *recordPushPlan) (*
 func (self *evsQueueRecord) isPlanOf(writer *recordWriter, plan *recordPushPlan) bool {
 	return self.Kind == EvsQueueKindRecord && self.State == EvsQueueWaiting && self.Record != nil && self.Source != nil &&
 		plan != nil && plan.Order != nil && self.Record.WriterId == writer.sidecarId && self.RepoId == plan.LogId &&
-		self.Record.Deposit == plan.Deposit && self.QueueId == plan.Order.QueueId && *self.Source == evsCacheStoreRef(plan.Order.Source)
+		self.Record.Deposit == plan.Deposit && self.QueueId == plan.Order.QueueId && self.Source.sameStore(evsCacheStoreRef(plan.Order.Source))
 }
 
 // A partially acknowledged plan must still have its matching durable answer at the front of its source.

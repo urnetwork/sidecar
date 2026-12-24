@@ -278,8 +278,8 @@ ur mail enable --here               asks on /dev/tty, then makes this device a C
                                     device still receives
 ur mail disable [--network=<net>]   asks on /dev/tty, then turns mail off: the network's addresses take no mail, its
                                     messages stay
-ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
-                                    prompt
+ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, the indexer
+                                    prompt, and the mail apps on other computers whose TLS falls short
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
@@ -294,6 +294,9 @@ ur mail place [--network=<net>]     where this device's mail is on a Community n
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
   it does not pass, such as being no prover host or mail enabled on another device alone, or the error its
   composition answered. A daemon from before the line prints none.
+- A `mail app:` line names a mail app on another computer, by address, that was signed in within the last day without
+  post-quantum key exchange, which X25519 still allows, or that was refused, having no TLS 1.3 or neither group
+  (D-MAIL-11). `ur mail credential` says so where IMAP listens beyond this computer.
 - `recipients rm` asks on /dev/tty first, never through MCP: mail from `<alias>` to `<recipient>` then waits on a
   person again. The design names the command and no arguments, so the pair is this file's.
 - `place` prints one line: this device's own store; the receiver it is paired with, read through it, or offline since

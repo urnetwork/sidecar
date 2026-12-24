@@ -1098,6 +1098,13 @@ type evsCacheStoreRef struct {
 	GenesisSha256 [sha256.Size]byte `json:"genesis_sha256"`
 }
 
+// Whether other names the same store, whichever device holds it. A store that moved whole keeps its Genesis, its repos'
+// ids and their histories (§11.13.1's move row), and a device goes over to a holder only once it verified that Genesis
+// there, so what waits for the store is delivered to the device that holds it now.
+func (self evsCacheStoreRef) sameStore(other evsCacheStoreRef) bool {
+	return self.GenesisSha256 == other.GenesisSha256
+}
+
 // A version a read verified, as the cache keeps it: what an offline read reconstructs from (evs_read_offline.go).
 type evsCachedVersion struct {
 	refId          Id

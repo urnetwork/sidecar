@@ -125,6 +125,10 @@ type urNetworkStatus struct {
 	// release does not implement. Nothing past it applies here before an update. Zero while the log follows on.
 	ConfigHeldAt uint64 `json:"config_held_at,omitempty"`
 	ConfigLacks  string `json:"config_lacks,omitempty"`
+	// Where a recovery took effect that this device refuses, holding a veto (§7.9's precedence row), and the device it
+	// admitted, if it admitted one: this device stands before it until the log reverses it. Zero while nothing is refused.
+	RecoveryRefusedAt  uint64      `json:"recovery_refused_at,omitempty"`
+	RecoveredSidecarId *sidecar.Id `json:"recovered_sidecar_id,omitempty"`
 	// Since when the network's K_sock has been due to change with no Owner's or Admin's device having done it (§9.4's
 	// socket_key_overdue), unix milliseconds. Absent while it is not overdue.
 	SocketKeyOverdueSinceMs int64 `json:"socket_key_overdue_since_ms,omitempty"`
@@ -312,6 +316,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			}
 			if client := follower.Client(); client != nil {
 				networkStatus.setConfigHold(client.Fork())
+				networkStatus.setRefusal(client.Refusal())
 			}
 		}
 		statuses = append(statuses, networkStatus)
@@ -323,6 +328,13 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 func (self *urNetworkStatus) setConfigHold(stop *sidecar.ConfigForkError) {
 	if stop.Held() && !stop.Rederiving {
 		self.ConfigHeldAt, self.ConfigLacks = stop.N, stop.UpgradeRequired.String()
+	}
+}
+
+// Names the recovery this device refuses, holding a veto, and stands before.
+func (self *urNetworkStatus) setRefusal(refusal *sidecar.ConfigRecoveryAlarm) {
+	if refusal != nil {
+		self.RecoveryRefusedAt, self.RecoveredSidecarId = refusal.Position, refusal.SidecarId
 	}
 }
 
@@ -753,6 +765,14 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 	return nil
 }
 
+// Whether the daemon's service manager keeps it running, which its unit says with --unit (unitDaemonArguments). An
+// ephemeral device isn't always on under any unit: its network forgets it once it was away for half an hour.
+func urDaemonAlwaysOn(options docopt.Opts) bool {
+	unit, _ := options.Bool("--unit")
+	ephemeral, _ := options.Bool("--ephemeral")
+	return unit && !ephemeral
+}
+
 // Runs the daemon until ctx ends and the gateway's calls in flight with it, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
@@ -784,6 +804,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// a person's rooms on Cathedral, once the signed policy pins one; no_enclave_provider until then (DESIGN-COMPUTE
 	// §11.7's "The device's source")
 	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
+	// a daemon its service manager keeps running may keep an enclave (DESIGN-COMPUTE §11.7)
+	settings.Enclave.AlwaysOn = urDaemonAlwaysOn(options)
 	// an indexer's key is the signed-in person's to make, in their own ur or app (cmd_enclave_key.go)
 	enclaveKeys := sidecar.NewEnclaveKeyRelay(settings.Clock, nil)
 	settings.Enclave.Client.IndexerKeys = enclaveKeys

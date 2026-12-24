@@ -7,7 +7,8 @@
 //	            resolved it to public addresses, with an address of the loopback that stands for that name while
 //	            setup runs. Every other name gets no answer, and the log says it was tried
 //	carriers    at each such address, TCP 443: a connection's bytes go to the public address behind the name and back,
-//	            as they are. Nothing here ends TLS or reads what passes
+//	            as they are. Nothing here ends TLS or reads what passes. A side that ends its sending alone still gets
+//	            what the other sends, until that one is silent for HalfCloseTimeout
 //
 // So the container reaches exactly the addresses the resolver gave, on TCP 443, whatever the network's default egress,
 // and every byte is counted under its host. Closing the gate ends the resolver, the carriers and each connection.
@@ -25,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -44,6 +46,8 @@ type ProgramImportGateSettings struct {
 	// Each question over TCP, and each public dial.
 	QueryTimeout time.Duration
 	DialTimeout  time.Duration
+	// How long a connection stays open with one side's sending ended and the other's silent.
+	HalfCloseTimeout time.Duration
 	// How long a program may keep an answer.
 	AnswerTtl time.Duration
 }
@@ -53,7 +57,7 @@ func DefaultProgramImportGateSettings() *ProgramImportGateSettings {
 	return &ProgramImportGateSettings{
 		HostPrefix: netip.MustParsePrefix("127.83.1.0/24"), DnsPort: 53,
 		HostMaxCount: 250, ConnectionMaxCount: 64, QueryMaxCount: 64,
-		QueryTimeout: 20 * time.Second, DialTimeout: 30 * time.Second, AnswerTtl: time.Minute,
+		QueryTimeout: 20 * time.Second, DialTimeout: 30 * time.Second, HalfCloseTimeout: 2 * time.Minute, AnswerTtl: time.Minute,
 	}
 }
 
@@ -326,8 +330,8 @@ func (self *programImportGate) resolve(host string) (netip.Addr, error) {
 	return address, nil
 }
 
-// Host's checked public addresses, one lookup of a name at a time. A name the review does not list is refused, and
-// said so in the log, before it takes a place here.
+// Host's checked public addresses, each one a connection may be made to, one lookup of a name at a time. A name the
+// review does not list is refused, and said so in the log, before it takes a place here.
 func (self *programImportGate) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	if !self.args.Network.listed(host) {
 		return self.args.Network.Resolve(ctx, host)
@@ -351,7 +355,14 @@ func (self *programImportGate) lookup(ctx context.Context, host string) ([]netip
 		return nil, ctx.Err()
 	}
 	defer func() { <-entry.resolving }()
-	return self.args.Network.Resolve(ctx, host)
+	addresses, err := self.args.Network.Resolve(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	// permitted before the next lookup of the name begins, which has no address until its own answer
+	return slices.DeleteFunc(addresses, func(address netip.Addr) bool {
+		return !self.args.Network.Permit(host, "tcp", netip.AddrPortFrom(address, serviceEgressHttpsPort), 0)
+	}), nil
 }
 
 // Carries one connection to host's public address and back, and counts its bytes both ways.
@@ -360,16 +371,10 @@ func (self *programImportGate) carry(host string, inside net.Conn) {
 	defer cancel()
 	// Resolved again, since an answer may have changed since the name was given its address.
 	addresses, err := self.lookup(dialCtx, host)
-	if err != nil {
+	if err != nil || len(addresses) == 0 {
 		return
 	}
-	permitted := slices.DeleteFunc(slices.Clone(addresses), func(address netip.Addr) bool {
-		return !self.args.Network.Permit(host, "tcp", netip.AddrPortFrom(address, serviceEgressHttpsPort), 0)
-	})
-	if len(permitted) == 0 {
-		return
-	}
-	outside, err := self.args.Dial(dialCtx, host, permitted)
+	outside, err := self.args.Dial(dialCtx, host, addresses)
 	if err != nil {
 		return
 	}
@@ -377,19 +382,58 @@ func (self *programImportGate) carry(host string, inside net.Conn) {
 		return
 	}
 	defer self.drop(outside)
-	counted := make(chan int64, 2)
-	copyStream := func(to, from net.Conn) {
-		n, _ := io.Copy(to, from)
-		// The other way may still carry an answer, so only this one ends.
-		if half, ok := to.(interface{ CloseWrite() error }); !ok || half.CloseWrite() != nil {
-			to.Close()
-		}
-		counted <- n
-	}
-	self.running.Go(func() { copyStream(outside, inside) })
-	copyStream(inside, outside)
-	total := <-counted + <-counted
+	half := &atomic.Bool{}
+	sent := make(chan int64, 1)
+	self.running.Go(func() {
+		sent <- (&programImportWay{from: inside, to: outside, half: half, timeout: self.settings.HalfCloseTimeout}).carry()
+	})
+	total := (&programImportWay{from: outside, to: inside, half: half, timeout: self.settings.HalfCloseTimeout}).carry()
+	total += <-sent
 	if 0 < total {
 		self.args.Network.carried(host, uint64(total))
 	}
+}
+
+// One way of a carried connection. Once either way ended, each read and each write of the other has timeout to come
+// about: an answer that goes on is carried whole, and a side that says nothing more holds no connection until setup ends.
+type programImportWay struct {
+	from net.Conn
+	to   net.Conn
+	// Whether one of the connection's two ways ended, which both share.
+	half    *atomic.Bool
+	timeout time.Duration
+}
+
+// Carries what is read to this way's end, and answers how many bytes that was.
+func (self *programImportWay) carry() int64 {
+	n, _ := io.Copy(self, self)
+	self.half.Store(true)
+	// a read or write of the other way that is already waiting is bounded here, and each later one as it begins
+	(&programImportWay{from: self.to, to: self.from, half: self.half, timeout: self.timeout}).bound()
+	// The other way may still carry an answer, so only this one ends.
+	if half, ok := self.to.(interface{ CloseWrite() error }); !ok || half.CloseWrite() != nil {
+		self.to.Close()
+	}
+	return n
+}
+
+// Gives the next read and write of this way their time, where the other way ended.
+func (self *programImportWay) bound() {
+	if self.half.Load() {
+		until := RealClock{}.Now().Add(self.timeout)
+		self.from.SetReadDeadline(until)
+		self.to.SetWriteDeadline(until)
+	}
+}
+
+// Reads from the side this way comes from.
+func (self *programImportWay) Read(part []byte) (int, error) {
+	self.bound()
+	return self.from.Read(part)
+}
+
+// Writes to the side this way goes to.
+func (self *programImportWay) Write(part []byte) (int, error) {
+	self.bound()
+	return self.to.Write(part)
 }

@@ -163,6 +163,16 @@ func (self *storageWholeDown) claim(ctx context.Context, migrationId Id) (Id, er
 		return Id{}, errors.Join(errStorageMigrateRetryPending, err)
 	}
 	err = storageMigrateMove(ctx, self.from, migrationId, configRepoId, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY) {
+		// a device that handed the log back when the plan last returned, and never came back, may have left it stopped
+		ended, leftErr := self.sidecar.endHostedLogClaimLeft(ctx, self.from, configRepoId, state.Pin().GetVersion(), state.pinAt)
+		if leftErr != nil {
+			return Id{}, errors.Join(errStorageMigrateRetryPending, leftErr)
+		}
+		if ended {
+			err = storageMigrateMove(ctx, self.from, migrationId, configRepoId, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
+		}
+	}
 	switch {
 	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED):
 		return Id{}, errors.Join(ErrStorageMigrationHandoverRefused, errStorageWholeClaimed, err, self.sidecar.abandonStoreMove())

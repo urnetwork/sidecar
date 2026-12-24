@@ -215,8 +215,15 @@ func gitToolDetailsOf(command string, result *GitResult, cut bool) *GitToolDetai
 }
 
 // stdout and stderr held together to limit bytes, stdout first: what each keeps, and whether anything was cut. A cut
-// falls on a line's start where one is near, and says how much was shown.
-func gitCapOutput(stdout string, stderr string, limit int) (string, string, bool) {
+// falls on a line's start where one is near, and says how much was shown. check, nil for none, reads what is to be cut
+// whole first, since a value the person hid shows in a part of it as none.
+func gitCapOutput(stdout string, stderr string, limit int, check func(text string) string) (string, string, bool) {
+	if len(stdout)+len(stderr) <= limit {
+		return stdout, stderr, false
+	}
+	if check != nil {
+		stdout, stderr = check(stdout), check(stderr)
+	}
 	total := len(stdout) + len(stderr)
 	if total <= limit {
 		return stdout, stderr, false
@@ -445,7 +452,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			}
 		}
 	}
-	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
+	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount, run.checkedText)
 	text := stdout + stderr
 	if result.ExitCode != 0 {
 		text += fmt.Sprintf("exit status %d\n", result.ExitCode)

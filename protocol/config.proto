@@ -256,6 +256,25 @@ message ServiceSettings {
   // Admin's activation of implicit_tag_owners reviewed, which a head with no document must still hold for its compile
   // to project the direct-admission list (AclRows.implicit_admission_tag_ids); empty for none
   bytes implicit_tag_inventory_sha256 = 12;
+  repeated TeamRole team_roles = 13;   // the Team's own roles (§7.5, §17.4; owner decisions 909, 911), in the order an
+                                       // admin gave them, which is the order a device's first role is read in; a reader
+                                       // from before the field skips it and an older writer's save keeps it
+}
+
+// One of a Team's own roles, signed as every setting is, by an Owner's or Admin's device: what the policy document cannot
+// hold beside the group:, tag: and rules the role compiles to (§8.5). No server reads it, and no reader refuses a head
+// for a row: one that breaks a rule against the rows before it gives no range (TeamRolesOf).
+message TeamRole {
+  bytes  role_id = 1;                  // 16 B, of the head the role was made on, kept for its life
+  string name = 2;                     // a tag's alphabet, 1 to 50 bytes
+  string group = 3;                    // group:<group>, its people: its name, or an identity provider's <name>@<domain>
+  string tag = 4;                      // tag:<tag>, its devices
+  uint32 range_host_bits = 5;          // the range's first address by its host half, the low 16 bits, which stay the
+                                       // same when an admin cycles the block; in the lower /17, past <block>.0.0/24
+  uint32 range_length = 6;             // the range's prefix length, 24 to 20
+  MemberRole management_role = 7;      // the built-in role whose management rights the role's people are given, each by
+                                       // that built-in role's own signed change (§7.5); 0 for network access alone. It
+                                       // grants nothing by itself
 }
 
 enum VersioningMode {

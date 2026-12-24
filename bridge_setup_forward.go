@@ -23,7 +23,9 @@
 //
 // A repeat with the record's key_set_id resumes after the steps done, and always mints and hands off again, since the
 // record keeps no token; one with another key set starts over, and its Delegation supersedes the earlier one where it
-// lands (§7.9's forwarding row). One setup runs at a time on a sidecar.
+// lands (§7.9's forwarding row). So does one in another log than the record's: a device that joined another store of its
+// network (owner decision 816) follows a log that holds nothing of the earlier steps, and its component may still offer
+// the same key set. One setup runs at a time on a sidecar.
 //
 // When it is due (ForwardingSetupDue): while no forwarding Delegation of S is live, at each new client generation of S
 // (enrollment, re-enrollment, pairing), and at any run RotationInterval (90 days) or more after the last; after a
@@ -164,6 +166,8 @@ type sidecarForwardingSetup struct {
 // What a setup keeps between its steps. JSON in the sealed store, its byte fields in base64.
 type forwardingSetupRecord struct {
 	Version int `json:"version"`
+	// The Genesis of the log the steps are in; empty in a record an earlier version kept.
+	GenesisSha256 []byte `json:"genesis_sha256,omitempty"`
 	// The key set the steps are for, and its public halves as given, deterministically encoded.
 	KeySetId []byte `json:"key_set_id"`
 	Keys     []byte `json:"keys"`
@@ -280,6 +284,26 @@ func (self *Sidecar) loadForwardingSetupRecord(setup *sidecarForwardingSetup) (*
 		return nil, fmt.Errorf("the forwarding setup record is version %d", record.Version)
 	}
 	return record, nil
+}
+
+// The record where its steps are in state's log; nil for none, and for one whose steps are in another store's log, which
+// says nothing of a setup in this one.
+func (self *Sidecar) forwardingSetupRecordIn(setup *sidecarForwardingSetup, state *ConfigState) (*forwardingSetupRecord, error) {
+	record, err := self.loadForwardingSetupRecord(setup)
+	if err != nil || record == nil || !record.in(state) {
+		return nil, err
+	}
+	return record, nil
+}
+
+// Whether the record's steps are in state's log. A record that names no Genesis is told by its Delegation: the log that
+// carried it holds its row, an ended one too, until the retention point has passed it.
+func (self *forwardingSetupRecord) in(state *ConfigState) bool {
+	if len(self.GenesisSha256) != 0 {
+		return bytes.Equal(self.GenesisSha256, state.GenesisSha256())
+	}
+	return self.Step < 2 || self.DelegationAtN < state.RetentionPoint() || state.Pin().GetVersion() < self.DelegationAtN ||
+		state.Delegation(self.DelegationId) != nil
 }
 
 // Replaces the record, whole, at once.
@@ -399,7 +423,7 @@ func (self *Sidecar) ForwardingSetupDue(networkId Id) (ForwardingSetupReason, er
 	if state == nil {
 		return ForwardingSetupNotDue, fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	record, err := self.loadForwardingSetupRecord(setup)
+	record, err := self.forwardingSetupRecordIn(setup, state)
 	if err != nil {
 		return ForwardingSetupNotDue, err
 	}
@@ -420,7 +444,7 @@ func (self *Sidecar) ConfirmForwardingSetup(networkId Id) error {
 	if state == nil {
 		return fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	record, err := self.loadForwardingSetupRecord(setup)
+	record, err := self.forwardingSetupRecordIn(setup, state)
 	if err != nil || record == nil || self.forwardingDue(setup, state, record, identity) != ForwardingSetupForeignRevocation {
 		return err
 	}
@@ -454,7 +478,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 	if forks, ok := config.(interface{ Fork() *ConfigForkError }); ok && forks.Fork() != nil {
 		return nil, fmt.Errorf("%w: the config log is forked", ErrForwardingSetupRefused)
 	}
-	record, err := self.loadForwardingSetupRecord(setup)
+	record, err := self.forwardingSetupRecordIn(setup, state)
 	if err != nil {
 		return nil, err
 	}
@@ -478,7 +502,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 	endedSet := sameSet && record.Step >= 2 && state.ForwardingDelegation(identity.SidecarId) == nil &&
 		(state.Delegation(record.DelegationId).GetEndedAt() != 0 || record.DelegationAtN < state.RetentionPoint())
 	if !sameSet || endedSet {
-		fresh := &forwardingSetupRecord{Version: forwardingSetupRecordVersion, KeySetId: bytes.Clone(keys.GetKeySetId()), Keys: keysBytes}
+		fresh := &forwardingSetupRecord{Version: forwardingSetupRecordVersion, GenesisSha256: state.GenesisSha256(), KeySetId: bytes.Clone(keys.GetKeySetId()), Keys: keysBytes}
 		if record != nil {
 			fresh.Generation, fresh.CompletedMs = record.Generation, record.CompletedMs
 		}
@@ -487,6 +511,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 			return nil, err
 		}
 	}
+	record.GenesisSha256 = state.GenesisSha256()
 
 	// 1 and 2: the Delegation, signed and filed, and its entry applied
 	if record.Step < 2 {
@@ -757,7 +782,7 @@ func (self *Sidecar) ForwardingWitness(networkId Id) (*ForwardingWitness, error)
 	if forks, ok := setup.sources.Config.(interface{ Fork() *ConfigForkError }); ok && forks.Fork() != nil {
 		witness.Fork = true
 	}
-	record, err := self.loadForwardingSetupRecord(setup)
+	record, err := self.forwardingSetupRecordIn(setup, state)
 	if err != nil {
 		return nil, err
 	}

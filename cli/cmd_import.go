@@ -24,7 +24,7 @@ func init() {
   ur import remove <import> [--network=<net>]
   ur import keep <import> [--network=<net>]
   ur import show <import> [--json] [--network=<net>]
-  ur import <source> [--harness=<h>] [--model=<model>] [--ref=<ref>] [--name=<name>] [--size=<shape>] [--egress=<mode>] [--repo=<repo> | --no-repo] [--on=<item>]... [--off=<item>]... [--env=<pair>]... [--idle=<minutes>] [--budget=<usd>] [--dry-run] [--json] [--network=<net>]
+  ur import <source> [--harness=<h>] [--model=<model>] [--ref=<ref>] [--name=<name>] [--size=<shape>] [--egress=<mode>] [--repo=<repo> | --no-repo] [--on=<item>]... [--off=<item>]... [--env=<pair>]... [--idle=<minutes>] [--setup-minutes=<minutes>] [--budget=<usd>] [--dry-run] [--json] [--network=<net>]
   ur import [--network=<net>]`, run: runUrImport})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, func(target urDaemonTarget) []*sidecar.DaemonMethod {
 		if network, ok := target.(*urDaemonNetwork); ok {
@@ -52,12 +52,14 @@ func urImportRequest(options docopt.Opts) (*sidecar.ProgramPackRequest, error) {
 		values.Egress = "hosts"
 		values.RuntimeHosts = strings.Split(hosts, ",")
 	}
-	if raw := urOptionString(options, "--idle"); raw != "" {
-		minutes, err := strconv.ParseUint(raw, 10, 32)
-		if err != nil || minutes == 0 {
-			return nil, sidecar.ErrProgramImportTree
+	for flag, value := range map[string]*uint32{"--idle": &values.IdleStop, "--setup-minutes": &values.SetupMinutes} {
+		if raw := urOptionString(options, flag); raw != "" {
+			minutes, err := strconv.ParseUint(raw, 10, 32)
+			if err != nil || minutes == 0 {
+				return nil, sidecar.ErrProgramImportTree
+			}
+			*value = uint32(minutes)
 		}
-		values.IdleStop = uint32(minutes)
 	}
 	if raw := urOptionString(options, "--budget"); raw != "" {
 		nano, err := parseUrComputeUsd(raw)
@@ -97,7 +99,7 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 			fmt.Fprintf(&text, "Per million tokens %s\n", price.Text())
 		}
 	}
-	fmt.Fprintf(&text, "%s on %s  %s\nIdle stop %d minutes, %s a month, nothing while stopped\n", fields.Harness, fields.Model, fields.Size, fields.IdleStop, urProgramBudgetUsd(fields.BudgetMonth))
+	fmt.Fprintf(&text, "%s on %s  %s\nIdle stop %d minutes, %s a month, nothing while stopped\nSetup at most %d minutes\n", fields.Harness, fields.Model, fields.Size, fields.IdleStop, urProgramBudgetUsd(fields.BudgetMonth), ref.SetupMinutes())
 	for _, item := range review.Items {
 		state := "off"
 		if item.Enabled {
