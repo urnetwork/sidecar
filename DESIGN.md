@@ -14984,7 +14984,11 @@ join      a device learns that its network has a network store, and its holder, 
           the island are retired and evs answered the writes they had sent, one request each and at most its 55 s,
           which the join's status shows as finishing the last upload, a write still waiting here for its push counting
           too, and an island that doesn't answer then being moved as known; a repo other than the vault that is made
-          during the join, after a move recorded early for the repos that stood, is not in that move's list
+          during the join, after a move recorded early for the repos that stood, is not in that move's list;
+          while the device changes over it reaches neither store, so a read or a save that fails meanwhile answers
+          storage_switching beside its error, in the daemon's answer and to an app (StorageFailure), and
+          storage_switching_waits with the holder's sidecar_id once that has gone on for 60 s and the holder doesn't
+          answer: it goes on when the holder is online
 move      moving store to another indexer, or removing the store indexer, moves the whole store to the new indexer or
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach

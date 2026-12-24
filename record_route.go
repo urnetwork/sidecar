@@ -72,12 +72,38 @@ const (
 	RecordVaultWaitingOtherDevice = "vault_other_device"
 	RecordVaultWaitingKey         = "vault_key_waiting"
 	RecordVaultWaitingKeyNoDevice = "vault_key_no_device"
+	// No vault's: this device is changing over to another store (Sidecar.StorageFailure).
+	StorageSwitching      = "storage_switching"
+	StorageSwitchingWaits = "storage_switching_waits"
 )
 
-// Why err says that the person's vault isn't made yet, or isn't open to this device yet, also where a daemon answered
-// it: empty for any other error.
+// This device is changing over from the store it used to its network's, and reaches neither until that ends.
+type StorageSwitchingError struct {
+	// The change has gone on for a while (SidecarStorageDeviceSettings.SwitchingWaitsAfter) and the device that holds
+	// the store hasn't answered: it goes on once that device is online.
+	Waits bool
+	// That device, nil while Waits is false.
+	HolderId *Id
+}
+
+// What the person's storage does.
+func (self *StorageSwitchingError) Error() string {
+	if self.Waits {
+		return "your storage is still moving, and waits for the device that holds it"
+	}
+	return "your storage is moving"
+}
+
+// Why err says that the person's vault isn't made yet, isn't open to this device yet, or can't be reached while the
+// storage moves, also where a daemon answered it: empty for any other error.
 func RecordVaultWaitingReason(err error) string {
+	switching := (*StorageSwitchingError)(nil)
 	switch {
+	case errors.As(err, &switching):
+		if switching.Waits {
+			return StorageSwitchingWaits
+		}
+		return StorageSwitching
 	case errors.Is(err, ErrRecordVaultNotReady):
 		return RecordVaultWaitingNotReady
 	case errors.Is(err, ErrRecordVaultOtherDevice):

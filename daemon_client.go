@@ -100,9 +100,24 @@ type DaemonRpcError struct {
 
 // A failure's reason by its fixed id.
 type DaemonRpcErrorData struct {
-	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting or
-	// vault_key_no_device.
+	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting, vault_key_no_device,
+	// storage_switching or storage_switching_waits.
 	Reason string `json:"reason"`
+	// The device that storage_switching_waits waits for, nil where there is none to name.
+	HolderId *Id `json:"holder_id,omitempty"`
+}
+
+// What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
+func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
+	reason := RecordVaultWaitingReason(err)
+	if reason == "" {
+		return nil
+	}
+	data := &DaemonRpcErrorData{Reason: reason}
+	if switching := (*StorageSwitchingError)(nil); errors.As(err, &switching) {
+		data.HolderId = switching.HolderId
+	}
+	return data
 }
 
 // The daemon's own error as this process knows it, for a reason that names one.
@@ -119,6 +134,8 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrRecordVaultKeyWaiting
 	case RecordVaultWaitingKeyNoDevice:
 		return ErrRecordVaultKeyNoDevice
+	case StorageSwitching, StorageSwitchingWaits:
+		return &StorageSwitchingError{Waits: self.Data.Reason == StorageSwitchingWaits, HolderId: self.Data.HolderId}
 	}
 	return nil
 }

@@ -280,8 +280,12 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	}
 	if err != nil {
 		response := answer(DaemonRpcFailed, err.Error())
-		if reason := RecordVaultWaitingReason(err); response != nil && reason != "" {
-			response.Error.Data = &DaemonRpcErrorData{Reason: reason}
+		if response != nil {
+			failure := err
+			if call.Sidecar != nil {
+				failure = call.Sidecar.StorageFailure(err)
+			}
+			response.Error.Data = newDaemonRpcErrorData(failure)
 		}
 		return response
 	}
