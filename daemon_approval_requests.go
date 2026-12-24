@@ -38,7 +38,9 @@ type DaemonApprovalItem struct {
 	Position     uint64 `json:"position,omitempty"`
 	SafetyNumber string `json:"safety_number,omitempty"`
 	// SidecarApprovalItem's JoinsAs.
-	JoinsAs   string   `json:"joins_as,omitempty"`
+	JoinsAs string `json:"joins_as,omitempty"`
+	// SidecarApprovalItem's Refused.
+	Refused   bool     `json:"refused,omitempty"`
 	Decisions []string `json:"decisions"`
 }
 
@@ -155,6 +157,7 @@ func DaemonApprovalListMethod(pending func() ([]*SidecarApprovalItem, error)) *D
 					Position:     item.Position,
 					SafetyNumber: item.SafetyNumber,
 					JoinsAs:      item.JoinsAs,
+					Refused:      item.Refused,
 					Decisions:    item.Decisions,
 				})
 			}

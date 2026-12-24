@@ -125,6 +125,10 @@ type urNetworkStatus struct {
 	// release does not implement. Nothing past it applies here before an update. Zero while the log follows on.
 	ConfigHeldAt uint64 `json:"config_held_at,omitempty"`
 	ConfigLacks  string `json:"config_lacks,omitempty"`
+	// Where a recovery took effect that this device refuses, holding a veto (§7.9's precedence row), and the device it
+	// admitted, if it admitted one: this device stands before it until the log reverses it. Zero while nothing is refused.
+	RecoveryRefusedAt  uint64      `json:"recovery_refused_at,omitempty"`
+	RecoveredSidecarId *sidecar.Id `json:"recovered_sidecar_id,omitempty"`
 	// Since when the network's K_sock has been due to change with no Owner's or Admin's device having done it (§9.4's
 	// socket_key_overdue), unix milliseconds. Absent while it is not overdue.
 	SocketKeyOverdueSinceMs int64 `json:"socket_key_overdue_since_ms,omitempty"`
@@ -312,6 +316,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			}
 			if client := follower.Client(); client != nil {
 				networkStatus.setConfigHold(client.Fork())
+				networkStatus.setRefusal(client.Refusal())
 			}
 		}
 		statuses = append(statuses, networkStatus)
@@ -323,6 +328,13 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 func (self *urNetworkStatus) setConfigHold(stop *sidecar.ConfigForkError) {
 	if stop.Held() && !stop.Rederiving {
 		self.ConfigHeldAt, self.ConfigLacks = stop.N, stop.UpgradeRequired.String()
+	}
+}
+
+// Names the recovery this device refuses, holding a veto, and stands before.
+func (self *urNetworkStatus) setRefusal(refusal *sidecar.ConfigRecoveryAlarm) {
+	if refusal != nil {
+		self.RecoveryRefusedAt, self.RecoveredSidecarId = refusal.Position, refusal.SidecarId
 	}
 }
 
