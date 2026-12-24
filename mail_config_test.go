@@ -38,7 +38,8 @@ type mailConfigTestVersion struct {
 // A mailcfg repo in memory: every version of every path with its signer, evs's path CAS, and History's reach, every
 // life of a path since QD-888. beforeWrite and beforeRemove run once without a lock before the next CAS.
 // loseAnswer commits the next write and answers it with an error, as a lost reply does. A path in unreadBelow reads
-// as evs answers one it cannot read below the newest life's creation (History's BelowUnknown).
+// as evs answers one it cannot read below the newest life's creation (History's BelowUnknown), and one in unwalked as
+// a path with versions left to walk.
 type mailConfigTestRepo struct {
 	repoId Id
 
@@ -53,6 +54,7 @@ type mailConfigTestRepo struct {
 	writeCount   int
 	failReads    error
 	unreadBelow  map[string]bool
+	unwalked     map[string]bool
 }
 
 func newMailConfigTestRepo() *mailConfigTestRepo {
@@ -259,11 +261,11 @@ func (self *mailConfigTestStore) Versions(ctx context.Context, path string, maxC
 		return nil, ErrEvsPathAbsent
 	}
 	// newest first, through every life to the first creation: History's reach, each creation marked
-	versions := []*mailConfigVersion{}
+	versions := newMailConfigVersions(maxCount)
 	for index := len(all) - 1; 0 <= index; index -= 1 {
 		version := all[index]
 		created := !version.removed && (index == 0 || all[index-1].removed)
-		versions = append(versions, &mailConfigVersion{
+		versions.add(&mailConfigVersion{
 			Version: version.version, SignerSidecarId: version.signerId, Removed: version.removed, Created: created,
 			Versioning: version.versioning,
 		})
@@ -271,10 +273,10 @@ func (self *mailConfigTestStore) Versions(ctx context.Context, path string, maxC
 			return nil, fmt.Errorf("%w: evs could not read below version %d", ErrMailConfigReplayBound, version.version)
 		}
 	}
-	if maxCount < len(versions) {
-		return nil, ErrMailConfigReplayBound
+	if self.repo.unwalked[path] {
+		return nil, ErrMailConfigReplayUnfinished
 	}
-	return versions, nil
+	return versions.list(), nil
 }
 
 func (self *mailConfigTestStore) ReadVersion(ctx context.Context, path string, version uint64, maxByteCount int) ([]byte, error) {
@@ -1574,6 +1576,30 @@ func TestMailConfigHoldsAReplayToItsBound(t *testing.T) {
 	}
 }
 
+// Another member's versions over a record don't count toward the bound: a label it wrote over more often than a reader
+// replays still reaches its owner, and still takes its owner's changes.
+func TestMailConfigOutlastsAnotherMembersVersions(t *testing.T) {
+	repo, authority := newMailConfigTestWorld(t)
+	path := testMailConfigBurnerPath(t, "otter-4821")
+	repo.commit(path, testMailConfigPhoneId, testMailConfigBurnerBytes(t, testMailConfigMailboxId, protocol.MailBurnerState_MAIL_BURNER_LIVE))
+	for range 6 {
+		repo.commit(path, testMailConfigOtherId, testMailConfigBurnerBytes(t, testMailConfigMailboxId, protocol.MailBurnerState_MAIL_BURNER_PAUSED))
+	}
+	phone := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, func(args *MailConfigArgs) {
+		args.Settings.ReplayVersionMaxCount = 4
+	})
+	phone.sync(t)
+	const address = "shop@otter-4821.acme.root.example"
+	if lookup := phone.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigMailboxId {
+		t.Fatalf("the label after another member's versions: %+v", lookup)
+	}
+	repo.commit(path, testMailConfigDesktopId, testMailConfigBurnerBytes(t, testMailConfigMailboxId, protocol.MailBurnerState_MAIL_BURNER_PAUSED))
+	phone.sync(t)
+	if lookup := phone.resolve(t, address); lookup.Known {
+		t.Fatalf("the label its owner paused: %+v", lookup)
+	}
+}
+
 // A clock whose timers fire only when a test says, so the follower waits on its changes alone.
 type mailConfigTestHeldClock struct {
 	stateLock sync.Mutex
@@ -1703,7 +1729,7 @@ func newMailConfigEvsDevice(t *testing.T, writer *evsTestWriter, capture *mailCo
 	writer.test.client.http.transport = wrapSidecarApiTransport(writer.test.client.args.Transport)
 	sidecarId := writer.test.client.args.Identity().SidecarId
 	device := &mailConfigTestDevice{gate: newMailConfigTestGate(), authority: authority, clock: &mailTestClock{now: time.UnixMilli(1793923200000)}}
-	device.config = newMailConfig(&mailConfigEvsStore{mailEvsStore: newMailEvsStore(writer.repo, nil, nil)}, &MailConfigArgs{
+	device.config = newMailConfig(newMailConfigEvsStore(writer.repo), &MailConfigArgs{
 		Network:   testMailConfigNetwork,
 		SidecarId: sidecarId,
 		Authority: authority,
@@ -2047,7 +2073,7 @@ func TestMailConfigOverEvsAFreshReaderRefusesATakeover(t *testing.T) {
 	owner := newMailConfigEvsDevice(t, ownerWriter, capture, authority)
 	ctx := context.Background()
 	owner.createId(t, "ada")
-	otherStore := &mailConfigEvsStore{mailEvsStore: newMailEvsStore(otherWriter.repo, nil, nil)}
+	otherStore := newMailConfigEvsStore(otherWriter.repo)
 	_, version, err := otherStore.Read(ctx, path, 1024)
 	if err != nil {
 		t.Fatal(err)

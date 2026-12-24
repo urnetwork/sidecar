@@ -527,7 +527,7 @@ func (self *Sidecar) storageMigrationMailConfig(ctx context.Context, ref Storage
 		return nil, err
 	}
 	repo := client.Repo(configRepoId)
-	store := &mailConfigEvsStore{mailEvsStore: newMailEvsStore(repo, nil, nil)}
+	store := newMailConfigEvsStore(repo)
 	return newMailConfig(store, &MailConfigArgs{
 		Repo: repo, Network: func() NetworkLabelRow { return network }, Scope: scopeLabel,
 		Authority: &MailConfigAclAuthority{Engine: engine}, Clock: client.clock,

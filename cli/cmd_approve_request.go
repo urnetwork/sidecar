@@ -10,6 +10,9 @@
 //	                     count the request names
 //	approvals.cancel     Confirm: a cancel
 //
+// The decision names the request it printed by the hash of its stored bytes, so that a yes never signs another request
+// that took the same id while the person read: the daemon refuses that one (ErrApprovalNotShown).
+//
 // A request this sidecar made itself signs on channel presence, through the daemon's presence prompt, never device
 // (§16.6's host table); a daemon with no presence prompt refuses it.
 //
@@ -112,9 +115,11 @@ func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId side
 type urRequestItem struct {
 	// nil for a request shown refused
 	ApprovalId *sidecar.Id `json:"approval_id,omitempty"`
-	EntryId    sidecar.Id  `json:"entry_id"`
-	Kind       string      `json:"kind,omitempty"`
-	Template   bool        `json:"template,omitempty"`
+	// the hash of the stored request, in hex, which the decision names
+	RequestSha256 string     `json:"request_sha256,omitempty"`
+	EntryId       sidecar.Id `json:"entry_id"`
+	Kind          string     `json:"kind,omitempty"`
+	Template      bool       `json:"template,omitempty"`
 	// The uses the request names, which an approval with no --uses signs (QD-1010): 1 for any action but a template;
 	// 0, left out, for a version-1 template, whose request names none, and a request shown refused.
 	Uses    uint32 `json:"uses,omitempty"`
@@ -135,8 +140,10 @@ type urRequestsReply struct {
 // approvals.request's params.
 type urRequestDecideParams struct {
 	ApprovalId sidecar.Id `json:"approval_id"`
-	Decision   string     `json:"decision"`
-	Uses       uint32     `json:"uses,omitempty"`
+	// the item's, for the request that was printed
+	RequestSha256 string `json:"request_sha256"`
+	Decision      string `json:"decision"`
+	Uses          uint32 `json:"uses,omitempty"`
 	// A calendar write's events left on, by index; absent approves every event as shown, and a list naming none is
 	// refused (the file's events paragraph).
 	Events *[]uint32 `json:"events,omitempty"`
@@ -183,6 +190,7 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					if item.Render != nil {
 						approvalId := item.ApprovalId
 						replyItem.ApprovalId = &approvalId
+						replyItem.RequestSha256 = item.RequestSha256
 						replyItem.Kind = item.Render.KindName
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
@@ -204,7 +212,7 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.Decision == "" {
 					return nil, errors.New("a decision takes an approval id and a decision")
 				}
-				decision := &sidecar.SidecarRequestDecision{Decision: params.Decision, Uses: params.Uses}
+				decision := &sidecar.SidecarRequestDecision{Decision: params.Decision, RequestSha256: params.RequestSha256, Uses: params.Uses}
 				if params.Events != nil {
 					// an empty list stays a list, which the core refuses: it never reads as every event
 					decision.Selected = append([]uint32{}, *params.Events...)
@@ -346,7 +354,7 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	params := &urRequestDecideParams{ApprovalId: approvalId, Decision: decision, Uses: uses, Events: events}
+	params := &urRequestDecideParams{ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
 		return err
 	}
