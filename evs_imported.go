@@ -636,6 +636,10 @@ func (self *EvsPinStore) importLoss(repoId Id, refId Id) (*EvsImportTaken, *EvsI
 
 // Forgets every such answer: the client reaches another store.
 func (self *EvsPinStore) forgetImportAsked() {
+	if !self.bound.Load() {
+		// not opened yet: no answer to forget
+		return
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	clear(self.repoIdImportAsked)
