@@ -3020,7 +3020,7 @@ type HarnessToolResult struct {
 - *What deletes unsaved work* is only an act that the person confirmed on that device: signing out there, Erase from this device, deleting the account there, or Delete under Left open. It stays when another device removed this one, when the keys were lost or the person started over, when the network isn't known any more, and when the account ended elsewhere.
 - *The workspace belongs to its device.* A device that takes the session over starts with an empty one and says so. The first device deletes its own at its next start, once it finds that the session went on elsewhere, but for work it couldn't save.
 
-**Templates** (CO-93). A template program's agents take the enclave profile alone, since its checks run commands: linters, tests, mutation tools and fuzzers. The local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one; nothing in it starts a process or reaches a repository's host for one (CO-6, Q-GIT-2; §41.6).
+**Templates** (CO-93). A template program's agents take the enclave profile alone, since its checks run commands: linters, tests, mutation tools and fuzzers. The local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one; nothing in it starts a process or reaches a repository's host for a template (CO-6, Q-GIT-2; §41.6).
 
 **Imports** (CO-98). An import's one agent, its harness agent, runs in the import's own enclave, its loop the import's harness in the container (§43.11). The local profile shows Featured skills, reviews a source, files Get and talks to an import as to any remote harness, and never runs a pack's code: detection reads its files as data and runs nothing (IC-37; §43.6).
 
@@ -17446,7 +17446,7 @@ It changes what a program can carry and do, never what a run may do. Approvals, 
 
 - **Programs** (§29): agents, inputs, a plan and a deadline in a manifest, carried as `.agentx`; exports, shares and imports, an import untrusted until trusted; schedules under a standing approval, kind 29, with anything outside its scope, and any outward act after untrusted input, parked for the person (CO-51). A program has a description, but no goal, reasons or completion criteria of its own.
 - **Outcome checks** (§31.7): the tests a task names, a `test` command in a spec or manifest, or the repository's own, run in the enclave; parses, read-backs and the report check; a failure goes back once, then at most 3 attempts in all (§31.9). The first pass is gated on checks the agent can't edit (§35.7).
-- **A shell** only in the enclave profile (R-HARN-5). The local profile starts no process (CO-6, which the owner kept, CO-71) and reaches no repository host (Q-GIT-2).
+- **A shell** only in the enclave profile (R-HARN-5). The local profile starts no process (CO-6, which the owner kept, CO-71) and reaches a repository's host only through the bundled git, for a repository the person allowed (§57).
 - **Open threads** (§36): unmerged work and pull requests tracked until merged or dropped; a program's runs file theirs to its owner (§36.16).
 - **One preview, one approval** for `ur install` (§38.8).
 - **The bench** (§7.4, §18.1, §31.4) measures harness strengths and amplifiers per model; nothing tuned ships unless held-out tasks gain (R-AMP-7).
@@ -17509,7 +17509,7 @@ evals      the bench's measurement of each line it adds to the repository's AGEN
 
 ### 41.6 Where templates run
 
-A template's checks need a shell: they run linters, tests, mutation tools and fuzzers. So its agents take the enclave profile, in the person's agents' enclave, the one place sidecar runs commands (R-HARN-5) and reaches a repository's host (Q-GIT-2). On the person's devices CO-6 holds: the local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one. The owner chose this: "Your agents' enclave (Recommended)" (CO-94, item 2).
+A template's checks need a shell: they run linters, tests, mutation tools and fuzzers. So its agents take the enclave profile, in the person's agents' enclave, the one place sidecar runs commands (R-HARN-5), and they reach the repository's host from there (Q-GIT-2). On the person's devices CO-6 holds: the local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one. The owner chose this: "Your agents' enclave (Recommended)" (CO-94, item 2).
 
 ```text
 runner     the person's agents' enclave (§11), as a schedule's runner (§29.10); it reaches the repository's host

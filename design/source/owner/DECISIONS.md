@@ -7754,3 +7754,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner chose “On the Programs page (Recommended)” (2026-12-24; DESIGN-UI.md's Q-UI-138).
     - Answer: Go apps are a second group on the Programs page, with its own heading, below the programs already there.
     - Not built yet (2026-12-24).
+1202. **Does the export of a mailbox go on past deleted history that may have held a saved login?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No, the export stops and says why. An export leaves saved logins out, also one that was moved out of `vault/`, which it recognizes by what its older versions say. Where that history was deleted, evs no longer serves what a small file held, so a moved login could no longer be recognized and would be written into the export.
+    - It stops at such a version under `vault/`, and at any path once the export has met a login. One that comes before any login leaves its stub, as in any other repo. Nothing raises a tamper alarm.
+    - What it costs: a person whose mailbox has such history gets no plain git export of it. The store's own export, a replica and a backup are untouched.
+    - In the core, not joined yet (2026-12-24).
