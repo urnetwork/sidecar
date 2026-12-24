@@ -46,6 +46,14 @@ func newTestMemberVaultWorld(t *testing.T) (*testMemberVaultWorld, *sidecar.Side
 // newTestMemberVaultWorld, whose first device opens its replica with open, as the host it stands for does.
 func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context.Context) (*sidecar.MemberReplica, error)) (*testMemberVaultWorld, *sidecar.Sidecar) {
 	t.Helper()
+	world, first := newTestMemberVaultNetwork(t)
+	world.openBy(first, open)
+	return world, first
+}
+
+// The network, and its first device, whose replica isn't open yet.
+func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Sidecar) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
@@ -67,9 +75,7 @@ func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context
 	if err := instance.Restart(); err != nil {
 		t.Fatal(err)
 	}
-	first = instance.Sidecar(world.networkId)
-	world.openBy(first, open)
-	return world, first
+	return world, instance.Sidecar(world.networkId)
 }
 
 // A device with a store of its own, enrolled in the network and not admitted yet.
