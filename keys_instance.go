@@ -723,7 +723,7 @@ func (self *SidecarInstance) removeTreeWithLock(prefix string) error {
 // What idle means for a daemon's instance (owner decision 284). The daemon follows its networks, syncs and searches with
 // nobody at it, so its own keychain calls say nothing of the person; the requests on its local sockets do.
 type SidecarAutoLockRule struct {
-	// When the last request came on a local socket.
+	// When the last request on a local socket came or was answered, now while one is being answered.
 	LastRequest func() time.Time
 	// Whether the daemon is busy (§5.8), which keeps the keychain open. Asked with no lock of the instance's held.
 	Busy func() bool
