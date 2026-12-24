@@ -164,9 +164,9 @@ func TestListenersRuleReachesTheDaemon(t *testing.T) {
 // another question confirms nothing (owner decision 1165). An app asks nothing here.
 func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
-	document, base := []byte(`{"grants":[]}`), &ListenersRuleBase{Version: 7, Chain: [sha256.Size]byte{1}}
-	confirm := func(document []byte, base *ListenersRuleBase) error {
-		asked, err := world.core.confirmListenersRule(t.Context(), document, base)
+	document, base := []byte(`{"grants":[]}`), &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{1}}
+	confirm := func(document []byte, base *ConfigHeadTip) error {
+		asked, err := world.core.confirmAclDocument(t.Context(), document, base)
 		if !asked {
 			t.Error("nobody was asked")
 		}
@@ -181,8 +181,8 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 	saver.message = saver.seen[0]
 	for name, err := range map[string]error{
 		"another document": confirm([]byte(`{"grants":[{}]}`), base),
-		"another version":  confirm(document, &ListenersRuleBase{Version: 8, Chain: base.Chain}),
-		"another head":     confirm(document, &ListenersRuleBase{Version: 7, Chain: [sha256.Size]byte{2}}),
+		"another version":  confirm(document, &ConfigHeadTip{Version: 8, Chain: base.Chain}),
+		"another head":     confirm(document, &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{2}}),
 		"the same again":   confirm(document, base),
 	} {
 		if !errors.Is(err, ErrSidecarActPresence) {
@@ -194,7 +194,7 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 		t.Errorf("a browser without the key: %v", err)
 	}
 	world.core.SetHarnessSavePresence(nil)
-	if asked, err := world.core.confirmListenersRule(t.Context(), document, base); asked || err != nil {
+	if asked, err := world.core.confirmAclDocument(t.Context(), document, base); asked || err != nil {
 		t.Errorf("in an app: asked %t, %v", asked, err)
 	}
 }
