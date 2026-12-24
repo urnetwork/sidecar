@@ -89,6 +89,11 @@ func newTestMcpRecordWorld(t *testing.T, texts []string, documents ...*indexPend
 		})
 	}
 	world.source.record.reader.logs[world.vaultId] = world.log
+	// the vault is this device's own member's, and nothing in it is on the member's list of what to leave out
+	own := world.source.record.writer
+	auth := &testScrubRecordAuth{fuzzRecordAuth: &fuzzRecordAuth{writerId: own.sidecarId, logId: world.vaultId}, memberId: evsTestId("this member"), consent: true}
+	own.authFunc = func() RecordAuthView { return auth }
+	world.running.records.redactions = newTestRedactionList(t, &testRedactionListStore{}, 55)
 	world.engine.engine.args.Scan = func(ctx context.Context, repoId Id, refId Id) (*SearchScanView, error) {
 		return world.source.recordScan(ctx, repoId, refId, protocol.RepoKind_REPO_KIND_VAULT, refKey)
 	}
@@ -286,6 +291,9 @@ func TestSearchMcpRecordAsksAgainAtDelivery(t *testing.T) {
 	newWorld := func() (*testMcpRecordWorld, *SearchAgentsToolResult, []byte) {
 		world := newTestMcpRecordWorld(t, []string{"the rate limiter middleware"})
 		result, data := world.agents(t, "limiter")
+		if len(result.Groups) != 1 || len(result.Groups[0].Top) == 0 {
+			t.Fatalf("%d groups", len(result.Groups))
+		}
 		if !world.answered(result, data) {
 			t.Fatal("the answer was refused")
 		}
