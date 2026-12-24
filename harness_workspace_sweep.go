@@ -41,8 +41,8 @@ type harnessFolderSweep struct {
 	erasedOnly bool
 	// The folders that open runs name, or why not all can be told.
 	named func() (map[string]bool, error)
-	// Whether what is in a folder isn't saved, so that it is kept.
-	unsaved func(ctx context.Context, hostPath string) bool
+	// Whether what is in a folder made at since isn't saved, so that it is kept.
+	unsaved func(ctx context.Context, hostPath string, since int64) bool
 }
 
 // What may be done with a folder of that mark.
@@ -130,7 +130,7 @@ func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name 
 		return false, lock.remove()
 	}
 	if fate != harnessFolderErased {
-		if self.unsaved(ctx, filepath.Join(self.parent, name)) {
+		if self.unsaved(ctx, filepath.Join(self.parent, name), lock.madeSeconds()) {
 			if ctx.Err() != nil {
 				return false, lock.release()
 			}
@@ -183,18 +183,21 @@ func (self *Harness) workspaceErased(workspace *harnessWorkspace) bool {
 	return owners != nil && owners.erased[workspace.lock.owner().Device]
 }
 
-// Whether a repository in a workspace holds work that stands nowhere else, by its own files alone: what the last fetch
-// and push left says what its remote has. One that doesn't read does.
-func (self *Harness) workspaceUnsaved(ctx context.Context, hostPath string) bool {
+// Whether a repository in a workspace made at since (ThreadScanArgs.AloneSince) holds work that stands nowhere else, by
+// its own files alone: what the last fetch and push left says what its remote has. One that doesn't read does.
+func (self *Harness) workspaceUnsaved(ctx context.Context, hostPath string, since int64) bool {
 	settings := threadSettingsOr(self.settings.Threads)
 	ctx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
 	defer cancel()
-	repositories, err := threadFolderRepositories(ctx, hostPath)
+	repositories, err := threadFindFolderRepositories(ctx, hostPath)
 	if err != nil {
 		return true
 	}
-	return slices.ContainsFunc(repositories, func(repository string) bool {
-		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Settings: settings})
+	return slices.ContainsFunc(repositories.gitDirectories, func(directory string) bool {
+		count, err := threadGitDirectoryAlone(ctx, directory, since, settings)
+		return err != nil || 0 < count
+	}) || slices.ContainsFunc(repositories.worktrees, func(repository string) bool {
+		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Settings: settings, AloneSince: &since})
 		return err != nil || scan.Unverified != nil || 0 < scan.AloneCount || slices.ContainsFunc(scan.Findings, func(finding *Thread) bool {
 			// a branch that is pushed and not merged is saved
 			return finding.Unverified || finding.What != ThreadWhatUnmerged && finding.What != ThreadWhatPullRequest

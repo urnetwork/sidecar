@@ -97,7 +97,7 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) error {
 	if outcome == harnessRunCut && self.profile == HarnessProfileLocal {
 		// there is no network to save it in, so its own files say whether it is saved already
-		if self.harness.workspaceUnsaved(context.Background(), self.workspace.HostPath()) {
+		if self.harness.workspaceUnsaved(context.Background(), self.workspace.HostPath(), self.workspace.lock.madeSeconds()) {
 			return self.workspace.keep()
 		}
 		return self.workspace.Remove()
@@ -110,12 +110,16 @@ func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) erro
 	ctx, cancel := context.WithTimeout(context.Background(), settings.EndCheckTimeout)
 	defer cancel()
 	root := self.workspace.HostPath()
-	repos, err := threadFolderRepositories(ctx, root)
-	var held error
-	if err != nil {
-		held = err
+	repos, held := threadFindFolderRepositories(ctx, root)
+	if held != nil {
+		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.keep())
 	}
-	for _, repo := range repos {
+	for _, directory := range repos.gitDirectories {
+		if count, err := threadGitDirectoryAlone(ctx, directory, self.workspace.lock.madeSeconds(), settings); err != nil || 0 < count {
+			held = errors.Join(held, err, errThreadWorkAlone)
+		}
+	}
+	for _, repo := range repos.worktrees {
 		if err := self.saveThreadWorktree(ctx, repo, store); err != nil {
 			held = errors.Join(held, err)
 		}
@@ -129,7 +133,8 @@ func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) erro
 // Recheck at cleanup, independently of the model. Only the registered git tool's client,
 // its ordinary listing rules, and an explicit write grant allow the run's open branch.
 func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, store HarnessThreads) error {
-	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), Evs: self.threadScanEvs()})
+	since := self.workspace.lock.madeSeconds()
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), Evs: self.threadScanEvs(), AloneSince: &since})
 	if err != nil {
 		return err
 	}
@@ -220,7 +225,7 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 		return err
 	}
 	// what the saved branch doesn't reach, as another branch with a history of its own, is still here alone
-	if scan, err = ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings()}); err != nil {
+	if scan, err = ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), AloneSince: &since}); err != nil {
 		return err
 	}
 	if scan.Unverified != nil || 0 < scan.AloneCount {

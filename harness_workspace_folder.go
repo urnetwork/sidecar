@@ -49,6 +49,9 @@ type harnessFolderMark struct {
 	Format int  `json:"format"`
 	Kept   bool `json:"kept,omitempty"`
 	Going  bool `json:"going,omitempty"`
+	// When the folder was made, by the clock its files' times and its repositories' commits go by; 0 where that isn't
+	// known.
+	MadeMs int64 `json:"made_ms,omitempty"`
 	harnessWorkspaceOwner
 }
 
@@ -118,6 +121,14 @@ func (self *harnessFolderLock) owner() harnessWorkspaceOwner {
 	return self.mark.harnessWorkspaceOwner
 }
 
+// When the folder was made, in unix seconds, 0 where that isn't known.
+func (self *harnessFolderLock) madeSeconds() int64 {
+	if self == nil {
+		return 0
+	}
+	return self.mark.MadeMs / 1000
+}
+
 // Lets go of the lock, the file staying for whoever takes the folder next.
 func (self *harnessFolderLock) release() error {
 	if self == nil {
@@ -152,6 +163,9 @@ func makeHarnessFolder(parent string, owner harnessWorkspaceOwner) (string, *har
 			return "", nil, err
 		}
 		lock := &harnessFolderLock{path: hostPath + harnessWorkspaceLockSuffix, file: file, mark: harnessFolderMark{Format: 1, harnessWorkspaceOwner: owner}}
+		if info, err := file.Stat(); err == nil {
+			lock.mark.MadeMs = info.ModTime().UnixMilli()
+		}
 		locked, err := gitLockFile(file, true)
 		if err == nil && !locked {
 			// a sweep holds it for this moment
@@ -231,8 +245,8 @@ func statHarnessFolder(parent *os.Root, name string) (fs.FileInfo, error) {
 	return info, nil
 }
 
-// Takes a folder back whose name owner's sealed record holds, so whatever its lock file says, which is written anew. Its
-// own root is answered open.
+// Takes a folder back whose name owner's sealed record holds, so whatever its lock file says, which is written anew but
+// for when the folder was made. Its own root is answered open.
 func takeHarnessFolder(parentPath string, name string, owner harnessWorkspaceOwner) (string, *harnessFolderLock, *os.Root, error) {
 	parent, err := os.OpenRoot(parentPath)
 	if err != nil {
@@ -256,7 +270,11 @@ func takeHarnessFolder(parentPath string, name string, owner harnessWorkspaceOwn
 			root.Close()
 			return nil, errors.Join(fs.ErrNotExist, err)
 		}
-		lock.mark = harnessFolderMark{Format: 1, harnessWorkspaceOwner: owner}
+		madeMs := int64(0)
+		if lock.read() == nil {
+			madeMs = lock.mark.MadeMs
+		}
+		lock.mark = harnessFolderMark{Format: 1, MadeMs: madeMs, harnessWorkspaceOwner: owner}
 		if err := lock.write(); err != nil {
 			root.Close()
 			return nil, err
