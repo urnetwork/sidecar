@@ -2380,6 +2380,8 @@ files     in config, as a dated version all/models/<version>/: each file whole, 
           Hugging Face's litert-community at the pinned commit, and its tooling computes the index from those
           bytes before the manifest is signed. No device asks Hugging Face: where the api can't be reached,
           the download waits and goes on later (owner decision 1278)
+hosts     warp copies the files to each host in small pieces, and hard links a file that didn't change between two
+          versions of config, so an unchanged model reaches a host only once (owner decision 1280; being built)
 ```
 
 *Where the code is (2026-12-24).* It still has the earlier way: a copy in the server's blob store that the taskworker makes, and Hugging Face as the fallback of `ur` and the apps. Both go.
