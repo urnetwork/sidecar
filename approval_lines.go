@@ -750,14 +750,14 @@ var approvalLineForms = map[string]approvalLineForm{
 	"BundleManifest.events":      {id: ApprovalLineLogEvents, kind: ApprovalValueCount},
 	"BundleManifest.first":       {id: ApprovalLineLogFrom, kind: ApprovalValueTime},
 	"BundleManifest.last":        {id: ApprovalLineLogTo, kind: ApprovalValueTime},
-	"BundleManifest.bytes":       {id: ApprovalLineLogSize, kind: ApprovalValueCount},
+	"BundleManifest.bytes":       {id: ApprovalLineLogSize, kind: ApprovalValueSize},
 	"BundleManifest.sha256":      {support: true},
 	"BundleCodeCount.component":  {support: true},
 	"BundleCodeCount.code":       {support: true},
 	"BundleCodeCount.count":      {support: true},
 	"FileFields.name":            {id: ApprovalLineFile},
 	"FileFields.type":            {id: ApprovalLineFileType, words: map[uint64]string{1: ApprovalWordTextFile, 2: ApprovalWordPicture, 3: ApprovalWordPicture}},
-	"FileFields.size":            {id: ApprovalLineFileSize, kind: ApprovalValueCount},
+	"FileFields.size":            {id: ApprovalLineFileSize, kind: ApprovalValueSize},
 	"FileFields.sha256":          {support: true},
 }
 
@@ -854,7 +854,7 @@ func approvalLineValue(form approvalLineForm, field protoreflect.FieldDescriptor
 		}
 	}
 	switch form.kind {
-	case ApprovalValueCount, ApprovalValueTime, ApprovalValueAmount:
+	case ApprovalValueCount, ApprovalValueSize, ApprovalValueTime, ApprovalValueAmount:
 		if numbered {
 			shown := &ApprovalNoteValue{Id: form.id, Kind: form.kind, Number: number}
 			if form.kind == ApprovalValueTime && slices.Contains(approvalComputeSecondsFields, string(field.ContainingMessage().Name())+"."+string(field.Name())) {

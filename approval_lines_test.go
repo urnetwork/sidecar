@@ -1036,7 +1036,7 @@ func TestApprovalLinesSupport(t *testing.T) {
 		}
 	}
 	for _, line := range []string{"support_item | content 100042", "support_kind | word bug", "log_events | count 40", "log_from | time 1764201600000",
-		"log_to | time 1764205200000", "log_size | count 2048", "file | content build.log", "file_type | word text_file", "file_size | count 120"} {
+		"log_to | time 1764205200000", "log_size | size 2048", "file | content build.log", "file_type | word text_file", "file_size | size 120"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Values(said)), func(lines []string) bool { return slices.Contains(lines, line) }) {
 			t.Errorf("no message says %q: %q", line, said)
 		}
