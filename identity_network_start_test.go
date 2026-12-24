@@ -147,6 +147,43 @@ func TestUrStartsALogOnItsOwnClientOrInItsOwnStore(t *testing.T) {
 	}
 }
 
+// `ur`'s device that signs in for an export starts no log, after a restart either, until its person restores none.
+func TestUrStartsNoLogWhileItWaitsForAnExport(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEnrollWorld(t)
+	if err := world.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), HoldsStart: true}); err != nil {
+		t.Fatal(err)
+	}
+	starts := func(running *Sidecar) bool {
+		follower := &SidecarConfigFollower{sidecar: running, args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true}}
+		return follower.bootstraps(StorageModeIsland) || follower.bootstraps(StorageModeHosted)
+	}
+	if starts(world.sidecar) || world.sidecar.NetworkStart() == SidecarNetworkStartAsked {
+		t.Fatal("a device that waits for an export starts a log")
+	}
+	if err := world.sidecar.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.instance.Close()
+	instance := newInstanceOn(t, world.backend, newFakeKeyStore())
+	running := newTestRunningSidecar(t, instance, &world.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, running, func(status SidecarStatus) bool { return running.Identity() != nil })
+	if starts(running) {
+		t.Fatal("it starts a log after a restart")
+	}
+	if err := running.ReleaseNetworkStart(SidecarActUnconfirmed); !errors.Is(err, ErrSidecarActMode) || starts(running) {
+		t.Fatalf("released without the person's act: %v", err)
+	}
+	for range 2 {
+		if err := running.ReleaseNetworkStart(SidecarActConfirmed); err != nil || !starts(running) {
+			t.Fatalf("the person restores nothing: %v", err)
+		}
+	}
+}
+
 // The ask binds the client that may post base 1 on the same identity, and the app's child comes back once a log stands.
 func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 	world := newNetworkStartWorld(t)
