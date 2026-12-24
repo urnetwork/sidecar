@@ -43,11 +43,17 @@ func (self *openingRate) add(opening sidecar.SkillOpening) {
 	}
 }
 
+func (self *openingRate) merge(other *openingRate) {
+	self.Opened += other.Opened
+	self.Known += other.Known
+	self.NotKnown += other.NotKnown
+}
+
 func (self *openingRate) String() string {
 	return fmt.Sprintf("%d of %d (%d not known)", self.Opened, self.Known, self.NotKnown)
 }
 
-// One skill's rates in one half, on one pair or over all of them.
+// One skill's rates in one half or both, on one pair or over all of them.
 type skillRates struct {
 	Need     openingRate `json:"need"`
 	NearMiss openingRate `json:"near_miss"`
@@ -70,6 +76,14 @@ func (self *skillRates) add(record *runRecord) {
 	if slices.Contains(record.Undescribed, record.Skill) {
 		self.Undescribed++
 	}
+}
+
+// Adds another skill's, for a sum over skills.
+func (self *skillRates) merge(other *skillRates) {
+	self.Need.merge(&other.Need)
+	self.NearMiss.merge(&other.NearMiss)
+	self.OtherServed += other.OtherServed
+	self.Undescribed += other.Undescribed
 }
 
 // Whether the rates meet the goal, or that no known run says.
@@ -136,25 +150,64 @@ func readPairRuns(folder string) ([]*pairRuns, error) {
 	return pairs, nil
 }
 
-// Rates by skill over some runs of one half.
-func ratesOf(records []*runRecord, half requestHalf) map[string]*skillRates {
+// Rates by skill over the runs of these halves.
+func ratesOf(records []*runRecord, halves ...requestHalf) map[string]*skillRates {
 	nameRates := map[string]*skillRates{}
 	for _, name := range areaSkillNames() {
 		nameRates[name] = &skillRates{}
 	}
 	for _, record := range records {
-		if record.Half == half && nameRates[record.Skill] != nil {
+		if slices.Contains(halves, record.Half) && nameRates[record.Skill] != nil {
 			nameRates[record.Skill].add(record)
 		}
 	}
 	return nameRates
 }
 
+// The rates by skill in the judging half, which the goal is for, in the rewriting half, and in both together.
+type halvesRates struct {
+	Judge   map[string]*skillRates `json:"judge"`
+	Rewrite map[string]*skillRates `json:"rewrite"`
+	Both    map[string]*skillRates `json:"both"`
+}
+
+func halvesRatesOf(records []*runRecord) *halvesRates {
+	return &halvesRates{
+		Judge:   ratesOf(records, halfJudge),
+		Rewrite: ratesOf(records, halfRewrite),
+		Both:    ratesOf(records, halfJudge, halfRewrite),
+	}
+}
+
+// Writes a table with a row for each skill and one for their sum, in each half and in both. columns are the heads of more
+// columns, and more answers a skill's cells for them.
+func (self *halvesRates) write(text *strings.Builder, columns []string, more func(name string) []string) {
+	heads := append([]string{"Skill", "Needed, judging half", "rewriting half", "both", "Near miss, judging half", "rewriting half", "both"}, columns...)
+	fmt.Fprintf(text, "| %s |\n|%s\n", strings.Join(heads, " | "), strings.Repeat("---|", len(heads)))
+	row := func(name string, judge *skillRates, rewrite *skillRates, both *skillRates, cells []string) {
+		cells = append([]string{name, judge.Need.String(), rewrite.Need.String(), both.Need.String(),
+			judge.NearMiss.String(), rewrite.NearMiss.String(), both.NearMiss.String()}, cells...)
+		fmt.Fprintf(text, "| %s |\n", strings.Join(cells, " | "))
+	}
+	judge, rewrite, both := &skillRates{}, &skillRates{}, &skillRates{}
+	for _, name := range areaSkillNames() {
+		var cells []string
+		if more != nil {
+			cells = more(name)
+		}
+		row(name, self.Judge[name], self.Rewrite[name], self.Both[name], cells)
+		judge.merge(self.Judge[name])
+		rewrite.merge(self.Rewrite[name])
+		both.merge(self.Both[name])
+	}
+	row("all of them", judge, rewrite, both, make([]string, len(columns)))
+}
+
 // How often the core skill was opened in the runs that need any area, where a session has to open it.
-func coreRateOf(records []*runRecord, half requestHalf) *openingRate {
+func coreRateOf(records []*runRecord, halves ...requestHalf) *openingRate {
 	rate := &openingRate{}
 	for _, record := range records {
-		if record.Half == half && record.Kind == kindNeed {
+		if slices.Contains(halves, record.Half) && record.Kind == kindNeed {
 			rate.add(record.Openings[sidecar.SkillName])
 		}
 	}
@@ -270,16 +323,17 @@ func writeWriterReport(folder string, requests []*openingRequest, pairs []*pairR
 
 // One pair in the judging report.
 type judgingPair struct {
-	Plan      *checkPlan             `json:"plan"`
-	Runs      int                    `json:"runs"`
-	Planned   int                    `json:"planned"`
-	Rates     map[string]*skillRates `json:"rates"`
-	Core      *openingRate           `json:"core,omitempty"`
-	Usage     *modelUsage            `json:"usage"`
-	SpentUsd  string                 `json:"spent"`
-	Broken    int                    `json:"calls_without_usage"`
-	Disagreed int                    `json:"disagreed"`
-	TimedOut  int                    `json:"timed_out"`
+	Plan    *checkPlan   `json:"plan"`
+	Runs    int          `json:"runs"`
+	Planned int          `json:"planned"`
+	Rates   *halvesRates `json:"rates"`
+	// Over both halves.
+	Core      *openingRate `json:"core,omitempty"`
+	Usage     *modelUsage  `json:"usage"`
+	SpentUsd  string       `json:"spent"`
+	Broken    int          `json:"calls_without_usage"`
+	Disagreed int          `json:"disagreed"`
+	TimedOut  int          `json:"timed_out"`
 	// The calls of our tools over all runs, and those that came back as errors.
 	Tools toolUse `json:"tools"`
 	// The runs with any such error, and those where most answers were errors, whose openings are not known.
@@ -289,18 +343,21 @@ type judgingPair struct {
 
 // The judging report.
 type judgingReport struct {
-	Pairs    []*judgingPair         `json:"pairs"`
-	Rates    map[string]*skillRates `json:"rates"`
-	Verdicts map[string]string      `json:"verdicts"`
-	Core     *openingRate           `json:"core"`
+	Pairs []*judgingPair `json:"pairs"`
+	Rates *halvesRates   `json:"rates"`
+	// Whether each skill meets the goal: in the judging half, which decides, and in both halves together.
+	Verdicts     map[string]string `json:"verdicts"`
+	BothVerdicts map[string]string `json:"both_verdicts"`
+	// Over both halves.
+	Core *openingRate `json:"core"`
 }
 
 // Writes the judging report, and answers its text.
 func writeJudgingReport(folder string, settings *openingSettings, plannedCount int, pairs []*pairRuns) (string, error) {
-	report := &judgingReport{Verdicts: map[string]string{}, Core: &openingRate{}}
+	report := &judgingReport{Verdicts: map[string]string{}, BothVerdicts: map[string]string{}, Core: &openingRate{}}
 	var all []*runRecord
 	for _, pair := range pairs {
-		row := &judgingPair{Plan: pair.plan, Runs: len(pair.records), Planned: plannedCount, Rates: ratesOf(pair.records, halfJudge),
+		row := &judgingPair{Plan: pair.plan, Runs: len(pair.records), Planned: plannedCount, Rates: halvesRatesOf(pair.records),
 			Usage: &modelUsage{}, SpentUsd: pair.spent.String()}
 		for _, record := range pair.records {
 			for _, call := range record.Calls {
@@ -325,30 +382,30 @@ func writeJudgingReport(folder string, settings *openingSettings, plannedCount i
 			}
 		}
 		if pair.plan.OpensCore {
-			row.Core = coreRateOf(pair.records, halfJudge)
-			report.Core.Opened += row.Core.Opened
-			report.Core.Known += row.Core.Known
-			report.Core.NotKnown += row.Core.NotKnown
+			row.Core = coreRateOf(pair.records, halfJudge, halfRewrite)
+			report.Core.merge(row.Core)
 		}
 		report.Pairs = append(report.Pairs, row)
 		all = append(all, pair.records...)
 	}
-	report.Rates = ratesOf(all, halfJudge)
+	report.Rates = halvesRatesOf(all)
 	var text strings.Builder
 	fmt.Fprintf(&text, "# The skills' opening check\n\nThe goal, on the judging half and over all pairs: opened in at least %.0f%% of the runs that need the skill, and in at\n"+
-		"most %.0f%% of the near misses. A miss is reported and fixed, and holds no release. %d of the 6 pairs are here.\n\n",
+		"most %.0f%% of the near misses. A miss is reported and fixed, and holds no release. %d of the 6 pairs are here.\n\n"+
+		"A cell says in how many runs the skill was opened. Whoever rewrites a description learns from the rewriting half, so\n"+
+		"that half and the sum can look better than the skill is.\n\n",
 		100*settings.NeedGoal, 100*settings.NearMissGoal, len(pairs))
-	text.WriteString("| Skill | Opened where needed | Opened on a near miss | Another that serves | No description in the prompt | Goal |\n|---|---|---|---|---|---|\n")
-	for _, name := range areaSkillNames() {
-		rates := report.Rates[name]
-		report.Verdicts[name] = rates.verdict(settings)
-		fmt.Fprintf(&text, "| %s | %s | %s | %d | %d | %s |\n", name, &rates.Need, &rates.NearMiss, rates.OtherServed, rates.Undescribed, report.Verdicts[name])
-	}
+	columns := []string{"Another that serves", "No description in the prompt", "Goal, judging half", "Goal, both halves"}
+	report.Rates.write(&text, columns, func(name string) []string {
+		both := report.Rates.Both[name]
+		report.Verdicts[name], report.BothVerdicts[name] = report.Rates.Judge[name].verdict(settings), both.verdict(settings)
+		return []string{fmt.Sprint(both.OtherServed), fmt.Sprint(both.Undescribed), report.Verdicts[name], report.BothVerdicts[name]}
+	})
 	core := "always read, since it is in the prompt of every pair here"
 	if slices.ContainsFunc(pairs, func(pair *pairRuns) bool { return pair.plan.OpensCore }) {
 		core = report.Core.String() + ", in the harnesses where a session has to open it"
 	}
-	fmt.Fprintf(&text, "\nThe core skill, in runs that need any area: %s.\n", core)
+	fmt.Fprintf(&text, "\nThe core skill, in the runs of both halves that need any area: %s.\n", core)
 	for _, pair := range report.Pairs {
 		fmt.Fprintf(&text, "\n## %s: %s with %s\n\n", pair.Plan.Pair.Name, pair.Plan.Release, pair.Plan.Pair.Model)
 		fmt.Fprintf(&text, "- Installed %s.\n- %d of %d runs are made. The others are not known.\n", pair.Plan.Installed, pair.Runs, pair.Planned)
@@ -373,10 +430,8 @@ func writeJudgingReport(folder string, settings *openingSettings, plannedCount i
 		} else {
 			text.WriteString("- The core skill: always read.\n")
 		}
-		text.WriteString("\n| Skill | Opened where needed | Opened on a near miss |\n|---|---|---|\n")
-		for _, name := range areaSkillNames() {
-			fmt.Fprintf(&text, "| %s | %s | %s |\n", name, &pair.Rates[name].Need, &pair.Rates[name].NearMiss)
-		}
+		text.WriteByte('\n')
+		pair.Rates.write(&text, nil, nil)
 	}
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return "", err

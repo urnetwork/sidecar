@@ -232,7 +232,7 @@ func TestSko4DescriptionDecides(t *testing.T) {
 		{"Use when someone wants to share a repository, undo a commit, write a page.", "missed: opened when it isn't needed", 6, 3},
 	} {
 		report := checkedReport(t, newTestCheck(t, placedSkills("sidecar-git", c.description), requests, usdOf(100), opensGoals))
-		rates := report.Rates["sidecar-git"]
+		rates := report.Rates.Judge["sidecar-git"]
 		if got := report.Verdicts["sidecar-git"]; got != c.verdict {
 			t.Errorf("%q: %s, not %s", c.description, got, c.verdict)
 		}
@@ -242,6 +242,44 @@ func TestSko4DescriptionDecides(t *testing.T) {
 		if report.Verdicts["sidecar-search"] != "not known" {
 			t.Errorf("a skill with no request is %s", report.Verdicts["sidecar-search"])
 		}
+	}
+}
+
+// The judging report shows each skill in each half and in both, and whether it meets the goal in the judging half, which
+// decides, and in both. The writer's shows the rewriting half's counts alone.
+func TestReportShowsBothHalves(t *testing.T) {
+	record := func(half requestHalf, kind string, opening sidecar.SkillOpening) *runRecord {
+		return &runRecord{Half: half, Skill: "sidecar-git", Kind: kind, Openings: map[string]sidecar.SkillOpening{"sidecar-git": opening}}
+	}
+	pair, _ := testPair(t)
+	pairs := []*pairRuns{{plan: &checkPlan{Pair: pair, OpensCore: true}, records: []*runRecord{
+		record(halfJudge, kindNeed, sidecar.SkillOpened), record(halfJudge, kindNeed, sidecar.SkillOpened),
+		record(halfJudge, kindNearMiss, sidecar.SkillNotOpened),
+		record(halfRewrite, kindNeed, sidecar.SkillNotOpened), record(halfRewrite, kindNeed, sidecar.SkillOpeningNotKnown),
+		record(halfRewrite, kindNearMiss, sidecar.SkillOpened),
+	}}}
+	folder := t.TempDir()
+	text, err := writeJudgingReport(filepath.Join(folder, judgingFolder), defaultOpeningSettings(), 6, pairs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells := "2 of 2 (0 not known) | 0 of 1 (1 not known) | 2 of 3 (1 not known) | 0 of 1 (0 not known) | 1 of 1 (0 not known) | 1 of 2 (0 not known) |"
+	for _, want := range []string{
+		"| sidecar-git | " + cells + " 0 | 0 | met | missed: opened too seldom, opened when it isn't needed |\n",
+		// the sum, and the pair's own table
+		"| all of them | " + cells, "| sidecar-git | " + cells + "\n",
+		"The core skill, in the runs of both halves that need any area: 0 of 0 (4 not known)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the report doesn't say %q:\n%s", want, text)
+		}
+	}
+	request := &openingRequest{Id: "git-1", Skill: "sidecar-git", Kind: kindNeed, Request: "Undo the commit."}
+	if err := writeWriterReport(filepath.Join(folder, writerFolder), []*openingRequest{request}, pairs); err != nil {
+		t.Fatal(err)
+	}
+	if found := filesHolding(t, filepath.Join(folder, writerFolder), "2 of"); 0 < len(found) {
+		t.Errorf("the writer's report counts the judging half: %q", found)
 	}
 }
 
