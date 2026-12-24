@@ -16412,6 +16412,12 @@ erase     at a head at or after its CUT the eraser, which reads the erasure's pr
           was folded again, and each device that held the stream's entries when it applied the ERASE folds the card
           again 10 min after the CUT, a backfill's wait, unless the index already holds it above the list (owner
           decision 461)
+unchecked an ERASE or CUT of a removed device that no reader can vouch for (§16.8) must not become real through an
+          index: until a person has answered for that device, the buckets holding a document it names are neither
+          merged nor rolled up while every other goes on; that document's text is found by no search and handed to
+          no agent; and a run card with such a source waits by itself, the stream's pin going on past it. In
+          a mailbox such an ERASE hides nothing (§15), so its index goes on as if there were none. The record's
+          index isn't connected yet, and whoever connects it builds this first
 bound     an erasure's cost is the index file versions erase lists, not its document count: one message or entry with
           one version is one document per 1 MiB chunk of its text, each chunk in a writer's slot or a large entry,
           then a bucket shard, then all, and a backfill, a late companion push, an absorbed slot or a hold adds
