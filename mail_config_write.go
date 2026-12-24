@@ -307,7 +307,7 @@ func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddre
 	if err := self.store.Writable(ctx); err != nil {
 		return nil, err
 	}
-	if self.authority == nil || !self.authority.HonorsRecord(self.sidecarId, name.alias, self.clock.Now()) {
+	if self.authority == nil || !self.authority.HonorsRecord(self.sidecarId, name.alias, mailboxRepoId, self.clock.Now()) {
 		return nil, ErrMailConfigNoGrant
 	}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: localPart, AliasGroup: args.Group}
@@ -481,6 +481,10 @@ func (self *mailConfigCreateBurnerEffect) Run(ctx context.Context, effectKey []b
 	}
 	burner := proto.Clone(self.burner).(*protocol.MailBurner)
 	burner.EffectKey = bytes.Clone(effectKey)
+	mailboxRepoId, err := IdFromBytes(burner.GetMailbox())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w: no mailbox", ErrSidecarEffectNotDone, ErrMailConfigInvalid)
+	}
 	content, err := proto.MarshalOptions{Deterministic: true}.Marshal(burner)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
@@ -506,7 +510,7 @@ func (self *mailConfigCreateBurnerEffect) Run(ctx context.Context, effectKey []b
 	}
 	refusal := fmt.Errorf("%w: no label", ErrMailConfigAddressTaken)
 	for _, name := range names {
-		if config.authority == nil || !config.authority.HonorsRecord(config.sidecarId, name.alias, config.clock.Now()) {
+		if config.authority == nil || !config.authority.HonorsRecord(config.sidecarId, name.alias, mailboxRepoId, config.clock.Now()) {
 			refusal = ErrMailConfigNoGrant
 			continue
 		}

@@ -262,7 +262,7 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 			return err
 		}
 		if effect.name.key != self.localPart+"@"+zone.Domain() || config.authority == nil ||
-			!config.authority.HonorsRecord(self.sidecarId, effect.name.alias, config.clock.Now()) {
+			!config.authority.HonorsRecord(self.sidecarId, effect.name.alias, self.mailboxId, config.clock.Now()) {
 			return ErrMailConfigNoGrant
 		}
 		return config.store.Writable(ctx)

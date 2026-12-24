@@ -191,7 +191,7 @@ func TestAclEngineChecksSocketGlobsAndAliases(t *testing.T) {
 		{alias: "ops-pager", allowed: true},
 		{alias: "billing", allowed: false},
 	} {
-		if decision := engine.AllowAlias(AclSidecarSubject(world.agent), protocol.AclAction_ACL_ACTION_SEND, c.alias, aclTestNow); decision.Allowed != c.allowed {
+		if decision := engine.AllowAlias(AclSidecarSubject(world.agent), protocol.AclAction_ACL_ACTION_SEND, c.alias, Id{}, aclTestNow); decision.Allowed != c.allowed {
 			t.Errorf("alias %s: allowed %t (%s)", c.alias, decision.Allowed, decision.Reason)
 		}
 	}

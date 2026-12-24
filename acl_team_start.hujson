@@ -11,6 +11,9 @@
       "allow": ["dial", "route"] },
     // R-ACL-3's default: a tag:sidecar agent reaches its owner's or sponsor's devices on 443
     { "src": ["tag:sidecar"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+    // a member makes addresses that lead to their own mailbox, gets the mail to them and sends as them, and none that
+    // leads to a colleague's (§15.8); a Team that hands out its addresses itself removes the rule and names each
+    { "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
     // +agent_repos
     // DESIGN-COMPUTE §16.5's deposit into agent repos (§20.4): members' devices and the agents on them deposit into
     // every agent repo, an agent's inbox, and read nothing there; a Team narrows it per agent, naming the agent repos

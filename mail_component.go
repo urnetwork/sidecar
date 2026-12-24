@@ -796,7 +796,8 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 				from, _, err := mailVerifiedCustomFrom(run.ctx, binding.Api, self.networkRow(), address)
 				return from, err == nil
 			},
-			Clock: self.clock,
+			Mailbox: self.addressMailbox,
+			Clock:   self.clock,
 		},
 		Message: func(message *MailMessage) {
 			self.invalidateMonth(message.RepoId, message.Month)

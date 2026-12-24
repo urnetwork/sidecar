@@ -327,7 +327,7 @@ const (
 	AclResourceRepo
 	// dns:<host>
 	AclResourceDns
-	// mail:<alias>
+	// mail:<alias>, or mail:autogroup:self (aclMailOwnName)
 	AclResourceMail
 	// a bare *
 	AclResourceAll
@@ -352,6 +352,11 @@ func aclDestinationRepoKindName(kind protocol.RepoKind) string {
 	}
 	return ""
 }
+
+// mail:autogroup:self: each address that leads to the subject's own member's mailbox, whatever it is called. No alias
+// holds a colon, so no name or glob is ever read as it. The devices judge it (AclEngine.AllowAlias): rows say mail_send
+// alone, as for every alias.
+const aclMailOwnName = "autogroup:self"
 
 // One entry of a grant's dst (§8.4). In a Name, * stands for any run within one label or segment, and
 // a bare * for all of a kind. Comparable, so a list of them can be searched.
@@ -503,6 +508,9 @@ func parseAclResource(text string) (AclResource, error) {
 		// DESIGN-COMPUTE §16.2's resources (acl_compute_resources.go)
 		return parseAclComputeResource(scheme, value)
 	case "mail":
+		if value == aclMailOwnName {
+			return AclResource{Kind: AclResourceMail, Name: value}, nil
+		}
 		// §15.8's local part, [a-z0-9][a-z0-9._-]{0,63}, which may hold *
 		if value == "" || aclAliasMaxByteCount < len(value) || value[0] == '.' || value[0] == '-' || value[0] == '_' ||
 			strings.Trim(value, aclAliasAlphabet) != "" {

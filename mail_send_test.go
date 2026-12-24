@@ -50,10 +50,10 @@ func (self *mailSendTestParts) sendAuthority() MailSendAuthority {
 	return self
 }
 
-func (self *mailSendTestParts) MaySendAs(senderSidecarId Id, fromAddress string) bool {
+func (self *mailSendTestParts) MaySendAs(ctx context.Context, senderSidecarId Id, fromAddress string) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.maySend[senderSidecarId.String()+" "+fromAddress]
+	return self.maySend[senderSidecarId.String()+" "+fromAddress], nil
 }
 
 func (self *mailSendTestParts) MayDeposit(senderSidecarId Id, repoId Id) MailSendOutcome {

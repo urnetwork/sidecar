@@ -754,7 +754,25 @@ func (self *MailClient) syncedConfig(ctx context.Context) (*MailConfig, error) {
 	return config, nil
 }
 
-// Whether mail is on: this device enabled it, or the network's status last said so.
+// The mailbox address leads to as this device reads mailcfg, zero for one that leads nowhere: burned, paused, or of a
+// record no reader honors (MailConfig.Resolve). A network with no mailcfg has no address.
+func (self *MailClient) addressMailbox(ctx context.Context, address MailRecipient) (Id, error) {
+	config, err := self.syncedConfig(ctx)
+	if errors.Is(err, ErrMailNoConfig) {
+		return Id{}, nil
+	}
+	if err != nil {
+		return Id{}, err
+	}
+	lookup, err := config.Resolve(ctx, address)
+	if err != nil || !lookup.Known {
+		return Id{}, err
+	}
+	return lookup.MailboxRepoId, nil
+}
+
+// Whether mail is on: this device enabled it, or the network's status last said so, and it was not turned off since, here
+// or for the network.
 func (self *MailClient) Enabled() bool {
 	self.loadEnabled()
 	self.stateLock.Lock()

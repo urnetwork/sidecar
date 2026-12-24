@@ -69,7 +69,7 @@ func newAclTeamWorld(t testing.TB, policy string) *aclTeamWorld {
 func TestAclTeamStartCompilesToItsGoldenAndPassesItsTests(t *testing.T) {
 	team := newAclTeamWorld(t, string(AclTeamStartDocument()))
 	rows := team.world.compile(t)
-	if !rows.GetHasDocument() || len(rows.GetRules()) != 2 || len(rows.GetRequests()) != 2 {
+	if !rows.GetHasDocument() || len(rows.GetRules()) != 3 || len(rows.GetRequests()) != 2 {
 		t.Fatalf("has_document %v, %d rules, %d requests", rows.GetHasDocument(), len(rows.GetRules()), len(rows.GetRequests()))
 	}
 	grant1 := team.world.documentRuleId(t, "grant", 0).Bytes()

@@ -372,7 +372,8 @@ func (self *MailClient) planSendFrom(ctx context.Context, fromText string, burne
 		OwnZone: func(zone MailZone) bool {
 			return zone.OfNetwork(row)
 		},
-		Clock: self.clock,
+		Mailbox: self.addressMailbox,
+		Clock:   self.clock,
 	})
 	if sendParts, ok := parts.(mailSendParts); ok {
 		authority = sendParts.sendAuthority()
@@ -399,8 +400,14 @@ func (self *MailClient) planSendFrom(ctx context.Context, fromText string, burne
 		}
 	case from.Kind != MailAddressKindName && from.Kind != MailAddressKindAdmin:
 		return nil, ErrMailSendFromRefused
-	case !authority.MaySendAs(self.sidecarId, from.Address()):
-		return nil, ErrMailSendFromRefused
+	default:
+		maySend, err := authority.MaySendAs(ctx, self.sidecarId, from.Address())
+		if err != nil {
+			return nil, err
+		}
+		if !maySend {
+			return nil, ErrMailSendFromRefused
+		}
 	}
 	return &mailSendPlan{
 		binding:   binding,

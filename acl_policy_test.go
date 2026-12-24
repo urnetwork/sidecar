@@ -193,6 +193,11 @@ func TestParseAclPolicyImplicitDocument(t *testing.T) {
 				Allow: []protocol.AclAction{testActionDial},
 				Ip:    []AclPortRange{{Protocol: 6, First: 443, Last: 443}},
 			},
+			{
+				Src:   []AclSelector{testAutogroupMember},
+				Dst:   []AclResource{testNamed(AclResourceMail, aclMailOwnName)},
+				Allow: []protocol.AclAction{testActionListen, testActionSend},
+			},
 		},
 		Requests: []AclRequest{
 			{
