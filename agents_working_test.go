@@ -20,9 +20,10 @@ type testAgentsWorking struct {
 	phone  *AgentsClient
 	watch  *agentsWorkingWatch
 	told   chan bool
-	passed chan struct{}
 
 	stateLock sync.Mutex
+	// the watch's rounds that ended
+	roundCount int
 	// each ask for the agents, and how many of the next ones fail
 	readCount int
 	failCount int
@@ -36,7 +37,7 @@ func newTestAgentsWorking(t *testing.T) *testAgentsWorking {
 	t.Helper()
 	env := newTestAgentsPersonStateEnv(t)
 	return &testAgentsWorking{t: t, ctx: env.ctx, world: env.world, clock: env.world.timers, laptop: env.writer, phone: env.reader,
-		told: make(chan bool, 64), passed: make(chan struct{}, 1)}
+		told: make(chan bool, 64)}
 }
 
 func (self *testAgentsWorking) start() {
@@ -73,16 +74,15 @@ func (self *testAgentsWorking) start() {
 		settings:  defaultAgentsWorkingSettings(),
 		changed:   func(working bool) { self.told <- working },
 		passed: func() {
-			select {
-			case self.passed <- struct{}{}:
-			default:
-			}
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.roundCount += 1
 		},
 	})
 	self.t.Cleanup(self.watch.Close)
 }
 
-// The next answer told, which must be want. A round without one moves the clock on, past what a read waits for.
+// The next answer told, which must be want. The clock goes on to what the watch owes, and no further.
 func (self *testAgentsWorking) await(want bool) {
 	self.t.Helper()
 	for {
@@ -92,28 +92,63 @@ func (self *testAgentsWorking) await(want bool) {
 				self.t.Fatalf("told %t for %t", working, want)
 			}
 			return
-		case <-self.passed:
-			self.clock.Advance(500 * time.Millisecond)
 		case <-self.ctx.Done():
 			self.t.Fatalf("not told %t", want)
+		case <-time.After(time.Millisecond):
+			self.advanceToOwed()
 		}
 	}
+}
+
+// Whether the watch has something to read again, with the clock moved on to when it may.
+func (self *testAgentsWorking) advanceToOwed() bool {
+	now := self.clock.Now()
+	owed, at := false, time.Time{}
+	func() {
+		self.watch.stateLock.Lock()
+		defer self.watch.stateLock.Unlock()
+		for _, part := range []agentsWorkingPart{self.watch.agentsPart, self.watch.localPart, self.watch.runsPart} {
+			if part.due && (!owed || part.at.Before(at)) {
+				owed, at = true, part.at
+			}
+		}
+	}()
+	if owed && now.Before(at) {
+		self.clock.Advance(at.Sub(now))
+	}
+	return owed
 }
 
 // Runs the rounds that are owed until the watch waits for nothing but timerCount deadlines.
 func (self *testAgentsWorking) settle(timerCount int) {
 	self.t.Helper()
 	for self.ctx.Err() == nil {
-		self.clock.Advance(2 * time.Second)
-		time.Sleep(time.Millisecond)
-		self.watch.stateLock.Lock()
-		owed := self.watch.agentsPart.due || self.watch.localPart.due || self.watch.runsPart.due || 0 < len(self.watch.wake)
-		self.watch.stateLock.Unlock()
-		if !owed && self.clock.TimerCount() == timerCount {
+		// a round that ran already, and then a whole one
+		self.round()
+		self.round()
+		if !self.advanceToOwed() && self.clock.TimerCount() == timerCount {
 			return
 		}
 	}
 	self.t.Fatalf("the watch did not come to rest: %d timers", self.clock.TimerCount())
+}
+
+// Waits for the end of a round.
+func (self *testAgentsWorking) round() {
+	self.t.Helper()
+	rounds := func() int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.roundCount
+	}
+	before := rounds()
+	self.watch.mark()
+	for rounds() == before {
+		if self.ctx.Err() != nil {
+			self.t.Fatal("the watch ran no round")
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
 }
 
 func (self *testAgentsWorking) requireQuiet() {
