@@ -131,6 +131,8 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 		StackId: stackId, Running: progress.running, Pending: progress.pending,
 		Code: progress.code, Message: progress.message,
 	}
+	// read on both sides of the record, whose step may move meanwhile
+	held := self.enclaveRun(stackId) != nil
 	read, err := self.args.Stacks.Read(ctx, stackId)
 	if err != nil {
 		return status, err
@@ -139,12 +141,18 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 		return self.claimStatus(stackId, read.Claim), nil
 	}
 	if read.Record == nil {
+		// deleted from another device: nothing of it is left to finish here
+		self.dropEnclaveRun(stackId)
 		if listing {
 			return &CloudStackStatus{StackId: stackId, Deleted: true}, nil
 		}
 		return nil, cloudRefusal(CloudCodeUnknownStack, "no such stack")
 	}
 	status.Record = read.Record
+	status.Unfinished = !held && !status.Running && self.enclaveUnfinished(read.Record)
+	if status.Unfinished {
+		self.dropEnclaveRun(stackId)
+	}
 	if !listing && (status.Running || status.Code != "") {
 		return status, nil
 	}

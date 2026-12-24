@@ -256,6 +256,38 @@ func ComputeUsdcSettle(env operator.Env, ctx context.Context, charge ComputeUsdc
 	return matched, replayed, nil
 }
 
+// What requestId holds open on account, and what the account has spent since the instant since: every hold still open,
+// requestId's with it, and what was served and settled from then on. A hold opened earlier counts whole, so a day's
+// spend never reads as less than it is. ErrComputeUsdcRequestNotReserved where no hold of requestId is open.
+func ComputeUsdcSpend(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef, requestId operator.Id, since time.Time) (heldUnits int64, spentUnits int64, err error) {
+	if env == nil || !account.valid() || requestId == (operator.Id{}) || since.IsZero() {
+		return 0, 0, ErrComputeUsdcInput
+	}
+	db, err := env.Db()
+	if err != nil {
+		return 0, 0, err
+	}
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		found, err := computeUsdcQueryOne(ctx, tx, []any{&heldUnits, &spentUnits}, `
+			SELECT request.held_units, account.held_units + coalesce((
+				SELECT sum(settled.served_units) FROM compute_usdc_request AS settled
+				WHERE settled.settle_time >= $5 AND settled.provider = $1 AND settled.account_id = $2 AND settled.unit_id = $3
+			), 0)::bigint
+			FROM compute_usdc_request AS request
+			JOIN compute_usdc_account AS account USING (provider, account_id, unit_id)
+			WHERE request.request_id = $4 AND request.state = $6 AND provider = $1 AND account_id = $2 AND unit_id = $3
+		`, account.Provider, account.AccountId, account.UnitId, requestId, since.UTC(), computeUsdcHeld)
+		if err == nil && !found {
+			return ErrComputeUsdcRequestNotReserved
+		}
+		return err
+	}, operator.DbIsolationReadCommitted)
+	if err != nil {
+		return 0, 0, err
+	}
+	return heldUnits, spentUnits, nil
+}
+
 // Frees an open hold and keeps its released request id for duplicate detection.
 func ComputeUsdcRelease(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef, requestId operator.Id, now time.Time) error {
 	if requestId == (operator.Id{}) || now.IsZero() {

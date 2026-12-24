@@ -1863,7 +1863,7 @@ NVIDIA GPU (SPDM evidence, Hopper and Blackwell)
 
 **Room policy (QD-1698).** For Cathedral, take the dedicated host, `amd_chip_id` and room image version and digest from the broker’s newest verified policy. The v1 policy builder and `ComputePolicy` need a signed `enclaves` line. Every device must parse that line, with provider contents decoded strictly by the enclave component. The policy authors must publish the pins before the first room. Refuse creation without matching pins. Adapter settings confer no authority. Host pins do not supply a room attestation.
 
-**Production refusal (QD-1792, QD-1794).** A production refusal identifies the registry line and the policy field’s end byte, or the corpus line, without emitting the matching text. In the policy pipeline, `ComputePolicyBuildSettings.TeeTransportSignable` defaults to false. While off, Build and CheckSignable refuse any provider line carrying `transport` and identify the provider. Enable signing deliberately only when the oldest release in use understands the descriptor.
+**Production refusal (QD-1792, QD-1794).** A production refusal identifies the registry line and the policy field’s end byte, or the corpus line, without emitting the matching text. In the policy pipeline, `ComputePolicyBuildSettings.TeeTransportSignable` defaults to true, since no release reads a policy without understanding the descriptor. While off, Build and CheckSignable refuse any provider line carrying `transport` and identify the provider.
 
 **Community builds (QD-1882).** The reviewer who pins a private model sets `community_build` on its signed TEE model row. Ship readers before publishing that field. The broker and api read the newest verified policy to decide which models may appear on the price list (§48.12) and which to mark as community builds. Never infer the label from a name.
 
@@ -2019,7 +2019,7 @@ Distribution: each `ur` release carries the policy current at its build; a devic
 
 ### 5.5 Binding schemes
 
-**Release checks (QD-1792, QD-1794).** §5.4 requires refusal locations without matched text and keeps transport signing off until the oldest deployed release supports it.
+**Release checks (QD-1792, QD-1794).** §5.4 requires refusal locations without matched text and signs a transport descriptor because every release that reads a policy supports it.
 
 | Scheme | Used by | Report data | The key bound |
 |---|---|---|---|
@@ -5861,7 +5861,7 @@ A remote call is small: a few to tens of KiB in, a stream out; at 1,000 calls a 
 
 ### 14.10 Operations
 
-**Release checks (QD-1792, QD-1794).** §5.4 requires refusal locations without matched text and keeps transport signing off until the oldest deployed release supports it.
+**Release checks (QD-1792, QD-1794).** §5.4 requires refusal locations without matched text and signs a transport descriptor because every release that reads a policy supports it.
 
 **Stopping chain payments (QD-1738, QD-1739, QD-1774, PAY-7).** The platform keeps one durable stop in Postgres. The broker checks it before every admission, stops asking for signatures immediately and tells the signer over their existing link until it acknowledges its own durable `operator` stop. Show both states in `sidecarctl compute chains status`. Propagate a clear the same way. Two distinct configured operators must sign the same identified stop with their own keys within the configured window (default 24 hours), using decision 821’s two-part signatures. Refuse clear until the release signing tool supports them. A stop can still be set at once. No `compute_chain_stop` table or metadata fence is added here.
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -112,5 +113,53 @@ func TestPausedTeeBeforeDispatch(t *testing.T) {
 		exposure.unreflectedUnits != 0 || !relay.operations.finished || relay.operations.decision == nil ||
 		!relay.operations.decision.release || !relay.operations.decision.accountHeld {
 		t.Fatalf("late stop, status %d, frames %q, held %d, provider calls %d", status, frames, held, len(relay.calls))
+	}
+}
+
+// An adapter whose signer refuses every call's cost.
+type testTeeSpendLimit struct {
+	*testTeeRelay
+	refusal error
+	asked   []computeTeeDispatch
+}
+
+// See computeTeeSpendAdapter.
+func (self *testTeeSpendLimit) permitSpend(ctx context.Context, dispatch computeTeeDispatch) error {
+	self.asked = append(self.asked, dispatch)
+	return self.refusal
+}
+
+// A call past the signer's limit answers capacity before any stream opens, reaches no provider and releases both holds,
+// so nobody is charged. The log says which limit; the answer to the device doesn't.
+func TestComputeTeeRoutesRefuseACallPastTheSignersLimit(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		routes := newTestTeeRoutes(t)
+		relay := routes.relay
+		relay.terms.nanoUsdPerUnit = 1
+		limit := &testTeeSpendLimit{testTeeRelay: relay, refusal: errors.New("past day_max_usd")}
+		relay.broker.adapter = limit
+		log := &testComputeLog{}
+		routes.fixture.engine.log = log
+		if status, _, body := routes.prepare(routes.prepareRequest()); status != http.StatusOK {
+			t.Fatalf("prepare %d %s", status, body)
+		}
+		call := routes.invokeRequest()
+		call.header.Stream = stream
+		status, frames, body := routes.invoke(call)
+		if status != http.StatusServiceUnavailable || frames != "" || body != string(relay.broker.capacity().body()) || strings.Contains(body, "day_max_usd") {
+			t.Fatalf("stream %v: %d %q %q", stream, status, frames, body)
+		}
+		exposure, held := relay.accountStore.exposure()
+		if len(relay.calls) != 0 || held != 0 || exposure.unreflectedUnits != 0 || relay.operations.dispatched || !relay.operations.finished ||
+			relay.operations.decision == nil || !relay.operations.decision.release || !relay.operations.decision.accountHeld {
+			t.Fatalf("stream %v: a refused call kept a hold or was sent", stream)
+		}
+		want := &ComputeHotkeySpend{RequestId: limit.asked[0].opKey, NanoUsd: int64(relay.terms.reserveUnits) * relay.terms.nanoUsdPerUnit}
+		if spend := limit.asked[0].spend(); len(limit.asked) != 1 || spend == nil || *spend != *want {
+			t.Fatalf("asked %d times for %+v, want %+v", len(limit.asked), spend, want)
+		}
+		if !strings.Contains(log.text(), "past day_max_usd") {
+			t.Fatalf("the log does not say why: %q", log.text())
+		}
 	}
 }
