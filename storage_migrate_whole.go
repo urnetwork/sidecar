@@ -148,12 +148,13 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 	sourceNeeded := !storageMigrationInventoried(migration) || slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
 		return !repo.Finished()
 	})
+	here := migration.removesStoreHere()
 	if migration.removesStore() && !migration.LogHandedOver {
 		if err := self.nameRemoval(ctx, migration); err != nil {
 			return nil, err
 		}
 	}
-	if migration.removesStoreHere() {
+	if here {
 		// the network's store stands here already, so nothing moves
 		return &storageMigrationRun{engine: self, migration: migration, whole: &StorageMigrationWholeAccess{
 			Switch: func(context.Context) error { return nil },

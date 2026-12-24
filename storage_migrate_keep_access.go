@@ -322,6 +322,8 @@ func (self *Sidecar) nameStoreRemoval(ctx context.Context, destination StorageSt
 	switch {
 	case here && (namedAt == 0 || namedAt == indexer.At):
 		return indexer.At, nil
+	case here:
+		return 0, errStorageRemovalGivenUp
 	case namedAt != 0 || !named:
 		return 0, errStorageWholeNotNamed
 	}

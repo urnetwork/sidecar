@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -13,10 +14,11 @@ import (
 type storageRemovalTestSteps struct {
 	kept    []uint64
 	keepErr error
+	nameErr error
 }
 
 func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, namedAt uint64) (uint64, error) {
-	return max(namedAt, 7), nil
+	return max(namedAt, 7), self.nameErr
 }
 
 func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, namedAt uint64) error {
@@ -99,6 +101,39 @@ func TestStoreRemovalsLastStepIsTriedAgainOrGivenUp(t *testing.T) {
 	}
 	if len(steps.kept) != 3 || steps.kept[0] != 7 {
 		t.Errorf("the last step ran for the namings at %d", steps.kept)
+	}
+}
+
+// A person who names this device again once its removal began gives the removal up: the next run goes on as an ordinary
+// move that lets no device go, and one that moves nothing has no more to do.
+func TestStoreRemovalNamedAgainGoesOnAsAMove(t *testing.T) {
+	nas := testConfigId("nas")
+	for _, holder := range []Id{testConfigId("laptop"), nas} {
+		migration := newStorageRemovalTest(holder, nas)
+		migration.Source.GenesisSha256 = bytes.Repeat([]byte{1}, 32)
+		migration.Destination.GenesisSha256 = migration.Source.GenesisSha256
+		steps := &storageRemovalTestSteps{nameErr: errStorageRemovalGivenUp}
+		opened := 0
+		engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore(), Client: storageMergeTestNoClient,
+			Removal: &StorageMigrationRemoval{Name: steps.Name, Keep: steps.Keep},
+			WholeAccess: func(context.Context, StorageStoreRef, StorageStoreRef, bool) (*StorageMigrationWholeAccess, error) {
+				opened += 1
+				return nil, errStorageMigrateWholeIncomplete
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := engine.newWholeRun(t.Context(), migration)
+		if holder == nas && (err != nil || run == nil || opened != 0) || holder != nas && opened != 1 {
+			t.Fatalf("a removal from %s given up opens %d stores, %v", holder, opened, err)
+		}
+		kept, err := engine.Get(migration.MigrationId)
+		if err != nil || kept.removesStore() || kept.Reason != SidecarMigrationStoreMoved || 0 < len(kept.Leaves) || kept.StoreNamedAt != 0 {
+			t.Fatalf("a removal from %s given up is kept as %+v, %v", holder, kept, err)
+		}
+		if len(steps.kept) != 0 {
+			t.Error("a removal given up lets devices go")
+		}
 	}
 }
 
