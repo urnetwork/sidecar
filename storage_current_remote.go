@@ -496,10 +496,14 @@ func (self *storageRemoteStore) unansweredError(ctx context.Context, err error) 
 		conn.Close()
 		return err
 	}
-	if !errors.Is(dialErr, ErrEvsHolderOffline) {
+	offline, away := EvsHolderOfflineOf(dialErr)
+	if !away {
 		return err
 	}
-	return dialErr
+	// this request did reach a stream of the holder's, unlike the dial that failed now
+	sent := *offline
+	sent.Unanswered = true
+	return &sent
 }
 
 // Raises the storage event for a change of the holder's reachability, on a goroutine of its own and never on the

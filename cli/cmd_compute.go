@@ -63,6 +63,10 @@ type urComputeSettings struct {
 	ApprovalPollInterval time.Duration
 	// How long it waits in all before it gives up, leaving the approval for a later run: 10 min, as ur bridge's.
 	ApprovalWaitTimeout time.Duration
+	// How often, and for how long in all, a read that api cannot answer yet is asked again at the time its answer names: 5
+	// times within 5 s, where an api that has just started names 1 s. An answer that names a longer wait is said as it is.
+	ReadRetryCount int
+	ReadRetryTime  time.Duration
 	// The longest promotion code taken: 32 characters, ComputeLedgerSettings' PromoCodeMaxCharacterCount.
 	PromoCodeMaxCharacterCount int
 	// The most decimal places an amount in dollars takes: 2, to the cent.
@@ -74,6 +78,8 @@ func defaultUrComputeSettings() *urComputeSettings {
 	return &urComputeSettings{PaygoUrl: "https://ur.io/app/account/compute",
 		ApprovalPollInterval:       2 * time.Second,
 		ApprovalWaitTimeout:        10 * time.Minute,
+		ReadRetryCount:             5,
+		ReadRetryTime:              5 * time.Second,
 		PromoCodeMaxCharacterCount: 32,
 		UsdDecimalPlaceCount:       2,
 	}
@@ -255,8 +261,37 @@ func urComputeRefusalFix(code string) string {
 	return ""
 }
 
-// Calls a compute method and decodes its reply into result, a refusal with a code becoming a *urComputeRefusalError.
+// The compute methods that only read: asked twice they change no more than asked once.
+var urComputeReadMethods = []string{
+	sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeCharges,
+	sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend, sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeOverruns,
+	sidecar.DaemonMethodComputeTerms,
+}
+
+// Calls a compute method and decodes its reply into result, a refusal with a code becoming a *urComputeRefusalError. A read
+// that api cannot answer yet, as while it loads who may see it, is asked again at the time api names (ReadRetryTime).
 func callUrCompute(ctx context.Context, cli *urCli, method string, params any, confirmed bool, result any) error {
+	settings := urComputeCommandSettings
+	waited := time.Duration(0)
+	for asked := 0; ; asked += 1 {
+		err := askUrCompute(ctx, cli, method, params, confirmed, result)
+		refusal, refused := err.(*urComputeRefusalError)
+		if !refused || refusal.code != "unavailable" || refusal.retryAfterMs == 0 || !slices.Contains(urComputeReadMethods, method) {
+			return err
+		}
+		wait := time.Duration(refusal.retryAfterMs) * time.Millisecond
+		if settings.ReadRetryCount <= asked || settings.ReadRetryTime < waited+wait {
+			return err
+		}
+		waited += wait
+		if err := urComputeWait(ctx, wait); err != nil {
+			return err
+		}
+	}
+}
+
+// One call of a compute method (callUrCompute).
+func askUrCompute(ctx context.Context, cli *urCli, method string, params any, confirmed bool, result any) error {
 	raw := json.RawMessage{}
 	if err := cli.callDaemon(ctx, method, params, confirmed, &raw); err != nil {
 		return err

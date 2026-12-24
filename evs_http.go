@@ -117,6 +117,9 @@ type EvsHolderOfflineError struct {
 	Since time.Time
 	// The dial's own error, for errors.Is and errors.As: ErrStorageHolderOffline, a socket code, or another.
 	Err error
+	// The request had gone out on a stream that the holder then fell silent on, and the dial only asked why: the holder may
+	// have done what it was asked. False where the dial failed for the request itself, which then reached nobody.
+	Unanswered bool
 }
 
 // The code and what it means, with nothing of the holder's.
@@ -320,7 +323,8 @@ func (self *evsUnsettledPushError) Error() string {
 // The failure of the push's last send.
 func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
 
-// A push whose holder no send of it reached: each one that failed ended at the dial, or was refused with nothing applied.
+// A push whose holder no send of it reached: each one that failed ended at the dial, or before it for a revocation that goes
+// first or a store that changed, or was refused with nothing applied.
 type evsUnsentPushError struct{ cause error }
 
 // Says that the push never left, with the failure of its last send.
@@ -365,7 +369,7 @@ type evsCall struct {
 	// A segment PUT's raw bytes instead, or a push part's or a path-map part's request, streamed afresh on each attempt
 	// and never held whole (owner decisions 814 and 815).
 	rawBody *evsRawBody
-	// Whether a 429 or a 503 that refuses nothing goes again (reads only).
+	// Whether a 429 or a 503 that refuses nothing, of evs or of the token exchange, goes again (reads only).
 	retry bool
 	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
 	cutOnce bool
@@ -838,6 +842,21 @@ func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
 	return call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
 }
 
+// Whether api answered a read's token exchange with a 429 or a 5xx, which refuse nothing, as an api that has just started
+// answers until it has loaded the network's state, and the read may ask once more, after the wait it answers.
+func (self *evsHttp) asksTokenAgain(call *evsCall, err error, attempt int) (time.Duration, bool) {
+	var apiErr *SidecarApiError
+	if !call.retry || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
+		return 0, false
+	}
+	refusal := sidecarServiceTokenRefusalOf(err)
+	wait := refusal.retryAfter
+	if wait <= 0 {
+		wait = self.settings.ReadRetryWait
+	}
+	return wait, !refusal.final && wait <= self.settings.ReadRetryMaxWait
+}
+
 // Waits before a retry, for wait or until ctx ends, whose error it answers.
 func (self *evsHttp) awaitRetry(ctx context.Context, wait time.Duration) error {
 	select {
@@ -869,6 +888,12 @@ func (self *evsHttp) sendCounted(ctx context.Context, call *evsCall, attempts *i
 		}
 		if self.asksAgain(call, err, attempt) {
 			if err := self.awaitRetry(ctx, self.settings.ReadRetryWait); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if wait, asks := self.asksTokenAgain(call, err, attempt); asks {
+			if err := self.awaitRetry(ctx, wait); err != nil {
 				return nil, err
 			}
 			continue

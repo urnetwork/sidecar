@@ -20,6 +20,10 @@
 //	         cap in storage.state is the service's cap, and their choice of format 2 its gates' (storage_format2.go). A storage.state that reads Failed opens nothing. A network
 //	         that moves to a hosted plan keeps the store this device holds open while its clients use it (InUse), until
 //	         its move completes (D-EVS-80)
+//	Identified  once the device's identity is read, before the first generation too (SidecarStoreIdentityComponent):
+//	         opens the network store where this device is its indexer, which a process's first Opened cannot tell. No
+//	         answer of api is needed for it, so a store indexer that starts offline, or after its account closed,
+//	         serves what is on its disk
 //	Attach   asks api for the limits now and each Storage.Device.LimitsRefreshInterval on the generation's api, on
 //	         every host, and opens or closes the store when the mode they give moves
 //	app      an app's or a browser's stores run their jobs, the nightly count that a cap waits for among them, while
@@ -223,6 +227,12 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	if migrations != nil && migrations.hasMigrationRecords() {
 		self.sidecar.StorageChanged()
 	}
+}
+
+// Opens the store this device holds where Opened could not tell that it does (SidecarStoreIdentityComponent): the network
+// store's holder is known by its identity.
+func (self *storageComponent) Identified() {
+	self.reconcile()
 }
 
 // At Lock: closes the grace's source, then drains, fsyncs and closes the held store.

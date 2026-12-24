@@ -737,7 +737,7 @@ func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordRe
 // refusal that spends the push id draws new ids for the next send; anything else leaves it to go again as it is. Each
 // failure to land refuses the read.
 func (self *RecordReceipts) send(ctx context.Context, streams RecordStreams, source recordReceiptStore, receiptLog *recordReceiptLog, pending *recordReceiptPending) error {
-	if pending.document.storeScope() != source {
+	if pending.document.storeScope().GenesisSha256 != source.GenesisSha256 {
 		return fmt.Errorf("%w: receipt %d belongs to a different store", ErrRecordReceiptRefused, pending.document.Seq)
 	}
 	deposit, release, err := pending.deposit(self.writer.store, self.writer.sidecarId)

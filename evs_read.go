@@ -797,6 +797,8 @@ type evsReadReply struct {
 	reseed []byte
 	// The exact moved witness verified from this reply, if it supplied one.
 	moved []byte
+	// the Signed EvsMoved as served, whether the reader took it or not (EvsRepo.MovedOwed)
+	movedServed []byte
 	// Set by postReadSeeingOwnPushes: whether the request this answers was sent fresh, and the version this device's
 	// own push on the ref had committed at when it was, which the head is noted against only once it verifies
 	// (EvsRepo.noteOwnPushesShown)
@@ -826,6 +828,18 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 	}
 	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
 	self.acceptMovedServed(repoId, request, reply)
+	// and an import's older history is taken before a pin past it refuses the head (evs_imported.go)
+	fell, err := self.takeImportServed(ctx, repoId, request, reply)
+	if err == nil && evsImportedErasuresAgain != nil {
+		evsImportedErasuresAgain(ctx, self, repoId)
+	}
+	if err == nil && fell {
+		err = ErrEvsReadStale
+	}
+	if err != nil {
+		objects.close()
+		return nil, nil, err
+	}
 	return reply, objects, nil
 }
 
@@ -1218,7 +1232,7 @@ func (self *EvsClient) acceptMovedServed(repoId Id, request *protocol.EvsReadReq
 		return
 	}
 	moved := reply.reseed
-	reply.reseed = nil
+	reply.reseed, reply.movedServed = nil, moved
 	refId, err := IdFromBytes(request.GetRefId())
 	if err != nil || self.verifier == nil {
 		return

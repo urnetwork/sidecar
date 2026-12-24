@@ -198,6 +198,23 @@ func urPrintVoidedBindingNote(tty io.Writer, items []*sidecar.DaemonDeviceRevoke
 	fmt.Fprintln(tty, "  until then no code admits a device for that member: an admin admits one, which reads no owner-bound repo until its owner's consented device approves it")
 }
 
+// What a plan's rows of moved repos mean, after them: the revocation is not held for them, since each minute a lost device
+// stands is its finder's. Nothing for a plan with none.
+func urPrintMovedRepoNote(tty io.Writer, items []*sidecar.DaemonDeviceRevokeItem) {
+	rows := func(keys string) bool {
+		return slices.ContainsFunc(items, func(item *sidecar.DaemonDeviceRevokeItem) bool {
+			word, _, _ := strings.Cut(item.Name, " ")
+			return item.Kind == sidecar.DeviceRevokeKindMoved && (word == keys)
+		})
+	}
+	if rows(sidecar.InboxKeysNobody) || rows(sidecar.InboxKeysUnread) {
+		fmt.Fprintln(tty, "  nobody who stays can sign for what this device moved into a repo named nobody or unread: a device that starts or joins later can't read it; make another device the repo's admin first, unless the device is stolen")
+	}
+	if rows(sidecar.InboxKeysWaiting) || rows(sidecar.InboxKeysOthers) {
+		fmt.Fprintln(tty, "  what this device moved into a repo named waiting or others is signed for by another of its admins' devices once that is online and has read it: keep one on until then")
+	}
+}
+
 // One row of a plan as the terminal shows it.
 func urDeviceRevokeItemLine(item *sidecar.DaemonDeviceRevokeItem) string {
 	effect := map[string]string{
@@ -206,6 +223,7 @@ func urDeviceRevokeItemLine(item *sidecar.DaemonDeviceRevokeItem) string {
 		sidecar.DeviceRevokeEffectStands: "stands",
 		sidecar.DeviceRevokeEffectReseal: "reseal",
 		sidecar.DeviceRevokeEffectKey:    "key   ",
+		sidecar.DeviceRevokeEffectLose:   "loses ",
 	}[item.Effect]
 	if effect == "" {
 		effect = item.Effect
@@ -314,6 +332,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintln(tty, line)
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
+	urPrintMovedRepoNote(tty, plan.Items)
 	// D-SDK-30's words: a revocation ends what comes next, and takes nothing back
 	fmt.Fprintln(tty, "  it will get nothing new from this network, and keeps what it had already downloaded")
 	if 0 < len(planKeyIds) && !plan.Presence {

@@ -154,6 +154,7 @@ func (self *Sidecar) reconcileOpen() {
 		self.wake()
 		return
 	}
+	self.reconcileStoreIdentity(record.identity.SidecarId)
 
 	identity := record.identity
 	if identity.Generation <= endedGeneration {

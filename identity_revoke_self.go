@@ -74,14 +74,20 @@ func authorityRemoved(authority SidecarAuthority, sidecarId Id) bool {
 }
 
 // Signs and posts this sidecar's SidecarRevoke{removed}, or posts again one an earlier logout kept: what ur logout runs
-// before it removes the client (§5.6). nil once it has landed, or when the verified log holds nothing to revoke;
+// before it removes the client (§5.6). Answers whether the log holds this sidecar removed, by this sign-out or another
+// device's word; false with no error where the verified log never admitted it, so there is nothing to revoke.
 // ErrSidecarLogoutPending while api does not answer; ErrSidecarLogoutUnverified with no verified state; api's or the
 // act's refusal otherwise.
-func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) error {
+func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) (removed bool, err error) {
+	if self.lifecycleState() == SidecarStateRevoked || authorityRemoved(self.authority(), identity.SidecarId) {
+		// nothing is left to say, and no token to say it with: a sign-out an earlier try kept is the one that landed, or
+		// says what another device said first
+		return true, nil
+	}
 	// a sign-out an earlier try kept goes again with its same bytes, never signed anew
 	pendings, err := self.pendingSignOuts(identity.SidecarId)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, pending := range pendings {
 		if _, err := self.postPendingStatement(ctx, pending); err != nil {
@@ -89,13 +95,13 @@ func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) err
 				// refused or past its not_after: dropped, and the log decides below
 				continue
 			}
-			return fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
+			return false, fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
 		}
-		return nil
+		return true, nil
 	}
 	authority := self.authority()
 	if authority == nil || authority.Pin() == nil {
-		return ErrSidecarLogoutUnverified
+		return false, ErrSidecarLogoutUnverified
 	}
 	if refresher, ok := authority.(SidecarAuthorityRefresher); ok {
 		// a sign-out the generation's own repost landed shows here as revoked, and is not signed again
@@ -106,26 +112,26 @@ func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) err
 	admission := authority.Admission(identity.SidecarId)
 	if admission == nil || admission.Row.GetRevokedAt() != 0 {
 		// never admitted, or revoked already: the log holds nothing to revoke
-		return nil
+		return admission != nil, nil
 	}
 	act, err := self.newAct(SidecarActConfirmed)
 	if err != nil {
-		return err
+		return false, err
 	}
 	err = act.Add(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
 		SidecarId: identity.SidecarId.Bytes(),
 		Reason:    bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	testHookBarrier("identity.logout.sign_out.before", identity.SidecarId.String())
 	_, err = act.Run(ctx, nil)
 	testHookBarrier("identity.logout.sign_out.after", identity.SidecarId.String())
 	if errors.Is(err, ErrSidecarActPending) {
-		return fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
+		return false, fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
 	}
-	return err
+	return err == nil, err
 }
 
 // The pending statements that are this sidecar's own sign-out.

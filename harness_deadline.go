@@ -302,6 +302,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	if input.wake {
 		// the agent has worked since the run started, so only what was pinned then is the original
 		self.delivery.checkout, self.delivery.protected, self.delivery.unread = pinned.checkout, pinned.protected, pinned.unread
+		self.delivery.asked = pinned.asked
 	}
 	state.scope, state.laterTaken = nil, 0
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
