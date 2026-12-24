@@ -619,6 +619,20 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 	return client.Call(callCtx, method, params, confirmed, result)
 }
 
+// callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as the prompt may
+// stand, and a terminal without a desktop around it shows the prompt itself.
+func (self *urCli) callDaemonUnlocking(ctx context.Context, method string, params any, result any) error {
+	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+self.settings.CallTimeout)
+	defer cancel()
+	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	defer urUnlockOnTerminal(callCtx, client.DaemonPid())()
+	return client.Call(callCtx, method, params, true, result)
+}
+
 // Prints to stdout, for the person.
 func (self *urCli) printf(format string, args ...any) {
 	fmt.Fprintf(self.stdout, format, args...)

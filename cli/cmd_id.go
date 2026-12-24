@@ -358,7 +358,8 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name: urMethodIdRemove,
+			Name:    urMethodIdRemove,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				client, params, err := groupWriteClient(call)
 				if err != nil {
@@ -491,7 +492,7 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["rm"] == true:
 		params.Name = urOptionString(options, "<name>")
 		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdRemove, params, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodIdRemove, params, true, reply); err != nil {
 			return err
 		}
 		if err := urIdWaiting(cli, reply); err != nil {

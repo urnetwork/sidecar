@@ -344,8 +344,10 @@ type testUrDaemonTarget struct {
 	keyStoreOpens bool
 	unlockPass    []string
 	authKeys      []string
-	logouts       int
-	statusValue   sidecar.SidecarStatus
+	// whether each came from below an agent's program
+	firstEphemerals []bool
+	logouts         int
+	statusValue     sidecar.SidecarStatus
 }
 
 func (self *testUrDaemonTarget) status() (sidecar.SidecarStatus, string) {
@@ -368,12 +370,13 @@ func (self *testUrDaemonTarget) unlock(pass []byte) error {
 
 func (self *testUrDaemonTarget) lock() {}
 
-func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.authKeys = append(self.authKeys, credential.AuthKey)
+	self.firstEphemerals = append(self.firstEphemerals, credential.FirstEphemeral)
 	credential.Erase()
-	return 1, nil
+	return &urEnrollReply{Generation: 1}, nil
 }
 
 func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id) error {
@@ -381,6 +384,10 @@ func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id
 	defer self.stateLock.Unlock()
 	self.logouts += 1
 	return nil
+}
+
+func (self *testUrDaemonTarget) passSet() (bool, error) {
+	return true, nil
 }
 
 func (self *testUrDaemonTarget) changePass(oldPass []byte, newPass []byte) error {
