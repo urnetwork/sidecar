@@ -7441,8 +7441,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1151. **May a person approve, on their computer, what an agent on that same computer asks for?**
     - Statement: asked whether on Windows, Linux and Mac somebody may approve such a request with the computer's own unlock (Windows Hello, Touch ID or their password), the owner chose “Yes, one request at a time” (2026-12-23).
-    - Answer: Yes, in the desktop apps and in `ur`. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission. A person makes a recovery code the same way. A Team's admins can turn it off.
+    - Answer: Yes, in the desktop apps and in `ur`. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, but for the exception below. A person makes a recovery code the same way. A Team's admins can turn it off.
     - Reading (the lead's, not the owner's words): the proof is a kind of its own, called `unlock` and not `presence`, so that a policy and the record can tell the two apart.
+    - Exception (the lead's reading, not the owner's words): the unlock may also allow receiving mail on that computer, for the person's own address. This lasts until mail is turned off (owner decision 1152). The prompt says so and says how to turn it off. It never allows sending. Reason: the owner also wants somebody with `ur` alone to receive mail (owner decision 1148).
+    - Without an unlock (the lead's reading): a computer that has none makes no recovery code. The login still goes through, with a sentence that says what to do.
     - It amends D-SDK-9, by which a computer approved only what another device asked.
     - Reason: somebody who has only a computer couldn't approve what their own agent asks for, such as sending a mail or pushing code.
     - Not built (2026-12-23).
