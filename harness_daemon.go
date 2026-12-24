@@ -435,6 +435,19 @@ func harnessDaemonClosedWork(agent *harnessAgent) *HarnessCloseReply {
 	return &HarnessCloseReply{WorkRunId: agent.Run().Id(), Work: update}
 }
 
+// Why the memory page has nothing to show, by the code the app reads. Any other error is a failed call.
+func harnessMemoryRefusal(err error) error {
+	switch {
+	case errors.Is(err, ErrHarnessPersonOnly), errors.Is(err, ErrHarnessConfigRefused):
+		return &daemonRefusal{code: DaemonRpcNotAllowed, err: err}
+	case errors.Is(err, ErrHarnessConfigNoVault):
+		return &daemonRefusal{code: DaemonRpcNotAvailable, err: err}
+	case errors.Is(err, ErrHarnessMemoryWaiting):
+		return &daemonRefusal{code: DaemonRpcWaiting, err: err}
+	}
+	return err
+}
+
 // The methods over source.
 func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	// the person's own act: confirmed, and no harness process among the caller's ancestors
@@ -453,22 +466,28 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				if !person(ctx, call) || call.Sidecar == nil {
-					return nil, ErrHarnessPersonOnly
+					return nil, harnessMemoryRefusal(ErrHarnessPersonOnly)
 				}
 				params := &HarnessMemoryParams{}
 				if err := harnessDaemonParams(call, params); err != nil {
 					return nil, err
 				}
+				if params.Below != 0 && params.Edit != nil {
+					return nil, ErrHarnessSpecInvalid
+				}
+				var memory *HarnessMemory
+				var err error
 				if params.Below != 0 {
-					if params.Edit != nil {
-						return nil, ErrHarnessSpecInvalid
-					}
-					return call.Sidecar.HarnessMemoryBelow(ctx, params.Below)
+					memory, err = call.Sidecar.HarnessMemoryBelow(ctx, params.Below)
+				} else if params.Edit == nil {
+					memory, err = call.Sidecar.HarnessMemory(ctx)
+				} else {
+					memory, err = call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)
 				}
-				if params.Edit == nil {
-					return call.Sidecar.HarnessMemory(ctx)
+				if err != nil {
+					return nil, harnessMemoryRefusal(err)
 				}
-				return call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)
+				return memory, nil
 			},
 		}, {
 			Name: HarnessDaemonMethodMentor, Network: true, Confirm: true,
@@ -636,7 +655,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					if !origin.Trusted() {
 						return nil, ErrHarnessPersonOnly
 					}
-					agent.Abort()
+					if err := harnessAbortUntilStopped(ctx, agent, origin); err != nil {
+						return nil, err
+					}
 					reply.Disposition = HarnessPromptAborted
 				default:
 					return nil, fmt.Errorf("%w: no mode %q", ErrHarnessSpecInvalid, params.Mode)

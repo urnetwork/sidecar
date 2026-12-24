@@ -116,6 +116,16 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
+	// The network whose store answered that it has no log: nobody started it (identity_network_start.go).
+	networkLogAbsent atomic.Pointer[Id]
+	// The SidecarNetworkStart the host heard last.
+	networkStartTold atomic.Value
+	// The store refused the network the person asked this device to start (NetworkStartRefused).
+	networkStartRefusal atomic.Bool
+	// The SidecarOnlyDevice the host heard last (identity_only_device.go).
+	onlyDeviceTold atomic.Value
+	// What the host heard last of this device's wait to be let in (identity_waiting.go).
+	waitingTold atomic.Value
 	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
 	memberReplicaLock sync.Mutex
 	memberReplica     interface{ Close() }
@@ -135,6 +145,9 @@ type Sidecar struct {
 	// compute_custody.go), made on the first registration. Held as any, as search is: the forwarding leg holds no
 	// matcher.
 	computeCustody atomic.Value
+
+	// Asks the person before a save of what agents follow, nil on an app and ur (harness_save.go).
+	savePresence atomic.Pointer[func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck]
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle

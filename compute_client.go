@@ -819,12 +819,6 @@ func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation
 	}
 }
 
-// Whether the identities name the same network, Sidecar, client and generation.
-func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
-	return current != nil && current.NetworkId == expected.NetworkId && current.SidecarId == expected.SidecarId &&
-		current.ClientId == expected.ClientId && current.Generation == expected.Generation
-}
-
 // Refunds a Stripe lot's unspent part (§9.12): an Owner's or a Billing admin's act, which the daemon takes only
 // confirmed. The balance is read again after it.
 func (self *ComputeClient) Refund(ctx context.Context, lotId Id) (*ComputeRefund, error) {

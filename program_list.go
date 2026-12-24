@@ -211,6 +211,21 @@ type ProgramListShare struct {
 	Host      string    `json:"host"`
 	History   bool      `json:"history"`
 	Created   time.Time `json:"created"`
+	// Whom it was shared with and whom its page signs in now, as ProgramShareView has them.
+	Audience    string `json:"audience"`
+	AudienceNow string `json:"audience_now"`
+	// Its host awaits verification, so nothing answers the link yet.
+	Warning ProgramCommunityServingWarning `json:"warning,omitempty"`
+}
+
+// The rows of a program's page for the member's active shares.
+func programListShares(views []*ProgramShareView) []*ProgramListShare {
+	shares := []*ProgramListShare{}
+	for _, view := range views {
+		shares = append(shares, &ProgramListShare{ProgramId: view.ProgramId, ShareId: view.ShareId, Host: view.Host, History: view.History,
+			Created: view.Created, Audience: view.Audience, AudienceNow: view.AudienceNow, Warning: view.Warning})
+	}
+	return shares
 }
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
@@ -1054,7 +1069,7 @@ func (self *ProgramList) Favorite(ctx context.Context, id Id, favorite bool, con
 	program.Favorite = favorite
 	replaces := version.EntryId
 	ref, err := self.sources.Put(ctx, &ProgramPutArgs{
-		Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true,
+		Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram,
 	})
 	if err != nil {
 		return nil, err
@@ -1159,6 +1174,18 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 				return nil, err
 			}
 			return schedules.List(ctx)
+		},
+		// read for a program's page alone, never for the list
+		Shares: func(ctx context.Context) ([]*ProgramListShare, error) {
+			shares, err := self.ProgramShares()
+			if err != nil {
+				return nil, err
+			}
+			views, err := shares.Shares(ctx, Id{})
+			if err != nil {
+				return nil, err
+			}
+			return programListShares(views), nil
 		},
 		Agents:        self.programListAgents,
 		refineSetting: self.programRefineSetting,

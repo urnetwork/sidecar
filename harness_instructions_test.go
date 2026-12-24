@@ -146,6 +146,17 @@ func TestHarnessStandingInstructionsSignedVault(t *testing.T) {
 // is read-only and has no consent from the vault owner.
 func newTestHarnessInstructionsReadOnly(t *testing.T) (*testSafetyApprovalWorld, *Sidecar, testConfigDevice) {
 	t.Helper()
+	world, core, device := newTestHarnessInstructionsUnconsented(t, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	if !configRowReadOnly(world.config.log.State().SidecarRow(device.sidecarId)) {
+		t.Fatal("the fixture was not a read-only device")
+	}
+	return world, core, device
+}
+
+// The same device with other capabilities: admitted by somebody else and never consented by its member, so it approves
+// nothing.
+func newTestHarnessInstructionsUnconsented(t *testing.T, capabilities uint32) (*testSafetyApprovalWorld, *Sidecar, testConfigDevice) {
+	t.Helper()
 	const content = `{"version":1,"instructions":"Owner's standing instructions."}`
 	world := newTestSafetyApprovalWorld(t, content)
 	// A segment gives the shared read an object to receipt before decryption.
@@ -156,14 +167,13 @@ func newTestHarnessInstructionsReadOnly(t *testing.T) (*testSafetyApprovalWorld,
 		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{adminMemberId.Bytes()},
 	})
 	device := net.device("instructions read-only device", net.ownerMemberId)
-	net.admitDevice(admin, device, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	net.admitDevice(admin, device, capabilities)
 	authority, err := NewMemberHarnessConfigAuthority(net.log.State())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !configRowReadOnly(net.log.State().SidecarRow(device.sidecarId)) || authority.ConfigWriter(device.sidecarId, device.memberId) ||
-		authority.ApprovalCapable(device.sidecarId) {
-		t.Fatal("the fixture was not an unconsented, read-only device of the vault owner")
+	if authority.ConfigWriter(device.sidecarId, device.memberId) || authority.ApprovalCapable(device.sidecarId) {
+		t.Fatal("the fixture was not an unconsented device of the vault owner")
 	}
 
 	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
