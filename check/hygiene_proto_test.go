@@ -300,6 +300,15 @@ func releaseRewritePath(content string, modulePath string, suffix string) string
 	return releaseRewriteSubpackages(releaseRewriteExact(content, modulePath, suffix), modulePath, suffix)
 }
 
+// build/all/run.sh's sidecar_cli_restore_paths: cli is never tagged, so its own quoted paths go back to it after the
+// root's pass. One followed by anything but a slash or the closing quote stays as that pass left it.
+func releaseRestoreCliPaths(content string, suffix string) string {
+	for _, end := range []string{`"`, "/"} {
+		content = strings.ReplaceAll(content, `"`+sidecarBasePath+suffix+"/cli"+end, `"`+sidecarBasePath+"/cli"+end)
+	}
+	return content
+}
+
 // build/all/run.sh's go_edit_require: the exact quoted path, wherever it stands.
 func releaseRewriteExact(content string, modulePath string, suffix string) string {
 	return strings.ReplaceAll(content, `"`+modulePath+`"`, `"`+modulePath+suffix+`"`)
@@ -321,7 +330,7 @@ func releaseRewriteSubpackages(content string, modulePath string, suffix string)
 
 // build/all/run.sh's rewrites of one .go file or Makefile of this repository, in its order.
 // sidecar_release_edit runs over the whole tree: smtpproof's subpackage pass, before the root's so that
-// smtpproof's paths take its own tag; the root's, connect's, glog's and quic-go's paths; then coretest's
+// smtpproof's paths take its own tag; the root's, after which cli's own go back; connect's, glog's and quic-go's paths; then coretest's
 // subpackage pass, before operator-core's. Below smtpproof/, smtpproof_release_edit then runs the
 // exact pass of each module path it requires, and below cli/ and mlsinterop/ sidecar_cli_release_edit
 // does the same, which can still reach smtpproof's exact path there. relativePath is the file's slash
@@ -330,6 +339,7 @@ func releaseRewriteRepository(content string, relativePath string, suffix string
 	smtpproofPath := sidecarBasePath + "/smtpproof"
 	content = releaseRewriteSubpackages(content, smtpproofPath, suffix)
 	content = releaseRewritePath(content, sidecarBasePath, suffix)
+	content = releaseRestoreCliPaths(content, suffix)
 	content = releaseRewritePath(content, connectBasePath, suffix)
 	content = releaseRewritePath(content, glogBasePath, suffix)
 	content = releaseRewritePath(content, quicGoBasePath, suffix)

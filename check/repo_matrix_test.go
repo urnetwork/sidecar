@@ -39,7 +39,7 @@ type repoEvidence struct {
 // §4.2's requirements, §4.13's decisions and §4.14's questions.
 var repoMatrix = map[string][]repoEvidence{
 	"R-REPO-1": {
-		{path: "cli/main.go"}, {path: "sidecar.go"},
+		{path: "cli/ur/main.go"}, {path: "sidecar.go"},
 		{rule: "server, sdk, sn or an unlisted module in a leg's go list -deps"},
 		{rule: "a client package importing a <svc>service"},
 	},
@@ -49,7 +49,7 @@ var repoMatrix = map[string][]repoEvidence{
 		{rule: "server, sdk, sn or an unlisted module in a leg's go list -deps"},
 	},
 	"R-REPO-3": {
-		{path: "go.mod"}, {path: "sidecar.go"}, {path: "protocol"}, {path: "cli/main.go"},
+		{path: "go.mod"}, {path: "sidecar.go"}, {path: "protocol"}, {path: "cli/ur/main.go"},
 		{rule: "the root importing a package of this module other than protocol and protocol/bridge"},
 	},
 	"R-REPO-4": {
@@ -98,7 +98,7 @@ var repoMatrix = map[string][]repoEvidence{
 		{rule: "protocol beyond std, protobuf and protocol/bridge, or protocol/bridge beyond std and protobuf"},
 		{rule: "device beyond connect and protocol/bridge (§4.4, D-SDK-20)"},
 		{rule: "the root module requiring any module of this repository"},
-		{rule: "a package beside cli's or mlsinterop's own, or a file naming one, which the release's rewrite would break (§4.9)"},
+		{rule: "a package beside mlsinterop's own, or a file naming mlsinterop or cli so that the release's rewrite would break it (§4.9)"},
 	},
 	"D-REPO-3": {
 		{path: "host_service.go"},
@@ -136,7 +136,7 @@ var repoMatrix = map[string][]repoEvidence{
 		{rule: "the ios_extension legs compiling a root or protocol file their list does not name, or linking any other package of this repository but device and protocol/bridge (D-SDK-20, DESIGN-DETAILS 4.2.3)"},
 	},
 	"D-REPO-11": {
-		{path: "cli/main.go"},
+		{path: "cli/ur/main.go"},
 		{rule: "a module outside §4.7's table, or one no leg reads"},
 		{rule: "server, sdk, sn or an unlisted module in a leg's go list -deps"},
 		{rule: "the ios_extension legs compiling a root or protocol file their list does not name, or linking any other package of this repository but device and protocol/bridge (D-SDK-20, DESIGN-DETAILS 4.2.3)"},
@@ -458,7 +458,7 @@ func TestDRepo12PreCeremonyEvidenceExpires(t *testing.T) {
 	design := repoReleaseIntegrityHeading + " " + repoReleaseSigningNoKeys(rsaKeyUrl) + "\n\n" + repoReleaseSigningProposal + "\n"
 	const pin = "package sidecar\n\nconst computePolicyReleaseKeys = \"\"\n"
 	const witness = "package sidecar\n\nimport \"testing\"\n\nfunc " + repoReleaseWitnessTest + "(t *testing.T) {}\n"
-	const command = "package main\n\nfunc init() {\n\tregisterUrCommand(&urCommand{name: \"release\", usage: \"ur release verify <dir>\", run: runUrReleaseVerify})\n}\n"
+	const command = "package cli\n\nfunc init() {\n\tregisterUrCommand(&urCommand{name: \"release\", usage: \"ur release verify <dir>\", run: runUrReleaseVerify})\n}\n"
 	for _, layout := range []string{"development", "release"} {
 		modulePath := "."
 		if layout == "release" {
@@ -478,7 +478,7 @@ func TestDRepo12PreCeremonyEvidenceExpires(t *testing.T) {
 			{"ML-DSA key", filepath.Join(modulePath, "RELEASE-KEY.mldsa"), "published key", "release-signing path RELEASE-KEY.mldsa is present"},
 			{name: "signing program removed", finding: "release-signing path cmd/ur-sign/main.go is absent"},
 			{name: "release verify file removed", finding: "release-signing path cli/cmd_release_verify.go is absent"},
-			{"release verify command removed", "cli/cmd_release_verify.go", "package main\n", "cli/cmd_release_verify.go does not declare the release command"},
+			{"release verify command removed", "cli/cmd_release_verify.go", "package cli\n", "cli/cmd_release_verify.go does not declare the release command"},
 			{"release command in another file", "cli/cmd_other.go", command, "cli/cmd_other.go declares the release command"},
 			{"test-only command", "cli/cmd_other_test.go", command, ""},
 		} {
@@ -488,7 +488,7 @@ func TestDRepo12PreCeremonyEvidenceExpires(t *testing.T) {
 			fixture.write(repoOwnerDecisionsPath, ownerDecision)
 			fixture.write(pinPath, pin)
 			fixture.write(witnessPath, witness)
-			fixture.write("cli/commands.go", "package main\n")
+			fixture.write("cli/commands.go", "package cli\n")
 			if plant.name != "signing program removed" {
 				fixture.write(filepath.Join(modulePath, "cmd", "ur-sign", "main.go"), "package main\n")
 			}
