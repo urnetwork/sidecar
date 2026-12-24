@@ -50,7 +50,8 @@ type DaemonKeychainStartOverReply struct {
 // keychain.start_over.take_back's params: the old device's recovery code or the pass its keychain had, exactly one of
 // them. The newest of the network's old devices that it opens comes back. The refusals are the core's own errors:
 // ErrSidecarStartOverNothingKept where nothing is kept, ErrSidecarStartOverAdmitted once the new device was let in,
-// ErrSidecarStartOverUnchecked while the network's log can't be read, ErrSidecarStartOverRevoked for a revoked old device,
+// ErrSidecarStartOverUnchecked while the network's log can't be read, ErrSidecarStartOverMachines while the new device has
+// cloud computers or servers that nothing could stop afterwards, ErrSidecarStartOverRevoked for a revoked old device,
 // ErrRecoveryCopyKey and ErrSidecarPassRefused for a wrong code and pass, ErrSidecarPassLimited after too many of them, and
 // ErrRecoveryCopyAbsent and ErrSidecarStartOverNoPass where the old device had none.
 type DaemonKeychainTakeBackParams struct {

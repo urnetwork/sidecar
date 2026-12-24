@@ -8,7 +8,11 @@
 // Only a new device that nobody let in may go for it. While one is in place the network's log is read to its tip first:
 // where it names that device admitted the start over stands, and where it can't be read the act waits. On Community a new
 // device starts a log of its own and is in it from the first entry, which says nothing until another device is in it too.
-// And a log that only the old device held admitted nobody since. Then:
+// And a log that only the old device held admitted nobody since.
+//
+// The log of a device that started its own goes with it, and so do the keys it keeps for the cloud. A cloud computer that
+// it made would go on running, and costing money, where no device of the person's lists it or can stop it. So the act waits
+// until the new device has none, and no server in its log either. Then:
 //
 //	1. sidecar.json drops the new device's record: the network waits for its new device, as before the login.
 //	2. Its generation stops and api removes its client. Where api doesn't answer, 1 is undone and nothing has changed.
@@ -126,7 +130,7 @@ func (self *Sidecar) logWentWithKeptDevice(networkId Id) bool {
 // Takes back this network's newest start over that secret opens, for the person whose old device it is: signIn is the
 // host's own. The host must supply the person's app or terminal confirmation and refuse a caller with a harness ancestor.
 // The old device comes back as it was, and what the new one stored here is gone with it. ErrSidecarStartOverAdmitted once
-// the new one was let in.
+// the new one was let in, ErrSidecarStartOverMachines while it has cloud computers or servers.
 //
 // Once the new device is out, this Sidecar is closed, whatever the answer (Closed): the host opens another one for the
 // network, as at a restart.
@@ -166,7 +170,7 @@ func (self *Sidecar) takeBackStartOver(ctx context.Context, secret *SidecarKeptD
 	defer kept.opened.close()
 
 	if replacement != nil {
-		if err := self.requireTakeBackAllowed(replacement.SidecarId, kept.record.SidecarId); err != nil {
+		if err := self.requireTakeBackAllowed(*networkId, replacement.SidecarId, kept.record.SidecarId); err != nil {
 			return nil, err
 		}
 		if err := self.instance.dropReplacement(*networkId, replacement.SidecarId, func() error { return self.checkStartOverContext(ctx) }); err != nil {
@@ -222,24 +226,25 @@ func (self *Sidecar) unadmittedReplacement(ctx context.Context, networkId Id) (*
 			return nil, ErrSidecarStartOverUnchecked
 		}
 	}
-	if err := self.requireTakeBackAllowed(record.SidecarId, Id{}); err != nil {
+	if err := self.requireTakeBackAllowed(networkId, record.SidecarId, Id{}); err != nil {
 		return nil, err
 	}
 	return &record, nil
 }
 
 // nil if the verified state doesn't name newSidecarId admitted, now or before a revocation, nor oldSidecarId revoked, or
-// if there is no log left to name them. oldSidecarId is zero while it is not known yet.
-func (self *Sidecar) requireTakeBackAllowed(newSidecarId Id, oldSidecarId Id) error {
+// if there is no log left to name them, and if the new device has no machine that would be left alone. An authority that
+// can't say whether there is one stops the act too. oldSidecarId is zero while it is not known yet.
+func (self *Sidecar) requireTakeBackAllowed(networkId Id, newSidecarId Id, oldSidecarId Id) error {
 	if self.lifecycleState() == SidecarStateRevoked {
 		return ErrSidecarRevoked
 	}
 	authority := self.authority()
 	if authority == nil {
-		if networkId := self.enrolledNetworkId(); networkId != nil && self.logWentWithKeptDevice(*networkId) {
-			return nil
+		if !self.logWentWithKeptDevice(networkId) {
+			return ErrSidecarStartOverUnchecked
 		}
-		return ErrSidecarStartOverUnchecked
+		return self.requireNoCloudComputers(networkId)
 	}
 	if self.startOverStands(authority, newSidecarId) {
 		return ErrSidecarStartOverAdmitted
@@ -247,7 +252,55 @@ func (self *Sidecar) requireTakeBackAllowed(newSidecarId Id, oldSidecarId Id) er
 	if old := authority.Admission(oldSidecarId); old != nil && old.Row.GetRevokedAt() != 0 {
 		return ErrSidecarStartOverRevoked
 	}
+	// the network's own log, which another device started, stays with the machines in it
+	if foundedAlone(authority, newSidecarId) {
+		reader, ok := authority.(interface {
+			hasTaggedDevices() (tagged bool, read bool)
+		})
+		if !ok {
+			return ErrSidecarStartOverUnchecked
+		}
+		tagged, read := reader.hasTaggedDevices()
+		if !read {
+			return ErrSidecarStartOverUnchecked
+		}
+		if tagged {
+			return ErrSidecarStartOverMachines
+		}
+	}
+	return self.requireNoCloudComputers(networkId)
+}
+
+// Refuses while the device in place keeps the credential of a cloud computer: the app lists what it has one for, and stops
+// it with it. A cloud computer that is stopped and not removed counts, for its disk still costs money.
+func (self *Sidecar) requireNoCloudComputers(networkId Id) error {
+	credentials, err := self.instance.secrets(networkId, sidecarCoreSecretsNamespace).List(cloudCredentialRecordPrefix)
+	if err != nil {
+		return err
+	}
+	if len(credentials) != 0 {
+		return ErrSidecarStartOverMachines
+	}
 	return nil
+}
+
+// ConfigState.hasTaggedDevices of the log as this authority has read it.
+func (self *ConfigAuthority) hasTaggedDevices() (tagged bool, read bool) {
+	return self.client.State().hasTaggedDevices()
+}
+
+// Whether a server or an agents' cloud computer stands in the log. An ephemeral device without a tag, a browser's page
+// for one, is no machine to stop: it ends by itself. read is false while no state was read, which says nothing of either.
+func (self *ConfigState) hasTaggedDevices() (tagged bool, read bool) {
+	if self == nil {
+		return false, false
+	}
+	for _, row := range self.sidecars {
+		if len(row.GetTagIds()) != 0 && configAdmissionStands(row, self.TimeMs()) {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // Stops what runs of a new device whose record is out, and removes the client that its files here name, one an

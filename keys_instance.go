@@ -47,8 +47,8 @@ var (
 	// A deleted account's network is not all gone from this device yet: it does not open again, and the next start of
 	// the instance goes on erasing it.
 	ErrSidecarErasePending = errors.New("the deleted network's data is not all erased yet; the next start goes on with it")
-	// The network is waiting for a fresh enrollment after a confirmed loss.
-	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
+	// The network waits for its new device after a confirmed loss. The text says what helps: a logout is refused with it too.
+	ErrSidecarStartOverPending = errors.New("this network waits for its new device after starting over: set this device up again in it, or take the start over back")
 	// Nothing of a start over of this network is kept: there was none, or it stands since the new device's admission.
 	ErrSidecarStartOverNothingKept = errors.New("no old device of this network is kept here: it was never started over, or another device has let the new one in since")
 	// The old device's keychain had no pass, so only its member's recovery code opens it.
@@ -59,6 +59,8 @@ var (
 	ErrSidecarStartOverUnchecked = errors.New("whether the new device has been let into this network could not be checked: try again once this device is online")
 	// The network's log shows the old device revoked, so it would come back to nothing.
 	ErrSidecarStartOverRevoked = errors.New("the old device was revoked in this network, so it can't come back")
+	// The new device has cloud computers or servers in its log, which nothing here could list or stop once it is gone.
+	ErrSidecarStartOverMachines = errors.New("this device has cloud computers or servers that only it can stop: remove them first, then take the start over back")
 	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
 	ErrSidecarStartOverCommitPending = errors.New("the start-over commit needs the state store reopened")
 )

@@ -285,6 +285,14 @@ type startOverTestAuthority struct {
 	atRefresh atomic.Pointer[func()]
 	// the device whose own log this is, while no other is in it
 	founderId atomic.Pointer[Id]
+	// a server or a cloud computer is in the log
+	tagged atomic.Bool
+	// the log can't say whether one is
+	taggedUnread atomic.Bool
+}
+
+func (self *startOverTestAuthority) hasTaggedDevices() (tagged bool, read bool) {
+	return self.tagged.Load(), !self.taggedUnread.Load()
 }
 
 func (self *startOverTestAuthority) foundedAlone(sidecarId Id) bool {
@@ -629,7 +637,14 @@ func TestStartOverRemovalGoesOnAfterAFailure(t *testing.T) {
 func TestStartOverGoesWithTheLogout(t *testing.T) {
 	world := newStartOverTestWorld(t)
 	world.confirm(t)
-	requireError(t, world.sidecar.Logout(t.Context()), ErrSidecarStartOverPending)
+	err := world.sidecar.Logout(t.Context())
+	requireError(t, err, ErrSidecarStartOverPending)
+	// ur prints the refusal as it is, so it names both ways on
+	for _, way := range []string{"set this device up again", "take the start over back"} {
+		if !strings.Contains(err.Error(), way) {
+			t.Errorf("the refused logout says %q", err)
+		}
+	}
 	world.requireRetained(t)
 	if err := world.enroll(); err != nil {
 		t.Fatal(err)
