@@ -59,13 +59,18 @@ var (
 	errHeadCheckPeerUnresolved = errors.New("head check: peer not resolved")
 )
 
-// What HeadCheck's transport runs on for one network. Every field but Random is required.
+// What HeadCheck's transport runs on for one network. Stop, Candidates and Identity are required.
 type HeadCheckEnv struct {
 	// The network's stops and head check state, which hold its HeadCheckSources (PROTO-M2-04). One per
 	// network, outliving each client generation's dispatcher.
 	Stop *HeadStopState
 	// The admitted sidecars a round picks from, as this device's state holds them (§6.4's round row).
 	Candidates func() []HeadCheckCandidate
+	// Asks ready at once, and again after each change of what Candidates and the peer state read, until it answers
+	// true, which this answers too; false once ctx ends. A start's round that found no one to pick waits on it: the
+	// transport may attach before this device's state has loaded, or while no other sidecar is admitted yet. Nil
+	// leaves such a start to the next round.
+	AwaitCandidates func(ctx context.Context, ready func() bool) bool
 	// A sidecar's identity as api holds it: SidecarApi.GetIdentity with no page. Its binding counts only
 	// once it verifies and its identity key is the admission's.
 	Identity func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error)
