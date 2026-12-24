@@ -20921,7 +20921,9 @@ k approvers  a rule asking for k needs k decisions with one request_sha256 from 
              where no owner or sponsor stands, D-ACL-23), as the authorization log's quorum counts them
              (owner decision 349); an Owner's or Admin's decision the rule does not name only meets §8.6's
              admin clause where that applies, never one of the k (owner decision 471); the budget is the
-             smallest uses, the expiry the earliest not_after
+             smallest uses, the expiry the earliest not_after; an approval whose device or presence decision was
+             signed by a device revoked, or no longer consented, before a use was filed counts for nothing: the
+             request waits again, and its approver's other devices list it again, under a k of 1 too
 multi-use    a decision with uses > 1 binds a template, a CanonicalAction with scope = true whose non-empty
              fields every use equals, recipients a subset, and the fields its kind binds too, set or empty: an
              egress_change's require_default_egress, so a template that leaves it empty covers only uses that
