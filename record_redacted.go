@@ -104,6 +104,7 @@ type recordRedactedPartKey struct {
 	count      int
 }
 
+// The replacements read so far of one part's pieces, which stand for the part only once every piece has one.
 type recordRedactedPart struct {
 	rows []*recordRedactedRow
 }

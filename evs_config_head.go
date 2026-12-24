@@ -113,15 +113,19 @@ type EvsConfigHeadSettings struct {
 	// The heads kept after they are answered, newest first out last, their files on disk: 2, the bases a ConfigClient
 	// keeps rows for, its current and previous. Non-positive keeps none.
 	HeadCacheCount int
+	// The heads kept in the device's store for a restart with the store away (evs_config_head_kept.go): 2, as in memory.
+	// Non-positive keeps none.
+	KeptHeadCount int
 }
 
-// 64 records a read, 262,144 files and 256 MiB a head, 2 heads kept.
+// 64 records a read, 262,144 files and 256 MiB a head, 2 heads kept in memory and 2 over a restart.
 func DefaultEvsConfigHeadSettings() *EvsConfigHeadSettings {
 	return &EvsConfigHeadSettings{
 		PushReadCount:    64,
 		HeadMaxFileCount: 262144,
 		HeadMaxByteCount: 256 * 1024 * 1024,
 		HeadCacheCount:   2,
+		KeptHeadCount:    2,
 	}
 }
 
@@ -130,6 +134,10 @@ type EvsConfigHeadReaderArgs struct {
 	// The network's config repo, the one its Genesis names, on the network's EvsClient: its verifier's Config judges
 	// each push, its Gkm opens the repo and its pins hold the main ref's.
 	Repo *EvsRepo
+	// Keeps the heads bases name over a restart, and answers them while the store's holder is away
+	// (evs_config_head_kept.go): for the reader the device's own policy is read through, and for no reader made for
+	// one errand.
+	KeepHeads bool
 	// Nil for DefaultEvsConfigHeadSettings.
 	Settings *EvsConfigHeadSettings
 }
@@ -218,6 +226,12 @@ type EvsConfigHeadReader struct {
 	stateLock sync.Mutex
 	// most recently answered last
 	cachedHeads []*evsConfigCachedHead
+
+	// whether heads are kept over a restart, and the newest this reader kept, under keptLock, which orders the writes
+	keepHeads   bool
+	keptLock    sync.Mutex
+	keptVersion uint64
+	keptChain   [sha256.Size]byte
 }
 
 var _ ConfigHeadAnchorReader = (*EvsConfigHeadReader)(nil)
@@ -235,7 +249,7 @@ func NewEvsConfigHeadReader(args *EvsConfigHeadReaderArgs) (*EvsConfigHeadReader
 	if settings.PushReadCount <= 0 {
 		return nil, errors.New("evs config head reader: no push records a read")
 	}
-	return &EvsConfigHeadReader{repo: args.Repo, settings: settings, turn: make(chan struct{}, 1)}, nil
+	return &EvsConfigHeadReader{repo: args.Repo, settings: settings, keepHeads: args.KeepHeads, turn: make(chan struct{}, 1)}, nil
 }
 
 // A locally held verified head for an offline policy test.
@@ -270,7 +284,7 @@ func (self *EvsConfigHeadReader) CurrentConfigHeadTip(ctx context.Context) (*Con
 	if tip.Version == 0 {
 		return position, nil
 	}
-	position.Head, err = self.ReadConfigHead(ctx, tip.Version, tip.Chain[:])
+	position.Head, err = self.read(ctx, tip.Version, tip.Chain[:], nil)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +324,11 @@ func (self *EvsConfigHeadReader) cacheHead(configVersion uint64, chain [sha256.S
 
 // ConfigHeadReader: see the file header for what each answer means.
 func (self *EvsConfigHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
-	return self.read(ctx, configVersion, configHeadSha256, nil)
+	head, err := self.read(ctx, configVersion, configHeadSha256, nil)
+	if err == nil {
+		self.keepHead(configVersion, [sha256.Size]byte(configHeadSha256), head)
+	}
+	return head, err
 }
 
 // ConfigHeadAnchorReader: ReadConfigHead's answers for the head the base a reader starts at names, its pushes after
@@ -323,7 +341,11 @@ func (self *EvsConfigHeadReader) ReadConfigHeadAtAnchor(ctx context.Context, con
 	if configRepoId, err := IdFromBytes(anchor.Genesis().GetConfigRepoId()); err != nil || configRepoId != self.repo.repoId {
 		return nil, fmt.Errorf("%w: the repo read is not the config repo the anchor's genesis names", ErrConfigHeadUnavailable)
 	}
-	return self.read(ctx, configVersion, configHeadSha256, anchor)
+	head, err := self.read(ctx, configVersion, configHeadSha256, anchor)
+	if err == nil {
+		self.keepHead(configVersion, [sha256.Size]byte(configHeadSha256), head)
+	}
+	return head, err
 }
 
 // One read of the head at configVersion: at an anchor when anchor is set, else judged at each push's own pin.
@@ -353,6 +375,14 @@ func (self *EvsConfigHeadReader) read(ctx context.Context, configVersion uint64,
 		head, err := self.readWithTurn(ctx, configVersion, named, anchor)
 		if errors.Is(err, ErrEvsReadStale) && staleCount < self.repo.client.settings.ReadStaleRetryCount {
 			continue
+		}
+		if anchor == nil && errors.Is(err, ErrEvsHolderOffline) {
+			// the head this device verified before it started again, while the holder of the log is away
+			if kept, keptErr := self.readKeptHead(configVersion, named); keptErr == nil {
+				head, err = kept, nil
+			} else if !errors.Is(keptErr, ErrSidecarStoreAbsent) {
+				self.repo.client.log.Warningf("[evs]the config head kept at version %d does not read: %v", configVersion, keptErr)
+			}
 		}
 		if err != nil {
 			return nil, err

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/mail"
 	"net/netip"
 	"slices"
@@ -42,6 +43,7 @@ var (
 // so its state is guarded.
 type mailSubmissionSession struct {
 	server *MailSubmissionServer
+	conn   net.Conn
 	client netip.Addr
 
 	stateLock  sync.Mutex
@@ -54,7 +56,7 @@ type mailSubmissionSession struct {
 
 // A session on conn.
 func newMailSubmissionSession(server *MailSubmissionServer, conn *smtp.Conn) *mailSubmissionSession {
-	return &mailSubmissionSession{server: server, client: mailImapClient(conn.Conn())}
+	return &mailSubmissionSession{server: server, conn: conn.Conn(), client: mailImapClient(conn.Conn())}
 }
 
 var (
@@ -86,6 +88,7 @@ func (self *mailSubmissionSession) Auth(mechanism string) (sasl.Server, error) {
 		if matched < 0 {
 			return smtp.ErrAuthFailed
 		}
+		self.server.apps.signedIn(DaemonLocalSubmission, accounts[matched].NetworkId, self.conn)
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.account = accounts[matched]
