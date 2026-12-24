@@ -466,6 +466,46 @@ func TestStorageHolderKeepsItsNameAcrossAStartWithoutIt(t *testing.T) {
 	}
 }
 
+// A config follow that failed while the store's holder was away waits out a retry that doubles up to an hour, and what the
+// device writes waits for the state it verifies. The holder's first answer after a failure asks for the follow at once.
+// An answer after another, or the first one ever, asks for none.
+func TestStorageHolderAnsweringAgainFollowsTheConfig(t *testing.T) {
+	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	if handle := device.RefreshCurrentStore(); handle.Mode != StorageModeNetwork {
+		t.Fatalf("the store in use: %+v", handle)
+	}
+	store := device.storageRemoteInUse()
+	if store == nil {
+		t.Fatal("the store in use is not dialed")
+	}
+	client := &ConfigClient{wake: make(chan struct{}, 1)}
+	device.configFollower.Store(&SidecarConfigFollower{
+		sidecar: device, client: client, state: NewMonitorValue(SidecarConfigFollowerCatchingUp),
+	})
+	for _, step := range []struct {
+		name  string
+		fails bool
+		asks  int
+	}{
+		{name: "the first answer"},
+		{name: "one after a failure", fails: true, asks: 1},
+		{name: "the next one"},
+		{name: "one after another failure", fails: true, asks: 1},
+	} {
+		if step.fails {
+			store.noteFailed(ErrStorageHolderOffline)
+		}
+		store.noteAnswered()
+		if asks := len(client.wake); asks != step.asks {
+			t.Errorf("%s asked for %d follows, want %d", step.name, asks, step.asks)
+		}
+		for len(client.wake) > 0 {
+			<-client.wake
+		}
+	}
+}
+
 // A typed refusal through either facade can move the selection only where the tier permits it.
 func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) {
 	evsMoved, err := proto.Marshal(&protocol.EvsRefusalReply{
