@@ -248,6 +248,12 @@ func sidecarRemoveAnswered(err error) bool {
 	return apiErr.Status < http.StatusInternalServerError
 }
 
+// Whether err is api's refusal of the token a call went with.
+func sidecarBearerRefused(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized
+}
+
 // Posts one pending remove to api, dropping it once api answers; a stale revocation's is re-checked first, and dropped
 // unposted where its Worker holds a leaf again. An error means api did not answer or the re-check did not run, and it
 // stays.
@@ -310,8 +316,7 @@ func (self *Sidecar) removeReplacedClient(ctx context.Context, byJwt string) err
 	if err == nil {
 		return nil
 	}
-	apiErr := &SidecarApiError{}
-	if !sidecarRemoveAnswered(err) && !(errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized) {
+	if !sidecarRemoveAnswered(err) && !sidecarBearerRefused(err) {
 		return err
 	}
 	self.log.Infof("[identity]api refused the removal of the previous client, and the reaper will remove it: %s", err)

@@ -2,7 +2,10 @@
 
 package sidecar
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // A device's own sign-out is a SidecarRevoke, which the device can read in the log while its logout still runs or by a
 // check that ends after it. Either way it is Unenrolled with no reason once the logout is over, never Revoked for good
@@ -28,5 +31,72 @@ func TestLogoutEndsUnenrolledWhateverItReadOfItsRevocation(t *testing.T) {
 	world.sidecar.enterRevoked(1, identity.SidecarId)
 	if status := world.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != "" {
 		t.Errorf("a check that ended after the logout left the device %s %s", status.State, status.Reason)
+	}
+}
+
+// Waits until the generation number runs, 0 for none.
+func awaitTestRunningGeneration(sidecar *Sidecar, number int64) {
+	for {
+		running, changed := sidecar.runningGenerationNumber.Get()
+		if running == number {
+			return
+		}
+		<-changed
+	}
+}
+
+// api ends a removed device's client on the log's entry and refuses its token from then on. A device that another device
+// removed, or whose own sign-out landed while its answer was lost, is wiped by its logout all the same: the refusal
+// says the client is gone, and a kept sign-out has nothing left to say. A device the log never removed keeps everything.
+func TestLogoutWipesADeviceTheLogHoldsRemoved(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// a logout whose sign-out's answer was lost came first
+		lost    bool
+		removed bool
+	}{
+		{name: "another device removed it", removed: true},
+		{name: "its own sign-out landed unheard", lost: true, removed: true},
+		{name: "never admitted"},
+	} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestRunningGeneration(world.sidecar, 1)
+		<-world.sidecar.runningGeneration().pendingDone
+		identity := world.sidecar.currentIdentity()
+		byJwt, err := loadSidecarByJwt(world.sidecar.currentCoreSecrets())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.lost {
+			world.installAuthority(t, testAdmissionRow(identity.SidecarId, 0))
+			world.api.setDeltaAnswers("lost")
+			if err := world.sidecar.Logout(t.Context()); !errors.Is(err, ErrSidecarLogoutPending) {
+				t.Fatalf("%s: the first logout: %v", c.name, err)
+			}
+		}
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.goneBearers = map[string]bool{byJwt: true}
+		}()
+		if !c.removed {
+			world.installAuthority(t, nil)
+			if err := world.sidecar.Logout(t.Context()); err == nil || world.sidecar.currentIdentity() == nil {
+				t.Errorf("%s: a device whose token alone api refuses signed out: %v", c.name, err)
+			}
+			continue
+		}
+		world.installAuthority(t, testAdmissionRow(identity.SidecarId, 12))
+		world.sidecar.enterRevoked(1, identity.SidecarId)
+		awaitTestRunningGeneration(world.sidecar, 0)
+		if err := world.sidecar.Logout(t.Context()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || world.sidecar.currentIdentity() != nil {
+			t.Errorf("%s: the logout left %d network files", c.name, len(files))
+		}
 	}
 }

@@ -13,7 +13,9 @@
 // goes once more, and holds nothing up: the sign-out in the log ends every client the device was ever bound to, and a
 // device that waited for that one token's answer could keep its keys for as long as api has none for it. A generation a
 // confirmed rejection already ended has no client to remove, and no token to post with, so its state is wiped at once,
-// and its devices see it revoked only when another device revokes it as lost.
+// and its devices see it revoked only when another device revokes it as lost. Nor has a device the log holds removed,
+// by another device or by a sign-out whose answer was lost: api ended its client on that entry and refuses its token, so
+// nothing more is posted, and the refusal ends the removal.
 // Nothing here names a connect type, so it builds on every leg.
 
 package sidecar
@@ -65,7 +67,8 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	}
 	if record != nil && self.clientLive() {
 		// the sign-out lands before the client goes, and it needs that client's token to post
-		if err := self.signOut(ctx, record.identity); err != nil {
+		removed, err := self.signOut(ctx, record.identity)
+		if err != nil {
 			return err
 		}
 		// the removal of a sign-out an earlier logout signed, whose statement landed just now, and a replaced client's
@@ -81,7 +84,8 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			testHookBarrier("identity.logout.remove.before", record.identity.SidecarId.String())
 			err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, record.identity.ClientId)
 			testHookBarrier("identity.logout.remove.after", record.identity.SidecarId.String())
-			if err != nil {
+			// with its removal in the log, a client whose token api refuses is gone already
+			if err != nil && !(removed && sidecarBearerRefused(err)) {
 				return err
 			}
 		}
