@@ -237,6 +237,53 @@ func TestStorageDialHolderLinkAwayPath(t *testing.T) {
 	}
 }
 
+// After a long sleep of the holder the redials stand ten minutes apart. Somebody who then asks for what only the holder
+// has brings them to 1 s, doubling to 30 s, for as long as they go on asking and a minute past it, asking often bringing
+// none forward; then the long schedule goes on where it stood. Nobody waits for a call that is not marked.
+func TestStorageDialHolderLinkRedialsSoonWhileSomebodyWaits(t *testing.T) {
+	clock := newTestArmedClock()
+	dialed := make(chan struct{}, 64)
+	link, err := NewStorageHolderLink(&StorageHolderLinkArgs{Clock: clock, Dial: func(context.Context, protocol.StoreOpenKind) (net.Conn, error) {
+		defer func() { dialed <- struct{}{} }()
+		return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	redialsAfter := func(waits ...time.Duration) {
+		t.Helper()
+		for _, wait := range waits {
+			clock.awaitArmed(t, wait)
+			clock.advance(wait)
+			testSocketAwait(t, dialed, "a redial")
+		}
+	}
+	link.Await()
+	if _, err := link.Dial(t.Context(), protocol.StoreOpenKind_STORE_OPEN_HTTP); !errors.Is(err, ErrStorageHolderOffline) {
+		t.Fatal(err)
+	}
+	testSocketAwait(t, dialed, "the first dial")
+	redialsAfter(30*time.Second, time.Minute, 2*time.Minute, 4*time.Minute, 8*time.Minute)
+	clock.awaitArmed(t, 10*time.Minute)
+	clock.advance(time.Minute)
+
+	// asked once: the short schedule for a minute, and the long one after it, no sooner than it stood
+	link.Await()
+	redialsAfter(time.Second, 2*time.Second, 4*time.Second, 8*time.Second, 16*time.Second, 30*time.Second)
+	redialsAfter(10 * time.Minute)
+	clock.awaitArmed(t, 10*time.Minute)
+
+	// asked again and again: 30 s apart at most, and no closer for the asking
+	link.Await()
+	for _, wait := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second} {
+		clock.awaitArmed(t, wait)
+		link.Await()
+		clock.advance(wait)
+		testSocketAwait(t, dialed, "a redial")
+	}
+}
+
 // A spent network's dial, quota since no relayed path may carry it (§20.6; QD-1573), makes the link offline as an away
 // holder does, its error naming both, so the device works from its cache and its queue; the first background redial
 // that finds the network reopened brings the link back.
