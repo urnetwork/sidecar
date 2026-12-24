@@ -1,14 +1,18 @@
-// ur release verify (DESIGN §4.10, D-REPO-12; owner decisions 821's answer 6 and 822): checks a release directory as
-// the holders left it, SHA256SUMS with both its signatures, and every file beside them that the sums list.
+// ur release verify (DESIGN §4.10, D-REPO-12; owner decisions 821's answer 6, 822 and 1149): checks a directory holding a
+// release's files, as they are downloaded from github.com/urnetwork/sidecar/releases or as the holders signed them:
+// SHA256SUMS with every signature this build demands, and every file beside them that the sums list.
 //
 //	ur release verify <dir> [--key=<rsa>] [--mldsa-key=<mldsa>]
 //
-// A release is good only when both signatures pass: SHA256SUMS.sig, the RSA-4096 key's SSH signature under namespace
-// ur-release, and SHA256SUMS.mldsa, the ML-DSA-87 key's signature under FIPS 204 context ur-release, as cmd/ur-sign
-// writes it. A release with one signature, or either one bad, is refused. The keys are the ones this build pins
-// (attest_policy_root.go's RSA line and urReleaseMldsaKeys below), empty in a source build until the key ceremony,
-// so a source build refuses every release unless the person names both published key files, RELEASE-KEY.pub and
-// RELEASE-KEY.mldsa. An older key form is refused by name: an Ed25519 or shorter RSA line, an ML-DSA-65 key.
+// It asks the same keys as ur update (cmd_update_keys.go), and a release with a signature missing or bad is refused.
+// Today they are the two offline ones: SHA256SUMS.sig, the RSA-4096 key's SSH signature under namespace ur-release, and
+// SHA256SUMS.mldsa, the ML-DSA-87 key's signature under FIPS 204 context ur-release, as cmd/ur-sign writes it. This build
+// pins them (attest_policy_root.go's RSA line and urReleaseMldsaKeys below), empty in a source build until the key
+// ceremony, so a source build refuses every release unless the person names both published key files, RELEASE-KEY.pub
+// and RELEASE-KEY.mldsa. An older key form is refused by name: an Ed25519 or shorter RSA line, an ML-DSA-65 key.
+//
+// Once everything passes it prints the commit of github.com/urnetwork/sidecar that ur-release.json says ur was built
+// from, so anyone can build it again.
 //
 // The ML-DSA-87 lines' forms are cmd/ur-sign's, written again here because that program links only the standard
 // library and cannot be imported; cmd_release_verify_test.go checks a signature ur-sign itself made.
@@ -26,9 +30,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -41,6 +47,9 @@ import (
 // cryptographic constant, set once by the key ceremony; empty pins nothing.
 const urReleaseMldsaKeys = ""
 
+// A release's signed sums.
+const urReleaseSumsName = "SHA256SUMS"
+
 const (
 	// The FIPS 204 context and SSH namespace both release signatures are made under.
 	urReleaseContext = "ur-release"
@@ -48,9 +57,7 @@ const (
 	urReleaseMldsaType = "ml-dsa-87"
 	// The RSA key's size: no other is a release key.
 	urReleaseRsaBits = 4096
-	// The longest SHA256SUMS read: it lists 14 artifacts and a few more files.
-	urReleaseSumsMaxByteCount = 1 << 20
-	// The longest key or signature file read.
+	// The longest key file read.
 	urReleaseLineMaxByteCount = 64 << 10
 )
 
@@ -60,23 +67,26 @@ var urReleaseSumLine = regexp.MustCompile(`^([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "release",
-		usage:   "  ur release verify <dir> [--key=<rsa>] [--mldsa-key=<mldsa>]",
-		summary: "check a release's SHA256SUMS against both release keys, and the files it lists",
-		run:     runUrReleaseVerify,
+		usage:   "  ur release verify <dir> [--key=<rsa>] [--mldsa-key=<mldsa>]\n  ur release fetch <dir> [<file>...]",
+		summary: "check a release's SHA256SUMS against both release keys, and the files it lists, or fetch the newest release checked so",
+		run:     runUrRelease,
 	})
 }
 
+func runUrRelease(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if urOptionBool(options, "fetch") {
+		return runUrReleaseFetch(ctx, cli, options)
+	}
+	return runUrReleaseVerify(ctx, cli, options)
+}
+
 func runUrReleaseVerify(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	directory := urOptionString(options, "<dir>")
-	rsaKeys, err := urReleaseRsaKeys(urOptionString(options, "--key"))
+	updater := cli.updater()
+	keys, err := urReleaseVerifyKeys(updater, urOptionString(options, "--key"), urOptionString(options, "--mldsa-key"))
 	if err != nil {
 		return err
 	}
-	mldsaKey, err := urReleaseMldsaKey(urOptionString(options, "--mldsa-key"))
-	if err != nil {
-		return err
-	}
-	verified, err := urReleaseVerifyDirectory(directory, rsaKeys, mldsaKey)
+	verified, err := urReleaseVerifyDirectory(ctx, updater.settings, urOptionString(options, "<dir>"), keys)
 	if err != nil {
 		return err
 	}
@@ -84,6 +94,26 @@ func runUrReleaseVerify(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("%s\n", line)
 	}
 	return nil
+}
+
+// The keys ur update checks with, or the two offline keys where the person names a file for either.
+func urReleaseVerifyKeys(updater *urUpdater, rsaPath string, mldsaPath string) (urReleaseKeys, error) {
+	if rsaPath == "" && mldsaPath == "" {
+		keys, err := updater.host.releaseKeys(updater.settings)
+		if err != nil {
+			return nil, fmt.Errorf("%w; name RELEASE-KEY.pub with --key and RELEASE-KEY.mldsa with --mldsa-key", err)
+		}
+		return keys, nil
+	}
+	rsaKeys, err := urReleaseRsaKeys(rsaPath)
+	if err != nil {
+		return nil, err
+	}
+	mldsaKey, err := urReleaseMldsaKey(mldsaPath)
+	if err != nil {
+		return nil, err
+	}
+	return &urOfflineReleaseKeys{pair: &urUpdateKeyPair{rsaKeys: rsaKeys, mldsaKey: mldsaKey}}, nil
 }
 
 // The RSA keys: the named file's, else this build's pin. Each must be a bare ssh-rsa key of 4096 bits.
@@ -217,43 +247,24 @@ func urReleaseOneLine(data []byte) ([]string, error) {
 	return fields, nil
 }
 
-// Checks directory's SHA256SUMS against both keys, then each listed file present beside it, answering a line per
+// Checks directory's SHA256SUMS against every one of keys, then each listed file present beside it, answering a line per
 // check for the person. Any failure refuses the whole release.
-func urReleaseVerifyDirectory(directory string, rsaKeys []ssh.PublicKey, mldsaKey *mldsa.PublicKey) ([]string, error) {
-	sums, err := urReleaseReadBounded(filepath.Join(directory, "SHA256SUMS"), urReleaseSumsMaxByteCount)
-	if err != nil {
-		return nil, fmt.Errorf("the release has no SHA256SUMS: %w", err)
-	}
-	rsaSignature, err := urReleaseReadBounded(filepath.Join(directory, "SHA256SUMS.sig"), urReleaseLineMaxByteCount)
-	if err != nil {
-		return nil, fmt.Errorf("the release has no RSA signature, and both are required: %w", err)
-	}
-	mldsaSignature, err := urReleaseReadBounded(filepath.Join(directory, "SHA256SUMS.mldsa"), urReleaseLineMaxByteCount)
-	if err != nil {
-		return nil, fmt.Errorf("the release has no ML-DSA-87 signature, and both are required: %w", err)
-	}
-	// both are checked before either answers, so neither alone passes a release
-	rsaErr := sidecar.VerifyComputeReleaseSignature(sums, rsaSignature, rsaKeys)
-	mldsaErr := urReleaseVerifyMldsa(mldsaKey, sums, mldsaSignature)
-	if rsaErr != nil || mldsaErr != nil {
-		return nil, fmt.Errorf("refused: SHA256SUMS.sig: %s; SHA256SUMS.mldsa: %s", urReleaseResult(rsaErr), urReleaseResult(mldsaErr))
-	}
-	verified := []string{
-		"SHA256SUMS: RSA-4096 signature good",
-		"SHA256SUMS: ML-DSA-87 signature good",
-	}
-
-	listed := map[string]bool{}
-	for index, line := range strings.Split(strings.TrimSuffix(string(sums), "\n"), "\n") {
-		match := urReleaseSumLine.FindStringSubmatch(line)
-		if match == nil {
-			return nil, fmt.Errorf("refused: SHA256SUMS line %d is not shasum -a 256's", index+1)
+func urReleaseVerifyDirectory(ctx context.Context, settings *urUpdateSettings, directory string, keys urReleaseKeys) ([]string, error) {
+	listed, err := urReleaseVerifySums(ctx, settings, keys, func(ctx context.Context, name string, limit int64) ([]byte, bool, error) {
+		data, err := urReleaseReadBounded(filepath.Join(directory, name), limit)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
 		}
-		name := match[2]
-		if listed[name] {
-			return nil, fmt.Errorf("refused: SHA256SUMS lists %s twice", name)
-		}
-		listed[name] = true
+		return data, err == nil, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	verified := []string{}
+	for _, kind := range keys.kinds() {
+		verified = append(verified, "SHA256SUMS: "+kind+" signature good")
+	}
+	for _, name := range slices.Sorted(maps.Keys(listed)) {
 		sum, err := urReleaseFileSum(filepath.Join(directory, name))
 		if errors.Is(err, os.ErrNotExist) {
 			verified = append(verified, name+": not here")
@@ -262,12 +273,29 @@ func urReleaseVerifyDirectory(directory string, rsaKeys []ssh.PublicKey, mldsaKe
 		if err != nil {
 			return nil, fmt.Errorf("refused: %s: %w", name, err)
 		}
-		if sum != match[1] {
+		if sum != listed[name] {
 			return nil, fmt.Errorf("refused: %s does not match its signed sum", name)
 		}
 		verified = append(verified, name+": good")
 	}
+	if commit := urReleaseVerifiedCommit(settings, directory, listed); commit != "" {
+		verified = append(verified, "built from github.com/urnetwork/sidecar at "+commit)
+	}
 	return append(verified, "release verified"), nil
+}
+
+// The commit the release's statement in directory names, the bytes the signed sums list; empty where it is not here or
+// names none.
+func urReleaseVerifiedCommit(settings *urUpdateSettings, directory string, listed map[string]string) string {
+	data, err := urReleaseReadBounded(filepath.Join(directory, urUpdateStatementName), settings.StatementByteCount)
+	if err != nil || listed[urUpdateStatementName] != fmt.Sprintf("%x", sha256.Sum256(data)) {
+		return ""
+	}
+	statement, _, err := parseUrUpdateStatement(data)
+	if err != nil {
+		return ""
+	}
+	return statement.Commit
 }
 
 func urReleaseResult(err error) string {

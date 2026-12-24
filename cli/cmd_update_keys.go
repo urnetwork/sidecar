@@ -1,14 +1,22 @@
-// ur update's release keys (DESIGN-COMPUTE §45.7, D-UPD-2, D-UPD-5; owner decisions 821's answer 6 and 822): the pair
-// this build pins, and the key statements that carry trust to a newer pair.
+// The keys a release of ur is checked with (DESIGN-COMPUTE §45.7, D-UPD-2, D-UPD-5; owner decisions 821's answer 6, 822
+// and 1149): urReleaseKeys, the one interface ur update and ur release verify ask, and what stands behind it today, the
+// pair this build pins and the key statements that carry trust to a newer pair.
 //
-// A pair is one RSA-4096 key and one ML-DSA-87 key, the two offline two-person release keys. This build's is the one
+// Whatever stands behind it, every one of its signatures over SHA256SUMS must verify, and nothing a download says can
+// lower that. The keys our apps' updates are signed with sign ur's releases too (owner decision 1149,
+// cmd_update_keys_app.go). The pair here is what they replace; newUrUpdateHost's releaseKeys line is what changes.
+//
+// A pair is one RSA-4096 key and one ML-DSA-87 key, the two offline two-person release keys. A release signed by it
+// carries SHA256SUMS.sig, the RSA key's SSH signature, and SHA256SUMS.mldsa, the ML-DSA-87 key's line, both as ur release
+// verify's file has them. This build's pair is the one
 // ur release verify checks with: attest_policy_root.go's RSA line (sidecar.ComputeReleaseKeys) and
 // cmd_release_verify.go's urReleaseMldsaKeys, numbered urReleaseKeyPairNumber. Both are empty in a source build until
-// the key ceremony (owner item 6), so every check refuses there: the fail-closed answer, not a fault. The keys ur.io
-// publishes, release-key.pub and release-key.mldsa, are never read.
+// the key ceremony (owner item 6), so every check refuses there: the fail-closed answer, not a fault. The public keys
+// ur.io or a release publishes, release-key.pub and release-key.mldsa, are never read.
 //
-// A new pair is announced by a key statement, https://ur.io/app/ur/keys/release-keys-<n>.json, read in order from the
-// number after this build's: n+1, then n+2, until one is absent (404). Each must be signed by both keys of the pair
+// A new pair is announced by a key statement, release-keys-<n>.json, a file of every release signed by a newer pair than
+// the first, read from the same release in order from the number after this build's: n+1, then n+2, until one is absent.
+// Each must be signed by both keys of the pair
 // before it and by both of its own, so the new keys show they are held; a statement any of the four signatures fails
 // stops the check, naming it, and the sums are then trusted only under the newest pair reached. A pair ur reaches no
 // other way is never trusted, and nothing of it is kept: each check walks from this build's pair again, so nothing a
@@ -43,9 +51,148 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// What says that a release of ur is ours: the public keys this build holds, and how their signatures over a release's
+// SHA256SUMS are written.
+type urReleaseKeys interface {
+	// The files a release must carry beside SHA256SUMS, one for each signature or for several.
+	signatureNames() []string
+	// Nil only when every key's signature over sums verifies, signatures holding each of signatureNames. Its error says
+	// refused, and names nothing the files say but their own names: nobody signed them yet. fetch reads another file of
+	// the same release.
+	verify(ctx context.Context, sums []byte, signatures map[string][]byte, fetch urReleaseFetch) error
+	// Its keys' kinds, as the person reads them.
+	kinds() []string
+}
+
+// Reads a release's file, at most limit bytes of it; false where the release has none.
+type urReleaseFetch func(ctx context.Context, name string, limit int64) ([]byte, bool, error)
+
+// Reads a release's SHA256SUMS and its signatures through fetch and verifies every one of keys' signatures, answering
+// each listed file's SHA-256 by its name. Nothing the release says is in an error before the signatures verify.
+func urReleaseVerifySums(ctx context.Context, settings *urUpdateSettings, keys urReleaseKeys, fetch urReleaseFetch) (map[string]string, error) {
+	required := func(name string, limit int64) ([]byte, error) {
+		data, found, err := fetch(ctx, name, limit)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("refused: the release has no %s; its sums and every signature are required", name)
+		}
+		return data, nil
+	}
+	sums, err := required(urReleaseSumsName, settings.SumsByteCount)
+	if err != nil {
+		return nil, err
+	}
+	signatures := map[string][]byte{}
+	for _, name := range keys.signatureNames() {
+		if signatures[name], err = required(name, settings.SignatureByteCount); err != nil {
+			return nil, err
+		}
+	}
+	if err := keys.verify(ctx, sums, signatures, fetch); err != nil {
+		return nil, err
+	}
+	listed := map[string]string{}
+	for index, line := range strings.Split(strings.TrimSuffix(string(sums), "\n"), "\n") {
+		match := urReleaseSumLine.FindStringSubmatch(line)
+		if match == nil {
+			return nil, fmt.Errorf("refused: SHA256SUMS line %d is not shasum -a 256's", index+1)
+		}
+		if _, ok := listed[match[2]]; ok {
+			return nil, fmt.Errorf("refused: SHA256SUMS lists %s twice", match[2])
+		}
+		listed[match[2]] = match[1]
+	}
+	return listed, nil
+}
+
+// The offline pair's signature files.
+const (
+	urReleaseRsaSignatureName   = "SHA256SUMS.sig"
+	urReleaseMldsaSignatureName = "SHA256SUMS.mldsa"
+)
+
+// The two offline two-person keys as urReleaseKeys.
+type urOfflineReleaseKeys struct {
+	pair *urUpdateKeyPair
+	// How many key statements past pair are followed at most, and one's cap. Zero follows none: the person named the
+	// keys to check with.
+	statementCount     int
+	statementByteCount int64
+}
+
+// This build's pair, followed by the key statements a release carries; an error in a build that pins none.
+func urOfflineReleaseKeysBuiltIn(settings *urUpdateSettings) (urReleaseKeys, error) {
+	pair, err := urUpdateBuiltInKeys()
+	if err != nil {
+		return nil, err
+	}
+	return newUrOfflineReleaseKeys(pair, settings), nil
+}
+
+// pair, followed by the key statements a release carries.
+func newUrOfflineReleaseKeys(pair *urUpdateKeyPair, settings *urUpdateSettings) *urOfflineReleaseKeys {
+	return &urOfflineReleaseKeys{pair: pair, statementCount: settings.KeyStatementCount, statementByteCount: settings.KeyStatementByteCount}
+}
+
+func (self *urOfflineReleaseKeys) signatureNames() []string {
+	return []string{urReleaseRsaSignatureName, urReleaseMldsaSignatureName}
+}
+
+func (self *urOfflineReleaseKeys) kinds() []string {
+	return []string{"RSA-4096", "ML-DSA-87"}
+}
+
+// The newest pair the release's key statements reach must have signed sums, with both its keys.
+func (self *urOfflineReleaseKeys) verify(ctx context.Context, sums []byte, signatures map[string][]byte, fetch urReleaseFetch) error {
+	pair, err := self.reach(ctx, fetch)
+	if err != nil {
+		return err
+	}
+	if err := pair.verify(sums, signatures[urReleaseRsaSignatureName], signatures[urReleaseMldsaSignatureName]); err != nil {
+		if self.statementCount == 0 {
+			return fmt.Errorf("refused: SHA256SUMS is not signed by both keys: %w", err)
+		}
+		return fmt.Errorf("refused: SHA256SUMS is not signed by both release keys of pair %d, the newest this ur reaches from its own (signed by release keys this ur can't reach from its own, or not by both): %w", pair.number, err)
+	}
+	return nil
+}
+
+// The newest pair reached from this one through the release's key statements, each read in order and verified under the
+// pair before it; this one when none follows it. A statement that fails stops the check.
+func (self *urOfflineReleaseKeys) reach(ctx context.Context, fetch urReleaseFetch) (*urUpdateKeyPair, error) {
+	pair := self.pair
+	if self.statementCount == 0 {
+		return pair, nil
+	}
+	for range self.statementCount {
+		number := pair.number + 1
+		name := urReleaseKeyStatementName(number)
+		data, found, err := fetch(ctx, name, self.statementByteCount)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return pair, nil
+		}
+		next, err := urUpdateVerifyKeyStatement(data, number, pair)
+		if err != nil {
+			return nil, fmt.Errorf("refused: the key statement %s: %w", name, err)
+		}
+		pair = next
+	}
+	return nil, fmt.Errorf("refused: more than %d key statements follow this build's release keys", self.statementCount)
+}
+
 // The number of the pair this build pins, a version number: the first pair is 1, and the key ceremony of a later pair
 // writes its number here with its keys.
 const urReleaseKeyPairNumber = 1
+
+// The key statement that announces the pair of number, as a release's file.
+func urReleaseKeyStatementName(number int) string {
+	return fmt.Sprintf("release-keys-%d.json", number)
+}
 
 // The first word of a key statement's signed body.
 const urReleaseKeysBodyWord = "ur-release-keys"
@@ -116,19 +263,20 @@ func urUpdateKeyStatementBody(number int, rsaKey ssh.PublicKey, mldsaKey *mldsa.
 // both its keys are release keys, and all four signatures verify over its body.
 func urUpdateVerifyKeyStatement(data []byte, number int, previous *urUpdateKeyPair) (*urUpdateKeyPair, error) {
 	statement := &urUpdateKeyStatement{}
+	// nobody signed it yet, so these errors hold none of its words: the update state keeps them
 	if err := jsonUnmarshalStrict(data, statement); err != nil {
-		return nil, fmt.Errorf("it is not a key statement: %w", err)
+		return nil, errors.New("it is not a key statement")
 	}
 	if statement.Number != number {
-		return nil, fmt.Errorf("it names pair %d, not %d", statement.Number, number)
+		return nil, fmt.Errorf("it does not name pair %d", number)
 	}
 	rsaKey, err := urReleaseParseRsaKey([]byte(statement.Rsa))
 	if err != nil {
-		return nil, fmt.Errorf("its RSA key: %w", err)
+		return nil, errors.New("its RSA key is not a release key")
 	}
 	mldsaKey, err := urReleaseParseMldsaKey([]byte(statement.Mldsa))
 	if err != nil {
-		return nil, fmt.Errorf("its ML-DSA-87 key: %w", err)
+		return nil, errors.New("its ML-DSA-87 key is not a release key")
 	}
 	body := urUpdateKeyStatementBody(number, rsaKey, mldsaKey)
 	if err := previous.verify(body, []byte(statement.Signatures.PreviousRsa), []byte(statement.Signatures.PreviousMldsa)); err != nil {
@@ -139,36 +287,4 @@ func urUpdateVerifyKeyStatement(data []byte, number int, previous *urUpdateKeyPa
 		return nil, fmt.Errorf("its own pair's signatures over it: %w", err)
 	}
 	return next, nil
-}
-
-// The newest pair this build reaches through the key statements published now, each read in order and verified under
-// the pair before it; this build's own pair when none follows it. A statement that fails stops the check.
-func (self *urUpdater) reachKeys(ctx context.Context) (*urUpdateKeyPair, error) {
-	pair, err := self.host.releaseKeys()
-	if err != nil {
-		return nil, err
-	}
-	for range self.settings.KeyStatementCount {
-		number := pair.number + 1
-		name := fmt.Sprintf("release-keys-%d.json", number)
-		data, found, err := self.fetchOptional(ctx, self.settings.StatementBaseUrl+"/keys/"+name, name, self.settings.KeyStatementByteCount)
-		if err != nil {
-			return nil, err
-		}
-		if !found {
-			return pair, nil
-		}
-		next, err := urUpdateVerifyKeyStatement(data, number, pair)
-		if err != nil {
-			return nil, fmt.Errorf("refused: the key statement %s: %w", name, err)
-		}
-		pair = next
-	}
-	return nil, fmt.Errorf("refused: more than %d key statements follow this build's release keys", self.settings.KeyStatementCount)
-}
-
-// The self-test's half that reads this build's pins: both must parse.
-func urUpdateCheckPins() error {
-	_, err := urUpdateBuiltInKeys()
-	return err
 }

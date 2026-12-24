@@ -1,6 +1,6 @@
-// ur update's test world (DESIGN-COMPUTE §45; UPDATES-E2E-HANDOFF.md's harness, in one process): a stand-in for ur.io
-// and a stand-in GitHub release, each an httptest server recording every request; the test release key pairs 1 to 3,
-// made here; releases promoted with them; an install laid out under a temporary folder; and a runner that stands in
+// ur update's test world (DESIGN-COMPUTE §45; UPDATES-E2E-HANDOFF.md's harness, in one process): a stand-in
+// for GitHub's releases of the sidecar repository, an httptest server recording every request; the test release key
+// pairs 1 to 3, made here; releases published with them; an install laid out under a temporary folder; and a runner that stands in
 // for sudo and the package tools. The runner runs install, tar, ln, mv and rm for real, without sudo, and only on
 // paths under the test's own folders, so the switch's renames are the system's; a package manager's install is
 // recorded, never run. Every key is a throwaway one made here, and no request leaves the loopback.
@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -40,6 +41,9 @@ var testUpdateThirdRsaKey = sync.OnceValue(func() *rsa.PrivateKey { return newRe
 
 // The time the tests' world starts at.
 var testUpdateStart = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+// The commit the tests' releases say they were built from.
+const testUpdateCommit = "0123456789abcdef0123456789abcdef01234567"
 
 // A test release key pair.
 type testUpdatePair struct {
@@ -69,21 +73,44 @@ func (self *testUpdatePair) sshKey(t *testing.T) ssh.PublicKey {
 
 // The pair as a build pins it.
 func (self *testUpdatePair) pinned(t *testing.T) *urUpdateKeyPair {
+	t.Helper()
 	return &urUpdateKeyPair{number: self.number, rsaKeys: []ssh.PublicKey{self.sshKey(t)}, mldsaKey: self.mldsa.PublicKey()}
 }
 
-// A stand-in host: a file at each path, served whole, or past its end without end; every request recorded.
+// A stand-in for GitHub's releases: a release's file at /releases/download/v<version>/<name>, served whole, or past its
+// end without end, after one redirect to an object store as GitHub serves it; and the release marked Latest's at
+// /releases/latest/download/<name>, a redirect to it, or 404 while none is. Every request is recorded.
 type testUpdateServer struct {
 	server    *httptest.Server
 	stateLock sync.Mutex
-	files     map[string][]byte
-	endless   map[string]bool
-	requests  []*http.Request
+	// the version of the release marked Latest, empty for none
+	latest string
+	// each file by its /releases/download path
+	files    map[string][]byte
+	endless  map[string]bool
+	requests []*http.Request
+	// how many redirects to each path are not followed yet, and the paths asked for otherwise
+	redirected map[string]int
+	asked      []string
+	// called with each request's path before it is answered
+	during func(path string)
+}
+
+// Where the stand-in serves version's file of name, its release's tag in the path.
+func testUpdateFilePath(version string, name string) string {
+	return "/releases/download/v" + version + "/" + name
+}
+
+// Marks version's release Latest; empty for none.
+func (self *testUpdateServer) markLatest(version string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.latest = version
 }
 
 func newTestUpdateServer(t *testing.T) *testUpdateServer {
 	t.Helper()
-	server := &testUpdateServer{files: map[string][]byte{}, endless: map[string]bool{}}
+	server := &testUpdateServer{files: map[string][]byte{}, endless: map[string]bool{}, redirected: map[string]int{}}
 	server.server = httptest.NewServer(http.HandlerFunc(server.serve))
 	t.Cleanup(server.server.Close)
 	return server
@@ -92,11 +119,34 @@ func newTestUpdateServer(t *testing.T) *testUpdateServer {
 func (self *testUpdateServer) serve(writer http.ResponseWriter, request *http.Request) {
 	self.stateLock.Lock()
 	self.requests = append(self.requests, request.Clone(context.Background()))
-	content, found := self.files[request.URL.Path]
-	endless := self.endless[request.URL.Path]
+	if 0 < self.redirected[request.URL.Path] {
+		self.redirected[request.URL.Path] -= 1
+	} else {
+		self.asked = append(self.asked, request.URL.Path)
+	}
+	latest := self.latest
+	stored, isStored := strings.CutPrefix(request.URL.Path, "/objects/")
+	path := request.URL.Path
+	if isStored {
+		path = "/releases/download/" + stored
+	}
+	content, found := self.files[path]
+	endless := self.endless[path]
+	during := self.during
 	self.stateLock.Unlock()
+	if during != nil {
+		during(request.URL.Path)
+	}
+	if name, ok := strings.CutPrefix(request.URL.Path, "/releases/latest/download/"); ok && latest != "" {
+		self.redirect(writer, request, testUpdateFilePath(latest, name))
+		return
+	}
 	if !found {
 		http.NotFound(writer, request)
+		return
+	}
+	if !isStored {
+		self.redirect(writer, request, "/objects/"+strings.TrimPrefix(path, "/releases/download/"))
 		return
 	}
 	writer.WriteHeader(http.StatusOK)
@@ -113,6 +163,26 @@ func (self *testUpdateServer) serve(writer http.ResponseWriter, request *http.Re
 			return
 		}
 	}
+}
+
+func (self *testUpdateServer) setDuring(during func(path string)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.during = during
+}
+
+func (self *testUpdateServer) redirect(writer http.ResponseWriter, request *http.Request, path string) {
+	self.stateLock.Lock()
+	self.redirected[path] += 1
+	self.stateLock.Unlock()
+	http.Redirect(writer, request, path, http.StatusFound)
+}
+
+// The paths ur asked for itself, in order, without those a redirect sent it to.
+func (self *testUpdateServer) askedPaths() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.asked)
 }
 
 func (self *testUpdateServer) put(path string, content []byte) {
@@ -193,7 +263,6 @@ func testUpdateArchive(t *testing.T, version string, broken bool) []byte {
 // The test's world: the stand-ins, the pairs, the install, the runner and the clock.
 type testUpdateWorld struct {
 	t        *testing.T
-	urio     *testUpdateServer
 	github   *testUpdateServer
 	pairs    map[int]*testUpdatePair
 	root     string
@@ -217,7 +286,6 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 	t.Helper()
 	world := &testUpdateWorld{
 		t:           t,
-		urio:        newTestUpdateServer(t),
 		github:      newTestUpdateServer(t),
 		pairs:       map[int]*testUpdatePair{1: newTestUpdatePair(t, 1)},
 		root:        t.TempDir(),
@@ -229,9 +297,7 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 		euid:        1000,
 	}
 	settings := defaultUrUpdateSettings()
-	settings.StatementBaseUrl = world.urio.server.URL + "/app/ur"
-	settings.ArtifactBaseUrl = world.github.server.URL + "/releases/download"
-	settings.ReleaseNotesBaseUrl = world.github.server.URL + "/releases/tag"
+	settings.ReleasesBaseUrl = world.github.server.URL + "/releases"
 	settings.ScriptBinDirectory = filepath.Join(world.root, "usr", "local", "bin")
 	settings.ScriptLibDirectory = filepath.Join(world.root, "usr", "local", "lib", "ur")
 	settings.PackageBinPath = filepath.Join(world.root, "usr", "bin", "ur")
@@ -258,8 +324,8 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 		run:            world.runner.run,
 		stateDirectory: func(cli *urCli) (string, error) { return world.state, nil },
 		cacheDirectory: func(cli *urCli) (string, error) { return world.cache, nil },
-		releaseKeys: func() (*urUpdateKeyPair, error) {
-			return world.pairs[world.pinned].pinned(t), nil
+		releaseKeys: func(settings *urUpdateSettings) (urReleaseKeys, error) {
+			return newUrOfflineReleaseKeys(world.pairs[world.pinned].pinned(t), settings), nil
 		},
 		apiTime: func(ctx context.Context) (time.Time, bool) { return world.apiTime, world.apiKnown },
 		underHarness: func(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error) {
@@ -367,9 +433,9 @@ func (self *testUpdateWorld) snapshot() map[string]string {
 	return files
 }
 
-// Promotes version, signed by the pair numbered signer at signed: its latest.json, sums and signatures on the
-// stand-in for ur.io, its archives and packages on the stand-in GitHub release. broken makes its ur exit at start.
-func (self *testUpdateWorld) promote(version string, signer int, signed time.Time, broken bool) *testUpdateRelease {
+// Publishes version's release, signed by the pair numbered signer at signed, and marks it Latest: its statement, sums,
+// signatures, archives and packages. broken makes its ur exit at start.
+func (self *testUpdateWorld) release(version string, signer int, signed time.Time, broken bool) *testUpdateRelease {
 	self.t.Helper()
 	release := &testUpdateRelease{version: version, signed: signed, files: map[string][]byte{}}
 	release.files[fmt.Sprintf("ur-%s-linux-amd64.tar.gz", version)] = testUpdateArchive(self.t, version, broken)
@@ -385,6 +451,7 @@ func (self *testUpdateWorld) promote(version string, signer int, signed time.Tim
 	sort.Strings(names)
 	statement, err := json.MarshalIndent(map[string]any{
 		"version":   version,
+		"commit":    testUpdateCommit,
 		"artifacts": names,
 		"signed":    signed.Format(time.RFC3339),
 		"expires":   signed.Add(60 * 24 * time.Hour).Format(time.RFC3339),
@@ -414,18 +481,19 @@ func (self *testUpdateWorld) sums(release *testUpdateRelease, statement []byte) 
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
-// Puts release on the stand-ins, its sums signed by the pair numbered signer.
+// Puts release on the stand-in and marks it Latest, its sums signed by the pair numbered signer.
 func (self *testUpdateWorld) publish(release *testUpdateRelease, signer int) {
 	self.t.Helper()
 	pair := self.pair(signer)
-	base := "/app/ur/" + release.version + "/"
-	self.urio.put("/app/ur/latest.json", release.statement)
-	self.urio.put(base+"SHA256SUMS", release.sums)
-	self.urio.put(base+"SHA256SUMS.sig", releaseTestSshsig(self.t, pair.rsa, "ur-release", release.sums))
-	self.urio.put(base+"SHA256SUMS.mldsa", releaseTestMldsaSignature(self.t, pair.mldsa, release.sums))
-	for name, content := range release.files {
-		self.github.put("/releases/download/v"+release.version+"/"+name, content)
+	files := maps.Clone(release.files)
+	files["ur-release.json"] = release.statement
+	files["SHA256SUMS"] = release.sums
+	files["SHA256SUMS.sig"] = releaseTestSshsig(self.t, pair.rsa, "ur-release", release.sums)
+	files["SHA256SUMS.mldsa"] = releaseTestMldsaSignature(self.t, pair.mldsa, release.sums)
+	for name, content := range files {
+		self.github.put(testUpdateFilePath(release.version, name), content)
 	}
+	self.github.markLatest(release.version)
 }
 
 // The key statement announcing the pair numbered next, signed by the pair before it and by its own.

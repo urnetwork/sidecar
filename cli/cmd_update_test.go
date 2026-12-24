@@ -41,7 +41,7 @@ func testUpdateArchiveName(version string) string {
 func TestUpdateScriptInstallUpdatesAfterOneYes(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 
 	code, stdout, stderr := world.update(nil, "--check")
 	if code != urUpdateExitNewer || !strings.Contains(stdout, "ur "+testUpdateNew+" is out (this is "+testUpdateOld+")") {
@@ -109,47 +109,53 @@ func TestUpdateScriptInstallUpdatesAfterOneYes(t *testing.T) {
 	}
 }
 
-// UPD-2: each signature, listing or hash broken one way is refused before anything is unpacked or run, and the keys
-// ur.io publishes are never read.
+// UPD-2: each signature, listing or hash broken one way is refused before anything is unpacked or run, and a
+// public key a release publishes is never read.
 func TestUpdateRefusesAnythingButBothSignatures(t *testing.T) {
-	base := "/app/ur/" + testUpdateNew + "/"
+	file := func(name string) string { return testUpdateFilePath(testUpdateNew, name) }
 	cases := []struct {
 		name  string
 		spoil func(world *testUpdateWorld, release *testUpdateRelease)
 		want  string
 	}{
 		{"no ML-DSA-87 signature", func(world *testUpdateWorld, release *testUpdateRelease) {
-			world.urio.remove(base + "SHA256SUMS.mldsa")
-		}, "SHA256SUMS.mldsa: there is none; both signatures are required"},
+			world.github.remove(file("SHA256SUMS.mldsa"))
+		}, "the release has no SHA256SUMS.mldsa; its sums and every signature are required"},
+		{"no RSA signature", func(world *testUpdateWorld, release *testUpdateRelease) {
+			world.github.remove(file("SHA256SUMS.sig"))
+		}, "the release has no SHA256SUMS.sig"},
+		{"no sums", func(world *testUpdateWorld, release *testUpdateRelease) {
+			world.github.remove(file("SHA256SUMS"))
+		}, "the release has no SHA256SUMS;"},
 		{"an RSA signature another key made", func(world *testUpdateWorld, release *testUpdateRelease) {
-			world.urio.put(base+"SHA256SUMS.sig", releaseTestSshsig(t, world.pair(2).rsa, "ur-release", release.sums))
+			world.github.put(file("SHA256SUMS.sig"), releaseTestSshsig(t, world.pair(2).rsa, "ur-release", release.sums))
 		}, "not signed by both release keys"},
 		{"an ML-DSA-87 signature under another context", func(world *testUpdateWorld, release *testUpdateRelease) {
 			signature, err := world.pair(1).mldsa.Sign(nil, release.sums, &mldsa.Options{Context: "ur-release-other"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			world.urio.put(base+"SHA256SUMS.mldsa", []byte("ml-dsa-87 ur-release "+base64.StdEncoding.EncodeToString(signature)+"\n"))
+			world.github.put(file("SHA256SUMS.mldsa"), []byte("ml-dsa-87 ur-release "+base64.StdEncoding.EncodeToString(signature)+"\n"))
 		}, "not signed by both release keys"},
-		{"a latest.json the sums do not list", func(world *testUpdateWorld, release *testUpdateRelease) {
-			world.urio.put("/app/ur/latest.json", append(slices.Clone(release.statement), ' '))
-		}, "latest.json is not the ur-release.json"},
+		{"a statement the sums do not list", func(world *testUpdateWorld, release *testUpdateRelease) {
+			world.github.put(file("ur-release.json"), append(slices.Clone(release.statement), ' '))
+		}, "ur-release.json is not the one the release's signed SHA256SUMS lists"},
 		{"an archive that is not its signed sum", func(world *testUpdateWorld, release *testUpdateRelease) {
 			name := testUpdateArchiveName(testUpdateNew)
 			tampered := slices.Clone(release.files[name])
 			tampered[len(tampered)-1] ^= 1
-			world.github.put("/releases/download/v"+testUpdateNew+"/"+name, tampered)
+			world.github.put(file(name), tampered)
 		}, "does not match its signed sum"},
 		{"an attacker's published key and sums signed by it", func(world *testUpdateWorld, release *testUpdateRelease) {
-			world.urio.put("/app/release-key.pub", releaseTestRsaLine(t, world.pair(2).rsa))
-			world.urio.put("/app/release-key.mldsa", releaseTestMldsaLine(world.pair(2).mldsa))
+			world.github.put(file("release-key.pub"), releaseTestRsaLine(t, world.pair(2).rsa))
+			world.github.put(file("release-key.mldsa"), releaseTestMldsaLine(world.pair(2).mldsa))
 			world.publish(release, 2)
 		}, "not signed by both release keys"},
 	}
 	for _, testCase := range cases {
 		world := newTestUpdateWorld(t, testUpdateOld)
 		world.installScript(testUpdateOld)
-		release := world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		release := world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		testCase.spoil(world, release)
 		before := world.snapshot()
 		code, stdout, stderr := world.update(&testTty{lines: []string{"y"}})
@@ -159,9 +165,9 @@ func TestUpdateRefusesAnythingButBothSignatures(t *testing.T) {
 		if !maps.Equal(before, world.snapshot()) || len(world.runner.sudoSteps()) != 0 {
 			t.Errorf("%s: the refusal changed something: %v", testCase.name, world.runner.sudoSteps())
 		}
-		for _, path := range world.urio.requestPaths() {
-			if strings.HasPrefix(path, "/app/release-key.") {
-				t.Errorf("%s: ur read %s, a key ur.io publishes", testCase.name, path)
+		for _, path := range world.github.requestPaths() {
+			if strings.HasPrefix(filepath.Base(path), "release-key.") {
+				t.Errorf("%s: ur read %s, a key a release publishes", testCase.name, path)
 			}
 		}
 	}
@@ -172,7 +178,7 @@ func TestUpdateRefusesAnythingButBothSignatures(t *testing.T) {
 func TestUpdateSwappedDownloadFailsTheSecondCheck(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	cached := filepath.Join(world.cache, testUpdateArchiveName(testUpdateNew))
 	world.runner.before = func(words []string) {
 		if words[0] == "install" && words[1] == "-m" && words[3] == cached {
@@ -206,15 +212,15 @@ func TestUpdateSwappedDownloadFailsTheSecondCheck(t *testing.T) {
 func TestUpdateNeverTakesAnOlderStatement(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateNew)
 	world.installScript(testUpdateNew)
-	world.promote(testUpdateLater, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateLater, 1, testUpdateStart.Add(-time.Hour), false)
 	if code, stdout, stderr := world.update(nil, "--check"); code != urUpdateExitNewer {
 		t.Fatalf("the newer statement: %d %q %q", code, stdout, stderr)
 	}
-	// ur.io replays an older signed statement
-	world.promote(testUpdateNext, 1, testUpdateStart.Add(-2*time.Hour), false)
+	// GitHub names an older signed release Latest again
+	world.release(testUpdateNext, 1, testUpdateStart.Add(-2*time.Hour), false)
 	for range 2 {
 		code, stdout, stderr := world.update(nil, "--check")
-		if code != urExitFailed || !strings.Contains(stderr, "ur.io sent an older release statement than one already seen") {
+		if code != urExitFailed || !strings.Contains(stderr, "GitHub sent an older release statement than one already seen") {
 			t.Fatalf("the replay: %d %q %q", code, stdout, stderr)
 		}
 	}
@@ -222,7 +228,7 @@ func TestUpdateNeverTakesAnOlderStatement(t *testing.T) {
 		t.Fatalf("the floor is %q", state.Floor)
 	}
 	// the same release signed earlier is a replay too
-	world.promote(testUpdateLater, 1, testUpdateStart.Add(-3*time.Hour), false)
+	world.release(testUpdateLater, 1, testUpdateStart.Add(-3*time.Hour), false)
 	if code, _, stderr := world.update(nil, "--check"); code != urExitFailed || !strings.Contains(stderr, "older release statement") {
 		t.Fatalf("an older statement of the same release: %d %q", code, stderr)
 	}
@@ -230,21 +236,21 @@ func TestUpdateNeverTakesAnOlderStatement(t *testing.T) {
 	// another person, whose ur runs newer than the statement: nothing is offered
 	sam := newTestUpdateWorld(t, testUpdateNew)
 	sam.installScript(testUpdateNew)
-	sam.promote(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
+	sam.release(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
 	code, stdout, stderr := sam.update(&testTty{lines: []string{"y"}})
 	if code != urExitOk || !strings.Contains(stdout, "ur "+testUpdateNew+" is the newest") || len(sam.runner.sudoSteps()) != 0 {
 		t.Fatalf("an older release than the running one: %d %q %q", code, stdout, stderr)
 	}
 }
 
-// UPD-3: a statement past its expires still moves ur forward, and ur says it can't confirm it's up to date; the
-// holders' promotion again clears it.
+// UPD-3: a statement past its expires still moves ur forward, and ur says it can't confirm it's up to date; the next
+// release clears it.
 func TestUpdateExpiredStatementStillMovesForward(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	world.clock = testUpdateStart.Add(61 * 24 * time.Hour)
-	expired := "The newest release statement ur can find expired on 2027-02-08, so ur can't confirm it's up to date."
+	expired := "The newest signed release of ur is too old to rely on (it was good until 2027-02-08), so ur can't confirm that it's up to date. ur keeps working."
 	code, stdout, stderr := world.update(nil, "--dry-run")
 	if code != urExitOk || !strings.Contains(stdout, expired) || !strings.Contains(stdout, "Update ur "+testUpdateOld+" to "+testUpdateNew) || !strings.Contains(stdout, "Nothing was done") {
 		t.Fatalf("an expired statement: %d %q %q", code, stdout, stderr)
@@ -257,12 +263,12 @@ func TestUpdateExpiredStatementStillMovesForward(t *testing.T) {
 		t.Fatalf("the expired statement's update: %d %q", code, stdout)
 	}
 
-	// promoted again, with a fresh expires: the warning clears
-	world.host.version = testUpdateNew
-	world.promote(testUpdateNew, 1, world.clock.Add(-time.Hour), false)
+	// the next release, with a fresh expires: the warning clears
+	world.host.version = testUpdateNext
+	world.release(testUpdateNext, 1, world.clock.Add(-time.Hour), false)
 	code, stdout, stderr = world.update(nil, "--check")
-	if code != urExitOk || strings.Contains(stdout, "expired") {
-		t.Fatalf("after the promotion again: %d %q %q", code, stdout, stderr)
+	if code != urExitOk || strings.Contains(stdout, "too old to rely on") {
+		t.Fatalf("after the next release: %d %q %q", code, stdout, stderr)
 	}
 }
 
@@ -272,7 +278,7 @@ func TestUpdateJudgesAgeByTheLatestTime(t *testing.T) {
 	setUp := func() *testUpdateWorld {
 		world := newTestUpdateWorld(t, testUpdateOld)
 		world.installScript(testUpdateOld)
-		world.promote(testUpdateNew, 1, signed, false)
+		world.release(testUpdateNew, 1, signed, false)
 		return world
 	}
 
@@ -282,7 +288,7 @@ func TestUpdateJudgesAgeByTheLatestTime(t *testing.T) {
 	world.apiKnown = true
 	world.clock = world.apiTime.Add(-90 * 24 * time.Hour)
 	_, stdout, _ := world.update(nil, "--check")
-	if !strings.Contains(stdout, "expired on 2027-02-08") || !strings.Contains(stdout, "This computer's clock is") || !strings.Contains(stdout, "behind") {
+	if !strings.Contains(stdout, "it was good until 2027-02-08") || !strings.Contains(stdout, "This computer's clock is") || !strings.Contains(stdout, "behind") {
 		t.Fatalf("a clock set back: %q", stdout)
 	}
 
@@ -292,14 +298,14 @@ func TestUpdateJudgesAgeByTheLatestTime(t *testing.T) {
 	world.apiKnown = true
 	world.clock = testUpdateStart.Add(5 * 24 * time.Hour)
 	_, stdout, _ = world.update(nil, "--check")
-	if strings.Contains(stdout, "expired") || !strings.Contains(stdout, "This computer's clock is 5 days ahead of the api's time") {
+	if strings.Contains(stdout, "too old to rely on") || !strings.Contains(stdout, "This computer's clock is 5 days ahead of the api's time") {
 		t.Fatalf("a clock ahead: %q", stdout)
 	}
 	// the same clock past expires with no api time from the last day counts alone
 	world = setUp()
 	world.clock = testUpdateStart.Add(61 * 24 * time.Hour)
 	_, stdout, _ = world.update(nil, "--check")
-	if !strings.Contains(stdout, "expired on") || strings.Contains(stdout, "clock is") {
+	if !strings.Contains(stdout, "too old to rely on") || strings.Contains(stdout, "clock is") {
 		t.Fatalf("the clock alone: %q", stdout)
 	}
 
@@ -307,14 +313,14 @@ func TestUpdateJudgesAgeByTheLatestTime(t *testing.T) {
 	world = setUp()
 	world.clock = signed.Add(-2 * 24 * time.Hour)
 	_, stdout, _ = world.update(nil, "--check")
-	if strings.Contains(stdout, "expired") || !strings.Contains(stdout, "This computer's clock is 2 days behind: it is earlier than the newest release statement's signing") {
+	if strings.Contains(stdout, "too old to rely on") || !strings.Contains(stdout, "This computer's clock is 2 days behind: it is earlier than the newest release statement's signing") {
 		t.Fatalf("a clock before signed: %q", stdout)
 	}
 
 	// no time moves ur backward: a clock far ahead still refuses a replay
 	world = setUp()
 	world.update(nil, "--check")
-	world.promote("2026.12.8-9", 1, signed.Add(time.Hour), false)
+	world.release("2026.12.8-9", 1, signed.Add(time.Hour), false)
 	world.clock = testUpdateStart.Add(400 * 24 * time.Hour)
 	if code, _, stderr := world.update(nil, "--check"); code != urExitFailed || !strings.Contains(stderr, "older release statement") {
 		t.Fatalf("a replay under a far clock: %d %q", code, stderr)
@@ -325,7 +331,7 @@ func TestUpdateJudgesAgeByTheLatestTime(t *testing.T) {
 func TestUpdateSelfTestFailureGoesBackAtOnce(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), true)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), true)
 	code, stdout, stderr := world.update(&testTty{lines: []string{"y"}})
 	if code != urExitFailed || !strings.Contains(stderr, "failed its self-test") || !strings.Contains(stderr, "went back to "+testUpdateOld+" at once") {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
@@ -344,7 +350,7 @@ func TestUpdateSelfTestFailureGoesBackAtOnce(t *testing.T) {
 func TestUpdateCutOffLeavesUrWorking(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	link := filepath.Join(world.settings.ScriptBinDirectory, "ur")
 	runs := func(version string) {
 		t.Helper()
@@ -373,7 +379,7 @@ func TestUpdateCutOffLeavesUrWorking(t *testing.T) {
 
 	// killed after the unpack, on the next release
 	world.host.version = testUpdateNew
-	world.promote(testUpdateNext, 1, testUpdateStart, false)
+	world.release(testUpdateNext, 1, testUpdateStart, false)
 	world.runner.failFrom = world.runner.sudoCount + 4
 	if code, _, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitFailed {
 		t.Fatalf("the cut-off update: %d %q", code, stderr)
@@ -393,7 +399,7 @@ func TestUpdateCutOffLeavesUrWorking(t *testing.T) {
 
 	// the disk fills during an unpack: the new folder goes, nothing in use changes
 	world.host.version = testUpdateNext
-	world.promote(testUpdateLater, 1, testUpdateStart.Add(time.Hour), false)
+	world.release(testUpdateLater, 1, testUpdateStart.Add(time.Hour), false)
 	world.runner.failWords = map[string]bool{"tar": true}
 	if code, _, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitFailed || !strings.Contains(stderr, "nothing in use changed") {
 		t.Fatalf("a full disk: %d %q", code, stderr)
@@ -440,7 +446,7 @@ func TestUpdatePackageInstallsThroughTheirManagers(t *testing.T) {
 	for _, testCase := range cases {
 		world := newTestUpdateWorld(t, testUpdateOld)
 		world.installPackage(testUpdateOld)
-		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		for _, tool := range testCase.tools {
 			world.runner.tools[tool] = true
 		}
@@ -480,7 +486,7 @@ func TestUpdatePackageInstallsThroughTheirManagers(t *testing.T) {
 	// a package of another vendor owns /usr/bin/ur
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installPackage(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	world.runner.tools["dpkg"] = true
 	world.runner.dpkgOwner = "ur\tSomeone Else <someone@vendor.example>"
 	code, stdout, stderr := world.update(&testTty{lines: []string{"y"}})
@@ -521,7 +527,7 @@ func TestUpdateOtherInstallsAreNamed(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		world := newTestUpdateWorld(t, testUpdateOld)
-		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		testCase.set(world)
 		before := world.snapshot()
 		code, stdout, stderr := world.update(&testTty{lines: []string{"y"}})
@@ -543,9 +549,9 @@ func TestUpdateKeyStatementsReadInOrder(t *testing.T) {
 	setUp := func() *testUpdateWorld {
 		world := newTestUpdateWorld(t, testUpdateOld)
 		world.installScript(testUpdateOld)
-		world.urio.put("/app/ur/keys/release-keys-2.json", world.keyStatement(2))
-		world.urio.put("/app/ur/keys/release-keys-3.json", world.keyStatement(3))
-		world.promote(testUpdateNew, 3, testUpdateStart.Add(-time.Hour), false)
+		world.github.put(testUpdateFilePath(testUpdateNew, "release-keys-2.json"), world.keyStatement(2))
+		world.github.put(testUpdateFilePath(testUpdateNew, "release-keys-3.json"), world.keyStatement(3))
+		world.release(testUpdateNew, 3, testUpdateStart.Add(-time.Hour), false)
 		return world
 	}
 
@@ -555,8 +561,8 @@ func TestUpdateKeyStatementsReadInOrder(t *testing.T) {
 		t.Fatalf("sums by pair 3 through statements 2 and 3: %d %q %q", code, stdout, stderr)
 	}
 	keys := []string{}
-	for _, path := range world.urio.requestPaths() {
-		if strings.Contains(path, "/keys/") {
+	for _, path := range world.github.askedPaths() {
+		if strings.HasPrefix(path, testUpdateFilePath(testUpdateNew, "release-keys-")) {
 			keys = append(keys, filepath.Base(path))
 		}
 	}
@@ -575,7 +581,7 @@ func TestUpdateKeyStatementsReadInOrder(t *testing.T) {
 	}
 	statement.Signatures.PreviousMldsa = string(releaseTestMldsaSignature(t, world.pair(2).mldsa, []byte("other bytes")))
 	broken, _ := json.Marshal(statement)
-	world.urio.put("/app/ur/keys/release-keys-3.json", broken)
+	world.github.put(testUpdateFilePath(testUpdateNew, "release-keys-3.json"), broken)
 	code, _, stderr = world.update(nil, "--check")
 	if code != urExitFailed || !strings.Contains(stderr, "the key statement release-keys-3.json: pair 2's signatures over it") {
 		t.Fatalf("a broken statement: %d %q", code, stderr)
@@ -583,7 +589,7 @@ func TestUpdateKeyStatementsReadInOrder(t *testing.T) {
 
 	// statement 2 withheld: pair 3's sums are refused
 	world = setUp()
-	world.urio.remove("/app/ur/keys/release-keys-2.json")
+	world.github.remove(testUpdateFilePath(testUpdateNew, "release-keys-2.json"))
 	code, _, stderr = world.update(nil, "--check")
 	if code != urExitFailed || !strings.Contains(stderr, "signed by release keys this ur can't reach from its own") {
 		t.Fatalf("a withheld statement: %d %q", code, stderr)
@@ -591,7 +597,7 @@ func TestUpdateKeyStatementsReadInOrder(t *testing.T) {
 
 	// statements 2 and 3 out, sums still by pair 1: only the newest pair reached signs
 	world = setUp()
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	if code, _, stderr := world.update(nil, "--check"); code != urExitFailed || !strings.Contains(stderr, "pair 3") {
 		t.Fatalf("sums by pair 1 past pair 3: %d %q", code, stderr)
 	}
@@ -599,7 +605,7 @@ func TestUpdateKeyStatementsReadInOrder(t *testing.T) {
 	// a ur built with pair 3 refuses the sums pair 1 signs
 	world = setUp()
 	world.pinned = 3
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	if code, _, stderr := world.update(nil, "--check"); code != urExitFailed || !strings.Contains(stderr, "not signed by both release keys of pair 3") {
 		t.Fatalf("pair 1's sums under a pair 3 build: %d %q", code, stderr)
 	}
@@ -610,7 +616,7 @@ func TestUpdateKeyStatementsReadInOrder(t *testing.T) {
 func TestUpdateOnlyThePersonUpdates(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	before := world.snapshot()
 
 	world.harness = true
@@ -662,29 +668,28 @@ func TestUpdateOnlyThePersonUpdates(t *testing.T) {
 // UPD-13: what is read before verifying stops at its fixed cap, an archive at its listed size; the part kept is removed,
 // and against an honest stand-in the next update goes on.
 func TestUpdateDownloadsStopAtTheirCaps(t *testing.T) {
-	base := "/app/ur/" + testUpdateNew + "/"
 	for _, testCase := range []struct {
-		path string
+		name string
 		want string
 	}{
-		{"/app/ur/latest.json", "latest.json passed its limit of 64 KiB"},
-		{base + "SHA256SUMS", "SHA256SUMS passed its limit of 1 MiB"},
-		{base + "SHA256SUMS.sig", "SHA256SUMS.sig passed its limit of 16 KiB"},
-		{base + "SHA256SUMS.mldsa", "SHA256SUMS.mldsa passed its limit of 16 KiB"},
-		{"/app/ur/keys/release-keys-2.json", "release-keys-2.json passed its limit of 64 KiB"},
+		{"ur-release.json", "ur-release.json passed its limit of 64 KiB"},
+		{"SHA256SUMS", "SHA256SUMS passed its limit of 1 MiB"},
+		{"SHA256SUMS.sig", "SHA256SUMS.sig passed its limit of 16 KiB"},
+		{"SHA256SUMS.mldsa", "SHA256SUMS.mldsa passed its limit of 16 KiB"},
+		{"release-keys-2.json", "release-keys-2.json passed its limit of 64 KiB"},
 	} {
 		world := newTestUpdateWorld(t, testUpdateOld)
 		world.installScript(testUpdateOld)
-		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
-		world.urio.sendWithoutEnd(testCase.path)
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		world.github.sendWithoutEnd(testUpdateFilePath(testUpdateNew, testCase.name))
 		code, _, stderr := world.update(nil, "--check")
 		if code != urExitFailed || !strings.Contains(stderr, testCase.want) {
-			t.Errorf("%s without end: %d %q", testCase.path, code, stderr)
+			t.Errorf("%s without end: %d %q", testCase.name, code, stderr)
 		}
 	}
 
 	archive := testUpdateArchiveName(testUpdateNew)
-	path := "/releases/download/v" + testUpdateNew + "/" + archive
+	path := testUpdateFilePath(testUpdateNew, archive)
 	for _, testCase := range []struct {
 		name  string
 		serve func(world *testUpdateWorld, release *testUpdateRelease)
@@ -702,7 +707,7 @@ func TestUpdateDownloadsStopAtTheirCaps(t *testing.T) {
 	} {
 		world := newTestUpdateWorld(t, testUpdateOld)
 		world.installScript(testUpdateOld)
-		release := world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		release := world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		testCase.serve(world, release)
 		before := world.snapshot()
 		code, _, stderr := world.update(&testTty{lines: []string{"y"}})
@@ -728,26 +733,22 @@ func TestUpdateDownloadsStopAtTheirCaps(t *testing.T) {
 func TestUpdateCheckNamesNoOne(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	if code, _, _ := world.update(&testTty{lines: []string{"y"}}); code != urExitOk {
 		t.Fatalf("the update exits %d", code)
 	}
-	for _, server := range []*testUpdateServer{world.urio, world.github} {
-		server.stateLock.Lock()
-		requests := slices.Clone(server.requests)
-		server.stateLock.Unlock()
-		for _, request := range requests {
-			if request.Method != "GET" || request.URL.RawQuery != "" || request.Header.Get("User-Agent") != "ur" {
-				t.Errorf("a request names more than its file: %v", testUpdateRequestLines(requests))
+	requests := world.github.recorded()
+	for _, request := range requests {
+		if request.Method != "GET" || request.URL.RawQuery != "" || request.Header.Get("User-Agent") != "ur" {
+			t.Errorf("a request names more than its file: %v", testUpdateRequestLines(requests))
+		}
+		for name := range request.Header {
+			if name != "User-Agent" && name != "Accept-Encoding" {
+				t.Errorf("a request carries %s", name)
 			}
-			for name := range request.Header {
-				if name != "User-Agent" && name != "Accept-Encoding" {
-					t.Errorf("a request carries %s", name)
-				}
-			}
-			if strings.Contains(request.URL.Path, testUpdateOld) {
-				t.Errorf("a request names the running version: %s", request.URL.Path)
-			}
+		}
+		if strings.Contains(request.URL.Path, testUpdateOld) {
+			t.Errorf("a request names the running version: %s", request.URL.Path)
 		}
 	}
 }
@@ -759,7 +760,7 @@ func TestUpdateSelfTestChecksThePins(t *testing.T) {
 	if code, stdout, _ := world.update(nil, "--self-test"); code != urExitOk || !strings.Contains(stdout, "self-test passed") {
 		t.Fatalf("with pins: %d %q", code, stdout)
 	}
-	world.host.releaseKeys = urUpdateBuiltInKeys
+	world.host.releaseKeys = urOfflineReleaseKeysBuiltIn
 	if code, _, stderr := world.update(nil, "--self-test"); code != urExitFailed || !strings.Contains(stderr, "pins no RSA release key") {
 		t.Fatalf("a source build's: %d %q", code, stderr)
 	}

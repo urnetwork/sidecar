@@ -1,35 +1,44 @@
-// ur update's check (DESIGN-COMPUTE §45.7, §45.11; D-UPD-2 to D-UPD-5, D-UPD-12, D-UPD-16, D-UPD-17): what it reads,
-// what it trusts, and what it keeps.
+// ur update's check (DESIGN-COMPUTE §45.7, §45.11; D-UPD-2 to D-UPD-5, D-UPD-12, D-UPD-16, D-UPD-17; owner decision
+// 1149): what it reads, what it trusts, and what it keeps. The releases are the sidecar repository's own on GitHub, and
+// factury/release's ur-github channel makes them; its urupdater.go is the other side of this contract, and its
+// TestUrUpdaterOwnCode runs this file on what the channel publishes.
 //
-//	read      latest.json from StatementBaseUrl, capped; when it names a release above the one running, above the
-//	          floor, or the floor's release signed again later, that release's SHA256SUMS, SHA256SUMS.sig and
-//	          SHA256SUMS.mldsa beside it under <version>/, each capped, and the key statements (cmd_update_keys.go)
-//	both      both signatures over the sums must verify under the newest pair this build reaches; nothing is used
-//	          before they do
-//	listed    the sums must list latest.json's bytes, under the name the release signs them as, ur-release.json
-//	          (ursums writes it, ur-promote.zsh publishes it as latest.json); the file an install needs is checked
-//	          against its own line when it is fetched
-//	floor     the person's update state keeps the highest version a verified statement named, and the newest such
-//	          statement's signed and expires times; a statement below them is refused, "ur.io sent an older release
-//	          statement than one already seen", and no release at or below the running one is offered
+//	latest    ur-release.json, the statement, from the release GitHub marks Latest (ReleasesBaseUrl), capped; its
+//	          version is yyyy.m.d-code. Not verified yet, it can only pick what to read next or be refused: nothing of
+//	          it is kept, printed or downloaded
+//	floor     a statement below the highest version a verified one named, or that version's signed earlier than the one
+//	          verified, is refused, "GitHub sent an older release statement than one already seen"
+//	tag       SHA256SUMS and every signature file of this build's release keys (cmd_update_keys.go), each capped, by
+//	          the statement's exact tag, v<version>, so a release published meanwhile never mixes two releases' files
+//	signed    every signature over the sums must verify, and the sums must list the statement's exact bytes
+//	keep      only then does the person's update state keep the version as the floor, the statement's signed and
+//	          expires times and its hash. A check that is refused keeps when it was and why, in ur's own words
+//	file      the archive or package an install needs, from the same tag, by its size in the statement and its line in
+//	          the sums
 //	expires   a statement past its expires still moves ur forward, and ur says it can't confirm it's up to date
 //	clock     a statement's age is judged by the latest of the computer's clock, the api's time from its last
 //	          answer (within ApiTimeLife) and the newest verified signed time; a clock behind, before signed, or
 //	          ahead of the api's time by more than ClockAheadAllowance is named; no time moves the floor or the
 //	          signatures
 //	caps      what is read before verifying stops at its fixed cap, and an archive or package at the size the
-//	          verified latest.json lists for it; what was kept of a download stopped past its cap is removed before any
+//	          verified statement lists for it; what was kept of a download stopped past its cap is removed before any
 //	          hash is checked, and the failure names the file and its limit
+//
+// Only a statement whose exact bytes were verified before, the floor's own, is taken without reading its sums again:
+// by the daily check, and by ur update where it offers nothing newer than the running ur. An install always reads and
+// checks its own copies.
+//
+// GitHub answers 404 while there is no release: ur says that none is published yet. A published release is never signed
+// again, so a newer one has to follow before the statement expires.
 //
 // A check is one GET of a public file, with User-Agent ur and no cookie, query, account, token, id or version, over the
 // computer's own routes and HTTPS_PROXY where it is set; a download names only its file. A redirect is followed only
-// on its request's own scheme. Nothing about a check is reported anywhere: its result is kept only in the person's
-// update state, $XDG_STATE_HOME/ur/update.json.
+// on its request's own scheme: GitHub sends a download on to its object store. Nothing about a check is reported
+// anywhere: its result is kept only in the person's update state, $XDG_STATE_HOME/ur/update.json.
 //
-// latest.json's form is ursums' ur-release.json, {"version", "artifacts"}, with §45.7's fields beside them:
-// "signed" and "expires", RFC 3339 times, and "sizes", each artifact's size in bytes by its name. ur-promote.zsh and
-// ursums write them (the release side of the update, build's ur-promote); a statement without signed or expires is
-// refused.
+// The statement is {"version", "commit", "artifacts", "sizes", "signed", "expires"}: the release, the sidecar commit it
+// was built from, its files, each one's size in bytes by its name, and two RFC 3339 times. build's ursums writes the
+// first four and the release channel adds the times when it signs.
 
 package main
 
@@ -51,15 +60,20 @@ import (
 	"time"
 )
 
-// The name the signed sums list latest.json's bytes under: the release's ur-release.json, which a promotion publishes
-// as latest.json.
-const urUpdateStatementSumName = "ur-release.json"
+// A release's statement, as its file and its line in the signed sums are named.
+const urUpdateStatementName = "ur-release.json"
 
 // The User-Agent of every request: ur, and nothing more (§45.11).
 const urUpdateUserAgent = "ur"
 
 // What ur update answers a replayed statement (§45.7's floor).
-var errUrUpdateOlderStatement = errors.New("refused: ur.io sent an older release statement than one already seen")
+var errUrUpdateOlderStatement = errors.New("refused: GitHub sent an older release statement than one already seen")
+
+// What it says while the repository has no release: GitHub's 404, before any statement was ever verified here.
+var errUrUpdateNoRelease = errors.New("no release of ur is published yet at github.com/urnetwork/sidecar/releases, so there is nothing to check this ur against")
+
+// The same 404 on a computer that has verified a release before: the release was taken away or GitHub hides it.
+var errUrUpdateNoStatement = errors.New("cannot download ur-release.json: GitHub has no newest release of ur now, though ur has seen one before")
 
 // A release version, yyyy.m.d-code as the release names it, or three numbers alone; compared number by number.
 type urUpdateVersion struct {
@@ -102,32 +116,41 @@ func (self urUpdateVersion) compare(other urUpdateVersion) int {
 	return 0
 }
 
-// A release statement, latest.json.
+// A release statement, ur-release.json.
 type urUpdateStatement struct {
-	Version   string           `json:"version"`
+	Version string `json:"version"`
+	// The sidecar repository's commit this release was built from.
+	Commit    string           `json:"commit"`
 	Artifacts []string         `json:"artifacts"`
 	Signed    time.Time        `json:"signed"`
 	Expires   time.Time        `json:"expires"`
 	Sizes     map[string]int64 `json:"sizes"`
 }
 
-// latest.json's fields, read as sent: before verifying, only to pick what to fetch and to refuse a replay.
+// A full commit id.
+var urUpdateCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// A statement's fields, read as sent: before verifying, only to pick what to fetch and to refuse a replay. Its errors
+// name nothing the statement says, since nobody signed it yet and the state keeps a check's error.
 func parseUrUpdateStatement(data []byte) (*urUpdateStatement, urUpdateVersion, error) {
 	statement := &urUpdateStatement{}
 	// a newer release may add fields an older ur does not know, and the signed sums bind them all
 	if err := json.Unmarshal(data, statement); err != nil {
-		return nil, urUpdateVersion{}, fmt.Errorf("refused: latest.json does not parse: %w", err)
+		return nil, urUpdateVersion{}, fmt.Errorf("refused: %s is not a release statement", urUpdateStatementName)
 	}
 	version, err := parseUrUpdateVersion(statement.Version)
-	if err != nil {
-		return nil, urUpdateVersion{}, fmt.Errorf("refused: latest.json: %w", err)
+	if err != nil || !strings.Contains(statement.Version, "-") {
+		return nil, urUpdateVersion{}, fmt.Errorf("refused: %s names no release version", urUpdateStatementName)
 	}
 	if statement.Signed.IsZero() || statement.Expires.IsZero() {
-		return nil, urUpdateVersion{}, errors.New("refused: latest.json carries no signed or expires time")
+		return nil, urUpdateVersion{}, fmt.Errorf("refused: %s carries no signed or expires time", urUpdateStatementName)
+	}
+	if statement.Commit != "" && !urUpdateCommitPattern.MatchString(statement.Commit) {
+		return nil, urUpdateVersion{}, fmt.Errorf("refused: %s names no commit where it says what ur was built from", urUpdateStatementName)
 	}
 	for name, size := range statement.Sizes {
 		if size < 0 || !urReleaseSumLine.MatchString(strings.Repeat("0", 64)+"  "+name) {
-			return nil, urUpdateVersion{}, fmt.Errorf("refused: latest.json lists a size for %q that is not a file's", name)
+			return nil, urUpdateVersion{}, fmt.Errorf("refused: %s lists a size for something that is not a file's name", urUpdateStatementName)
 		}
 	}
 	return statement, version, nil
@@ -137,8 +160,8 @@ func parseUrUpdateStatement(data []byte) (*urUpdateStatement, urUpdateVersion, e
 type urUpdateState struct {
 	// The highest version a verified statement named: the floor (D-UPD-3).
 	Floor string `json:"floor,omitempty"`
-	// SHA-256 of the exact verified statement. Only the background check reuses a match. An install
-	// always obtains and checks its own copies of the signed sums.
+	// SHA-256 of the exact verified statement. A match is taken without its sums only where nothing is
+	// installed from it: an install always obtains and checks its own copies of the signed sums.
 	StatementHash string `json:"statement_hash,omitempty"`
 	// The newest verified statement's signed and expires times.
 	Signed  time.Time `json:"signed,omitzero"`
@@ -321,9 +344,9 @@ func (self *urUpdateCheckResult) notes() []string {
 	return notes
 }
 
-// §45.7's words for an expired statement, which the check and `ur status` print.
+// §45.7's words for an expired statement, which the check and `ur status` print. Nothing else of ur depends on it.
 func urUpdateExpiredNote(expires time.Time) string {
-	return fmt.Sprintf("The newest release statement ur can find expired on %s, so ur can't confirm it's up to date.", expires.UTC().Format(time.DateOnly))
+	return fmt.Sprintf("The newest signed release of ur is too old to rely on (it was good until %s), so ur can't confirm that it's up to date. ur keeps working.", expires.UTC().Format(time.DateOnly))
 }
 
 // Print clock and expiry notes once, in the preview when it follows or here for a standalone check.
@@ -349,6 +372,16 @@ func (self *urUpdater) check(ctx context.Context) (*urUpdateCheckResult, error) 
 	if err != nil {
 		return nil, fmt.Errorf("this ur's version: %w", err)
 	}
+	return self.checkAgainst(ctx, running)
+}
+
+// check for a release's own sake, whatever ur asks: its signatures are always read, and it has its sums. A build from
+// source, whose version is none, can ask too.
+func (self *urUpdater) checkRelease(ctx context.Context) (*urUpdateCheckResult, error) {
+	return self.checkAgainst(ctx, urUpdateVersion{})
+}
+
+func (self *urUpdater) checkAgainst(ctx context.Context, running urUpdateVersion) (*urUpdateCheckResult, error) {
 	unlock, _, err := self.lockState(true)
 	if err != nil {
 		return nil, err
@@ -374,7 +407,7 @@ func (self *urUpdater) checkState(ctx context.Context, running urUpdateVersion, 
 		state.GoodAt = state.CheckedAt
 	}
 	if err != nil {
-		state.Result = err.Error()
+		state.Result = urUpdateKeptText(err.Error())
 	} else if result.newer() {
 		state.Result = "newer " + result.version.text
 	} else {
@@ -383,87 +416,83 @@ func (self *urUpdater) checkState(ctx context.Context, running urUpdateVersion, 
 	return result, err
 }
 
-// check's reads and verification against state, which it moves only on a verified statement.
+// The most of a failed check's words the state keeps, in bytes: past any of ur's own, so no answer of a server's can fill
+// the state past what readState reads.
+const urUpdateKeptTextByteCount = 512
+
+// text as the state keeps it.
+func urUpdateKeptText(text string) string {
+	if len(text) <= urUpdateKeptTextByteCount {
+		return text
+	}
+	return strings.ToValidUTF8(text[:urUpdateKeptTextByteCount], "") + "..."
+}
+
+// check's reads and verification against state, which it moves only on a verified statement: until verifyStatement
+// answers, sent and version only pick what to read, or are refused.
 func (self *urUpdater) checkWith(ctx context.Context, running urUpdateVersion, state *urUpdateState, daily bool) (*urUpdateCheckResult, error) {
-	statementData, err := self.fetch(ctx, self.settings.StatementBaseUrl+"/latest.json", "latest.json", self.settings.StatementByteCount)
+	statementData, found, err := self.fetchOptional(ctx, self.settings.latestFileUrl(urUpdateStatementName), urUpdateStatementName, self.settings.StatementByteCount)
 	if err != nil {
 		return nil, err
+	}
+	if !found {
+		if state.Floor == "" {
+			return nil, errUrUpdateNoRelease
+		}
+		return nil, errUrUpdateNoStatement
 	}
 	sent, version, err := parseUrUpdateStatement(statementData)
 	if err != nil {
 		return nil, err
 	}
-	var floor urUpdateVersion
+	hash := fmt.Sprintf("%x", sha256.Sum256(statementData))
+	verified := false
 	if state.Floor != "" {
-		if floor, err = parseUrUpdateVersion(state.Floor); err != nil {
+		floor, err := parseUrUpdateVersion(state.Floor)
+		if err != nil {
 			return nil, fmt.Errorf("the update state's floor: %w", err)
 		}
 		order := version.compare(floor)
 		if order < 0 || (order == 0 && sent.Signed.Before(state.Signed)) {
 			return nil, errUrUpdateOlderStatement
 		}
+		// the floor's own statement, byte for byte
+		verified = version.text == floor.text && hash == state.StatementHash
 	}
 	result := &urUpdateCheckResult{running: running, state: state}
-	verify := 0 < version.compare(running) || state.Floor == "" || 0 < version.compare(floor) || sent.Signed.After(state.Signed)
-	hash := fmt.Sprintf("%x", sha256.Sum256(statementData))
-	if daily && hash == state.StatementHash && state.Floor == version.text {
-		result.statement = sent
-		result.version = version
-	} else if verify || daily {
+	if !verified || (!daily && 0 < version.compare(running)) {
 		sums, err := self.verifyStatement(ctx, version, statementData)
 		if err != nil {
 			return nil, err
 		}
-		result.statement = sent
-		result.version = version
 		result.sums = sums
+		state.Floor = version.text
 		state.StatementHash = hash
-		if state.Floor == "" || 0 < version.compare(floor) || sent.Signed.After(state.Signed) {
-			state.Floor = version.text
-			state.Signed = sent.Signed
-			state.Expires = sent.Expires
-		}
+		state.Signed = sent.Signed
+		state.Expires = sent.Expires
 	}
+	result.statement = sent
+	result.version = version
 	result.clock = self.releaseClock(ctx, state.Signed)
 	return result, nil
 }
 
-// Fetches version's signed sums and verifies them and statementData (§45.7's both and listed), answering the sums.
+// Fetches the sums and signatures of version's own tag and verifies them and statementData, answering the sums. Its
+// errors do not name version: nobody signed it before they verify.
 func (self *urUpdater) verifyStatement(ctx context.Context, version urUpdateVersion, statementData []byte) (map[string]string, error) {
-	base := self.settings.StatementBaseUrl + "/" + version.text + "/"
-	sums, err := self.fetch(ctx, base+"SHA256SUMS", "SHA256SUMS", self.settings.SumsByteCount)
+	keys, err := self.host.releaseKeys(self.settings)
 	if err != nil {
 		return nil, err
 	}
-	rsaSignature, err := self.fetch(ctx, base+"SHA256SUMS.sig", "SHA256SUMS.sig", self.settings.SignatureByteCount)
-	if err != nil {
-		return nil, fmt.Errorf("refused: %w; both signatures are required", err)
-	}
-	mldsaSignature, err := self.fetch(ctx, base+"SHA256SUMS.mldsa", "SHA256SUMS.mldsa", self.settings.SignatureByteCount)
-	if err != nil {
-		return nil, fmt.Errorf("refused: %w; both signatures are required", err)
-	}
-	pair, err := self.reachKeys(ctx)
+	listed, err := urReleaseVerifySums(ctx, self.settings, keys, func(ctx context.Context, name string, limit int64) ([]byte, bool, error) {
+		return self.fetchOptional(ctx, self.settings.releaseFileUrl(version, name), name, limit)
+	})
 	if err != nil {
 		return nil, err
-	}
-	if err := pair.verify(sums, rsaSignature, mldsaSignature); err != nil {
-		return nil, fmt.Errorf("refused: ur %s's SHA256SUMS is not signed by both release keys of pair %d, the newest this ur reaches from its own (signed by release keys this ur can't reach from its own, or not by both): %w", version.text, pair.number, err)
-	}
-	listed := map[string]string{}
-	for index, line := range strings.Split(strings.TrimSuffix(string(sums), "\n"), "\n") {
-		match := urReleaseSumLine.FindStringSubmatch(line)
-		if match == nil {
-			return nil, fmt.Errorf("refused: ur %s's SHA256SUMS line %d is not shasum -a 256's", version.text, index+1)
-		}
-		if _, ok := listed[match[2]]; ok {
-			return nil, fmt.Errorf("refused: ur %s's SHA256SUMS lists %s twice", version.text, match[2])
-		}
-		listed[match[2]] = match[1]
 	}
 	statementSum := sha256.Sum256(statementData)
-	if listed[urUpdateStatementSumName] != hex.EncodeToString(statementSum[:]) {
-		return nil, fmt.Errorf("refused: latest.json is not the %s ur %s's signed SHA256SUMS lists", urUpdateStatementSumName, version.text)
+	if listed[urUpdateStatementName] != hex.EncodeToString(statementSum[:]) {
+		return nil, fmt.Errorf("refused: %s is not the one the release's signed SHA256SUMS lists", urUpdateStatementName)
 	}
 	return listed, nil
 }
@@ -500,6 +529,8 @@ func (self *urUpdater) httpClient() *http.Client {
 			if self.settings.RedirectCount <= len(via) {
 				return errors.New("too many redirects")
 			}
+			// the address before it is nothing the next host needs
+			request.Header.Del("Referer")
 			return nil
 		},
 	}
@@ -515,6 +546,10 @@ func (self *urUpdater) get(ctx context.Context, address string, name string) (*h
 	request.Header.Set("User-Agent", urUpdateUserAgent)
 	response, err := self.httpClient().Do(request)
 	if err != nil {
+		// without the address, which a redirect names: the state keeps this error
+		if addressed, ok := errors.AsType[*url.Error](err); ok {
+			err = addressed.Err
+		}
 		return nil, fmt.Errorf("cannot download %s: %w", name, err)
 	}
 	switch response.StatusCode {
@@ -525,22 +560,10 @@ func (self *urUpdater) get(ctx context.Context, address string, name string) (*h
 		return nil, nil
 	}
 	response.Body.Close()
-	return nil, fmt.Errorf("cannot download %s: %s", name, response.Status)
+	return nil, fmt.Errorf("cannot download %s: GitHub answered %d %s", name, response.StatusCode, http.StatusText(response.StatusCode))
 }
 
-// address's body, at most limit bytes; an error naming name past them or where there is none.
-func (self *urUpdater) fetch(ctx context.Context, address string, name string, limit int64) ([]byte, error) {
-	data, found, err := self.fetchOptional(ctx, address, name, limit)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, fmt.Errorf("cannot download %s: there is none", name)
-	}
-	return data, nil
-}
-
-// fetch, with found false for a 404.
+// address's body, at most limit bytes, with found false for a 404; an error naming name past them.
 func (self *urUpdater) fetchOptional(ctx context.Context, address string, name string, limit int64) ([]byte, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, self.settings.FileTimeout)
 	defer cancel()
