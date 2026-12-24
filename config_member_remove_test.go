@@ -185,6 +185,74 @@ func newTestMemberRemoveSidecar(t *testing.T, net *testConfigNet) (*Sidecar, *te
 	return sidecar, authority, deltaApi, effects
 }
 
+// The id of the plan that a person is shown now.
+func testMemberRevokePlanId(t *testing.T, sidecar *Sidecar, memberId Id) string {
+	t.Helper()
+	plan, err := sidecar.PlanMemberRevoke(memberId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan.PlanId()
+}
+
+// What a person confirmed is what is signed: a device of the member's that joined after they saw the plan makes it
+// another one, which signs nothing until it was shown too, and an entry about somebody else changes nothing.
+func TestSignMemberRevokeSignsOnlyThePlanThatWasShown(t *testing.T) {
+	net, member, _, _ := newTestConfigMemberRemoveNet(t)
+	sidecar, authority, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
+	ctx := context.Background()
+	shown := testMemberRevokePlanId(t, sidecar, member)
+
+	net.consentedMember("somebody else")
+	authority.setState(net.log.State())
+	if now := testMemberRevokePlanId(t, sidecar, member); now != shown {
+		t.Errorf("another person's admission made the plan %s, was %s", now, shown)
+	}
+	second := net.device("the member's second device", member)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(second, nil, false, 0, 0))
+	authority.setState(net.log.State())
+	if _, err := sidecar.SignMemberRevoke(ctx, member, shown, SidecarActConfirmed, nil); !errors.Is(err, ErrMemberPlanChanged) {
+		t.Errorf("the plan from before the second device: %v", err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted for a plan that changed", len(posts))
+	}
+	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil)
+	if err != nil || !slices.Contains(revocation.Plan.DeviceIds, second.sidecarId) {
+		t.Fatalf("the plan as it is now: %+v, %v", revocation, err)
+	}
+}
+
+// Each thing that a plan says is part of its id, and the position that it was read at is not.
+func TestAMemberRevokePlansIdIsWhatItDoes(t *testing.T) {
+	first, second := NewId(), NewId()
+	plan := func(change func(plan *MemberRevokePlan)) string {
+		made := &MemberRevokePlan{MemberId: first, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1, DeviceIds: []Id{first}, AgentIds: []Id{second}}
+		change(made)
+		return made.PlanId()
+	}
+	same := plan(func(plan *MemberRevokePlan) {})
+	if plan(func(plan *MemberRevokePlan) { plan.Pin = &bridge.AuthPin{Version: 9} }) != same || len(same) != 64 {
+		t.Errorf("the id %q", same)
+	}
+	seen := map[string]bool{same: true}
+	for i, change := range []func(plan *MemberRevokePlan){
+		func(plan *MemberRevokePlan) { plan.MemberId = second },
+		func(plan *MemberRevokePlan) { plan.Role = bridge.MemberRole_MEMBER_ROLE_ADMIN },
+		func(plan *MemberRevokePlan) { plan.Signatures = 2 },
+		func(plan *MemberRevokePlan) { plan.DeviceIds = append(plan.DeviceIds, second) },
+		func(plan *MemberRevokePlan) { plan.DeviceIds, plan.AgentIds = []Id{first, second}, nil },
+		func(plan *MemberRevokePlan) { plan.AgentIds = nil },
+		func(plan *MemberRevokePlan) { plan.AgentIds, plan.ReposRotating = nil, []Id{second} },
+	} {
+		if planId := plan(change); seen[planId] {
+			t.Errorf("change %d has another's id", i)
+		} else {
+			seen[planId] = true
+		}
+	}
+}
+
 // The act: never through MCP, a hook or an unconfirmed call; on a person's confirmation one MemberRevoke of the
 // member, which lands and is tracked at its position; and its effects at a landed entry commit each device the entry
 // revoked, then track the position.
@@ -193,14 +261,20 @@ func TestSignMemberRevokePostsOneMemberRevoke(t *testing.T) {
 	sidecar, authority, deltaApi, effects := newTestMemberRemoveSidecar(t, net)
 	ctx := context.Background()
 	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
-		if _, err := sidecar.SignMemberRevoke(ctx, member, origin, nil); !errors.Is(err, ErrSidecarActMode) {
+		if _, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), origin, nil); !errors.Is(err, ErrSidecarActMode) {
 			t.Errorf("origin %d: %v", origin, err)
+		}
+	}
+	// nor without a plan that was shown, or with another member's
+	for _, planId := range []string{"", testMemberRevokePlanId(t, sidecar, net.owner.memberId)} {
+		if _, err := sidecar.SignMemberRevoke(ctx, member, planId, SidecarActConfirmed, nil); !errors.Is(err, ErrMemberPlanChanged) {
+			t.Errorf("the plan %q: %v", planId, err)
 		}
 	}
 	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
 		t.Fatalf("%d statements posted before the confirmed call", len(posts))
 	}
-	revocation, err := sidecar.SignMemberRevoke(ctx, member, SidecarActConfirmed, nil)
+	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +321,7 @@ func TestSignMemberRevokeAtK2WaitsForItsCompletion(t *testing.T) {
 	member := team.adminC.memberId
 	sidecar, authority, deltaApi, effects := newTestMemberRemoveSidecar(t, team.testConfigNet)
 	ctx := context.Background()
-	revocation, err := sidecar.SignMemberRevoke(ctx, member, SidecarActConfirmed, nil)
+	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
