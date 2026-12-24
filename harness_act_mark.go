@@ -281,6 +281,11 @@ func (self *harnessOpenActs) takeChild(childRunId Id, acts []*harnessOpenAct) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.acts = slices.DeleteFunc(self.acts, func(act *harnessOpenAct) bool { return act.childRunId == childRunId })
+	// the device that had the child, which the child's own marks don't say
+	deviceId := Id{}
+	if at := slices.IndexFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == childRunId }); 0 <= at {
+		deviceId = self.acts[at].deviceId
+	}
 	isOpen := false
 	for _, act := range acts {
 		if self.settledIds[act.id] {
@@ -288,7 +293,7 @@ func (self *harnessOpenActs) takeChild(childRunId Id, acts []*harnessOpenAct) {
 		}
 		isOpen = true
 		self.acts = append(self.acts, &harnessOpenAct{id: act.id, childRunId: childRunId, isChild: act.isChild, kind: act.kind, sha256: act.sha256,
-			deviceId: act.deviceId, began: act.began, evidence: act.evidence})
+			deviceId: cmp.Or(act.deviceId, deviceId), began: act.began, evidence: act.evidence})
 	}
 	if !isOpen {
 		self.settleWithLock(childRunId)

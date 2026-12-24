@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -115,6 +116,35 @@ func TestHarnessRestartAsksAboutEachActOfAChild(t *testing.T) {
 	world.ask("bob@example.test")
 	world.wantSent(2, "nobody has decided about Bob's")
 	world.wantAsked(testActNoResult, true)
+}
+
+// The session went on here with a child's act open, and this app started again since. The request names the device that had the child.
+func TestHarnessChildOfAnotherDeviceIsNamedWithItsDevice(t *testing.T) {
+	world := newTestActWorld(t)
+	childRunId, deviceId := NewId(), world.approval.spend.phone
+	sha256 := world.approval.mailAction(testActTo).PayloadSha256()
+	mark := &harnessActMark{Run: childRunId, Agent: childRunId, Act: NewId(), State: harnessActBegun, Kind: uint32(SidecarActionMail), Sha256: sha256[:]}
+	data, err := json.Marshal(mark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.journal.Journal(t.Context(), &HarnessJournalNode{RunId: childRunId, AgentId: childRunId,
+		Entry: NewHarnessPiCustomEntry(NewHarnessPiEntryId(), "", time.UnixMilli(1000), harnessActEntry, data)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.keeper.(*harnessAgent).carryActs(t.Context(), []*harnessOpenAct{{id: childRunId, isChild: true, deviceId: deviceId, evidence: testActNoResult}}); err != nil {
+		t.Fatal(err)
+	}
+	world.restart()
+	world.ask(testActTo)
+	world.wantSent(0, "nobody has decided")
+	requests := world.requests()
+	if len(requests) != 1 {
+		t.Fatalf("%d requests, want 1", len(requests))
+	}
+	if earlier := approvalEarlierActOf(requests[0].Request); earlier == nil || earlier.SidecarId != deviceId || !earlier.Same || earlier.Evidence != testActNoResult {
+		t.Fatalf("the person is told %+v, want this same act on the other device", earlier)
+	}
 }
 
 // A child whose act has its result in the record holds nothing up, while it is open, after a restart and once it is closed.
