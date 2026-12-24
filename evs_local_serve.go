@@ -53,9 +53,6 @@ var ErrEvsGitRepoName = errors.New("evs: a git repo name that names no repo")
 // A git session named its repo by a name before this device held its network's config.
 var ErrEvsGitNamesUnknown = errors.New("evs: this device has not read its network's repo names yet; try again, or name the repo id:<repo_id>")
 
-// A mount or a git session of a repo whose first key no other device has given this one yet (awaitFirstKey).
-var ErrEvsFirstKeyWaits = errors.New("evs: this device has no key of the repo yet, and waits for another of the network's devices to give it one; the repo syncs by itself once one does")
-
 // The id form of <repo>.
 const evsGitRepoIdPrefix = "id:"
 
@@ -285,7 +282,7 @@ func evsGitReadRefusal(err error) string {
 // session and ur mount add do before git reads the bare repository. A branch or tag another device pushed has no
 // record here, and no hint need have come, so the store's listing names it.
 func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
-	waits, err := self.awaitFirstKey(ctx)
+	waits, err := self.client.awaitFirstKey(ctx, self.mount.RepoId, self.clock, self.settings.FirstKeyTimeout)
 	if err != nil {
 		return err
 	}
@@ -302,58 +299,6 @@ func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
 		}
 	}
 	return self.replayListed(ctx, refIds)
-}
-
-// Waits for the first key of the repo on a device that was given it a moment ago, until EvsSettings.FirstKeyTimeout, so
-// that a mount or a clone made at once finishes by itself. The device that admitted this one, or that gave it the repo,
-// delivers the key seconds after the log says so (§10's KF2), and its taking ends the wait; nothing polls. It answers
-// true where the bound passed and no key came. A device that holds a key, or that policy does not let read the repo,
-// waits for nothing, and the replay answers for whatever else is wrong. The only error is ctx's.
-func (self *EvsGitSyncEngine) awaitFirstKey(ctx context.Context) (bool, error) {
-	if self.settings.FirstKeyTimeout <= 0 {
-		return false, nil
-	}
-	var timeout <-chan time.Time
-	for {
-		// armed before the look, so a key taken between them wakes the wait
-		taken := self.firstKeyTaken()
-		if taken == nil || !self.readsRepo() {
-			return false, nil
-		}
-		// a delivery that came since this device last looked is opened here
-		if _, err := self.client.args.Gkm.CurrentRepoKey(ctx, self.mount.RepoId); !gkmKeyOnItsWay(err) {
-			return false, ctx.Err()
-		}
-		if timeout == nil {
-			timeout = self.clock.After(self.settings.FirstKeyTimeout)
-		}
-		select {
-		case <-taken:
-		case <-timeout:
-			return true, nil
-		case <-ctx.Done():
-			return false, ctx.Err()
-		}
-	}
-}
-
-// A channel closed once the key client may hold its first key of the repo, nil where it holds one already or cannot say.
-func (self *EvsGitSyncEngine) firstKeyTaken() <-chan struct{} {
-	keys, ok := self.client.args.Gkm.(gkmRepoKeyHolder)
-	if !ok {
-		return nil
-	}
-	held, taken := keys.RepoKeyHeld(self.mount.RepoId)
-	if held {
-		return nil
-	}
-	return taken
-}
-
-// Whether this device's verified state lets it read the repo now, so that a key it lacks is one on its way.
-func (self *EvsGitSyncEngine) readsRepo() bool {
-	state, identity := self.client.args.Config(), self.client.args.Identity()
-	return state != nil && identity != nil && slices.Contains(state.RepoReadersAt(self.mount.RepoId, self.clock.Now()), identity.SidecarId)
 }
 
 // Replays the refs the store lists as moved since the engine's last listing, less those in replayed. A listing the

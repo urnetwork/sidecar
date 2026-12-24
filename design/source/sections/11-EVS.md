@@ -1957,7 +1957,8 @@ names       <net>: a label or alias (§12's ResolveNetworkLabel); <repo>: a disp
             repo, or id:<repo_id>; the first use creates an implicit mount under <state>, with no listener
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
-            past that say what they wait for; the mount replays by itself once the key comes
+            past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
+            waits the same way for the first key of their vault, whose instructions it reads
 new commit  one that no ref of this repo's local mirror reaches
 committer   a new commit's email is <client_id>@ur.invalid, where §5's binding log maps client_id to this
             sidecar_id (any generation); the name is the agent label, free-form; author fields stay free

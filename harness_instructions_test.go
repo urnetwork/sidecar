@@ -667,6 +667,48 @@ func TestHarnessStandingInstructionsDaemonBoundary(t *testing.T) {
 	t.Fatal("missing instructions write method")
 }
 
+// The first chat on a device its network let in a moment ago, before another device has delivered the first key of the
+// person's vault (HOME-4 on ur.io): the run waits for that key and starts with their instructions. Past the bound it is
+// told what is waited for, which a page answers unavailable, to be asked again, and not failed.
+func TestHarnessStandingInstructionsWaitForTheVaultFirstKey(t *testing.T) {
+	registerTestConfigAclCompiler(t)
+	const original = "Standing instructions of a vault given a moment ago."
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"instructions":"`+original+`"}`)
+	evs, keys := world.core.EvsClient(), newEvsTestFirstKeyGkm()
+	evs.args.Gkm = keys
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: world.core}}
+
+	evs.settings = DefaultEvsSettings()
+	evs.settings.FirstKeyTimeout = time.Millisecond
+	_, err := harness.standingInstructions(t.Context())
+	if !errors.Is(err, ErrEvsFirstKeyWaits) || !errors.Is(err, ErrGkmUnavailable) || harnessPageCode(err) != harnessPageCodeUnavailable {
+		t.Errorf("a run's start with no key past its bound: %v", err)
+	}
+
+	evs.settings = DefaultEvsSettings()
+	for len(keys.asked) != 0 {
+		<-keys.asked
+	}
+	type started struct {
+		text string
+		err  error
+	}
+	ended := make(chan started, 1)
+	go func() {
+		text, err := harness.standingInstructions(t.Context())
+		ended <- started{text, err}
+	}()
+	select {
+	case <-keys.asked:
+	case run := <-ended:
+		t.Fatalf("the run's start ended before the key came: %q, %v", run.text, run.err)
+	}
+	keys.take()
+	if run := <-ended; run.err != nil || run.text != original {
+		t.Errorf("the run's start once the key came: %q, %v", run.text, run.err)
+	}
+}
+
 // The desktop daemon opens no member replica. A member daemon reads and edits the person's standing instructions
 // through its standing follower and attached EVS component, as approvals.settings and approvals.mode do, so every
 // run on it starts with them (§33.7, D-INTENT-3) and the daemon's show and confirmed set methods reach the vault.

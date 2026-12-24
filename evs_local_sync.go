@@ -219,7 +219,7 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 		}
 	}
 	// armed before the first look: a mount made before the device was given the repo's key replays once it is
-	keyTaken := self.firstKeyTaken()
+	keyTaken := self.client.firstKeyTaken(self.mount.RepoId)
 	wakeAll()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -231,7 +231,7 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 		case <-self.wakeup:
 		case <-keyTaken:
 			if ctx.Err() == nil {
-				keyTaken = self.firstKeyTaken()
+				keyTaken = self.client.firstKeyTaken(self.mount.RepoId)
 				wakeAll()
 				continue
 			}
