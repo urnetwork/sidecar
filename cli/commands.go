@@ -41,10 +41,12 @@ import (
 
 // ur's exit codes.
 const (
-	urExitOk      = 0
-	urExitFailed  = 1
-	urExitUsage   = 2
-	urProgramName = "ur"
+	urExitOk     = 0
+	urExitFailed = 1
+	urExitUsage  = 2
+	// ur harness without a terminal: the run holds a question that only a person answers
+	urExitWaitsForPerson = 4
+	urProgramName        = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
 	// argv[0] that makes it git's credential helper, which git runs for credential.helper=ur (gitcredentials(7))
