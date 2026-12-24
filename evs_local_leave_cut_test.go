@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A device whose store left while a push of main waits, on its way onto the island of another test world.
@@ -295,6 +297,24 @@ func TestEvsReplayLeavesNoHalfWrittenPack(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(bareDir, "objects", "pack"))
 	if err != nil || len(entries) != 0 {
 		t.Errorf("git's pack folder holds %v, %v", entries, err)
+	}
+}
+
+// A person who writes a file into the island's repo while its branch waits makes main keep files, which no push of a
+// branch follows: the branch stays, and holds up nothing.
+func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefKeepsFiles(t *testing.T) {
+	own, sync := newEvsTestImporter(t)
+	refId := own.ref("main").refId
+	files := evsGitRefStateOf(&EvsGitRef{Mode: protocol.EvsRefMode_EVS_REF_FILE, Chain: EvsChainStart(own.writer.world.repoId, refId)})
+	func() {
+		sync.stateLock.Lock()
+		defer sync.stateLock.Unlock()
+		sync.refStates[refId] = files
+	}()
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	left.leave(t)
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
 	}
 }
 

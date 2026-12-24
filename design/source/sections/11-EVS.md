@@ -1974,7 +1974,8 @@ set by      ur mount add, ur mount share and git-remote-ur write committer.name 
 import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s history into the bare
             repository and publishes it itself, not through the hook, as ordinary updates cut at commits of its
             tip's first-parent line (11.8), each with an EvsImport a repo admin's device signs over that push's
-            carried commits (owner decision 241), into a ref that has no tip or an owned ref of this sidecar;
+            carried commits (owner decision 241), into a ref that has no tip and keeps no files or an owned ref of
+            this sidecar;
             imported commits are held to no committer rule and travel as their bytes, trees that do not
             rebuild from names, modes and oids included (11.6; owner decision 236), so history stock git holds
             imports with its oids; a tree entry name with a slash, a tree naming one entry twice, a tag of a

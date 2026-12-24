@@ -5,8 +5,9 @@
 // the hook, and it ends as ordinary descending pushes, each carrying its own EvsImport over its own commits.
 //
 //	refuse   a sha256 <dir>; a caller that is no repo admin at its newest verified state; a target that is a shared
-//	         ref with a tip this import did not put there, an owned ref of another sidecar, or a ref under
-//	         ur/<this sidecar>/import/; a source tip that does not descend from an owned target's own, without force
+//	         ref with a tip this import did not put there, a ref that keeps files, an owned ref of another sidecar, or a
+//	         ref under ur/<this sidecar>/import/; a source tip that does not descend from an owned target's own, without
+//	         force
 //	fetch    git fetch --no-tags <dir> <ref>:refs/ur/import/<id> into the bare repository, with no fsck
 //	record   local/<repo>/import/<id>, EvsImportRecord {dir, ref, source tip, target, cuts, force, helpers},
 //	         rewritten whole and durable before a helper's first push; a rerun of the command resumes it
@@ -104,6 +105,8 @@ type EvsGitRefState struct {
 	Tip     *EvsGitOid
 	LastTip *EvsGitOid
 	Deleted bool
+	// It keeps files one by one, as the last replay found it, and takes no commit.
+	Files bool
 	// An overlay's base, nil for none.
 	Base *protocol.EvsOverlay
 	// The version a replaying check refused, 0 for none: the ref takes nothing but a DELETE until one (8.5).
@@ -363,6 +366,10 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	state, err := self.sync.Ref(ctx, targetId)
 	if err != nil {
 		return err
+	}
+	if state.Files {
+		// its head moves with every file written, so no push of the import would ever be the next one
+		return fmt.Errorf("%w: a ref that keeps files, not commits", ErrEvsImportRefused)
 	}
 	if !owned && state.Tip != nil {
 		return fmt.Errorf("%w: a shared ref with a tip this import did not put there", ErrEvsImportRefused)
