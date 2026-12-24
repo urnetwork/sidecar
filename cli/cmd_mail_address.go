@@ -167,7 +167,7 @@ func (self *urMailAddressReply) setReceiving(status *urMailStatusReply, err erro
 func askUrMailReceiving(ctx context.Context, cli *urCli, approvalId sidecar.Id) (where string, err error) {
 	where, err = urApproveInPlace(ctx, cli, approvalId)
 	if err != nil && ctx.Err() == nil && urPersonSaidNo(err) {
-		return urApproveCommand(approvalId, true), nil
+		return urApproveCommand(approvalId, urApproveOnThisComputer), nil
 	}
 	return where, err
 }
