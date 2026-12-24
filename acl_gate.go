@@ -98,6 +98,12 @@ type AclGateSnapshot struct {
 	Acl *AclState
 }
 
+// Whether the state is older than the one principal's token was scoped from, its proj_v: what it then refuses, the
+// newer one may hold, so a gate answers that it cannot tell yet, and asks for the load (§7.9's read row).
+func (self *AclGateSnapshot) Behind(principal *Principal) bool {
+	return self.Pin.GetVersion() < principal.ProjVersion
+}
+
 // What the cache has done since it started, for the host's metrics.
 type AclGateStats struct {
 	// Loads that ran, cold starts included.
