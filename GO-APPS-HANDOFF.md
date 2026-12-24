@@ -2,7 +2,9 @@
 
 *2026-12-24. For the developer who builds the Go toolchain, the wasm runner and the `ur` bridge. The design is entry 4 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#4-go-apps-built-and-run-on-every-app-co-187), to become DESIGN-COMPUTE.md §55. No product code has changed. Line numbers are at 7309d250c, on the `sidecar` branch.*
 
-**These numbers change when the entry is folded.** On our branches CO-187 to CO-192 and §55 mean other work (long sessions, the standing answer, tuning, own provider keys, git access and `ur`'s releases). At the fold CO-187 becomes CO-193, CO-188 becomes CO-194, CO-189 becomes CO-195, CO-190 becomes CO-196, CO-191 becomes CO-197, CO-192 becomes CO-198, and §55 becomes §58. The R-WASM, D-WASM, Q-WASM and WASM numbers stay ([owner decision 1191](DESIGN.md#od-1191)). Until then this note and the entry keep the numbers below.
+**Part of this release (2026-12-24).** This note was written to wait for the third pass. The same day the owner decided: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). So the work starts now, and WASM-1 to WASM-14 gate the release.
+
+**The design is folded, and its numbers changed.** It is [DESIGN-COMPUTE.md §58](DESIGN-COMPUTE.md#58-go-apps-built-and-run-on-every-app) now. At the fold CO-187 became CO-193, CO-188 became CO-194, CO-189 became CO-195, CO-190 became CO-196, CO-191 became CO-197, CO-192 became CO-198, and §55 became §58, since the old ones mean other work. The R-WASM, D-WASM, Q-WASM and WASM numbers stayed ([owner decision 1191](DESIGN.md#od-1191)). Below, the note keeps the numbers it was written with. Code cites section 58.
 
 ## In short
 
@@ -10,7 +12,7 @@ A person writes Go in any app, builds it there to one `.wasm` file, and runs tha
 
 | Step | What | Design | Waits for |
 |---|---|---|---|
-| 1 | Prove the toolchain and one bridge call in a web view inside our iOS and Android apps, on real phones | §55.4, §55.14 | the third pass |
+| 1 | Prove the toolchain and one bridge call in a web view inside our iOS and Android apps, on real phones | §55.4, §55.14 | nothing: it starts now |
 | 2 | The bridge on a desktop, against a real sidecar: `ListenTls`, EVS, permissions, the record | §55.5, §55.6 | step 1's numbers |
 | 3 | `ur go build` and `ur go run`: the driver, modules, the toolchain in every app | §55.3 | step 2 |
 | 4 | Phones and ur.io | §55.4 | step 3 |
@@ -29,7 +31,7 @@ A person writes Go in any app, builds it there to one `.wasm` file, and runs tha
 
 **Open, and yours to settle on the recommended answer:** Q-WASM-7 (modules from Go's proxy), Q-WASM-8 (a prebuilt library) and Q-WASM-9 (the desktop compiler is a file beside `ur`). Bring a different answer back as a question.
 
-**Not proven:** a real phone, a web view inside our apps, a real sidecar behind the bridge, and Apple's view of it. Apple has to be asked before step 4's iOS work starts (§55.9); settle with the owner who asks.
+**Not proven:** a real phone, a web view inside our apps, a real sidecar behind the bridge, and Apple's view of it. Nobody asks Apple first: the owner decided on 2026-12-24 to "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). So the iPhone app carries Go apps in this release, and there is no build without them.
 
 ## Read first
 

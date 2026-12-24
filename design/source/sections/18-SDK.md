@@ -69,6 +69,7 @@ Phones mirror `mailcfg`, `vault/` and `i/` in full and head-read `m/` (§11.13) 
 | Mail send | fg, outbox | fg, outbox | yes (§14) | outbox |
 | Socket dial | fg | fg | yes | C4 |
 | Listen: mail, sockets, TLS | fg | fg | yes | no |
+| Go apps: build and run (DESIGN-COMPUTE.md §58; not built yet) | fg | fg | yes | no; ur.io's pages build and run them, and never listen |
 | Approvals, admissions, alarms (18.5) | fg | fg | app or `ur approve` (for other sidecars); presence key | alarms only; on ur.io's pages from M13a, while a page is open, as an app (18.8; owner decision 794) |
 | Forwarding (§17): routes and forwards out / hosting | VPN, links after §22.9 / VPN, after C16 | VPN / VPN, after C16 | the app's VPN component, else `ur tun` / likewise, after C16 on an app's; `ur bridge` | no |
 
@@ -1637,6 +1638,8 @@ cost         one narrow-row write per ephemeral page per 5 min (about 33/s for 1
              never takes it in use; no poll writes network_client (§6.16)
 ```
 
+**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; not built yet, 2026-12-24).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
+
 ### 18.9 Headless and cloud agents
 
 | Rung | Carrier | Needs | Gives |
@@ -1694,7 +1697,8 @@ leaves      every other root file, by its !ios_extension tag, as connect-facing 
             and make check refuses each in the leg's go list -deps beyond what connect links there itself
             (§4.7's legs); without the tags the same entry points measured 1,885,888 B more, stripped
             (2026-11-10)
-never       cli/, mcp/, smtpproof, sidecarctl and every <svc>service: other modules or packages
+never       cli/, mcp/, smtpproof, sidecarctl and every <svc>service: other modules or packages; and of Go apps
+            the toolchain, wazero and the bridge (DESIGN-COMPUTE.md §58); sidecar.wasm links none of these three
 make size   from M4 the leg adds at most 7.5 MiB (7,864,320 B) of executable over today's binding, measured
             stripped as the shipped binding is (owner decision 491, amending 215's 6 MiB), and the signed iOS
             extension's ceiling rises from 50 MiB to 54 MiB (56,623,104 B) (owner decision 215); owner
@@ -1999,7 +2003,7 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
 | Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
-| Send mail to other people's addresses | everywhere, `ur` included, until the prover's key set is made (§14.5); after that phones and ur.io, where the mail waits for a computer of the network's (owner decision 1153) |
+| Send mail to other people's addresses | everywhere, `ur` included, until the prover's key set is made (§14.5); after that phones and ur.io, where the mail waits for a computer of the network's (owner decision 1153), until they make the proof themselves (owner decision 1197; not built) |
 | Read, write, search and block mail; see a login's password | `ur` |
 | Change the settings for approvals, privacy, disclosures, memory and devices | ur.io, which can't save what every agent follows either (below) |
 

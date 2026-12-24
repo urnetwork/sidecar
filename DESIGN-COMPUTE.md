@@ -200,8 +200,14 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-182 | "Review all places the bundled ur tools can be more efficient for parallel use by many agents" | §53; MANY-4 to MANY-11 |
 | CO-183 | "Save all changes for the third pass. The third pass will start soon."; then, asked how many agents one desktop must carry, "200", and that one run may use them all (Q-MANY-7, Q-MANY-8) | §34.8, §35.15, §53.7; MANY-14 |
 | CO-187 | "Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory" | §7.6, §7.7, §24.5, §24.6; LONG-1 to LONG-4 |
-| CO-188 | "Accept the default/recommended answer to all questions until i say otherwise." (2026-12-23) | §52.7, §52.8, §53.9, §53.10; Appendices A, B and G; DESIGN-UI.md UI-115, with the owner's word of the same evening that open items are asked one at a time |
+| CO-188 | "Accept the default/recommended answer to all questions until i say otherwise." (2026-12-23). It ended on 2026-12-24 with "Please prompt open questions one at a time", and what was taken under it stands | §52.7, §52.8, §53.9, §53.10; Appendices A, B and G; DESIGN-UI.md UI-115, with the owner's word of the same evening that open items are asked one at a time |
 | CO-192 | "We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo"; then, asked which keys sign them, "The app releases' keys" (2026-12-23) | §45.1, §5.4; DESIGN.md §4.10 ([owner decision 1149](DESIGN.md#od-1149)); not built |
+| CO-193 | "I want to evaluate bundling a go compiler into the default ur toolset (ur-go-build), which can compile to wasm, and a pure go wasm runtime to run wasm programs (ur-run). Does the go core lib make it possible to bundle the build code?" (2026-12-24) | §58.3, §58.4, §58.10; not built |
+| CO-194 | "The use case i'd like to support is to be able to build go programs as wasm and run them on all apps"; then, of a plan that built on phones last, "i wasn tto be able to build on all apps and run on all apps"; and of memory, "the ios app can use a lot of memory. it's only the network extension that is constrained, but we don't need the full sidecar in the network extension" (2026-12-24) | §58.1, §58.4, §58.9; DESIGN.md §18.4, DESIGN.md §18.10; not built |
+| CO-195 | "Please map out the following scenario to the proposal: i want to build an api on my phone that responds to requests using the tls edge, and stores and reads data from my evs. could a wasm program embed sidecar to do this?" (2026-12-24) | §58.7; WASM-1; not built |
+| CO-196 | "Expanding ` Small ur package that calls sidecar` can we provide a bridge for most sidecar functionality in the running sidecar to the wasm? in this way the wasm program itself would set up the listentls and not require an external coordinator to set it up on its behalf" (2026-12-24) | §58.5; not built |
+| CO-197 | "`I recommend as itself.` accepted" (2026-12-24), answering "Should a program act as you, or as itself with only the permissions you gave it?"; and "go ahead", answering "Want me to write this up as entry 4 of `DESIGN-THIRD-PASS.md`, with programs acting as themselves and your phone API as the acceptance test?" | §58.6, §7.8; DESIGN.md §16.6; not built |
+| CO-198 | Answered five questions one at a time (2026-12-24), each with its recommended option: Q-WASM-2 "Go apps (Recommended)"; Q-WASM-3 "Yes, in the sandbox (Recommended)"; Q-WASM-4 "Not at first (Recommended)"; Q-WASM-5 "Yes, first version (Recommended)"; Q-WASM-6 "Not at first (Recommended)". | §58.12, §42.7, §15.1, §15.2; not built |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -233,7 +239,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 
 ## How to read
 
-- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, HIMP §31.14.1 (improvement loops: Harness2's learnings), RG §32, INTENT §33, PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37, INST §38, FILE and OPEN §39, TEEP §4 (a second TEE provider, and TEE inference at launch), PICK §40 (the model picker), TMPL §41 (program templates), HSTR §42 (strong and weak harnesses), IMP §43 (import and Featured skills), OVR §44 (direct-call overruns), UPD §45 (Linux updates), GPLAN §46 (Google AI plans), FL §47 (frontier labs), TEE §4.3.1 and §6.6.1 (where TEE work runs: who holds the machine, and which seller and instance), TIER §48 (compute plans: the tiers, credits, pay as you go and the month reserve), IREV §49 (the independent reviewer), CACHE §50 (the prompt cache), JJ §52 (jj, and the store each repo has on a device), MANY §53 (the tools under many agents). Compute invariants are IC-1 to IC-44 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
+- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, HIMP §31.14.1 (improvement loops: Harness2's learnings), RG §32, INTENT §33, PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37, INST §38, FILE and OPEN §39, TEEP §4 (a second TEE provider, and TEE inference at launch), PICK §40 (the model picker), TMPL §41 (program templates), HSTR §42 (strong and weak harnesses), IMP §43 (import and Featured skills), OVR §44 (direct-call overruns), UPD §45 (Linux updates), GPLAN §46 (Google AI plans), FL §47 (frontier labs), TEE §4.3.1 and §6.6.1 (where TEE work runs: who holds the machine, and which seller and instance), TIER §48 (compute plans: the tiers, credits, pay as you go and the month reserve), IREV §49 (the independent reviewer), CACHE §50 (the prompt cache), JJ §52 (jj, and the store each repo has on a device), MANY §53 (the tools under many agents), WASM §58 (Go apps). Compute invariants are IC-1 to IC-44 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
 - **Citations.** `§n` is a section here; `DESIGN §n` is a section of DESIGN.md; `owner decision N` is DESIGN.md's numbered record; `CO-n` is above; `[Rpt:bt]` is the Bittensor report and `[Rpt:bb]` the building-blocks report, each with the notes file named where a fact comes from one; `[Notes:pd]` is web search's notes folder, research_notes/Parallel web search device direct/, and `[Notes:bs]` the earlier Brave design's, research_notes/Brave web search tool/, cited for Brave's terms and for how Codex and Claude Code run hosted search, each with the file named, and `[Rpt:rs]` the report on search providers URnetwork could resell, design/reports/Resellable web search APIs.md; `FB` is [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md), the support and feedback system's own design, cited by its sections as `FB section n`, as RECORD.md's are; code is cited as `repo/path/file.go:LINE` relative to the urnetwork checkout.
 - **Notation.** DESIGN.md's (`<net>`, `<root>`, the overlay block). Money is USD held as `model.NanoCents`, which server/model/subscription_model.go:167-175 defines as USD × 10^9 despite its name; this document writes it "nano-USD". One gamma is one US dollar of a subnet's service credit at 10^9 units (server/controller/gamma_chain.go:95-97).
 - **Stages.** DESIGN.md's v0 and v1 are M0-M10. This document's milestones are M11-M16 (§19), all after M10's exit; M12 and M13 each come in two parts, a, which needs nothing new from another company, and b, which waits on one, and §19.3 sets the order they are built in. "Later" means outside M11-M16.
@@ -241,7 +247,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
 - **The second pass.** [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) lists the folds in order. QD-1838 lifted the design freeze. The pre-merge decisions stand, including entry 10 (CO-82, CO-84), TEE inference at launch, which is built before the merge (§19.1), and entry 17 (CO-105, CO-107), Linux updates, built before the merge with DESIGN's M6 (§19.1), and two pieces of entry 20 (CO-112, CO-115), `ur install <binary>`'s line and the labs' disclosure texts, built before the merge with M3, M11 and M12a, as the owner decided (§47.16), entry 22's removal of PiG (CO-114, CO-117), which the current build takes before M14 (§31.14.1), and entry 23 (CO-118 to CO-131), the compute plans, which the current build takes with M9, M12a, M13a and M14, as the owner decided (§48.24). Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, entry 6 (CO-74, CO-76) adds §37, entry 8 (CO-77, CO-81) adds §38, entry 9 (CO-78, CO-80) adds §39, entry 12 (CO-89 to CO-91) adds §40, entry 13 (CO-93, CO-94) adds §41, entry 14 (CO-95, CO-96) adds §42, entry 15 (CO-98 to CO-102) adds §43, entry 16 (CO-103, CO-104) adds §44, entry 17 (CO-105) adds §45, entry 18 (CO-108) adds §46, entry 20 (CO-112) adds §47, entry 22 (CO-114) adds §31.14.1, entry 23 (CO-118) adds §48, entry 24 (CO-133) adds §49, and entry 25 (CO-136) adds §50.
-- **The third pass.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) records its entries. Entries 1 and 2 were folded on 2026-12-23 at the owner's word: "Please update the design documents with all ammendemnts and changes". Entry 1 (CO-180, CO-181) adds §52 and entry 2 (CO-182, CO-183) adds §53, each as it was built, with what is not built or not in the code yet named in 52.10 and 53.12. The changes for long sessions (CO-187) are in §7.6, §7.7, §24.5 and §24.6. A decision or answer there marked "taken under CO-188" was accepted with all recommended answers at once, not answered one by one. That evening the owner asked for open items one at a time again (quoted under DESIGN-UI.md's UI-115). What was taken before stays taken, and they can change it. §51 is the MCP section that DESIGN-MCP.md holds on the main branch, and comes with the next merge of main. Entry 3, skills measured for being opened (CO-184 to CO-186), is not folded: §54 is reserved for it, and only its opening check runs before launch (CO-186). Entries 4 (tuning in the app, CO-189) and 5 (a person's own provider keys, CO-190) are not folded either, and §55 and §56 are reserved for them.
+- **The third pass.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) records its entries. Entries 1 and 2 were folded on 2026-12-23 at the owner's word: "Please update the design documents with all ammendemnts and changes". Entry 1 (CO-180, CO-181) adds §52 and entry 2 (CO-182, CO-183) adds §53, each as it was built, with what is not built or not in the code yet named in 52.10 and 53.12. The changes for long sessions (CO-187) are in §7.6, §7.7, §24.5 and §24.6. A decision or answer there marked "taken under CO-188" was accepted with all recommended answers at once, not answered one by one. That evening the owner asked for open items one at a time again (quoted under DESIGN-UI.md's UI-115). What was taken before stays taken, and they can change it. §51 is the MCP section that DESIGN-MCP.md holds on the main branch, and comes with the next merge of main. Entry 3, skills measured for being opened (CO-184 to CO-186), is not folded: §54 is reserved for it, and only its opening check runs before launch (CO-186). Entries 4 (tuning in the app, CO-189) and 5 (a person's own provider keys, CO-190) are not folded either, and §55 and §56 are reserved for them. §57 is reserved for git access (CO-191). Go apps, which the owner added on 2026-12-24 as a second entry 4, is folded: it adds §58 (CO-193 to CO-198), none of it built yet.
 - **Folded answers.** On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): the answers DESIGN-COMPUTE-AMENDMENTS.md held, recorded from 2026-11-24 to 2026-11-30, are folded in where each governs. An answer to an appendix question marks it confirmed where it is asked and in Appendix B ("owner, confirmed (CO-44, QD-n)"), and Appendix G.2 lists only what is still open. Every other answer stands whole in its main section as a paragraph that begins "Amended by the owner", with its date and ledger id, the question as asked, and the answer, and each other section it amends ends with a line naming it. Where such a paragraph and the text before it differ, the paragraph governs, as the amendments file's items did; the second pass's entries rewrite those texts with their own changes. DESIGN-COMPUTE-AMENDMENTS.md keeps only what the fold could not place, and an index of where each answer now stands.
 
 ## Contents
@@ -549,7 +555,7 @@ A Google AI plan's runs (§46) add Google, which the person already uses, and fo
 - **IC-33.** A template's run pushes only branches under `ur/<template>/`, and opens or updates only its own pull requests, in the repositories its approval names; it never pushes to a default or protected branch, merges, or changes a repository's settings, branch protection or required checks (§41.12).
 - **IC-34.** Every tool a template installs or runs is pinned to an exact version and verified by its checksum or signature before it runs, with its telemetry off; and nothing of a template's checks, findings, marks, runs or evals reaches a URnetwork server (§41.21, §41.23).
 - **IC-35.** Every limit that can end a run is shown to the model before it binds: its turn cap, its budgets, its deadline, its no-progress and cost stops and a command's time limit, on the meter, in its prompt or in the tool's description; the Harness enforces no other (§7.4, §42.11).
-- **IC-36.** No agent on a person's device runs a shell or starts a process: a weak harness's `ur` tool runs only sidecar's built-in commands, in the Harness's own process, each through every check of the typed tool whose handler it calls (R-HARN-4, CO-6; §42.7).
+- **IC-36.** No agent on a person's device runs a shell or starts a process, but for sidecar's own Go compiler (§58.3; Q-WASM-3; not built yet): a weak harness's `ur` tool runs only sidecar's built-in commands, in the Harness's own process, each through every check of the typed tool whose handler it calls (R-HARN-4, CO-6; §42.7).
 - **IC-37.** An imported pack's code runs only in its import's container: never on a person's device, in a Harness's prompt or in another enclave; its setup reaches only the hosts its approval named, with no container socket, token or secret; and after setup its container has the network's default egress, as any enclave's, unless the person narrowed it, so §7.8's private-data rule binds it (§43.8, §43.9).
 - **IC-38.** An import runs only the commit, tree and values its approval named: the enclave checks the tree digest before setup and the snapshot's digest at each start; an upstream change, a re-pin or a share reaches it only through the person's Update, as a diff; its licence is checked against the expected licence at install and at each update, and never after (CO-102); and a delisting reaches it as a warning on each device that holds it, which reports nothing, the import running until the person acts (§43.5, §43.14, §43.16).
 - **IC-39.** An import's messages reach only the person without an approval: its sends to other agents are kind 24, its pull requests kind 26, and its writes outside its own branches park for the person (§43.11, §43.12).
@@ -2778,7 +2784,7 @@ This section designs the Harness: the agent harness embedded in sidecar that tak
 | R-HARN-1 | A `Harness` instance in the sidecar core, on the CLI, sdk and (later) wasm legs | CO-1 |
 | R-HARN-2 | Output is a typed event stream; apps render components, the CLI renders terminal text, from the same events | CO-1 |
 | R-HARN-3 | Any agent may use any catalog model it is allowed, and may launch agents that use any | CO-11 |
-| R-HARN-4 | Local profile: bundled tools and a temp workspace only; no shell, no host files, no host processes | CO-6 |
+| R-HARN-4 | Local profile: bundled tools and a temp workspace only; no shell, no host files, no host processes. The Go compiler and the sandbox of Go apps are among the bundled tools, and are no shell (§58; not built yet) | CO-6, CO-198 |
 | R-HARN-5 | Enclave profile: full Debian tools; the agent writes and runs programs | CO-5 |
 | R-HARN-6 | A local Harness attaches to an enclave's Harness and drives it | CO-5 |
 | R-HARN-7 | Every agent starts with the sidecar skill | CO-12 |
@@ -3097,6 +3103,7 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 - **Calendar writes** are W in an untainted run and outward action 25 in a tainted one, and for any event with attendees, whose invitations, updates and cancellations are mail to other people; one approval covers a call's batch, each event shown and switchable (§23.9).
 - **Connected services** (§25.10): reads are R and taint; once the person has connected the service, every other call is W in an untainted run, sends included (CO-40), and outward action 26 in a tainted one, where a send and any call other than `GET` and `HEAD` that the service's definition does not classify always go to a person (§27.4); `service_call` refuses the paths a typed tool owns, so the calendar's writes keep kind 25's cards.
 - **Support** (CO-45, §28.8): a message to URnetwork's support from a run that has read nothing untrusted, carries no `private` mark and names no file is W; any other is outward action 27, the classifier deciding a tainted run's message without a file or the mark first, and the person a file, a marked run's and an MCP session's; a reply's text taints the run that reads it, and its notices taint nothing (§28.9).
+- **Go apps** (CO-197, §58.6; not built yet): a Go app that publishes to anyone outside the network counts as a tainted run while it does. It reads and writes its own folder and answers its visitors, and each outward act or spend waits for the person.
 - **Spending** is not an outward action per call: a remote call spends within the agent's budget (§16.4), and a budget raise is (`compute_budget_raise`, §16.3).
 - **Automatic approvals** (CO-40, §27): where a bullet above makes an action outward only because its run is tainted, kinds 23 to 27 in their tainted cases, the device's safety classifier decides first in the person's auto mode, the default: when it finds nothing injected in what tainted the run or in what the action would send, and none of §27.7's rules holds, the action goes ahead, signed by the device as an automatic decision and recorded; otherwise, and for every approval that exists for another reason, a person decides as above (§27.4). It decides a batch's O calls together, beside the batch's R calls, and a call it leaves to the person is parked (§34.10).
 - **Targets and readers** (CO-59, §31.13): in a tainted run, an action of kind 24, 25 or 26 whose target was copied from untrusted text goes to the person, whatever the classifier says (§27.7's `untrusted_target`); page fetches keep their rules above. A reader's answer of closed types, checked against the schema its parent set, does not taint the parent, and an action whose target is one of its values goes to the person as if tainted (7.9).
@@ -5855,6 +5862,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur ssh <host> [cmd]` | §12.8. The editor, agent and config helpers in §12.9 are deferred |
 | `ur git …` | §13 |
 | `ur jj setup [<dir>] [--network=<net>] [--agent=<name>] [--json]`, `ur mount add <dir> --repo=<id> --jj` | §52.3: a stock jj clone of an EVS repo given this sidecar's identity and refs, and a new clone made with jj beside git. `ur jj` answers no other command |
+| `ur go build <folder>`, `ur go run <file>`, `ur go ls`, `ur go stop`, `ur go permissions` | §58: build a folder of Go into one `.wasm` file; run one; the Go apps here with their state; stop one; what each file may do, and withdrawing it. Not built yet (2026-12-24) |
 | `ur rg …` | §32: ripgrep's arguments and output over `ur://` paths and local files, the index narrowing what it reads; from a harness's process it taints each run its process ancestry binds before printing untrusted lines |
 | `ur harness instructions [show\|edit]`, `ur harness --plan "<prompt>"` | §33.7, §33.11: the person's instructions, edited in $EDITOR on /dev/tty; a prompt that stops after its plan, for Go |
 | `ur harness deadline [<time>\|+<duration>\|none]`, `ur harness --deadline <time\|duration> "<prompt>"` | §35.5: shows the current run's deadline, or sets, extends or removes it, "No deadline"; the person's own act, read from /dev/tty with no harness process among its ancestors (DESIGN §5.8), never a run's |
@@ -5919,6 +5927,7 @@ Added to DESIGN §16.5's catalog, with its tiers:
 | `evs_rg` | R; untrusted writers' paths and lines withheld unless included, which taints first; the `private` mark as `evs_read`'s | §32's `rg` over `ur://` paths only, for external harnesses, which search their own files with their own rg |
 | `evs_find` | R; untrusted writers' files and tainted runs' turns withheld unless included, which taints first; the `private` mark as `evs_read`'s | §39.12's `find` over `ur://` names and the person's history, for external harnesses, which find their own files themselves |
 | `threads_list`, `thread_file` | `threads_list` R; `thread_file` W, its titles shown as untrusted text, since what the session read is unknown to sidecar | §36's tools, as the Harness's (§7.5): the open threads, and those recently dropped, in the session's folder, and a filing of what the session leaves open, with why; never Finish or Drop, which are the person's |
+| `go_build`, `go_run` | W; each call of the Go app through the bridge at that call's own tier | §58.6: an agent builds a folder of Go and runs the file, with no permission beyond the run's own, its taint included (Q-WASM-3). Not built yet (2026-12-24) |
 
 External harnesses get models through the gateway, not MCP; there is no MCP inference tool, and no MCP `web_fetch` (Q-FETCH-5). The run tools send a whole task to an attached session, never a model call (§7.12). In an enclave, the harnesses that run in the agents' container reach these tools through its container socket, whose every call is a tainted run's (§11.10).
 
@@ -7528,6 +7537,8 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 | `sidecar-connections` | connected services (§25) | 400 | M13b |
 | `sidecar-support` | support (§28), formerly `support` | 600 | M13a |
 | `sidecar-enclaves` | enclaves and cloud setup (§11; [owner decision 817](DESIGN.md#od-817)): what an enclave holds, its egress, and the person's own data there | 500 | DESIGN's M8, the providers' parts at M14 |
+
+**`sidecar-go`,** for writing Go apps with the `ur` package (§58.5), joins the table with its text, which isn't written yet (2026-12-24). Its description goes through the skills' opening check first.
 
 **Each skill** is a SKILL.md in the Agent Skills format.
 - Its front matter has a `name` equal to its directory, and a `description` of at most 300 characters, saying what it covers and when to read it.
@@ -18211,6 +18222,8 @@ up front    ur; bash in an enclave, read, write and edit on a device; agent_laun
 strong      every typed tool of the profile, as §7.5 gives them, within the tool budget (§7.4)
 ```
 
+**Go apps** (CO-198; not built yet). In both harnesses, an agent on a person's device may build and run Go apps with `go_build` and `go_run`. That gives it a way to compute, in a sandbox that is no shell (§58.6).
+
 **The `ur` tool** (Q-HSTR-21). `ur(command, stdin?)` runs one of sidecar's built-in commands and returns what it prints:
 
 ```text
@@ -22630,6 +22643,220 @@ A checkpoint still syncs each file once, about 3 for each tool call. So the sync
 
 INTEGRATION.md's [MANY tests](INTEGRATION.md#many-2) hold what is built.
 
+## 58. Go apps: built and run on every app
+
+### 58.1 Purpose, scope and requirements
+
+**A person writes Go in any app, builds it there, and runs the result on any of their devices.** The result is one `.wasm` file, a **Go app**. It reaches sidecar through a bridge, so its own `main()` can publish a name at the TLS edge and keep its data in EVS. It holds no key, and it can do only what the person approved for that file.
+
+| Part | What |
+|---|---|
+| A | **The toolchain**: Go's own compiler and linker, copied under our import path, in every app (58.3) |
+| B | **Running**: wazero on desktops, the web engine on phones and ur.io (58.4) |
+| C | **The bridge**: a Go package, `ur`, for most of what the running sidecar does (58.5) |
+| D | **Its own identity**: permissions held by the file, asked for as it needs them (58.6) |
+
+"Program" already means a set of agent instructions (§29), so these are Go apps (Q-WASM-2).
+
+**State.** Nothing here is built yet (2026-12-24). The owner decided that day that it is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)), and INTEGRATION.md's WASM-1 to WASM-14 gate it. What was tried, with its numbers, stays in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#4-go-apps-built-and-run-on-every-app-co-187), the entry this section comes from. That entry and [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) use its first numbers: §55 for this section, and CO-187 to CO-192 for CO-193 to CO-198 ([owner decision 1191](DESIGN.md#od-1191)).
+
+| ID | Requirement | From |
+|---|---|---|
+| R-WASM-1 | Every app builds Go to wasm and runs it: macOS, Windows, Linux, the CLI, iOS, Android and ur.io | CO-194 |
+| R-WASM-2 | One file runs on all of them, unchanged | CO-194 |
+| R-WASM-3 | A Go app sets itself up: it publishes, dials and opens its data from its own `main()` | CO-196 |
+| R-WASM-4 | It acts as itself, with only what the person approved for that file, and holds no key | CO-197 |
+| R-WASM-5 | An API written on a phone answers at the TLS edge and keeps its data in EVS | CO-195 |
+| R-WASM-6 | No VPN component carries any of this | CO-194 |
+| R-WASM-7 | URnetwork's servers learn nothing new: no source, file, permission list or Go app's name, beyond a host it publishes | I-2 |
+
+### 58.2 A Go app
+
+```text
+source      a folder of an EVS repo: Go files and a go.mod; plain text, always open to the person
+file        one .wasm, GOOS=wasip1 GOARCH=wasm, kept beside its source with the toolchain's version
+identity    the SHA-256 of the file; permissions belong to it (58.6)
+starts      by the person's tap, `ur go run`, or "Keep running on" a device (58.7)
+ends        when main returns, the person stops it, its permissions are withdrawn, or its device's app closes
+output      what it prints, kept as a log on the device; files it writes; whatever it publishes
+```
+
+### 58.3 Part A: building
+
+```text
+copy        the release build copies cmd/compile, cmd/link and the internal packages they need from the
+            pinned Go release, by cmd/dist's own list, keeping the wasm backend alone; the copy is made by a
+            script and checked by hash, never edited by hand
+changes     each is a small patch kept beside the script: flags reset for each tool, since the linker's
+            start-up claims names the compiler uses; and the runtime's idle and timer hooks (58.5)
+desktops    native, in a process of its own for each call, since both tools keep global state and end by
+            exiting
+phones      the toolchain as wasm, in a hidden web view of its own (58.4)
+ur.io       the toolchain as wasm, in a Worker of its own, downloaded at first use, never part of
+            sidecar.wasm, which is over its size goal already (D-SDK-19)
+library     prebuilt, in the app's own files on desktops and phones, and a download on ur.io; only the
+            packages a build needs are opened
+driver      ours, from go/build and golang.org/x/mod: it picks files, reads go.mod, orders the packages and
+            calls the two tools; the `go` command isn't used, since it starts processes
+modules     fetched as §22 fetches, checked against go.sum and Go's checksum database, then kept in the
+            person's EVS; no cgo, no `go generate`, and no code of a module runs while building
+same file   one source and one toolchain version give one file on every app
+```
+
+### 58.4 Part B: running
+
+| App | Engine |
+|---|---|
+| macOS, Windows, Linux, the CLI, enclaves | wazero, compiled; the compiled form cached by the file's hash |
+| iOS, Android | the system's web engine, in a hidden web view |
+| ur.io | the browser's engine, in a Worker |
+
+- **Kept apart from the app.** A Go app sees its own memory and the bridge, and nothing else: no host files, no network, no environment.
+- **On phones,** its web view has its own empty data store, loads only our page from the app's files, and has a policy that allows no connection. It talks to the app by messages alone.
+- **On ur.io,** it never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, and speaks to the page Worker over a `MessagePort`. The key origin's own policy (DESIGN §18.8) doesn't change.
+- **Limits,** all settings: 512 MB of memory, one hour without output or a request before it is asked about, and stopped at once by the person. A Go app that never yields is ended by ending its engine.
+
+### 58.5 Part C: the bridge
+
+The `ur` package mirrors sidecar's Go API, so ordinary Go code works on it:
+
+```go
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /notes/{name}", readNote) // ur.ReadFile
+	ln, err := ur.ListenTls("tls/443/api")
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Fatal(http.Serve(ln, mux))
+}
+```
+
+```text
+call        a request carries an id, a name and bytes, and returns at once; the goroutine waits
+answer      the host calls back with the id; the runtime runs every goroutine until all wait, then returns
+            control; so no engine needs shared memory, threads or a blocking call
+idle        the test found this point with runtime/metrics; ours is a hook in the runtime we ship, which also
+            tells the host when the next timer is due, so time.Sleep and deadlines work
+imports     one import module for each area (ur.tls, ur.evs, ur.mail …), so the file's own import list says
+            which areas it can use, and nothing else can be called
+errors      sidecar's own, by code: refused, waiting for approval, not found, over a limit, offline
+version     the bridge has a version; an older file keeps running, and a newer one says which app it needs
+```
+
+| Kind | What | Built from |
+|---|---|---|
+| **Calls** | EVS, mail, calendars, search, web fetch, the record, DNS, agents, enclaves, models | the root package's tool handlers, with their tiers and checks, since phones link those and not `mcp/`; an area only `mcp/` has moves its handler to the root first; the Go package is generated from the list |
+| **Streams** | `ListenTls`, `Listen`, `Dial`, a model's tokens, EVS changes | new; each wraps a sidecar call that exists |
+| **Go's own `net`** | `http.Get`, `net.Dial`, through the bridge, so modules that use them work | a patch to the library we ship; public addresses go as §22 fetches, a network's own as `Dial` |
+| **Never** | keys, secrets and stand-ins' values; approving; members, devices and policy; other Go apps; the daemon's control calls | absent from the package and refused by the host |
+
+### 58.6 Part D: acting as itself
+
+Decided by the owner (CO-197): a Go app is a caller of its own, neither the person nor an agent.
+
+**The invariant.** A Go app holds no key and acts only within its own permissions. It joins 2.4's list as an IC with the code that keeps it, since a test holds that list to the tests that prove it.
+
+- **Asked for when needed.** Before the first run the app shows the areas in the file's import list, "Publishes web addresses. Reads and writes files in EVS." The first use of a thing asks for that thing, `api.<net>.ur.network` or one EVS folder, for reading or for both. The call waits for the answer.
+- **Held by the file.** A permission names the file's hash. A rebuilt file asks again, on one card that shows what changed in the source, and keeps what the person ticks.
+- **Kept in the person's vault,** so their other devices know them. A publish is each device's own grant (DESIGN §13.9), so "Keep running on" asks for that device's on the same card.
+- **Its acts are recorded** with the Go app's name and hash, beside the device's.
+- **Serving strangers.** While it publishes to anyone outside the network, it counts as a tainted run (§7.8): it reads and writes its own folder and answers its visitors, and each outward act or spend waits for the person.
+- **Built by an agent,** a Go app the agent runs has no more than that run's own permissions, taint included, until the person approves the file for themselves.
+- **Spending.** Models, search and enclaves draw on the person's balance only under a daily budget the person sets, zero until then.
+
+### 58.7 The API on a phone, step by step (CO-195)
+
+| # | What happens | Built? |
+|---|---|---|
+| 1 | The person writes `main.go` in the app's editor (§39.13), alone or with an agent | the editor |
+| 2 | Build: the hidden web view compiles it, about a second on the simulator, and shows errors by line | new |
+| 3 | Run: the card lists TLS and EVS | new |
+| 4 | `main()` calls `ur.ListenTls("tls/443/api")`; the phone asks "Publish `api.<net>.ur.network`? Who may open it?", signed-in members by default | `ListenTls`, grants |
+| 5 | A visitor connects. The edge sees the host name and passes the bytes on; TLS ends on the phone | yes |
+| 6 | The sidecar checks sign-in and hands the connection to the Go app, whose own `http.Serve` reads it | the bridge is new |
+| 7 | The handler calls `ur.ReadFile`; the sidecar decrypts and answers. EVS's servers see ciphertext | the bridge is new |
+| 8 | The person taps **Keep running on**, picks their desktop or an enclave, and approves its publish. The same file starts there and publishes the same name | new |
+| 9 | The phone's app closes. The edge sends visitors to the device still listening (DESIGN §9.6) | yes |
+
+- **Without step 8 the API stops when the app closes.** iOS suspends it, and visitors get a failed connection. The app says so on the publish card.
+- **The data must be reachable too.** On Community, a store that lives on the phone alone is served only while its app is open, so step 8 offers to move it to an always-on device (ST6).
+- **Publishing lasts as it does now:** 24 hours by default, 7 days at most on Community, longer only as Pro and Team allow (DESIGN §13.9).
+
+### 58.8 Limits a person meets
+
+- One thread. Goroutines work, but don't run at once.
+- No cgo, no subprocesses, no window of its own. A Go app's screen is a page it publishes (Q-WASM-6).
+- **EVS keeps files; it isn't a database.** Each write is one signed push, made on the version it read. When two devices change one file, the later write is refused and the app reads again. It suits notes and settings, not many small writes a second.
+- On ur.io, `ListenTls` returns an error that says a page can't serve, and names the person's devices that can.
+
+### 58.9 The stores
+
+- **Apple.** Guideline 2.5.2 says apps may not "download, install, or execute code which introduces or changes features or functionality of the app", and makes an exception "in limited circumstances" for apps that teach, develop or test code, if the source is "completely viewable and editable by the user". 4.7 allows some software not in the binary, naming HTML5 and JavaScript mini apps and plug-ins, with rules on moderation, an index and native APIs. Neither names wasm.
+- **So at first** a phone runs only what the person or their agents built, with the source always open to view and edit, and no gallery or share link (Q-WASM-4).
+- **Nobody asks App Review first.** Asked how Go apps go into the iPhone app, the owner decided on 2026-12-24: "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). So this release's iPhone app carries them, and there is no build without them.
+- **Google Play** bars downloaded executable code, but not "code that runs in a virtual machine or an interpreter".
+
+### 58.10 Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| A wasm program that embeds sidecar | It doesn't build for `wasip1`; each app would need a device identity and keys of its own; about 58 MB each |
+| wazero on phones too | Interpreted there: 36 s for work the web engine does in 0.6 s |
+| The compiler as native code inside the phone app | Fast, but both tools keep global state and exit the process, so a second build needs a new process, which iOS doesn't allow. The web view gives a clean start each time |
+| Building only on a desktop or enclave | CO-194: every app builds |
+| TinyGo | Smaller files, but it needs LLVM, which isn't Go, and supports less of the library |
+| A Go interpreter | No compiler to carry, but slower and not all of Go |
+| The app coordinates: it publishes, and calls the wasm for each request | CO-196. It also needs a new contract for each feature, where the bridge needs one |
+| Go apps act as the person | CO-197. A bug or a hostile visitor would reach all their mail and files |
+
+### 58.11 Decisions proposed
+
+| ID | Decision |
+|---|---|
+| D-WASM-1 | The toolchain is Go's own compiler and linker, copied by script from the pinned release with the wasm backend alone |
+| D-WASM-2 | Every app builds and runs (**decided**, CO-194) |
+| D-WASM-3 | One target, `wasip1`: wazero runs it on desktops and in enclaves, the web engine on phones and ur.io |
+| D-WASM-4 | The bridge is event-driven, needs no shared memory, and has one import module for each area |
+| D-WASM-5 | Calls use the root package's tool handlers and checks, never `mcp/`, which the sdk may not link; streams are written by hand |
+| D-WASM-6 | A Go app acts as itself; permissions belong to the file's hash (**decided**, CO-197) |
+| D-WASM-7 | It runs apart from every key: its own web view on phones, an opaque-origin frame on ur.io |
+| D-WASM-8 | No VPN component links or loads any of it (**decided**, CO-194) |
+| D-WASM-9 | Agents may build and run Go apps on a person's device, with no permission beyond their run's own (**decided**, CO-198) |
+| D-WASM-10 | The first version has "Keep running on", and has no sharing and no screens of a Go app's own (**decided**, CO-198) |
+
+### 58.12 Questions
+
+- **Q-WASM-1. As whom does a Go app act?** *Options:* (a) itself, with what the person gave it; (b) the person. *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-197).
+- **Q-WASM-2. What are they called, and what are the commands?** `ur run` already runs a task on a harness's model (CF-23), and "program" is taken (§29). *Options:* (a) "Go apps", with `ur go build` and `ur go run`; (b) the owner's `ur-go-build` and `ur-run`, renaming today's `ur run`. *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-198).
+- **Q-WASM-3. May agents build and run Go apps on a person's device?** *Options:* (a) yes, in the same sandbox, with no permission beyond the run's own; (b) people only; (c) agents build, and a person taps Run. *Answer:* (a). It gives agents on a device a way to compute without a shell. It changes IC-36's "starts a process", since a desktop build starts our compiler. *Decider:* owner, decided 2026-12-24 (CO-198). It adds to CO-6, which gave agents on a device only the tools bundled with sidecar: the compiler and the sandbox are now among them, and there is still no shell.
+- **Q-WASM-4. May people share Go apps?** *Options:* (a) not at first; (b) source only, which the receiver builds; (c) the file. *Answer:* (a), then (b) once Apple has answered, which is now its review of the app (58.9). *Decider:* owner, decided 2026-12-24 (CO-198).
+- **Q-WASM-5. When is "Keep running on" built?** *Options:* (a) with the first version; (b) later. *Answer:* (a). Without it an API made on a phone stops when the app closes. *Decider:* owner, decided 2026-12-24 (CO-198).
+- **Q-WASM-6. Do Go apps get a screen in the app?** *Options:* (a) not at first: text, files, and pages they publish; (b) their own page shown in the app, from the first version. *Answer:* (a). It also keeps the first Apple review simpler. *Decider:* owner, decided 2026-12-24 (CO-198).
+- **Q-WASM-7. Where do modules come from?** *Options:* (a) Go's public proxy and checksum database, fetched through URnetwork's network; (b) only modules the person has put in EVS. *Recommended:* (a), kept in EVS after the first fetch. The proxy sees module names and an exit's address, not the person's. *Decider:* the build.
+- **Q-WASM-8. Does the library ship prebuilt or as source?** *Recommended:* prebuilt, 21 MB with xz. Source is 7 MB, but building all of it took 28 s of CPU on the test Mac. *Decider:* the build.
+- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Recommended:* beside it, in the same signed release. It adds 21 MB, and most commands never use it. *Decider:* the build.
+
+### 58.13 Risks
+
+| Risk | Answer |
+|---|---|
+| Apple refuses the update that carries it | The owner took this risk (58.9; [owner decision 1193](DESIGN.md#od-1193)). Every iPhone build has Go apps, so a refusal holds the whole app's update. What speaks for it in review is 58.9's first version: only the person's own apps, their source open, no gallery and no share link. The other apps don't depend on the answer |
+| A real phone is much slower than the simulator, or ends a web view that uses too much memory | The first step measures an older iPhone and a mid-range Android before anything else is built |
+| Go moves its internal packages | The copy follows `cmd/dist`'s list, which Go keeps working for its own build. A release that breaks the script keeps the last toolchain |
+| A security fix in Go | The toolchain follows the release's pinned Go, and files built with a version that has a known hole say so, with Rebuild |
+| A hostile visitor takes over a Go app | It reaches its own folder and nothing else; outward acts wait for the person (58.6) |
+| Two devices write one file | The second write is refused, never merged silently (58.8) |
+
+### 58.14 Order
+
+1. **Prove it on real phones:** the toolchain and one bridge call in a web view inside our apps, on an older iPhone and a mid-range Android. The build has only simulators and emulators so far (2026-12-24), so those two real phones are still to be found.
+2. **The bridge against a real sidecar on a desktop:** `ListenTls`, EVS, permissions and the record.
+3. **The driver and modules,** then the toolchain in every app.
+4. **Phones and ur.io.**
+5. **"Keep running on",** and WASM-1.
+6. **The remaining areas,** moving handlers out of `mcp/` as each is added, then Go's own `net`.
+
 ## Appendix A. Decision register
 
 Every D- item, 706 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-JJ-2 to D-JJ-6 and D-MANY-1 to D-MANY-6, taken as recommended under CO-188, D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it.
@@ -23342,10 +23569,20 @@ Every D- item, 706 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-MANY-5 | §53 | `ur git` stops its history walks early, keeps a commit-graph, and trusts file times in a checkout (53.5). *(built; CO-188)* |
 | D-MANY-6 | §53 | Each run has its own recorder queue, and a closed run's memory is freed (53.3). *(built; CO-188)* |
 | D-MANY-7 | §53 | One desktop is built and tested for 200 agents at work, and one run may use them all (53.7). *(decided; CO-183)* |
+| D-WASM-1 | §58 | The toolchain is Go's own compiler and linker, copied by script from the pinned release with the wasm backend alone. *(proposed; not built)* |
+| D-WASM-2 | §58 | Every app builds and runs. *(decided; CO-194; not built)* |
+| D-WASM-3 | §58 | One target, `wasip1`: wazero runs it on desktops and in enclaves, the web engine on phones and ur.io. *(proposed; not built)* |
+| D-WASM-4 | §58 | The bridge is event-driven, needs no shared memory, and has one import module for each area. *(proposed; not built)* |
+| D-WASM-5 | §58 | Calls use the root package's tool handlers and checks, never `mcp/`, which the sdk may not link; streams are written by hand. *(proposed; not built)* |
+| D-WASM-6 | §58 | A Go app acts as itself; permissions belong to the file's hash. *(decided; CO-197; not built)* |
+| D-WASM-7 | §58 | It runs apart from every key: its own web view on phones, an opaque-origin frame on ur.io. *(proposed; not built)* |
+| D-WASM-8 | §58 | No VPN component links or loads any of it. *(decided; CO-194; not built)* |
+| D-WASM-9 | §58 | Agents may build and run Go apps on a person's device, with no permission beyond their run's own. *(decided; CO-198; not built)* |
+| D-WASM-10 | §58 | The first version has "Keep running on", and has no sharing and no screens of a Go app's own. *(decided; CO-198; not built)* |
 
 ## Appendix B. Question register
 
-Every Q- item, 663 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 672 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -24012,6 +24249,15 @@ Every Q- item, 663 in all, each answered (CO-14). An answer stands as the design
 | Q-MANY-6 | §53 | How long may a call wait at a device limit? | (a), built: half its own timeout. | owner, taken under CO-188 |
 | Q-MANY-7 | §53 | How many agents must one desktop carry? | decided by the owner (CO-183): "200". | owner, decided (CO-183) |
 | Q-MANY-8 | §53 | May one run use all 200? | (a), decided by the owner (CO-183): yes, on a desktop, and a run's shared allowances grow with its agents. | owner, decided (CO-183) |
+| Q-WASM-1 | §58 | As whom does a Go app act? | (a): as itself, with what the person gave it. | owner, decided (CO-197) |
+| Q-WASM-2 | §58 | What are they called, and what are the commands? | (a): "Go apps", with `ur go build` and `ur go run`. | owner, decided (CO-198) |
+| Q-WASM-3 | §58 | May agents build and run Go apps on a person's device? | (a): yes, in the same sandbox, with no permission beyond the run's own. | owner, decided (CO-198) |
+| Q-WASM-4 | §58 | May people share Go apps? | (a): not at first; then their source, which the receiver builds, once Apple has answered. | owner, decided (CO-198) |
+| Q-WASM-5 | §58 | When is "Keep running on" built? | (a): with the first version. | owner, decided (CO-198) |
+| Q-WASM-6 | §58 | Do Go apps get a screen in the app? | (a): not at first. They have text, files, and pages they publish. | owner, decided (CO-198) |
+| Q-WASM-7 | §58 | Where do modules come from? | (a): Go's public proxy and checksum database, fetched through URnetwork's network, and kept in EVS after the first fetch. | the build, recommended |
+| Q-WASM-8 | §58 | Does the library ship prebuilt or as source? | Prebuilt, 21 MB with xz. | the build, recommended |
+| Q-WASM-9 | §58 | Is the desktop compiler inside `ur`, or a file beside it? | Beside it, in the same signed release. | the build, recommended |
 
 ### Implementation decisions of 2026-12-17
 
@@ -24577,6 +24823,8 @@ Every Q- item, 663 in all, each answered (CO-14). An answer stands as the design
 | Checkpoint (the network log's) | syncing the files the log covers, once each, and cutting it (§53.2). A run's checkpoint is §35.7's |
 | Joined read | one piece of work done once for every caller that asked for the same at the same moment, each caller's checks its own (§53.4) |
 | Run allowance | a run's shared count of fetches, searches, service calls and mail reads, growing past 8 agents at work (§53.7) |
+| Go app | one `.wasm` file built from the person's own Go source, run apart from the app and acting as itself (§58) |
+| Bridge (a Go app's) | the calls and streams through which a Go app reaches the running sidecar, each area an import module of its own (§58.5) |
 
 ## Appendix D. Amendments to DESIGN.md
 
@@ -24759,6 +25007,12 @@ For a design-records track to fold, each with the section of this document that 
 | §16.7 "How" | the hook exits within 300 ms | and answers once its taint and path holds are durable, the entry following, but where something needs the entry (Q-MANY-5) | §53.2 (applied when the hook's early answer is in the code, §53.12) |
 | §22.9 the conformance list | no jj | a jj row: the current release and the two before it (CO-180) | §52.3 (applied) |
 | DESIGN-DETAILS.md 8.2.11 the bare repository's upkeep | `git gc --prune=2.weeks.ago` | the store's own upkeep, on the same thresholds | §52.2 (applied) |
+| §4.7 third-party code | modules alone | also the Go toolchain's copy and wazero (CO-193) | §58.3 (applied; its rows in `dependencies.yml` and `NOTICE` come with the code) |
+| §13.7 the TLS front | an app listener's connections go to the app | they may be handed to a Go app (CO-196) | §58.5 (applied) |
+| §16.6 who calls | the person's confirmed act, MCP and the hooks | also a Go app, a caller of its own (CO-197) | §58.6 (applied) |
+| §18.4 the features table | no Go apps | a row, "Go apps: build and run" (CO-194) | §58.4 (applied) |
+| §18.8 ur.io's frames | no frame for a Go app | a sandboxed frame of an opaque origin, which speaks to the page Worker over a `MessagePort` (CO-194) | §58.4 (applied) |
+| §18.10 the `ios_extension` leg's "never" row | no mention | also the toolchain, wazero and the bridge; and `sidecar.wasm` links none of them (CO-194) | §58.4 (applied) |
 
 **Amended by the owner 2026-11-24 (QD-1254, the plan's reading).** Which modules may the compute tasks add that DESIGN-COMPUTE.md does not name: a BLS12-381 verifier, an XML-signature verifier, go-tpm, gorilla/websocket and x/image? *Answer:* All five, added at M11 in one change, CARCH-M11-02, each with its dependencies.yml row and its license read from its own files, so go.mod is edited once and the M15 tasks only import: github.com/cloudflare/circl for drand's BLS12-381 beacon signatures (§5.6; BSD-3, maintained, used by drand's own clients); github.com/russellhaering/goxmldsig for NVIDIA's XML-signed RIMs (§5.3; Apache-2.0); github.com/google/go-tpm for SVSM's vTPM quote check and credential activation (§11.7; Apache-2.0); gorilla/websocket, today an indirect requirement of sidecar, as a direct one for the evidence tunnel (§5.7); and golang.org/x/image, which server and sdk already require, for the gateway's WebP re-encoding (§8.5); the last two at the versions the other modules already select. Why: writing the BLS12-381 and XML-signature checks in-tree would mean owning a pairing implementation and an XML canonicalizer, large and subtle code; adding the M15 verifiers at M15 would edit go.mod again later. QD-1454 (§8.5) raises x/image past GO-2026-6222 in every repository at once, v0.44.0 allocating without bound as it decodes VP8L.
 
@@ -24836,6 +25090,8 @@ For a design-records track to fold, each with the section of this document that 
 **Harness2 and the PiG fork (2026-12-11).** For §31.14.1: research_notes/Harness2 and the PiG fork/, ten notes, on Harness2's release, how its recursion works, its results, costs and failures, its mapping onto the Harness, the papers it builds on and the owner's questions, on PiG read again at v0.9.5, sidecar's Harness measured and the fork's options, and on the Harness's own package, sidecar's root package read declaration by declaration at 2aef0615; with its report, design/reports/Harness2 and the PiG fork.md; Harness2's paper, arXiv 2610.14224v1, and its repository, github.com/google-research/harness2 at commit 6868817, read and never run, with its issues and pull requests through GitHub's API on 2026-12-11; PiG, github.com/Pi-in-Go/PiG, read at 69c7e798 (v0.9.5), and upstream Pi's releases; connect's and sidecar's CODESTYLE.md; and six new notes in factury's research/papers: harness2-2610.14224, rethinking-harness-evolution-eval-2607.12227, darwin-godel-machine-2505.22954, stop-2310.02304, llm-self-preference-2404.13076 and agentic-harness-engineering-2604.25850. Meta-Harness, RRSI, Evo-Harness, GEPA, SkillsBench, Freehand and the self-evolving harnesses paper are filed already. Nothing was built or run.
 
 **The third pass (2026-12-22).** For §52: jj's source and docs at its main branch f53c3858, Apache-2.0 (the `Backend` trait, the git backend, the git subprocess, git compatibility, the roadmap and concurrency), https://github.com/jj-vcs/jj; and one web search for agents on jj, which found opinion pieces and guides and no head-to-head measurement. For §53: four reviews of sidecar's own code at d0761af59, and timing programs deleted after they ran. No papers were used. [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) keeps the measurements, each finding with its place in the code, and the sources.
+
+**Go apps (2026-12-24).** For §58: Go 1.27.5's source (`cmd/dist/buildtool.go`) and its 1.27 release notes; wazero v1.12.0's README and source; the WASI post on Go's blog (2023-09-13); Apple's App Review Guidelines, 2.5.2 and 4.7, and Google Play's Device and Network Abuse policy, read 2026-12-24. How the two stores' rules apply to wasm is our reading. No papers were used.
 
 ## Appendix F. Use-case coverage
 
@@ -24994,6 +25250,12 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-187 | a long thread stays quick, its older text read from the session in EVS and not held in memory; e.g. Dana opens a week-old run on her phone, sees its newest end at once, and scrolls back a page at a time | §7.6's delivery → §24.5's copy → §24.6's pages → the app's thread; LONG-1 to LONG-4 | supported |
 | CO-188 | process: the recommended answers stand until the owner says otherwise; e.g. the owner later wants searches shared, and Q-MANY-4 changes alone | each answer marked "taken under CO-188" (§52.8, §53.10; Appendix B), each a setting or a small change to undo; JJ-5, JJ-6, MANY-7 | supported |
 | CO-192 | `ur`'s releases come from the sidecar repository on GitHub, signed by the keys that sign the apps' releases; e.g. a release is out, and Dana's `ur update` installs it only because both keys signed it | DESIGN §4.10 → §45.1's note → §45.7; UPD-1 to UPD-3, UPD-7, UPD-8, UPD-13 | not built yet (2026-12-23) |
+| CO-193 | Go's compiler comes with sidecar's tools, and a runtime in pure Go; e.g. Dana runs `ur go build` on a laptop with no Go installed and gets one file | §58.3's toolchain → §58.4's engine; WASM-2, WASM-3, WASM-13 | not built yet (2026-12-24) |
+| CO-194 | Go apps are built and run on every app, and no VPN part carries any of it; e.g. Dana builds on her phone, and the same file runs on her desktop and in ur.io | §58.3 → §58.4 → DESIGN §18.10; WASM-2, WASM-8, WASM-11, WASM-12 | not built yet (2026-12-24) |
+| CO-195 | an API written on a phone answers at the TLS edge and keeps its data in EVS; e.g. a visitor stores a note at `api.<net>.ur.network`, and reads it again after Dana's phone app closed | §58.7's nine steps; WASM-1 | not built yet (2026-12-24) |
+| CO-196 | the Go app sets itself up through a bridge to the running sidecar; e.g. its own `main()` calls `ur.ListenTls` and serves with Go's own `http.Serve` | §58.5; WASM-1, WASM-9, WASM-10 | not built yet (2026-12-24) |
+| CO-197 | a Go app acts as itself, with what the person approved for that file; e.g. a visitor makes it send a mail, and the mail waits for Dana | §58.6 → §7.8; WASM-4 to WASM-7 | not built yet (2026-12-24) |
+| CO-198 | Go apps by that name, built and run by agents too, with "Keep running on" from the first version, and no sharing or screens of their own at first | §58.12's answers → §42.7, §15.1, §15.2; WASM-1, WASM-14 | not built yet (2026-12-24) |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |
@@ -25146,6 +25408,7 @@ Each row is a position the owner took or confirmed before, in DESIGN.md's number
 | No model reads a person's run unless the person chose it: "The person names it (Recommended)" | Q-AMP-4 (CO-59) | the independent reviewer is on by default for every program and every unattended run, `auto` within what the person agreed to, shown with its model in each setup, and the person turns it off; the mentor stays the person's to name | CO-134 (Q-IREV-7, "On for all unattended runs") | §31 Q-AMP-4, §49.9, §49.10; DESIGN-UI.md T14, T18, T49, T51, T69 |
 | D-TEE-8's per-run instance pin in the second pass: "All in second pass" | CO-116 (Q-TEE-16) | the pin is built before the merge and keeps its instance through idle gaps, the 10-idle-minute redraw dropped; the rest of entry 21 stays in the second pass | CO-137 (Q-CACHE-18, "Pin before the merge (Recommended)") | §6.6, §6.6.1, §50.6 |
 | At most 32 agents at work a run, or half its hosts' cores | §34, §35 (CO-67, CO-70; Q-PAR-9's answer) | on a desktop, 200 a run; elsewhere as before | CO-183 (Q-MANY-7, Q-MANY-8) | §34.8, §35.15, §53.7 |
+| On a person's device an agent gets only the tools bundled with sidecar, and starts no process | CO-6 (R-HARN-4, IC-36) | the Go compiler and the sandbox of Go apps are among the bundled tools, and a desktop build starts the compiler as a process; there is still no shell | CO-198 (Q-WASM-3) | §58.6, §42.7 |
 
 ## Appendix I. Residual risks the design accepts
 

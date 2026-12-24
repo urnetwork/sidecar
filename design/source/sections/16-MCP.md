@@ -199,6 +199,8 @@ resources, all subscribable: ur://evs/{repo}/{+path}  ur://mail/{alias}  ur://re
 
 ### 16.6 Local security
 
+**A Go app is a caller of its own (DESIGN-COMPUTE.md §58.6; not built yet, 2026-12-24).** Beside the person's confirmed act, MCP and the hooks there is one more kind of caller: a Go app, known by the hash of its file. It has only what the person approved for that file. It can't approve anything, read a key or a secret, change a member, a device or the policy, or make the daemon's control calls.
+
 **Pending mail (QD-1750, I-8).** Only the affirmative approval of the unchanged message, sender and recipients authorizes the one send under AN-75 (§15.10). Preserve AN-58’s matching address rule. Until supported, show the explicit second press of Send. Never poll and submit on the person’s behalf.
 
 **Sending a task (QD-1602, QD-1605, QD-1606).** Both Harness profiles and MCP offer `harness_models` and `harness_run_wait` as reads, `harness_run`, `harness_run_steer` and `harness_run_stop` as writes. Treat a returned result as untrusted. These tools send a task to the person’s own eligible session. They do not expose a general inference endpoint. The session’s daemon accepts a request only from the same member’s untagged consented devices or agents’ enclave. A session in the enclave container neither offers models nor accepts a run. The enclave may ask through its Harness or container socket as a tainted sender. Both programs and interactive clients apply rule 17 to kind 24 before sending. See DESIGN-COMPUTE §7.12 for the full review, restricted-result refusal and thread protocol.
