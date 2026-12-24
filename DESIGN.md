@@ -32446,8 +32446,8 @@ FS-148 §7,8   pairing of islands (owner decision 816's answer 19; D-TEAM-41, D-
               app, making a burner through D, written into D's island's mailcfg, every act's
               approval decided on the device it starts on; U answers MAIL_ON_RECEIVER naming D
               and offering pairing or a store indexer (D-MAIL-19); an unpairing ends remote
-              mail at once; twin: on a hosted plan the same devices share one hosted store and reach
-              each other under its policy with no pairing
+              mail at once; twin: on a hosted plan the same devices share one hosted store
+              and reach each other under its policy with no pairing
 FS-149 §9     sockets' listeners list (owner decision 816's answer 23; D-SOCK-21, D-SOCK-22),  I-4,13      T2+T3  M5-out
               POST /socket/listeners {name or name_token, cursor}, through ListSocketListeners
               and ur socket listeners, on T2's sockets in sidecartest and on T3's sockets
