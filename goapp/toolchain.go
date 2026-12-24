@@ -1,5 +1,5 @@
 // The toolchain an app carries, and how the driver calls it (DESIGN-COMPUTE.md §58.3, §58.4; CO-193, CO-194). It is
-// what gotoolchain/ builds: Go's compiler and linker as one program, and the standard library as one archive for each
+// what cmd/gotoolchain builds: Go's compiler and linker as one program, and the standard library as one archive for each
 // package. The driver never opens it. It names the files a call needs, and the app's ToolRunner reads them where the app
 // keeps them: beside ur on a desktop, among the app's own files on a phone, in the browser's cache on ur.io.
 
@@ -47,7 +47,7 @@ type GodebugDefault struct {
 	Old string `json:"old"`
 }
 
-// The contents of the toolchain's manifest.json, which gotoolchain/main.go writes.
+// The contents of the toolchain's manifest.json, which cmd/gotoolchain writes.
 type ToolchainManifest struct {
 	FormatVersion int    `json:"formatVersion"`
 	GoVersion     string `json:"goVersion"`
