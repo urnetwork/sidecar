@@ -15,6 +15,7 @@ func TestStorageMigrateRunRetriesTheKeysThatWait(t *testing.T) {
 	newRun := func(interval, total time.Duration) *storageMigrationRun {
 		return &storageMigrationRun{
 			engine: &StorageMigrationEngine{
+				args:     &StorageMigrationEngineArgs{Clock: RealClock{}.Now},
 				settings: &SidecarStorageMigrateSettings{KeysRetryInterval: interval, KeysRetryTime: total}, pausing: map[Id]bool{},
 			},
 			migration: &SidecarMigration{MigrationId: NewId()},
@@ -33,11 +34,26 @@ func TestStorageMigrateRunRetriesTheKeysThatWait(t *testing.T) {
 	if err := newRun(interval, time.Minute).retryKeys(t.Context(), waitsUntil(3)); err != nil || tries != 3 {
 		t.Fatalf("deliveries that landed at the third try: %d tries, %v", tries, err)
 	}
-	if err := newRun(interval, 4*interval).retryKeys(t.Context(), waitsUntil(100)); err != nil || tries != 4 {
+	// a run whose clock stands still asks its count of times alone
+	still := newRun(interval, 4*interval)
+	still.engine.args.Clock = func() time.Time { return time.Time{} }
+	if err := still.retryKeys(t.Context(), waitsUntil(100)); err != nil || tries != 4 {
 		t.Fatalf("deliveries that never land: %d tries, %v", tries, err)
 	}
 	if err := newRun(0, time.Minute).retryKeys(t.Context(), waitsUntil(100)); err != nil || tries != 0 {
 		t.Fatalf("with no interval: %d tries, %v", tries, err)
+	}
+
+	// tries that take long, as over many repos, are not asked for beyond the run's time
+	now := time.Date(2026, time.December, 24, 9, 0, 0, 0, time.UTC)
+	slow := newRun(interval, time.Minute)
+	slow.engine.args.Clock = func() time.Time { return now }
+	deliverSlowly := waitsUntil(100)
+	if err := slow.retryKeys(t.Context(), func() (bool, error) {
+		now = now.Add(25 * time.Second)
+		return deliverSlowly()
+	}); err != nil || tries != 3 {
+		t.Fatalf("tries of 25 s in a minute: %d tries, %v", tries, err)
 	}
 
 	refused := errors.New("gkm refused")
