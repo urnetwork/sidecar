@@ -127,6 +127,9 @@ type HarnessSettings struct {
 	// The retries insufficient_quota with reason held takes, each at the time the broker gives (§6.6, §9.7), before the
 	// run reports the error: 3. Non-positive reports it at once.
 	HeldRetryCount int
+	// How long a call its network's own open calls hold is tried again, each time at the time the broker gives, before
+	// the run reports it (owner decision 1266): 15 minutes, past the longest call. Non-positive reports it at once.
+	HeldCallsWait time.Duration
 
 	// §7.4's compaction. The context compacts when its tokens pass the model's window less the reserve, the lesser of
 	// CompactionReserveTokenCount and CompactionReserveFraction of the window: 16,384 tokens and a quarter, so a
@@ -471,6 +474,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RetryCount:                   3,
 		RetryBase:                    2 * time.Second,
 		HeldRetryCount:               3,
+		HeldCallsWait:                15 * time.Minute,
 		HedgeSampleCount:             50,
 		HedgeHistoryCount:            200,
 		HedgeDelay:                   30 * time.Second,

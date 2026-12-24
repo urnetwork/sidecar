@@ -736,6 +736,10 @@ func inferDirectBrokerError(call *InferCall, err error, now time.Time) *InferErr
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: refusal.Reason, RetryAtMs: retryAtMs,
 			Message: "the broker refused the hold: " + refusal.Reason}
 	case "held":
+		if refusal.Reason == InferHeldNetworkCalls {
+			return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonHeld, HeldBy: InferHeldNetworkCalls,
+				RetryAtMs: retryAtMs, Message: "Another call has to end first."}
+		}
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonHeld, RetryAtMs: retryAtMs,
 			Message: "open holds stand in the way"}
 	case "model_refused":
