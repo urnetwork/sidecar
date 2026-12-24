@@ -29,6 +29,7 @@ const (
 	bindingPair     sidecarBindingOperation = "pair"
 	bindingPage     sidecarBindingOperation = "page"
 	bindingBurner   sidecarBindingOperation = "burner"
+	bindingFirst    sidecarBindingOperation = "first"
 )
 
 // The operation and, for a child, the device client that requested the mint.
