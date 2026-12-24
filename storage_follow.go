@@ -6,8 +6,8 @@
 // done it has two stores behind the one handle:
 //
 //	kept     storage.state names the store left (StoreFollowed), from the switch until the move is over
-//	reads    a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to the old
-//	         holder with no token on it, over evs/store as before the switch. The holder judges it by its own log and answers
+//	reads    a call on a repo or a key group that the hosted store does not hold yet, 404, arriving, or moved there since an
+//	         earlier move down, goes to the old holder with no token on it, over evs/store as before the switch. The holder judges it by its own log and answers
 //	         what it still holds, and takes a write until the repo's cut. A repo that answers MOVED there is asked of the
 //	         hosted store again. While the holder is away such a call says so (EVS_HOLDER_OFFLINE), and not that the repo
 //	         does not exist. The hosted store's word comes first in every call, that of a repo the holder answered for last
@@ -157,14 +157,16 @@ func (self *storageFollowTransport) refusal(response *http.Response) (code proto
 	return reply.GetCode(), nil
 }
 
-// Whether the hosted evs's answer says that it does not hold the repo yet.
-func (self *storageFollowTransport) absent(response *http.Response) (bool, error) {
+// Whether the hosted evs's answer says that it does not hold the repo yet. planned is whether the network's plan names the
+// hosted store: a repo that moved there then left it at an earlier move down and is to come back. With another store
+// named, moved is where the repo went since, which its client follows.
+func (self *storageFollowTransport) absent(response *http.Response, planned bool) (bool, error) {
 	switch response.StatusCode {
 	case http.StatusNotFound:
 		return true, nil
 	case http.StatusConflict:
 		code, err := self.refusal(response)
-		return code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, err
+		return code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING || planned && code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, err
 	}
 	return false, nil
 }
@@ -265,8 +267,8 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	if err != nil || follow.hasLanded(store, repoId) {
 		return self.hosted.RoundTrip(request)
 	}
-	absent := false
-	if follow.asksFirst(store, key) {
+	planned, absent := storageRefHosted(sidecar.currentStoreRef()), false
+	if planned && follow.asksFirst(store, key) {
 		// asked by a call of its own, which carries no body. A holder that came back from an older copy of its store takes
 		// writes to a repo that left it, and one that is off must keep nobody from a repo that moved
 		served, err := self.serves(sidecar, request.Context(), repoId)
@@ -284,7 +286,7 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		if err != nil {
 			return nil, err
 		}
-		if absent, err = self.absent(response); err != nil {
+		if absent, err = self.absent(response, planned); err != nil {
 			response.Body.Close()
 			return nil, err
 		}

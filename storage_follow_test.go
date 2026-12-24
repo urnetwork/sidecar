@@ -369,6 +369,30 @@ func TestStorageFollowWritesNothingToAHolderTheRepoHasLeft(t *testing.T) {
 	}
 }
 
+// A store that moves up once more, after a move down: evs keeps the first stay's repo as moved, for good, and until its turn
+// comes again the holder reads and writes it. Once the plan names the holder's store again, moved is the way to it.
+func TestStorageFollowReadsWhatMovedDownBeforeAtItsHolder(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	world := newStorageFollowTestWorld(t)
+	path := "/evs/v1/repos/" + evsUrlId(NewId())
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	world.left.set(path, served)
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPost} {
+		if status, answer, err := world.call(t, method, path+"/push", "what is written"); err != nil || status != http.StatusOK || answer != "left" {
+			t.Fatalf("a repo that came down before, until its turn: %d %q, %v", status, answer, err)
+		}
+	}
+	world.device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	if current := world.device.currentStoreRef(); storageRefHosted(current) {
+		t.Fatalf("the store once the plan ended: %+v", current)
+	}
+	status, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+	reply := &protocol.EvsRefusalReply{}
+	if err != nil || status != http.StatusConflict || proto.Unmarshal([]byte(answer), reply) != nil || reply.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+		t.Fatalf("a repo that moved down once the plan ended: %d %v, %v", status, reply.GetCode(), err)
+	}
+}
+
 // What a repo that moved does not have is not there, whether its old holder is off or came back from an older copy.
 func TestStorageFollowAsksNoHolderForWhatAMovedRepoLacks(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
