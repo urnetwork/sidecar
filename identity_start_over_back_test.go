@@ -904,6 +904,7 @@ func TestTakingAStartOverBackSurvivesAKillAtEveryStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			world := newLostKeyTestWorld(t, first)
+			instanceId := first.currentDocument().InstanceId
 			first.Close()
 			clear(machine.keyStoreItems)
 			second := machine.open(machine.keyStore())
@@ -934,6 +935,8 @@ func TestTakingAStartOverBackSurvivesAKillAtEveryStep(t *testing.T) {
 				return world.takeBack(instance, 0, code)
 			}, func(machine *crashWorld, trace []string, died bool) {
 				instance := restartOpen(t, machine, trace)
+				// what its agents hadn't saved is the old device's at every step
+				requireWorkspaceKept(t, instance, instanceId, world.records[0])
 				records := instance.Networks()
 				i := slices.IndexFunc(records, func(record SidecarNetworkRecord) bool { return record.NetworkId == networkId })
 				if i < 0 || records[i].SidecarId != world.records[0].SidecarId {
@@ -959,6 +962,7 @@ func TestTakingAStartOverBackSurvivesAKillAtEveryStep(t *testing.T) {
 				instance = restartOpen(t, machine, trace)
 				defer instance.Close()
 				world.requireOpens(t, instance, 0)
+				requireWorkspaceKept(t, instance, instanceId, world.records[0])
 				if document := instance.currentDocument(); len(document.RetainedNetworks) != 0 {
 					t.Fatalf("after %q, receipts %+v", trace, document.RetainedNetworks)
 				}

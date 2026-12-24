@@ -100,17 +100,27 @@ func (self *SidecarInstance) eraseWorkspaces(networkId Id) error {
 	return self.eraseWorkspacesWithLock(networkId)
 }
 
-// See eraseWorkspaces.
+// See eraseWorkspaces. The old devices that a start over keeps go with the network, and so do their folders.
 func (self *SidecarInstance) eraseWorkspacesWithLock(networkId Id) error {
 	document := self.currentDocument()
 	if document == nil {
 		return ErrSidecarStoreFailed
 	}
-	device := document.workspaceDevice(networkId)
-	if device == "" {
-		return nil
+	devices := []string{}
+	for _, retained := range document.RetainedNetworks {
+		if retained.NetworkId == networkId {
+			devices = append(devices, workspaceOwnerName(document.InstanceId, retained.OldSidecarId))
+		}
 	}
-	return self.nameWorkspacesWithLock(device, func(document *sidecarWorkspacesDocument) *[]string { return &document.Erased })
+	if device := document.workspaceDevice(networkId); device != "" {
+		devices = append(devices, device)
+	}
+	for _, device := range devices {
+		if err := self.nameWorkspacesWithLock(device, func(document *sidecarWorkspacesDocument) *[]string { return &document.Erased }); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // How a folder names the device this installation is in networkId, "" where it is none.

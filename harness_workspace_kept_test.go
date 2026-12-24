@@ -106,6 +106,22 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 		t.Fatalf("the new device is %+v, the lost one was %+v", now, owner)
 	}
 	starts.nextIn(reopened, testNetworkId)
+	if starts.holdsItsCommit(unsaved); !starts.stands(saved) {
+		t.Error("a folder went that comes back with the old device")
+	}
+
+	// the network let the new device in, so nothing comes back any more
+	func() {
+		reopened.operationLock.Lock()
+		defer reopened.operationLock.Unlock()
+		if err := reopened.editDocumentWithLock(func(document *sidecarStateDocument) error {
+			document.dropRetained(testNetworkId)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	starts.nextIn(reopened, testNetworkId)
 	if starts.holdsItsCommit(unsaved); starts.stands(saved) {
 		t.Error("a folder with nothing unsaved stayed after the start over")
 	}
@@ -160,6 +176,19 @@ func TestHarnessNewDeviceKeepsUnsavedWork(t *testing.T) {
 	starts.nextIn(reopened, otherTestNetworkId)
 	if starts.holdsItsCommit(unsaved); starts.stands(saved) {
 		t.Error("a folder with nothing unsaved stayed")
+	}
+}
+
+// Fails where a sweep of this installation would take a folder that old left in the network, or look past it as somebody
+// else's. instanceId is the installation as it was when that device worked here.
+func requireWorkspaceKept(t *testing.T, instance *SidecarInstance, instanceId Id, old SidecarNetworkRecord) {
+	t.Helper()
+	name := func(id Id) string { return workspaceOwnerName(instanceId, id) }
+	mark := &harnessFolderMark{harnessWorkspaceOwner: harnessWorkspaceOwner{Instance: name(Id{}), Network: name(old.NetworkId), Device: name(old.SidecarId)}}
+	owners := (&Sidecar{instance: instance, networkId: &old.NetworkId, log: NewNoopLogger()}).workspaceOwners()
+	fate := (&harnessFolderSweep{owners: owners}).fate(mark)
+	if owners.owner.Instance != mark.Instance || fate != harnessFolderMayBeOpen && !owners.kept[mark.Device] || fate == harnessFolderErased {
+		t.Errorf("a folder of the old device has the fate %d for %+v", fate, owners)
 	}
 }
 

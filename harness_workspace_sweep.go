@@ -53,7 +53,7 @@ func (self *harnessFolderSweep) fate(mark *harnessFolderMark) harnessFolderFate 
 		return harnessFolderNotOurs
 	case mark.Going || self.owners.erased[mark.Device]:
 		return harnessFolderErased
-	case mark.Network == "" || self.erasedOnly:
+	case mark.Network == "" || self.erasedOnly || self.owners.kept[mark.Device]:
 		return harnessFolderNotOurs
 	case mark.Network == owner.Network && !self.left:
 		return harnessFolderMayBeOpen

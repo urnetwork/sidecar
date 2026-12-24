@@ -511,6 +511,7 @@ func TestAnActOnALostKeySurvivesAKillAtEveryStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			world := newLostKeyTestWorld(t, first)
+			instanceId := first.currentDocument().InstanceId
 			first.Close()
 			lostItems := maps.Clone(machine.keyStoreItems)
 			clear(machine.keyStoreItems)
@@ -544,6 +545,8 @@ func TestAnActOnALostKeySurvivesAKillAtEveryStep(t *testing.T) {
 					}
 				}
 				world.requireLost(t, instance, 1)
+				// what its agents hadn't saved is the lost device's at every step
+				requireWorkspaceKept(t, instance, instanceId, world.records[0])
 				_, err := instance.keychainFor(networkId)
 				if errors.Is(err, ErrSidecarKeystoreLost) && died {
 					if err := act.do(world, instance, 0); err != nil {
