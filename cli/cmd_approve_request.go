@@ -404,9 +404,28 @@ func urApproveWithUnlock(ctx context.Context, cli *urCli, item *urRequestItem, e
 		return err
 	}
 	if !reply.Approved {
-		return &urExitError{code: urExitFailed, err: errors.New("nothing was approved: " + urApproveRefusalWords(reply))}
+		return &urExitError{code: urExitFailed, err: &urUnlockRefusedError{reason: reply.Refused, words: urApproveRefusalWords(reply)}}
 	}
 	return nil
+}
+
+// approvals.unlock approved nothing, and why.
+type urUnlockRefusedError struct {
+	reason sidecar.PersonUnlockReason
+	// the reason for the person
+	words string
+}
+
+// What the person reads.
+func (self *urUnlockRefusedError) Error() string {
+	return "nothing was approved: " + self.words
+}
+
+// Whether err is the person's own no, to the unlock or to the question before a presence key. Every other failure is
+// this computer's, and the request can still be approved elsewhere.
+func urPersonSaidNo(err error) bool {
+	var refused *urUnlockRefusedError
+	return errors.Is(err, errUrRequestLeft) || errors.As(err, &refused) && refused.reason == sidecar.PersonUnlockDeclined
 }
 
 // Why approvals.unlock approved nothing, for the person, where the words for a login (urUnlockReasonWords) do not fit.

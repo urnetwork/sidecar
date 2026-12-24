@@ -43,12 +43,18 @@ func testUrOwnRequestItem(t *testing.T, approvalId sidecar.Id, channel protocol.
 	return item
 }
 
+// A reason that no daemon answers: the call itself fails.
+const testUrUnlockFails = sidecar.PersonUnlockReason("test_fails")
+
 // approvals.unlock, which answers with refused, or approves and runs approved. unlocks counts what it was asked.
 func testUrUnlockMethod(refused sidecar.PersonUnlockReason, unlocks *int, approved func()) *sidecar.DaemonMethod {
 	return &sidecar.DaemonMethod{
 		Name: sidecar.DaemonMethodApprovalsUnlock, Confirm: true,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			*unlocks += 1
+			if refused == testUrUnlockFails {
+				return nil, errors.New("a synthetic failure")
+			}
 			if refused != "" {
 				return &sidecar.DaemonApprovalsUnlockReply{Refused: refused}, nil
 			}
@@ -58,8 +64,9 @@ func testUrUnlockMethod(refused sidecar.PersonUnlockReason, unlocks *int, approv
 	}
 }
 
-// ur mail address add asks for the unlock itself and prints the address alone, or prints none and says why. A computer
-// that can't ask, a command with no terminal and a program that reads JSON ask nobody.
+// ur mail address add asks for the unlock itself and prints the address alone, or prints none and says why. Where the
+// computer tried and couldn't ask, the approval is another device's. A computer that can't ask, a command with no
+// terminal and a program that reads JSON ask nobody.
 func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 	approvalId := sidecar.Id{0x5a, 9}
 	command := "ur approve " + approvalId.String()
@@ -76,6 +83,8 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 	}{
 		{name: "unlocked", channel: sidecar.ApprovalChannelUnlock, unlocks: 1, stdout: "bo@acme.root.example\n"},
 		{name: "declined", channel: sidecar.ApprovalChannelUnlock, refused: sidecar.PersonUnlockDeclined, unlocks: 1, stderr: "nothing was approved"},
+		{name: "no display", channel: sidecar.ApprovalChannelUnlock, refused: sidecar.PersonUnlockNoDisplay, unlocks: 1, stdout: command + " on another approval-capable device", stderr: "nothing was approved"},
+		{name: "a failed unlock", channel: sidecar.ApprovalChannelUnlock, refused: testUrUnlockFails, unlocks: 1, stdout: command + " on another approval-capable device", stderr: "a synthetic failure"},
 		{name: "no terminal", channel: sidecar.ApprovalChannelUnlock, noTerminal: true, stdout: command + " on this computer"},
 		{name: "json", channel: sidecar.ApprovalChannelUnlock, json: true, stdout: approvalId.String()},
 		{name: "another device approves", stdout: command + " on another approval-capable device"},
@@ -111,7 +120,7 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 		if made != (code == urExitOk) || made != slices.Equal(client.created, []string{"bo"}) || unlocks != test.unlocks {
 			t.Errorf("%s: exit %d, made %v, %d unlocks: %q %q", test.name, code, client.created, unlocks, stdout, stderr)
 		}
-		if made && stdout != test.stdout || !strings.Contains(stdout, test.stdout) || !strings.Contains(stderr, test.stderr) || !made && strings.Contains(stdout, "@") {
+		if (made || test.stdout == "") && stdout != test.stdout || !strings.Contains(stdout, test.stdout) || !strings.Contains(stderr, test.stderr) || !made && strings.Contains(stdout, "@") {
 			t.Errorf("%s: printed %q and %q", test.name, stdout, stderr)
 		}
 		if shown := terminal.tty.written.String(); (0 < test.unlocks) != strings.Contains(shown, "code 7F3KQM") {
@@ -146,8 +155,9 @@ func TestUrMailAddressRemoveAsksForItsApprovalHere(t *testing.T) {
 	}
 }
 
-// A message that waits goes out once the person approved it here, and is taken back where they didn't: by an unlock they
-// declined, and by a no to the question that comes before a presence key.
+// A message that waits goes out once the person approved it here, and is taken back where they said no: to the unlock,
+// and to the question that comes before a presence key. Where this computer couldn't ask, it waits on, and goes out once
+// another device approved it.
 func TestUrMailSendAsksForItsApprovalHere(t *testing.T) {
 	approvalId := sidecar.Id{0x73}
 	for _, test := range []struct {
@@ -156,11 +166,16 @@ func TestUrMailSendAsksForItsApprovalHere(t *testing.T) {
 		refused sidecar.PersonUnlockReason
 		lines   []string
 		unlocks int
-		sent    bool
+		// another device approves it while it waits
+		elsewhere bool
+		sent      bool
 	}{
 		{name: "unlocked", channel: sidecar.ApprovalChannelUnlock, lines: []string{"y"}, unlocks: 1, sent: true},
 		{name: "declined", channel: sidecar.ApprovalChannelUnlock, refused: sidecar.PersonUnlockDeclined, lines: []string{"y"}, unlocks: 1},
 		{name: "a no before the presence key", channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, lines: []string{"y", "n"}},
+		{name: "no display", channel: sidecar.ApprovalChannelUnlock, refused: sidecar.PersonUnlockNoDisplay, lines: []string{"y"}, unlocks: 1, elsewhere: true, sent: true},
+		{name: "no helper", channel: sidecar.ApprovalChannelUnlock, refused: sidecar.PersonUnlockNotInstalled, lines: []string{"y"}, unlocks: 1, elsewhere: true, sent: true},
+		{name: "a failed unlock", channel: sidecar.ApprovalChannelUnlock, refused: testUrUnlockFails, lines: []string{"y"}, unlocks: 1, elsewhere: true, sent: true},
 	} {
 		sends := &testUrMailSends{holds: true, waiting: make(chan struct{}, 1), approved: make(chan struct{}), outcomes: []string{"delivered"}}
 		unlocks := 0
@@ -171,16 +186,25 @@ func TestUrMailSendAsksForItsApprovalHere(t *testing.T) {
 		methods := append(sends.methods(), testUrUnlockMethod(test.refused, &unlocks, func() { close(sends.approved) }))
 		cli, terminal := startTestUrMailTerminalOn(t, target, methods, test.lines...)
 		cli.stdin = strings.NewReader("Hello")
+		if test.elsewhere {
+			go func() {
+				<-sends.waiting
+				close(sends.approved)
+			}()
+		}
 		code := cli.main(t.Context(), []string{"ur", "mail", "send", "--to=ada@sender.example"})
 		stdout, stderr := terminal.output()
 		sends.stateLock.Lock()
 		withdrawn := slices.Clone(sends.withdrawn)
 		sends.stateLock.Unlock()
-		ended := "taken back: nothing was sent\n"
+		ended, takenBack := "taken back: nothing was sent\n", []sidecar.Id{{0x72}}
 		if test.sent {
-			ended = "delivered@sender.example: delivered\n"
+			ended, takenBack = "delivered@sender.example: delivered\n", nil
 		}
-		if test.sent != (code == urExitOk) || test.sent == slices.Equal(withdrawn, []sidecar.Id{{0x72}}) || unlocks != test.unlocks || stdout != ended || len(target.decided) != 0 {
+		if test.elsewhere {
+			ended = "waiting for approval: run ur approve " + approvalId.String() + " on another approval-capable device, and it goes out. Ctrl-C takes it back.\n" + ended
+		}
+		if test.sent != (code == urExitOk) || !slices.Equal(withdrawn, takenBack) || unlocks != test.unlocks || stdout != ended || len(target.decided) != 0 {
 			t.Errorf("%s: exit %d, taken back %v, %d unlocks, decided %v: %q %q", test.name, code, withdrawn, unlocks, target.decided, stdout, stderr)
 		}
 	}

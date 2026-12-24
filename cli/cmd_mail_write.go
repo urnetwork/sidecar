@@ -358,7 +358,7 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 		return errors.New("it could not be taken back for certain: look in Sent before you send it again")
 	}
 	if !reply.Done && reply.Action != nil && reply.ApprovalId != nil {
-		asked, err := urApproveInPlace(ctx, cli, *reply.ApprovalId)
+		where, err := urApproveInPlace(ctx, cli, *reply.ApprovalId)
 		if err != nil {
 			back := takeBack(&sidecar.DaemonMailOnApprovalActionParams{Network: scope.Network, Action: *reply.Action})
 			if back != nil || ctx.Err() != nil {
@@ -366,8 +366,8 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 			}
 			return err
 		}
-		if !asked {
-			cli.printf("waiting for approval: run %s, and it goes out. Ctrl-C takes it back.\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
+		if where != "" {
+			cli.printf("waiting for approval: run %s, and it goes out. Ctrl-C takes it back.\n", where)
 		}
 	}
 	for !reply.Done {
