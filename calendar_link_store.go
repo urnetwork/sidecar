@@ -43,7 +43,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The component's name (compute_sidecar.go).
