@@ -357,6 +357,32 @@ func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefKeepsFiles(t *testing.T) {
 	}
 }
 
+// What git had written of a pack as a stop cut it off goes at the mount's next start, and no whole pack does.
+func TestEvsMountStartRemovesHalfWrittenPacks(t *testing.T) {
+	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
+	folder := filepath.Join(mount.BareDir, "objects", "pack")
+	whole := []string{"pack-12.idx", "pack-12.keep", "pack-12.pack"}
+	for _, name := range slices.Concat(whole, []string{"tmp_pack_cut", "tmp_idx_cut", ".tmp-7-pack-34.pack"}) {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte("part"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mount.sync.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if !slices.Equal(names, whole) {
+		t.Errorf("the pack folder holds %v", names)
+	}
+}
+
 // The system git, whose first command subcommand runs script in its place.
 func evsTestGitFailingOnce(t *testing.T, subcommand string, script string) *EvsGitRunner {
 	t.Helper()

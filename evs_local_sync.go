@@ -260,12 +260,13 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 }
 
 // The engine's restart steps (DESIGN-DETAILS 8.2.9's restart row, the parts that are the sync engine's): stale git
-// lock files removed with no git child of this mount alive, settle for each ref whose applied_tip is not its tip, and
-// each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
+// lock files and half written packs removed with no git child of this mount alive, settle for each ref whose applied_tip
+// is not its tip, and each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
 func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 	if err := self.mount.removeStaleLocks(); err != nil {
 		return err
 	}
+	self.mount.removePartialPacks()
 	refs, err := self.state.gitRefs()
 	if err != nil {
 		return err
