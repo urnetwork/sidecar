@@ -103,6 +103,87 @@ func TestDaemonOpensLostKeysByCode(t *testing.T) {
 	}
 }
 
+// The daemon's refusal carries no code: ur and the apps know each by its error's text (urKeysLostError, and the sdk's
+// sidecarKeysLostDaemonErrs), so each has to cross the socket unchanged.
+func TestDaemonNamesEachRefusalOfLostKeys(t *testing.T) {
+	type refusedTestNetwork struct {
+		// changes what the network is before its keys are lost, and answers the words to type
+		spoil func(instance *SidecarInstance, backend SidecarStoreBackend, record SidecarNetworkRecord, words string) string
+		// changes the key store once they are
+		after    func(keyStore *fakeKeyStore)
+		keepItem bool
+		tries    int
+		want     error
+	}
+	wrong := recoverTestWords(t, 0x43)
+	log, unusedId := NewNoopLogger(), NewId()
+	unused := newTestLostHostSidecar(newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore()), unusedId, log)
+	daemon, _ := startTestKeysLostDaemon(t, unusedId, unused, log)
+	client := dialTestDaemon(t, daemon, DaemonModeControl)
+	for name, network := range map[string]refusedTestNetwork{
+		"no words": {want: ErrRecoveryCodeWords, spoil: func(*SidecarInstance, SidecarStoreBackend, SidecarNetworkRecord, string) string { return "synthetic" }},
+		"words in another order": {want: ErrRecoveryCodeChecksum, spoil: func(*SidecarInstance, SidecarStoreBackend, SidecarNetworkRecord, string) string {
+			return strings.Repeat("abandon ", recoveryCodeWordCount)
+		}},
+		"another code":   {want: ErrRecoveryCopyKey, spoil: func(*SidecarInstance, SidecarStoreBackend, SidecarNetworkRecord, string) string { return wrong }},
+		"too many tries": {want: ErrSidecarPassLimited, tries: cheapKeychainSettings().KeychainSettings.PassAttemptCount},
+		"no code was made": {want: ErrRecoveryCopyAbsent, spoil: func(instance *SidecarInstance, _ SidecarStoreBackend, record SidecarNetworkRecord, words string) string {
+			if err := instance.sealRecoveryCopy(record.NetworkId, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			return words
+		}},
+		"no keychain file": {want: ErrSidecarKeystoreLost, spoil: func(_ *SidecarInstance, backend SidecarStoreBackend, record SidecarNetworkRecord, words string) string {
+			if err := backend.Remove(keychainWrapPath(record.NetworkId)); err != nil {
+				t.Fatal(err)
+			}
+			return words
+		}},
+		"copied files": {want: ErrSidecarRestored, spoil: func(instance *SidecarInstance, _ SidecarStoreBackend, record SidecarNetworkRecord, words string) string {
+			record.ReplaceRequired = true
+			if err := instance.RecordNetwork(record); err != nil {
+				t.Fatal(err)
+			}
+			return words
+		}},
+		"a locked key store": {want: ErrSidecarStoreLocked, after: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreLocked) }},
+		"nothing lost":       {want: ErrSidecarRecoveryUnlockUnavailable, keepItem: true},
+	} {
+		backend, keyStore, networkId := NewSidecarMemoryBackend(), newFakeKeyStore(), NewId()
+		first := newInstanceOn(t, backend, keyStore)
+		if err := first.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		record, words := recordRecoveryUnlockTestNetwork(t, first, networkId, 0x10)
+		if network.spoil != nil {
+			words = network.spoil(first, backend, record, words)
+		}
+		first.Close()
+		if !network.keepItem {
+			keyStore.lose()
+		}
+		if network.after != nil {
+			network.after(keyStore)
+		}
+		host := newTestLostHostSidecar(newInstanceOn(t, backend, keyStore), networkId, log)
+		if err := daemon.daemon.AddSidecar(networkId, host); err != nil {
+			t.Fatal(err)
+		}
+		call := func(words string) error {
+			return client.Call(t.Context(), DaemonMethodKeychainRecover, &DaemonKeychainRecoverParams{
+				DaemonRecoveryScope: DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: testRecoveryMemberId.String()}, Words: []byte(words),
+			}, true, nil)
+		}
+		for range network.tries {
+			requireTestDaemonRefusal(t, call(wrong), ErrRecoveryCopyKey)
+		}
+		refusal := &DaemonRpcError{}
+		if err := call(words); !errors.As(err, &refusal) || refusal.Message != network.want.Error() {
+			t.Errorf("%s: answered %v, want %q", name, err, network.want)
+		}
+	}
+}
+
 // A desktop app can only pair, so its next pairing is the new device a start over waits for: regression test for a pairing
 // that answered ErrSidecarStartOverPending for ever.
 func TestDaemonStartsOverAndPairsAsANewDevice(t *testing.T) {
@@ -133,6 +214,8 @@ func TestDaemonStartsOverAndPairsAsANewDevice(t *testing.T) {
 		t.Fatalf("starting over: %+v, %v", reply, err)
 	}
 	world.requireRetained(t)
+	_, err = call(client, memberId.String(), true)
+	requireTestDaemonRefusal(t, err, ErrSidecarStartOverNothingLost)
 
 	otherClient := NewId()
 	stranger := testPairChildTokenMarked(networkId, otherClient, fmt.Sprintf(`"strict_exp":true,"admin_refused":true,"member_id":%q`, NewId()))

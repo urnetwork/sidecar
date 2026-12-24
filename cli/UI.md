@@ -217,10 +217,12 @@ ur keychain start-over [--network=<name>]   gives the lost device up, so ur logi
 
 - Both act on one network: --network's, or the only one whose keys are lost. With several lost, they ask for a name.
 - The code is typed on /dev/tty with echo off, as `ur login --recover` takes it, and never shown or logged.
-- `start-over` asks on /dev/tty first. It says to use the recovery code instead if the person has it, that what only the
-  old device held can't be read again, and that the old device stays in the list until it is revoked. It revokes
-  nothing itself and prints the command that does.
-- `ur status` and `ur doctor` name both commands where a network's keys are lost.
+- `start-over` asks twice on /dev/tty. First it names the ways that lose nothing: the pass set back then, where that still
+  opens the network (`ur unlock`), and the recovery code. Then it asks whether another device of the person or an admin of
+  their Team can let the new device in: `ur` can't tell, since the log is sealed with the lost keys. With nobody it gives
+  nothing up, says why and what still works, and exits 1. The second question says that what only the old device held can't
+  be read again. It revokes nothing itself and prints the command that does.
+- `ur status` and `ur doctor` name the ways back where a network's keys are lost, the pass first where it still opens it.
 - `ur login --recover` is another thing: it adds a new device with the recovery code. These bring this one back.
 
 ## ur id (§15.8)

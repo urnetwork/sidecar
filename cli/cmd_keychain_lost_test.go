@@ -102,22 +102,54 @@ func TestUrKeychainRecoverTypesTheCodeForTheLostNetwork(t *testing.T) {
 
 func TestUrKeychainStartOverAsksFirst(t *testing.T) {
 	lost := &testUrKeysLost{networks: testUrKeysLostNetworks(sidecar.SidecarReasonKeystoreLost), memberId: sidecar.Id{0x41}.String()}
-	code, stdout, _, shown := lost.run(t, []string{"n"}, "start-over")
-	if code != urExitOk || stdout != "nothing changed\n" || len(lost.started) != 0 {
-		t.Fatalf("a no: exit %d, %q, %d started over", code, stdout, len(lost.started))
+	// nobody could let the new device in, so nothing is given up
+	code, stdout, stderr, shown := lost.run(t, []string{"n", "y"}, "start-over")
+	if code == urExitOk || stdout != "" || !strings.Contains(stderr, errUrStartOverAlone.Error()) || len(lost.started) != 0 {
+		t.Fatalf("with nobody to let it in: exit %d, %q, %q, %d started over", code, stdout, stderr, len(lost.started))
 	}
-	for _, want := range []string{"ur keychain recover", "can't be read again", "until you revoke it"} {
+	for _, want := range []string{"ur keychain recover", "Another device of yours", "an admin of your Team", "Is there one that can?"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the question lacks %q: %q", want, shown)
 		}
 	}
-	code, stdout, stderr, _ := lost.run(t, []string{"y"}, "start-over")
+	if strings.Contains(shown, "ur unlock") {
+		t.Errorf("the question names a pass that opens nothing: %q", shown)
+	}
+	code, stdout, _, shown = lost.run(t, []string{"y", "n"}, "start-over")
+	if code != urExitOk || stdout != "nothing changed\n" || len(lost.started) != 0 || !strings.Contains(shown, "can't be read again") {
+		t.Fatalf("a no: exit %d, %q, %q, %d started over", code, stdout, shown, len(lost.started))
+	}
+	code, stdout, stderr, _ = lost.run(t, []string{"y", "y"}, "start-over")
 	if code != urExitOk || !strings.Contains(stdout, "ur login") || !strings.Contains(stdout, "ur devices revoke "+sidecar.Id{0x12}.String()) {
 		t.Fatalf("a yes: exit %d, %q, %q", code, stdout, stderr)
 	}
 	scope := sidecar.DaemonRecoveryScope{Network: sidecar.Id{0x11}.String(), ExpectedMemberId: sidecar.Id{0x41}.String()}
 	if len(lost.started) != 1 || lost.started[0].DaemonRecoveryScope != scope || len(lost.recovered) != 0 {
 		t.Errorf("started over %+v, recovered %+v", lost.started, lost.recovered)
+	}
+}
+
+// The pass set before the loss is named first, in the question, in status and in doctor, for its own network alone.
+func TestUrKeychainLostKeysNameThePassFirst(t *testing.T) {
+	networks := testUrKeysLostNetworks(sidecar.SidecarReasonKeystoreLost, sidecar.SidecarReasonKeystoreLost)
+	networks[1].LostPassOpens = true
+	lost := &testUrKeysLost{networks: networks, memberId: sidecar.Id{0x41}.String()}
+	for index, wants := range []bool{false, true} {
+		_, _, _, shown := lost.run(t, []string{"n"}, "start-over", "--network="+networks[index].NetworkId.String())
+		passAt, codeAt := strings.Index(shown, "ur unlock"), strings.Index(shown, "ur keychain recover")
+		if codeAt < 0 || (0 <= passAt) != wants || wants && codeAt < passAt {
+			t.Errorf("network %d asks %q", index, shown)
+		}
+	}
+	findings := urDoctorIdentity(&urStatusReply{Networks: networks})
+	if len(findings) != 2 || !strings.Contains(findings[0].message, "ur keychain start-over") || !strings.Contains(findings[1].message, "ur unlock") {
+		t.Errorf("doctor finds %+v", findings)
+	}
+	cli, stdout, _ := newTestUrCli("")
+	printUrStatus(cli, &urStatusReply{Networks: networks})
+	first, second, _ := strings.Cut(stdout.String(), "network:    "+networks[1].NetworkId.String())
+	if !strings.Contains(first, "ur keychain start-over") || strings.Contains(first, "ur unlock") || !strings.Contains(second, "ur unlock opens it with the pass you had then") {
+		t.Errorf("status prints %q", stdout.String())
 	}
 }
 
@@ -156,10 +188,11 @@ func TestUrKeychainLostKeysRefusals(t *testing.T) {
 		sidecar.ErrRecoveryCopyAbsent:               errUrRecoveryCodeNone,
 		sidecar.ErrSidecarKeystoreLost:              errUrRecoveryCodeNone,
 		sidecar.ErrSidecarOtherMember:               errUrKeysOtherMember,
+		sidecar.ErrSidecarPassLimited:               errUrKeysLimited,
+		sidecar.ErrSidecarRestored:                  errUrKeysCopied,
 		sidecar.ErrSidecarRecoveryUnlockUnavailable: errUrKeysNotLost,
 		sidecar.ErrSidecarStartOverNothingLost:      errUrKeysNotLost,
-		sidecar.ErrSidecarStoreLocked:               sidecar.ErrSidecarStoreLocked,
-		sidecar.ErrSidecarStartOverCommitPending:    sidecar.ErrSidecarStartOverCommitPending,
+		sidecar.ErrSidecarStoreLocked:               errUrKeysLocked,
 	} {
 		lost := &testUrKeysLost{networks: testUrKeysLostNetworks(sidecar.SidecarReasonKeystoreLost), memberId: sidecar.Id{0x41}.String(), refusal: refusal}
 		code, stdout, stderr, shown := lost.run(t, []string{words}, "recover")
@@ -168,6 +201,20 @@ func TestUrKeychainLostKeysRefusals(t *testing.T) {
 		}
 		if slices.ContainsFunc(strings.Fields(words), func(word string) bool { return strings.Contains(" "+shown+" ", " "+word+" ") }) {
 			t.Errorf("%v: the code was shown", refusal)
+		}
+	}
+}
+
+func TestUrKeychainStartOverRefusals(t *testing.T) {
+	for refusal, says := range map[error]error{
+		sidecar.ErrSidecarOtherMember:            errUrKeysOtherMember,
+		sidecar.ErrSidecarStartOverNothingLost:   errUrKeysNotLost,
+		sidecar.ErrSidecarStoreLocked:            errUrKeysLocked,
+		sidecar.ErrSidecarStartOverCommitPending: errUrStartOverUnsaved,
+	} {
+		lost := &testUrKeysLost{networks: testUrKeysLostNetworks(sidecar.SidecarReasonKeystoreLost), memberId: sidecar.Id{0x41}.String(), refusal: refusal}
+		if code, stdout, stderr, _ := lost.run(t, []string{"y", "y"}, "start-over"); code == urExitOk || stdout != "" || !strings.Contains(stderr, says.Error()) {
+			t.Errorf("%v: exit %d, %q, %q", refusal, code, stdout, stderr)
 		}
 	}
 }
