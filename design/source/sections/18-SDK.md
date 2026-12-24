@@ -2007,6 +2007,9 @@ The owner's own example is `ur`: from it alone a person should be able to make a
 Some limits stay. A phone or a browser holds storage and receives mail only while the app or the page is open (owner decisions 197, 1150), and a browser may clear what it holds. A web page can't open the computer's files by their path. An app from the Mac App Store, Flatpak or an AppImage carries no `ur` (DESIGN-UI.md), so alone it has no Burner, Bot or Storage; whether it gets a core of its own is open.
 
 **What every agent follows, on ur.io (owner decision 1179; not in the code yet, 2026-12-24).** Today the core refuses a page that saves the person's instructions, a changed memory or the defaults for agents. Once it can take such a save, the page asks for the person's passkey, once for each save: for instructions, a changed memory, and a default that raises a limit. Switching memory off, erasing an entry and lowering a limit take none.
+- *What counts as raising a limit* is judged against the value stored at that moment. A value that can't be read counts as raised.
+- *Without a passkey in that browser* a save that needs one is refused.
+- *The limit, accepted by the lead for this release.* The passkey check binds the person's approval to the vault, the kind of save and the exact content that is saved; it doesn't prove what ur.io's page showed beside the browser's passkey window. The same holds for removing a device from the page, whose approval is bound to the revocation itself.
 
 **ur.io/app in a narrow window (owner decision 1182; not in the code yet, 2026-12-24).** Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with an accessible name. What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px. People without Sidecar keep today's menu.
 
