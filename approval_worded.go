@@ -15,7 +15,7 @@ import (
 )
 
 // Whether the render's page can say all its text does: every field of its kind has a form, the render holds their lines,
-// and the text holds neither a disclosure's line nor the card of the device's own check, whose sentences have no ids.
+// and the text holds neither an import's disclosure nor the card of the device's own check, whose sentences have no ids.
 func (self *ApprovalRender) finished() bool {
 	return slices.Contains(approvalLineKinds, self.Kind) && len(self.Lines) != 0 &&
 		(self.Compute == nil || self.Compute.Auto == nil && self.Compute.DisclosureId == "")
@@ -137,7 +137,25 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineAlsoRead: true, ApprovalLineBranch: true, ApprovalLineTag: true, ApprovalLinePlainLetters: true,
 	ApprovalLineRefChange: true, ApprovalLineReplacedCommits: true, ApprovalLineReplacedCommitsAtLeast: true,
 	ApprovalLineNewCommits: true, ApprovalLineCommits: true, ApprovalLineOlderCommits: true,
-	ApprovalLineHostRuns: true, ApprovalLineHostRunsMore: true,
+	ApprovalLineHostRuns: true, ApprovalLineHostRunsMore: true, ApprovalLineProgram: true, ApprovalLineShares: true,
+	ApprovalLineGoal: true, ApprovalLineHistory: true, ApprovalLineAudience: true,
+	ApprovalLineLinkShows: true, ApprovalLineHoldsAgents: true, ApprovalLineHoldsLinks: true,
+	ApprovalLineHoldsInputs: true, ApprovalLineHoldsSessions: true, ApprovalLineHoldsMessages: true,
+	ApprovalLineHoldsSearches: true, ApprovalLineHoldsFileReads: true, ApprovalLineHoldsFiles: true,
+	ApprovalLineHoldsUnread: true, ApprovalLineHoldsOther: true, ApprovalLineLeftOutPrivate: true,
+	ApprovalLineLeftOut: true, ApprovalLineSecretsRemoved: true, ApprovalLineRunsAt: true,
+	ApprovalLineRunsEvery: true, ApprovalLineTimeZone: true, ApprovalLineRunsOn: true, ApprovalLineDueAfter: true,
+	ApprovalLineTiming: true, ApprovalLineCatchUp: true, ApprovalLinePauseLimit: true, ApprovalLineNewAccess: true,
+	ApprovalLineNewAgents: true, ApprovalLineProgramChanged: true, ApprovalLineApprovedBefore: true,
+	ApprovalLineWidens: true, ApprovalLineWas: true, ApprovalLineDisclosure: true, ApprovalLineReviewCostMost: true,
+	ApprovalLineReviewHold: true, ApprovalLineMayMail: true, ApprovalLineMayMailDomains: true,
+	ApprovalLineMayWriteCalendars: true, ApprovalLineMayCall: true, ApprovalLineMayFetch: true,
+	ApprovalLineMayUseGit: true, ApprovalLineMayFinish: true, ApprovalLineRunBudget: true,
+	ApprovalLineMonthBudget: true, ApprovalLineTemplate: true, ApprovalLineTemplateFiles: true,
+	ApprovalLineBranchPrefix: true, ApprovalLineFirstRun: true, ApprovalLineDraftsModel: true,
+	ApprovalLineDraftsCost: true, ApprovalLineTargetBranch: true, ApprovalLineDestination: true,
+	ApprovalLineRemote: true, ApprovalLinePractice: true, ApprovalLineAppliesTo: true, ApprovalLineAfterMerge: true,
+	ApprovalLineCommitFiles: true, ApprovalLineDoesFirst: true, ApprovalLineChecks: true, ApprovalLineCommands: true,
 }
 
 // The named choices.
@@ -153,7 +171,18 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordPerMonth: true, ApprovalWordPerRun: true, ApprovalWordGoesOn: true, ApprovalWordCrosses: true,
 	ApprovalWordOwnData: true, ApprovalWordReaches: true, ApprovalWordMajor: true, ApprovalWordBlocker: true,
 	ApprovalWordCalendarViewers: true, ApprovalWordNobody: true, ApprovalWordNotRead: true, ApprovalWordRefNew: true,
-	ApprovalWordRefAdds: true, ApprovalWordRefReplaces: true, ApprovalWordRefMoves: true, ApprovalWordRefDeletes: true,
+	ApprovalWordRefAdds: true, ApprovalWordRefReplaces: true, ApprovalWordRefMoves: true,
+	ApprovalWordRefDeletes: true, ApprovalWordNone: true, ApprovalWordOff: true, ApprovalWordProgramWhole: true,
+	ApprovalWordProgramPart: true, ApprovalWordNetworkMembers: true, ApprovalWordAnyAccount: true,
+	ApprovalWordSharePreview: true, ApprovalWordEveryDay: true, ApprovalWordOnce: true, ApprovalWordMonday: true,
+	ApprovalWordTuesday: true, ApprovalWordWednesday: true, ApprovalWordThursday: true, ApprovalWordFriday: true,
+	ApprovalWordSaturday: true, ApprovalWordSunday: true, ApprovalWordOnTime: true, ApprovalWordCheapestBy: true,
+	ApprovalWordNotInTee: true, ApprovalWordTeePlatform: true, ApprovalWordInTee: true, ApprovalWordInTeeHolder: true,
+	ApprovalWordOnDevice: true, ApprovalWordChosenForYou: true, ApprovalWordSameFamily: true,
+	ApprovalWordTemplateInstall: true, ApprovalWordTemplateUpdate: true, ApprovalWordDraftSettings: true,
+	ApprovalWordOwnPulls: true, ApprovalWordInEnclave: true, ApprovalWordPushAsks: true, ApprovalWordMergePush: true,
+	ApprovalWordPullOpened: true, ApprovalWordPullUpdated: true, ApprovalWordAllWork: true,
+	ApprovalWordUpdateFirst: true, ApprovalWordConflict: true, ApprovalWordNothingFirst: true,
 }
 
 // The kinds of value.

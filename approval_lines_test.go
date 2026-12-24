@@ -189,13 +189,16 @@ func testApprovalLineRenders(t *testing.T) map[string]*ApprovalRender {
 	}
 	forms := testApprovalPageForms(t)
 	forms["attached_task"] = testApprovalAttachedTask(t)
+	maps.Copy(forms, testApprovalProgramForms(t))
+	disclosures := testComputeDisclosures()
+	disclosures["inference:other"] = "Other keeps what it is sent for 30 days."
 	for name, stored := range forms {
 		request := testDeviceActionRequest(t, stored)
 		detail, err := testComputeDetailOpener{}.OpenActionDetail5(request.Action)
 		if err != nil {
 			t.Fatal(err)
 		}
-		renders[name] = RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: testComputeDisclosures()})
+		renders[name] = RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: disclosures})
 	}
 	return renders
 }
@@ -247,7 +250,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
-			SidecarActionGitRepositoryUse, SidecarActionGitPush}, render.Kind)
+			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -361,7 +364,8 @@ func TestApprovalPageSubject(t *testing.T) {
 	for name, want := range map[string]string{
 		"dns_set": "www", "dns_delete": "old", "alias_create": "billing", "alias_delete": "billing", "mail_send": "alice@example.com, bob@example.net",
 		"mail_tls_unauthenticated": "mail.example", "mail_unsubscribe": "list.example", "agent_config_write": "CLAUDE.md",
-		"restore": "scripts/deploy.sh", "tls_publish": "blog.example",
+		"restore": "scripts/deploy.sh", "tls_publish": "blog.example", "program_share": "Morning digest",
+		"program_schedule": "Morning digest", "threads_finish": "app",
 		"git_repository_use_first": "code.example/acme/app", "git_push_replaces": "git.own.example:2222/srv/team/app", "bridge_expose": "", "egress_change": "", "v5_26_service_write": "Notes",
 	} {
 		render := renders[name]
@@ -804,7 +808,7 @@ func TestApprovalLinesForSupport(t *testing.T) {
 		for _, line := range render.Page().Lines {
 			for _, value := range line.Values {
 				if line.Support && value.Kind == ApprovalValueCode && !number.MatchString(value.Text) && line.Name != "task.route_review" &&
-					!strings.HasPrefix(line.Name, "auto.") {
+					!strings.HasPrefix(line.Name, "auto.") && !strings.HasSuffix(line.Name, ".disclosure") {
 					t.Errorf("%s: %s says %q to support alone", name, line.Name, value.Text)
 				}
 			}

@@ -177,6 +177,79 @@ const (
 	// The changed files that tell the host what to run, and how many more there are.
 	ApprovalLineHostRuns     = "host_runs"
 	ApprovalLineHostRunsMore = "host_runs_more"
+	// A program, what a share of it holds, and who sees that.
+	ApprovalLineProgram   = "program"
+	ApprovalLineShares    = "shares"
+	ApprovalLineGoal      = "goal"
+	ApprovalLineHistory   = "history"
+	ApprovalLineAudience  = "audience"
+	ApprovalLineLinkShows = "link_shows"
+	// How many of each a share holds, beside ApprovalLineTakesOutside to ApprovalLineTakesResults.
+	ApprovalLineHoldsAgents    = "holds_agents"
+	ApprovalLineHoldsLinks     = "holds_links"
+	ApprovalLineHoldsInputs    = "holds_inputs"
+	ApprovalLineHoldsSessions  = "holds_sessions"
+	ApprovalLineHoldsMessages  = "holds_messages"
+	ApprovalLineHoldsSearches  = "holds_searches"
+	ApprovalLineHoldsFileReads = "holds_file_reads"
+	ApprovalLineHoldsFiles     = "holds_files"
+	// Files no scan can read, and what a build this one does not know counts.
+	ApprovalLineHoldsUnread = "holds_unread"
+	ApprovalLineHoldsOther  = "holds_other"
+	// What the share leaves out or shows as removed.
+	ApprovalLineLeftOutPrivate = "left_out_private"
+	ApprovalLineLeftOut        = "left_out"
+	ApprovalLineSecretsRemoved = "secrets_removed"
+	// When and where a program runs; a number's unit is in its label.
+	ApprovalLineRunsAt     = "runs_at"
+	ApprovalLineRunsEvery  = "runs_every"
+	ApprovalLineTimeZone   = "time_zone"
+	ApprovalLineRunsOn     = "runs_on"
+	ApprovalLineDueAfter   = "due_after"
+	ApprovalLineTiming     = "timing"
+	ApprovalLineCatchUp    = "catch_up"
+	ApprovalLinePauseLimit = "pause_limit"
+	// What an approval holds that the one it replaces did not, and lines of that which this build does not read.
+	ApprovalLineNewAccess      = "new_access"
+	ApprovalLineNewAgents      = "new_agents"
+	ApprovalLineProgramChanged = "program_changed"
+	ApprovalLineApprovedBefore = "approved_before"
+	ApprovalLineWidens         = "widens"
+	// What the setting of the line above was until now.
+	ApprovalLineWas = "was"
+	// What a provider's disclosure says, which the approval acknowledges.
+	ApprovalLineDisclosure = "disclosure"
+	// The most one check of an agent's work may cost, and what is kept for two.
+	ApprovalLineReviewCostMost = "review_cost_most"
+	ApprovalLineReviewHold     = "review_hold"
+	// How far a program's agents may reach.
+	ApprovalLineMayMail           = "may_mail"
+	ApprovalLineMayMailDomains    = "may_mail_domains"
+	ApprovalLineMayWriteCalendars = "may_write_calendars"
+	ApprovalLineMayCall           = "may_call"
+	ApprovalLineMayFetch          = "may_fetch"
+	ApprovalLineMayUseGit         = "may_use_git"
+	ApprovalLineMayFinish         = "may_finish"
+	ApprovalLineRunBudget         = "run_budget"
+	ApprovalLineMonthBudget       = "month_budget"
+	// A template of the release, what it puts into a repository, and the model that drafts for it.
+	ApprovalLineTemplate      = "template"
+	ApprovalLineTemplateFiles = "template_files"
+	ApprovalLineBranchPrefix  = "branch_prefix"
+	ApprovalLineFirstRun      = "first_run"
+	ApprovalLineDraftsModel   = "drafts_model"
+	ApprovalLineDraftsCost    = "drafts_cost"
+	// Work on a branch of ApprovalLineRepository: where it goes, how, after what, and what the agent runs.
+	ApprovalLineTargetBranch = "target_branch"
+	ApprovalLineDestination  = "destination"
+	ApprovalLineRemote       = "remote"
+	ApprovalLinePractice     = "practice"
+	ApprovalLineAppliesTo    = "applies_to"
+	ApprovalLineAfterMerge   = "after_merge"
+	ApprovalLineCommitFiles  = "commit_files"
+	ApprovalLineDoesFirst    = "does_first"
+	ApprovalLineChecks       = "checks"
+	ApprovalLineCommands     = "commands"
 )
 
 // The kinds of a line's value, beside a note's (approval_note.go).
@@ -245,6 +318,53 @@ const (
 	ApprovalWordRefReplaces = "ref_replaces"
 	ApprovalWordRefMoves    = "ref_moves"
 	ApprovalWordRefDeletes  = "ref_deletes"
+	// A list with nothing in it, and a setting that is off.
+	ApprovalWordNone = "none"
+	ApprovalWordOff  = "off"
+	// How much of a program a share holds, who may open it, and what its link shows to anyone.
+	ApprovalWordProgramWhole   = "program_whole"
+	ApprovalWordProgramPart    = "program_part"
+	ApprovalWordNetworkMembers = "network_members"
+	ApprovalWordAnyAccount     = "any_account"
+	ApprovalWordSharePreview   = "share_preview"
+	// When a program runs.
+	ApprovalWordEveryDay  = "every_day"
+	ApprovalWordOnce      = "once"
+	ApprovalWordMonday    = "monday"
+	ApprovalWordTuesday   = "tuesday"
+	ApprovalWordWednesday = "wednesday"
+	ApprovalWordThursday  = "thursday"
+	ApprovalWordFriday    = "friday"
+	ApprovalWordSaturday  = "saturday"
+	ApprovalWordSunday    = "sunday"
+	// Whether it may wait for a lower price.
+	ApprovalWordOnTime     = "on_time"
+	ApprovalWordCheapestBy = "cheapest_by"
+	// Who can read what a model is given (§6.3's labels).
+	ApprovalWordNotInTee    = "not_in_tee"
+	ApprovalWordTeePlatform = "tee_platform"
+	ApprovalWordInTee       = "in_tee"
+	ApprovalWordInTeeHolder = "in_tee_holder"
+	ApprovalWordOnDevice    = "on_device"
+	// How the model that checks an agent's work was picked.
+	ApprovalWordChosenForYou = "chosen_for_you"
+	ApprovalWordSameFamily   = "same_family"
+	// What a template's request does, where it may push, and where its first run is.
+	ApprovalWordTemplateInstall = "template_install"
+	ApprovalWordTemplateUpdate  = "template_update"
+	ApprovalWordDraftSettings   = "draft_settings"
+	ApprovalWordOwnPulls        = "own_pulls"
+	ApprovalWordInEnclave       = "in_enclave"
+	// Beside the outside git repositories a program may use.
+	ApprovalWordPushAsks = "push_asks"
+	// How a branch's work is finished, for how long, and what comes first.
+	ApprovalWordMergePush    = "merge_push"
+	ApprovalWordPullOpened   = "pull_opened"
+	ApprovalWordPullUpdated  = "pull_updated"
+	ApprovalWordAllWork      = "all_work"
+	ApprovalWordUpdateFirst  = "update_first"
+	ApprovalWordConflict     = "conflict"
+	ApprovalWordNothingFirst = "nothing_first"
 )
 
 // How one field stands on the page.
@@ -275,6 +395,7 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionCalendarWrite,
 	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
 	SidecarActionGitRepositoryUse, SidecarActionGitPush,
+	SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish,
 }
 
 // The words of a run's taint reasons, which several fields hold. Those in quotes are declared in files that are not on
