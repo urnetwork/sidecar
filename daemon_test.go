@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -379,5 +380,37 @@ func TestRequestTimeoutAnswers(t *testing.T) {
 	rpcErr := &DaemonRpcError{}
 	if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcTimeout {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A call refused because the person's vault isn't made yet says so by a fixed reason beside its message, which the
+// caller finds as the daemon's own error; any other failure carries none.
+func TestDaemonNamesAVaultThatIsNotMadeYet(t *testing.T) {
+	started := startTestDaemon(t, nil)
+	for name, failure := range map[string]error{
+		"synthetic.not_ready":    fmt.Errorf("%w: %w", ErrRecordVaultNotReady, ErrThreadVaultUnavailable),
+		"synthetic.other_device": fmt.Errorf("%w: %w", ErrRecordVaultOtherDevice, ErrThreadVaultUnavailable),
+		"synthetic.refused":      ErrThreadVaultUnavailable,
+	} {
+		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			return nil, failure
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	for name, want := range map[string]string{
+		"synthetic.not_ready":    RecordVaultWaitingNotReady,
+		"synthetic.other_device": RecordVaultWaitingOtherDevice,
+		"synthetic.refused":      "",
+	} {
+		err := client.Call(context.Background(), name, nil, false, nil)
+		rpcErr := &DaemonRpcError{}
+		if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcFailed {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if reason := RecordVaultWaitingReason(err); reason != want || (rpcErr.Data != nil) != (want != "") {
+			t.Errorf("%s: %q, not %q (%+v)", name, reason, want, rpcErr.Data)
+		}
 	}
 }

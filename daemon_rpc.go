@@ -279,7 +279,11 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return answer(DaemonRpcTimeout, "the call timed out")
 	}
 	if err != nil {
-		return answer(DaemonRpcFailed, err.Error())
+		response := answer(DaemonRpcFailed, err.Error())
+		if reason := RecordVaultWaitingReason(err); response != nil && reason != "" {
+			response.Error.Data = &DaemonRpcErrorData{Reason: reason}
+		}
+		return response
 	}
 	if err := checkDaemonReplyTo(result, self.settings.Local.ReplyMaxDepth); err != nil {
 		self.log.Errorf("[daemon]method %s answered a secret, which no reply carries", request.Method)

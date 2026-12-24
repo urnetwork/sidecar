@@ -89,12 +89,6 @@ func (self *recordVaultMember) VaultCreator(sidecarId Id, memberId Id) bool {
 	return acl != nil && recordVaultCreator(acl, sidecarId, memberId)
 }
 
-// Whether the sidecar makes memberId's vault: a consented device of the member's that signs for a person (§16.6's
-// config_signer), so neither read_only nor suspended.
-func recordVaultCreator(acl *AclState, sidecarId Id, memberId Id) bool {
-	return acl.ConsentedFor(sidecarId, memberId) && acl.ApprovalCapable(sidecarId)
-}
-
 // The newest verified access state, nil for none.
 func (self *recordVaultMember) acl() *AclState {
 	state := self.config.State()

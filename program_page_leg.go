@@ -723,6 +723,8 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrProgramShareScope, code: programPageCodeRefused, reason: "share_scope"},
 		{err: errAgentxRefused, code: programPageCodeRefused, reason: ProgramPageReasonAgentxRefused},
 		{err: ErrProgramPageClosed, code: programPageCodeUnavailable},
+		{err: ErrRecordVaultNotReady, code: programPageCodeUnavailable, reason: RecordVaultWaitingNotReady},
+		{err: ErrRecordVaultOtherDevice, code: programPageCodeUnavailable, reason: RecordVaultWaitingOtherDevice},
 		{err: ErrProgramVaultUnavailable, code: programPageCodeUnavailable},
 		{err: ErrMemberTeamScopeRefused, code: programPageCodeUnavailable},
 		{err: ErrComputeComponentUnavailable, code: programPageCodeUnavailable},

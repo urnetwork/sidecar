@@ -187,7 +187,7 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 		}
 	}
 	if !ok {
-		return nil, ErrProgramVaultUnavailable
+		return nil, recordVaultWaiting(auth, writer.sidecarId, ErrProgramVaultUnavailable)
 	}
 	pending, err := self.pendingJournal(vaultId)
 	if err != nil {
@@ -504,7 +504,7 @@ func (self *ProgramStore) readableVaultScope() (programVaultScope, error) {
 			return programVaultScope{memberId: memberId, vaultId: vaultId}, nil
 		}
 	}
-	return programVaultScope{}, ErrProgramVaultUnavailable
+	return programVaultScope{}, recordVaultWaiting(auth, writer.sidecarId, ErrProgramVaultUnavailable)
 }
 
 // Checks the original vault and the caller's context after the read result has been assembled.

@@ -94,6 +94,28 @@ type daemonRpcResponse struct {
 type DaemonRpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	// What an app words for the person in place of the message, nil for none.
+	Data *DaemonRpcErrorData `json:"data,omitempty"`
+}
+
+// A failure's reason by its fixed id.
+type DaemonRpcErrorData struct {
+	// RecordVaultWaitingReason's: vault_not_ready or vault_other_device.
+	Reason string `json:"reason"`
+}
+
+// The daemon's own error as this process knows it, for a reason that names one.
+func (self *DaemonRpcError) Unwrap() error {
+	if self.Data == nil {
+		return nil
+	}
+	switch self.Data.Reason {
+	case RecordVaultWaitingNotReady:
+		return ErrRecordVaultNotReady
+	case RecordVaultWaitingOtherDevice:
+		return ErrRecordVaultOtherDevice
+	}
+	return nil
 }
 
 // The code and message, as the daemon wrote them.
