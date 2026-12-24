@@ -32,9 +32,6 @@ const (
 	HarnessFailureRaiseBudget  = "raise the budget"
 )
 
-// What the question adds, and the end of a run that nobody came to.
-const harnessFailureMaybeCharged = "The first try may have been charged, so the call is only made again when you say so."
-
 // Asks the person what to do about failure: true to call again, on whatever model they picked; else the run's end.
 func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
 	if failure.Code == InferErrorPlanLimit {
@@ -45,7 +42,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	}
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
 	watched := self.harness.ui.Attached(self.run.Id())
-	if !watched && (!failure.taken || self.harness.trialSettings != nil) {
+	if !watched && (!failure.MaybeCharged() || self.harness.trialSettings != nil) {
 		return false, stop
 	}
 	options := []string{HarnessFailureRetry, HarnessFailureAnotherModel, HarnessFailureLocal}
@@ -55,10 +52,10 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	}
 	message := failure.Message
 	facts := &HarnessUiFacts{Model: failure.Model, Code: failure.Code, Reason: failure.Reason, ProviderText: failure.ProviderText,
-		MaybeCharged: failure.taken}
-	if failure.taken {
-		message = strings.TrimSpace(message + " " + harnessFailureMaybeCharged)
-		stop.errorMessage += ". " + harnessFailureMaybeCharged
+		MaybeCharged: failure.MaybeCharged()}
+	if failure.MaybeCharged() {
+		message = strings.TrimSpace(message + " " + HarnessUiMaybeChargedText)
+		stop.errorMessage += ". " + HarnessUiMaybeChargedText
 	}
 	var until time.Time
 	if !watched {

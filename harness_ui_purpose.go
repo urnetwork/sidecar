@@ -39,6 +39,10 @@ const (
 	HarnessPlanStop  = "Stop"
 )
 
+// What a question's message ends with, or is, where its facts say MaybeCharged. An app that says it in the person's
+// language leaves this out of the message.
+const HarnessUiMaybeChargedText = "The first try may have been charged, so the call is only made again when you say so."
+
 // The facts of a question with a purpose: those that its purpose has.
 type HarnessUiFacts struct {
 	// the model the run is on, and the provider that was picked for it

@@ -299,6 +299,73 @@ func TestUrHarnessSaysWhichNotesArentStored(t *testing.T) {
 	}
 }
 
+// Without a terminal, a run that holds a question for a person ends the view at once with a code of its own, whether or
+// not lines are left to read. The view answers nothing, and says how the person can.
+func TestUrHarnessEndsWhereTheRunWaitsForAPerson(t *testing.T) {
+	asked := func(fake *testUrHarnessDaemon, seq int, unattended bool) string {
+		raw, err := json.Marshal(&sidecar.HarnessUiRequest{Id: "ask", Method: sidecar.HarnessUiSelect, Title: "a-model failed: capacity",
+			Message: "The first try may have been charged.", Options: []string{sidecar.HarnessFailureRetry}, Unattended: unattended})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"type":"ui_request","agent":%q,"seq":%d,%s`, fake.agent.Agent, seq, raw[1:])
+	}
+	for _, c := range []struct {
+		name string
+		args []string
+		// lines never end
+		open bool
+		// the question reaches the view as one that was already waiting
+		pending bool
+		// somebody watches the run elsewhere, or answered meanwhile
+		attended bool
+		answered bool
+		want     int
+	}{
+		{name: "plain", args: []string{"--plain"}, want: urExitWaitsForPerson},
+		{name: "json", args: []string{"--json"}, want: urExitWaitsForPerson},
+		{name: "lines left", args: []string{"--plain"}, open: true, want: urExitWaitsForPerson},
+		{name: "already waiting", args: []string{"--json"}, pending: true, want: urExitWaitsForPerson},
+		{name: "watched elsewhere", args: []string{"--plain"}, attended: true, want: urExitOk},
+		{name: "answered meanwhile", args: []string{"--plain"}, answered: true, want: urExitOk},
+	} {
+		fake := newTestUrHarnessDaemon()
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		cli.stdout = newSyncBuffer()
+		cli.stdin = strings.NewReader("hello there\n")
+		if c.open {
+			lines, writer := io.Pipe()
+			defer writer.Close()
+			go io.WriteString(writer, "hello there\n")
+			cli.stdin = lines
+		}
+		raws := []string{asked(fake, 1, !c.attended)}
+		if c.answered {
+			raws = append(raws, fmt.Sprintf(`{"type":"ui_response","agent":%q,"seq":2,"id":"ask","value":"retry"}`, fake.agent.Agent))
+		}
+		switch {
+		case c.pending:
+			fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Pending: []*sidecar.HarnessUiRequest{{Id: "ask", Method: sidecar.HarnessUiSelect,
+				Title: "a-model failed: capacity", Options: []string{sidecar.HarnessFailureRetry}, Unattended: true}}}
+		default:
+			fake.queue(uint64(len(raws)), false, raws...)
+		}
+		if c.want == urExitOk {
+			fake.queue(uint64(len(raws)), true)
+		}
+		if code := cli.main(context.Background(), append([]string{"ur", "harness"}, c.args...)); code != c.want {
+			t.Fatalf("%s: exit %d: %s", c.name, code, stderr.String())
+		}
+		if told := strings.Contains(stderr.String(), "waiting for a person") && strings.Contains(stderr.String(), "ur harness --agent="+fake.agent.Name); told != (c.want == urExitWaitsForPerson) {
+			t.Errorf("%s: it said %q", c.name, stderr.String())
+		}
+		if answers := fake.callsOf(sidecar.HarnessDaemonMethodRespondUi); len(answers) != 0 {
+			t.Errorf("%s: it answered %+v", c.name, answers)
+		}
+	}
+}
+
 // A line read from /dev/tty goes confirmed, the person's where no harness process is among ur's ancestors, as does the
 // call that finds the agent; one read from stdin goes unconfirmed.
 func TestUrHarnessInputFromTtyIsConfirmed(t *testing.T) {

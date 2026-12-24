@@ -27,10 +27,10 @@ func providerKeyStopped(failure *InferError) bool {
 func (self *harnessAgent) providerKeyChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
 	message := failure.Message
-	if failure.taken {
+	if failure.MaybeCharged() {
 		// the provider's word came inside an answer that it had begun
-		message += " " + harnessFailureMaybeCharged
-		stop.errorMessage += ". " + harnessFailureMaybeCharged
+		message += " " + HarnessUiMaybeChargedText
+		stop.errorMessage += ". " + HarnessUiMaybeChargedText
 	}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
@@ -43,7 +43,7 @@ func (self *harnessAgent) providerKeyChoice(ctx context.Context, failure *InferE
 			Options: []string{HarnessFailureRetry, HarnessFailureLocal, PlanLimitPaid},
 			Purpose: HarnessUiPurposeProviderKey,
 			Facts: &HarnessUiFacts{Model: failure.Model, Code: failure.Code, Reason: failure.Reason, ResetAtMs: failure.RetryAtMs,
-				ProviderText: failure.ProviderText, MaybeCharged: failure.taken},
+				ProviderText: failure.ProviderText, MaybeCharged: failure.MaybeCharged()},
 		})
 		if ctx.Err() != nil {
 			return false, self.aborted()
