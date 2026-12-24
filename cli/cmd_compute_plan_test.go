@@ -63,6 +63,41 @@ func TestUrComputePlanPricesAndExpiry(t *testing.T) {
 	}
 }
 
+// A plan is free only where it is Community. One the server gave no price for says so, and
+// Team's seats are the answer's.
+func TestUrComputePlanPriceAndSeatsAreTheAnswers(t *testing.T) {
+	stand := newTestUrComputeStand()
+	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+	tiers.Plans = []*sidecar.ComputePlan{
+		{Plan: "community", Name: "Community"},
+		{Plan: "network_pro", Name: "Pro"},
+		{Plan: "team", Name: "Team", MonthNanoUsd: 11_000_000_000, IncludedSeats: 4, SeatMonthNanoUsd: 7_000_000_000},
+	}
+	lines := func() []string {
+		cli, out := testUrComputeCli(t, stand)
+		if code := cli.main(t.Context(), []string{"ur", "compute", "plan"}); code != urExitOk {
+			t.Fatalf("plan: %d %s", code, out.stderr.String())
+		}
+		return strings.Split(strings.TrimRight(out.stdout.String(), "\n"), "\n")
+	}
+	has := func(line string, phrases ...string) {
+		t.Helper()
+		for _, phrase := range phrases {
+			if !strings.Contains(line, phrase) {
+				t.Errorf("missing %q in %q", phrase, line)
+			}
+		}
+	}
+	rows := lines()
+	has(rows[0], "Community", "Free")
+	has(rows[1], "Pro", "Price not available")
+	has(rows[2], "Team", "$11 a month", "4 seats, roles and a shared balance, $7 a month for each further seat")
+	tiers.Plans[2].IncludedSeats, tiers.Plans[2].SeatMonthNanoUsd = 0, 0
+	if row := lines()[2]; strings.Contains(strings.ToLower(row), "seat") {
+		t.Errorf("seats the answer lacks: %q", row)
+	}
+}
+
 // Even the old buy spelling honors a subscription's current store.
 func TestUrComputePlanPreservesMarket(t *testing.T) {
 	stand := newTestUrComputeStand()

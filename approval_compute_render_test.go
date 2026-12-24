@@ -191,10 +191,10 @@ func TestRenderVersion5Goldens(t *testing.T) {
 		}
 		reason, withheld := testComputeRenderWithheld[name]
 		if render.Whole() == withheld {
-			t.Errorf("%s: whole %v, withheld %v", name, render.Whole(), render.Compute.Withheld)
+			t.Errorf("%s: whole %v, withheld %v", name, render.Whole(), approvalNoteTexts(render.Compute.Withheld))
 		}
-		if withheld && !slices.ContainsFunc(render.Compute.Withheld, func(text string) bool { return strings.Contains(text, reason) }) {
-			t.Errorf("%s: withheld for %v", name, render.Compute.Withheld)
+		if withheld && !slices.ContainsFunc(approvalNoteTexts(render.Compute.Withheld), func(text string) bool { return strings.Contains(text, reason) }) {
+			t.Errorf("%s: withheld for %v", name, approvalNoteTexts(render.Compute.Withheld))
 		}
 		for _, field := range render.Fields {
 			if field.Value == approvalRenderUnshownValue {
@@ -258,8 +258,8 @@ func TestRenderEscapesBidiAndInvisible(t *testing.T) {
 	if strings.ContainsRune(text, '\u202e') || strings.ContainsRune(text, '\u200b') {
 		t.Error("an invisible character reached the text")
 	}
-	if !slices.ContainsFunc(render.Compute.Flags, func(flag string) bool { return strings.Contains(flag, "send.text") }) {
-		t.Errorf("flags %v", render.Compute.Flags)
+	if !slices.ContainsFunc(approvalNoteTexts(render.Compute.Flags), func(flag string) bool { return strings.Contains(flag, "send.text") }) {
+		t.Errorf("flags %v", approvalNoteTexts(render.Compute.Flags))
 	}
 	// an agent's line cannot stand at the margin: every line of the section starts with the render's bar
 	for _, line := range strings.Split(text, "\n") {
@@ -364,10 +364,10 @@ func TestRenderOversizeTakesNoApproval(t *testing.T) {
 	})
 	stored := testComputeBuilt(t, long, nil)
 	render := testComputeRender(t, stored, nil)
-	if render.Whole() || !render.Unshown || !slices.ContainsFunc(render.Compute.Withheld, func(text string) bool {
+	if render.Whole() || !render.Unshown || !slices.ContainsFunc(approvalNoteTexts(render.Compute.Withheld), func(text string) bool {
 		return strings.Contains(text, "more than this device shows whole")
 	}) {
-		t.Fatalf("the render: %v", render.Compute.Withheld)
+		t.Fatalf("the render: %v", approvalNoteTexts(render.Compute.Withheld))
 	}
 	world := newTestApproverWorld(t)
 	request := world.put(world.requesterId, stored, "send it")

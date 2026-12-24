@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"runtime"
 	"slices"
-	"strconv"
 	"testing"
 	"time"
 
@@ -100,14 +100,15 @@ func (self *testPlanWatch) plans(t *testing.T) (updates []*HarnessWorkUpdate) {
 		defer close(told)
 		self.agent.workEvents.wait()
 	}()
-	for isTold := false; !isTold; {
-		self.world.clock.Advance(time.Second)
+	evsTestAwait(t, "the end of the plan's events", func() bool {
+		self.world.clock.advanceIfDue(time.Second)
 		select {
 		case <-told:
-			isTold = true
-		case <-time.After(time.Millisecond):
+			return true
+		default:
+			return false
 		}
-	}
+	})
 	if err := self.world.harness.Emit(self.agent.id, NewHarnessAgentStartEvent()); err != nil {
 		t.Fatal(err)
 	}
@@ -158,49 +159,53 @@ func TestHarnessWatchTellsThePlanNothingWatched(t *testing.T) {
 // The older one may come before it, or not at all.
 func TestHarnessWatchBeginsAsThePlanChanges(t *testing.T) {
 	const tryCount = 24
-	// from the model's answer that holds the new plan to the model call after it, by the try before
-	between := 2 * time.Millisecond
+	// from the model's answer that holds the new plan to the model call after it, in turns of the scheduler, by the try before
+	between := 1000
 	toldBoth := 0
 	for i := range tryCount {
-		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			world, agent := newHarnessWorkEventWorld(t, nil)
-			harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Older goal"}`})
-			watch := newTestPlanWatch(t, world, agent)
-			defer watch.send.close()
-			calls := make(chan time.Time, 8)
-			world.router.inferring = func(*InferRequest) { calls <- time.Now() }
-			begun := make(chan error, 1)
-			var first time.Time
-			go func() {
-				first = <-calls
-				time.Sleep(between * time.Duration(i) / tryCount)
-				begun <- watch.begin(t.Context())
-			}()
-			harnessWorkPrompt(t, world, agent, [3]string{"plan2", AgentToolWorkPlan, `{"goal":"Newer goal"}`})
-			if err := <-begun; err != nil {
-				t.Fatal(err)
+		world, agent := newHarnessWorkEventWorld(t, nil)
+		harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Older goal"}`})
+		watch := newTestPlanWatch(t, world, agent)
+		calls := make(chan struct{}, 8)
+		world.router.inferring = func(*InferRequest) { calls <- struct{}{} }
+		begun, turnCount := make(chan error, 1), make(chan int, 1)
+		go func() {
+			<-calls
+			count := 0
+			for ; count < between*i/tryCount; count += 1 {
+				runtime.Gosched()
 			}
-			between = max((<-calls).Sub(first), time.Millisecond)
+			begun <- watch.begin(t.Context())
+			for ; len(calls) == 0; count += 1 {
+				runtime.Gosched()
+			}
+			turnCount <- count
+		}()
+		harnessWorkPrompt(t, world, agent, [3]string{"plan2", AgentToolWorkPlan, `{"goal":"Newer goal"}`})
+		if err := <-begun; err != nil {
+			t.Fatalf("try %d: %v", i, err)
+		}
+		between = max(<-turnCount, tryCount)
 
-			updates := watch.plans(t)
-			if len(updates) == 0 {
-				t.Fatal("no plan was told")
+		updates := watch.plans(t)
+		if len(updates) == 0 {
+			t.Fatalf("try %d: no plan was told", i)
+		}
+		for j, update := range updates[1:] {
+			if CompareHarnessWorkUpdates(updates[j], update) > 0 {
+				t.Fatalf("try %d: an older plan after a newer one: %+v after %+v", i, update, updates[j])
 			}
-			for i, update := range updates[1:] {
-				if CompareHarnessWorkUpdates(updates[i], update) > 0 {
-					t.Fatalf("an older plan after a newer one: %+v after %+v", update, updates[i])
-				}
-			}
-			if last := updates[len(updates)-1]; last.Revision != 2 || last.Work == nil || last.Work.Goal != "Newer goal" {
-				t.Fatalf("the plan told last: %+v", last)
-			}
-			if work := watch.log.Work(); !work.IsKnown || work.Update.Revision != 2 {
-				t.Fatalf("the plan known: %+v", work)
-			}
-			if updates[0].Revision == 1 {
-				toldBoth += 1
-			}
-		})
+		}
+		if last := updates[len(updates)-1]; last.Revision != 2 || last.Work == nil || last.Work.Goal != "Newer goal" {
+			t.Fatalf("try %d: the plan told last: %+v", i, last)
+		}
+		if work := watch.log.Work(); !work.IsKnown || work.Update.Revision != 2 {
+			t.Fatalf("try %d: the plan known: %+v", i, work)
+		}
+		if updates[0].Revision == 1 {
+			toldBoth += 1
+		}
+		watch.send.close()
 	}
 	t.Logf("%d of %d watches were told the older plan first", toldBoth, tryCount)
 }

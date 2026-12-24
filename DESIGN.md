@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1185 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1186 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1207,6 +1207,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1183"></a>1183 | 2026-12-24 | Does ur.io also ask before it saves a mentor, a reviewer or a program? | Yes, with the passkey, once for each save. Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1184"></a>1184 | 2026-12-24 | What does the plans or credits sheet show after a card payment page was opened in the browser? | That payment alone, until the server knows of it, the page has expired, or the person presses “Choose another plan”. Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1185"></a>1185 | 2026-12-24 | Does ur.io also ask before it saves which models the person's agents use? | Yes, with the passkey, once for each save, as for a mentor or a program ([owner decision 1183](#od-1183)). Taken as recommended; not in the code yet. | §18 |
+| <a id="od-1186"></a>1186 | 2026-12-24 | Does ur.io also ask before it accepts what a provider sees, for the person's later runs? | Yes, with the passkey, once for each acceptance; withdrawing takes none. One press that accepts and saves takes one, naming both. Taken as recommended; not in the code yet. | §18 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -5756,7 +5757,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 - *With what.* That member's recovery code, or the pass that the old keychain had. Wrong ones share one count of tries and change nothing else.
 - *What comes back.* The old keys are opened before anything moves. After several start overs it is the newest that the code or pass opens.
 - *When it refuses.* Once the new device was admitted; if the old device was revoked; on a copied machine; and while the log can't be read to its end. The one exception: where the lost old device itself held the network's store, its log went with it, so nobody was admitted since.
-- *While the new device has cloud computers or servers.* It also refuses while the new device keeps a cloud computer's credential, or a log that it started itself names a server or an agents' cloud computer that stands. Taking it back deletes that log and those credentials, so none of the person's devices could stop such a computer afterwards, and it would go on costing money. The person removes them first. A stopped cloud computer counts too, since its disk still costs money. A browser's page doesn't count, since it ends by itself. What the network's own log names doesn't count either, since the old device reads that log as well.
+- *While the new device has cloud computers or servers.* It also refuses while the new device keeps a cloud computer's credential, or a log that it started itself names a server or an agents' cloud computer that stands. Taking it back deletes that log and those credentials, so none of the person's devices could stop such a computer afterwards, and it would go on costing money. The person removes them first. A stopped cloud computer counts too, since its disk still costs money. A browser's page doesn't count, since it ends by itself. What the network's own log names doesn't count either, since the old device reads that log as well. When the device can't tell whether there is such a computer, it refuses too, with a reason of its own (`ErrSidecarStartOverUnchecked`): it couldn't be checked.
 - *In which order.* The new device's record goes, its client is removed at api, the old record returns, the old files return. If api doesn't answer, the new device stays as it was. A stop at any step leaves either the start over or the old device, whole.
 - *What is lost.* What the new device stored here since the login is deleted, and the screen says so first. Then the network opens again as the old device.
 - *Over the daemon* the method is `keychain.start_over.take_back`, and `status` lists `kept_devices` for each network. The daemon's state format is then 2.
@@ -25810,6 +25811,8 @@ Some limits stay. A phone or a browser holds storage and receives mail only whil
 - *A schedule* keeps the approval it has (DESIGN-COMPUTE.md §29.10).
 - *A save nobody declared.* In a browser the core refuses every save of these files that wasn't declared as one of these.
 - *Until it is built* the page shows the mentor and the reviewer read-only.
+- *Accepting a provider's disclosure ([owner decision 1186](#od-1186); not in the code yet, 2026-12-24)* takes the passkey too, once for each acceptance: the disclosure says what that provider sees, and later runs go to it without asking. Withdrawing it takes none. One press that accepts and saves takes one passkey, whose sentence names both.
+- *Two acts that count as one of these saves.* "Always use this other provider" in a run counts as saving the models, and going on with a paused check of a template counts as saving a program.
 
 **After a card payment page was opened in the browser ([owner decision 1184](#od-1184); not in the code yet, 2026-12-24),** every app's plans or credits sheet shows that payment alone. DESIGN-COMPUTE.md §48.18 holds the rule.
 
@@ -30188,10 +30191,10 @@ FS-41  §19    drives lost past parity first (readers alarm on heads naming miss
               the stated residual; a shredded repo is not resurrected; a vault is re-formed by
               its owner's devices, its group's owner marker written again by the re-seed's
               form and a form for another repo naming that group refused at it (D-KEYS-27); a
-              recovery-code-only member keeps access; a hosted network fallen to Community, once
-              in a lapse's grace and once in a chosen downgrade's, keeps its grace, its kind
-              and its end through the loss: its hosted copies and its log through api's tip
-              are re-seeded from its devices' mirrors, caches and retained runs as any
+              recovery-code-only member keeps access; a hosted network fallen to Community,
+              once in a lapse's grace and once in a chosen downgrade's, keeps its grace, its
+              kind and its end through the loss: its hosted copies and its log through api's
+              tip are re-seeded from its devices' mirrors, caches and retained runs as any
               network's, after which a lapse's mail lands within its room and a payment or an
               upgrade restores everything, while a Community network outside a grace re-seeds
               nothing, its stores untouched on its devices (owner decision 816's answer 21;
@@ -30690,10 +30693,10 @@ FS-77  §11,18 an ios32 and an Android surrogate cell and a page Worker, each ho
               an ERASE: the deleted message is in no search until all is fetched again
               (DESIGN-DETAILS.md section 7); the search stays within §18.4's budgets, all
               encrypted on disk and one 64 KiB frame decrypted at a time; the page Worker
-              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web Lock's
-              holder, and the quick burner keeps its buckets in memory only; an erasure hint
-              drops the erased document from every cached block before the next search; the
-              page Worker's conditions come from the key-origin frame, so a
+              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web
+              Lock's holder, and the quick burner keeps its buckets in memory only; an erasure
+              hint drops the erased document from every cached block before the next search;
+              the page Worker's conditions come from the key-origin frame, so a
               Chromium-on-Android tab on Wi-Fi while charging keeps all while open, while
               Safari and Firefox, which hide them, count as metered and not charging: all
               waits for "search more", and one over 25 MiB for AllowMetered; an app that has
@@ -31821,8 +31824,8 @@ FS-139 §8     gates on Community (owner decision 816): a network whose signed p
               any non-client, connect closing its clients within 90 s, and the holder and
               every member sidecar refuse it at their next config apply; a non-client is
               refused at the gate as before; 22.7's revocation suite passes with every server
-              gate so; twins: the same policy on a hosted plan refuses X's flow at the gates too, and at
-              an upgrade's adoption the gates start refusing it (FS-135)
+              gate so; twins: the same policy on a hosted plan refuses X's flow at the gates
+              too, and at an upgrade's adoption the gates start refusing it (FS-135)
 FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified storage        FI-10,34    T2     M5-out
               service, T2 alone): holder H sequences statement S to desktop D and S' to phone
               P at one position n+1: at their next HeadCheck, direct and again through a third

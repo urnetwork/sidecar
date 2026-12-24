@@ -13,6 +13,8 @@ import (
 
 // Distinguish Pro from a compute plan using the hosted quota.
 func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
+	// QuotaLimits.StorageHosted's two answers
+	told := struct{ local, hosted bool }{local: false, hosted: true}
 	cases := []struct {
 		name   string
 		limits *QuotaLimits
@@ -31,6 +33,12 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 		{name: "Team", limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: -1}}, local: false, known: true, tier: storageTierTeam},
 		{name: "a Team whose storage a row sets to 0", limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: 0}}, local: false, known: true, tier: storageTierTeam},
 		{name: "a tier this build does not know", limits: &QuotaLimits{Tier: "enterprise"}, local: false, known: false, tier: "enterprise"},
+		// api says it outright, whatever the tier and `storage` read
+		{name: "Community, told", limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &told.local}, local: true, known: true, tier: storageTierCommunity},
+		{name: "Pro, told", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &told.local}, local: true, known: true, tier: storageTierCommunity},
+		{name: "a compute plan, told", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierPro},
+		{name: "a compute plan whose payment is retried past Pro's grace, told", limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierPro},
+		{name: "Team, told", limits: &QuotaLimits{Tier: storageTierTeam, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierTeam},
 	}
 	for _, c := range cases {
 		local, known := storageLimitsStoreLocal(c.limits)
@@ -45,6 +53,9 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 		}
 		if answer := StorageModeOfLimits(c.limits); answer != mode {
 			t.Errorf("%s: an app reads the mode %q, not %q", c.name, answer, mode)
+		}
+		if own, ok := QuotaLimitsKeepOwnStorage(c.limits); own != c.local || ok != c.known {
+			t.Errorf("%s: a gate host reads own storage %t known %t", c.name, own, ok)
 		}
 		if tier := storageLimitsStoreTier(c.limits); tier != c.tier {
 			t.Errorf("%s: the store reads tier %q", c.name, tier)

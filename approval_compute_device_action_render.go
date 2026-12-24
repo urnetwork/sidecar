@@ -959,7 +959,7 @@ func (self *ProgramShareApproval) Lines() []string {
 func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures ApprovalComputeDisclosureLines) {
 	device := self.action.GetDeviceAction()
 	if device == nil {
-		self.withhold("the action holds no device action")
+		self.withhold(ApprovalNoteRequestMismatch, "the action holds no device action")
 		return
 	}
 	settings := DefaultProgramActionSettings()
@@ -970,14 +970,14 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	case kind == SidecarActionThreadsFinish:
 		plan, err := readThreadFinishAction(device)
 		if err != nil {
-			self.withhold("the Finish preview does not match its action")
+			self.withhold(ApprovalNoteRequestMismatch, "the Finish preview does not match its action")
 			return
 		}
 		lines = plan.Lines()
 	case kind == SidecarActionProgramSchedule && device.GetTool() == ProgramScheduleTool:
 		approval, err := ParseProgramStandingBody(device.GetBody(), settings)
 		if err != nil {
-			self.withhold("its body is not a standing approval this device reads")
+			self.withhold(ApprovalNoteRequestUnread, "its body is not a standing approval this device reads")
 			return
 		}
 		self.programStanding = approval
@@ -987,7 +987,7 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	case kind == SidecarActionProgramShare && device.GetTool() == ProgramShareTool:
 		share, err := ParseProgramShareBody(device.GetBody(), settings)
 		if err != nil {
-			self.withhold("its body is not a share this device reads")
+			self.withhold(ApprovalNoteRequestUnread, "its body is not a share this device reads")
 			return
 		}
 		self.programShare = share
@@ -997,13 +997,18 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	default:
 		return
 	}
+	if slices.Contains(lines, ProgramPlanScheduleWarning) {
+		self.expose(approvalNoteSaying(ApprovalNoteRunsUnwatched, ProgramPlanScheduleWarning))
+	}
 	if !slices.Equal(device.GetLines(), lines) {
-		self.withhold("its lines differ from what its body holds")
+		self.withhold(ApprovalNoteRequestMismatch, "its lines differ from what its body holds")
 	}
 	for _, domain := range slices.Sorted(maps.Keys(domains)) {
 		// every label is lowercase punycode already (the body's check); an internationalized one is named here
 		if strings.HasPrefix(domain, "xn--") || strings.Contains(domain, ".xn--") {
-			self.flag("%s %s is an internationalized name, shown in punycode", domains[domain], domain)
+			self.compute.Flags = approvalNotesWith(self.compute.Flags, approvalNoteSaying(ApprovalNoteHostInternational,
+				fmt.Sprintf("%s %s is an internationalized name, shown in punycode", domains[domain], domain),
+				approvalContent(ApprovalFieldHost, domain)))
 		}
 	}
 }
@@ -1018,22 +1023,23 @@ func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramSt
 		}
 		if prior, ok := seen[id]; ok {
 			if version != prior {
-				self.withhold("conflicting disclosure versions on a standing approval")
+				self.withhold(ApprovalNoteRequestMismatch, "conflicting disclosure versions on a standing approval")
 			}
 			return
 		}
 		seen[id] = version
 		if disclosures == nil {
-			self.withhold("the disclosures this approval acknowledges do not render on this device")
+			self.withhold(ApprovalNoteDisclosureMissing, "the disclosures this approval acknowledges do not render on this device")
 			return
 		}
 		line, err := disclosures.ApprovalDisclosureLine(id)
 		if err != nil || line == "" {
-			self.withhold("disclosure %s, which this approval acknowledges, does not render on this device", self.text("disclosure", id))
+			self.withhold(ApprovalNoteDisclosureMissing, "disclosure %s, which this approval acknowledges, does not render on this device", self.text("disclosure", id))
 			return
 		}
 		name := fmt.Sprintf("disclosure[%d]", len(seen)-1)
-		self.field(name, fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line)))
+		shown := fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line))
+		self.fieldSaying("", name, shown, approvalContent("", shown))
 	}
 	for _, agent := range approval.Agents {
 		render(agent.DisclosureId, agent.DisclosureVersion)
