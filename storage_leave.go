@@ -174,7 +174,7 @@ func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
 		leaving.start = start
 	}
 	if !leaving.selected {
-		if err := leaving.noteQueue(); err != nil {
+		if err := leaving.noteQueue(self); err != nil {
 			self.log.Warningf("[storage]the changes this device holds waiting could not be noted for its own store: %v", err)
 			return false
 		}
