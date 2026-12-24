@@ -6,7 +6,7 @@
 // (plan-MAIL-format-bytes#5), which SmtpMailbox's implementations encode through MailProverRecord and
 // SmtpProverRecordFromMail, so a record means the same on every device.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 
