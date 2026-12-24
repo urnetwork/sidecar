@@ -126,6 +126,7 @@ func (self *WorkJoin[K, V]) begin(ctx context.Context, key K, work func(ctx cont
 	return self.beginWithLock(ctx, key, now, work)
 }
 
+// Registers the caller's work as the one later callers of key join, and starts it. The state lock is held.
 func (self *WorkJoin[K, V]) beginWithLock(ctx context.Context, key K, now time.Time, work func(ctx context.Context) (V, error)) *joinedWork[V] {
 	workCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	current := &joinedWork[V]{callerCount: 1, heardTime: now, cancel: cancel, done: make(chan struct{})}
