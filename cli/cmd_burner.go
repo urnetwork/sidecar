@@ -218,7 +218,8 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		},
 		{
 			// an outward action as create is, so plain: the daemon's gate holds it for I-8
-			Name: urMethodBurnerRotate,
+			Name:    urMethodBurnerRotate,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				burners, params, err := client(call)
 				if err != nil {
@@ -244,7 +245,8 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name: urMethodBurnerPause,
+			Name:    urMethodBurnerPause,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				burners, params, err := client(call)
 				if err != nil {
@@ -315,7 +317,7 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["pause"] == true, options["resume"] == true:
 		params.Burner = urOptionString(options, "<burner>")
 		params.Paused = options["pause"] == true
-		if err := cli.callDaemon(ctx, urMethodBurnerPause, params, false, &urBurnerReply{}); err != nil {
+		if err := cli.callDaemon(ctx, urMethodBurnerPause, params, true, &urBurnerReply{}); err != nil {
 			return err
 		}
 		if params.Paused {

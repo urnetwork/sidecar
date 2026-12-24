@@ -138,15 +138,16 @@ func TestUrBurnerBurnIsConfirmedOnTheTerminal(t *testing.T) {
 	}
 }
 
-// burner.rotate is plain, as burner.create is, since the daemon's gate holds it (I-8): it answers the new address, the
-// old one and its end, or the approval it waits on; burner.ls carries each burner's chain.
+// burner.rotate takes the person's yes, unlike burner.create, since it ends an address (owner decision 1171), and the
+// daemon's gate may still hold it (I-8): it answers the new address, the old one and its end, or the approval it waits
+// on; burner.ls carries each burner's chain.
 func TestUrBurnerRotateAnswersTheRotationOrItsHold(t *testing.T) {
 	target := &testUrBurnerTarget{client: &testUrBurnerClient{paused: map[string]bool{}}}
 	daemon := startTestControlDaemon(t, target, nil)
 	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
 	ctx := context.Background()
 	reply := &urBurnerReply{}
-	if err := control.Call(ctx, urMethodBurnerRotate, &urBurnerParams{Burner: "example@otter-4821.acme.root.example", StopNow: true}, false, reply); err != nil {
+	if err := control.Call(ctx, urMethodBurnerRotate, &urBurnerParams{Burner: "example@otter-4821.acme.root.example", StopNow: true}, true, reply); err != nil {
 		t.Fatal(err)
 	}
 	if reply.Address != "example@kite-0042.acme.root.example" || reply.Label != "kite-0042" || reply.PreviousLabel != "otter-4821" ||
@@ -159,7 +160,7 @@ func TestUrBurnerRotateAnswersTheRotationOrItsHold(t *testing.T) {
 	approvalId := sidecar.NewId()
 	target.client.burnerWait = &approvalId
 	held := &urBurnerReply{}
-	if err := control.Call(ctx, urMethodBurnerRotate, &urBurnerParams{Burner: "kite-0042"}, false, held); err != nil {
+	if err := control.Call(ctx, urMethodBurnerRotate, &urBurnerParams{Burner: "kite-0042"}, true, held); err != nil {
 		t.Fatal(err)
 	}
 	if held.ApprovalId == nil || *held.ApprovalId != approvalId || held.Address != "" {
@@ -173,8 +174,8 @@ func TestUrBurnerRotateAnswersTheRotationOrItsHold(t *testing.T) {
 		t.Fatalf("burner.ls %+v", list.Burners)
 	}
 	for _, method := range urBurnerMethods(target) {
-		if method.Name == urMethodBurnerRotate && method.Confirm {
-			t.Error("rotate is a Confirm method")
+		if (method.Name == urMethodBurnerRotate || method.Name == urMethodBurnerPause) != method.Confirm && method.Name != urMethodBurnerBurn {
+			t.Errorf("%s: Confirm is %t", method.Name, method.Confirm)
 		}
 	}
 }

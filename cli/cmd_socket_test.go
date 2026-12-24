@@ -26,8 +26,10 @@ type testUrSocketDaemon struct {
 }
 
 func (self *testUrSocketDaemon) method(name string, answer func(params json.RawMessage) (any, error)) *sidecar.DaemonMethod {
+	rule, _ := sidecar.DaemonMethodRuleOf(name)
 	return &sidecar.DaemonMethod{
-		Name: name,
+		Name:    name,
+		Confirm: rule.Confirms(),
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			self.params = append(self.params, append(json.RawMessage{}, call.Params...))

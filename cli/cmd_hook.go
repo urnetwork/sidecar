@@ -4,6 +4,9 @@
 // starts one for the next event and exits at once, and a daemon that does not answer in time is passed over, since a
 // lapse taints the run (hook_coverage.go) where a failed hook would stop the person's work.
 //
+// On an ephemeral machine it names, at a session's start, the network the machine is in, for the person to see
+// (mcp.HookEphemeralNetworkNotice).
+//
 // Claude Code and Codex may print a verified save summary on UserPromptSubmit or one admitted task reply.
 // For Grok Build's beforeMCPExecution it prints permission ask for ur's outward tools from the catalog built
 // into this binary, which needs no daemon (mcp.GrokHookAnswer), for Gemini CLI's BeforeTool decision ask
@@ -91,6 +94,8 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			}
 			if answer := mcp.HookAnswerFor(event); answer != nil {
 				cli.stdout.Write(append(answer, '\n'))
+			} else if notice := urHookNetworkNotice(cli, event); notice != nil {
+				cli.stdout.Write(append(notice, '\n'))
 			} else if !event.Unknown && !event.Drifted && event.SessionId != "" &&
 				(event.Kind == mcp.HookEventStop || event.Kind == mcp.HookEventUserPrompt || event.Kind == mcp.HookEventPermissionRequest) {
 				taskEvent = event
@@ -156,6 +161,22 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	return nil
+}
+
+// The line that names an ephemeral machine's network at a session's start (mcp.HookEphemeralNetworkNotice), nil for none.
+func urHookNetworkNotice(cli *urCli, event *mcp.HookEvent) []byte {
+	if event.Kind != mcp.HookEventSessionStart || cli.stateDirectory == nil {
+		return nil
+	}
+	stateDirectory, err := cli.stateDirectory(cli.instance)
+	if err != nil {
+		return nil
+	}
+	network, ok := sidecar.DaemonEphemeralNetworkOf(stateDirectory)
+	if !ok {
+		return nil
+	}
+	return mcp.HookEphemeralNetworkNotice(event, network)
 }
 
 // A call's failure as stderr says it: a refusal's code alone, since a message may hold what the daemon read.

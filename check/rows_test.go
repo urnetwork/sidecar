@@ -344,7 +344,7 @@ var failsOnRows = []failsOnRow{
 		row: "hygiene", item: "a package beside cli's or mlsinterop's own, or a file naming one, which the release's rewrite would break (§4.9)",
 		rule: (*repository).untaggedSubpackageFindings,
 		plantedTests: []string{
-			"TestHygieneFailsOnASubpackageOfCli", "TestHygieneFailsOnASubpackageOfMlsinterop",
+			"TestHygieneFailsOnASubpackageOfCli", "TestHygieneFailsOnASubpackageOfMlsinterop", "TestHygieneAllowsACommandBesideCli",
 			"TestHygieneFailsOnAnExternalTestImportingMlsinterop", "TestHygieneFailsOnAQuotedPathOfCliOutsideAnImport",
 			"TestHygieneFailsOnAnEscapedQuotedPathOfCli",
 		},

@@ -29,7 +29,11 @@ func TestLoginOfAnotherMemberNamesLogout(t *testing.T) {
 	enroll := func() (int64, error) {
 		t.Helper()
 		key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})
-		return network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, "")
+		reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, "")
+		if err != nil {
+			return 0, err
+		}
+		return reply.Generation, nil
 	}
 	if generation, err := enroll(); err != nil || generation != 1 {
 		t.Fatalf("the first person: generation %d, %v", generation, err)
@@ -70,8 +74,8 @@ func TestDaemonEnrollsIntoASidecarItJustMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: world.net.DefaultNetworkId()})
-	if generation, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, ""); err != nil || generation != 1 {
-		t.Fatalf("generation %d, %v", generation, err)
+	if reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, ""); err != nil || reply.Generation != 1 {
+		t.Fatalf("%+v, %v", reply, err)
 	}
 }
 
@@ -80,9 +84,9 @@ type testUrOtherMemberTarget struct {
 	testUrDaemonTarget
 }
 
-func (self *testUrOtherMemberTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+func (self *testUrOtherMemberTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	credential.Erase()
-	return 0, errUrOtherMember
+	return nil, errUrOtherMember
 }
 
 // Both commands name ur logout. ur connect says what became of the key it was given, and only of one for a single use;
