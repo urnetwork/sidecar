@@ -16,7 +16,10 @@ import (
 // A daemon's target whose one network is in reason, recording each erase.
 type testUrEraseTarget struct {
 	*testUrDaemonTarget
-	reason sidecar.SidecarStateReason
+	// what the network's Sidecar says to the question whether the account is gone
+	heard error
+	// the sign-in each call gave for that question
+	byJwts []string
 	// the network and the deleted network of each erase
 	erased [][2]sidecar.Id
 	// the network of each erase of what a login that was cut off left
@@ -26,16 +29,17 @@ type testUrEraseTarget struct {
 	workErr error
 }
 
-func (self *testUrEraseTarget) reasonOf(networkId sidecar.Id) sidecar.SidecarStateReason {
-	return self.reason
-}
 
-func (self *testUrEraseTarget) erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, peerPid int) error {
+func (self *testUrEraseTarget) erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error {
+	if self.byJwts = append(self.byJwts, byJwt); self.heard != nil {
+		return self.heard
+	}
 	self.erased = append(self.erased, [2]sidecar.Id{networkId, deletedNetworkId})
 	return nil
 }
 
-func (self *testUrEraseTarget) eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, peerPid int) error {
+func (self *testUrEraseTarget) eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error {
+	self.byJwts = append(self.byJwts, byJwt)
 	self.leftovers = append(self.leftovers, deletedNetworkId)
 	return nil
 }
@@ -46,7 +50,7 @@ func (self *testUrEraseTarget) unsavedWork(ctx context.Context, networkId sideca
 
 // What isn't saved goes too, and the person reads it before they answer. A count that couldn't be made is never silence.
 func TestEraseSaysWhatIsntSavedFirst(t *testing.T) {
-	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, reason: sidecar.SidecarReasonNetworkDeleted}
+	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}}
 	daemon := startTestControlDaemon(t, target, nil)
 	if err := daemon.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
 		t.Fatal(err)

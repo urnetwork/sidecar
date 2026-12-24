@@ -5,7 +5,14 @@
 
 package sidecar
 
-import "strings"
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
 
 // <state>/store/ holds the store this device keeps, at <network_id>/, and a second one while a migration runs, at
 // <network_id>-<g8>/ (StorageStoreDirectoryName). ur daemon keeps a network's client certificates at
@@ -30,4 +37,27 @@ func (self *osStoreBackend) eraseNetworkDirectories(networkId Id) error {
 		}
 	}
 	return nil
+}
+
+// Whether networkId has a directory under one of those trees.
+func (self *osStoreBackend) keepsNetworkDirectory(networkId Id) (bool, error) {
+	if networkId == (Id{}) {
+		return false, ErrSidecarStoreName
+	}
+	name := networkId.String()
+	for _, treeName := range networkEraseTreeNames {
+		entries, err := os.ReadDir(filepath.Join(self.directory, treeName))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, storeFault(err)
+		}
+		if slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+			return entry.Name() == name || treeName == storeTreeName && strings.HasPrefix(entry.Name(), name+"-")
+		}) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
