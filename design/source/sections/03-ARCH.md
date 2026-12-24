@@ -466,8 +466,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    relays to the daemon over a Unix socket that checks the peer uid; tools take a `network` argument
    defaulting from the project's `.ur` file, else the daemon's only network, and refuse otherwise
    (§5.8; owner decisions 23, 57, 84; §5 D-CORE-9; §16 D-MCP-2)
-2  hooks call `ur hook` (at most 300 ms, fail open) and the daemon tails the transcript; it redacts
-   secrets, then seals (§16 D-MCP-5)
+2  hooks call `ur hook` (at most 300 ms but for the waits of §16.7, fail open) and the daemon tails the
+   transcript; it redacts secrets, then seals (§16 D-MCP-5)
 3  vault entries form a signed per-writer chain with a key slot per entry, written as in F2; each
    RecordEntry is sealed whole, and owned refs in record repos refuse FORCE and DELETE (owner decisions
    25, 61; §16 D-MCP-6; Q-ARCH-9 (a)). A device the author has not consented to only deposits into
