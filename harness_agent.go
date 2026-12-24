@@ -336,7 +336,9 @@ type HarnessContinuation struct {
 	// Measured successor only, never populated by a continuation request.
 	reopen *sessionEnclaveTransfer
 	// Exact continuation use, never parsed from model or app arguments.
-	effect       []byte
+	effect []byte
+	// The outward acts of the continued run that may already have been done, whoever did them.
+	acts         []*harnessOpenAct
 	ParentRunId  Id
 	ParentNodeId string
 	Nodes        []*HarnessPiEntry
@@ -529,6 +531,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
+	self.askSent(lease)
 	published := false
 	defer func() {
 		if !published {
@@ -757,10 +760,12 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if err := self.journalOpening(ctx, continuation != nil); err != nil {
 		return err
 	}
-	if continuation == nil {
-		if err := self.journalProgramProblems(ctx); err != nil {
+	if continuation != nil {
+		if err := self.carryActs(ctx, continuation.acts); err != nil {
 			return err
 		}
+	} else if err := self.journalProgramProblems(ctx); err != nil {
+		return err
 	}
 	return self.journalThreadOpening(ctx, resolution)
 }
@@ -981,6 +986,8 @@ type harnessQueued struct {
 	job      string
 	step     *harnessStepReceipt
 	wake     bool
+	// the calls whose results it brings (harness_act_mark.go)
+	resultOf []string
 	text     string
 	origin   *HarnessOrigin
 }
@@ -1409,6 +1416,7 @@ type harnessInput struct {
 	wake      bool
 	job       string
 	step      *harnessStepReceipt
+	resultOf  []string
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin

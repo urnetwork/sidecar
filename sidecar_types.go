@@ -238,7 +238,10 @@ type SidecarAction struct {
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool
-	Kind         SidecarActionKind
+	// An act of the run that may already have been done, and that this one may repeat; set by the run, nil for none. Only a person who
+	// is told of it decides (approval_earlier_act.go).
+	earlier *ApprovalEarlierAct
+	Kind    SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.

@@ -28,6 +28,8 @@ type harnessSessionLease struct {
 	taking chan struct{}
 	// something was heard of the claim
 	asked chan struct{}
+	// Whether the vault has all of the run: nil answers yes. Set before the agent is published, nil where there is no run in the vault.
+	sent func(ctx context.Context) error
 
 	stateLock sync.Mutex
 	// ends with the claim's proof, and is another one once the claim is proved again
@@ -249,6 +251,8 @@ func (self *harnessSessionLease) maintain() {
 
 // Call after the last work stopped. A failed release falls back to expiry.
 // Never look up a new version to clear, even for the same device.
+// A released claim says that the vault has all of the run: who goes on with it asks about nothing that this device may have done
+// (harness_act_mark.go). With something still to be sent the claim lapses instead.
 func (self *harnessSessionLease) release() {
 	if self == nil {
 		return
@@ -279,6 +283,9 @@ func (self *harnessSessionLease) release() {
 	defer cancel()
 	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
 	defer stopWait()
+	if self.sent != nil && self.sent(ctx) != nil {
+		return
+	}
 	prior, current, err := self.vault.read(ctx, self.claim.RunId, self.claims.settings)
 	if err != nil || prior == nil || *prior != self.claim || current != version {
 		return

@@ -221,6 +221,11 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	}
 	plan.notAfterMillis = budget.NotAfterMillis
 
+	if _, exact := action.Effect.(approvalToolLaunch); !exact && !approvalAnswersEarlier(action, request, self.args.SidecarId) {
+		// a tool's machine launch spends a private request of its own, which a person answers each time
+		return nil, fmt.Errorf("%w: a decision on a request that does not name what may already have been done", ErrApprovalRefused)
+	}
+
 	// 2: the retry path
 	if existing != nil {
 		return plan, nil

@@ -402,6 +402,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
+	self.askSent(lease)
 	published := false
 	defer func() {
 		if !published {
@@ -438,7 +439,8 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
-		if harnessQuestionStoppedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
+		if harnessQuestionStoppedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker ||
+			harnessIsActEntry(entry) {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
@@ -563,6 +565,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	// a context_edit branch's copies report no work, usage or turn of their own
 	originals := harnessWithoutContextEditCopies(nodes)
 	run.readerTargets.restore(originals, self.settings.ReaderTargetCount)
+	run.openActs.restore(open.RunId, originals)
 	if _, err := run.replayWork(ctx, originals, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

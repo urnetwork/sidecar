@@ -1083,6 +1083,14 @@ enum AutoRule {
 // sidecar/protocol/record.proto
 // DESIGN-COMPUTE.md §29.10's standing decision basis (QD-1520).
 message StandingBasis { bytes approval_id = 1; bytes payload_sha256 = 2; }
+// DESIGN-COMPUTE.md §7.10's and §24.7's act that may already have been done, on ApprovalRequest version 4 (owner decision
+// 1142).
+message ApprovalEarlierAct { bytes sidecar_id = 1; int64 began_millis = 2; uint32 evidence = 3; bool same = 4; }
+enum ApprovalEarlierEvidence {
+  APPROVAL_EARLIER_EVIDENCE_UNSPECIFIED = 0; APPROVAL_EARLIER_EVIDENCE_NO_RESULT = 1;
+  APPROVAL_EARLIER_EVIDENCE_UNCERTAIN = 2; APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY = 3;
+  APPROVAL_EARLIER_EVIDENCE_DONE = 4;
+}
 
 // sidecar/protocol/program.proto
 message ProgramEdgeBody {
@@ -1154,6 +1162,8 @@ var testComputeEntryNames = []string{
 	"ProjectionRows.tag_claims",
 	// Program wire in record.proto (QD-1516, QD-1520).
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
+	// DESIGN-COMPUTE.md §7.10's act that may already have been done (record.proto)
+	"ApprovalEarlierAct", "ApprovalEarlierEvidence", "ApprovalRequest.earlier",
 	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id",
 }
 
@@ -1168,6 +1178,7 @@ var testFenceAdditions = []struct {
 	// DESIGN-COMPUTE.md §11.4's claimed tag:enclave-<id>, kept in rows (ENC-M14-03)
 	{message: "ProjectionRows", field: testFenceField{name: "tag_claims", number: 11, typeName: "TagClaimRow", repeated: true}, question: "enc-m14-01-enclave-tag-atoms"},
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
+	{message: "ApprovalRequest", field: testFenceField{name: "earlier", number: 19, typeName: "ApprovalEarlierAct"}, question: "session-claim-open-acts (owner decision 1142)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "schedule_id", number: 14, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},

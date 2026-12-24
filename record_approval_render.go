@@ -131,6 +131,9 @@ type ApprovalRender struct {
 	Risk               SidecarRisk
 	// Filed in a tainted run (TS1).
 	Tainted bool
+	// An act that may already have been done, which this one may repeat (approval_earlier_act.go); nil for none. A device that asks for
+	// the approval must show it.
+	Earlier *ApprovalEarlierAct
 	// The entry carrying it is flagged.
 	Flagged   bool
 	NotAfter  time.Time
@@ -310,6 +313,7 @@ func approvalRenderHead(request *StoredApprovalRequest) *ApprovalRender {
 		Risk:               SidecarRisk(request.Request.GetRisk()),
 		Tainted:            request.Request.GetTainted(),
 		NotAfter:           time.UnixMilli(request.Request.GetNotAfterMillis()),
+		Earlier:            approvalEarlierActOf(request.Request),
 	}
 	render.Uses, _ = request.Uses()
 	for _, approver := range request.Request.GetApprovers() {
@@ -442,6 +446,9 @@ func (self *ApprovalRender) Text() string {
 	}
 	if self.Unshown && self.Compute == nil {
 		lines = append(lines, "  this build cannot show every field of the action, so it takes no approval here")
+	}
+	if self.Earlier != nil {
+		lines = append(lines, "it may already have been done: "+self.Earlier.text(self.KindName))
 	}
 	asked := fmt.Sprintf("asked by sidecar %s", self.RequesterSidecarId)
 	if self.RunId != (Id{}) {

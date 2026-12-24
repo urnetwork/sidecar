@@ -135,6 +135,8 @@ type HarnessRunArgs struct {
 // One agent's run.
 type HarnessRun struct {
 	readerTargets harnessReaderTargets
+	// the outward acts that may already have been done (harness_act_mark.go)
+	openActs harnessOpenActs
 	// Serialize the private and container transitions on a measured guest.
 	crossingLock sync.Mutex
 	harness      *Harness

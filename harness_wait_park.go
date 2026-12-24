@@ -714,7 +714,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallResumed, &view))
 		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) changed what it would do since the person saw it, "+
 			"so it did not run: it waits on a new approval showing what changed, %s.", entry.toolCall.Id, entry.toolCall.Name,
-			view.WaitingOn), nil)
+			view.WaitingOn), nil, nil)
 		return false
 	case err != nil:
 		if !entry.timer.available() {
@@ -727,8 +727,13 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	if answer.keep {
 		text = answer.text
 	}
+	resultOf := []string{entry.toolCall.Id}
+	if answer.isReceipt {
+		// it runs on as a job, whose own message brings the result
+		resultOf = nil
+	}
 	self.settleWithCalendar(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,
-		self.harness.settings.ParkedResultByteCount), answer.calendarProposals)
+		self.harness.settings.ParkedResultByteCount), answer.calendarProposals, resultOf)
 	return true
 }
 
@@ -746,11 +751,11 @@ func harnessParkedResultText(text string, limit int) string {
 
 // Ends entry with outcome: call_resumed, and the message.
 func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string) {
-	self.settleWithCalendar(ctx, entry, outcome, what, nil)
+	self.settleWithCalendar(ctx, entry, outcome, what, nil, []string{entry.toolCall.Id})
 }
 
 // Only a kept, verified result can accompany the one message reporting the final outcome.
-func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string, proposals *calendarProposalProjection) {
+func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string, proposals *calendarProposalProjection, resultOf []string) {
 	self.stateLock.Lock()
 	if entry.view.Outcome == HarnessParkedWithdrawn {
 		self.stateLock.Unlock()
@@ -766,11 +771,11 @@ func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *h
 	}
 	text := fmt.Sprintf("[sidecar] Your call %s (%s, which waited on %s): %s", entry.toolCall.Id,
 		entry.toolCall.Name, view.WaitingOn, what)
-	self.tell(ctx, entry, text, entry.calendar.delivery(view, text, proposals))
+	self.tell(ctx, entry, text, entry.calendar.delivery(view, text, proposals), resultOf)
 }
 
 // Tells the agent between turns, logging a message that does not reach it.
-func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCall, text string, calendar *calendarParkedDelivery) {
+func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCall, text string, calendar *calendarParkedDelivery, resultOf []string) {
 	// The call_resumed event is the receipt. Do not launch another
 	// turn to report an independent verdict or a person's decision.
 	if entry.failedDelivery != nil || ctx.Err() != nil {
@@ -782,7 +787,7 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 		return
 	}
 	origin := HarnessRunOrigin(agent.run.Id(), agent.id, agent.run.Tainted())
-	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar, resultOf: resultOf}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 		self.harness.log.Warningf("[harness]a parked call's result did not reach its agent: %v", err)
 	}
 }

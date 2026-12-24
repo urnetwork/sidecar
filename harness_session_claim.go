@@ -131,6 +131,21 @@ func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
 	return vault, nil
 }
 
+// Whether the network revoked deviceId, by the last state that this device verified.
+func (self *Sidecar) isDeviceRevoked(deviceId Id) bool {
+	state, err := self.configState()
+	if err != nil || state == nil {
+		return false
+	}
+	device := state.Sidecar(deviceId)
+	return device != nil && device.Row.GetRevokedAt() != 0
+}
+
+// The same, for a run under this lease.
+func (self *harnessSessionLease) isRevoked(deviceId Id) bool {
+	return self != nil && self.claims.isRevoked != nil && self.claims.isRevoked(deviceId)
+}
+
 // Revalidates the original writer or reader and its store selection.
 func (self *sessionClaimVault) current(write bool) bool {
 	select {
@@ -229,6 +244,8 @@ type harnessSessionClaims struct {
 	settings *HarnessSettings
 	owner    context.Context // The native Sidecar's lifetime, when installed on one.
 	silence  *storeSilence   // Shared with the settings file's reads, nil for none.
+	// Whether a device of the person was revoked; nil for a harness that no Sidecar has, which knows of none.
+	isRevoked func(deviceId Id) bool
 
 	stateLock    sync.Mutex
 	observations map[Id]sessionClaimObservation
@@ -295,14 +312,20 @@ func (self *harnessSessionClaims) stopping() bool {
 
 // Reads a fresh claim, remembering only an uninterrupted version.
 func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, uint64, error) {
+	holder, _, version, err := self.observeClaim(ctx, vault, runId)
+	return holder, version, err
+}
+
+// The same with the claim as it was read, nil for none.
+func (self *harnessSessionClaims) observeClaim(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, *sessionClaim, uint64, error) {
 	claim, version, err := vault.read(ctx, runId, self.settings)
 	if err != nil {
 		self.stateLock.Lock()
 		delete(self.observations, runId)
 		self.stateLock.Unlock()
-		return Id{}, 0, err
+		return Id{}, nil, 0, err
 	}
-	return self.heldBy(vault, runId, claim, version), version, nil
+	return self.heldBy(vault, runId, claim, version), claim, version, nil
 }
 
 // Who holds a claim just read, zero for nobody: absent, released, or unchanged for its whole term.
@@ -376,14 +399,25 @@ func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSiz
 }
 
 // A continue's Switch is unavailable when the source is still held or
-// cannot be checked. Fork and clone keep their independent rules.
-func (self *harnessSessionClaims) available(ctx context.Context, runId Id) (bool, error) {
+// cannot be checked. Fork and clone keep their independent rules. isAway:
+// see sessionWriterAway.
+func (self *harnessSessionClaims) available(ctx context.Context, runId Id, writerId Id) (free bool, isAway bool, err error) {
 	vault, err := self.openCurrent()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	holder, _, err := self.observe(ctx, vault, runId)
-	return holder == (Id{}), err
+	holder, claim, _, err := self.observeClaim(ctx, vault, runId)
+	if err != nil || holder != (Id{}) {
+		return false, false, err
+	}
+	return true, sessionWriterAway(claim, writerId, vault.device), nil
+}
+
+// Whether the device that wrote a run, another one than deviceId, never gave its session up, by the claim that is free now, nil for a run
+// that never had one. It gave the session up only with a release in its own name, which says that the vault has all of the run
+// (harnessSessionLease.release). A claim in any other name says that somebody took the session after it, and not how it was left.
+func sessionWriterAway(claim *sessionClaim, writerId Id, deviceId Id) bool {
+	return claim != nil && writerId != (Id{}) && writerId != deviceId && !(claim.Released && claim.Holder == writerId)
 }
 
 // Forget interrupted observations after an unavailable or replaced owner.

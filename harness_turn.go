@@ -123,6 +123,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	message := self.userMessage(input)
 	harnessStampPerson(message, input.origin)
+	harnessStampResultOf(message, input.resultOf)
 	message.object.set(harnessQuestionStartsPrompt, true)
 	// text from an origin that is not trusted tainted the run before it started, and the model reads it fenced
 	untrusted, sender := !input.origin.Trusted(), ""
@@ -361,6 +362,7 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 	for i, item := range queued {
 		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
 		harnessStampPerson(message, item.origin)
+		harnessStampResultOf(message, item.resultOf)
 		startsPrompt := followUp && i == 0
 		if startsPrompt {
 			message.object.set(harnessQuestionStartsPrompt, true)

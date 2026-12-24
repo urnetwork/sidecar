@@ -205,6 +205,8 @@ type HarnessApprovalPending struct {
 	Evidence []string
 	// Filed in a tainted run (TS1).
 	Tainted bool
+	// An act that may already have been done, which this one may repeat; nil for none.
+	Earlier *ApprovalEarlierAct
 }
 
 // approval_pending.
@@ -213,8 +215,12 @@ func NewHarnessApprovalPendingEvent(pending *HarnessApprovalPending) *HarnessEve
 	if evidence == nil {
 		evidence = []string{}
 	}
-	return newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
+	event := newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
 		"kind", pending.Kind, "text", pending.Text, "evidence", evidence, "tainted", pending.Tainted)
+	if pending.Earlier != nil {
+		event.fields.set("earlier", pending.Earlier.view())
+	}
+	return event
 }
 
 // An automatic decision's verdict (§27.9): why the device's check let the action go ahead, and its score, each left

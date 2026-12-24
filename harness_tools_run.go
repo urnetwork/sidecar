@@ -50,8 +50,12 @@ type harnessCallResult struct {
 	details     json.RawMessage
 	keep        bool
 	isError     bool
-	untrusted   bool
-	durationMs  *int64
+	// no result yet: the call runs on as a job, or waits for a person (harness_act_mark.go)
+	isReceipt bool
+	// the other calls whose results it holds, a job tool's
+	resultOf   []string
+	untrusted  bool
+	durationMs *int64
 	// whether the tool is built into sidecar, whose keep: false the record honors (§24.9)
 	builtIn bool
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
@@ -69,8 +73,13 @@ func (self *harnessCallResult) message(timestampMs int64, withDetails bool) *Har
 	if !withDetails || !self.keep {
 		details = nil
 	}
-	return NewHarnessPiToolResultMessage(self.toolCall.Id, self.toolCall.Name,
+	message := NewHarnessPiToolResultMessage(self.toolCall.Id, self.toolCall.Name,
 		[]*HarnessPiBlock{NewHarnessPiTextBlock(self.text)}, details, self.isError, timestampMs)
+	if self.isReceipt {
+		message.object.set(harnessReceiptMember, true)
+	}
+	harnessStampResultOf(message, self.resultOf)
+	return message
 }
 
 // The payload a tool_execution_end carries.
@@ -197,6 +206,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		answer := self.harness.parked.park(self, call, spec, tool, &resolvedCall, parked)
 		result.text = answer.text
 		result.details = answer.details
+		result.isReceipt = true
 		return result
 	}
 	if err != nil {
@@ -208,6 +218,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.files = ran.files
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
+	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
 	result.text = ran.result.Text
 	result.details = ran.result.Details
