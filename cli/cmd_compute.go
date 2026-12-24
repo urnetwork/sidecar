@@ -417,28 +417,36 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if !balance.SalesOpen {
 		return &urComputeRefusalError{code: "sales_closed"}
 	}
+	// a payment for a plan may be waiting too, and is seen there
+	plans := &sidecar.ComputeTiers{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{Network: network}, false, plans); err != nil {
+		return err
+	}
+	sale := &urComputeSale{network: network, plans: plans, balance: balance, args: args}
+	if may, err := sale.mayOpen(ctx, cli); !may {
+		return err
+	}
 	if asset := urOptionString(options, "--crypto"); asset != "" {
 		return urComputeBuyInvoice(ctx, cli, network, args.Credits, asset)
 	}
-	return urComputeCheckout(ctx, cli, network, args, nil)
+	return urComputeCheckout(ctx, cli, sale, nil)
 }
 
-// Open one card checkout or report an in-place tier change.
-func urComputeCheckout(ctx context.Context, cli *urCli, network string, args *sidecar.ComputeCheckoutArgs, review *sidecar.ComputeTierReview) error {
+// Open one card checkout, kept until it is paid or expires, or report an in-place tier change.
+func urComputeCheckout(ctx context.Context, cli *urCli, sale *urComputeSale, review *sidecar.ComputeTierReview) error {
 	checkout := &sidecar.ComputeCheckout{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: network, ComputeCheckoutArgs: *args, Review: review}, review != nil, checkout); err != nil {
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: sale.network, ComputeCheckoutArgs: *sale.args, Review: review}, review != nil, checkout); err != nil {
 		return err
 	}
 	if checkout.Changed {
-		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", args.Tier.Name())
+		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", sale.args.Tier.Name())
 		return nil
 	}
-	cli.printf("checkout   %s\n", checkout.Url)
-	if !checkout.ExpireTime.IsZero() {
-		cli.printf("until      %s; the credit lands once the payment does\n", checkout.ExpireTime.UTC().Format(time.RFC3339))
-	}
-	if err := urComputeOpenBrowser(checkout.Url); err != nil {
-		cli.printf("open the url above in a browser: %s\n", err)
+	// kept before it opens: ur may be ended while the browser starts
+	kept := sale.opened(cli, checkout)
+	showUrComputePage(cli, &urComputePage{Url: checkout.Url, Expires: checkout.ExpireTime})
+	if kept != nil {
+		cli.printf("ur couldn't keep a note of this page. Before you buy again, make sure you haven't paid on it: %s\n", kept)
 	}
 	return nil
 }

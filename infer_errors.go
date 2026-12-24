@@ -93,7 +93,10 @@ type InferError struct {
 	planWait bool
 	// The call cost nothing: its path sent nothing, or was refused unpaid. Only a provider key's path says so.
 	unspent bool
-	Code    InferErrorCode `json:"code"`
+	// The broker had taken the sealed request and did not refuse it, so the call may have been charged though no usage
+	// came. Only the TEE path says so.
+	taken bool
+	Code  InferErrorCode `json:"code"`
 	// Why, in the router's or the path's own words.
 	Message string `json:"message"`
 	// The canonical name the call ran under, or the name asked where none resolved.
