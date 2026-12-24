@@ -3443,7 +3443,7 @@ cloud     the apps' cloud setup wizard may create the store indexer in the perso
           with it at the person's explicit word; the storage screen names the cloud and the account
 join      a device learns that its network has a network store, and its holder, by §9.6's listeners list on evs/store
           (POST /socket/listeners), which answers a client of the network every live registration of that name in its
-          own network with its mark, network or island, and store_genesis, its store's Genesis hash, under the
+          own network with its mark, network, island or moved, and store_genesis, its store's Genesis hash, under the
           holder's signed claim, the network store's holder registering it marked network (owner decision 816's answer
           23); a device holding an island lists it at each start and foreground and every 10 minutes while it runs, and
           from 1 s on, doubling to 30 s, while a holder it names does not answer, as one whose listener comes up again; a
@@ -3806,6 +3806,24 @@ switch    the mover's clients take the hosted store once every repo is freed or 
           device verified, and evs serves it the config repo. After a renewal api and evs still have the start of a
           log a device's store keeps, the config repo there a tombstone. It asks when the holder falls silent, and
           then at the waits of a redial
+between   a device takes the hosted store with the first repo that moved, and the rest can wait for days, for a paused
+          move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
+          and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
+          the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
+          its cut, and its moved answer sends the call back to the hosted store. A new repo is placed in the hosted
+          store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
+          is not there
+bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
+          the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
+          HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, and shows the last
+          answer meanwhile. Done ends the asking and every call to the old holder, and stays shown until the app closes
+over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its clients took the hosted store: it closes
+          its store to the network's devices, stops listening as the network's store and listens on evs/store under
+          the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
+          whole move of that store alone; every other route, act and hint stream is refused. A device that the
+          holder refuses, as one of no Owner's, or that hears nothing from it reads the end from the hosted store: it
+          is over once each repo of the log that this device reads stands there, or once the log no longer has the
+          old holder
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):

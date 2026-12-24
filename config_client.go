@@ -1412,11 +1412,12 @@ func (self *ConfigClient) readProjection(ctx context.Context, after uint64) (*Co
 // position as served. Under followLock.
 func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 	position := self.appliedPosition()
-	alarm := false
+	alarm, hinted, floor := false, uint64(0), uint64(0)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		known := max(self.readHinted, self.floor.GetVersion())
+		hinted, floor = self.readHinted, self.floor.GetVersion()
+		known := max(hinted, floor)
 		if position < known {
 			if self.withheldSince.IsZero() {
 				self.withheldSince = self.clock.Now()
@@ -1428,7 +1429,7 @@ func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 	}()
 	if alarm {
 		vaultSupport{log: self.args.SupportLog}.configWithheld()
-		self.log.Warningf("[config]%s api serves through %d of what this device holds proof of", self.args.NetworkId, projection.Tip.GetVersion())
+		self.log.Warningf("[config]%s api serves through %d of what this device holds proof of: a hint of %d, a pin of %d", self.args.NetworkId, projection.Tip.GetVersion(), hinted, floor)
 		local := self.Pin()
 		if unconfirmed := self.UnconfirmedPin(); unconfirmed != nil && local.GetVersion() < unconfirmed.GetVersion() {
 			local = unconfirmed

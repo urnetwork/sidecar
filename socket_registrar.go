@@ -104,7 +104,7 @@ type socketRegistrationArgs struct {
 	Protocol string
 	Version  int
 	Alpns    []string
-	// tls/: "http" or "raw". evs/store: its mark, SocketStoreAppModeNetwork or SocketStoreAppModeIsland. Any other
+	// tls/: "http" or "raw". evs/store: its mark, one of SocketStoreAppModeValid. Any other
 	// name: "".
 	AppMode string
 	// evs/store alone: the SHA-256 of its store's Signed Genesis, which the claim covers (§9.9). Other names: nil.
@@ -269,7 +269,7 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		appModeValid = args.AppMode == "http" || args.AppMode == "raw"
 	case SocketNamespaceStore:
 		// a mark, the store's Genesis digest and evs-store's protocol and version, all under the claim (§9.9)
-		appModeValid = args.AppMode == SocketStoreAppModeNetwork || args.AppMode == SocketStoreAppModeIsland
+		appModeValid = SocketStoreAppModeValid(args.AppMode)
 		storeValid = len(args.StoreGenesis) == socketStoreGenesisByteCount && args.Protocol == SocketStoreProtocol &&
 			args.Version == SocketStoreProtocolVersion
 	}
