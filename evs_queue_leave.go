@@ -335,10 +335,7 @@ func (self *evsQueue) carryLeftGit(ctx context.Context, store SidecarStore, gene
 		// the mounts are opened after the client: the next pass finds them
 		return errEvsQueuePending
 	}
-	name := repo.Name
-	if name == "" {
-		name = repo.RepoId.String()
-	}
+	name := repo.islandName()
 	if wait := self.leftWait.Load(); wait == nil || wait.repo != name {
 		self.leftWait.Store(&evsQueueLeftWait{repo: name, why: StorageMovingNow})
 	}

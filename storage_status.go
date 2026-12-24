@@ -89,8 +89,8 @@ type SidecarStorageState struct {
 	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
 	// and to export (storage_left.go).
 	Left int
-	// A repo whose branches come over from a store that left this device, which its other changes wait for, by its name or
-	// its id, and how that goes: one of the StorageMoving values below; "" for none.
+	// A repo whose branches come over from a store that left this device, which its other changes wait for, by the name
+	// it has here, and how that goes: one of the StorageMoving values below; "" for none.
 	MovingRepo string
 	MovingWait string
 	// The holder answered within Storage.HolderRetryInterval.
