@@ -12931,7 +12931,8 @@ expires   with its approval request's not_after (DESIGN §16.8), or after 24 hou
 own model a disclosure the agent's own model needs holds that agent alone, which has nothing to run on;
           every other agent of the run goes on
 stopped   Stop takes back what the stopped agents still ask approval for, as a Drop does (§36.13), and a
-          support message they wrote that still waits for approval becomes "not sent" (built, not joined yet,
+          support message they wrote that still waits for approval becomes "not sent"; a cancel that is in the
+          log before the asking device took up a decision wins over that decision (built, not joined yet,
           2026-12-24)
 never     nothing runs before its approval, as today; a parked call is evidence for no other approval; its
           result keeps the trust it would have had, a tainting result tainting the run
@@ -14297,7 +14298,8 @@ default   the remote's HEAD, else `main`, then `master`; the person may name ano
 harness   the Harness's own leftovers come from the run's state, not git: its later list (§35.9); a parked
           call still waiting when the run ends (§34.6); a job whose result the run never read (§34.6); a
           checkpoint never delivered (§35.7); and children's `ur/<parent>/<child>` branches not merged back
-          (§34.8)
+          (§34.8); where the app ends while an action waits, its thread stays open as long as its request can
+          still be answered, and closes once the request ends (built, not joined yet, 2026-12-24)
 workspace a local workspace is removed at its run's end (§7.5) only after its repositories' uncommitted
           changes and unpushed commits are pushed to EVS on a branch of the run's own, `ur/<run>/open`, which
           is filed, so nothing in a workspace is lost unseen; later work reverted as "tried, not kept" is
@@ -14351,6 +14353,9 @@ evidence  a thread closes by itself only on evidence, which its close records: f
           call decided, a job's result read, a later list's items done in a later run
 cleared   record evidence 12 when work is committed, a stash cleared, a worktree cleaned or removed or
           a repository readable again (QD-1929). The close stays under Recently closed.
+elsewhere of a waiting action dropped on another device than the one that asked, the asking device records what
+          became of it: 13, its request is taken back, or 14, the action had already started (36.13; built, not
+          joined yet, 2026-12-24)
 one       each close is the thread's own: a merge closes the threads whose work it holds, never the run's
           other threads, so a later list, a planned follow-up or another branch of the same run stays open
 never     nothing else closes a thread: not an agent's word that it is done, not the end of a run or a
@@ -14515,7 +14520,18 @@ leftovers dropping a later list or a job's result discards it; dropping a parked
           thread names them, so a Drop takes them back also after a restart, which ended the wait and not the
           request. The thread of a tainted run is dropped like any other, since a Drop only takes away, and
           only what that thread's own agent asked in that run. A request that another waiting call shares
-          stays (built, not joined yet, 2026-12-24)
+          stays. Nothing of a dropped action is archived, so it can't be restored: the agent has to ask again
+          (built, not joined yet, 2026-12-24)
+elsewhere an action waits on the device that runs its agent, and the person can drop it on any of their own. The
+          device where they press Drop writes the Drop into the thread, then signs and files the cancel of each
+          request itself, only for the person's own confirmed press and never for an agent, a program or a
+          deadline. If filing fails, the thread is open again, because the action may still run. The asking
+          device reads the Drop with its next sync, checks it against its own ledger and writes into the thread
+          what became of it (36.9); until then the review says that the other device hasn't confirmed it. Its
+          ledger decides the order: a use reserved before the cancel stands, and none is reserved after it
+          (built, not joined yet, 2026-12-24)
+not yet   a child's branch can't be dropped: the core has no archive for one, so the apps offer only Finish there
+          (2026-12-24)
 draft     dropping a draft of `open`'s editor discards it, kept 30 days for Restore as every drop is (§39.16)
 ```
 

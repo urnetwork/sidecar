@@ -20422,8 +20422,12 @@ withdrawn   the requester's own cancel (built, not joined yet, 2026-12-24). When
             stays as approved. The same action asked again is a new request. Where a person stopped or
             dropped, the requester also signs ApprovalCancel by its identity key and files it in the request's
             log by the request's own route, a deposit where that was one, trying again until the log took it:
-            the request then leaves every approver's list. Where a program, a parent agent or a deadline did
-            it, the request is retired on the requester alone (QD-2017)
+            the request then leaves every approver's list. Where the person dropped the call on another of
+            their devices, that device signs and files the cancel, only for their own confirmed press and only
+            for requests in the member's own vault that the call's device, run and agent made
+            (DESIGN-COMPUTE.md §36.13). A cancel in the log before the requester took up a decision wins over
+            it. Where a program, a parent agent or a deadline did it, the request is retired on the requester
+            alone (QD-2017)
 expiry      a local use is reserved until not_after and completes until not_after + 10 min; a server-gated
             use is reserved until not_after - 60 s, a first presentation past not_after (server time) is
             refused, and a replay gets its stored result while the row lasts; past these, a retry only reconciles
@@ -21033,8 +21037,9 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
                                             // ascending, an empty list approving none
 }
 message ApprovalCancel { bytes approval_id = 1; }  // inside §6 Signed, purpose approval (16.6's ledger); its signer
-                                            // is an approver, or the requester for its own request (built, not
-                                            // joined yet)
+                                            // is an approver, the requester for its own request, or another
+                                            // device of the requester's member where the person dropped the call
+                                            // (the last two built, not joined yet)
 message ReachReceipt {                      // coalesced per (grant, peer) per 5 min, and a TLS front's publish
                                             // receipts per server name too
   bytes grant_id = 1; uint64 policy_version = 2; uint32 kind = 3; bytes owner = 4; bytes approver = 5;
