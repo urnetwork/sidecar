@@ -174,16 +174,41 @@ func (self *SidecarInstance) markNetworkErase(networkId Id, held bool) error {
 // markNetworkErase for a network whose stores stay (keep) or are on a file system of the host's own (elsewhere). The same
 // write says so: from the mark on the next start finishes and asks nobody, and before it nothing is taken back.
 func (self *SidecarInstance) markNetworkEraseLeaving(networkId Id, held bool, keep bool, elsewhere bool) error {
+	return self.markNetworkEraseOnce(networkId, func(document *sidecarStateDocument) error {
+		if !held && document.recordsNetwork(networkId) {
+			return ErrSidecarEraseOtherNetwork
+		}
+		document.leaveStores(networkId, keep, elsewhere, self.now())
+		return nil
+	})
+}
+
+// markNetworkErase for a network that no Sidecar here is in, whose stores an earlier sign-out may have left: what it said
+// of them stands. ErrSidecarNoIdentity for a network that is recorded, and ErrSidecarStartOverPending for one that waits
+// for its new device.
+func (self *SidecarInstance) markCutOffEnrollment(networkId Id) error {
+	return self.markNetworkEraseOnce(networkId, func(document *sidecarStateDocument) error {
+		if document.recordsNetwork(networkId) {
+			return ErrSidecarNoIdentity
+		}
+		if document.awaitsNewDevice(networkId) {
+			return ErrSidecarStartOverPending
+		}
+		return nil
+	})
+}
+
+// Marks networkId once allow, which may say more in the same write, has let it.
+func (self *SidecarInstance) markNetworkEraseOnce(networkId Id, allow func(document *sidecarStateDocument) error) error {
 	if networkId == (Id{}) {
 		return ErrSidecarEraseOtherNetwork
 	}
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		if !held && document.recordsNetwork(networkId) {
-			return ErrSidecarEraseOtherNetwork
+		if err := allow(document); err != nil {
+			return err
 		}
-		document.leaveStores(networkId, keep, elsewhere, self.now())
 		if document.erasesNetwork(networkId) {
 			return nil
 		}

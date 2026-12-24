@@ -33,6 +33,9 @@ type SidecarLogoutArgs struct {
 	DeleteStorage bool
 	// The person's yes to leaving a store here that can't be read. Neither yes stands for the other.
 	KeepUnreadableStorage bool
+	// The network that the person's sign-in is in, the zero Id where the caller doesn't know it. Where nothing is enrolled,
+	// what an enrollment there that was cut off left on this device goes.
+	NetworkId Id
 	// How a yes was given, and whether below an agent: only the person's own confirmation counts.
 	Origin          SidecarActOrigin
 	HarnessAncestor bool
@@ -71,7 +74,7 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 	defer self.enrollLock.Unlock()
 	networkId := self.enrolledNetworkId()
 	if networkId == nil {
-		return Id{}, ErrSidecarNoIdentity
+		return args.NetworkId, self.endCutOffEnrollment(args)
 	}
 	if err := self.instance.stateError(); err != nil {
 		return Id{}, err
@@ -121,6 +124,22 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 	// from here on nothing of the network stays but storage the person left, unsaved work in its agents' folders gone too,
 	// whatever cuts this short
 	return *networkId, self.endNetwork(ctx, *networkId, storage.State == SidecarLogoutStorageUnknown)
+}
+
+// Marks for erasing what an enrollment that was cut off left of args.NetworkId: its keys, and no device that sidecar.json
+// records. The storage that an earlier sign-out left there stays. ErrSidecarNoIdentity where the caller names no network,
+// or another Sidecar here is in it.
+func (self *Sidecar) endCutOffEnrollment(args *SidecarLogoutArgs) error {
+	if args.NetworkId == (Id{}) {
+		return ErrSidecarNoIdentity
+	}
+	if args.Origin != SidecarActConfirmed || args.HarnessAncestor {
+		return ErrSidecarActMode
+	}
+	if err := self.instance.stateError(); err != nil {
+		return err
+	}
+	return self.instance.markCutOffEnrollment(args.NetworkId)
 }
 
 // Whether err is api saying that the token's client is gone already: an earlier sign-out removed it and was cut short
