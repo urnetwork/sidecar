@@ -101,7 +101,7 @@ func TestAbuseStatusWithNoActionsHoldsAnEmptyList(t *testing.T) {
 // an interface or raw bytes, which could carry any key at all.
 func TestAbuseStatusHoldsNoHoldField(t *testing.T) {
 	wantTypeJsonNames := map[string][]string{
-		"AbuseStatus": {"standing", "verified", "actions"},
+		"AbuseStatus": {"standing", "verified", "actions", "internet_mail_time_ms"},
 		"AbuseStatusAction": {
 			"action_id", "case_id", "category", "kind", "target", "review_state", "create_time_ms", "until_time_ms",
 		},
@@ -217,6 +217,24 @@ func TestSidecarApiReadsAbuseStatusWithNoActions(t *testing.T) {
 		want := &AbuseStatus{Standing: AbuseStandingStandard, Verified: true, Actions: []*AbuseStatusAction{}}
 		if !reflect.DeepEqual(status, want) {
 			t.Errorf("%s: %+v", answer, status)
+		}
+	}
+}
+
+// When internet mail starts is api's to say or leave out, and a field this build is too old to know is passed over, which
+// is what lets api add one.
+func TestSidecarApiReadsWhenInternetMailStarts(t *testing.T) {
+	for answer, want := range map[string]int64{
+		`{"standing":"probation","verified":true,"actions":[]}`:                                          0,
+		`{"standing":"probation","verified":true,"actions":[],"internet_mail_time_ms":1794646800000}`:    1794646800000,
+		`{"standing":"probation","verified":true,"actions":[],"a_later_field":{"internet_mail":[true]}}`: 0,
+	} {
+		status, err := newTestSidecarApi(t, answerWith(200, answer)).AbuseStatus(context.Background())
+		if err != nil {
+			t.Fatalf("%s: %v", answer, err)
+		}
+		if status.InternetMailTimeMs != want {
+			t.Errorf("%s: %d", answer, status.InternetMailTimeMs)
 		}
 	}
 }

@@ -117,6 +117,9 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 		}
 		gitRef := EvsGitRefOfName(refName)
 		exported, refNotes, err := self.exportRef(ctx, export, refId, refName, gitRef)
+		if errors.Is(err, ErrEvsExportLogin) && len(result.Refs) == 0 {
+			writer.discard()
+		}
 		if err != nil {
 			return nil, err
 		}

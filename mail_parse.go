@@ -124,8 +124,14 @@ type MailParsed struct {
 	// The id the thread key hashes (MAIL-FORMAT.md): the first of References, else the first of In-Reply-To, else
 	// the Message-ID's, whatever its length. Empty where there is none, and the thread key is the message's id.
 	ThreadMessageId string
+	// The addresses its Reply-To fields name, in their order. A field that holds none that parses stands whole, on one
+	// line.
+	ReplyTo []string
 	// The first text part's text, decoded and cleaned, line breaks kept, at most DecodedMaxByteCount bytes.
 	Text string
+	// Whether it has text that Text doesn't show as it is: HTML, of which Text has the words alone, or another part, as
+	// a second version of the same text is.
+	TextUnshown bool
 	// Text as one line of at most 200 bytes (§15.7).
 	Snippet string
 	// The first 32 attachments, in the message's order.
@@ -209,6 +215,8 @@ type mailParseWalk struct {
 	// the text kept so far, and whether it came from text/plain
 	text      []byte
 	textPlain bool
+	// whether a text part was met, kept or not
+	textSeen bool
 	// bytes decoded so far
 	decodedByteCount int
 	// sees each entity as it is met, nil for none
@@ -293,6 +301,10 @@ func (self *mailParseWalk) message() {
 			if _, ok := values[key]; !ok {
 				values[key] = fields.Value()
 			}
+			if key == "reply-to" {
+				// a mail program may go by any of several
+				self.parsed.ReplyTo = append(self.parsed.ReplyTo, mailReplyTo(fields.Value())...)
+			}
 		}
 		if err == nil {
 			ended = true
@@ -348,6 +360,24 @@ func (self *mailParseWalk) headerFields(get func(string) string) {
 	} else if threadIds := ids("In-Reply-To"); len(threadIds) != 0 {
 		self.parsed.ThreadMessageId = threadIds[0]
 	}
+}
+
+// The addresses a Reply-To value names, or the value as one line where it is no list of them; none for an empty one.
+func mailReplyTo(value string) []string {
+	parser := &mail.AddressParser{WordDecoder: mailWordDecoder}
+	if len(value) <= mailFromParseMaxByteCount {
+		if addresses, err := parser.ParseList(value); err == nil && len(addresses) != 0 {
+			replyTo := []string{}
+			for _, address := range addresses {
+				replyTo = append(replyTo, mailCleanLine(address.Address, math.MaxInt))
+			}
+			return replyTo
+		}
+	}
+	if line := mailCleanLine(mailDecodeWords(value), math.MaxInt); line != "" {
+		return []string{line}
+	}
+	return nil
 }
 
 // The domain of a From value's first address, lowercase, when it is an LDH domain name; else empty.
@@ -482,6 +512,8 @@ func (self *mailParseWalk) leaf(get func(string) string, body io.Reader, mediaTy
 		self.attachment(body, mediaType, name)
 		return
 	}
+	self.parsed.TextUnshown = self.parsed.TextUnshown || mediaType == "text/html" || self.textSeen
+	self.textSeen = true
 	// text/plain wins over text/html, and the first of each over later ones
 	if self.textPlain || (mediaType == "text/html" && len(self.text) != 0) {
 		io.Copy(io.Discard, body)

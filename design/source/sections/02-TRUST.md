@@ -1425,7 +1425,7 @@ compute-3:
 compute-4:
   service: compute (the orchestrator) and taskworker (compute_enclave_meter, compute_suspend)
   store: compute_enclave and compute_enclave_event (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
-  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned (§48.13); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
+  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); what its charges are made by, kept from the start so that a later change moves none: the member they count to, the catalog version, the provider's price read and its cost per hour; the provider's chip it was started on, which the public policy names; start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned (§48.13); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
   why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2); credit set aside for an enclave's month and for a hosted store's retention, which only their own charges draw (§48.11, §48.13)
   ttl: "life + 90 days; a reserve 400 days; the lease while its orchestrator renews it"
   owner: DESIGN-COMPUTE §14.6 (§11.6)
@@ -1459,8 +1459,8 @@ compute-8:
   owner: DESIGN-COMPUTE §14.6 (§6.7)
 compute-9:
   service: compute (the collateral cache)
-  store: Redis {cmpc_<sha256>} (collateral items by hash)
-  sees: "collateral items by hash (public vendor data); no requester"
+  store: Redis {cmpc_<sha256>} (collateral items by hash) and {cmpv} (the signed compute policy a process holds, and the highest version seen)
+  sees: "collateral items by hash (public vendor data), and the public signed compute policy; no requester"
   why: devices verify evidence against vendors' collateral without each asking the vendor (DESIGN-COMPUTE §5.7)
   ttl: each item's expiry
   owner: DESIGN-COMPUTE §14.6 (§5.7)

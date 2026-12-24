@@ -550,6 +550,7 @@ const (
 	ApprovalChannel_APPROVAL_CHANNEL_HARNESS     ApprovalChannel = 3
 	ApprovalChannel_APPROVAL_CHANNEL_AUTO        ApprovalChannel = 4 // DESIGN-COMPUTE.md §27.9: decision version 3 alone
 	ApprovalChannel_APPROVAL_CHANNEL_STANDING    ApprovalChannel = 5 // DESIGN-COMPUTE.md §29.10: decision version 4 alone
+	ApprovalChannel_APPROVAL_CHANNEL_UNLOCK      ApprovalChannel = 6 // the requesting computer's own unlock (16.6): decision version 5 alone
 )
 
 // Enum value maps for ApprovalChannel.
@@ -561,6 +562,7 @@ var (
 		3: "APPROVAL_CHANNEL_HARNESS",
 		4: "APPROVAL_CHANNEL_AUTO",
 		5: "APPROVAL_CHANNEL_STANDING",
+		6: "APPROVAL_CHANNEL_UNLOCK",
 	}
 	ApprovalChannel_value = map[string]int32{
 		"APPROVAL_CHANNEL_UNSPECIFIED": 0,
@@ -569,6 +571,7 @@ var (
 		"APPROVAL_CHANNEL_HARNESS":     3,
 		"APPROVAL_CHANNEL_AUTO":        4,
 		"APPROVAL_CHANNEL_STANDING":    5,
+		"APPROVAL_CHANNEL_UNLOCK":      6,
 	}
 )
 
@@ -3472,7 +3475,7 @@ type ApprovalDecision struct {
 	// once (D-MCP-11); uses > 1 only with a
 	// scope = true template (16.6)
 	ApproverMemberId []byte `protobuf:"bytes,7,opt,name=approver_member_id,json=approverMemberId,proto3" json:"approver_member_id,omitempty"`
-	Channel          uint32 `protobuf:"varint,8,opt,name=channel,proto3" json:"channel,omitempty"` // device, presence, harness, auto or standing
+	Channel          uint32 `protobuf:"varint,8,opt,name=channel,proto3" json:"channel,omitempty"` // device, presence, harness, auto, standing or unlock
 	Sshsig           []byte `protobuf:"bytes,9,opt,name=sshsig,proto3" json:"sshsig,omitempty"`
 	EvidenceSha256   []byte `protobuf:"bytes,10,opt,name=evidence_sha256,json=evidenceSha256,proto3" json:"evidence_sha256,omitempty"` // harness: the matched hook event, which stays in the record;
 	// device and presence: empty, a presence decision's assertion riding
@@ -3480,8 +3483,9 @@ type ApprovalDecision struct {
 	RequesterSidecarId []byte          `protobuf:"bytes,11,opt,name=requester_sidecar_id,json=requesterSidecarId,proto3" json:"requester_sidecar_id,omitempty"` // the only sidecar that may spend it (16.6)
 	AuthPin            *bridge.AuthPin `protobuf:"bytes,12,opt,name=auth_pin,json=authPin,proto3" json:"auth_pin,omitempty"`                                    // §7.9's pin the approver evaluated the request under
 	Version            uint32          `protobuf:"varint,13,opt,name=version,proto3" json:"version,omitempty"`                                                  // 1; 2 adds selected; 3, channel 4 alone, adds auto and auto_verdict;
-	// 4, channel 5 alone, adds basis; a reader that does not know a version
-	// refuses it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10)
+	// 4, channel 5 alone, adds basis; 5, channel 6 alone, an approval of
+	// one use, adds no field; a reader that does not know a version refuses
+	// it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10; 16.6)
 	Selected []uint32 `protobuf:"varint,14,rep,packed,name=selected,proto3" json:"selected,omitempty"` // version 2's: the indexes of the events a kind-25 decision approves,
 	// ascending, an empty list approving none (§23.9)
 	Auto          bool           `protobuf:"varint,15,opt,name=auto,proto3" json:"auto,omitempty"`                                 // version 3's: the requesting sidecar's classifier decided, not a person
@@ -11070,14 +11074,15 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x14AUTO_RULE_ATTACHMENT\x10\x10\x12\x19\n" +
 	"\x15AUTO_RULE_HARNESS_RUN\x10\x11\x12\x13\n" +
 	"\x0fAUTO_RULE_FLOOR\x10\x12\x12\x1e\n" +
-	"\x1aAUTO_RULE_UNTRUSTED_TARGET\x10\x13*\xc7\x01\n" +
+	"\x1aAUTO_RULE_UNTRUSTED_TARGET\x10\x13*\xe4\x01\n" +
 	"\x0fApprovalChannel\x12 \n" +
 	"\x1cAPPROVAL_CHANNEL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17APPROVAL_CHANNEL_DEVICE\x10\x01\x12\x1d\n" +
 	"\x19APPROVAL_CHANNEL_PRESENCE\x10\x02\x12\x1c\n" +
 	"\x18APPROVAL_CHANNEL_HARNESS\x10\x03\x12\x19\n" +
 	"\x15APPROVAL_CHANNEL_AUTO\x10\x04\x12\x1d\n" +
-	"\x19APPROVAL_CHANNEL_STANDING\x10\x05B'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
+	"\x19APPROVAL_CHANNEL_STANDING\x10\x05\x12\x1b\n" +
+	"\x17APPROVAL_CHANNEL_UNLOCK\x10\x06B'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
 
 var (
 	file_protocol_record_proto_rawDescOnce sync.Once

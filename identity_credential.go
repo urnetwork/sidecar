@@ -11,6 +11,8 @@ import (
 	"crypto/hpke"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -36,6 +38,9 @@ var (
 	// Attested keys enroll a new sidecar once, on a keychain in memory, with keys in their forms: not a re-enrollment,
 	// a --replace, a keychain that reaches a disk, or a seed of the wrong size. Nothing was sent.
 	ErrSidecarEnrollAttested = errors.New("attested keys enroll a new sidecar once, on a keychain in memory")
+	// An agent's program asked for more than an ephemeral machine's first enrollment
+	// (SidecarEnrollCredential.FirstEphemeral).
+	ErrSidecarEnrollFirstEphemeral = errors.New("an agent's program signs in only an ephemeral machine that never had a network, with a key for an ephemeral device")
 )
 
 // A store on this host holding a readable network by_jwt (D-TRUST-3): its kind, never its path or value.
@@ -86,6 +91,10 @@ type SidecarEnrollCredential struct {
 	// of making its own, so the client is bound under the attested ClientKey. Only a first enrollment on a keychain in
 	// memory takes them (ErrSidecarEnrollAttested). Nil for every other enrollment.
 	AttestedKeys *SidecarAttestedKeys
+	// An agent's program asks (owner decision 1173): Enroll takes the key only as the first enrollment of an instance in
+	// memory, and keeps nothing where the server's answer doesn't make the device an ephemeral one, whatever Ephemeral
+	// says (ErrSidecarEnrollFirstEphemeral).
+	FirstEphemeral bool
 }
 
 // The keys an enclave's measured init made and its evidence bound, each a seed, with the sidecar id its admission names
@@ -207,4 +216,43 @@ func newSidecarEnrollError(apiErr *SidecarApiError) *SidecarEnrollError {
 		reason = SidecarEnrollPreview
 	}
 	return &SidecarEnrollError{Reason: reason, Api: apiErr}
+}
+
+// An enrollment that was given up after the server had made the device, whose removal failed too: the network keeps a
+// device whose keys nobody holds until somebody removes it there. Unwraps to why the enrollment was given up.
+type SidecarEnrollLeftError struct {
+	NetworkId Id
+	ClientId  Id
+	// The network's name in the device's token, on one line, or empty.
+	NetworkName string
+	Cause       error
+}
+
+func (self *SidecarEnrollLeftError) Error() string {
+	return fmt.Sprintf("%s. The new device could not be removed again either: remove %s in the devices of network %s", self.Cause, self.ClientId, self.NetworkId)
+}
+
+func (self *SidecarEnrollLeftError) Unwrap() error {
+	return self.Cause
+}
+
+// A network's name on one line of at most 64 characters, with nothing in it that a terminal acts on or that a reader
+// can't see: a control or a format character, such as one that turns the text around, is dropped.
+func sidecarNetworkLine(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case r == unicode.ReplacementChar || !unicode.IsPrint(r):
+			return -1
+		}
+		return r
+	}, name)
+	runes := []rune(strings.Join(strings.Fields(name), " "))
+	return string(runes[:min(len(runes), 64)])
+}
+
+// The name the server gave a network with a device's token, on one line; empty where the token names none.
+func sidecarTokenNetworkName(byJwt string) string {
+	return sidecarNetworkLine(parseSidecarJwt(byJwt).stringClaim("network_name"))
 }

@@ -38,7 +38,7 @@ func TestErasingANetworkTakesItsSessionsFoldersAndNoOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(lock.read(), lock.keep(), lock.release()); err != nil {
+	if err := errors.Join(lock.read(), lock.keep(nil, 1), lock.release()); err != nil {
 		t.Fatal(err)
 	}
 

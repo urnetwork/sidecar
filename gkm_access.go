@@ -58,7 +58,9 @@ func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*Evs
 	if key, err := manager.readHeldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
 	}
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	// A flow may have published a key while this call waited.
 	if key, err := manager.heldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
@@ -85,9 +87,10 @@ func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*Evs
 // err, saying too why a person's vault has no key here, where gkm answered that this device has none yet: whether another
 // device of theirs that held it stands. Each of a member's devices files itself as an admin of the vault once it holds
 // the key (record_vault_member.go), so the rows name them. Where they name none the key may be lost, and the recovery
-// code is what helps: a hint alone, since a device that stopped before it filed itself isn't named, and given only once
-// a look VaultKeyNoDeviceWait after the first still finds none, since a new vault's maker files itself moments after
-// making it. Where gkm wasn't reached err stays as it is. The caller holds the group's flow.
+// code is what helps (Sidecar.OpenVaultWithCode): a hint alone, since a device that stopped before it filed itself
+// isn't named, and given only once a look VaultKeyNoDeviceWait after the first still finds none, since a new vault's
+// maker files itself moments after making it. Where gkm wasn't reached err stays as it is. The caller holds the group's
+// flow.
 func (self *GkmGroupClient) vaultKeyWaiting(repoId Id, err error) error {
 	if !errors.Is(err, ErrGkmKeyMissing) {
 		return err
@@ -137,7 +140,9 @@ func (self *GkmGroupClient) RepoKey(ctx context.Context, repoId Id, generation u
 	if key, err := manager.readHeldRepoKey(generation); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
 	}
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	if key, err := manager.heldRepoKey(generation); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
@@ -232,7 +237,9 @@ func (self *GkmGroupClient) EnsureWritable(ctx context.Context, repoId Id) (*Evs
 	if err := manager.directoryRotateWait(ctx); err != nil {
 		return nil, err
 	}
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	return manager.ensureWritableInFlow(ctx)
 }

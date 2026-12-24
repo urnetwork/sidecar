@@ -90,7 +90,10 @@ type testEnrollApi struct {
 
 	stateLock sync.Mutex
 	// answers
-	adminRefused  bool
+	adminRefused bool
+	// the close code an ephemeral key's answer carries, and the network's name in the token
+	closeCode     string
+	networkName   string
 	removeRefusal *testApiRefusal
 	enrollRefusal *testApiRefusal
 	bindRefusal   *testApiRefusal
@@ -166,12 +169,17 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		byJwt := testClientTokenOf(self.networkId, clientId)
 		if self.mint != nil {
 			byJwt = self.mint(clientId)
+		} else if self.networkName != "" {
+			now := time.Now()
+			byJwt = testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q,"network_name":%q}`,
+				NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), self.networkId, clientId, NewId(), self.networkName))
 		}
 		return testApiAnswer(http.StatusOK, map[string]any{
 			"by_client_jwt":  byJwt,
 			"client_id":      clientId,
 			"approval_state": "approved",
 			"admin_refused":  self.adminRefused,
+			"close":          self.closeCode,
 		})
 	case "/sidecar/bind":
 		if self.onBind != nil {

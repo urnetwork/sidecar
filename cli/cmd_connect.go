@@ -71,9 +71,16 @@ func enrollThroughDaemon(ctx context.Context, cli *urCli, params *urEnrollParams
 		spawnArgs = append(spawnArgs, "--ephemeral")
 	}
 	reply := &urEnrollReply{}
-	if err := cli.callDaemon(ctx, urMethodEnroll, params, false, reply, spawnArgs...); err != nil {
+	if err := cli.callDaemon(ctx, urMethodEnroll, params, true, reply, spawnArgs...); err != nil {
 		return err
 	}
-	cli.printf("enrolled: generation %d\n", reply.Generation)
+	switch {
+	case reply.NetworkId == nil:
+		cli.printf("enrolled: generation %d\n", reply.Generation)
+	case reply.Network == "":
+		cli.printf("enrolled in network %s: generation %d\n", reply.NetworkId, reply.Generation)
+	default:
+		cli.printf("enrolled in network %q (%s): generation %d\n", reply.Network, reply.NetworkId, reply.Generation)
+	}
 	return nil
 }

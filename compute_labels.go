@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The spend view's labels on the device (DESIGN-COMPUTE §9.13, D-BAL-6, D-BAL-7; BAL-M12-17). The server answers ids
 // and typed numbers (I-13), and the device names them, as statements do:
@@ -41,8 +41,6 @@ import (
 	"slices"
 	"time"
 	"unicode/utf8"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // How a name reaches a model (§9.13).
@@ -229,20 +227,7 @@ func newComputeLabelSources(sidecar *Sidecar, registrations []*computeLabelSourc
 // The members the config names: this device's own member as you, from its verified admission, and each member the
 // policy's resolution names, by the email it resolves.
 func (self *Sidecar) computeConfigMemberNames(ctx context.Context) (map[Id]string, error) {
-	names := map[Id]string{}
-	state, head, ok := self.computeConfigHead()
-	if ok {
-		resolve := &protocol.ConfigResolution{}
-		if err := aclSaveDecode(head, ConfigHeadResolvePath, resolve); err == nil {
-			for _, row := range resolve.GetMembers() {
-				memberId, err := IdFromBytes(row.GetMemberId())
-				if err != nil || state.Member(memberId) == nil {
-					continue
-				}
-				names[memberId] = row.GetEmail()
-			}
-		}
-	}
+	names := self.computeConfigMemberEmails()
 	if identity := self.currentIdentity(); identity != nil {
 		if authority := self.authority(); authority != nil {
 			if own := authority.Admission(identity.SidecarId); own != nil && len(own.TagIds) == 0 && own.MemberId != (Id{}) {

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The compute terms on the device (DESIGN-COMPUTE §14.3, §15.1, §15.3, §21.9; BAL-M13-03): GET and POST
 // api/compute/terms on SidecarApi, and the compute client's Terms and AcceptTerms over them, which `ur compute terms`

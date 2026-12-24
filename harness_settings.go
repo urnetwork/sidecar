@@ -221,6 +221,8 @@ type HarnessSettings struct {
 	Work *AgentWorkSettings
 	// DESIGN-COMPUTE §36's open threads: their bounds, the end check's and the scan's. Nil takes the defaults.
 	Threads *ThreadSettings
+	// How the device saves later what it couldn't as a session ended (harness_kept.go). Nil takes the defaults.
+	Kept *HarnessKeptSettings
 	// Minimum interval between published work updates for an agent, at least the default.
 	WorkUpdateMinInterval time.Duration
 
