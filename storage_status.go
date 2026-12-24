@@ -269,7 +269,7 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	}
 	state.Holder = holderName
 	if holderId != nil {
-		if name := self.storageHolderConfigName(*holderId); name != "" {
+		if name := self.storageHolderName(*holderId); name != "" {
 			state.Holder = name
 		}
 	}
@@ -294,6 +294,30 @@ func (self *Sidecar) storageHolderConfigName(holderId Id) string {
 		return authority.ClientNames()[holderId]
 	}
 	return ""
+}
+
+// The name of the store's holder as a person reads it. A config head is read through the holder, so a device that starts
+// while its holder is away holds none, and its person must still read which device to turn on (§11.11's offline row):
+// the name the config last gave is kept in storage.state and answered until a head is held. "" where neither has one.
+func (self *Sidecar) storageHolderName(holderId Id) string {
+	name := self.storageHolderConfigName(holderId)
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return name
+	}
+	kept := record.NamedHolder
+	if name == "" {
+		if kept != nil && kept.SidecarId == holderId {
+			return kept.Name
+		}
+		return ""
+	}
+	if named := (storageStateHolderName{SidecarId: holderId, Name: name}); kept == nil || *kept != named {
+		if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.NamedHolder = &named }); err != nil {
+			self.log.Warningf("[storage]the holder's name was not kept: %s", err)
+		}
+	}
+	return name
 }
 
 // Whether this host is a phone, whose island may go into its OS backup.
