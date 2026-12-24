@@ -206,6 +206,18 @@ func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSet
 	return client.waitHinted(ctx)
 }
 
+// Whether this device waits for the consent of the member an Admin admitted it
+// for, by the configuration it last verified.
+func (self *Sidecar) deviceUnconsented() bool {
+	identity := self.currentIdentity()
+	state, err := self.verifiedConfigState()
+	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl.harnessUnconsented(AclSidecarSubject(identity.SidecarId), state.TimeMs())
+}
+
 // The current member's identities and observations travel together up to
 // dispatch. A change to either the verified scope or host discards them.
 // When a target was chosen, never probe another host on its behalf.
@@ -218,6 +230,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
 	if !ok || (expected != (Id{}) && member != expected) {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
+	}
+	if self.deviceUnconsented() {
+		return nil, nil, nil, ErrDeviceUnconsented
 	}
 	scope, err := self.CaptureMemberTeamScope(ctx, member)
 	if err != nil {

@@ -34,7 +34,7 @@ func (self *AclState) enclaveLoginRule(local *AclLocalPolicy, caller, target Acl
 		return nil, errAclEnclaveNoRule
 	}
 	member := self.harnessDeviceMember(caller, now.UnixMilli())
-	if member == (Id{}) || !self.ConsentedFor(caller.Id, member) || self.harnessEnclaveMember(target, now) != member {
+	if member == (Id{}) || self.harnessEnclaveMember(target, now) != member {
 		return nil, errAclEnclaveNoRule
 	}
 	if local != nil && !local.HasDocument {
@@ -82,4 +82,50 @@ func (self *AclState) enclaveIsSshTarget(enclave *aclSidecarState, rule *aclRule
 			index, found := self.atomIndexes[tagId]
 			return found && slices.Contains(rule.atomTargets, index)
 		})
+}
+
+// An ssh rule of a document that lets nobody into the enclaves it names, since its `check` asks for a login's check that
+// this release cannot make (§12.5).
+type AclEnclaveCheck struct {
+	// The destinations of the rule that name an enclave, as the document writes them.
+	Dst   []string
+	Users []string
+	Check time.Duration
+}
+
+// Each such rule of policy in the document's order, over the state its save makes.
+func (self *AclState) enclaveChecks(policy *AclPolicy) []AclEnclaveCheck {
+	checks := []AclEnclaveCheck{}
+	for _, grant := range policy.Grants {
+		if grant.Ssh == nil || grant.Ssh.Check == 0 {
+			continue
+		}
+		dst := []string{}
+		for _, resource := range grant.Dst {
+			if resource.Kind == AclResourceSubject && self.namesSshEnclave(resource.Subject) {
+				dst = append(dst, resource.String())
+			}
+		}
+		if 0 < len(dst) {
+			checks = append(checks, AclEnclaveCheck{Dst: dst, Users: slices.Clone(grant.Ssh.Users), Check: grant.Ssh.Check})
+		}
+	}
+	return checks
+}
+
+// Whether an ssh rule's destination may be an agents' enclave (enclaveIsSshTarget). The two tags name one before it
+// exists.
+func (self *AclState) namesSshEnclave(selector AclSelector) bool {
+	switch selector.Kind {
+	case AclSelectorAutogroup:
+		return selector.Autogroup == protocol.AclAutogroup_ACL_AUTOGROUP_SELF
+	case AclSelectorTag:
+		_, one := aclImplicitTagEnclaveId(selector.Name)
+		return one || selector.Name == "enclave"
+	case AclSelectorSidecar:
+		device := self.sidecarState(selector.Id)
+		return device != nil && self.agentsEnclaveAdmission(device)
+	default:
+		return false
+	}
 }

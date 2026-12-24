@@ -51,6 +51,9 @@ func (self *AclState) allowsSponsorAttach(local *AclLocalPolicy, source, destina
 		return nil, errSshNoRule
 	}
 	nowMs := now.UnixMilli()
+	if self.harnessUnconsented(source, nowMs) {
+		return nil, ErrDeviceUnconsented
+	}
 	owner := self.harnessDeviceMember(source, nowMs)
 	if owner == (Id{}) || self.harnessEnclaveMember(destination, now) != owner {
 		return nil, errSshNoRule
