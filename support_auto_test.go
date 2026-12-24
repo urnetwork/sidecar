@@ -219,7 +219,7 @@ func TestSupportAutomaticReportSendsAFailuresCode(t *testing.T) {
 		t.Fatalf("the conversation: %+v, %v", read, err)
 	}
 	drafts := testSupportDraftsOf(world.supportDrafts(), supportDirectionSent)
-	if len(drafts) != 1 || !supportAgentRefPattern.MatchString(drafts[0].GetAgentLabel()) || len(drafts[0].GetBodySha256()) != 32 {
+	if len(drafts) != 1 || !supportAgentRefPattern().MatchString(drafts[0].GetAgentLabel()) || len(drafts[0].GetBodySha256()) != 32 {
 		t.Fatalf("the vault's entry: %v", drafts)
 	}
 	state, err := world.client.loadState()
@@ -847,7 +847,7 @@ func TestSupportAgentRef(t *testing.T) {
 	}
 	agentId := testSupportReleaseBot
 	ref := key.Agent(&agentId, "release-bot")
-	if !supportAgentRefPattern.MatchString(ref) || ref != first.Agent(&agentId, "renamed") {
+	if !supportAgentRefPattern().MatchString(ref) || ref != first.Agent(&agentId, "renamed") {
 		t.Fatalf("%s at generation 7, %s at 1", ref, first.Agent(&agentId, "renamed"))
 	}
 	other, err := NewSupportAgentRefKey(Id{0x99}, configRepoId, configKey)

@@ -103,7 +103,7 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 		t.Fatalf("refused original tests that pass %+v", checks)
 	}
 	copied := container.original
-	if !harnessCheckoutTemporary.MatchString(copied) || agent.enclaveDir != harnessAttemptSource || !strings.HasSuffix(container.commands[len(container.commands)-2], "rm -rf -- "+copied) {
+	if !harnessCheckoutTemporary().MatchString(copied) || agent.enclaveDir != harnessAttemptSource || !strings.HasSuffix(container.commands[len(container.commands)-2], "rm -rf -- "+copied) {
 		t.Fatalf("the original tests' copy was not removed: %q", copied)
 	}
 	container.originalFails = true

@@ -203,7 +203,7 @@ func (self *supportItemMessage) sender() string {
 // Whether the message is an automatic report whose sender this device knows by its reference alone: its own sidecar's,
 // or one another device sent.
 func (self *supportItemMessage) isAutomatic() bool {
-	return self.Tier == SupportTierAuto && supportAgentRefPattern.MatchString(self.Agent)
+	return self.Tier == SupportTierAuto && supportAgentRefPattern().MatchString(self.Agent)
 }
 
 // Why the network lets no automatic report go, "" where it does: an agent's needs the network's agents on and an egress

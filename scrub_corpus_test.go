@@ -39,7 +39,7 @@ func TestScrubRuleCorpus(t *testing.T) {
 			return
 		}
 		var marker []byte
-		for _, candidate := range redactMarkerPattern.FindAll(plain, -1) {
+		for _, candidate := range redactMarkerPattern().FindAll(plain, -1) {
 			if bytes.HasPrefix(candidate, []byte("[REDACTED:"+rule+":")) {
 				marker = candidate
 				break

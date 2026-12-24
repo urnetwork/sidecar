@@ -258,7 +258,7 @@ func (self *templateChangesList) off(linters map[string]string) {
 // golangci-lint's settings with one linter off, false where they never turned it on, or do in a way this can't read.
 func templateLinterOff(text, linter string) (string, bool) {
 	defaults := templateLinterDefault().FindAllStringSubmatch(text, -1)
-	if !templateLinterName.MatchString(linter) || 1 < len(defaults) {
+	if !templateLinterName().MatchString(linter) || 1 < len(defaults) {
 		return "", false
 	}
 	lines := strings.SplitAfter(text, "\n")
