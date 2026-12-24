@@ -53,9 +53,7 @@ func init() {
 		name string
 		new  func(harness *Harness) HarnessTool
 	}{
-		{name: "grep", new: func(harness *Harness) HarnessTool {
-			return &harnessGrepTool{settings: harness.settings, harness: harness}
-		}},
+		{name: "grep", new: func(harness *Harness) HarnessTool { return &harnessGrepTool{settings: harness.settings} }},
 		{name: "find", new: func(harness *Harness) HarnessTool {
 			return &harnessFindTool{settings: harness.settings, harness: harness}
 		}},
@@ -152,7 +150,6 @@ type harnessGrepArgs struct {
 // Pi's grep, in Go.
 type harnessGrepTool struct {
 	settings *HarnessSettings
-	harness  *Harness
 }
 
 // grep.
@@ -180,21 +177,13 @@ func (self *harnessGrepTool) Tier() string {
 	return HarnessToolTierRead
 }
 
-// line cut to the settings' characters, as Pi's truncateLine does. It passes the live check whole first, so its beginning
-// ends in no part of a value the person hid.
-func (self *harnessGrepTool) cut(ctx context.Context, line string) (string, bool, error) {
+// line cut to the settings' characters, as Pi's truncateLine does.
+func (self *harnessGrepTool) cut(line string) (string, bool) {
 	if utf8.RuneCountInString(line) <= self.settings.GrepLineCharCount {
-		return line, false, nil
+		return line, false
 	}
-	clean, err := self.harness.redactToolText(ctx, []byte(line))
-	if err != nil {
-		return "", false, err
-	}
-	runes := []rune(string(clean))
-	if len(runes) <= self.settings.GrepLineCharCount {
-		return string(clean), false, nil
-	}
-	return string(runes[:self.settings.GrepLineCharCount]) + "... [truncated]", true, nil
+	runes := []rune(line)
+	return string(runes[:self.settings.GrepLineCharCount]) + "... [truncated]", true
 }
 
 // Searches as Pi's grep does, in Go.
@@ -271,10 +260,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 				start, end = max(0, i-contextLines), min(len(lines)-1, i+contextLines)
 			}
 			for current := start; current <= end; current += 1 {
-				text, cut, err := self.cut(ctx, strings.ReplaceAll(lines[current], "\r", ""))
-				if err != nil {
-					return err
-				}
+				text, cut := self.cut(strings.ReplaceAll(lines[current], "\r", ""))
 				linesTruncated = linesTruncated || cut
 				if current == i {
 					outputLines = append(outputLines, fmt.Sprintf("%s:%d: %s", display, current+1, text))

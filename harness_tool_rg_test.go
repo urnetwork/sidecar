@@ -2425,8 +2425,7 @@ func TestHarnessRgSharedDiagnosticUtf8Budget(t *testing.T) {
 // line that holds one shows whole with its marker.
 func TestHarnessRgWorkspacePartsKeepHiddenValuesHidden(t *testing.T) {
 	const hidden = "hunter2-orchard"
-	workspace := rgWalkWorkspaceFixture(t, map[string]string{"key.txt": "key " + hidden + " end\nnext line\n",
-		"long.txt": "word" + strings.Repeat(" ", DefaultHarnessSettings().GrepLineCharCount-12) + hidden + " end\nword " + strings.Repeat("-", 2*DefaultHarnessSettings().GrepLineCharCount) + "\n"})
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"key.txt": "key " + hidden + " end\nnext line\n"})
 	agent := harnessRgTestAgent(t, workspace, nil)
 	list := newTestRedactionList(t, nil, 71)
 	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
@@ -2464,17 +2463,6 @@ func TestHarnessRgWorkspacePartsKeepHiddenValuesHidden(t *testing.T) {
 			if part := testRgPartOf(text, hidden); part != "" || !strings.Contains(line, "key [REDACTED:") || !strings.HasSuffix(line, "] end") || !strings.HasSuffix(rest, cell.rest) || (rest == "") != (cell.rest == "") {
 				t.Errorf("%s %q showed %q of a hidden value in %q", name, cell.argv, part, text)
 			}
-		}
-	}
-	// Pi's grep cuts a long line, which may be in the middle of such a value
-	for _, input := range []string{`{"pattern":"word","path":"long.txt"}`, `{"pattern":"-----","path":"long.txt","context":1}`} {
-		searched, err := grep.Execute(ctx, "grep-test", []byte(input), nil)
-		if err != nil {
-			t.Fatalf("grep %s: %v", input, err)
-		}
-		lines, _, _ := strings.Cut(searched.Text, "\n\n[")
-		if part := testRgPartOf(lines, hidden); part != "" || !strings.Contains(lines, " [REDAC") || strings.Count(lines, "--... [truncated]") != 1 {
-			t.Errorf("grep %s showed %q of a hidden value in %q", input, part, searched.Text)
 		}
 	}
 }

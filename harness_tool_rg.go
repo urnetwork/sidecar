@@ -633,11 +633,22 @@ func (self *harnessRgTool) projectResult(ctx context.Context, result *HarnessToo
 
 // Applies the caller's live check to text that is about to be shown. A terminal's own files have none.
 func (self *harnessRgTool) redact(ctx context.Context, text []byte) ([]byte, error) {
+	where := &RedactWhere{Place: "tool_result"}
 	if self.harness != nil {
-		return self.harness.redactToolText(ctx, text)
+		if self.harness.liveCheck == nil {
+			return nil, ErrRedactionListUnavailable
+		}
+		var fills *ScrubRunFills
+		if call, ok := HarnessCallFromContext(ctx); ok && call.Run() != nil {
+			runId := call.Run().Id()
+			where.RunId = &runId
+			fills = call.Run().ScrubFills()
+		}
+		return []byte(self.harness.liveCheck.RedactText(string(text), where, fills, nil)), nil
 	}
 	if self.access != nil && self.access.Redactor != nil {
-		clean, _ := self.access.Redactor.RedactAt(&RedactWhere{Place: "tool_result", RunId: evsReadContextOf(ctx).RunId}, text)
+		where.RunId = evsReadContextOf(ctx).RunId
+		clean, _ := self.access.Redactor.RedactAt(where, text)
 		return clean, nil
 	}
 	return text, nil

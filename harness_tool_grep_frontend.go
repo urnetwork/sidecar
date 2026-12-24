@@ -36,7 +36,7 @@ func HarnessGnuGrepToolSpec() *HarnessToolSpec {
 			}
 			return &harnessGnuGrepTool{
 				harness:         harness,
-				harnessGrepTool: harnessGrepTool{settings: harness.settings, harness: harness},
+				harnessGrepTool: harnessGrepTool{settings: harness.settings},
 				search:          defaultHarnessRgSettings(),
 				gnu:             defaultRgGnuSettings(),
 			}, nil
