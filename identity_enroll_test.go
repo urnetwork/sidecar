@@ -1087,6 +1087,8 @@ func TestLogoutWaitsForTheRemovalOfAReplacedClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	// the generation's start asks for the replaced client's removal too, and one it sent late would show as a second one
+	testAwait(t, world.sidecar.runningGeneration().pendingDone, "the generation's own removals to end")
 	second := world.sidecar.currentIdentity()
 	world.installAuthority(t, nil)
 	if err := world.sidecar.Logout(t.Context()); err == nil || world.sidecar.currentIdentity() == nil || world.sidecar.currentIdentity().ClientId != second.ClientId {
