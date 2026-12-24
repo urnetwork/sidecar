@@ -7,7 +7,9 @@
 //	            no entry waiting: what a person saves first, a program, a thread or a setting, writes to the vault and
 //	            never spools, and an agent's deposit waits for a vault that only a device of its owner's may make
 //	admin       this device files RepoAdmin{add} for itself in the vault once it holds the key, as in a mailbox
-//	            (MailRepos.EnsureRepoAdmin), so erasure and retention never wait on the device that made the vault
+//	            (MailRepos.EnsureRepoAdmin), so erasure and retention never wait on the device that made the vault:
+//	            once in the vault's life (repo_admin_filed.go), so a device whose RepoAdmin was removed stays out until
+//	            another adds it
 //	otherwise   nothing: a tagged, ephemeral, paired, read_only, suspended or parked sidecar files neither
 //
 // It looks again at each entry of the network's log. After a failure, and while the vault's key is not here yet, it
@@ -34,6 +36,7 @@ type recordVaultMember struct {
 	config    *ConfigClient
 	evs       *EvsClient
 	vault     *RecordVault
+	admin     *repoAdminFiled
 	settings  *RecordVaultSettings
 	clock     Clock
 	log       Logger
@@ -41,9 +44,14 @@ type recordVaultMember struct {
 	// Waits until the network's follower stands on config, before which no statement is filed.
 	standing func(ctx context.Context) error
 
-	// The vault this device filed its RepoAdmin for, read and set by the one run alone.
-	adminFiledId Id
+	// The vault whose admin this device was or is, zero for none, and whether the store was read for it. The one run
+	// alone reads and sets them.
+	adminVaultId Id
+	adminRead    bool
 }
+
+// The file of the record's store that names the vault.
+const recordVaultAdminName = "vault-admin"
 
 // The vault's keeper for record's own device, on the config and evs clients its streams are bound to.
 func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsClient, standing func(ctx context.Context) error) (*recordVaultMember, error) {
@@ -52,6 +60,7 @@ func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsC
 		sidecarId: writer.sidecarId,
 		config:    config,
 		evs:       evs,
+		admin:     &repoAdminFiled{store: writer.store, name: recordVaultAdminName},
 		settings:  DefaultRecordVaultSettings(),
 		clock:     writer.clock,
 		log:       writer.log,
@@ -152,18 +161,24 @@ func (self *recordVaultMember) tend(ctx context.Context) error {
 	return self.ensureAdmin(ctx, vaultId)
 }
 
-// Files RepoAdmin{add} for this device in its member's vault once it holds the key, and once a process.
+// Files RepoAdmin{add} for this device in its member's vault once it holds the key, where it never was the vault's admin.
 func (self *recordVaultMember) ensureAdmin(ctx context.Context, vaultId Id) error {
 	acl := self.acl()
-	if acl == nil || self.adminFiledId == vaultId {
+	if acl == nil {
 		return nil
 	}
-	repo := acl.Repo(vaultId)
-	for _, admin := range repo.GetAdmins() {
-		// a removed row of this device's, which the rows keep a while (QD-743), makes it no admin
-		if adminId, err := IdFromBytes(admin.GetSidecarId()); err == nil && adminId == self.sidecarId && AclRepoAdminStands(admin) {
-			return nil
+	if !self.adminRead {
+		adminVaultId, err := self.admin.read()
+		if err != nil {
+			return err
 		}
+		self.adminVaultId, self.adminRead = adminVaultId, true
+	}
+	if self.adminVaultId == vaultId {
+		return nil
+	}
+	if repoAdminNamed(acl.Repo(vaultId), self.sidecarId) {
+		return self.keepAdmin(vaultId)
 	}
 	key, err := self.evs.args.Gkm.CurrentRepoKey(ctx, vaultId)
 	switch {
@@ -172,13 +187,21 @@ func (self *recordVaultMember) ensureAdmin(ctx context.Context, vaultId Id) erro
 	case err != nil:
 		return err
 	}
-	admin := &protocol.RepoAdmin{RepoId: vaultId.Bytes(), SidecarId: self.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
+	statement := &protocol.RepoAdmin{RepoId: vaultId.Bytes(), SidecarId: self.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
 	if self.evs.args.FileStatement == nil {
 		return ErrEvsNoStatementPoster
 	}
-	if err := self.evs.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
+	if err := self.evs.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, statement); err != nil {
 		return fmt.Errorf("record vault: RepoAdmin: %w", err)
 	}
-	self.adminFiledId = vaultId
+	return self.keepAdmin(vaultId)
+}
+
+// Keeps vaultId as the vault this device is or was an admin of.
+func (self *recordVaultMember) keepAdmin(vaultId Id) error {
+	if err := self.admin.keep(vaultId); err != nil {
+		return err
+	}
+	self.adminVaultId = vaultId
 	return nil
 }

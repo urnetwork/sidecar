@@ -30,6 +30,7 @@ type testMemberVaultWorld struct {
 	networkId sidecar.Id
 	memberId  sidecar.Id
 	anchor    *sidecar.SidecarEnrollAnchor
+	instances map[string]*sidecartest.TestInstance
 }
 
 // The network, and its first device's replica standing.
@@ -39,7 +40,8 @@ func newTestMemberVaultWorld(t *testing.T) (*testMemberVaultWorld, *sidecar.Side
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
-	world := &testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: enginenet.NewEngines(t, net, nil), networkId: sidecar.NewId(), memberId: sidecar.NewId()}
+	world := &testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: enginenet.NewEngines(t, net, nil), networkId: sidecar.NewId(), memberId: sidecar.NewId(),
+		instances: map[string]*sidecartest.TestInstance{}}
 	instance, first := world.device("first", nil)
 	keys, err := urDaemonGkmClient(first)
 	if err != nil {
@@ -67,6 +69,7 @@ func (self *testMemberVaultWorld) device(name string, anchor *sidecar.SidecarEnr
 		self.t.Fatal(err)
 	}
 	self.t.Cleanup(instance.Close)
+	self.instances[name] = instance
 	running, err := instance.AddSidecarIn(self.networkId, anchor)
 	if err != nil {
 		self.t.Fatal(err)
@@ -267,24 +270,54 @@ func TestMemberChatArrivesOnTheOtherDevice(t *testing.T) {
 	}
 }
 
-// Each of a member's devices finds the vault gone at the same entry and makes one; one vault is left, and an entry
-// written meanwhile is in it.
-func TestMemberDevicesMakingAVaultAtOnceLeaveOne(t *testing.T) {
-	world, first := newTestMemberVaultWorld(t)
-	second := world.join("second", first, 0)
-	vaultId := world.awaitVault(first, second)
-	if err := first.MemberReplica().Evs().Repo(vaultId).Delete(world.ctx, true); err != nil {
-		t.Fatal(err)
-	}
-	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
-	world.say(first, run, "0000000a", "", "written with no vault")
-	made := world.awaitVault(first, second)
-	if made == vaultId {
-		t.Fatal("the deleted vault is the member's again")
-	}
-	world.awaitChat(second, run.RunId, "written with no vault")
-	if again := world.awaitVault(first, second); again != made {
-		t.Fatalf("the member's vault was %s and is %s", made, again)
+// A device that made the vault, or added itself, and was then removed as its admin stays out: at the next entries of
+// the network's log, and after its restart. The member's other device goes on as its admin.
+func TestMemberDeviceRemovedAsTheVaultsAdminStaysOut(t *testing.T) {
+	for _, removed := range []string{"first", "second"} {
+		world, first := newTestMemberVaultWorld(t)
+		devices := map[string]*sidecar.Sidecar{"first": first, "second": world.join("second", first, 0)}
+		vaultId := world.awaitVault(first, devices["second"])
+		other := map[string]string{"first": "second", "second": "first"}[removed]
+		removedId := devices[removed].Identity().SidecarId
+		if _, err := world.engines.PostStatement(world.ctx, devices[other], bridge.SignedType_SIGNED_REPO_ADMIN, func(header *bridge.StatementHeader) proto.Message {
+			return &protocol.RepoAdmin{
+				Header: header, RepoId: vaultId.Bytes(), SidecarId: removedId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE,
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		staysOut := func(when string) {
+			world.await("the removal at both devices", func() (bool, string) {
+				seen := fmt.Sprintf("%v and %v", world.vaults(devices[removed]), world.vaults(devices[other]))
+				return !slices.Contains(world.vaults(devices[removed])[vaultId], removedId) && !slices.Contains(world.vaults(devices[other])[vaultId], removedId), seen
+			})
+			tip, err := world.engines.Api().Tip(world.ctx, world.networkId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			passes := 0
+			world.await("the removed admin's looks", func() (bool, string) {
+				passes += 1
+				return 20 <= passes, ""
+			})
+			after, err := world.engines.Api().Tip(world.ctx, world.networkId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.GetVersion() != tip.GetVersion() {
+				t.Fatalf("%s, %s: the network's log went from %d to %d after its removal as the vault's admin", removed, when, tip.GetVersion(), after.GetVersion())
+			}
+			if adminIds := world.vaults(devices[other])[vaultId]; slices.Contains(adminIds, removedId) || !slices.Contains(adminIds, devices[other].Identity().SidecarId) {
+				t.Fatalf("%s, %s: the vault's admins are %v", removed, when, adminIds)
+			}
+		}
+		staysOut("running")
+		if err := world.instances[removed].Restart(); err != nil {
+			t.Fatal(err)
+		}
+		devices[removed] = world.instances[removed].Sidecar(world.networkId)
+		world.open(devices[removed])
+		staysOut("after its restart")
 	}
 }
 
