@@ -112,6 +112,8 @@ type HarnessAgentParams struct {
 type HarnessAgentReply struct {
 	Task            string                `json:"task,omitempty"`
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Which of them are the person's own (§55.6).
+	HarnessPersonal *HarnessTunedSettings `json:"harness_personal,omitempty"`
 	Agent           string                `json:"agent"`
 	Name            string                `json:"name"`
 	Run             string                `json:"run"`
@@ -368,6 +370,7 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		Model:            model,
 		Strength:         HarnessAgentStrength(agent),
 		HarnessSettings:  HarnessAgentSettings(agent),
+		HarnessPersonal:  HarnessAgentPersonalSettings(agent),
 		Created:          created,
 		Running:          agent.Running(),
 		RunBudgetNanoUsd: harnessAgentRunBudget(agent),

@@ -1,0 +1,13 @@
+--- a/internal/buildcfg/cfg.go
++++ b/internal/buildcfg/cfg.go
+@@ -21,8 +21,8 @@
+ 
+ var (
+ 	GOROOT    = os.Getenv("GOROOT") // cached for efficiency
+-	GOARCH    = envOr("GOARCH", defaultGOARCH)
+-	GOOS      = envOr("GOOS", defaultGOOS)
++	GOARCH    = "wasm"              // the one target of these tools, whatever the environment says
++	GOOS      = "wasip1"            // as GOARCH
+ 	GO386     = envOr("GO386", DefaultGO386)
+ 	GOAMD64   = goamd64()
+ 	GOARM     = goarm()

@@ -157,7 +157,7 @@ func (self *ComputeAssurance) Refusal(provider string, label ComputeLabel) strin
 		return fmt.Sprintf("below the assurance floor %s that tee_only sets", floor)
 	case !label.Meets(floor):
 		return fmt.Sprintf("below the network's assurance floor %s", floor)
-	case !slices.Contains(self.Providers, computeEveryProvider) && !slices.Contains(self.Providers, provider):
+	case !slices.Contains(self.Providers, computeEveryProvider) && !slices.Contains(self.Providers, computeRuleProvider(provider)):
 		return "its provider is not among the network's allowed providers"
 	}
 	return ""

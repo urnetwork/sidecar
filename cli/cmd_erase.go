@@ -12,8 +12,8 @@
 // What isn't saved of the network's sessions goes with it, so network.unsaved_work counts them, and ur erase and an app's
 // page say it before the person confirms (owner decisions 1177, 1181). A count that couldn't be made is said too.
 //
-// ur logout is the act for an account that stands. The folders a person opened from the network's repos are theirs and
-// stay in either case.
+// ur logout is the act for an account that stands, and ends the network here the same way (finishErase). The folders a
+// person opened from the network's repos are theirs and stay in either case.
 
 package main
 
@@ -137,6 +137,12 @@ func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, de
 	if err != nil && !errors.Is(err, sidecar.ErrSidecarErasePending) {
 		return err
 	}
+	return self.finishErase(ctx, running, networkId, "erased")
+}
+
+// Ends what this daemon runs of networkId, whose Sidecar has marked it for erasing, and then erases its files: the bridge
+// stops listening before its settings and certificates go. done says what the person asked for.
+func (self *urDaemonNetwork) finishErase(ctx context.Context, running *sidecar.Sidecar, networkId sidecar.Id, done string) error {
 	// a Sidecar that can't start for the next login delays nothing of the erase
 	stopErr := self.stopHosting(networkId)
 	closeCtx, cancel := context.WithTimeout(ctx, urEraseCloseTimeout)
@@ -149,7 +155,7 @@ func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, de
 		return errors.Join(err, stopErr)
 	}
 	if stopErr != nil {
-		return fmt.Errorf("erased, and no sidecar runs: %w", stopErr)
+		return fmt.Errorf("%s, and no sidecar runs: %w", done, stopErr)
 	}
 	return nil
 }
@@ -209,13 +215,18 @@ func urUnsavedWorkWords(work *sidecar.SidecarUnsavedWork, err error) string {
 	return strings.Join(words, " ")
 }
 
-func runUrErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	network, _ := options.String("--network")
+// Says what a person loses of their agents' sessions, before they are asked.
+func sayUrUnsavedWork(ctx context.Context, cli *urCli, network string) {
 	work := &sidecar.SidecarUnsavedWork{}
 	err := cli.callDaemon(ctx, urMethodUnsavedWork, &urUnsavedWorkParams{Network: network}, false, work)
 	if words := urUnsavedWorkWords(work, err); words != "" {
 		cli.printf("%s\n", words)
 	}
+}
+
+func runUrErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network, _ := options.String("--network")
+	sayUrUnsavedWork(ctx, cli, network)
 	confirmed, err := confirmOnTty(cli, "erase everything this computer keeps of the deleted account's network, for good? An exported copy can't be opened afterwards.")
 	if err != nil {
 		return err
