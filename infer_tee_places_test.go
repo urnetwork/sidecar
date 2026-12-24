@@ -63,3 +63,27 @@ func TestTeePlacementExcludedPlaceUnderAnOldCode(t *testing.T) {
 		}
 	}
 }
+
+// §4.3.1. EZ and UN name no country, so nobody can say that a paid host recorded under one is outside the excluded
+// places. It is refused where no residency rule stands, and an excluded place is still named first. A custodian without
+// a country never gets this far as one: its evidence isn't taken.
+func TestTeePlacementUnknownCountry(t *testing.T) {
+	for _, country := range []string{"EZ", "UN"} {
+		if !computeResidencyCountry(country) {
+			t.Fatalf("%s is no longer taken as a code", country)
+		}
+		custody := &inferTeeCustody{country: country, place: "a data center"}
+		for _, reason := range []string{custody.refusal(), (inferTeePlacement{}).refusal(custody)} {
+			if reason != "the host's country isn't known" {
+				t.Errorf("a custodian in %s: %q", country, reason)
+			}
+		}
+		custody.place = "Crimea"
+		if reason := custody.refusal(); !strings.Contains(reason, "sanctions") {
+			t.Errorf("a custodian in %s, Crimea: %q", country, reason)
+		}
+	}
+	if computeResidencyCountry("") {
+		t.Error("evidence without a country is taken")
+	}
+}
