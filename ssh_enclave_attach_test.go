@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
@@ -304,19 +305,23 @@ func TestSshEnclaveOnlyAdmittedSponsor(t *testing.T) {
 	source := AclSidecarSubject(caller.local.device)
 	destination := AclSidecarSubject(host.device)
 	now := aclTime(at)
-	if !acl.allowsSponsorAttach(source, destination, host.id, now) ||
-		acl.sidecarState(host.device).valid || acl.allowsSponsorAttach(source, destination, NewId(), now) ||
-		acl.allowsSponsorAttach(AclSidecarSubject(caller.net.owner.sidecarId), destination, host.id, now) ||
-		acl.allowsSponsorAttach(source, destination, host.id, aclTime(state.SidecarRow(host.device).GetNotAfter())) {
+	allowed := func(source, destination AclSubject, enclave Id, now time.Time) bool {
+		ruleId, err := acl.allowsSponsorAttach(nil, source, destination, enclave, "agent", nil, now)
+		return err == nil && ruleId == nil
+	}
+	if !allowed(source, destination, host.id, now) ||
+		acl.sidecarState(host.device).valid || allowed(source, destination, NewId(), now) ||
+		allowed(AclSidecarSubject(caller.net.owner.sidecarId), destination, host.id, now) ||
+		allowed(source, destination, host.id, aclTime(state.SidecarRow(host.device).GetNotAfter())) {
 		t.Fatal("the sponsor grant widened or lost its current incarnation")
 	}
 	source.Deny = AclReasonAbuseHalt
-	if acl.allowsSponsorAttach(source, destination, host.id, now) {
+	if allowed(source, destination, host.id, now) {
 		t.Fatal("caller denial ignored")
 	}
 	source.Deny = 0
 	destination.Deny = AclReasonAbuseHalt
-	if acl.allowsSponsorAttach(source, destination, host.id, now) {
+	if allowed(source, destination, host.id, now) {
 		t.Fatal("destination denial ignored")
 	}
 }

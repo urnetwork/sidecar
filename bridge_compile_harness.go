@@ -46,13 +46,13 @@ func (self *bridgeCompiler) harnessReach(caller, target Id) *bridge.BridgeRuleRe
 		expires = min(expires, limit)
 	}
 	if self.hasDocument && len(grant) == 0 {
-		// A private user rule may reach this same endpoint, never its
-		// management handler. The server checks the exact user anew.
-		rule := self.acl.enclaveLoginRule(self.aclLocal, source, destination, "agent", self.now)
-		if rule == nil {
-			rule = self.acl.enclaveLoginRule(self.aclLocal, source, destination, "root", self.now)
+		// The document's own ssh rule for either user reaches this
+		// endpoint. The server checks the exact user and purpose anew.
+		rule, err := self.acl.enclaveLoginRule(self.aclLocal, source, destination, "agent", nil, self.now)
+		if err != nil {
+			rule, err = self.acl.enclaveLoginRule(self.aclLocal, source, destination, "root", nil, self.now)
 		}
-		if rule == nil {
+		if err != nil {
 			return nil
 		}
 		if rule.expiresMs > 0 {

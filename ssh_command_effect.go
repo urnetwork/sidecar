@@ -7,8 +7,6 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
-	"errors"
-	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -23,52 +21,6 @@ import (
 
 // The only selector for a private command. An older receiver refuses it.
 const sshEffectRequest = "effect@ur.io"
-
-// No proof, changed authority or unresolved prior consumption.
-var ErrSshCommandRefused = errors.New("enclave SSH command refused")
-
-// A refusal whose reason the person reads: the enclave they named and
-// the proof it failed (DESIGN-COMPUTE 12.6). Every other refusal stays
-// the constant one, which tells its caller nothing of the target.
-type sshEnclaveRefusedError struct {
-	name  string
-	proof string
-	cause error
-}
-
-// What the person reads: the enclave that refused, and its reason.
-func (self *sshEnclaveRefusedError) Error() string {
-	return fmt.Sprintf("%v: enclave %s: %s", ErrSshCommandRefused, self.name, self.proof)
-}
-
-// Reads as a refused command, and as its cause.
-func (self *sshEnclaveRefusedError) Unwrap() []error {
-	return []error{ErrSshCommandRefused, self.cause}
-}
-
-// Names the enclave where err is a proof it failed, and is err elsewhere.
-func sshEnclaveRefusal(name string, err error) error {
-	refused := &sshEnclaveRefusedError{name: strings.TrimPrefix(name, "enclave:"), cause: err}
-	switch {
-	case errors.Is(err, errSshEnclaveHostKey):
-		refused.proof = "its host key is not the one registered for it"
-	case errors.Is(err, ErrEnclaveEvidenceInvalid), errors.Is(err, ErrEnclaveEvidenceRefused):
-		refused.proof = "it gave no valid evidence for this session"
-	default:
-		return err
-	}
-	return refused
-}
-
-// What a caller outside this package may read of err: the named refusal,
-// or the constant one.
-func sshEnclaveRefusalOf(err error, constant error) error {
-	var refused *sshEnclaveRefusedError
-	if errors.As(err, &refused) {
-		return refused
-	}
-	return constant
-}
 
 // The fields committed in the second signature. The transient digest
 // binds a user even on lookup, which never carries executable bytes.

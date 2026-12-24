@@ -15,8 +15,10 @@
 //	             only where its head turns that feature on (AclTeamStartDocumentFor), the marker lines never, so a Team
 //	             a release creates before a feature is on saves a document every reader compiles, as the compile
 //	             refuses the feature's forms until then: agent_repos' deposit of autogroup:member into every agent repo,
-//	             evs:kind:agent (QD-1433), which a Team narrows per agent; and listeners' rule, every client to
-//	             listener:* (DESIGN-COMPUTE §26.7), which a Team narrows by source, host or port
+//	             evs:kind:agent (QD-1433), which a Team narrows per agent; listeners' rule, every client to
+//	             listener:* (DESIGN-COMPUTE §26.7), which a Team narrows by source, host or port; and the ssh rule of
+//	             each member's devices to their own enclaves (§16.5), whose line names two features joined by a plus,
+//	             as ssh compiles under compute_policy and an enclave is admitted under enclaves
 //	approvers    a requests rule's approvers: 2 lights up on Team: ACL-M2-07's quorum counts k, and validation takes
 //	             it only under acl_approvers_two
 //	scope hosts  Q-TLS-3's <host>.<scope> and *.<scope> as dns: hosts, the matching tls/<port>/ names and
@@ -61,16 +63,29 @@ func AclTeamStartDocumentFor(features AuthFeature) []byte {
 	return document
 }
 
+// The features a block's marker names, joined by plus signs where its rules need several.
+func aclTeamStartBlockFeatures(names string) (AuthFeature, error) {
+	features := AuthFeature(0)
+	for _, name := range strings.Split(names, "+") {
+		feature, err := ParseAuthFeature(name)
+		if err != nil {
+			return 0, err
+		}
+		features |= feature
+	}
+	return features, nil
+}
+
 // source with each feature block kept or dropped for features: a block opens with a line "// +<feature>" and closes
-// with "// -<feature>", one feature's at a time; a marker naming no feature, a block opened twice or left open is an
-// error.
+// with "// -<feature>", one block at a time, kept only where every feature it names is on; a marker naming no feature,
+// a block opened twice or left open is an error.
 func aclTeamStartDocumentFor(source []byte, features AuthFeature) ([]byte, error) {
 	document := []byte{}
 	open := AuthFeature(0)
 	for _, line := range bytes.SplitAfter(source, []byte("\n")) {
 		marker := strings.TrimSpace(string(line))
 		if name, opens := strings.CutPrefix(marker, "// +"); opens {
-			feature, err := ParseAuthFeature(name)
+			feature, err := aclTeamStartBlockFeatures(name)
 			if err != nil || open != 0 {
 				return nil, fmt.Errorf("Team's starting document: a block %q opened inside another or naming no feature", marker)
 			}
@@ -78,14 +93,14 @@ func aclTeamStartDocumentFor(source []byte, features AuthFeature) ([]byte, error
 			continue
 		}
 		if name, closes := strings.CutPrefix(marker, "// -"); closes {
-			feature, err := ParseAuthFeature(name)
+			feature, err := aclTeamStartBlockFeatures(name)
 			if err != nil || feature != open {
 				return nil, fmt.Errorf("Team's starting document: a block %q closing none that is open", marker)
 			}
 			open = 0
 			continue
 		}
-		if open != 0 && features&open == 0 {
+		if features&open != open {
 			continue
 		}
 		document = append(document, line...)
