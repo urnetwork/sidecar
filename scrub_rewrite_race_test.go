@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"crypto/sha256"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -80,4 +81,70 @@ func TestRedactionKeepsThePartOfTheDeviceThatReplacedItWhole(t *testing.T) {
 	requireByThePhone("after it, on the device that made it", phone.record.Reader())
 	requireByThePhone("after it, on the other", laptop.record.Reader())
 	requireByThePhone("after it, in another process", laptop.cold().Reader())
+}
+
+// A writer that stopped between two pieces wrote its part again from the first, and one that shares a part twice writes
+// it twice. A pass that stops anywhere among their replacements leaves each copy whole, as it was or replaced, so the next
+// pass takes a value across the cut out of every one of them.
+func TestRedactionRewriteStoppedAmongAPartsCopies(t *testing.T) {
+	const value = "orchard-7f3a9c-north"
+	contents := []string{"it says " + value[:9], value[9:] + " at the end"}
+	for _, written := range [][]int{{0, 0, 1}, {0, 1, 0, 1}} {
+		for stop := 2; stop <= len(written); stop += 1 {
+			world := newTestRecordWorld(t)
+			laptop := world.shareDevice(1, nil)
+			world.admit(laptop.testRecordDevice)
+			if err := laptop.list.JoinKeysForTest(laptop.list); err != nil {
+				t.Fatal(err)
+			}
+			runId := sidecar.NewId()
+			world.runs.StartRun(runId)
+			for _, index := range written {
+				laptop.write(&sidecar.RecordDraft{
+					Kind: sidecar.RecordKindSessionBlob, Source: sidecar.RecordSourceObserved, RunId: &runId, Rides: true,
+					Body: testSharePieceOf(index, contents...),
+				})
+			}
+			replacements := 0
+			laptop.locks = func(body []byte) bool {
+				header, err := sidecar.ParseStoredRecordHeader(body)
+				if err != nil || sidecar.RecordKind(header.Header.GetKind()) != sidecar.RecordKindRedacted {
+					return false
+				}
+				replacements += 1
+				return replacements == stop
+			}
+			laptop.redact(value)
+			stopped := false
+			for range 4 {
+				if stopped = errors.Is(laptop.attempt(1), sidecar.ErrRedactionVaultUnavailable); stopped {
+					break
+				}
+			}
+			if !stopped || laptop.done() {
+				t.Fatalf("pieces %v: no pass stopped at replacement %d", written, stop)
+			}
+			// the last copy, which a node names, and in the second case the one before it
+			copies := func(when string) {
+				t.Helper()
+				pieces := laptop.pieces()
+				for end := len(pieces); 2 <= end; end -= 2 {
+					first, second := testSharePiece(t, pieces[end-2]), testSharePiece(t, pieces[end-1])
+					sum := sha256.Sum256(append(append([]byte{}, first.GetContent()...), second.GetContent()...))
+					if string(first.GetPartSha256()) != string(sum[:]) || string(second.GetPartSha256()) != string(sum[:]) {
+						t.Fatalf("pieces %v stopped at %d, %s: the copy that ends at %d reads %q and %q", written, stop, when, end, first.GetContent(), second.GetContent())
+					}
+				}
+			}
+			copies("before the next pass")
+			if err := laptop.attempt(4); err != nil || !laptop.done() {
+				t.Fatalf("pieces %v stopped at %d: the redaction ends as %+v: %v", written, stop, laptop.progress(), err)
+			}
+			copies("once it is done")
+			for _, held := range []string{value, value[:9], value[9:]} {
+				world.requireGone(held, laptop)
+			}
+			testShareAlarms(t, laptop.testRecordDevice)
+		}
+	}
 }

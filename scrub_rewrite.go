@@ -637,6 +637,38 @@ func (self *scrubRewritePart) first() Id {
 	return first
 }
 
+// The part's pieces as they are replaced together, one unit for each time its writer wrote it whole, since a pass may stop
+// before any of them. A writer that stopped between two pieces wrote the part again from the first: what it left goes with
+// the last unit and before the pieces of it, which alone make that one whole, so a pass that stops among them leaves the
+// part as it was.
+func (self *scrubRewritePass) copiesOf(part *scrubRewritePart) [][]Id {
+	if part.count == 1 {
+		// each stands by itself
+		return [][]Id{part.entries[0]}
+	}
+	whole := len(part.entries[0])
+	for index, ids := range part.entries {
+		// the newest first
+		slices.SortFunc(ids, func(a Id, b Id) int {
+			return cmp.Or(cmp.Compare(self.rows[b].seq, self.rows[a].seq), a.Cmp(b))
+		})
+		whole = min(whole, len(part.entries[index]))
+	}
+	units, left := [][]Id{}, []Id{}
+	for copyIndex := range whole {
+		unit := []Id{}
+		for index := range part.count {
+			unit = append(unit, part.entries[index][copyIndex])
+		}
+		units = append(units, unit)
+	}
+	for index := range part.count {
+		left = append(left, part.entries[index][whole:]...)
+	}
+	units[whole-1] = append(left, units[whole-1]...)
+	return units
+}
+
 // Whether no piece of the part was read at one of its places.
 func (self *scrubRewritePart) lacks() bool {
 	return len(self.entries) < self.count
@@ -797,23 +829,26 @@ func (self *scrubRewritePass) rewriteParts() (map[[sha256.Size]byte]*protocol.Se
 		clean = clean[:harnessCutAtRune(string(clean), min(len(clean), part.count*limit))]
 		sum := sha256.Sum256(clean)
 		step := max(1, (len(clean)+part.count-1)/part.count)
-		jobs := []*scrubRewriteJob{}
-		for index, ids := range part.entries {
-			piece := &protocol.SessionBlobBody{
+		bodies := [][]byte{}
+		for index := range part.count {
+			body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.SessionBlobBody{
 				PartSha256: sum[:], Index: uint32(index), Count: uint32(part.count),
 				Content: clean[min(index*step, len(clean)):min((index+1)*step, len(clean))],
-			}
-			body, err := proto.MarshalOptions{Deterministic: true}.Marshal(piece)
+			})
 			if err != nil {
 				return nil, err
 			}
-			for _, id := range ids {
-				jobs = append(jobs, &scrubRewriteJob{row: self.rows[id], body: body})
-			}
+			bodies = append(bodies, body)
 		}
-		// one unit, however many pieces a batch takes: a part stands replaced once all of them were written together
-		if err := self.replace(jobs, nil); err != nil {
-			return nil, err
+		for _, unit := range self.copiesOf(part) {
+			jobs := []*scrubRewriteJob{}
+			for _, id := range unit {
+				jobs = append(jobs, &scrubRewriteJob{row: self.rows[id], body: bodies[self.pieces[id].index]})
+			}
+			// one unit, however many pieces a batch takes: a part stands replaced once one of each was written with it
+			if err := self.replace(jobs, nil); err != nil {
+				return nil, err
+			}
 		}
 		moved[part.sha256] = &protocol.SessionPart{Sha256: sum[:], Size: uint64(len(clean))}
 	}

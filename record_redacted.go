@@ -504,6 +504,8 @@ type recordRewriteRow struct {
 	tipId  Id
 	kind   RecordKind
 	state  RecordEntryState
+	// the entry's own place in its writer's chain
+	seq uint64
 	// the entry's writer, its run and its writer's time
 	writerId   Id
 	runId      Id
@@ -542,7 +544,7 @@ func (self *RecordReader) rewriteRows(logId Id) []*recordRewriteRow {
 		sourceLogId, merged := entry.SourceLogId()
 		whole := &protocol.ContentRef{RepoId: sourceLogId.Bytes(), ObjectId: entry.EntryId.Bytes(), Commitment: bytes.Clone(header.GetBodyCommitment())}
 		row := &recordRewriteRow{
-			rootId: entry.EntryId, tipId: entry.EntryId, kind: entry.Kind(), state: entry.State,
+			rootId: entry.EntryId, tipId: entry.EntryId, kind: entry.Kind(), state: entry.State, seq: header.GetSeq(),
 			writerId: recordIdOf(header.GetWriterSidecarId()), timeMillis: header.GetTimeMillis(), original: whole,
 			tipWriterId: recordIdOf(header.GetWriterSidecarId()), tipSeq: header.GetSeq(), tipTimeMillis: header.GetTimeMillis(),
 			tipPushTimeMillis: entry.PushTimeMillis,
