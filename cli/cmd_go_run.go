@@ -9,7 +9,7 @@
 //
 // An agent's program runs one in that agent's own run, with what the agent may do. It sees no review and answers nothing.
 
-package main
+package cli
 
 import (
 	"context"

@@ -91,6 +91,19 @@ func urHelperPath(name string) string {
 	return filepath.Join(directory, name)
 }
 
+// The folder of the Go compiler that the app ships: go-apps in urHelperDirectory, or beside the app's own program.
+func urInAppGoAppsFolder() (string, error) {
+	directory := urHelperDirectory()
+	if directory == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		directory = filepath.Dir(executable)
+	}
+	return filepath.Join(directory, "go-apps"), nil
+}
+
 // The window that the system's password prompt belongs to, 0 for none.
 func urPromptWindow() uint64 {
 	if args := urInAppArgs.Load(); args != nil && args.PromptWindow != nil {

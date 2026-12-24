@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur go run, ls, stop and permissions (cmd_go_run.go) over a stand-in for the daemon's goapps.* methods, whose own tests
 // are the core's.
