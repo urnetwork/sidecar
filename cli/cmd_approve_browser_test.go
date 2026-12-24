@@ -102,11 +102,15 @@ func TestApproveBrowserComparesSafetyAndSignsOnlyAfterTerminalYes(t *testing.T) 
 func TestApproveBrowserSaysASignedActGoesAgain(t *testing.T) {
 	target := sidecar.NewId()
 	lost := fmt.Errorf("%w: %w", sidecar.ErrSidecarActPending, errors.New("sidecar api POST /network/config/delta refused: 502"))
-	results := make(chan error, 1)
+	results := make(chan error, 3)
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, method := range []*sidecar.DaemonMethod{
 			{Name: urMethodBrowserPreview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return &sidecar.BrowserAdmissionPreview{SafetyNumber: strings.Repeat("123456", 10), NetworkId: sidecar.NewId(), MemberId: sidecar.NewId()}, nil
+				var args urBrowserAdmission
+				if err := decodeUrParams(call, &args); err != nil {
+					return nil, err
+				}
+				return &sidecar.BrowserAdmissionPreview{Terms: args.Terms, SafetyNumber: strings.Repeat("123456", 10), NetworkId: sidecar.NewId(), MemberId: sidecar.NewId()}, nil
 			}},
 			{Name: urMethodBrowserConfirm, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				return newUrBrowserConfirmReply(<-results)
@@ -132,7 +136,7 @@ func TestApproveBrowserSaysASignedActGoesAgain(t *testing.T) {
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
 		exit := cli.main(t.Context(), []string{"ur", "approve", "browser", target.String()})
 		if exit != row.exit || !strings.Contains(stdout.String(), row.said) || strings.Contains(stdout.String(), row.unsaid) {
-			t.Errorf("%v: exit %d, %q, %q", row.err, exit, stdout, stderr)
+			t.Fatalf("%v: exit %d, %q, %q", row.err, exit, stdout, stderr)
 		}
 	}
 }

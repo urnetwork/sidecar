@@ -50,7 +50,7 @@ func (self *CloudWizard) claimDelete(stackId Id) (func(), error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	switch {
-	case self.creating != nil && *self.creating == stackId:
+	case self.creating != nil && *self.creating == stackId, self.creates[stackId].running:
 		return nil, cloudRefusal(CloudCodeConflict, "the stack is being made or started: delete it once that has stopped")
 	case self.deletes[stackId]:
 		return nil, cloudRefusal(CloudCodeConflict, "the stack is being deleted")
@@ -106,6 +106,11 @@ func (self *CloudWizard) BeginCreate(ctx context.Context, params *CloudCreatePar
 // A new stack's durable id precedes the first step. Only the setup of the run belongs to the request. A caller
 // that gave neither an id nor a background runner still waits for its result as Create always has.
 func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, launch func(run func(context.Context)) bool) (*CloudCreateResult, error) {
+	if launch != nil && params != nil {
+		if result, behind, err := self.createBehind(ctx, params, launch); behind {
+			return result, err
+		}
+	}
 	select {
 	case self.createGate <- struct{}{}:
 	case <-ctx.Done():
@@ -172,6 +177,123 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 		return nil, context.Canceled
 	}
 	return &CloudCreateResult{Record: initial, Running: true}, nil
+}
+
+// Marks stackId's create as running, unless it is, and answers its progress before: refused while the stack is being
+// deleted, as claimCreate, for a create that does not hold the gate yet.
+func (self *CloudWizard) beginCreate(stackId Id) (cloudCreateProgress, bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.deletes[stackId] {
+		return cloudCreateProgress{}, false, cloudRefusal(CloudCodeConflict, "the stack is being deleted")
+	}
+	progress := self.creates[stackId]
+	if progress.running {
+		return progress, false, nil
+	}
+	self.creates[stackId] = cloudCreateProgress{running: true}
+	return progress, true, nil
+}
+
+// A create the caller leaves to launch, of a stack it names. It answers from the stack's record at once and its steps
+// wait for their turn in the background: a VM's first boot takes minutes, and a caller held for the turn of another
+// stack's create gives up on the device long before (SCOPE-5: the app told the person that no daemon answers). behind is
+// false for a call that waits for its own result, and for a restart or an update of a stack whose create still runs.
+func (self *CloudWizard) createBehind(ctx context.Context, params *CloudCreateParams, launch func(run func(context.Context)) bool) (result *CloudCreateResult, behind bool, err error) {
+	named := params.NewStackId
+	if named == nil {
+		named = params.StackId
+	}
+	if named == nil {
+		return nil, false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, true, err
+	}
+	stackId := *named
+	before, claimed, err := self.beginCreate(stackId)
+	if err != nil {
+		return nil, true, err
+	}
+	if !claimed {
+		if params.restart || params.update || params.NewStackId != nil {
+			return nil, false, nil
+		}
+		read, err := self.args.Stacks.Read(ctx, stackId)
+		if err != nil {
+			return nil, true, err
+		}
+		if read.Record == nil {
+			return nil, true, cloudRefusal(CloudCodeUnknownStack, "no such stack")
+		}
+		return &CloudCreateResult{Record: read.Record, Running: true}, true, nil
+	}
+	launched := false
+	defer func() {
+		if !launched {
+			self.setCreateProgress(stackId, before)
+		}
+	}()
+	if params.NewStackId == nil && before.direct {
+		return nil, false, nil
+	}
+	read, err := self.prepareCreate(ctx, params)
+	if err != nil {
+		return nil, true, err
+	}
+	if read.Record.Step == CloudStepDesignate {
+		return &CloudCreateResult{Record: read.Record}, true, nil
+	}
+	signIn := func() *CloudSignInStart {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.signIns[before.signInId]
+	}()
+	if signIn != nil && self.args.Now().Before(time.UnixMilli(signIn.ExpiresMs)) {
+		return &CloudCreateResult{Record: read.Record, Pending: CloudPendingSignIn, SignIn: signIn}, true, nil
+	}
+	initial := cloneCloudStackRecord(read.Record)
+	launched = launch(func(owner context.Context) {
+		result, err := self.runCreateInTurn(owner, read)
+		stopped := cloudCreateProgress{}
+		if err != nil {
+			stopped.code, stopped.message = cloudProgressError(err)
+		} else {
+			stopped.pending = result.Pending
+			if result.SignIn != nil {
+				stopped.signInId = result.SignIn.SignInId
+			}
+		}
+		self.setCreateProgress(stackId, stopped)
+	})
+	if !launched {
+		return nil, true, context.Canceled
+	}
+	return &CloudCreateResult{Record: initial, Running: true}, true, nil
+}
+
+// runCreate once no other create runs. A record that waited is read again, for another device may have deleted the stack.
+func (self *CloudWizard) runCreateInTurn(ctx context.Context, read *CloudStackRead) (*CloudCreateResult, error) {
+	select {
+	case self.createGate <- struct{}{}:
+	default:
+		select {
+		case self.createGate <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		again, err := self.args.Stacks.Read(ctx, read.Record.StackId)
+		if err == nil && again.Record == nil {
+			err = cloudRefusal(CloudCodeUnknownStack, "no such stack")
+		}
+		if err != nil {
+			<-self.createGate
+			return nil, err
+		}
+		read = again
+	}
+	defer func() { <-self.createGate }()
+	return self.runCreate(ctx, read)
 }
 
 // The record and VM state. Read the running mark first so a step finishing during the read may cause one more

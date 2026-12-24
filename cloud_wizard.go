@@ -106,7 +106,8 @@ type CloudWizard struct {
 	settings *CloudSettings
 	network  cloudWizardNetwork
 
-	// One create at a time. A waiting control call can leave before the current step ends.
+	// One create at a time. A waiting control call can leave before the current step ends, and one the caller leaves to
+	// the background (createBehind) doesn't wait: its run does.
 	createGate chan struct{}
 
 	stateLock sync.Mutex
