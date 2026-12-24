@@ -20,7 +20,7 @@ func (self *EvsClient) gitHostStoreDirectory(url string) string {
 }
 
 // None: see gitDirectory.
-func (self *Sidecar) workspaceDirectory() string {
+func (self *SidecarInstance) workspaceDirectory() string {
 	return ""
 }
 

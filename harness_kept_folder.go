@@ -20,6 +20,8 @@ import (
 // One act in a kept folder: a save by the device, or what a person asked for.
 type harnessKeptAct struct {
 	cancel context.CancelFunc
+	// What the folder's lock file says: on Windows nobody else can read one that is held. Nil until the act has it.
+	mark *harnessFolderMark
 	// Closed once the act left the folder.
 	done chan struct{}
 }
@@ -60,6 +62,23 @@ func (self *harnessKept) leave(name string) {
 	delete(self.acts, name)
 	act.cancel()
 	close(act.done)
+}
+
+// Says what the lock file of the folder an act has taken says.
+func (self *harnessKept) marked(name string, mark harnessFolderMark) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.acts[name].mark = &mark
+}
+
+// What the lock file of a folder in an act says, nil for one in none.
+func (self *harnessKept) mark(name string) *harnessFolderMark {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if act := self.acts[name]; act != nil {
+		return act.mark
+	}
+	return nil
 }
 
 // Whether a folder is in an act now, and whether its save was refused for good.
@@ -296,6 +315,7 @@ func (self *Harness) openKept(ctx context.Context, sweep *harnessFolderSweep, na
 		}
 		return ctx, nil, nil, err
 	}
+	self.kept.marked(name, lock.mark)
 	workspace := openedHarnessWorkspace(args, hostPath, root, lock)
 	return ctx, workspace, func() {
 		// nothing where it was removed
@@ -358,7 +378,10 @@ func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
 		return kept, nil
 	}
 	for _, name := range sweep.names(ctx) {
-		mark, err := sweep.mark(name)
+		mark, err := self.kept.mark(name), error(nil)
+		if mark == nil {
+			mark, err = sweep.mark(name)
+		}
 		if err != nil || !sweep.keeps(name, mark) {
 			continue
 		}
@@ -496,24 +519,4 @@ func (self *Harness) DeleteKeptFolder(ctx context.Context, name string, origin S
 	}
 	self.foldersRemoved(ctx)
 	return nil
-}
-
-// Of the folders this device has in its network, open sessions' and kept ones, how many hold work that isn't saved and
-// that a sign-out here deletes. One that can't be read counts.
-func (self *Harness) UnsavedSessionCount(ctx context.Context) (int, error) {
-	sweep := self.folderSweep(false)
-	if sweep == nil {
-		return 0, nil
-	}
-	count := 0
-	for _, name := range sweep.names(ctx) {
-		mark, err := sweep.mark(name)
-		if err != nil || mark.Going || mark.Instance != sweep.owners.owner.Instance || mark.Device == "" || mark.Device != sweep.owners.owner.Device {
-			continue
-		}
-		if mark.Kept || self.workspaceUnsaved(ctx, filepath.Join(sweep.parent, name), mark.MadeMs/1000) {
-			count += 1
-		}
-	}
-	return count, ctx.Err()
 }

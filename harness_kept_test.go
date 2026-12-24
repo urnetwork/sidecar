@@ -149,9 +149,6 @@ func TestHarnessKeptSavedOnceOnline(t *testing.T) {
 	if row := *held.Repositories[0]; row != (HarnessKeptRepository{Directory: "work", Remote: kept.remote(), CommitCount: 1, Way: HarnessKeptSaves}) {
 		t.Errorf("%+v", row)
 	}
-	if count, err := kept.world.harness.UnsavedSessionCount(t.Context()); err != nil || count != 1 {
-		t.Errorf("a sign-out would delete %d sessions' work: %v", count, err)
-	}
 	// each try waits for the next one, and nothing is given up
 	for range 3 {
 		select {
@@ -253,9 +250,6 @@ func TestHarnessKeptOfEarlierStarts(t *testing.T) {
 		if len(folder.Repositories) != 1 || folder.Repositories[0].CommitCount != 1 || folder.Repositories[0].Way != HarnessKeptStays || folder.RunId != (Id{}) {
 			t.Errorf("%s: %+v", name, folder)
 		}
-	}
-	if count, err := harness.UnsavedSessionCount(ctx); err != nil || count != 1 {
-		t.Errorf("a sign-out here would delete %d: %v", count, err)
 	}
 	harness.kept.interrupt()
 

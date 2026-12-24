@@ -30,7 +30,7 @@ func EvsGitDirectory(state string, networkId Id) string {
 // The directory the network's git repositories sit in under the instance's state, "" where its store is not the OS
 // backend, as a test's memory store is not.
 func (self *Sidecar) gitDirectory(networkId Id) string {
-	directory := self.stateDirectory()
+	directory := self.instance.stateDirectory()
 	if directory == "" {
 		return ""
 	}
@@ -39,7 +39,7 @@ func (self *Sidecar) gitDirectory(networkId Id) string {
 
 // <state>/workspaces: where agents' workspaces are, of every network of the instance (HarnessArgs.WorkspaceState). ""
 // as for gitDirectory.
-func (self *Sidecar) workspaceDirectory() string {
+func (self *SidecarInstance) workspaceDirectory() string {
 	directory := self.stateDirectory()
 	if directory == "" {
 		return ""
@@ -47,12 +47,13 @@ func (self *Sidecar) workspaceDirectory() string {
 	return filepath.Join(directory, "workspaces")
 }
 
-// <state> on the disk, "" where the instance's store is not the OS backend, as a test's memory store is not.
-func (self *Sidecar) stateDirectory() string {
-	if self.instance == nil {
+// <state> on the disk, "" where the instance's store is not the OS backend, as a test's memory store is not, and for
+// no instance.
+func (self *SidecarInstance) stateDirectory() string {
+	if self == nil {
 		return ""
 	}
-	backend, ok := self.instance.backend.(*osStoreBackend)
+	backend, ok := self.backend.(*osStoreBackend)
 	if !ok || !filepath.IsAbs(backend.directory) {
 		return ""
 	}
