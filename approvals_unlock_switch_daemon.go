@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 // The admins' switch for approving with a computer's own unlock, over ur daemon (acl_unlock_switch.go; owner decisions
 // 1151, 1209), for the page where a Team's rules are changed:
