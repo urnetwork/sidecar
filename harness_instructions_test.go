@@ -428,22 +428,30 @@ func TestHarnessStandingInstructionsReadConfigMovesOn(t *testing.T) {
 	}
 }
 
-// A path conflict may retry only while the authorization pin that admitted the
-// edit still owns it. The conflicting version is the only committed change.
+// Within one attempt a path conflict retries only while the authorization pin that admitted the edit still owns it. Once
+// the pin is gone the edit starts over whole: judged again, and signed under the pin that stands, over the version that won.
 func TestHarnessStandingInstructionsCasAuthorityChanges(t *testing.T) {
 	world, server := newTestSafetyApprovalWriter(t, `{"version":1,"instructions":"old"}`)
 	oldVersion, _ := world.vault.head()
+	oldPin := world.core.MemberReplica().Config().State().Pin()
 	server.onPush = func(statement *EvsStatement) {
 		if len(server.postedStatements) == 1 {
 			world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"instructions":"old","other":true}`)})
 			world.config.admitMemberDevice("new member during instruction edit")
+			return
+		}
+		if auth := statement.Push.GetAuth(); proto.Equal(auth, oldPin) || !proto.Equal(auth, world.core.MemberReplica().Config().State().Pin()) {
+			t.Errorf("the edit started over under the pin %v, after %v", auth, oldPin)
 		}
 	}
-	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "stale"); !errors.Is(err, ErrHarnessConfigUnavailable) {
-		t.Fatalf("the edit retried after losing its authorization pin: %v", err)
+	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new"); err != nil {
+		t.Fatalf("the edit after losing its authorization pin: %v", err)
 	}
-	if version, _ := world.vault.head(); version != oldVersion+1 || len(server.postedStatements) != 1 {
+	if version, _ := world.vault.head(); version != oldVersion+2 || len(server.postedStatements) != 2 {
 		t.Fatalf("version %d after %d, %d pushes", version, oldVersion, len(server.postedStatements))
+	}
+	if text, _ := testHarnessConfigText(t, world); !strings.Contains(text, `"other":true`) || !strings.Contains(text, `"instructions":"new"`) {
+		t.Fatalf("the edit that started over left %s", text)
 	}
 }
 

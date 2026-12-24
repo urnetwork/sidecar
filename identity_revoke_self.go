@@ -205,19 +205,33 @@ func (self *Sidecar) revocationUnverified(generation int64) {
 	self.emitEvent(SidecarEvent{Kind: SidecarEventRefused, Generation: generation})
 }
 
+// Whether a local store holds the network's log (owner decision 816), so that api holds none of it. Nil in a build with no
+// store.
+var sidecarLogHeldLocally func(sidecar *Sidecar) bool
+
 // What follows api's confirmed refusal of generation's credential byJwt: whether this device was removed. Its follower
 // may have lost the race with the entry that removes it, and it holds no other credential to read the log by, so the
 // device asks for the log once more with the refused one, whose refusal carries that entry and nothing else. A removal
 // that verifies is Revoked(signed); a claim that does not is Unenrolled(refused) with the alarm; a refusal with no claim
-// leaves the state as the refusal made it. Off the caller's goroutine, until api answered or the check's time is up.
-func (self *Sidecar) checkRemoval(generation int64, byJwt string) {
+// leaves the state as the refusal made it. Off the caller's goroutine, until api answered or the check's time is up. api
+// holds no entry of a log a device's own store holds, so it is not asked for one, and the refusal says all it can. The
+// answer is closed once the check has ended, nil where api was not asked.
+func (self *Sidecar) checkRemoval(generation int64, byJwt string) <-chan struct{} {
 	identity := self.currentIdentity()
 	if identity == nil || byJwt == "" {
-		return
+		return nil
+	}
+	if sidecarLogHeldLocally != nil && sidecarLogHeldLocally(self) {
+		if authorityRemoved(self.authority(), identity.SidecarId) {
+			self.enterRevoked(generation)
+		}
+		return nil
 	}
 	settings := self.settings.TokenRefreshSettings
 	api := self.sidecarApi.withByJwt(byJwt)
+	ended := make(chan struct{})
 	go func() {
+		defer close(ended)
 		ctx, cancel := context.WithTimeout(self.ctx, settings.RemovalCheckTimeout)
 		defer cancel()
 		for {
@@ -232,6 +246,7 @@ func (self *Sidecar) checkRemoval(generation int64, byJwt string) {
 			}
 		}
 	}()
+	return ended
 }
 
 // One question of checkRemoval's; false while api did not answer or no verified state stands to judge its answer by.

@@ -204,6 +204,38 @@ func TestARefusalWithNoRemovalStaysARefusal(t *testing.T) {
 	}
 }
 
+// A network whose log a device's own store holds: api has no entry of it, so a refused device asks it nothing, whether the
+// store in use is known from this start or only from the record of the one before. It is gone like any refused device.
+func TestARefusedDeviceAsksApiForNoLogOfALocalStore(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		removed := newTestRemovedDevice(t)
+		if local {
+			holderId := removed.net.owner.sidecarId
+			if err := removed.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+				record.LastMode, record.StoreInUse = string(StorageModeNetwork), &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: &holderId}
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, tracked := range []bool{false, true} {
+			if tracked {
+				removed.sidecar.RefreshCurrentStore()
+			}
+			before, _ := removed.asked.Get()
+			ended := removed.sidecar.checkRemoval(removed.sidecar.lifecycleGeneration(), testByJwt)
+			if local != (ended == nil) {
+				t.Errorf("a local store %v, tracked %v: api asked %v", local, tracked, ended != nil)
+			}
+			if ended != nil {
+				<-ended
+			}
+			if count, _ := removed.asked.Get(); local != (count == before) {
+				t.Errorf("a local store %v, tracked %v: api was asked for the log %d times", local, tracked, count-before)
+			}
+		}
+	}
+}
+
 // The follower's own read meets the refusal first: the log takes the removal there, with no second question.
 func TestAFollowersRefusedReadTakesTheRemoval(t *testing.T) {
 	removed := newTestRemovedDevice(t)
