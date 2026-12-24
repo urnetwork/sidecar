@@ -8782,13 +8782,15 @@ A drop refused after resolve keeps its rows; a void record outranks them. The fi
 
 ```text
 DropOf(V):
-  0  drops/<repo>/_ absent (a GET cached 5 s, as repo/ is): none. A repo that never had a drop pays this alone
+  0  drops/<repo>/_ absent (a GET cached 5 s, as repo/ is) and no bit-5 entry in the ref's window: none. A repo
+     that never had a drop pays this alone. With such an entry, 1 with an empty table: the repo's first append was
+     lost, or waits for a sure clock
   1  live drops, newest first: each table entry on V's ref in state pending, executing, held, done or observed
      with version > u(V), and each bit-5 entry of the ref's window the table lacks (its DropSink append is
      made again): Covers(body, e(V), t(V), k(V))  ->  that drop
   2  each list file of the repo: bloom, then index, then one range read of 128 rows (4,480 B): a row with h(V)
      whose drop has no void record  ->  that drop
-  3  none
+  3  none; for a V that came to this store as zeros (11.13's re-seed row), 503, the DROP being in no table yet
 state(V, d):  d pending and evs's clock before d.not_before_ms: drop_pending; else dropped
 ```
 

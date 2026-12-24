@@ -135,3 +135,34 @@ func (self *moveRacingTransport) RoundTrip(request *http.Request) (*http.Respons
 	}
 	return self.next.RoundTrip(request)
 }
+
+// A store whose first drop table was never written, its append lost or waiting for a clock it can trust, answers the
+// versions that came to it as dropped all the same, the head's window naming the DROP.
+func TestMovedDroppedVersionsReadAsDroppedWithoutTheirTable(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	preview := world.historyAndPreview()
+	world.dropAndWriteOn(preview)
+	mirror := world.moveMirror()
+	if _, err := mirror.SyncMigrationForTest(world.ctx); err != nil {
+		t.Fatalf("the copy: %v", err)
+	}
+	next := world.nextSite(t)
+	if result, err := next.repo.ReplayMigrationForTest(next.ctx, mirror.Store()); err != nil || !result.Whole() {
+		t.Fatalf("the replay: %+v, %v", result, err)
+	}
+	cluster, err := next.host.Blobs.Cluster("meta-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cluster.Delete(next.ctx, DropsKey(next.repoId)); err != nil {
+		t.Fatal(err)
+	}
+	next.clock.Advance(DefaultDropSettings().TableCacheTtl)
+	for version := uint64(1); version <= 3; version += 1 {
+		var content bytes.Buffer
+		_, err := next.repo.ReadVersion(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, &content)
+		if !errors.Is(err, sidecar.ErrEvsDropped) || content.Len() != 0 {
+			t.Errorf("version %d reads %d bytes: %v", version, content.Len(), err)
+		}
+	}
+}
