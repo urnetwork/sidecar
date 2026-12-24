@@ -142,6 +142,29 @@ func TestSmtpSenderOutcomesReachTheResult(t *testing.T) {
 	}
 }
 
+// A reply the edge refused is failed with an account in the sender's mailbox: from a burner whose word the edge screens it
+// names the way out, a new address, and from any other address it says who refused.
+func TestSmtpSenderSaysWhenABurnersWordIsRefused(t *testing.T) {
+	const remedy = "ur burner rotate"
+	for from, named := range map[string]bool{"shop@apple-4821.n1.root.example": true, "shop@otter-4821.n1.root.example": false, "alice@n1.root.example": false} {
+		edgeSettings := sidecartest.DefaultStubSmtpEdgeSettings()
+		edgeSettings.Code = protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED
+		world := newTestSenderWorld(t, &testSenderOptions{edge: edgeSettings})
+		message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+		message.Message = bytes.Replace(message.Message, []byte("alice@n1.root.example"), []byte(from), 1)
+		if from != "alice@n1.root.example" {
+			message.Flags = sidecar.SmtpFlagBurner
+		}
+		if outcome := testDomainOutcome(t, world.send(message), testTlsDomain); outcome.Outcome != sidecar.SmtpOutcomeFailed {
+			t.Errorf("%s: %+v", from, outcome)
+		}
+		dsns := world.mailbox.Dsns()
+		if len(dsns) != 1 || bytes.Contains(dsns[0].Dsn, []byte(remedy)) != named || bytes.Contains(dsns[0].Dsn, []byte("edge refused this send")) == named {
+			t.Errorf("%s's account: %s", from, testDsnText(dsns))
+		}
+	}
+}
+
 // A host with no ready key set only queues: no dial, no or/, nothing else.
 func TestSmtpSenderWithNoProverQueues(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
