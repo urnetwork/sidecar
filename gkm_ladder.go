@@ -10,7 +10,8 @@
 //	            newer one it can open reaches it through the links
 //	first wrap  a repo this device holds nothing of: the group gkm's newest GroupForm names, with the moved form's
 //	            signature and ladder verified when it carries another log's history. The newest gen/ names the repo
-//	            and is opened only by a delivery to this device's own ReaderKey
+//	            and is opened only by a delivery to this device's own ReaderKey. A repo gkm has no placement of yet is
+//	            asked for again a few seconds later (followUnplaced)
 //	walk        RK_{g-1} from RK_g's GenLink, whose AAD carries g's cause, accepted only against gen/<g-1>'s C,
 //	            which gen/<g> names as its parent: each link is authenticated by the newer verified generation, and
 //	            each gen/<k> below is held to its signer's key, so its cause, pin and time are its rotator's. A wrong
@@ -30,6 +31,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"google.golang.org/protobuf/proto"
 
@@ -238,6 +240,13 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 		return fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
 	}
 	signedForm, err := client.serviceForm(ctx, self.repoId, Id{})
+	if IsGkmStatus(err, http.StatusNotFound) {
+		// a reader hears of a RepoCreate ahead of its creator's PUT, and gkm keeps the 404 it read then for some seconds
+		// (§11.8), so this says that nothing is there yet, or not to this gkm. It is not errGkmGroupUnformed, which says
+		// that nothing was ever sealed to the repo
+		client.followUnplaced(self.repoId)
+		return fmt.Errorf("%w: gkm has no placement of the repo yet: %w", ErrGkmKeyMissing, err)
+	}
 	if err != nil {
 		return err
 	}
