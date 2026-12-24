@@ -12,6 +12,8 @@
 //	progress {phase, doneCount, totalCount} → nothing
 //	fetch    {url, maxByteCount} → {} + what the address gave, or {missing} where it has nothing, or {message}
 //	tool     {arguments, files, outputs} + the files' bytes → {exitCode, files} + stdout, stderr and the outputs, or {message}
+//	kept     {name} → {} + what an earlier build left under this name, or {missing}
+//	keep     {name} + bytes → nothing
 //	end      {goVersion, modules, files} + the .wasm file and the changed files, or {faults}, or {missingModules, message},
 //	         or {message} → nothing
 //
@@ -25,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"slices"
@@ -55,6 +58,9 @@ type messageHead struct {
 	Url          string `json:"url,omitempty"`
 	MaxByteCount int64  `json:"maxByteCount,omitempty"`
 	Missing      bool   `json:"missing,omitempty"`
+
+	// of what one build leaves for the next
+	Name string `json:"name,omitempty"`
 
 	Arguments []string `json:"arguments,omitempty"`
 	Outputs   []string `json:"outputs,omitempty"`
@@ -166,6 +172,46 @@ func (hostToolRunner) RunTool(ctx context.Context, call *goapp.ToolCall) (*goapp
 	return result, nil
 }
 
+// See goapp.ModuleStore and goapp.CompileCache. The page Worker keeps both in memory while ur.io is open, so that a second
+// build downloads and compiles only what is new. A build does without them where it can't.
+type hostKeep struct {
+	ctx context.Context
+}
+
+func (self hostKeep) kept(name string) ([]byte, bool) {
+	head, _, content, err := ask(self.ctx, buildKept, &messageHead{Name: name}, nil)
+	if err != nil || head.Missing {
+		return nil, false
+	}
+	return content, true
+}
+
+func (self hostKeep) keep(name string, content []byte) {
+	// nobody waits for this answer
+	startCall(buildKeep, encodeMessage(&messageHead{Name: name}, content))
+}
+
+func (self hostKeep) GetCompiled(key string) ([]byte, bool) {
+	return self.kept("compiled/" + key)
+}
+
+func (self hostKeep) PutCompiled(key string, archive []byte) {
+	self.keep("compiled/"+key, archive)
+}
+
+func (self hostKeep) ReadModuleFile(_ context.Context, name string) ([]byte, error) {
+	content, ok := self.kept("modules/" + name)
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", name, fs.ErrNotExist)
+	}
+	return content, nil
+}
+
+func (self hostKeep) WriteModuleFile(_ context.Context, name string, content []byte) error {
+	self.keep("modules/"+name, content)
+	return nil
+}
+
 func build(ctx context.Context) (*messageHead, []byte, error) {
 	begun, contents, _, err := ask(ctx, buildBegin, &messageHead{}, nil)
 	if err != nil {
@@ -184,6 +230,7 @@ func build(ctx context.Context) (*messageHead, []byte, error) {
 	}
 	result, err := goapp.Build(ctx, &goapp.BuildArgs{
 		Toolchain: toolchain, Runner: hostToolRunner{}, Source: source, Fetcher: hostFetcher{}, AddModules: begun.AddModules,
+		Store: hostKeep{ctx: ctx}, Cache: hostKeep{ctx: ctx},
 		Progress: func(progress goapp.BuildProgress) {
 			// nobody waits for this answer
 			startCall(buildProgress, encodeMessage(&messageHead{Phase: progress.Phase, DoneCount: progress.DoneCount, TotalCount: progress.TotalCount}, nil))
