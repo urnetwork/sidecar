@@ -5,6 +5,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,5 +76,24 @@ func TestStorageMigrateRunRetriesTheKeysThatWait(t *testing.T) {
 	cancel()
 	if err := newRun(time.Hour, 2*time.Hour).retryKeys(ctx, waitsUntil(100)); !errors.Is(err, context.Canceled) || tries != 0 {
 		t.Fatalf("the run's end: %d tries, %v", tries, err)
+	}
+}
+
+// A run asks for a moved repo's deliveries again and again, and they may wait for different reasons: the log gets each of
+// them once, and those of another repo beside them.
+func TestGkmLogsOnceWhyAMovedReposKeysWait(t *testing.T) {
+	lines := []string{}
+	client := &GkmGroupClient{log: &testToldLog{Logger: NewNoopLogger(), told: func(line string) { lines = append(lines, line) }}}
+	repoId, otherId := NewId(), NewId()
+	for range 60 {
+		client.noteMigrationWait(repoId, "a delivery", "the recipient has no current key")
+		client.noteMigrationWait(repoId, "a recovery wrap", "the member has no binding")
+	}
+	if len(lines) != 2 {
+		t.Fatalf("two reasons of one repo, 60 tries of each: %d lines", len(lines))
+	}
+	client.noteMigrationWait(otherId, "a delivery", "the recipient has no current key")
+	if len(lines) != 3 || slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, repoId.String()) }) {
+		t.Fatalf("another repo's: %q", lines)
 	}
 }

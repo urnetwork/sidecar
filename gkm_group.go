@@ -221,8 +221,8 @@ type GkmGroupClient struct {
 	repoIdHeads map[Id]*gkmRepoHead
 	// when a late ask for a GroupInfo or a waiting leaf's want last went, by repo (H2)
 	repoIdWantAskedAt map[Id]time.Time
-	// why each moved repo's deliveries last waited, which the log gets once a reason
-	repoIdMigrationWaits map[Id]string
+	// why each moved repo's deliveries waited so far, which the log gets once a reason
+	repoIdMigrationWaits map[Id]map[string]bool
 	// when a late ask with no current ReaderKey last asked the upkeep to publish one (PublishReaderKey), zero for never
 	readerKeyAskedAt time.Time
 	// when a followed re-form last had the upkeep check gkm's copy of the ReaderKey (CheckReaderKey), zero for never
