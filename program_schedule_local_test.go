@@ -41,6 +41,25 @@ func TestScheduledLocalDaemonRegistration(t *testing.T) {
 	if !device.RunsProgramSchedules() {
 		t.Fatal("does not say that it runs its schedules")
 	}
+	pageRuns := func(tagged bool) bool {
+		t.Helper()
+		world := newTestProgramListWorld()
+		world.tagged = tagged
+		program := world.program("Report", "writer")
+		list := world.list(t)
+		if page, err := list.Show(t.Context(), program.Id); err != nil || page.RunsSchedules {
+			t.Fatal("a list of no sidecar runs schedules", err)
+		}
+		list.app = device
+		page, err := list.Show(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.RunsSchedules
+	}
+	if !pageRuns(false) || pageRuns(true) {
+		t.Fatal("the page of the person alone says that the schedules run here")
+	}
 	if duplicate, err := daemon.HostLocalProgramSchedules(network); err == nil || duplicate != nil {
 		t.Fatal("two schedule hosts")
 	}
@@ -58,6 +77,9 @@ func TestScheduledLocalDaemonRegistration(t *testing.T) {
 	remove()
 	if device.RunsProgramSchedules() {
 		t.Fatal("runs schedules after its host is gone")
+	}
+	if pageRuns(false) {
+		t.Fatal("the page says that the schedules run after their host is gone")
 	}
 }
 

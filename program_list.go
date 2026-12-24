@@ -213,6 +213,10 @@ type ProgramListSchedule struct {
 	// Zero where the schedule has no next run.
 	NextRun     time.Time `json:"next_run"`
 	LastOutcome string    `json:"last_outcome,omitempty"`
+	// When the time that LastOutcome is of was due, absent before the first. A run that
+	// ended also takes the times that passed while it worked, so there it may be the last
+	// of those.
+	LastTime time.Time `json:"last_time,omitzero"`
 	// A run waits on WaitsOn, an approval or a raise, and lists first.
 	Paused  bool   `json:"paused"`
 	WaitsOn string `json:"waits_on,omitempty"`
@@ -412,7 +416,10 @@ type ProgramPage struct {
 	// Newest first.
 	Runs     []*ProgramPageRun    `json:"runs"`
 	Schedule *ProgramListSchedule `json:"schedule,omitempty"`
-	Shares   []*ProgramListShare  `json:"shares"`
+	// The sidecar that answers starts its own schedules now (Sidecar.RunsProgramSchedules).
+	// One that names it while this is false doesn't run.
+	RunsSchedules bool                `json:"runs_schedules"`
+	Shares        []*ProgramListShare `json:"shares"`
 	// What its trust allows on this sidecar: run, stop, favorite, export, share, and schedule or trust (§29.9).
 	Actions     []string                 `json:"actions"`
 	Unavailable []ProgramListUnavailable `json:"unavailable"`
@@ -946,6 +953,7 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,
 	}
 	page.Schedule = page.Program.Schedule
+	page.RunsSchedules = !self.tagged() && self.app != nil && self.app.RunsProgramSchedules()
 	if unchecked != nil {
 		page.Actions = []string{"stop"}
 		if !self.tagged() && program.Kind != ProgramKindImport {
