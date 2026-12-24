@@ -264,19 +264,27 @@ func (self *Sidecar) inboxKeysAfter(ctx context.Context, state *ConfigState, rev
 	return append(inboxes, moved...), nil
 }
 
-// Those of inboxes whose keys may be lost, once this device looked for the key of each it goes on reading, up to timeout.
+// Those of inboxes whose keys may be lost, once this device looked for the key of each it goes on reading, up to timeout,
+// or once for inboxKeyLook where that is not positive. A look that gets no answer ends with the wait, so a key server out
+// of reach never keeps the plan of a removal, or of a stolen device's revocation, from the person.
 func (self *Sidecar) inboxKeysLost(ctx context.Context, inboxes []*InboxKeys, timeout time.Duration) ([]*InboxKeys, error) {
-	poll := self.inboxKeySettings().inboxKeyPoll
+	settings := self.inboxKeySettings()
+	poll, bound := settings.inboxKeyPoll, timeout
+	if bound <= 0 {
+		bound = settings.inboxKeyLook
+	}
+	lookCtx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
 	var ended <-chan time.Time
 	if 0 < timeout && 0 < poll {
 		ended = self.clock.After(timeout)
 	}
 	for {
-		waiting := self.lookForInboxKeys(ctx, inboxes)
+		waiting := self.lookForInboxKeys(lookCtx, inboxes)
 		if waiting && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if waiting && ended != nil {
+		if waiting && ended != nil && lookCtx.Err() == nil {
 			select {
 			case <-ended:
 				ended = nil

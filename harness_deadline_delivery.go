@@ -50,6 +50,11 @@ type harnessDelivery struct {
 	// The daemon restarted, and what the run's start pinned did not read back (harness_deadline_pins.go).
 	unread     bool
 	checkpoint string
+	// What the person asked, over the prompts that wakes, the run's own items and their queued follow-ups started since:
+	// what a reviewer holds a later item against.
+	asked string
+	// What the prompts before the one in hand wrote ahead of the checkpoint, which that prompt's own delivery doesn't show.
+	earlier map[string]bool
 	// The place of the agent's own item in hand, 0 for none, and its step.
 	laterActive int
 	laterStep   AgentWorkStep
@@ -149,7 +154,7 @@ func (self *harnessAgent) resetDelivery() {
 
 // The tests and the tree the run started with, and the commit its next one follows, without what a pass made of them.
 func (self *harnessDelivery) pinned() harnessDelivery {
-	kept := harnessDelivery{protected: self.protected, unread: self.unread}
+	kept := harnessDelivery{protected: self.protected, unread: self.unread, asked: self.asked}
 	if c := self.checkout; c != nil {
 		kept.checkout = &harnessDeadlineCheckout{original: c.original, parent: c.parent}
 	}
@@ -368,6 +373,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 		d.outputs[name] = sha256.Sum256(data)
 		d.first[name] = true
 	}
+	self.holdFirstPass(plan.Steps)
 	result := HarnessPassResult{At: at, Stage: "delivered", Branch: branch, Checks: checks.status, Detail: checks.detail, Checkpoint: checkpoint}
 	if evidence := self.rubricEvidence(report); evidence != "" && self.pairedMentor() != "" && self.reviewer == nil {
 		result.Review = self.gradePass(ctx, report, evidence, checks, self.rubricWork())
@@ -725,6 +731,30 @@ func (self *harnessAgent) keepLater(files map[string][]byte) error {
 		d.replaced = d.replaced || d.first[name]
 	}
 	return nil
+}
+
+// Counts among the first pass's own files those that the prompt in hand didn't write: what the prompts before it did, and
+// what a step's child made with its own tools. The delivery of these turns shows its reviewer none of them, so an item
+// that changes one is reviewed as it is kept (§49.6).
+func (self *harnessAgent) holdFirstPass(steps []AgentWorkStep) {
+	d := &self.delivery
+	names := slices.Collect(maps.Keys(d.earlier))
+	for _, step := range steps {
+		if step.Pass != AgentWorkLater {
+			names = append(names, step.Makes...)
+		}
+	}
+	for _, name := range names {
+		if d.first[name] {
+			continue
+		}
+		if _, held, err := self.workspace.ReadFile(name, self.workspace.CapByteCount()); err == nil && !d.first[held] {
+			d.first[held] = true
+			if self.reviewer != nil {
+				self.reviewer.follows = true
+			}
+		}
+	}
 }
 
 // The first pass's files and what the prompt in hand wrote, as they stand, by digest.

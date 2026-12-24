@@ -177,7 +177,8 @@ type sidecarRevokePlanSettings struct {
 	// (config_inbox_keys.go).
 	inboxKeyWait time.Duration
 	inboxKeyPoll time.Duration
-	// How long the list of open changes looks for the keys of all the inboxes it names (config_member_cosign.go).
+	// How long one look for the keys of all the inboxes of a plan, or of the list of open changes, may take
+	// (config_inbox_keys.go, config_member_cosign.go).
 	inboxKeyLook time.Duration
 }
 
