@@ -117,7 +117,8 @@ func TestALostKeyIsMendedOneNetworkAtATime(t *testing.T) {
 		{name: "start over", do: (*lostKeyTestWorld).startOver},
 		{name: "recovery code", do: (*lostKeyTestWorld).typeCode},
 	} {
-		t.Run(act.name, func(t *testing.T) {
+		t.Log(act.name)
+		func() {
 			world, backend, keyStore, _ := newLostKeyTestStore(t, testPass)
 			before := backendSnapshot(t, backend)
 			instance := reopenLostKey(t, backend, keyStore, ErrSidecarKeystoreLost)
@@ -168,7 +169,7 @@ func TestALostKeyIsMendedOneNetworkAtATime(t *testing.T) {
 			if err := instance.UnlockLostNetworks(testPass); !errors.Is(err, errNothingLost) {
 				t.Errorf("the old pass, with nothing left for it: %v", err)
 			}
-		})
+		}()
 	}
 }
 
@@ -383,7 +384,8 @@ func TestALostKeyIsNotGivenUpForARefusedAct(t *testing.T) {
 			keyStore.answer(SidecarKeyStoreFailed)
 		}, want: ErrSidecarStoreFailed},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			world, backend, keyStore, _ := newLostKeyTestStore(t, nil)
 			on := backend
 			if c.on != nil {
@@ -408,7 +410,7 @@ func TestALostKeyIsNotGivenUpForARefusedAct(t *testing.T) {
 			if len(keyStore.snapshot()) != 0 {
 				t.Error("the key store was written")
 			}
-		})
+		}()
 	}
 }
 
@@ -482,7 +484,8 @@ func TestAnActOnALostKeySurvivesAKillAtEveryStep(t *testing.T) {
 		{name: "start over", do: (*lostKeyTestWorld).startOver},
 		{name: "recovery code", do: (*lostKeyTestWorld).typeCode},
 	} {
-		t.Run(act.name, func(t *testing.T) {
+		t.Log(act.name)
+		func() {
 			machine := newCrashWorld(t)
 			first := machine.open(machine.keyStore())
 			if err := first.Unlock(nil); err != nil {
@@ -546,6 +549,6 @@ func TestAnActOnALostKeySurvivesAKillAtEveryStep(t *testing.T) {
 				world.requireOpens(t, instance, 1)
 				requireNoLostKey(t, instance)
 			})
-		})
+		}()
 	}
 }
