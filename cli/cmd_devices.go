@@ -315,18 +315,19 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	for _, keyId := range reply.RevokedKeyIds {
 		cli.printf("key %s revoked\n", keyId)
 	}
-	switch {
-	case reply.Refusal != nil:
+	if reply.Refusal != nil {
 		return urDeviceRefusalError(reply.Refusal)
+	}
+	if !reply.VaultRead {
+		cli.printf("your vault was not read before the removal: some of what the device wrote may show as not checked\n")
+	}
+	switch {
 	case reply.ProposalId != "":
 		cli.printf("authority_pending: device %s is suspended, and revoked once another admin's device runs\n  ur approve %s\n", plan.SidecarId, reply.ProposalId)
 	case reply.Pending:
 		cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
 	default:
 		cli.printf("device %s revoked at entry %d\n", plan.SidecarId, reply.Position)
-	}
-	if !reply.VaultRead {
-		cli.printf("your vault was not read before the removal: some of what the device wrote may show as not checked\n")
 	}
 	if keep {
 		urPrintRevokeKept(cli, reply.Kept)
