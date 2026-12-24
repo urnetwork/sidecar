@@ -22,7 +22,8 @@
 //	          and with no entry marked network live, or none whose log verified, the join shows the store indexer
 //	          offline. An entry listed as serving whose holder did not answer, as one whose listener comes up again, is
 //	          listed and read again from Storage.Device.ListenRetryInterval on, doubling to Storage.HolderRetryInterval,
-//	          the rhythm at which that holder tries to listen
+//	          the rhythm at which that holder tries to listen; and so is a store that the person confirmed here and that
+//	          has yet to admit this device, since the person waits for it
 //	read      each live entry marked network is dialed under its own store_genesis (DialStoreHolder) and its log read
 //	          on the pre-admission route, GET /network/config/projection, at most Storage.Device.JoinReadPageCount
 //	          pages in Storage.Device.JoinReadTimeout: the Signed Genesis must hash to the entry's store_genesis and
@@ -291,7 +292,8 @@ type storageJoin struct {
 	listIdentities      storageJoinListCache
 	networkListener     *StorageListener
 	stopNetworkListener func() bool
-	// the last wait for a listed store that did not answer, 0 where each did (storageListenRetry); under passLock
+	// the last wait of the short schedule (storageListenRetry): for a listed store that did not answer, for the admission
+	// of a join that the person confirmed and for a switch that something held up, 0 with none of them; under passLock
 	answerRetry time.Duration
 	// the last wait before another try to listen, 0 while it listens, and why the last try failed, "" for none
 	listenRetry  time.Duration
@@ -839,7 +841,7 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 			join.resetRetry()
 			return interval
 		}
-		return join.nextRetry(settings, interval)
+		return join.transitionRetry(settings, device)
 	}
 	if join.leaving != nil || known && tier == storageTierCommunity && self.networkStoreLeft() {
 		if !self.leaveNetworkStore(ctx) {
@@ -1300,7 +1302,7 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 	join := self.storageJoin()
 	// what the person decided while the reads ran stands over what they saw
 	join.stateLock.Lock()
-	waiting, unanswered := false, false
+	moved, admission, unanswered := false, false, false
 	var chosen *StorageJoinCandidate
 	holderIds := slices.SortedFunc(func(yield func(Id) bool) {
 		for holderId := range kept {
@@ -1318,7 +1320,7 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 			candidate.Confirmed = true
 		}
 		if candidate.MovedTo != nil {
-			waiting = true
+			moved = true
 		}
 		unanswered = unanswered || candidate.unanswered && !candidate.Declined
 		if !candidate.Verified || candidate.Declined {
@@ -1328,8 +1330,11 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 		switch {
 		case candidate.Confirmed && candidate.Admitted && chosen == nil:
 			chosen = candidate.clone()
+		case candidate.Confirmed && candidate.ConfirmedBy == "":
+			admission = true
 		case candidate.Confirmed:
-			waiting = true
+			// no person compared it, so nobody waits here for the other device's admission
+			moved = true
 		}
 	}
 	join.candidates = kept
@@ -1346,19 +1351,37 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 		join.resetRetry()
 		return device.ListenersListInterval
 	}
+	if join.transition != nil {
+		// the switch has begun, and its own passes go on with it
+		join.resetRetry()
+		return join.transitionRetry(settings, device)
+	}
 	wait := device.ListenersListInterval
-	if chosen != nil || waiting {
-		// a pending switch, an admission, or a handoff is checked again soon
+	if moved {
+		// a handoff, or an admission that a pairing or a key brings, is checked again on the long schedule
 		wait = join.nextRetry(settings, device.ListenersListInterval)
 	} else {
 		join.resetRetry()
 	}
-	if !unanswered {
+	if !unanswered && !admission && chosen == nil {
 		join.answerRetry = 0
 		return wait
 	}
+	// a store that did not answer, the admission of a person's confirmed join and a switch that something held up: each
+	// has somebody waiting here
 	join.answerRetry = storageListenRetry(join.answerRetry, settings, device)
 	return min(wait, join.answerRetry)
+}
+
+// The wait before a switch that has begun goes on. A step of its own, which a move or an enrollment holds up for a
+// moment, goes again as a store that did not answer is asked; once the new clients run, their follower's standing wakes
+// the pass (storageJoinFollowerStanding), and the long schedule stands behind it. Under passLock.
+func (self *storageJoin) transitionRetry(settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) time.Duration {
+	if self.transition != nil && !self.transition.started {
+		self.answerRetry = storageListenRetry(self.answerRetry, settings, device)
+		return min(self.answerRetry, device.ListenersListInterval)
+	}
+	return self.nextRetry(settings, device.ListenersListInterval)
 }
 
 // This device's own store's Genesis hash and verified state, its island's while it holds one; nil for none, or for a
