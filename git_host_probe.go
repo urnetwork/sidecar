@@ -53,13 +53,16 @@ func probeGitHostKey(ctx context.Context, dial func(ctx context.Context, host st
 	return shown.Pin, nil
 }
 
-// What a failed dial means: a canceled call's own error, a port no way out carries, or a host that can't be reached.
+// What a failed dial means: a canceled call's own error, a port no way out carries, a team that keeps to its exit, or a
+// host that can't be reached.
 func gitHostDialError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if errors.Is(err, ErrGitHostPort) {
-		return ErrGitHostPort
+	for _, known := range []error{ErrGitHostPort, ErrGitHostOwnOff} {
+		if errors.Is(err, known) {
+			return known
+		}
 	}
 	return ErrGitHostUnreachable
 }

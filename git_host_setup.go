@@ -92,6 +92,11 @@ type gitHostSetupArgs struct {
 	Allowed func(ctx context.Context) error
 	// Dials a host by the way out the network's policy gives. Nil reaches none.
 	Dial func(ctx context.Context, host string, port int) (net.Conn, error)
+	// Dials a host over the device's own connection, where the person gave it that. Nil for none.
+	DialOwn func(ctx context.Context, host string, port int) (net.Conn, error)
+	// Nil where the policy leaves its members that connection, ErrGitHostOwnOff where it doesn't. Any other error refuses
+	// too. Nil refuses always.
+	OwnAllowed func() error
 	// Nil reads real time.
 	Clock Clock
 	// Nil logs nothing.
@@ -104,16 +109,18 @@ type gitHostSetupArgs struct {
 
 // A person's setup on one device: see the file header.
 type GitHostSetup struct {
-	sealer   *DeviceSealer
-	repos    connectionRepos
-	settings *GitHostSettings
-	hosts    []*GitHost
-	allowed  func(ctx context.Context) error
-	dial     func(ctx context.Context, host string, port int) (net.Conn, error)
-	clock    Clock
-	log      Logger
-	poke     func()
-	random   io.Reader
+	sealer     *DeviceSealer
+	repos      connectionRepos
+	settings   *GitHostSettings
+	hosts      []*GitHost
+	allowed    func(ctx context.Context) error
+	dial       func(ctx context.Context, host string, port int) (net.Conn, error)
+	dialOwn    func(ctx context.Context, host string, port int) (net.Conn, error)
+	ownAllowed func() error
+	clock      Clock
+	log        Logger
+	poke       func()
+	random     io.Reader
 
 	// one change at a time on this device, held across its I/O
 	writeLock sync.Mutex
@@ -132,7 +139,7 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 		return nil, errors.New("git hosts: a sealer and a store")
 	}
 	setup := &GitHostSetup{
-		sealer: gitHostKeySealer(args.Sealer), repos: args.Repos, settings: args.Settings, hosts: args.Hosts, allowed: args.Allowed, dial: args.Dial,
+		sealer: gitHostKeySealer(args.Sealer), repos: args.Repos, settings: args.Settings, hosts: args.Hosts, allowed: args.Allowed, dial: args.Dial, dialOwn: args.DialOwn, ownAllowed: args.OwnAllowed,
 		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
 	}
 	if setup.settings == nil {
@@ -143,6 +150,12 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	if setup.dial == nil {
 		setup.dial = func(ctx context.Context, host string, port int) (net.Conn, error) { return nil, ErrGitHostUnreachable }
+	}
+	if setup.dialOwn == nil {
+		setup.dialOwn = func(ctx context.Context, host string, port int) (net.Conn, error) { return nil, ErrGitHostPort }
+	}
+	if setup.ownAllowed == nil {
+		setup.ownAllowed = func() error { return ErrGitHostOwnOff }
 	}
 	if setup.log == nil {
 		setup.log = NewNoopLogger()
@@ -583,15 +596,25 @@ func (self *GitHostSetup) SetPerson(ctx context.Context, confirmed bool, person 
 	})
 }
 
-// Whether a yes to a repository would open it: a key for it and a known host. It is asked before the person is, so that
-// they are never asked for a repository that then can't be opened.
+// Whether a yes to a repository would open it: a key for it, a known host and a way to its port. It is asked before the
+// person is, so that they are never asked for a repository that then can't be opened.
 func (self *GitHostSetup) Ready(ctx context.Context, address *GitHostAddress) error {
 	access, err := self.Access(ctx, address)
 	if err != nil {
 		return err
 	}
-	if gitHostNamed(self.hosts, address.Host) == nil && len(access.pins(address.HostName())) == 0 {
-		return ErrGitHostKeyUnknown
+	if gitHostNamed(self.hosts, address.Host) == nil {
+		if len(access.pins(address.HostName())) == 0 {
+			return ErrGitHostKeyUnknown
+		}
+		if gitHostOwnPort(address.Port) {
+			if !access.ownConnection(address.HostName()) {
+				return ErrGitHostPort
+			}
+			if err := self.ownAllowed(); err != nil {
+				return err
+			}
+		}
 	}
 	if access.Repository(address.Name()) != nil {
 		return nil
@@ -732,18 +755,24 @@ func (self *GitHostSetup) RemoveRepository(ctx context.Context, confirmed bool, 
 }
 
 // Pins the key a host showed, once the person compared its fingerprint. A host the release knows takes none, and one
-// with a pin takes no other: the person removes that one first.
-func (self *GitHostSetup) ConfirmHost(ctx context.Context, confirmed bool, address *GitHostAddress, pin GitHostKeyPin) error {
+// with a pin takes no other: the person removes that one first. ownConnection is their word that git may reach it over
+// the device's own connection, taken for a port no way out carries.
+func (self *GitHostSetup) ConfirmHost(ctx context.Context, confirmed bool, address *GitHostAddress, pin GitHostKeyPin, ownConnection bool) error {
 	if !confirmed {
 		return ErrGitHostUnconfirmed
 	}
 	hostName := address.HostName()
-	row := &GitHostConfirmed{Format: gitHostAccessFormat, HostName: hostName, Pins: []GitHostKeyPin{pin}, ConfirmedMs: self.clock.Now().UnixMilli()}
+	row := &GitHostConfirmed{
+		Format: gitHostAccessFormat, HostName: hostName, Pins: []GitHostKeyPin{pin}, ConfirmedMs: self.clock.Now().UnixMilli(), OwnConnection: ownConnection,
+	}
 	if gitHostNamed(self.hosts, address.Host) != nil {
 		return ErrGitHostKeyChanged
 	}
 	if !address.valid(self.settings) || !gitHostPinValid(pin) {
 		return ErrGitHostAddressInvalid
+	}
+	if ownConnection && !gitHostOwnPort(address.Port) {
+		return ErrGitHostOwnUnneeded
 	}
 	return self.changeRow(ctx, gitHostRowPath(gitHostConfirmedDirectory, hostName), func(memberId Id, content []byte) (any, error) {
 		host, err := self.confirmedOf(content, hostName)
@@ -752,6 +781,7 @@ func (self *GitHostSetup) ConfirmHost(ctx context.Context, confirmed bool, addre
 		}
 		if host != nil {
 			if slices.Equal(host.Pins, row.Pins) {
+				host.OwnConnection = ownConnection
 				return host, nil
 			}
 			return nil, ErrGitHostKeyChanged

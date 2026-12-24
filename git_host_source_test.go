@@ -37,10 +37,10 @@ func TestGitHostSetupOnASidecar(t *testing.T) {
 		t.Errorf("with no policy read: %v", err)
 	}
 	own := &GitHostAddress{User: "git", Host: "git.own.example", Path: "srv/app"}
-	if _, err := setup.HostKey(t.Context(), own); !errors.Is(err, ErrComputePolicyUnread) {
+	if _, err := setup.HostKey(t.Context(), own, false); !errors.Is(err, ErrComputePolicyUnread) {
 		t.Errorf("a host's key with no policy read: %v", err)
 	}
-	if _, err := setup.HostKey(t.Context(), &GitHostAddress{User: "git", Host: DefaultGitHosts()[0].Name, Path: "acme/app"}); !errors.Is(err, ErrGitHostAddressInvalid) {
+	if _, err := setup.HostKey(t.Context(), &GitHostAddress{User: "git", Host: DefaultGitHosts()[0].Name, Path: "acme/app"}, false); !errors.Is(err, ErrGitHostAddressInvalid) {
 		t.Errorf("the key of a host of the release: %v", err)
 	}
 	setup.close()

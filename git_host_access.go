@@ -46,6 +46,9 @@ type GitHostConfirmed struct {
 	HostName    string          `json:"host"`
 	Pins        []GitHostKeyPin `json:"keys"`
 	ConfirmedMs int64           `json:"confirmed_ms"`
+	// Whether git reaches this host, at this port, over the device's own connection: the person said so after they were
+	// told that the host then sees this device's address (git_host_own.go). It ends with the row.
+	OwnConnection bool `json:"own_connection,omitempty"`
 }
 
 // What the person allowed, as far as it was asked for: every row, or those of one address.
@@ -105,9 +108,22 @@ func (self *GitHostAccess) Repository(name string) *GitHostRepository {
 
 // The keys the person confirmed for a host, none where they confirmed none.
 func (self *GitHostAccess) pins(hostName string) []GitHostKeyPin {
+	if host := self.host(hostName); host != nil {
+		return host.Pins
+	}
+	return nil
+}
+
+// Whether the person gave a host the device's own connection.
+func (self *GitHostAccess) ownConnection(hostName string) bool {
+	host := self.host(hostName)
+	return host != nil && host.OwnConnection
+}
+
+func (self *GitHostAccess) host(hostName string) *GitHostConfirmed {
 	for _, host := range self.Hosts {
 		if host.HostName == hostName {
-			return host.Pins
+			return host
 		}
 	}
 	return nil

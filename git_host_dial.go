@@ -4,13 +4,15 @@
 // their agents reach, and never another when that one fails. The name is looked up through the same window, each
 // address held to DESIGN-COMPUTE §22.4's checks, so a host's name never leads into this device or its network, and the
 // connection pinned to what was checked. An exit carries SSH on 443 and on the ports from 1024; one that isn't carried
-// is refused by its own name, since nothing the agent tries again helps.
+// is refused by its own name, since nothing the agent tries again helps. The way to such a host is another one, which
+// the person gives it (git_host_own.go).
 
 package sidecar
 
 import (
 	"context"
 	"net"
+	"net/netip"
 	"slices"
 	"sync"
 )
@@ -20,6 +22,8 @@ type gitHostEgress struct {
 	dialer ServiceEgressDialer
 	// The person's choice, read anew at each dial.
 	choice func() (*ServiceEgressDialArgs, error)
+	// The device's own connection, for DialOwn alone; nil for none.
+	own ServiceEgressDialer
 }
 
 // See gitHostOpenArgs.Dial.
@@ -28,7 +32,14 @@ func (self *gitHostEgress) Dial(ctx context.Context, host string, port int) (net
 	if err != nil {
 		return nil, err
 	}
-	session, err := self.dialer.Session(ctx, args)
+	return gitHostDialBy(ctx, self.dialer, args, host, func(session ServiceEgressDialSession, addrs []netip.Addr) (net.Conn, error) {
+		return session.DialPinned(ctx, host, uint16(port), addrs)
+	})
+}
+
+// Opens a window of dialer, looks host up in it, and connects by dial to what was checked.
+func gitHostDialBy(ctx context.Context, dialer ServiceEgressDialer, args *ServiceEgressDialArgs, host string, dial func(session ServiceEgressDialSession, addrs []netip.Addr) (net.Conn, error)) (net.Conn, error) {
+	session, err := dialer.Session(ctx, args)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +53,7 @@ func (self *gitHostEgress) Dial(ctx context.Context, host string, port int) (net
 		if len(addrs) == 0 || slices.ContainsFunc(addrs, serviceEgressAddressFloorRefuses) {
 			return nil, ErrGitHostUnreachable
 		}
-		return session.DialPinned(ctx, host, uint16(port), addrs)
+		return dial(session, addrs)
 	}()
 	if err != nil {
 		session.Close()

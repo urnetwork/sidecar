@@ -104,6 +104,8 @@ type gitHostOpenArgs struct {
 	Run       gitHostRun
 	// Dials a host by the way out the person chose. Never falls back to another.
 	Dial func(ctx context.Context, host string, port int) (net.Conn, error)
+	// Dials a host the person gave the device's own connection, and no other (git_host_own.go). Nil where there is none.
+	DialOwn func(ctx context.Context, host string, port int) (net.Conn, error)
 	// Whether this is one of the person's cloud computers.
 	CloudComputer bool
 
@@ -168,15 +170,22 @@ func gitHostOpen(ctx context.Context, args *gitHostOpenArgs) (*gitHostSession, e
 	// from here on the person's own row alone says where the session goes and what it runs
 	allowed := repository.Address
 	pins := access.pins(allowed.HostName())
-	dialHost, dialPort := allowed.Host, allowed.Port
+	dial, dialHost, dialPort := args.Dial, allowed.Host, allowed.Port
 	if known := gitHostNamed(args.Hosts, allowed.Host); known != nil {
 		pins, dialHost, dialPort = known.HostKeys, known.DialHost, known.DialPort
-	} else if dialPort == 0 {
-		dialPort = gitHostDefaultPort
+	} else {
+		if dialPort == 0 {
+			dialPort = gitHostDefaultPort
+		}
+		if access.ownConnection(allowed.HostName()) {
+			if dial = args.DialOwn; dial == nil || args.CloudComputer {
+				return nil, ErrGitHostPort
+			}
+		}
 	}
 	connectCtx, cancel := context.WithTimeout(ctx, args.Settings.ConnectTimeout)
 	defer cancel()
-	conn, err := args.Dial(connectCtx, dialHost, dialPort)
+	conn, err := dial(connectCtx, dialHost, dialPort)
 	if err != nil {
 		return nil, gitHostDialError(ctx, err)
 	}

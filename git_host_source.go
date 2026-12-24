@@ -5,7 +5,8 @@
 //
 //	policy   the compute block's git object, read at each open: off turns every outside host off for the network's
 //	         members, and egress names the way out, auto unless it says. A policy this device hasn't read refuses
-//	way out  a window of that egress for each session (git_host_dial.go). It never falls back to another
+//	way out  a window of that egress for each session (git_host_dial.go), or the device's own connection for a host the
+//	         person gave it (git_host_own.go). It never falls back to another
 //	where    the person's own devices. A cloud computer and a page have no source, so the git tool there takes ur://
 //	         remotes alone, as before
 //	settled  a use of either approval kind whose end nobody saw is looked up on the list, or at the host
@@ -39,7 +40,7 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 	if err != nil {
 		return nil, err
 	}
-	egress := &gitHostEgress{dialer: &sidecarServiceEgressDialer{sidecar: sidecar, direct: direct}, choice: sidecar.gitHostRoute}
+	egress := &gitHostEgress{dialer: &sidecarServiceEgressDialer{sidecar: sidecar, direct: direct}, choice: sidecar.gitHostRoute, own: direct}
 	setup, err := newGitHostSetup(&gitHostSetupArgs{
 		Sealer: sealer,
 		Repos:  &connectionSidecarRepos{deviceSealSidecarStore: deviceSealSidecarStore{sidecar: sidecar}},
@@ -48,7 +49,8 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 			_, err := sidecar.gitHostRoute()
 			return err
 		},
-		Dial:  egress.Dial,
+		Dial:    egress.Dial,
+		DialOwn: egress.DialOwn, OwnAllowed: egress.OwnAllowed,
 		Clock: sidecar.clock,
 		Log:   sidecar.log,
 		Poke: func() {
@@ -92,7 +94,7 @@ func (self *Sidecar) gitHostRoute() (*ServiceEgressDialArgs, error) {
 
 // What a session opens with on this device, for a run.
 func (self *GitHostSetup) sessionArgs(run gitHostRun) *gitHostOpenArgs {
-	return &gitHostOpenArgs{Hosts: self.hosts, Settings: self.settings, Authority: self, Run: run, Dial: self.dial}
+	return &gitHostOpenArgs{Hosts: self.hosts, Settings: self.settings, Authority: self, Run: run, Dial: self.dial, DialOwn: self.dialOwn}
 }
 
 // What a lookup opens the repository of an approved push with.
@@ -106,15 +108,21 @@ func (self *GitHostSetup) openApproved(ctx context.Context, repository string) (
 	return args, nil
 }
 
-// Reads the key a host that isn't in the release's table shows, for the person to compare and confirm.
-func (self *GitHostSetup) HostKey(ctx context.Context, address *GitHostAddress) (GitHostKeyPin, error) {
+// Reads the key a host that isn't in the release's table shows, for the person to compare and confirm. ErrGitHostPort
+// says that no way out carries its port: the page then asks whether git may use the device's own connection there, and
+// their yes to that is ownConnection.
+func (self *GitHostSetup) HostKey(ctx context.Context, address *GitHostAddress, ownConnection bool) (GitHostKeyPin, error) {
 	if !address.valid(self.settings) || gitHostNamed(self.hosts, address.Host) != nil {
 		return GitHostKeyPin{}, ErrGitHostAddressInvalid
 	}
 	if err := self.allowed(ctx); err != nil {
 		return GitHostKeyPin{}, err
 	}
-	return probeGitHostKey(ctx, self.dial, address, self.settings)
+	dial := self.dial
+	if ownConnection {
+		dial = self.dialOwn
+	}
+	return probeGitHostKey(ctx, dial, address, self.settings)
 }
 
 // A device's Harness as it uses the setup. See gitHostSource.

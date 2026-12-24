@@ -249,7 +249,7 @@ func TestGitHostSetupAllow(t *testing.T) {
 		t.Errorf("%+v", held)
 	}
 	elsewhere := &GitHostAddress{User: "git", Host: "git.own.example", Path: "srv/app"}
-	if err := phone.setup.ConfirmHost(ctx, true, elsewhere, testGitHostPin(newTestGitHostKey(t).PublicKey())); err != nil {
+	if err := phone.setup.ConfirmHost(ctx, true, elsewhere, testGitHostPin(newTestGitHostKey(t).PublicKey()), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := phone.setup.Ready(ctx, elsewhere); !errors.Is(err, ErrGitHostWhichKey) {
@@ -295,7 +295,7 @@ func TestGitHostSetupOfARemovedDevice(t *testing.T) {
 	key := phone.makeKey(t, "")
 	laptop.sync(key.KeyId)
 	phone.sync(key.KeyId)
-	if err := laptop.setup.ConfirmHost(ctx, true, address, pin); err != nil {
+	if err := laptop.setup.ConfirmHost(ctx, true, address, pin, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := laptop.setup.Allow(ctx, address, GitHostAskFirst); err != nil {
@@ -336,7 +336,7 @@ func TestGitHostSetupOfARemovedDevice(t *testing.T) {
 	if list, err = phone.setup.List(ctx); err != nil || !slices.Equal(list.Keys[0].FormerSidecarIds, []Id{laptop.id}) {
 		t.Errorf("the keeper's sync forgot who had the key: %+v, %v", list.Keys[0], err)
 	}
-	if err := phone.setup.ConfirmHost(ctx, true, address, pin); err != nil {
+	if err := phone.setup.ConfirmHost(ctx, true, address, pin, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := phone.setup.Allow(ctx, address, GitHostAskFirst); err != nil || phone.allows(t, address) == nil {
@@ -505,7 +505,7 @@ func TestGitHostSetupUnconfirmed(t *testing.T) {
 	changes := func(setup *GitHostSetup, confirmed bool) map[string]error {
 		_, saveErr := setup.SaveKey(ctx, &GitHostKeySaveArgs{Confirmed: confirmed})
 		return map[string]error{
-			"a key": saveErr, "a repository": setup.SetRepository(ctx, confirmed, address, key.KeyId, true), "a host": setup.ConfirmHost(ctx, confirmed, own, pin),
+			"a key": saveErr, "a repository": setup.SetRepository(ctx, confirmed, address, key.KeyId, true), "a host": setup.ConfirmHost(ctx, confirmed, own, pin, false),
 			"the name": setup.SetPerson(ctx, confirmed, person), "a repository off": setup.RemoveRepository(ctx, confirmed, address.Name()),
 			"a host off": setup.RemoveHost(ctx, confirmed, own.HostName()), "a key off": setup.RemoveKey(ctx, confirmed, key.KeyId),
 		}
@@ -542,29 +542,29 @@ func TestGitHostSetupConfirmHost(t *testing.T) {
 	if err := phone.setup.Ready(ctx, address); !errors.Is(err, ErrGitHostKeyUnknown) {
 		t.Fatalf("%v", err)
 	}
-	if err := phone.setup.ConfirmHost(ctx, true, address, first); err != nil {
+	if err := phone.setup.ConfirmHost(ctx, true, address, first, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := laptop.setup.Ready(ctx, address); err != nil {
 		t.Fatal(err)
 	}
-	if err := laptop.setup.ConfirmHost(ctx, true, address, first); err != nil {
+	if err := laptop.setup.ConfirmHost(ctx, true, address, first, false); err != nil {
 		t.Errorf("the same key again: %v", err)
 	}
-	if err := laptop.setup.ConfirmHost(ctx, true, address, second); !errors.Is(err, ErrGitHostKeyChanged) {
+	if err := laptop.setup.ConfirmHost(ctx, true, address, second, false); !errors.Is(err, ErrGitHostKeyChanged) {
 		t.Errorf("another key over the first: %v", err)
 	}
 	if err := laptop.setup.RemoveHost(ctx, true, address.HostName()); err != nil {
 		t.Fatal(err)
 	}
-	if err := laptop.setup.ConfirmHost(ctx, true, address, second); err != nil {
+	if err := laptop.setup.ConfirmHost(ctx, true, address, second, false); err != nil {
 		t.Fatal(err)
 	}
 	access, err := phone.setup.Access(ctx, address)
 	if err != nil || !slices.Equal(access.pins(address.HostName()), []GitHostKeyPin{second}) {
 		t.Errorf("%+v, %v", access, err)
 	}
-	if err := phone.setup.ConfirmHost(ctx, true, testGitHostAppAddress(), first); !errors.Is(err, ErrGitHostKeyChanged) {
+	if err := phone.setup.ConfirmHost(ctx, true, testGitHostAppAddress(), first, false); !errors.Is(err, ErrGitHostKeyChanged) {
 		t.Errorf("a key for a host of the release: %v", err)
 	}
 }
