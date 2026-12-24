@@ -100,6 +100,7 @@ func newTestLostSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net)
 	return networkId, lost
 }
 
+// A confirmed start over is refused to an agent's shell and leaves the network lost; the person's own terminal gets it.
 func TestStartOverRefusesACallerAHarnessRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
 	defer cancel()
