@@ -213,7 +213,7 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
 			Text: item.Render.Text(), Page: item.Render.Page(), Decisions: slices.Clone(item.Decisions),
 			Calendar: item.Calendar,
-			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
+			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId, RequestSha256: item.RequestSha256}}
 		view.Worded = view.Page.Worded(view.Calendar)
 		if !item.RaisedAt.IsZero() {
 			view.RaisedMillis = item.RaisedAt.UnixMilli()
@@ -476,7 +476,7 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		var recheck func(ctx context.Context) error
 		presence := false
 		if item.Kind == SidecarApprovalRequest {
-			request := &SidecarRequestDecision{Decision: decision.Decision, Selected: decision.Selected, pageEntry: item.entry}
+			request := &SidecarRequestDecision{Decision: decision.Decision, RequestSha256: item.entry.RequestSha256, Selected: decision.Selected, pageEntry: item.entry}
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
 				return approver.Decide(ctx, decision.ApprovalId, request, SidecarActConfirmed, check)
 			}
