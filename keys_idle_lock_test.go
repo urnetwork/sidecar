@@ -143,8 +143,13 @@ func awaitIdleLock(t *testing.T, sidecar *Sidecar, clock *testClock) {
 // A Sidecar that is online on platform, with one component, and its idle time running.
 func newIdleLockSidecar(t *testing.T) (*Sidecar, *testClock, *testActiveComponent, *testSidecarPlatform) {
 	t.Helper()
+	return newIdleLockSidecarWith(t, idleLockSettings())
+}
+
+func newIdleLockSidecarWith(t *testing.T, settings *SidecarSettings) (*Sidecar, *testClock, *testActiveComponent, *testSidecarPlatform) {
+	t.Helper()
 	clock := newTestClock()
-	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), idleLockSettings(), clock)
+	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), settings, clock)
 	enrollment := enrollTestInstance(t, instance)
 	awaitTimer(t, clock)
 	component := &testActiveComponent{name: "harness"}
@@ -206,6 +211,57 @@ func TestARunGoesOnThroughTheIdleTime(t *testing.T) {
 	}
 	component.active.Store(false)
 	awaitIdleLock(t, sidecar, clock)
+}
+
+// A folder that takes its time to list what it holds, which is nothing.
+type testSlowFolder struct {
+	StorageFolder
+	listed chan struct{}
+	answer chan struct{}
+}
+
+func (self *testSlowFolder) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
+	close(self.listed)
+	<-self.answer
+	return nil
+}
+
+// A person started a restore and watches it, and nobody touches the phone: its keys stay for as long as it runs, and ten
+// minutes from its end.
+func TestARestoreGoesOnThroughAPhonesIdleTime(t *testing.T) {
+	settings := idleLockSettings()
+	settings.KeychainSettings.AutoLockIgnoresReads = true
+	sidecar, clock, _, _ := newIdleLockSidecarWith(t, settings)
+	folder := &testSlowFolder{listed: make(chan struct{}), answer: make(chan struct{})}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := sidecar.StorageImport(t.Context(), folder, SidecarActConfirmed)
+		ended <- err
+	}()
+	select {
+	case <-folder.listed:
+	case err := <-ended:
+		t.Fatalf("the restore ended before it read its folder: %v", err)
+	}
+
+	clock.advance(11 * time.Minute)
+	fireTimer(clock)
+	awaitTimer(t, clock)
+	requireState(t, sidecar.instance, SidecarInstanceOpen)
+	close(folder.answer)
+	if err := <-ended; !errors.Is(err, ErrStorageExportInvalid) {
+		t.Fatalf("an empty folder: %v", err)
+	}
+
+	clock.advance(9 * time.Minute)
+	fireTimer(clock)
+	if remaining := awaitTimer(t, clock); remaining != time.Minute {
+		t.Fatalf("nine minutes after its end the keys stay for %v", remaining)
+	}
+	requireState(t, sidecar.instance, SidecarInstanceOpen)
+	clock.advance(time.Minute)
+	fireTimer(clock)
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked && status.IdleLocked })
 }
 
 func TestThePersonsLockIsNoIdleLock(t *testing.T) {

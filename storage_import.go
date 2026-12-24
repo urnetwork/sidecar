@@ -670,6 +670,7 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 	if networkId == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	defer self.holdOpen()()
 	check := &StorageExportCheck{NetworkId: *networkId}
 	if state, err := self.configState(); err == nil {
 		check.Genesis = state.Genesis()
