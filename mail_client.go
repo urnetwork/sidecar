@@ -795,7 +795,8 @@ func (self *MailClient) setNetworkEnabled(enabled bool) {
 
 // Turns mail on for the network (see the file header's enable row): mailcfg, the member's mailbox and this device's
 // RepoAdmin of it, then POST /mail/enable. A step that cannot land refuses with its own error, and each resumes on the
-// next call: a creation is taken up again under its id, never filed twice (MailRepos). On Community a store with no
+// next call: a creation is taken up again under its id, never filed twice (MailRepos). Over another device's mailcfg
+// this device has no key of, mail that is off stays off (ErrMailConfigUnseated). On Community a store with no
 // mail repos makes none while mail reads enabled (ErrMailOnReceiver).
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
 	return self.enable(ctx, false)
@@ -815,14 +816,25 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := repos.MailConfigRepo(); !ok {
-		if !chosen {
-			if err := self.communityMayCreate(ctx, binding); err != nil {
-				return nil, err
-			}
-		}
-		if _, err := repos.EnsureMailConfig(ctx); err != nil {
+	if _, ok := repos.MailConfigRepo(); !ok && !chosen {
+		if err := self.communityMayCreate(ctx, binding); err != nil {
 			return nil, err
+		}
+	}
+	// also where the log names one: this device may have filed it and broken off before it had a key
+	mailConfigRepo, err := repos.EnsureMailConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if keyErr := repos.keyStands(ctx, mailConfigRepo.RepoId()); keyErr != nil {
+		// another device's mailcfg, which that device alone gives a key. Where mail is not on yet it may never have
+		// got one, and mail turned on over it would have addresses nobody can read
+		status, err := binding.Api.MailStatus(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if status == nil || !status.Enabled {
+			return nil, keyErr
 		}
 	}
 	memberId, ok := mailMemberOf(state, self.sidecarId)
