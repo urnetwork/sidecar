@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -354,7 +355,8 @@ func TestAMemberDeviceAlarmsOnAnOverdueSocketKeyRotation(t *testing.T) {
 		select {
 		case <-settled:
 			t.Fatal("the status still names a key that rotated")
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 }
