@@ -520,8 +520,8 @@ func (self *testHarnessReconnect) stop(owner *HarnessManagement, agent *harnessA
 	return func(ctx context.Context) error { return owner.Command(ctx, agent.id, HarnessRpcAbort, "") }
 }
 
-// While a device takes its time over a call of one view, the events of its agents reach every view. One that opens or
-// closes meanwhile replaces the link that they share only after the answer, so the call isn't cut off.
+// While a device takes its time over a call of one view, the events of its agents reach every view. One that opens replaces the
+// link that they share only after the answer, so the call isn't cut off. One that closes does so at once and cuts it off neither.
 func TestHarnessRemoteEventsGoOnWhileACallWaits(t *testing.T) {
 	self := newTestHarnessReconnect(t, 16)
 	for range cap(self.goOn) {
@@ -546,21 +546,18 @@ func TestHarnessRemoteEventsGoOnWhileACallWaits(t *testing.T) {
 	watched := self.begin(func(ctx context.Context) error {
 		return opening.Watch(ctx, options(), func(event *HarnessEvent) { opened <- event.Seq })
 	})
-	left := make(chan error, 1)
-	go func() { left <- leaving.owner.Close() }()
+	leaving.owner.Close()
 	self.emit(calm, 1)
 	self.expect("while others open and close", going, 3)
 	select {
 	case err := <-watched:
 		t.Fatalf("a view opened before the answer: %v", err)
-	case <-left:
-		t.Fatal("a view closed before the answer")
 	case err := <-stopped:
 		t.Fatalf("an answer before the device gave it: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 	release()
-	for what, ended := range map[string]chan error{"the call": stopped, "the view that opened": watched, "the view that closed": left} {
+	for what, ended := range map[string]chan error{"the call": stopped, "the view that opened": watched} {
 		if err := self.end(what, ended); err != nil {
 			t.Errorf("%s: %v", what, err)
 		}
@@ -655,34 +652,30 @@ func TestHarnessRemoteCallsKeepTheirOrder(t *testing.T) {
 	for range cap(self.goOn) {
 		self.goOn <- struct{}{}
 	}
-	calm := self.agent("calm")
-	options := &HarnessWatchOptions{Agents: []string{calm.id.String()}}
+	options := &HarnessWatchOptions{Agents: []string{self.agent("calm").id.String()}}
 	asking := self.watch(options)
-	reached := make(chan int, 16)
-	agents := []*harnessAgent{}
-	for i := range 8 {
-		agent := self.agent(fmt.Sprintf("agent %d", i))
-		func() {
-			agent.stateLock.Lock()
-			defer agent.stateLock.Unlock()
-			agent.cancelRun = func() { reached <- i }
-		}()
-		agents = append(agents, agent)
-	}
 	opening, err := self.host.acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { opening.Close() })
+	const count = 8
+	reached := make(chan int, count)
 	release := self.hold()
 	ended := []chan error{}
-	for i, agent := range agents {
+	for i := range count {
 		if i == 3 {
 			ended = append(ended, self.begin(func(ctx context.Context) error {
 				return opening.Watch(ctx, options, func(*HarnessEvent) {})
 			}))
 		}
-		ended = append(ended, self.begin(self.stop(asking.owner, agent)))
+		ended = append(ended, self.begin(func(ctx context.Context) error {
+			return asking.owner.ask(ctx, time.Minute, func(ctx context.Context, link *HarnessRemoteSession) error {
+				_, err := link.ManagedAgents(ctx)
+				reached <- i
+				return err
+			})
+		}))
 	}
 	release()
 	for i, ended := range ended {
@@ -690,7 +683,7 @@ func TestHarnessRemoteCallsKeepTheirOrder(t *testing.T) {
 			t.Errorf("call %d: %v", i, err)
 		}
 	}
-	for want := range agents {
+	for want := range count {
 		if got := <-reached; got != want {
 			t.Fatalf("call %d reached the device as number %d", got, want)
 		}
@@ -698,7 +691,7 @@ func TestHarnessRemoteCallsKeepTheirOrder(t *testing.T) {
 }
 
 // A device that is open and never answers a call loses the connection after the time that a new one has. The call ends then,
-// and a view that opened or closed behind it goes on.
+// and the other views go on.
 func TestHarnessRemoteCallWithoutAnAnswerEnds(t *testing.T) {
 	self := newTestHarnessReconnect(t, 16)
 	for range cap(self.goOn) {
@@ -731,7 +724,7 @@ func TestHarnessRemoteCallWithoutAnAnswerEnds(t *testing.T) {
 	}
 	device.stateLock.Unlock()
 	if len(errs) != len(ends) || !errors.Is(errs["the call"], ErrHarnessRpcClosed) || errs["the view that closed"] != nil {
-		t.Fatalf("a call that isn't answered, and a view that closed behind it: %v", errs)
+		t.Fatalf("a call that isn't answered, and a view that closed meanwhile: %v", errs)
 	}
 	setLimit(limit)
 	// the link is opened again by itself, and the views go on

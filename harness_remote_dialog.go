@@ -38,7 +38,8 @@ func (self *HarnessManagement) respondUi(ctx context.Context, channel *HarnessRe
 		return self.watch != nil && self.watch.Level != "status" &&
 			(len(self.watch.Agents) == 0 || slices.Contains(self.watch.Agents, agent.String()))
 	}
-	err := self.ask(ctx, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) error {
+	turn := &harnessLinkTurn{agent: agent, limit: self.answerTimeout()}
+	err := self.askInTurn(ctx, turn, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) error {
 		if channel != link || !harnessSponsorPerson(link.codec.link) || !isWatched() {
 			return ErrHarnessRpcRefused
 		}

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,6 +28,10 @@ type HarnessManagement struct {
 	starts map[string]uint64
 	// why the view ended while the connection it shares goes on, nil for one that has not
 	ended error
+	// set as the view closes: from then on it gets no event and may call nothing
+	isClosed atomic.Bool
+	// closed once the host has let the view go
+	gone chan struct{}
 }
 
 // One target on the signed roster. Only read-only subscription state is
@@ -37,19 +42,20 @@ type harnessManagementHost struct {
 	hangup context.CancelFunc
 	core   *Sidecar
 	name   string
-	// The one place of the call, or the change of the link, that is under way (turn). Set before the first owner, and taken
-	// before lock.
-	asking chan struct{}
-	lock   sync.Mutex
-	open   func(context.Context, string) (*HarnessRemoteSession, error)
-	link   *HarnessRemoteSession
+	// a turn is taken before lock
+	turns harnessLinkTurns
+	views harnessOpenViews
+	lock  sync.Mutex
+	open  func(context.Context, string) (*HarnessRemoteSession, error)
+	link  *HarnessRemoteSession
 	// link, once it carries a subscription
 	watched *HarnessRemoteSession
-	grant   *sshDeviceGrant
-	life    context.Context
-	end     context.CancelFunc
-	owners  map[*HarnessManagement]bool
-	retry   func() bool
+	// the subscription is still for a view that closed too
+	isWide bool
+	grant  *sshDeviceGrant
+	life   context.Context
+	owners map[*HarnessManagement]bool
+	retry  func() bool
 }
 
 // The enrolled network owns the table. Stop its active transports even
@@ -68,6 +74,8 @@ func (self *harnessManagementTable) close() {
 	self.hosts = nil
 	self.lock.Unlock()
 	for _, host := range hosts {
+		// ends a dial, which has the lock for as long as it may take
+		host.views.shut()
 		host.lock.Lock()
 		host.shutdownWithLock()
 		host.lock.Unlock()
@@ -133,22 +141,28 @@ func (self *harnessManagementHost) release() {
 
 // Only the initial dial follows this view's cancellation. Once the
 // connection is shared each owner's Close governs that owner alone.
-func (self *harnessManagementHost) acquire(ctx context.Context) (*HarnessManagement, error) {
+func (self *harnessManagementHost) acquire(ctx context.Context) (view *HarnessManagement, err error) {
+	self.views.add()
+	defer func() {
+		if view == nil {
+			self.views.remove()
+		}
+	}()
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	self.dropClosedWithLock()
 	if self.open == nil || ctx.Err() != nil {
 		return nil, ErrHarnessRpcClosed
 	}
-	if self.asking == nil {
-		self.asking = make(chan struct{}, 1)
-	}
 	if len(self.owners) == 0 {
-		self.life, self.end = context.WithCancel(context.WithoutCancel(ctx))
-		stop := context.AfterFunc(ctx, self.end)
+		life, end := context.WithCancel(context.WithoutCancel(ctx))
+		self.life = life
+		self.views.begin(end)
+		stop := context.AfterFunc(ctx, end)
 		err := self.connectWithLock()
 		if !stop() || err != nil || ctx.Err() != nil {
 			self.disconnectWithLock()
-			self.end()
+			end()
 			self.grant = nil
 			if err != nil {
 				return nil, err
@@ -158,13 +172,13 @@ func (self *harnessManagementHost) acquire(ctx context.Context) (*HarnessManagem
 	}
 	if self.link == nil || !self.link.allowed(ctx) {
 		if len(self.owners) == 0 {
+			// the life ends with this view, which doesn't open
 			self.disconnectWithLock()
-			self.end()
 			self.grant = nil
 		}
 		return nil, ErrHarnessRpcRefused
 	}
-	owner := &HarnessManagement{host: self, life: ctx}
+	owner := &HarnessManagement{host: self, life: ctx, gone: make(chan struct{})}
 	self.owners[owner] = true
 	owner.stop = context.AfterFunc(ctx, func() { owner.Close() })
 	return owner, nil
@@ -255,14 +269,59 @@ func (self *harnessManagementHost) disconnectWithLock() {
 func (self *harnessManagementHost) shutdownWithLock() {
 	self.open = nil
 	self.disconnectWithLock()
-	if self.end != nil {
-		self.end()
-	}
+	self.views.shut()
 	for owner := range self.owners {
-		owner.stop()
-		delete(self.owners, owner)
+		self.dropWithLock(owner)
 	}
 	self.grant = nil
+}
+
+func (self *harnessManagementHost) dropWithLock(owner *HarnessManagement) {
+	owner.stop()
+	owner.listener = nil
+	delete(self.owners, owner)
+	close(owner.gone)
+}
+
+// Lets the views go that closed. The last one takes the link along, and the authority that is pinned to it.
+func (self *harnessManagementHost) dropClosedWithLock() {
+	closed := []*HarnessManagement{}
+	for owner := range self.owners {
+		if owner.isClosed.Load() {
+			closed = append(closed, owner)
+		}
+	}
+	if len(closed) == 0 {
+		return
+	}
+	isAll := len(closed) == len(self.owners)
+	if isAll {
+		self.disconnectWithLock()
+		self.grant = nil
+	}
+	for _, owner := range closed {
+		self.isWide = !isAll && (self.isWide || owner.watch != nil)
+		self.dropWithLock(owner)
+	}
+}
+
+// Narrows the subscription to what the views that are left watch, in a turn, so that it cuts off no call of theirs. Until then the link
+// carries more than they need, and nobody waits for it.
+func (self *harnessManagementHost) narrow(life context.Context) {
+	end, ok := self.turn(life, &harnessLinkTurn{})
+	defer end()
+	if !ok {
+		return
+	}
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if self.life != life || !self.isWide || self.link == nil || len(self.owners) == 0 {
+		return
+	}
+	self.disconnectWithLock()
+	if err := self.connectWithLock(); err != nil {
+		self.retryWithLock()
+	}
 }
 
 // Reopen at the configured roster interval while a live view has a
@@ -301,69 +360,56 @@ func (self *harnessManagementHost) retryWithLock() {
 	})
 }
 
-// Closing a view never implicitly transfers its rights to a different
-// caller. Last close forgets the pinned authority and cancels reconnect.
+// Closing a view never implicitly transfers its rights to a different caller, and waits for nobody else's call: not for one that the
+// target is slow to answer, nor for a dial. The view gets no event from now on. The last close forgets the pinned authority, cancels a
+// reconnect and ends the link at once, with this view's own call on it.
 func (self *HarnessManagement) Close() error {
-	host := self.host
-	end, isTurn := host.turn(context.Background())
-	defer end()
-	host.lock.Lock()
-	if !host.owners[self] {
-		host.lock.Unlock()
+	if self.isClosed.Swap(true) {
 		return nil
 	}
+	host := self.host
 	defer host.release()
-	defer host.lock.Unlock()
-	self.stop()
-	delete(host.owners, self)
-	if len(host.owners) == 0 {
-		host.end()
-		host.disconnectWithLock()
-		host.grant = nil
-	} else if self.watch != nil && isTurn {
-		// the subscription narrows to what the others watch, unless that cut off a long call of theirs
-		host.disconnectWithLock()
-		if err := host.connectWithLock(); err != nil {
-			host.retryWithLock()
+	isLast := host.views.remove()
+	go func() {
+		life, isWide := func() (context.Context, bool) {
+			host.lock.Lock()
+			defer host.lock.Unlock()
+			host.dropClosedWithLock()
+			return host.life, host.isWide
+		}()
+		if isWide {
+			host.narrow(life)
 		}
+	}()
+	if isLast {
+		// whoever has the lock lets it go, since its dial ended with the life
+		<-self.gone
 	}
-	self.listener = nil
 	return nil
 }
 
 // Every action is a fresh admission on the exact owned link.
 func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
 	host := self.host
-	if self.ended != nil && host.owners[self] {
+	isOpen := host.owners[self] && !self.isClosed.Load()
+	if self.ended != nil && isOpen {
 		return nil, self.ended
 	}
-	if _, run := HarnessCallFromContext(ctx); run || !host.owners[self] || self.life.Err() != nil || host.link == nil || !host.link.allowed(ctx) {
+	if _, run := HarnessCallFromContext(ctx); run || !isOpen || self.life.Err() != nil || host.link == nil || !host.link.allowed(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return host.link, nil
 }
 
-// Waits for the turn to call the target, or to replace or close the link that the views share: the link carries one call at a
-// time, and no view cuts off the call of another. Turns come in the order in which they were asked for. One that doesn't come
-// within the time that a new link has to open is given up. Call end in either case.
-func (self *harnessManagementHost) turn(ctx context.Context) (end func(), ok bool) {
-	late := make(chan struct{})
-	stop := clockOrReal(self.core.clock).AfterFunc(self.core.settings.Ssh.EvidenceTimeout, func() { close(late) })
-	defer stop()
-	select {
-	case self.asking <- struct{}{}:
-		return func() { <-self.asking }, true
-	case <-ctx.Done():
-	case <-late:
-	}
-	return func() {}, false
-}
-
-// Runs one call on the link of now. The target may take up to limit to answer, and its events reach every view meanwhile. An
+// Runs one call in its turn, on the link of then. The target may take up to limit to answer, and its events reach every view meanwhile. An
 // answer that comes later finds the link closed, and one to a view that closed, or on a link that is gone, is dropped.
 func (self *HarnessManagement) ask(ctx context.Context, limit time.Duration, call func(ctx context.Context, link *HarnessRemoteSession) error) error {
+	return self.askInTurn(ctx, &harnessLinkTurn{limit: self.answerTimeout()}, limit, call)
+}
+
+func (self *HarnessManagement) askInTurn(ctx context.Context, turn *harnessLinkTurn, limit time.Duration, call func(ctx context.Context, link *HarnessRemoteSession) error) error {
 	host := self.host
-	end, ok := host.turn(ctx)
+	end, ok := host.turn(ctx, turn)
 	defer end()
 	if !ok {
 		return ErrHarnessRpcRefused
@@ -374,6 +420,11 @@ func (self *HarnessManagement) ask(ctx context.Context, limit time.Duration, cal
 		return self.currentWithLock(ctx)
 	}
 	link, err := current()
+	if err != nil && turn.isStop && turn.hasWaited {
+		// the call before it wasn't answered, which closed the link
+		self.reconnect()
+		link, err = current()
+	}
 	if err != nil {
 		return err
 	}
@@ -393,6 +444,20 @@ func (self *HarnessManagement) ask(ctx context.Context, limit time.Duration, cal
 	return nil
 }
 
+// Opens a link that broke again now, and not only at the next interval. The caller has the turn.
+func (self *HarnessManagement) reconnect() {
+	host := self.host
+	host.lock.Lock()
+	defer host.lock.Unlock()
+	if !host.owners[self] || self.isClosed.Load() || self.ended != nil || host.link != nil && host.link.codec.endedErr() == nil {
+		return
+	}
+	host.disconnectWithLock()
+	if err := host.connectWithLock(); err != nil {
+		host.retryWithLock()
+	}
+}
+
 // The time that the target has to answer a call that it takes at once.
 func (self *HarnessManagement) answerTimeout() time.Duration {
 	return self.host.core.settings.Ssh.EvidenceTimeout
@@ -407,7 +472,7 @@ func (self *HarnessManagement) startTimeout() time.Duration {
 func (self *HarnessManagement) missed() bool {
 	self.host.lock.Lock()
 	defer self.host.lock.Unlock()
-	return self.ended != nil && self.host.owners[self]
+	return self.ended != nil && self.host.owners[self] && !self.isClosed.Load()
 }
 
 // List only what this caller is allowed to see.
@@ -425,7 +490,11 @@ func (self *HarnessManagement) Agents(ctx context.Context) ([]HarnessManageAgent
 
 // Direct a single operation to one agent on this host.
 func (self *HarnessManagement) Command(ctx context.Context, agent Id, operation, text string) error {
-	return self.ask(ctx, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) error {
+	turn := &harnessLinkTurn{agent: agent, limit: self.answerTimeout()}
+	if operation == HarnessRpcAbort {
+		turn.isStop, turn.limit = true, 0
+	}
+	return self.askInTurn(ctx, turn, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) error {
 		_, err := link.ManageAgent(ctx, agent, operation, text)
 		return err
 	})
@@ -472,7 +541,7 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 		}
 	}
 	host := self.host
-	end, ok := host.turn(ctx)
+	end, ok := host.turn(ctx, &harnessLinkTurn{limit: self.answerTimeout()})
 	defer end()
 	if !ok {
 		return nil, ErrHarnessRpcRefused
@@ -589,6 +658,7 @@ func (self *harnessManagementHost) subscribeOpenWithLock() error {
 // declined is its own view's to settle (watchLink).
 func (self *harnessManagementHost) subscribeWithLock() error {
 	link := self.link
+	self.isWide = false
 	watch := func(from func(name string, after uint64) uint64) error {
 		options := self.unionWithLock()
 		if options == nil {
@@ -731,7 +801,7 @@ func (self *harnessManagementHost) relay(link *HarnessRemoteSession, event *Harn
 	if self.link == link && event != nil && event.Enclave == self.name && link.allowed(self.life) {
 		for owner := range self.owners {
 			opts := owner.watch
-			if opts == nil || owner.life.Err() != nil || len(opts.Agents) > 0 && !slices.Contains(opts.Agents, event.Agent) || opts.From[event.Agent] >= event.Seq {
+			if opts == nil || owner.isClosed.Load() || owner.life.Err() != nil || len(opts.Agents) > 0 && !slices.Contains(opts.Agents, event.Agent) || opts.From[event.Agent] >= event.Seq {
 				continue
 			}
 			opts.From[event.Agent] = event.Seq
@@ -745,7 +815,11 @@ func (self *harnessManagementHost) relay(link *HarnessRemoteSession, event *Harn
 				}
 				copy.Enclave = self.name
 			}
-			send = append(send, func() { deliver(link, copy) })
+			send = append(send, func() {
+				if !owner.isClosed.Load() {
+					deliver(link, copy)
+				}
+			})
 		}
 	}
 	self.lock.Unlock()
