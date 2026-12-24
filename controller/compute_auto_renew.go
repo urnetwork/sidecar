@@ -88,12 +88,14 @@ type ComputeStripeTierRequest struct {
 	ReplacesSubscriptionId string
 }
 
-// What a tier's Stripe change came to, one of three: a Checkout session to open, the subscription holding the tier in
-// place, or its card declined, which left it as it was.
+// What a tier's Stripe change came to, one of four: a Checkout session to open, the subscription holding the tier in
+// place, its card declined, which left it as it was, or a tier that another member of the network pays for already, not
+// recorded yet, which only they change.
 type ComputeStripeTierAnswer struct {
 	Session  *ComputeStripeCheckoutSession
 	Changed  bool
 	Declined bool
+	Held     bool
 }
 
 // The host's Stripe for auto-renew (server's ComputeServerStripe). Implementations are safe for concurrent use.
@@ -104,8 +106,10 @@ type ComputeStripeRenew interface {
 	// Charges a saved card off-session under the charge's idempotency key.
 	ChargeOffSession(ctx context.Context, charge *ComputeOffSessionCharge) (*ComputeOffSessionAnswer, error)
 	// Makes a tier's Checkout session in subscription mode on the customer of its network and member, or moves the
-	// subscription the request replaces to its tier, prorated; one Stripe moved already, whose answer was lost, is
-	// changed without a second move.
+	// subscription the request replaces to its tier, prorated by what the running period was paid at; one Stripe moved
+	// already, whose answer was lost, is changed without a second move. A request that replaces none first takes up the
+	// tier Stripe holds for the network though nothing here records it yet, and answers the session still open for it
+	// again. The caller makes one change of a network at a time (ComputeTierLock).
 	TierCheckout(ctx context.Context, request *ComputeStripeTierRequest) (*ComputeStripeTierAnswer, error)
 	// Cancels a subscription, so no invoice follows; one already cancelled is no error.
 	CancelSubscription(ctx context.Context, subscriptionId string) error
@@ -575,8 +579,10 @@ type computeTierCheckoutTaker struct{}
 
 // The most request's tier can charge today, which §9.11's limits take for the purchase: the tier's price for a new
 // subscription; for one Stripe moves in place, what the price adds to the tier it renews as, since a move up pays the
-// rest of its month's difference and a move down pays nothing before the renewal (§48.6). Zero is no purchase.
-func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *sidecar.ComputeStoreProduct, replaces string, row *model.ComputeAutoRenew) int64 {
+// rest of its month's difference and a move down pays nothing before the renewal (§48.6). period is the network's tier
+// as its last paid invoice left it, nil for none: a move back up to what this month was paid at charges nothing, and one
+// past it the difference from there. Zero is no purchase.
+func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *sidecar.ComputeStoreProduct, replaces string, row *model.ComputeAutoRenew, period *model.ComputeTier, now time.Time) int64 {
 	if replaces == "" || row == nil || row.MonthlyCredits == nil {
 		return product.PriceNanoUsd
 	}
@@ -584,14 +590,23 @@ func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *
 	if !ok {
 		return product.PriceNanoUsd
 	}
-	return max(0, product.PriceNanoUsd-current.PriceNanoUsd)
+	paid := current.PriceNanoUsd
+	if period != nil && period.Market == model.ComputeMarketStripe && period.MarketRef == replaces && period.State != model.ComputeTierStateEnded && now.Before(period.PeriodEnd) {
+		if tier, ok := sidecar.ParseComputeTier(period.Tier.String()); ok {
+			if held, ok := computeTierProduct(settings, tier); ok {
+				paid = max(paid, held.PriceNanoUsd)
+			}
+		}
+	}
+	return max(0, product.PriceNanoUsd-paid)
 }
 
 // Opens request's tier (see ComputeTierCheckout), in this order: no Stripe on the host, or no payer key, refused
-// before anything is read; sales closed; the network's tier as it stands: one renewing in a store is changed there
-// (store_tier), the same tier on Stripe is on already (monthly_on); the network's limits and the cap for what the tier
-// can charge today; then another tier on Stripe moves to this one in place, prorated, or stays where its card is
-// declined (card_declined); else a new session.
+// before anything is read; sales closed; the network's other changes of tier waited out, so each reads what the one
+// before it left; the network's tier as it stands: one renewing in a store is changed there (store_tier), the same tier
+// on Stripe is on already (monthly_on); the network's limits and the cap for what the tier can charge today; then
+// another tier on Stripe moves to this one in place, prorated, or stays where its card is declined (card_declined), or
+// where another member pays for it (monthly_on); else a session.
 func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error) {
 	product, ok := computeTierProduct(settings, request.Tier)
 	if !ok {
@@ -611,10 +626,28 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	if err != nil {
 		return nil, err
 	}
+	clock, err := env.Clock()
+	if err != nil {
+		return nil, err
+	}
+	redis, err := env.Redis()
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := model.ComputeTierLock(ctx, clock, redis, request.NetworkId, settings.TierChangeLockTime, settings.TierChangeLockPollTime)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	var row *model.ComputeAutoRenew
+	var period *model.ComputeTier
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		var err error
 		row, err = model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, false)
+		if err != nil {
+			return err
+		}
+		period, err = model.ComputeTierGetInTx(env, ctx, tx, request.NetworkId, false)
 		return err
 	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
 	if err != nil {
@@ -632,7 +665,7 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 			replaces = *row.StripeSubscriptionId
 		}
 	}
-	if amount := computeTierPurchaseNanoUsd(settings, product, replaces, row); 0 < amount {
+	if amount := computeTierPurchaseNanoUsd(settings, product, replaces, row, period, clock.Now()); 0 < amount {
 		limits, err := ComputePurchaseCheck(env, ctx, settings, ComputeRegisteredLedgerSecrets(), &ComputePurchaseRequest{NetworkId: request.NetworkId, AmountNanoUsd: amount})
 		if err != nil {
 			return nil, err
@@ -655,16 +688,15 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	if answer != nil && answer.Declined && answer.Session == nil && !answer.Changed {
 		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalCardDeclined}, nil
 	}
-	if answer == nil || answer.Declined || (answer.Session == nil) == !answer.Changed {
+	if answer != nil && answer.Held && answer.Session == nil && !answer.Changed && !answer.Declined {
+		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusal(ComputeAutoRenewRefusalMonthlyOn)}, nil
+	}
+	if answer == nil || answer.Declined || answer.Held || (answer.Session == nil) == !answer.Changed {
 		return nil, errors.New("compute auto-renew: a tier's Stripe change answered neither a session nor a change")
 	}
 	if answer.Changed {
 		// moved in place: the plan that renews next is the new tier, which a second change to it finds on already;
 		// compute_tier moves with the upgrade's paid invoice, or at the downgrade's renewal
-		clock, err := env.Clock()
-		if err != nil {
-			return nil, err
-		}
 		err = db.Tx(ctx, func(tx operator.DbTx) error {
 			locked, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
 			if err != nil || locked == nil || locked.StripeSubscriptionId == nil || *locked.StripeSubscriptionId != replaces {

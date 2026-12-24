@@ -379,15 +379,39 @@ func TestComputeTierPurchaseIsWhatAMoveCharges(t *testing.T) {
 			row = &model.ComputeAutoRenew{MonthlyCredits: &current.ComputeCredits}
 		}
 		product, _ := computeTierProduct(settings, c.tier)
-		if got := computeTierPurchaseNanoUsd(settings, product, c.replaces, row); got != c.want {
+		if got := computeTierPurchaseNanoUsd(settings, product, c.replaces, row, nil, time.Now()); got != c.want {
 			t.Errorf("%s to %s, replacing %q, counts %d, want %d", c.current.Name(), c.tier.Name(), c.replaces, got, c.want)
 		}
 	}
 	// credits no tier sells tell nothing of the price they were sold at
 	unknown := int64(1)
 	product, _ := computeTierProduct(settings, ultra)
-	if got := computeTierPurchaseNanoUsd(settings, product, "sub_example", &model.ComputeAutoRenew{MonthlyCredits: &unknown}); got != product.PriceNanoUsd {
+	if got := computeTierPurchaseNanoUsd(settings, product, "sub_example", &model.ComputeAutoRenew{MonthlyCredits: &unknown}, nil, time.Now()); got != product.PriceNanoUsd {
 		t.Errorf("a move from an unknown tier counts %d, want the whole price", got)
+	}
+	// a move back up within the month counts from what the month was paid at, where the plan was moved down since; a
+	// month that ended, another subscription's and an ended plan's say nothing
+	now := time.Date(2027, time.March, 10, 0, 0, 0, 0, time.UTC)
+	paid := func(ref string, end time.Time, state model.ComputeTierState) *model.ComputeTier {
+		return &model.ComputeTier{Tier: ComputeTierLevelOf(pro), Market: model.ComputeMarketStripe, MarketRef: ref, PeriodEnd: end, State: state}
+	}
+	active := model.ComputeTierStateActive
+	for name, c := range map[string]struct {
+		tier   sidecar.ComputeTier
+		period *model.ComputeTier
+		want   int64
+	}{
+		"back up":                      {pro, paid("sub_example", now.Add(time.Hour), active), 0},
+		"past what was paid":           {ultra, paid("sub_example", now.Add(time.Hour), active), price(ultra) - price(pro)},
+		"a month that ended":           {pro, paid("sub_example", now, active), price(pro) - price(mini)},
+		"another subscription's month": {pro, paid("sub_other", now.Add(time.Hour), active), price(pro) - price(mini)},
+		"an ended plan's month":        {pro, paid("sub_example", now.Add(time.Hour), model.ComputeTierStateEnded), price(pro) - price(mini)},
+	} {
+		renews, _ := computeTierProduct(settings, mini)
+		product, _ := computeTierProduct(settings, c.tier)
+		if got := computeTierPurchaseNanoUsd(settings, product, "sub_example", &model.ComputeAutoRenew{MonthlyCredits: &renews.ComputeCredits}, c.period, now); got != c.want {
+			t.Errorf("%s counts %d, want %d", name, got, c.want)
+		}
 	}
 	// Compute Pro and the move to Compute Ultra on one day are within a new payer's day
 	if day := price(pro) + price(ultra) - price(pro); settings.NewAccountDayNanoUsd < day {
