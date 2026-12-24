@@ -122,7 +122,8 @@ func (self *memberIndexSource) inRefCoverage(manifest *SearchManifest, rows []*S
 	return through
 }
 
-// The newest supported admin-signed settings version governs, even if an ordinary writer replaced that file.
+// The newest supported admin-signed settings version governs, even if an ordinary writer replaced or removed that file.
+// ErrEvsIndexSettingsUnread while it isn't reached yet: the ref is left out of search until it is.
 func (self *memberIndexSource) List(ctx context.Context) (*indexListing, error) {
 	if !self.readable() {
 		return nil, ErrAclShareReadRefused
@@ -134,6 +135,9 @@ func (self *memberIndexSource) List(ctx context.Context) (*indexListing, error) 
 	judge, err := self.store.repo.indexAdmins()
 	if err != nil {
 		return nil, err
+	}
+	for _, removed := range listing.removedSettings {
+		listing.files = append(listing.files, &indexFileVersion{path: removed})
 	}
 	files := make([]*indexFileVersion, 0, len(listing.files))
 	for _, f := range listing.files {
@@ -159,6 +163,9 @@ func (self *memberIndexSource) List(ctx context.Context) (*indexListing, error) 
 		}
 		for _, alarm := range view.alarms {
 			self.member.host.running.raiseIndexMalformed(self.store.repo.repoId, self.contentRef, alarm.path, alarm.signerSidecarId)
+		}
+		if root.settingsUnread {
+			return nil, ErrEvsIndexSettingsUnread
 		}
 		if root.settingsFile != nil {
 			files = append(files, root.settingsFile)
@@ -396,45 +403,25 @@ func memberSearchSettingsDigest(fields *protocol.EvsSealedFields) [sha256.Size]b
 	return [sha256.Size]byte{}
 }
 
-// Finds the governing admin version by verified history alone. Unrecognized settings cannot be safely fetched.
+// Finds the governing admin version by verified history alone, nil for none. Unrecognized settings cannot be safely
+// fetched. newest is the listed version, whose path alone counts where the listing holds none.
 func (self *memberIndexSource) protectedSettings(ctx context.Context, newest *indexFileVersion, head uint64, judge func(*indexFileVersion) bool) (*indexFileVersion, error) {
 	if judge == nil {
 		return nil, errSearchSyncReceipt
 	}
 	file := newest
-	if !judge(file) {
-		ref, err := self.store.refId(ctx)
+	if newest.version == 0 || !judge(newest) {
+		found, err := self.store.Settings(ctx, newest.path, head, judge, func(*indexFileVersion) (bool, error) { return true, nil })
 		if err != nil {
 			return nil, err
 		}
-		history, err := self.store.repo.History(ctx, &EvsReadArgs{RefId: &ref, Path: newest.path})
-		if err != nil {
-			return nil, err
+		for _, passedOver := range found.passedOver {
+			self.member.host.running.raiseIndexMalformed(self.store.repo.repoId, self.contentRef, newest.path, passedOver.signerSidecarId)
 		}
-		file = nil
-		for _, version := range history.Versions {
-			if version.Removed || version.CommitVersion > head || version.State != "" && version.State != "kept" {
-				continue
-			}
-			if !judge(&indexFileVersion{signerSidecarId: version.SignerSidecarId, signedTimeMs: version.Time.UnixMilli()}) {
-				self.member.host.running.raiseIndexMalformed(self.store.repo.repoId, self.contentRef, newest.path, version.SignerSidecarId)
-				continue
-			}
-			result, err := self.store.repo.read(ctx, ref, []string{newest.path}, version.Version, false)
-			if err != nil {
-				return nil, err
-			}
-			defer result.objects.close()
-			v := result.replies[0]
-			if v.Entry == nil || v.Entry.Version != version.Version || v.CommitVersion != version.CommitVersion {
-				return nil, errIndexCollected
-			}
-			file, err = self.store.fileVersion(ctx, result, newest.path, v)
-			if err != nil {
-				return nil, err
-			}
-			break
+		if found.unfinished {
+			return nil, ErrEvsIndexSettingsUnread
 		}
+		file = found.file
 	}
 	if file != nil && file.contentSha256 == ([sha256.Size]byte{}) {
 		return nil, errSearchSyncReceipt

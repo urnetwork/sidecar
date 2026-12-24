@@ -5,12 +5,19 @@ import "github.com/urnetwork/sidecar"
 // NewPageClient mints a top-level, limited browser client for a personal-network
 // fixture. Only the nominated owner's current, bound native client may subsequently
 // request the candidate's browser-admission view. The browser must bind its own keys.
+// A zero signerClientId is a browser that no other device lets in, as the first of a network that has no log.
 func (self *FakeApi) NewPageClient(networkId, memberId, signerClientId sidecar.Id) (sidecar.Id, string, bool) {
 	clientId := sidecar.NewId()
 	allowed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if memberId == (sidecar.Id{}) || self.core.ownerUserIds[networkId] != memberId || !self.currentBrowserFixtureBinding(networkId, signerClientId) {
+		if memberId == (sidecar.Id{}) || self.core.ownerUserIds[networkId] != memberId {
+			return false
+		}
+		if signerClientId == (sidecar.Id{}) {
+			return true
+		}
+		if !self.currentBrowserFixtureBinding(networkId, signerClientId) {
 			return false
 		}
 		self.core.pageSigners[clientId] = signerClientId

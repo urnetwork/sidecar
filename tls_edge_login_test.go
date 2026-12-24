@@ -38,7 +38,7 @@ type tlsEdgeTestCode struct {
 // TEAM-M5-01's issuer as the front reaches it: codes it granted redeem once, with their PKCE verifier, for a
 // PS256+ML-DSA-65 ID token under its id- pair, whose key set it serves.
 type tlsEdgeTestIssuer struct {
-	clock *tlsFrontTestClock
+	clock Clock
 	key   *TokenPairPrivateKey
 	kid   string
 
@@ -55,7 +55,7 @@ type tlsEdgeTestIssuer struct {
 }
 
 // An issuer with one id- key.
-func newTlsEdgeTestIssuer(t *testing.T, clock *tlsFrontTestClock) *tlsEdgeTestIssuer {
+func newTlsEdgeTestIssuer(t *testing.T, clock Clock) *tlsEdgeTestIssuer {
 	t.Helper()
 	key := newTestTokenPairKey(t)
 	thumbprint, err := TokenPairThumbprint(key.Public())
@@ -790,6 +790,45 @@ func TestTlsEdgeLoginAccountsSignsInAnOutsideAccount(t *testing.T) {
 	if claims["sub"] != userId.String() || claims["network_id"] != visitorNetworkId.String() || claims["client_id"] != clientId.String() ||
 		claims["network_name"] != "visitor-network" {
 		t.Errorf("the service got %v", claims)
+	}
+}
+
+// An endpoint whose paths have no audience of their own, every one but a program share host, states no ur_audience, and
+// a token that carries one signs in exactly as it does without: neither a members site nor an accounts one is opened
+// wider or narrower by it.
+func TestTlsEdgeLoginReadsNoAudienceOfAnOrdinaryEndpoint(t *testing.T) {
+	memberId := NewId()
+	for _, said := range []string{"accounts", "members", "anything"} {
+		fixture, issuer := newTlsEdgeLoginFixture(t, memberId, nil)
+		client := fixture.httpClient(tlsAlpnHttp11)
+		query, preCookie := tlsEdgeTestStart(t, client, "/?ur_audience=accounts")
+		if _, sent := query[tlsEdgeLoginAudienceParameter]; sent {
+			t.Errorf("a members endpoint asked for %q", query[tlsEdgeLoginAudienceParameter])
+		}
+		response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, memberId, fixture.networkId,
+			map[string]any{"ur_user_id": NewId().String(), "ur_audience": said}, nil), query.Get("state"), preCookie)
+		if session := fixture.openedSession(t, response); session.kind != tlsSessionKindMembers || session.memberId != memberId {
+			t.Errorf("%s: a member's session %+v", said, session)
+		}
+		// another network's account stays out of a members endpoint
+		query, preCookie = tlsEdgeTestStart(t, client, "/")
+		claims := tlsEdgeTestAccountClaims("visitor-network", nil)
+		claims["ur_audience"] = said
+		response = tlsEdgeTestCallback(t, client, issuer.grantWith(query, NewId(), NewId(), claims, nil), query.Get("state"), preCookie)
+		if response.StatusCode != http.StatusForbidden || tlsEdgeTestCookie(response, tlsSessionCookieName) != nil {
+			t.Errorf("%s: another network's account at a members endpoint: %d", said, response.StatusCode)
+		}
+
+		accounts, accountsIssuer := newTlsEdgeLoginAccountFixture(t, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, nil)
+		client = accounts.httpClient(tlsAlpnHttp11)
+		query, preCookie = tlsEdgeTestStart(t, client, "/")
+		if _, sent := query[tlsEdgeLoginAudienceParameter]; sent {
+			t.Errorf("an accounts endpoint asked for %q", query[tlsEdgeLoginAudienceParameter])
+		}
+		response = tlsEdgeTestCallback(t, client, accountsIssuer.grantWith(query, NewId(), NewId(), claims, nil), query.Get("state"), preCookie)
+		if session := accounts.openedSession(t, response); session.kind != tlsSessionKindAccount {
+			t.Errorf("%s: an account's session %+v", said, session)
+		}
 	}
 }
 

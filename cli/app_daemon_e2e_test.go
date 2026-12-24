@@ -8,14 +8,20 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -260,6 +266,265 @@ func TestAppDaemonStartsAfterACrash(t *testing.T) {
 	computer.awaitProcessCount(1)
 }
 
+// What a daemon ran and left behind when it was killed has none of its lock: the next one starts at once.
+func TestAppDaemonStartsBesideAKilledOnesChild(t *testing.T) {
+	computer := newTestUrComputer(t)
+	path := computer.install(testAppPath)
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	file := filepath.Join(computer.root, "child")
+	daemon := computer.serve(ctx, path, testAppOldVersion,
+		testUrProcessChildVariable+"=echo $$ > '"+file+".new' && mv '"+file+".new' '"+file+"' && exec sleep 300")
+	child := 0
+	for child == 0 {
+		if text, err := os.ReadFile(file); err == nil {
+			if child, err = strconv.Atoi(strings.TrimSpace(string(text))); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the daemon's child did not start")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	defer syscall.Kill(child, syscall.SIGKILL)
+	if err := daemon.command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	daemon.wait()
+	held, err := sidecar.DaemonLockHeld(filepath.Join(computer.root, "home", ".local", "state", "ur", "default"))
+	if err != nil || held {
+		t.Fatalf("the lock of a killed daemon whose child runs on: %t, %v", held, err)
+	}
+	computer.mustAppDaemon(path, testAppOldVersion, "start", testAppOldVersion, urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppOldVersion})
+	if err := syscall.Kill(child, 0); err != nil {
+		t.Fatalf("the child ended before the next daemon started: %v", err)
+	}
+}
+
+// A daemon started while the last one still closes waits for it, and serves then.
+func TestDaemonWaitsForTheOneThatEnds(t *testing.T) {
+	computer := newTestUrComputer(t)
+	path := computer.install(testAppPath)
+	state := filepath.Join(computer.root, "home", ".local", "state", "ur", "default")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// stands for the one that ends: it has the lock, and nothing answers at the socket
+	lock, err := os.OpenFile(filepath.Join(state, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	command := computer.command(ctx, path, testAppOldVersion, "daemon")
+	stderr, err := command.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	daemon := &testUrDaemonProcess{t: t, command: command, lines: bufio.NewScanner(stderr)}
+	daemon.until("waiting for the last daemon of instance default")
+	lock.Close()
+	daemon.until("daemon of instance default serving")
+	computer.mustAppDaemon(path, testAppOldVersion, "look", testAppOldVersion, urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppOldVersion})
+	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if log, err := daemon.wait(); err != nil {
+		t.Fatalf("its end: %v, %s", err, log)
+	}
+}
+
+// A daemon of a testUrComputer's that a test started itself.
+type testUrDaemonProcess struct {
+	t       *testing.T
+	command *exec.Cmd
+	lines   *bufio.Scanner
+}
+
+// Runs `ur daemon` at path until it serves, environment beside the computer's own.
+func (self *testUrComputer) serve(ctx context.Context, path string, version string, environment ...string) *testUrDaemonProcess {
+	self.t.Helper()
+	command := self.command(ctx, path, version, "daemon")
+	command.Env = append(command.Env, environment...)
+	stderr, err := command.StderrPipe()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		self.t.Fatal(err)
+	}
+	daemon := &testUrDaemonProcess{t: self.t, command: command, lines: bufio.NewScanner(stderr)}
+	daemon.until("daemon of instance default serving")
+	return daemon
+}
+
+// Reads what it logs until a line holds words.
+func (self *testUrDaemonProcess) until(words string) {
+	self.t.Helper()
+	for self.lines.Scan() {
+		if strings.Contains(self.lines.Text(), words) {
+			return
+		}
+	}
+	self.t.Fatalf("the daemon ended before it said %q: %v", words, self.lines.Err())
+}
+
+// Waits for its end, and answers what it logged last.
+func (self *testUrDaemonProcess) wait() (string, error) {
+	lines := []string{}
+	for self.lines.Scan() {
+		lines = append(lines, self.lines.Text())
+	}
+	return strings.Join(lines, "\n"), self.command.Wait()
+}
+
+// A pipe that holds a daemon in its last write until the test closes it (testUrProcessClosingVariable).
+type testUrClosingHold struct {
+	t    *testing.T
+	path string
+}
+
+func (self *testUrComputer) closingHold() *testUrClosingHold {
+	self.t.Helper()
+	path := filepath.Join(self.root, "closing")
+	if err := unix.Mkfifo(path, 0o600); err != nil {
+		self.t.Fatal(err)
+	}
+	return &testUrClosingHold{t: self.t, path: path}
+}
+
+// Asks the daemon to end, and comes back once it is in its last write: the write ends when what it answers is closed.
+func (self *testUrClosingHold) end(ctx context.Context, daemon *testUrDaemonProcess) io.Closer {
+	self.t.Helper()
+	if err := daemon.command.Process.Signal(syscall.SIGTERM); err != nil {
+		self.t.Fatal(err)
+	}
+	opened := make(chan *os.File, 1)
+	go func() {
+		// waits for the daemon to open the other end
+		pipe, err := os.OpenFile(self.path, os.O_WRONLY, 0)
+		if err != nil {
+			self.t.Error(err)
+		}
+		opened <- pipe
+	}()
+	select {
+	case pipe := <-opened:
+		return pipe
+	case <-ctx.Done():
+		self.t.Fatal("the daemon never came to its last write")
+		return nil
+	}
+}
+
+// Far past what a daemon needs to start: one begun beside the first would run by then.
+const testUrSlowCloseMilliseconds = 11_000
+
+// A daemon that takes 11 s to close what it had open: a start meanwhile waits, with nothing started beside it, and
+// answers once the next daemon serves, which finds what the first wrote last.
+func TestAppDaemonWaitsForOneThatClosesSlowly(t *testing.T) {
+	computer := newTestUrComputer(t)
+	path := computer.install(testAppPath)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*urTestTimeout)
+	defer cancel()
+	hold := computer.closingHold()
+	first := computer.serve(ctx, path, testAppOldVersion, testUrProcessClosingVariable+"="+hold.path)
+	closing := hold.end(ctx, first)
+
+	start := computer.command(ctx, path, testAppOldVersion, "app-daemon", "start", "--app-version="+testAppOldVersion)
+	output := &bytes.Buffer{}
+	start.Stdout = output
+	stderr, err := start.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := start.Start(); err != nil {
+		t.Fatal(err)
+	}
+	said := bufio.NewScanner(stderr)
+	if !said.Scan() || !strings.Contains(said.Text(), "waiting for the last daemon of instance default") {
+		t.Fatalf("the start said %q: %v", said.Text(), said.Err())
+	}
+	if err := awaitProcessEnd([]int{first.command.Process.Pid, start.Process.Pid}, testUrSlowCloseMilliseconds); err != nil {
+		t.Fatal(err)
+	}
+	if pids := computer.pids(); len(pids) != 2 || !slices.Contains(pids, first.command.Process.Pid) || !slices.Contains(pids, start.Process.Pid) {
+		t.Fatalf("while the first daemon closes: %v run, not it (%d) and the start (%d) alone", pids, first.command.Process.Pid, start.Process.Pid)
+	}
+	state := filepath.Join(computer.root, "home", ".local", "state", "ur", "default")
+	if _, err := os.Lstat(filepath.Join(state, testUrLastWriteName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the last write before its end: %v", err)
+	}
+
+	closing.Close()
+	for said.Scan() {
+	}
+	if err := start.Wait(); err != nil {
+		t.Fatalf("the start: %v", err)
+	}
+	answer := &urAppDaemonAnswer{}
+	if err := json.Unmarshal(output.Bytes(), answer); err != nil || *answer != (urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppOldVersion}) {
+		t.Fatalf("the start answered %s: %v", output, err)
+	}
+	if written, err := os.ReadFile(filepath.Join(state, testUrLastWriteName)); err != nil || string(written) != testUrLastWriteName {
+		t.Fatalf("what the first daemon wrote last: %q, %v", written, err)
+	}
+	if log, err := first.wait(); err != nil || strings.Contains(log, "the last write failed") {
+		t.Fatalf("the first daemon's end: %v, %s", err, log)
+	}
+	computer.awaitProcessCount(1)
+}
+
+// A daemon that never comes to the end of its closing: a start and a daemon by hand each say after their limit what they
+// waited for, and neither runs beside it. Killed, it leaves the lock free at once.
+func TestAppDaemonRunsNoneBesideOneThatNeverCloses(t *testing.T) {
+	computer := newTestUrComputer(t)
+	path := computer.install(testAppPath)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*urTestTimeout)
+	defer cancel()
+	hold := computer.closingHold()
+	first := computer.serve(ctx, path, testAppOldVersion, testUrProcessClosingVariable+"="+hold.path)
+	defer hold.end(ctx, first).Close()
+
+	const words = "the last daemon of instance default still has what it opened: it neither answers nor ends"
+	for _, args := range [][]string{{"daemon"}, {"app-daemon", "start", "--app-version=" + testAppOldVersion}, {"status"}} {
+		command := computer.command(ctx, path, testAppOldVersion, args...)
+		command.Env = append(command.Env, testUrProcessCloseTimeoutVariable+"=300ms")
+		output, err := command.CombinedOutput()
+		if err == nil || !strings.Contains(string(output), words) {
+			t.Errorf("ur %v beside a daemon that never closes: %v, %s", args, err, output)
+		}
+		if pids := computer.pids(); len(pids) != 1 || pids[0] != first.command.Process.Pid {
+			t.Fatalf("after ur %v: %v run, not the first (%d) alone", args, pids, first.command.Process.Pid)
+		}
+	}
+
+	if err := first.command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	first.wait()
+	lock, err := os.Open(filepath.Join(computer.root, "home", ".local", "state", "ur", "default", "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatalf("the lock of a killed daemon: %v", err)
+	}
+	lock.Close()
+	computer.mustAppDaemon(path, testAppOldVersion, "start", testAppOldVersion, urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppOldVersion})
+	computer.awaitProcessCount(1)
+}
+
 // Two urs of a person's: a daemon of the one is never replaced by a start of the other, only by the person's restart, and
 // never by an older release, which is told so before it opens the state.
 func TestAppDaemonAndAnotherUr(t *testing.T) {
@@ -336,4 +601,76 @@ func TestAppDaemonThroughTheAppsUpdate(t *testing.T) {
 	computer.install(testAppPath)
 	computer.awaitProcessCount(0)
 	computer.mustAppDaemon(path, testAppOldVersion, "start", testAppOldVersion, urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppOldVersion})
+}
+
+// What is in directory and below: each file's mode and content's hash.
+func testUrTree(t *testing.T, directory string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		tree[path] = info.Mode().String()
+		if info.Mode().IsRegular() {
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			tree[path] += fmt.Sprintf(" %x", sha256.Sum256(content))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// An older package put back over a newer release's state in a format it does not know: at that release's own path, and by
+// the person's word, it says so, starts nothing and changes nothing. The newer release put back goes on.
+func TestAppDaemonLeavesAStateItCannotRead(t *testing.T) {
+	computer := newTestUrComputer(t)
+	path := computer.install(testAppPath)
+	running := urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppNewVersion}
+	computer.mustAppDaemon(path, testAppNewVersion, "start", testAppNewVersion, running)
+	computer.kill(syscall.SIGTERM)
+	computer.awaitProcessCount(0)
+	state := filepath.Join(computer.root, "home", ".local", "state", "ur", "default")
+	release, err := readUrDaemonRelease(state)
+	if err != nil || release == nil || release.Format != urDaemonStateFormat {
+		t.Fatalf("the record: %+v, %v", release, err)
+	}
+	release.Format += 1
+	if err := writeUrDaemonRelease(state, release); err != nil {
+		t.Fatal(err)
+	}
+	before := testUrTree(t, state)
+
+	computer.install(testAppPath)
+	computer.mustAppDaemon(path, testAppOldVersion, "start", testAppOldVersion,
+		urAppDaemonAnswer{Result: urAppDaemonNewerState, UrVersion: testAppOldVersion, DaemonVersion: testAppNewVersion})
+	for _, args := range [][]string{{"status"}, {"daemon"}, {"daemon", "--allow-older"}} {
+		ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+		output, err := computer.command(ctx, path, testAppOldVersion, args...).CombinedOutput()
+		cancel()
+		if err == nil || !strings.Contains(string(output), "cannot read what it wrote: nothing was changed; install ur "+testAppNewVersion) {
+			t.Errorf("an older ur %v: %v, %s", args, err, output)
+		}
+	}
+	computer.awaitProcessCount(0)
+	if after := testUrTree(t, state); !maps.Equal(before, after) {
+		t.Fatalf("an older ur changed the state: %v, was %v", after, before)
+	}
+
+	release.Format = urDaemonStateFormat
+	if err := writeUrDaemonRelease(state, release); err != nil {
+		t.Fatal(err)
+	}
+	computer.install(testAppPath)
+	computer.mustAppDaemon(path, testAppNewVersion, "start", testAppNewVersion, running)
 }

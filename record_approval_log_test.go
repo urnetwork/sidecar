@@ -149,6 +149,9 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	if len(pending) != 1 || pending[0].Refused != nil || pending[0].Request == nil {
 		t.Fatalf("pending: %d", len(pending))
 	}
+	if !pending[0].RaisedAt.Equal(time.UnixMilli(world.clock.Now().UnixMilli())) {
+		t.Errorf("filed at %s, not %s", pending[0].RaisedAt, world.clock.Now())
+	}
 	shown := pending[0].Request
 	if shown.Action.Action.GetDnsValue() != "198.51.100.7" || shown.Request.GetSummary() != "set app.example A 192.0.2.10" {
 		t.Errorf("the approver is shown %q, with summary %q", shown.Action.Action.GetDnsValue(), shown.Request.GetSummary())
@@ -349,5 +352,67 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	found, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId())
 	if err != nil || !bytes.Equal(found, cancel) {
 		t.Errorf("the cancel: %v", err)
+	}
+}
+
+// A requester takes its own request back: it leaves the approver's list, also where the requester only deposits into
+// its sponsor's vault and reads none, and a decision the approver files all the same comes after it.
+func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
+	for _, tagged := range []bool{false, true} {
+		world := newTestRecordWorld(t)
+		approver := world.device(true)
+		requester := world.device(!tagged)
+		if tagged {
+			delete(world.fixture.Members, requester.sidecarId)
+			world.fixture.Sponsors[requester.sidecarId] = world.memberId
+			world.publish()
+		}
+		requesterRecord, approverRecord := requester.open(), approver.open()
+		listed := func() []*sidecar.RecordPendingApproval {
+			if err := requesterRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if tagged {
+				testRecordIngest(t, approverRecord, world)
+				if err := approverRecord.Flush(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pending, err := approverRecord.Approvals().Pending(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return pending
+		}
+		requests := []*sidecar.StoredApprovalRequest{}
+		for _, value := range []string{"198.51.100.7", "198.51.100.8"} {
+			request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, value).Bytes, "", nil))
+			if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+				t.Fatal(err)
+			}
+			requests = append(requests, request)
+		}
+		if pending := listed(); len(pending) != 2 {
+			t.Fatalf("tagged %t: %d listed", tagged, len(pending))
+		}
+		if _, err := requesterRecord.Approvals().FileWithdrawal(requests[0], requester.cancel(requests[0])); err != nil {
+			t.Fatalf("tagged %t: %v", tagged, err)
+		}
+		pending := listed()
+		if len(pending) != 1 || pending[0].Request == nil || pending[0].Request.ApprovalId() != requests[1].ApprovalId() {
+			t.Fatalf("tagged %t: %d listed after the withdrawal", tagged, len(pending))
+		}
+		if tagged {
+			continue
+		}
+		if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(requests[0]), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := approverRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
+			t.Fatalf("a decision after the withdrawal: %v", err)
+		}
 	}
 }

@@ -444,6 +444,9 @@ func (self *ConfigLog) CheckBase(signedHeader []byte, rows []byte, timeMs int64)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
+	if err := self.checkBaseLogPart(state, header, rows); err != nil {
+		return fmt.Errorf("%w: %w, signed by %s", ErrConfigRule, err, signerId)
+	}
 	scratch := &configKeptEntry{n: entry.GetN(), chain: chain, entry: entry, entryBytes: nil}
 	next, _, err := self.stateFromBase(state, scratch, header, rows)
 	if err != nil {
@@ -451,6 +454,9 @@ func (self *ConfigLog) CheckBase(signedHeader []byte, rows []byte, timeMs int64)
 	}
 	if err := self.reapplyTail(next, header.GetFoldedThrough(), entry.GetN(), verdicts, false); err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
+	}
+	if err := configCheckBaseThreshold(state, next.state); err != nil {
+		return fmt.Errorf("%w: %w, signed by %s", ErrConfigRule, err, signerId)
 	}
 	if err := configApplyBaseShrinks(state, next, header); err != nil {
 		if errors.Is(err, errConfigBaseShrinksDiffer) {

@@ -20,7 +20,7 @@ const (
 
 // Unknown values and unreadable settings allow only the shortest retention.
 func harnessCacheLongerMode(config *MemberHarnessConfigRead) string {
-	if config == nil || config.Source == MemberHarnessConfigSourceUnreadable {
+	if config == nil || config.isUnanswered("harness", harnessCacheLongerKey) {
 		return HarnessCacheLongerOff
 	}
 	if parent, present := config.Key("harness"); present {
@@ -68,7 +68,10 @@ func (self *Sidecar) SetHarnessCacheLonger(ctx context.Context, mode string, arg
 	if err != nil {
 		return err
 	}
-	_, err = store.Update(ctx, args, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	saving := &harnessSaving{save: HarnessSaveModels, content: append([]byte(harnessCacheLongerKey+":"), raw...), needed: func(read *MemberHarnessConfigRead) bool {
+		return harnessCacheLongerMode(read) != mode
+	}}
+	_, err = store.Update(ctx, args.of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return []*MemberHarnessConfigEdit{{Path: []string{"harness", harnessCacheLongerKey}, Value: raw}}, nil
 	})
 	return err

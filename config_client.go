@@ -79,6 +79,8 @@ var (
 	ErrConfigClientGenesis = errors.New("config client: another genesis")
 	// api serves less than this device holds proof of: a hint's position, or a pin it held, is past what api serves.
 	ErrConfigClientWithheld = errors.New("config client: withheld")
+	// a joining device's follow that ended before the log did, with no error of its own
+	errConfigClientUnread = errors.New("config client: the log was not read to its end")
 )
 
 // What GET /network/config/projection?after= answers (§7.9's read row; plan-TEAM-genesis-custody #3).
@@ -90,7 +92,7 @@ type ConfigProjection struct {
 	Entries [][]byte
 	// The rows of each base among Entries, verbatim.
 	Rows [][]byte
-	// The store's newest entry, nil before base 1.
+	// The newest entry of the page, nil where it holds none. A holder may name its tip there instead.
 	Tip *bridge.AuthPin
 	// More entries follow the last one.
 	More bool
@@ -287,6 +289,8 @@ type ConfigClientArgs struct {
 	// Keeps the verified store join floor before authlog/ can discard the older proof. The preceding
 	// state, if present, is the same log's state before a contiguous, verified apply.
 	keepJoinFloor func(before, state *ConfigState, sourceSelection uint64) error
+	// Hears each time a joining device read the log to its end (UnconfirmedState).
+	joinRead func()
 	// A standing follower can bind an ordinary store to the state it
 	// published from that selection. Joined stores bind through their floor.
 	noteStoreState func(client *ConfigClient, state *ConfigState, sourceSelection uint64)
@@ -319,9 +323,15 @@ type ConfigClient struct {
 	starting atomic.Pointer[ConfigLog]
 	// a joining device's rows-only log (the file header's rows-only pass), nil outside one and once a base is confirmed
 	unconfirmed atomic.Pointer[ConfigLog]
+	// the state of that log at the tip its last whole read ended at, nil while no read reached one (UnconfirmedState)
+	unconfirmedTip atomic.Pointer[ConfigState]
+	// under followLock: the follow running now read that log to its end
+	unconfirmedRead bool
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
+	// the base this client refused and stopped at, kept across restarts; written by the follower
+	refusedBase atomic.Pointer[configRefusedBase]
 	// the Genesis this client trusts, once a start or the store read it: whose config repo a joining device's key client
 	// is asked about
 	genesis atomic.Pointer[bridge.Genesis]
@@ -348,6 +358,8 @@ type ConfigClient struct {
 	verifiedHeads map[[sha256.Size]byte]*configVerifiedHead
 	// Signed RecoveryVetoes this device holds off the log (HoldVeto), newest last
 	heldVetoes [][]byte
+	// the records this device's writer left out of the heads it pushed (config_records_in_force.go), oldest first
+	leftOut []*ConfigLeftOutRecord
 	// where a reader that started at a base began, which entry callbacks fire after
 	startBase uint64
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
@@ -536,11 +548,52 @@ func (self *ConfigClient) UnconfirmedPin() *bridge.AuthPin {
 	return log.Pin()
 }
 
+// The state a joining device's rows-only pass reached at the end of the log: every entry's signature and rule judged up to
+// the tip api named, no config head read, and nothing this device holds proof of withheld. What a device that isn't in yet
+// may show its person, and never what it acts on. Nil until a read ended there, and once the full pass confirms a base.
+func (self *ConfigClient) UnconfirmedState() *ConfigState {
+	return self.unconfirmedTip.Load()
+}
+
+// UnconfirmedState by a follow of this call's own that read the log to its end: an error where it could not, whatever an
+// earlier read said.
+func (self *ConfigClient) ReadUnconfirmedState(ctx context.Context) (*ConfigState, error) {
+	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
+	defer cancel()
+	self.followLock.Lock()
+	defer self.followLock.Unlock()
+	err := self.followWithLock(followCtx)
+	if state := self.UnconfirmedState(); state != nil && self.unconfirmedRead {
+		return state, nil
+	}
+	if err == nil {
+		err = errConfigClientUnread
+	}
+	return nil, err
+}
+
+// Notes the end of a rows-only follow, whose last page was last. A page with nothing past the log's pin names no tip, by api
+// as by a store: nothing is newer, so the log ends at the pin.
+func (self *ConfigClient) noteUnconfirmedTip(last *ConfigProjection) {
+	log := self.unconfirmed.Load()
+	var state *ConfigState
+	if log != nil && !last.More && self.WithheldSince().IsZero() && self.Fork() == nil {
+		if reached := log.State(); last.Tip == nil && last.entryCount() == 0 || proto.Equal(last.Tip, reached.Pin()) {
+			state = reached
+		}
+	}
+	self.unconfirmedTip.Store(state)
+	self.unconfirmedRead = state != nil
+	if self.args.joinRead != nil {
+		self.args.joinRead()
+	}
+}
+
 // The fork that stopped the log, nil while it follows: a joining device's rows-only log forks it as the confirmed log
 // does, since what a rows-only verifier refuses as a fork every full reader refuses too, and so does a fork a start met,
 // which no log holds (QD-1209). A hold answers here as a fork does, and so does a re-derivation's wait while it lasts
-// (§16.6), so every path that acts on the log stops for both. Safe for concurrent use: each log's fork is read under
-// that log's lock.
+// (§16.6), and the refusal of a base an earlier run kept, until this one meets that base again: every path that acts on
+// the log stops for all of them. Safe for concurrent use: each log's fork is read under that log's lock.
 func (self *ConfigClient) Fork() *ConfigForkError {
 	for _, log := range []*ConfigLog{self.configLog.Load(), self.unconfirmed.Load()} {
 		if log == nil {
@@ -550,11 +603,17 @@ func (self *ConfigClient) Fork() *ConfigForkError {
 			return fork
 		}
 	}
-	return self.startFork.Load()
+	if fork := self.startFork.Load(); fork != nil {
+		return fork
+	}
+	if refused := self.refusedBase.Load(); refused != nil {
+		return refused.fork()
+	}
+	return nil
 }
 
-// The stop the follows apply nothing past: a log's fork or hold, or the one a start met; never a re-derivation's wait,
-// through which the log follows on to the base that ends it. Safe for concurrent use.
+// The stop the follows apply nothing past: a log's fork or hold, or the one a start met; never a re-derivation's wait
+// or a refusal an earlier run kept, through which the log follows on to the base that ends it. Safe for concurrent use.
 func (self *ConfigClient) stop() *ConfigForkError {
 	for _, log := range []*ConfigLog{self.configLog.Load(), self.unconfirmed.Load()} {
 		if log == nil {
@@ -733,9 +792,19 @@ func (self *ConfigClient) takeConfigKeyWait() <-chan struct{} {
 func (self *ConfigClient) follow(ctx context.Context) error {
 	self.followLock.Lock()
 	defer self.followLock.Unlock()
+	return self.followWithLock(ctx)
+}
+
+// follow, under followLock.
+func (self *ConfigClient) followWithLock(ctx context.Context) error {
+	self.unconfirmedRead = false
 	defer self.noteStopped()
 	if fork := self.stop(); fork != nil {
 		self.uncover()
+		if self.saveDue {
+			// what a restart needs to stop here again
+			self.saveDue = self.save(nil, 0) != nil
+		}
 		return fork
 	}
 	var saveErr error
@@ -834,6 +903,23 @@ func (self *ConfigClient) cover(last *ConfigProjection) {
 // Whether the newest confirmed follow's terminal page covered exactly this log at exactly this state. Under stateLock.
 func (self *ConfigClient) coveredWithLock(log *ConfigLog, state *ConfigState) bool {
 	return log != nil && state != nil && self.coverage.log == log && self.coverage.state == state
+}
+
+// The state this client holds where the newest follow covered it, so that what it does not hold does not stand in the
+// network's log either: nil while no follow covers it, while api withholds or names a newer position, and past a fork.
+// Safe for concurrent use.
+func (self *ConfigClient) CoveredState() *ConfigState {
+	log := self.configLog.Load()
+	if log == nil || log.rowsOnly || self.Fork() != nil {
+		return nil
+	}
+	state := log.State()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.withheldSince.IsZero() || !self.coveredWithLock(log, state) || state.n < max(self.hinted, self.floor.GetVersion()) {
+		return nil
+	}
+	return state
 }
 
 // Records, before a page applies, what it says lies past this device: a failed read, a page that says More and a tip
@@ -1007,12 +1093,14 @@ func (self *ConfigClient) followUnconfirmed(ctx context.Context, configRepoId Id
 			saveErr := self.publishUnconfirmed(started, configRepoId)
 			if !last.More {
 				self.checkWithheld(last)
+				self.noteUnconfirmedTip(last)
 				return saveErr
 			}
 			continue
 		}
 		if projection.entryCount() == 0 {
 			self.checkWithheld(projection)
+			self.noteUnconfirmedTip(projection)
 			return projection.finish(nil)
 		}
 		_, err = log.applyRun(projection, self.pageRowsSource(ctx, projection))
@@ -1024,6 +1112,7 @@ func (self *ConfigClient) followUnconfirmed(ctx context.Context, configRepoId Id
 		}
 		if !projection.More {
 			self.checkWithheld(projection)
+			self.noteUnconfirmedTip(projection)
 			return saveErr
 		}
 	}
@@ -1353,6 +1442,11 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 	if err := started.checkFloor(floor); err != nil {
 		return nil, nil, refused(err)
 	}
+	if fork := self.startsPastRefusal(started); fork != nil {
+		self.onApplyError(started, fork)
+		self.startFork.CompareAndSwap(nil, fork)
+		return nil, nil, fork
+	}
 	if atBase && !rowsOnly {
 		func() {
 			self.stateLock.Lock()
@@ -1439,6 +1533,7 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	}
 	if confirming {
 		self.unconfirmed.Store(nil)
+		self.unconfirmedTip.Store(nil)
 		testHookBarrier("config_client.confirm.after", self.args.NetworkId.String())
 	}
 	func() {
@@ -1499,7 +1594,8 @@ func (self *ConfigClient) onApplyError(log *ConfigLog, err error) {
 	}
 	remote := &bridge.AuthPin{Version: fork.N, Chain: bytes.Clone(fork.RemoteChain[:])}
 	localBytes, remoteBytes := configPinBytes(local), configPinBytes(remote)
-	self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{localBytes, remoteBytes}})
+	self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, SidecarId: fork.BaseSignerId,
+		Evidence: [2][]byte{localBytes, remoteBytes}})
 	if self.args.ReportFork != nil {
 		self.args.ReportFork(HeadFork{Kind: HeadForkAuth, Local: localBytes, Remote: remoteBytes})
 	}

@@ -565,73 +565,61 @@ func TestALostUnlockWrapIsLost(t *testing.T) {
 	requireSameBackend(t, before, backend)
 }
 
-// The person's confirmation is the one way past a loss, and only past a loss.
-func TestConfirmNewDeviceStartsOver(t *testing.T) {
-	instance, backend, keyStore := enrolledInstance(t)
+// An item that outlives its state directory, as an iPhone's keychain does the app, cannot be taken for the new one's.
+func TestAStaleItemCannotShadowANewInstance(t *testing.T) {
+	instance, _, keyStore := enrolledInstance(t)
 	instance.Close()
-	keyStore.lose()
-	reopened := newInstanceOn(t, backend, keyStore)
-	requireError(t, reopened.Unlock(nil), ErrSidecarKeystoreLost)
-
-	if err := reopened.ConfirmNewDevice(); err != nil {
-		t.Fatal(err)
+	stale := keyStore.snapshot()
+	fresh := newInstanceOn(t, NewSidecarMemoryBackend(), keyStore)
+	if err := fresh.Unlock(nil); err != nil {
+		t.Fatalf("the old item stood in the way: %v", err)
 	}
-	requireState(t, reopened, SidecarInstanceLocked)
-	if len(reopened.Networks()) != 0 {
-		t.Errorf("networks %+v", reopened.Networks())
-	}
-	if err := reopened.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	requireState(t, reopened, SidecarInstanceOpen)
-	if _, err := reopened.createKeychain(testNetworkId); err != nil {
+	requireState(t, fresh, SidecarInstanceOpen)
+	if _, err := fresh.createKeychain(testNetworkId); err != nil {
 		t.Errorf("the network's next enrollment: %v", err)
 	}
+	for name, value := range stale {
+		if !bytes.Equal(keyStore.snapshot()[name], value) {
+			t.Errorf("the old item %s changed", name)
+		}
+	}
 }
 
-func TestConfirmNewDeviceRefusesEverythingButALoss(t *testing.T) {
-	for _, status := range []SidecarKeyStoreStatus{SidecarKeyStoreLocked, SidecarKeyStoreFailed} {
+// Only a loss that the open instance itself reads is one: a store that is locked, that fails or that lost the instance's
+// own key says nothing of one network's, and nothing moves or goes.
+func TestConfirmNewNetworkDeviceRefusesWhileTheInstanceIsNotOpen(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		close func(keyStore *fakeKeyStore)
+		want  error
+	}{
+		{name: "locked", close: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreLocked) }, want: ErrSidecarStoreLocked},
+		{name: "failed", close: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreFailed) }, want: ErrSidecarStoreFailed},
+		{name: "lost", close: func(keyStore *fakeKeyStore) { keyStore.lose() }, want: ErrSidecarKeystoreLost},
+	} {
 		instance, backend, keyStore := enrolledInstance(t)
 		instance.Close()
+		// what the network's own loss would be
+		if err := backend.Remove(keychainWrapPath(testNetworkId)); err != nil {
+			t.Fatal(err)
+		}
 		before := backendSnapshot(t, backend)
-		keyStore.answer(status)
+		c.close(keyStore)
 		reopened := newInstanceOn(t, backend, keyStore)
-		reopened.Unlock(nil)
-		if err := reopened.ConfirmNewDevice(); err == nil {
-			t.Errorf("status %d: confirmed", status)
+		if err := reopened.Unlock(nil); !errors.Is(err, c.want) {
+			t.Fatalf("%s, the unlock: %v", c.name, err)
+		}
+		if err := reopened.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", c.name, err)
 		}
 		requireSameBackend(t, before, backend)
-	}
-
-	instance, backend, _ := enrolledInstance(t)
-	before := backendSnapshot(t, backend)
-	if err := instance.ConfirmNewDevice(); err == nil {
-		t.Error("confirmed on an open instance")
-	}
-	requireSameBackend(t, before, backend)
-}
-
-// An item left behind by the old instance id cannot be taken for the new one's.
-func TestAStaleItemCannotShadowANewInstance(t *testing.T) {
-	instance, backend, keyStore := enrolledInstance(t)
-	instance.Close()
-	if err := backend.Remove(unlockWrapPath); err != nil {
-		t.Fatal(err)
-	}
-	reopened := newInstanceOn(t, backend, keyStore)
-	requireError(t, reopened.Unlock(nil), ErrSidecarKeystoreLost)
-	if err := reopened.ConfirmNewDevice(); err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.Unlock(nil); err != nil {
-		t.Fatalf("the old item stood in the way: %v", err)
 	}
 }
 
 func TestConfirmNewNetworkDeviceRefusesAHealthyNetwork(t *testing.T) {
 	instance, backend, _ := enrolledInstance(t)
 	before := backendSnapshot(t, backend)
-	if err := instance.ConfirmNewNetworkDevice(testNetworkId); err == nil {
+	if err := instance.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err == nil {
 		t.Error("confirmed a healthy network")
 	}
 	requireSameBackend(t, before, backend)
@@ -1239,6 +1227,26 @@ func TestStateDocumentRefusesWhatIsNotOne(t *testing.T) {
 	} {
 		if _, err := decodeStateDocument([]byte(c.encoded)); !errors.Is(err, ErrSidecarStoreFailed) {
 			t.Errorf("%s: err %v", c.name, err)
+		}
+	}
+	erasing := func(networkId Id, more string) error {
+		entry := `{"network_id": "` + networkId.String() + `"` + more + `}`
+		_, err := decodeStateDocument([]byte(strings.Replace(string(good), `"version": 1`, `"version": 1, "erasing_networks": [`+entry+`]`, 1)))
+		return err
+	}
+	device := `, "sidecar_id": "` + id.String() + `"`
+	for name, more := range map[string]string{"of a device": device, "of an enrollment that was cut off": ""} {
+		if err := erasing(NewId(), more); err != nil {
+			t.Errorf("a network being erased, %s, beside the recorded one: %v", name, err)
+		}
+	}
+	for name, err := range map[string]error{
+		"a recorded network being erased": erasing(id, device),
+		"an erase of no network":          erasing(Id{}, device),
+		"an erase with a word too many":   erasing(NewId(), device+`, "surprise": 1`),
+	} {
+		if !errors.Is(err, ErrSidecarStoreFailed) {
+			t.Errorf("%s: err %v", name, err)
 		}
 	}
 	twice := strings.Replace(string(good), `"networks": [`, `"networks": [{"network_id": "`+id.String()+`", "client_id": "`+id.String()+`", "sidecar_id": "`+id.String()+`", "connect_instance_id": "`+id.String()+`"},`, 1)

@@ -185,7 +185,7 @@ func (self *harnessAgent) recallMemory(ctx context.Context, origin *HarnessOrigi
 	if !ok || self.profile != HarnessProfileLocal || origin == nil || origin.Kind != HarnessOriginPerson || self.parent != nil {
 		return nil
 	}
-	memory, err := source.sidecar.HarnessMemory(ctx)
+	memory, err := source.sidecar.recallHarnessMemory(ctx)
 	if err != nil || memory.Disabled {
 		return nil
 	}
@@ -230,8 +230,14 @@ func (self *harnessMemoryStore) checkedEntry(entry HarnessMemoryEntry, limit int
 	return entry, nil
 }
 
-// Never store the worker's free-form summary. A repair is identified from
-// check history. The preference source, task and evidence are redacted on write.
+// Notes whose write found a memory that wasn't read to its end, for the vault they go to, newest first. They are
+// written with the next prompt's, for as long as the run remembers at all.
+type harnessMemoryWaiting struct {
+	vault Id
+	notes []HarnessMemoryEntry
+}
+
+// Stores what the prompt remembers, and the notes that wait since an earlier one.
 func (self *harnessAgent) finishMemory(ctx context.Context) {
 	source, ok := self.harness.network.(*harnessSidecarNetwork)
 	if !ok || self.memory.vault == (Id{}) || !self.mayRemember() {
@@ -241,11 +247,45 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 	if err != nil || store.place.vaultId != self.memory.vault {
 		return
 	}
+	notes := self.promptMemory(ctx, store)
+	if self.mayRemember() {
+		self.storeMemory(ctx, store, notes)
+	}
+}
+
+// Writes notes and the ones that wait for the same vault. Where the memory isn't read to its end they all wait.
+func (self *harnessAgent) storeMemory(ctx context.Context, store *harnessMemoryStore, notes []HarnessMemoryEntry) {
+	settings := self.harness.settings
+	if self.memoryWaiting.vault == self.memory.vault {
+		notes = slices.Concat(notes, self.memoryWaiting.notes)
+	}
+	if len(notes) == 0 {
+		return
+	}
+	notes = notes[:min(len(notes), max(0, settings.MemoryRecordCount))]
+	err := store.append(ctx, self.memory.vault, notes, settings)
+	self.memoryWaiting = harnessMemoryWaiting{}
+	if errors.Is(err, errHarnessMemoryNotRead) {
+		self.memoryWaiting = harnessMemoryWaiting{vault: self.memory.vault, notes: notes}
+	}
+	if err != nil {
+		return
+	}
+	for _, note := range notes {
+		if note.Kind == harnessMemoryPreference {
+			self.memory.saved = append(self.memory.saved, note)
+		}
+	}
+}
+
+// Never store the worker's free-form summary. A repair is identified from
+// check history. The preference source, task and evidence are redacted on write.
+func (self *harnessAgent) promptMemory(ctx context.Context, store *harnessMemoryStore) []HarnessMemoryEntry {
 	settings := self.harness.settings
 	notes := slices.Clone(self.memory.notes)
 	for i := range notes {
 		if err := store.redact(&notes[i]); err != nil {
-			return
+			return nil
 		}
 	}
 	checked := self.amplifier.checks.status == "passed"
@@ -253,7 +293,7 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 		preview, _ := json.Marshal(notes)
 		approved, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Remember these preferences?", Message: HarnessSanitize(string(preview))})
 		if err != nil || approved == nil || approved.Cancelled || approved.Confirmed == nil || !*approved.Confirmed {
-			return
+			return nil
 		}
 	}
 	task := self.memory.task
@@ -277,14 +317,5 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 			notes = append(notes, note)
 		}
 	}
-	if len(notes) == 0 || !self.mayRemember() {
-		return
-	}
-	if err := store.append(ctx, self.memory.vault, notes, settings); err == nil {
-		for _, note := range notes {
-			if note.Kind == harnessMemoryPreference {
-				self.memory.saved = append(self.memory.saved, note)
-			}
-		}
-	}
+	return notes
 }

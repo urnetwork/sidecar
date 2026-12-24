@@ -81,6 +81,10 @@ message ProgramShareBody {
   string description = 10;
   int64 created_millis = 11;
   int64 revoked_millis = 12;
+  // Who signs in to the graph and the file, in the approval's own numbers: 1 any URnetwork account, 2 the network's
+  // members. Missing or any other value reads as 2. A share is as wide as 1 only while every version in its line says 1
+  // and the first was written under an approval, so nothing widens a share once it is written.
+  uint32 audience = 13;
 }
 
 // QD-1675: a device-only action's complete review text and the exact bytes its effect sends.

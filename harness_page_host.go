@@ -607,7 +607,9 @@ func (self *HarnessPageHost) prompt(ctx context.Context, request *harnessPageReq
 		if request.Text != "" {
 			return nil, ErrHarnessSpecInvalid
 		}
-		agent.Abort()
+		if err := harnessAbortUntilStopped(ctx, agent, origin); err != nil {
+			return nil, err
+		}
 		view.Disposition = HarnessPagePromptAborted
 	default:
 		return nil, fmt.Errorf("%w: no mode %q", ErrHarnessSpecInvalid, request.Mode)

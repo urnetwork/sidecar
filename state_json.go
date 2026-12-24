@@ -46,6 +46,9 @@ type SidecarNetworkRecord struct {
 	Generation int64 `json:"generation,omitempty"`
 	// This network's recorded client belongs to the previous machine. Only a replacement bind clears it.
 	ReplaceRequired bool `json:"replace_required,omitempty"`
+	// Whose sidecar this is: the member its client token names, for while the keychain that seals the token does not
+	// open. A team is one network of several people. Older records omit it, and one whose token names nobody.
+	MemberId Id `json:"member_id,omitzero"`
 }
 
 // Zero generation and an absent parent are the encodings of older records.
@@ -93,6 +96,15 @@ type sidecarStateDocument struct {
 	RetainedNetworks []sidecarRetainedNetwork `json:"retained_networks,omitempty"`
 	// The networks whose files may be behind their logs or their documents' changes (state_document.go).
 	LoggedNetworkIds []Id `json:"logged_network_ids,omitempty"`
+	// The networks of deleted accounts this instance is erasing, none of them in NetworkRecords (identity_erase.go).
+	ErasingNetworks []sidecarErasingNetwork `json:"erasing_networks,omitempty"`
+}
+
+// A network being erased, and the device this instance was in it, which its record no longer says. An enrollment cut off
+// before it was recorded was no device.
+type sidecarErasingNetwork struct {
+	NetworkId Id `json:"network_id"`
+	SidecarId Id `json:"sidecar_id,omitzero"`
 }
 
 // Names the networks whose files may be behind, and the version that says so.
@@ -103,12 +115,15 @@ func (self *sidecarStateDocument) setLogged(networkIds []Id) {
 	}
 }
 
-// A retained tree is eligible for removal only when the new enrollment commits its own network record.
+// The receipt of a confirmed start over, written before the old device's files move and named after the person whose they
+// are. A retained tree is eligible for removal only when the new enrollment commits its own network record.
 type sidecarRetainedNetwork struct {
 	NetworkId            Id    `json:"network_id"`
 	OldSidecarId         Id    `json:"old_sidecar_id"`
 	RetainedAtMillis     int64 `json:"retained_at_millis"`
 	ReplacementCommitted bool  `json:"replacement_committed,omitempty"`
+	// Who confirmed it, and so who may enroll the new device. Older receipts omit it, and nobody finishes those.
+	MemberId Id `json:"member_id,omitzero"`
 }
 
 // A copy sharing nothing a later edit changes.
@@ -118,13 +133,28 @@ func (self *sidecarStateDocument) clone() *sidecarStateDocument {
 	clone.PassAttemptMillis = slices.Clone(self.PassAttemptMillis)
 	clone.RetainedNetworks = slices.Clone(self.RetainedNetworks)
 	clone.LoggedNetworkIds = slices.Clone(self.LoggedNetworkIds)
+	clone.ErasingNetworks = slices.Clone(self.ErasingNetworks)
 	return &clone
+}
+
+// Whether networkId waits for its new device: a confirmed start over moved the old one's files aside, then dropped its
+// record. While that record stands the files may still be in the live tree, which nothing may clear.
+func (self *sidecarStateDocument) awaitsNewDevice(networkId Id) bool {
+	i := self.retainedNetworkIndex(networkId)
+	return i >= 0 && !self.RetainedNetworks[i].ReplacementCommitted && !self.recordsNetwork(networkId)
 }
 
 // The receipt for networkId, if its retained tree still needs a replacement or cleanup.
 func (self *sidecarStateDocument) retainedNetworkIndex(networkId Id) int {
 	return slices.IndexFunc(self.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
 		return retained.NetworkId == networkId
+	})
+}
+
+// Whether networkId is marked for erasing.
+func (self *sidecarStateDocument) erasesNetwork(networkId Id) bool {
+	return slices.ContainsFunc(self.ErasingNetworks, func(erasing sidecarErasingNetwork) bool {
+		return erasing.NetworkId == networkId
 	})
 }
 
@@ -170,18 +200,27 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 		}
 		loggedNetworkIds[networkId] = true
 	}
-	networkIds := map[Id]bool{}
+	networkIdSidecarIds := map[Id]Id{}
 	for _, record := range document.NetworkRecords {
 		if record.NetworkId == (Id{}) || record.ClientId == (Id{}) || record.SidecarId == (Id{}) ||
-			record.ConnectInstanceId == (Id{}) || networkIds[record.NetworkId] || !record.validEnrollment() {
+			record.ConnectInstanceId == (Id{}) || networkIdSidecarIds[record.NetworkId] != (Id{}) || !record.validEnrollment() {
 			return nil, errStateJsonFormat
 		}
-		networkIds[record.NetworkId] = true
+		networkIdSidecarIds[record.NetworkId] = record.SidecarId
+	}
+	erasingNetworkIds := map[Id]bool{}
+	for _, erasing := range document.ErasingNetworks {
+		if erasing.NetworkId == (Id{}) || erasingNetworkIds[erasing.NetworkId] || networkIdSidecarIds[erasing.NetworkId] != (Id{}) {
+			return nil, errStateJsonFormat
+		}
+		erasingNetworkIds[erasing.NetworkId] = true
 	}
 	retainedNetworkIds := map[Id]bool{}
 	for _, retained := range document.RetainedNetworks {
+		// beside a record, a receipt with no replacement is the start over of that record's own device, still moving
+		sidecarId, recorded := networkIdSidecarIds[retained.NetworkId]
 		if retained.NetworkId == (Id{}) || retained.OldSidecarId == (Id{}) || retainedNetworkIds[retained.NetworkId] ||
-			(!retained.ReplacementCommitted && networkIds[retained.NetworkId]) {
+			(!retained.ReplacementCommitted && recorded && sidecarId != retained.OldSidecarId) {
 			return nil, errStateJsonFormat
 		}
 		retainedNetworkIds[retained.NetworkId] = true

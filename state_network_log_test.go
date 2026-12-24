@@ -338,8 +338,8 @@ func TestNetworkLogIsLetGoWhenClosed(t *testing.T) {
 	first := heapAfterRounds()
 	second := heapAfterRounds()
 	t.Logf("%d bytes in use after %d rounds, %d after %d", first, roundCount, second, 2*roundCount)
-	// 128 KiB a round
-	if bound := uint64(roundCount * 128 * 1024); first+bound < second {
+	// 4 KiB a round, some fifty times what one leaves
+	if bound := uint64(roundCount * 4 * 1024); first+bound < second {
 		t.Fatalf("%d more rounds left %d bytes more in use, past %d", roundCount, second-first, bound)
 	}
 }

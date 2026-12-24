@@ -48,6 +48,12 @@ const (
 	DaemonRpcTimeout = -32003
 	// §5.8's FAILED_PRECONDITION: a network-scoped call with no network to act on, whose message names the networks.
 	DaemonRpcFailedPrecondition = -32004
+	// A handler's refusals that an app tells apart, by the code and never by the message's words: the caller or this
+	// device may not have it, this device has no such thing, and it waits for another of the person's devices. The
+	// numbers between are mcp's.
+	DaemonRpcNotAllowed   = -32020
+	DaemonRpcNotAvailable = -32021
+	DaemonRpcWaiting      = -32022
 )
 
 // The socket or pipe is another user's, so nothing was sent to it.
@@ -69,13 +75,15 @@ func DaemonAppGroupSocketName(instance string) string {
 	return daemonAppGroupSocketNamePrefix + hex.EncodeToString(sum[:])[:7]
 }
 
-// A JSON-RPC 2.0 request line. ur_confirmed sits beside params, where only a ur sets it.
+// A JSON-RPC 2.0 request line. ur_confirmed and ur_quiet (WithDaemonQuiet) sit beside params, where only a ur or an app
+// sets them.
 type daemonRpcRequest struct {
 	JsonRpc     string          `json:"jsonrpc"`
 	Id          json.RawMessage `json:"id,omitempty"`
 	Method      string          `json:"method"`
 	Params      json.RawMessage `json:"params,omitempty"`
 	UrConfirmed bool            `json:"ur_confirmed,omitempty"`
+	UrQuiet     bool            `json:"ur_quiet,omitempty"`
 }
 
 // A JSON-RPC 2.0 response line.
@@ -84,12 +92,60 @@ type daemonRpcResponse struct {
 	Id      json.RawMessage `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *DaemonRpcError `json:"error,omitempty"`
+
+	// The whole line with its end, in the daemon alone, where it holds a secret a person unlocked
+	// (daemonUnlockedReply): written as it is and then cleared.
+	unlocked []byte
 }
 
 // A JSON-RPC 2.0 error object, which DaemonClient.Call returns as its error.
 type DaemonRpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	// What an app words for the person in place of the message, nil for none.
+	Data *DaemonRpcErrorData `json:"data,omitempty"`
+}
+
+// A failure's reason by its fixed id.
+type DaemonRpcErrorData struct {
+	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting, vault_key_no_device,
+	// storage_switching or storage_switching_waits.
+	Reason string `json:"reason"`
+	// The device that storage_switching_waits waits for, nil where there is none to name.
+	HolderId *Id `json:"holder_id,omitempty"`
+}
+
+// What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
+func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
+	reason := RecordVaultWaitingReason(err)
+	if reason == "" {
+		return nil
+	}
+	data := &DaemonRpcErrorData{Reason: reason}
+	if switching := (*StorageSwitchingError)(nil); errors.As(err, &switching) {
+		data.HolderId = switching.HolderId
+	}
+	return data
+}
+
+// The daemon's own error as this process knows it, for a reason that names one.
+func (self *DaemonRpcError) Unwrap() error {
+	if self.Data == nil {
+		return nil
+	}
+	switch self.Data.Reason {
+	case RecordVaultWaitingNotReady:
+		return ErrRecordVaultNotReady
+	case RecordVaultWaitingOtherDevice:
+		return ErrRecordVaultOtherDevice
+	case RecordVaultWaitingKey:
+		return ErrRecordVaultKeyWaiting
+	case RecordVaultWaitingKeyNoDevice:
+		return ErrRecordVaultKeyNoDevice
+	case StorageSwitching, StorageSwitchingWaits:
+		return &StorageSwitchingError{Waits: self.Data.Reason == StorageSwitchingWaits, HolderId: self.Data.HolderId}
+	}
+	return nil
 }
 
 // The code and message, as the daemon wrote them.
@@ -195,6 +251,14 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 	return &DaemonClient{settings: settings, conn: conn, reader: reader}, nil
 }
 
+type daemonQuietKey struct{}
+
+// The ctx of calls that nobody asked for, such as an app's look at the status by itself: they are no use of the keychain
+// and open none, so an open app doesn't hold off auto-lock (§5.9).
+func WithDaemonQuiet(ctx context.Context) context.Context {
+	return context.WithValue(ctx, daemonQuietKey{}, true)
+}
+
 // Calls method with params, JSON-encoded, and decodes the result into result when it is not nil. confirmed says the
 // person confirmed this call on /dev/tty or in an app's UI (D-CORE-13), which only a control session carries. A
 // refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed.
@@ -208,6 +272,7 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 	self.nextId += 1
 	id := json.RawMessage(strconv.FormatInt(self.nextId, 10))
 	request := &daemonRpcRequest{JsonRpc: "2.0", Id: id, Method: method, UrConfirmed: confirmed}
+	request.UrQuiet, _ = ctx.Value(daemonQuietKey{}).(bool)
 	if params != nil {
 		encoded, err := json.Marshal(params)
 		if err != nil {
@@ -253,6 +318,9 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 		if string(response.Id) != string(id) {
 			return errors.New("daemon rpc: not this call's answer")
 		}
+		// it may hold a secret the person unlocked (mail_secret_wire.go), and what the caller keeps is a copy
+		clear(line)
+		defer clear(response.Result)
 		break
 	}
 	if response.Error != nil {

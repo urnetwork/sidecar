@@ -274,6 +274,8 @@ type ProgramStanding struct {
 	program    ProgramSettings
 	actions    ProgramActionSettings
 	budgets    BudgetSettings
+	// ProgramStore's
+	saver *Sidecar
 	// kind 29's Lookup's registration on its Sidecar, nil for none
 	unregister func()
 }
@@ -356,6 +358,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 		return sidecar.ProgramReviewers(ctx, program, entryId)
 	}
 	standing.schedules.app = sidecar
+	standing.saver = sidecar
 	standing.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramSchedule, standing.Lookup)
 	return standing, nil
 }
@@ -375,6 +378,7 @@ func (self *ProgramStanding) open() (*SidecarRecord, *ProgramStore, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	store.saver = self.saver
 	return record, store, nil
 }
 
@@ -526,6 +530,12 @@ func programStandingScopeOf(scope *ProgramStandingScope, settings *ProgramAction
 	written.MailRecipients = programStandingSortedSet(written.MailRecipients)
 	written.MailDomains = programStandingSortedSet(written.MailDomains)
 	written.FetchHosts = programStandingSortedSet(written.FetchHosts)
+	for _, name := range scope.GitRepositories {
+		if err := programActionGitRepository(name); err != nil {
+			return written, err
+		}
+	}
+	written.GitRepositories = programStandingSortedSet(scope.GitRepositories)
 	for _, calendar := range scope.Calendars {
 		if calendar == nil {
 			return written, fmt.Errorf("%w: an empty calendar", ErrProgramActionInvalid)
@@ -852,9 +862,10 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	refs, err := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
-		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		auth, device := record.writer.auth(), record.writer.sidecarId
+		vaultId, ok := recordProgramVault(auth, device)
 		if !ok {
-			return nil, self.logReadFailure(approvalId, ErrProgramVaultUnavailable)
+			return nil, self.logReadFailure(approvalId, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable))
 		}
 		catalog, err := programScheduleVersions(ctx, record, vaultId)
 		if err != nil {
@@ -1075,9 +1086,10 @@ func (self *ProgramStanding) lookup(ctx context.Context, canonical []byte, effec
 	if err != nil {
 		return nil, err
 	}
-	vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	auth, device := record.writer.auth(), record.writer.sidecarId
+	vaultId, ok := recordProgramVault(auth, device)
 	if !ok {
-		return nil, ErrProgramVaultUnavailable
+		return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 	}
 	catalog, err := programScheduleVersions(ctx, record, vaultId)
 	if err != nil {
@@ -1433,6 +1445,11 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 	for _, host := range proposed.Scope.FetchHosts {
 		if !approved.CoversFetchHost(host) {
 			widens = append(widens, "fetch from "+host)
+		}
+	}
+	for _, name := range proposed.Scope.GitRepositories {
+		if !approved.CoversGitRepository(name) {
+			widens = append(widens, "git repository "+name)
 		}
 	}
 	if approved.RunBudget.Amount < proposed.RunBudget.Amount {

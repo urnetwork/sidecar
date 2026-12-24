@@ -2,13 +2,14 @@
 // provider could not settle after a lost answer, over the daemon's Confirm method calendar.reconcile (the root's
 // calendar_reconcile_daemon.go):
 //
-//	ur calendar reconcile <approval-id> <index> --applied   the event was written: recorded done
-//	ur calendar reconcile <approval-id> <index> --send      it was not: sent once more under the same approval, after
+//	ur calendar reconcile <approval-id> <event> --applied   the event was written: recorded done
+//	ur calendar reconcile <approval-id> <event> --send      it was not: sent once more under the same approval, after
 //	                                                        the destination's recheck and under the same precondition
 //
-// Either is asked on /dev/tty first, so with no terminal nothing is answered, and the daemon refuses the method to a
-// caller with a harness process among its ancestors: the answer is the person's, never an agent's. Every string the
-// daemon answers reaches the terminal through HarnessSanitizeLine.
+// <event> is the event's number in the approval, counted from 1 as ur approve prints it. Either is asked on /dev/tty
+// first, so with no terminal nothing is answered, and the daemon refuses the method to a caller with a harness process
+// among its ancestors: the answer is the person's, never an agent's. Every string the daemon answers reaches the
+// terminal through HarnessSanitizeLine.
 
 package main
 
@@ -25,8 +26,8 @@ import (
 )
 
 var (
-	// Neither or both of --applied and --send, or an index that is no number.
-	errUrCalendarReconcileArgs = errors.New("ur calendar reconcile takes an approval id, an event's index and one of --applied or --send")
+	// Neither or both of --applied and --send, or an event that is no number.
+	errUrCalendarReconcileArgs = errors.New("ur calendar reconcile takes an approval id, an event's number and one of --applied or --send")
 	// The person answered other than yes.
 	errUrCalendarNotReconciled = errors.New("not answered: the event stays uncertain")
 )
@@ -59,19 +60,22 @@ func urCalendarReconcileMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // ur calendar reconcile: the person's yes on /dev/tty, then the Confirm method.
 func runUrCalendarReconcile(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	applied, send := urOptionBool(options, "--applied"), urOptionBool(options, "--send")
-	index, err := strconv.ParseInt(urOptionString(options, "<index>"), 10, 64)
-	if applied == send || err != nil || index < 0 {
+	number, err := strconv.ParseInt(urOptionString(options, "<event>"), 10, 64)
+	if applied == send || err != nil || number < 0 {
 		return errUrCalendarReconcileArgs
+	}
+	if number == 0 {
+		return errUrEventNumberZero
 	}
 	approvalId := urOptionString(options, "<approval-id>")
 	if _, err := sidecar.ParseId(approvalId); err != nil {
 		return errUrCalendarReconcileArgs
 	}
-	question := fmt.Sprintf("Event %d of approval %s: record it as written, as you saw it in your calendar?", index,
+	question := fmt.Sprintf("Event %d of approval %s: record it as written, as you saw it in your calendar?", number,
 		sidecar.HarnessSanitizeLine(approvalId))
 	if send {
 		question = fmt.Sprintf("Event %d of approval %s: send it once more, as it was approved? Its attendees may be mailed again if it was in fact written.",
-			index, sidecar.HarnessSanitizeLine(approvalId))
+			number, sidecar.HarnessSanitizeLine(approvalId))
 	}
 	yes, err := confirmOnTty(cli, question)
 	if err != nil {
@@ -81,7 +85,7 @@ func runUrCalendarReconcile(ctx context.Context, cli *urCli, options docopt.Opts
 		return errUrCalendarNotReconciled
 	}
 	params := &sidecar.DaemonCalendarReconcileParams{Network: urOptionString(options, "--network"), ApprovalId: approvalId,
-		Index: index, Applied: applied}
+		Index: number - 1, Applied: applied}
 	var answer json.RawMessage
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodCalendarReconcile, params, true, &answer); err != nil {
 		return err
@@ -94,7 +98,7 @@ func runUrCalendarReconcile(ctx context.Context, cli *urCli, options docopt.Opts
 	if err := json.Unmarshal(answer, written); err != nil {
 		return err
 	}
-	cli.printf("event %d   %s", written.Index, sidecar.HarnessSanitizeLine(written.State))
+	cli.printf("event %d   %s", uint64(written.Index)+1, sidecar.HarnessSanitizeLine(written.State))
 	if written.Code != "" {
 		cli.printf(" (%s)", sidecar.HarnessSanitizeLine(string(written.Code)))
 	}

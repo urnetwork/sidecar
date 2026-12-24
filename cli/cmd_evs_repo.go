@@ -7,7 +7,8 @@
 //	                                                          this device ignore marked so, and one a later repair
 //	                                                          wrote over marked with that repair's version (QD-833)
 //	ur evs delete <repo_id>                                   §8.8's RepoDelete filed, then DELETE, after a yes on the
-//	                                                          terminal (§5.8)
+//	                                                          terminal (§5.8), which first says what a member's
+//	                                                          vault holds
 //	ur evs restore <repo_id>                                  RepoRestore filed, then POST .../restore, after a yes
 //	ur evs import <repo_id> <dir> [<ref>] [--target=<ref>] [--cut=<oid>]... [--force] [--abandon]
 //	                                                          history by others into a ref (DESIGN-DETAILS 8.2.6):
@@ -32,17 +33,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The control methods these parts call.
 const (
 	urMethodEvsLs      = "evs.ls"
 	urMethodEvsLog     = "evs.log"
+	urMethodEvsHolds   = "evs.holds"
 	urMethodEvsDelete  = "evs.delete"
 	urMethodEvsRestore = "evs.restore"
 	urMethodEvsImport  = "evs.import"
@@ -68,6 +72,8 @@ type urEvsRepoParams struct {
 	Abandon bool     `json:"abandon,omitempty"`
 	// ls -l: each file's versioning setting beside its name
 	Long bool `json:"long,omitempty"`
+	// evs.holds: asked before a restore, not a deletion
+	Restore bool `json:"restore,omitempty"`
 }
 
 // One row of a part's answer: what ur prints, a line each.
@@ -143,6 +149,17 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			// a merged ref's boundary is marked above the first version taken from the source store (§11.13.1)
 			return repo.EvsHistoryMarkMoved(history, urEvsLogLines(history)), nil
 		}),
+		method(urMethodEvsHolds, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
+			_, repo, _, err := urEvsRepoOf(evs, params)
+			if err != nil {
+				return nil, err
+			}
+			kind, err := repo.Kind()
+			if err != nil {
+				return nil, err
+			}
+			return urEvsHoldsLines(kind, params.Restore), nil
+		}),
 		method(urMethodEvsDelete, true, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			_, repo, repoId, err := urEvsRepoOf(evs, params)
 			if err != nil {
@@ -207,6 +224,9 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				lines = append(lines, fmt.Sprintf("%s at %s, %d version(s)", ref.GitRef, ref.Tip, ref.Versions))
 				for _, refusal := range ref.Refused {
 					lines = append(lines, fmt.Sprintf("  version %d refused: %s", refusal.Version, refusal.Reason))
+				}
+				if ref.LoginsLeftOut {
+					lines = append(lines, urEvsExportLoginsLine(ref.Logins))
 				}
 			}
 			return lines, nil
@@ -421,7 +441,11 @@ func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part str
 		if part == urMethodEvsRestore {
 			question = fmt.Sprintf("restore repo %s?", params.RepoId)
 		}
-		yes, err := confirmOnTty(cli, question)
+		holds := &urEvsRepoReply{}
+		if err := cli.callDaemon(ctx, urMethodEvsHolds, &urEvsRepoParams{RepoId: params.RepoId, Restore: part == urMethodEvsRestore}, false, holds); err != nil {
+			return err
+		}
+		yes, err := confirmOnTty(cli, urEvsQuestion(holds.Lines, question))
 		if err != nil {
 			return err
 		}
@@ -439,4 +463,38 @@ func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part str
 		cli.printf("%s\n", line)
 	}
 	return nil
+}
+
+// What a person is told before they delete or restore a repo of kind, nothing for one whose name says it. A member's
+// vault is replaced at once by an empty one (record_vault_member.go), and the older of two is the one in use.
+func urEvsHoldsLines(kind protocol.RepoKind, restore bool) []string {
+	switch {
+	case kind != protocol.RepoKind_REPO_KIND_VAULT:
+		return nil
+	case restore:
+		return []string{
+			"This is a vault. Once it is back, it is the one in use on every device of its owner's.",
+			"What was saved since it was deleted is in the newer vault. It is kept there, and not shown while this one is in use.",
+		}
+	}
+	return []string{
+		"This is a member's vault. It holds their chats and agent runs, approvals, programs and schedules, notes and settings.",
+		"Deleting it takes all of that away on every device of theirs. They go on with a new, empty vault.",
+	}
+}
+
+// The question under the lines that say what the repo holds.
+func urEvsQuestion(lines []string, question string) string {
+	return strings.Join(append(slices.Clone(lines), question), "\n")
+}
+
+// An export's line for the saved logins a mailbox's version left out, count of them standing.
+func urEvsExportLoginsLine(count int) string {
+	switch count {
+	case 0:
+		return "Saved logins aren't in this export."
+	case 1:
+		return "Saved logins aren't in this export (1 left out)."
+	}
+	return fmt.Sprintf("Saved logins aren't in this export (%d left out).", count)
 }

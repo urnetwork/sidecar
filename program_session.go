@@ -659,7 +659,7 @@ func (self *ProgramSession) record(ctx context.Context, start *ProgramPromptStar
 	}
 	err = fmt.Errorf("%w: no write attempted", ErrProgramJournalUnavailable)
 	for range max(self.settings.PromptWriteCount, 0) {
-		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceObserved, expectedScope: expected})
+		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceObserved, expectedScope: expected, save: harnessSaveRunPrompt})
 		if !errors.Is(err, ErrProgramJournalUnavailable) || ctx.Err() != nil {
 			break
 		}

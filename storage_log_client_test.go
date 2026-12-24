@@ -252,7 +252,7 @@ func TestStorageLogClientPostsAReseedWithNoCredential(t *testing.T) {
 	if err := holder.RequireRestore(ctx, id, read.Tip); err != nil {
 		t.Fatal(err)
 	}
-	transport := &storageLogClientTestTransport{routes: sidecar.NewConfigLogRoutes(holder, id, nil), peer: &sidecar.StoragePeer{
+	transport := &storageLogClientTestTransport{routes: sidecar.NewConfigLogRoutes(holder, id, configLogTestHolder(fixture.World.OwnerSidecarId())), peer: &sidecar.StoragePeer{
 		NetworkId: id, SidecarId: fixture.World.OwnerSidecarId(), InProcess: true,
 	}}
 	client := sidecar.NewStorageLogClient(sidecar.StorageServiceUrl, transport, nil)

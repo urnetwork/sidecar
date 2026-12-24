@@ -348,6 +348,8 @@ type mailEvsStore struct {
 	settings *MailStoreSettings
 	// The outbox's store (mailOutboxStore): the file header's write and read rows.
 	outbox bool
+	// Which reader of the mailbox's vault/ files the store is, "" for none (mail_vault_gate.go).
+	vaultReader mailVaultReader
 	// On one send's private copy only, seal its conflict retry before publishing the waiting change.
 	beforeQueue func(queueId Id, source evsCacheStoreRef) error
 }
@@ -358,6 +360,14 @@ func newMailEvsStore(repo *EvsRepo, refName []byte, settings *MailStoreSettings)
 		settings = DefaultMailStoreSettings()
 	}
 	return &mailEvsStore{repo: repo, refName: refName, settings: settings}
+}
+
+// ctx of the store's own reads.
+func (self *mailEvsStore) readContext(ctx context.Context) context.Context {
+	if self.vaultReader == "" {
+		return ctx
+	}
+	return withMailVaultReader(ctx, self.vaultReader)
 }
 
 // store as the outbox's: a *mailEvsStore's copy whose writes wait in the write queue away from the holder, and whose
@@ -385,8 +395,9 @@ func (self *mailEvsStore) readFresh(ctx context.Context, path string, maxByteCou
 // The bounded file read, with or without the EVS head cache: the outbox's answers a queued change first and never waits
 // (the file header's read row).
 func (self *mailEvsStore) read(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, uint64, error) {
+	ctx = self.readContext(ctx)
 	if self.outbox && !fresh {
-		content, version, queued, err := self.readQueued(path, int64(maxByteCount))
+		content, version, queued, err := self.readQueued(ctx, path, int64(maxByteCount))
 		if queued {
 			if err != nil {
 				return nil, 0, err
@@ -419,8 +430,9 @@ func (self *mailEvsStore) ReadBlob(ctx context.Context, path string, maxByteCoun
 
 // A fresh read bypasses both the queued change and the head cache.
 func (self *mailEvsStore) readBlob(ctx context.Context, path string, maxByteCount int64, fresh bool) (*Blob, uint64, error) {
+	ctx = self.readContext(ctx)
 	if self.outbox && !fresh {
-		content, version, queued, err := self.readQueued(path, maxByteCount)
+		content, version, queued, err := self.readQueued(ctx, path, maxByteCount)
 		if queued {
 			return content, version, err
 		}
@@ -482,8 +494,8 @@ func mailListingNames(listing *EvsListing) []string {
 // The path's newest change waiting in this device's write queue (the file header's read row): its content in a blob
 // checked whole, which the caller closes, and its version under mailQueuedVersionBit; false where none waits. A queued
 // removal reads ErrEvsPathAbsent, a content past maxByteCount ErrMailStoreTooLarge, both true.
-func (self *mailEvsStore) readQueued(path string, maxByteCount int64) (*Blob, uint64, bool, error) {
-	info, content, err := self.repo.queuedContent(&EvsReadArgs{RefName: self.refName, Path: path, MaxByteCount: max(maxByteCount, 0)})
+func (self *mailEvsStore) readQueued(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, bool, error) {
+	info, content, err := self.repo.queuedContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, MaxByteCount: max(maxByteCount, 0)})
 	switch {
 	case errors.Is(err, ErrEvsReadTooLarge):
 		return nil, 0, true, ErrMailStoreTooLarge
@@ -733,6 +745,7 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 
 // See mailStoreAtHolder: a fresh read of the holder's head that never waits, refused where a change of path waits.
 func (self *mailEvsStore) readAtHolder(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	ctx = self.readContext(ctx)
 	if _, waiting, err := self.repo.QueuedVersion(self.refName, path); err != nil || waiting {
 		return nil, 0, errors.Join(err, mailStoreQueuedErr(waiting))
 	}

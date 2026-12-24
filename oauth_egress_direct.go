@@ -20,7 +20,8 @@
 //	           (EgressPortAllowed), each as a literal by the device's own net.Dialer, connect's host dialer, the one its
 //	           resolvers' requests take (on Windows bound to the physical interface, so a device's own connections stay
 //	           off a tunnel it provides); no lookup of its own, so nothing rebinds it. The addresses are raced as RFC 8305
-//	           orders them, the first connection kept
+//	           orders them, the first connection kept. One caller's port is another's to decide: an outside git host's
+//	           (git_host_own.go), whose dial shares every row but that one
 //	hosts      a credential only to the hosts the caller lists, https on 443, no redirect followed: the rules of
 //	           ServiceEgressSession, which every call through this dialer passes (oauth_egress.go)
 //	sessions   each owns its resolver, which ends with the session or with the dialer's context; at most
@@ -446,8 +447,8 @@ func (self *serviceEgressDirectSession) resolve(ctx context.Context, host string
 	return self.check.CheckAll(addrs)
 }
 
-// A pinned connection: the port and every address checked, then the race within DirectDialTimeout. Refusals are
-// *SidecarEgressErrors: port_refused, address_refused, timeout, unreachable, egress_unavailable for an ended session.
+// A pinned connection: the port checked, then dialChecked. Refusals are *SidecarEgressErrors: port_refused and
+// dialChecked's.
 func (self *serviceEgressDirectSession) dialPinned(ctx context.Context, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	if self.ended() {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the session has ended")
@@ -455,6 +456,24 @@ func (self *serviceEgressDirectSession) dialPinned(ctx context.Context, port uin
 	if !EgressPortAllowed(port, self.direct.fetchSettings) {
 		return nil, sidecarEgressRefusal(SidecarEgressCodePortRefused, nil, "a port the egress does not dial")
 	}
+	return self.dialChecked(ctx, port, addrs)
+}
+
+// See gitHostOwnSession: dialPinned without its port rule, for an outside git host at the port the person typed.
+func (self *serviceEgressDirectSession) dialGitHost(ctx context.Context, port uint16, addrs []netip.Addr) (net.Conn, error) {
+	if self.ended() {
+		return nil, sidecarServiceEgressError(sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the session has ended"))
+	}
+	connection, err := self.dialChecked(ctx, port, addrs)
+	if err != nil {
+		return nil, sidecarServiceEgressError(err)
+	}
+	return connection, nil
+}
+
+// A pinned connection on a port its caller has checked: every address checked, then the race within DirectDialTimeout.
+// Refusals are *SidecarEgressErrors: address_refused, timeout, unreachable, egress_unavailable for an ended session.
+func (self *serviceEgressDirectSession) dialChecked(ctx context.Context, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	checked, err := self.check.CheckAll(addrs)
 	if err != nil {
 		return nil, err

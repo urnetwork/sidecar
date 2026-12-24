@@ -51,6 +51,10 @@ type HarnessApprovals interface {
 	Status(approvalId Id) (*ApprovalStatus, error)
 	// What an approver's device shows of the request: the daemon-built action, never the agent's words as the action.
 	Render(approvalId Id) (*ApprovalRender, error)
+	// Takes back what an agent of a run still asks for, or one request, so that no later decision can be spent on it.
+	// person where a person's own act did it: its approvers then hear of it (record_approval_withdraw.go).
+	WithdrawRun(runId Id, agentId Id, person bool) error
+	Withdraw(approvalId Id, person bool) error
 }
 
 // SAFE's record of an automatic decision (§27.9's auto_verdict): why the device's check let the action go ahead, and
@@ -112,7 +116,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		// These tools prepare a single batch or request inside Execute. Repeating
 		// preflight rebuilds the canonical action before anything leaves.
 		switch request.Kind {
-		case SidecarActionServiceWrite, SidecarActionCalendarWrite:
+		case SidecarActionServiceWrite, SidecarActionCalendarWrite, SidecarActionGitRepositoryUse, SidecarActionGitPush:
 			outcome, err := self.authorize(ctx, request, call)
 			var parked *harnessParkedError
 			if errors.As(err, &parked) {
@@ -330,8 +334,8 @@ func harnessApprovalMoved(before *ApprovalStatus, after *ApprovalStatus) bool {
 		before.UsedCount != after.UsedCount || before.Uses != after.Uses
 }
 
-// Emits approval_pending for the request: its kind and canonical text as an approver's device renders it, and the
-// evidence wanted. A request the approvals cannot render shows its id alone.
+// Emits approval_pending for the request: its kind, its canonical text and its page as an approver's device renders them,
+// and the evidence wanted. A request the approvals cannot render shows its id alone.
 func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.emit == nil {
 		return
@@ -340,10 +344,11 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.approvals != nil {
 		if render, err := self.approvals.Render(approvalId); err == nil {
 			pending.Kind = render.KindName
-			if render.Kind == SidecarActionDeliveryReview {
+			if approvalPersonAlone(render.Kind) {
 				pending.Evidence = []string{"device", "presence"}
 			}
 			pending.Text = render.Text()
+			pending.Page = render.Page()
 			pending.Tainted = render.Tainted
 		}
 	}
@@ -400,6 +405,16 @@ func (self *harnessGateApprovals) AddUpdateCallback(callback ApprovalUpdateFunct
 // The inbox's status of the approval.
 func (self *harnessGateApprovals) Status(approvalId Id) (*ApprovalStatus, error) {
 	return self.gate.Inbox().Status(approvalId)
+}
+
+// See HarnessApprovals.
+func (self *harnessGateApprovals) WithdrawRun(runId Id, agentId Id, person bool) error {
+	return self.gate.Inbox().WithdrawRun(runId, agentId, person)
+}
+
+// See HarnessApprovals.
+func (self *harnessGateApprovals) Withdraw(approvalId Id, person bool) error {
+	return self.gate.Inbox().Withdraw(approvalId, person)
 }
 
 // The ledger's request for the approval, rendered as an approver's device shows it.

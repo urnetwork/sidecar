@@ -490,7 +490,7 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	return self.labeler(ctx).StatementView(statement), nil
 }
 
-// Reads the server's omitted-width view with its IDs named on the device.
+// Reads the spend view of the last 30 days and all time, with its IDs named on the device.
 func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
 	api, err := self.api()
 	if err != nil {
@@ -817,12 +817,6 @@ func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation
 	default:
 		return ctx.Err()
 	}
-}
-
-// Whether the identities name the same network, Sidecar, client and generation.
-func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
-	return current != nil && current.NetworkId == expected.NetworkId && current.SidecarId == expected.SidecarId &&
-		current.ClientId == expected.ClientId && current.Generation == expected.Generation
 }
 
 // Refunds a Stripe lot's unspent part (§9.12): an Owner's or a Billing admin's act, which the daemon takes only

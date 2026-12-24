@@ -87,7 +87,7 @@ func (self *Sidecar) saveHarnessHost(ctx context.Context, sample HarnessHostSamp
 	if err != nil {
 		return err
 	}
-	_, err = self.writeHarnessMemberFile(ctx, owner, store, place, harnessHostStatusPath(place.sidecarId), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	_, err = self.writeHarnessMemberFile(ctx, owner, store, place, harnessHostStatusPath(place.sidecarId), nil, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if read.Source == MemberHarnessConfigSourceFile {
 			previous, err := harnessReadHostStatus(read, place.sidecarId)
 			if err != nil {

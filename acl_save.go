@@ -31,6 +31,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -138,6 +139,8 @@ type AclSavePreview struct {
 	// The rules and requests rules added and removed, by id.
 	RulesAdded   []Id
 	RulesRemoved []Id
+	// What a changed programs.share does to the programs already shared (ProgramsShareChange), "" for none.
+	ProgramsShare string
 }
 
 // One repo's readers before and after.
@@ -598,9 +601,11 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 		Resolutions []AclSaveResolution
 		Added       int
 		Removed     int
+		// absent from a save that changes no programs.share, whose digest stays as it was
+		ProgramsShare string `json:",omitempty"`
 	}{
 		Readers: preview.Readers, Unseated: preview.Unseated, Resolutions: preview.Resolutions,
-		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved),
+		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved), ProgramsShare: preview.ProgramsShare,
 	})
 	if err != nil {
 		return [sha256.Size]byte{}, err
@@ -610,7 +615,7 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 }
 
 // The preview: readers before and after each repo, unseatable repos, resolve rows new or changed, rules added and
-// removed.
+// removed, and what a changed programs.share does.
 func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve *protocol.ConfigResolution, resolve *protocol.ConfigResolution) (*AclSavePreview, error) {
 	preview := &AclSavePreview{}
 	before, err := input.State.Acl()
@@ -621,6 +626,7 @@ func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve
 	if err != nil {
 		return nil, err
 	}
+	preview.ProgramsShare = ProgramsShareChange(ProgramsShareOfRows(before.ComputeRows()), ProgramsShareOfRows(rows.GetComputeRows()))
 	repoIds := map[Id]bool{}
 	for _, repos := range [][]*protocol.AclRepo{before.Rows().GetRepos(), rows.GetRepos()} {
 		for _, repo := range repos {
@@ -779,6 +785,9 @@ type AclLogEntry struct {
 	TimeMs int64
 	// The config writer that signed the base.
 	SignerSidecarId Id
+	// The records of heads pushed since the entry before that this device's writer left out, their signers not ones who
+	// may sign them (config_records_in_force.go); nil for none, and on every other device. Sidecar.AclLog's alone.
+	LeftOut []*ConfigLeftOutRecord
 }
 
 // The heads the state's log keeps the bases of, oldest first: the change audit over the log's retained window.
@@ -994,7 +1003,19 @@ func (self *Sidecar) AclLog() ([]AclLogEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return AclLog(state), nil
+	entries := AclLog(state)
+	if authority, ok := self.authority().(*ConfigAuthority); ok {
+		for _, record := range authority.client.recordsLeftOut(0) {
+			// the base that first named the head that left it out or one past it, unless the log may no longer keep it
+			i, named := slices.BinarySearchFunc(entries, record.LeftOutVersion, func(entry AclLogEntry, configVersion uint64) int {
+				return cmp.Compare(entry.ConfigVersion, configVersion)
+			})
+			if named || 0 < i && i < len(entries) {
+				entries[i].LeftOut = append(entries[i].LeftOut, record)
+			}
+		}
+	}
+	return entries, nil
 }
 
 // A document's tests over a head's tables and a state, either of which may be nil: a name the head does not hold takes

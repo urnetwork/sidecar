@@ -112,6 +112,18 @@ func harnessJobStopCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	return harnessJobResult(view, untrusted)
 }
 
+// Stops every job that has not ended, its output so far kept.
+func (self *harnessJobs) stop() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, job := range self.idJobs {
+		if job.result == nil {
+			job.stopped = true
+			job.cancel()
+		}
+	}
+}
+
 // Observe and optionally stop one job under its owner's lock.
 func (self *harnessJobs) read(id string, stop bool) (*harnessJobView, bool, error) {
 	self.stateLock.Lock()
