@@ -184,6 +184,14 @@ func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 	return world
 }
 
+// Has wait pass for the holder device follows: its silence began that much earlier.
+func storageFollowTestPass(device *Sidecar, wait time.Duration) {
+	follow := device.storageFollow()
+	follow.stateLock.Lock()
+	defer follow.stateLock.Unlock()
+	follow.silentSince = follow.silentSince.Add(-wait)
+}
+
 // What the hosted evs says of repoId from now on: that it serves it, or err.
 func (self *storageFollowTestWorld) serve(repoId Id, err error) {
 	self.stateLock.Lock()
@@ -794,11 +802,7 @@ func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
 	if !follows || wait != least {
 		t.Fatalf("a holder that is away for a moment: asked again in %s, %t", wait, follows)
 	}
-	// the wait is over: the silence began that much earlier
-	follow := device.storageFollow()
-	follow.stateLock.Lock()
-	follow.silentSince = follow.silentSince.Add(-wait)
-	follow.stateLock.Unlock()
+	storageFollowTestPass(device, wait)
 	if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows {
 		t.Fatal("a holder that stays away is asked on, with every repo in the hosted store")
 	}
@@ -890,7 +894,7 @@ func TestStorageFollowReadsTheEndThoughItsHolderHangs(t *testing.T) {
 	default:
 		t.Fatal("the holder took no ask")
 	}
-	<-time.After(wait)
+	storageFollowTestPass(device, wait)
 	if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows || asked != 1 {
 		t.Fatalf("a holder that hangs on, with every repo in the hosted store: followed %t, the repo asked for %d times", follows, asked)
 	}

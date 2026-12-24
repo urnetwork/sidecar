@@ -259,7 +259,10 @@ func TestHarnessDeadlineLaterItemOfAWakeIsReviewed(t *testing.T) {
 		agent.followDelivery()
 
 		want := map[bool]string{true: "[]", false: "{}"}[each.detail == ""]
-		for i, item := range []struct{ name, text, detail string }{{"Sort it", "[]", each.detail}, {"Trim it", "[1]", harnessLaterReviewSpent}} {
+		for i, item := range []struct{ name, text, detail string }{
+			{name: "Sort it", text: "[]", detail: each.detail},
+			{name: "Trim it", text: "[1]", detail: harnessLaterReviewSpent},
+		} {
 			later := device.item(t, item.name, "out.json", item.text)
 			later.done = true
 			agent.delivery.ended = append(agent.delivery.ended, later)

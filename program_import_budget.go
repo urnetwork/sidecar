@@ -68,7 +68,10 @@ type programImportBudgetRefusal struct {
 	words string
 }
 
+// Names the budget that had no room, in the words the person reads.
 func (self *programImportBudgetRefusal) Error() string { return self.words }
+
+// Has every such refusal read as ErrProgramImportBudget, whichever budget it names.
 func (self *programImportBudgetRefusal) Unwrap() error { return ErrProgramImportBudget }
 
 // A stopped import may show an approved increase. Never infer a raise
