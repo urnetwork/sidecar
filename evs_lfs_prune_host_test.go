@@ -207,7 +207,7 @@ func TestEvsLfsPruneHostRefusals(t *testing.T) {
 		defer client.stateLock.Unlock()
 		client.format2Source = func() (bool, bool) { return admitted, known }
 	}
-	wait := 5 * time.Minute
+	wait := time.Minute
 	refused := func(want error) {
 		t.Helper()
 		at := test.clock().Now()

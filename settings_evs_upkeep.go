@@ -80,7 +80,8 @@ type EvsLfsPruneHostSettings struct {
 	// Each repo's prune begins this much later at most, by the device's and the repo's ids, in whole seconds, so a
 	// network's devices do not all begin at once. 12 h. A second or more.
 	StartSpan time.Duration
-	// The waits after a refused or failed prune, doubling from the first to the second. 5 min and 4 h. Positive.
+	// The waits after a refused or failed prune, doubling from the first to the second: the first short, since a daemon
+	// just started has not heard yet what a prune asks of the platform. 1 min and 4 h. Positive.
 	RetryMinWait time.Duration
 	RetryMaxWait time.Duration
 	// How far this device's clock may be from api's, by api's newest answer, for a prune to run. 5 min. Positive.
@@ -95,7 +96,7 @@ func DefaultEvsLfsPruneHostSettings() *EvsLfsPruneHostSettings {
 		IndexerStart:     0,
 		DeviceStart:      12 * time.Hour,
 		StartSpan:        12 * time.Hour,
-		RetryMinWait:     5 * time.Minute,
+		RetryMinWait:     1 * time.Minute,
 		RetryMaxWait:     4 * time.Hour,
 		ClockMaxDistance: 5 * time.Minute,
 	}

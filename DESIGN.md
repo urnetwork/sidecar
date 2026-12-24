@@ -14030,7 +14030,7 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
           (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
           not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
-          again after 5 minutes, doubling to 4 hours, that day staying open
+          again after a minute, doubling to 4 hours, that day staying open
   told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
           reason, and `ur status` when the next is due: never a path
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
