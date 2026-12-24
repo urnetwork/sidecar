@@ -847,6 +847,17 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"tun.down":                                methodConfirm,
 	"tun.ip":                                  methodPlain,
 	"tun.up":                                  methodConfirm,
+	"tune.back":                               methodPersonOnly | methodConfirm,
+	"tune.estimate":                           methodPlain,
+	"tune.file":                               methodAsksAncestry, // numbers of our own tasks; an agent's answer leaves out a model's own name, which may be the person's word
+	"tune.forget":                             methodPersonOnly | methodConfirm,
+	"tune.go":                                 methodPersonOnly | methodConfirm,
+	"tune.models":                             methodPlain,
+	"tune.send":                               methodPersonOnly | methodConfirm,
+	"tune.start":                              methodPersonOnly | methodConfirm,
+	"tune.status":                             methodPlain, // states, counts and amounts, under the names models.list gives
+	"tune.stop":                               methodPersonOnly | methodConfirm,
+	"tune.use":                                methodPersonOnly | methodConfirm,
 	"unlock":                                  methodPlain,
 	"update.caller":                           methodAsksAncestry,
 	"web_search":                              methodContent | methodTaints,

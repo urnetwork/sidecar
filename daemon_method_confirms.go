@@ -88,7 +88,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"support.reading_scope", "support.settings", "support.show", "support.state", "support.state_watch",
 		"support.watch", "team.read.roles", "team.read.scope", "team.read.wait", "threads.folderCoverage",
 		"threads.folders", "threads.list", "threads.policies", "threads.preview", "threads.watch",
-		"tls.account.status", "tls.sign_in_state", "tls.status", "tun.ip", "update.caller",
+		"tls.account.status", "tls.sign_in_state", "tls.status", "tun.ip", "tune.estimate", "tune.file",
+		"tune.models", "tune.status", "update.caller",
 	},
 	daemonNeedsNoYesAgents: {
 		"agents.send", "evs.export", "evs.git.credential", "evs.import", "evs.jj.identity", "evs.lfs.download",

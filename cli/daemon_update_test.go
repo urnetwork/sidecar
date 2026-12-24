@@ -370,7 +370,7 @@ func startTestUpdateDaemon(t *testing.T, world *testUpdateWorld) *testUpdateRunn
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
 	cli.getenv = func(name string) string { return world.environment[name] }
-	job := startUrDaemonUpdate(context.Background(), cli, daemon, nil, nil, false, true, false, "", sidecar.NewNoopLogger())
+	job := startUrDaemonUpdate(context.Background(), cli, daemon, nil, nil, nil, false, true, false, "", sidecar.NewNoopLogger())
 	t.Cleanup(job.stop)
 	return &testUpdateRunningDaemon{socketPath: filepath.Join(directory, "s"), daemon: daemon, updater: cli.updater(), job: job, ran: ran}
 }

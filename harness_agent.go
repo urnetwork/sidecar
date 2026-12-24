@@ -223,7 +223,9 @@ type harnessAgent struct {
 	// the strength the context was built for (harness_strength_dispatch.go)
 	strength HarnessStrength
 	// Immutable for the lifetime of this run.
-	controls         HarnessModelSettings
+	controls HarnessModelSettings
+	// The fields of controls that are the person's own, nil for none (harness_tuned_settings.go). Immutable too.
+	personal         *HarnessTunedSettings
 	deadlineDefaults HarnessDeadlineDefaults
 	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
@@ -517,7 +519,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	spec = self.mentorForStart(ctx, spec, resolution, snapshot.mentors)
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
-	controls := self.selectedSettings(resolution)
+	controls, personalFields := self.personalSettings(resolution, self.selectedSettings(resolution), snapshot.tuned)
 	skillText = self.withThreadGuidance(strength, controls, skillText)
 	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
@@ -625,6 +627,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		model:            resolution.Name,
 		strength:         strength,
 		controls:         controls,
+		personal:         personalFields,
 		deadlineDefaults: deadlineDefaults,
 		idle:             make(chan struct{}),
 		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
@@ -762,6 +765,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	change.object.set("harnessSource", source)
 	if self.controls.MeasuredOn != "" {
 		if err := change.object.set("harnessSettings", self.controls); err != nil {
+			return err
+		}
+	}
+	if self.personal != nil {
+		if err := change.object.set(harnessPersonalMember, self.personal); err != nil {
 			return err
 		}
 	}
