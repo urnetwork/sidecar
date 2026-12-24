@@ -377,7 +377,7 @@ type evsQueue struct {
 	// One position per admitted plan, rebuilt from the waiting records at startup.
 	recordSeqs map[Id]uint64
 	// Each source's durable changes, including those a foreground caller owns.
-	pendingBySource map[evsCacheStoreRef]int
+	pendingBySource map[[sha256.Size]byte]int
 	// the highest seq kept, waiting or ended
 	lastSeq uint64
 	// the holder the newest change was made away from
@@ -563,7 +563,7 @@ func (self *evsQueue) loadWithLock() error {
 		return err
 	}
 	waiting := int64(0)
-	pendingBySource := map[evsCacheStoreRef]int{}
+	pendingBySource := map[[sha256.Size]byte]int{}
 	recordSeqs := map[Id]uint64{}
 	lastSeq := uint64(0)
 	var holderId *Id
@@ -608,7 +608,7 @@ func (self *evsQueue) loadWithLock() error {
 			continue
 		}
 		if record.Source != nil {
-			pendingBySource[*record.Source] += 1
+			pendingBySource[record.Source.GenesisSha256] += 1
 		}
 		if record.Kind == EvsQueueKindRecord {
 			if _, exists := recordSeqs[record.QueueId]; exists || record.Record == nil || record.Source == nil {
@@ -837,7 +837,7 @@ func (self *evsQueue) pathName(source *evsCacheStoreRef, repoId Id, refName []by
 		return evsQueuePathPrefix + self.keyed("evs queue path", repoId[:], refName, []byte(path))
 	}
 	return evsQueuePathPrefix + self.keyed(
-		"evs queue store path", source.HolderId[:], source.GenesisSha256[:], repoId[:], refName, []byte(path),
+		"evs queue store path", source.GenesisSha256[:], repoId[:], refName, []byte(path),
 	)
 }
 
@@ -938,7 +938,7 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 		if err := self.checkNewEffectWithLock(args.EffectKey); err != nil {
 			return nil, err
 		}
-		if input.onlyBehind && self.pendingBySource[input.source] == 0 && args.IfQueued == nil {
+		if input.onlyBehind && self.pendingBySource[input.source.GenesisSha256] == 0 && args.IfQueued == nil {
 			return nil, nil
 		}
 		store, err := self.store()
@@ -961,7 +961,7 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 			if err != nil {
 				return nil, err
 			}
-			if predecessor == nil || predecessor.Source == nil || *predecessor.Source != input.source {
+			if predecessor == nil || predecessor.Source == nil || !predecessor.Source.sameStore(input.source) {
 				note.QueueId, note.Seq = nil, 0
 			}
 		}
@@ -1001,7 +1001,7 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 			Filling: true, State: EvsQueueWaiting, Source: &input.source,
 		}
 		foreground := input.online
-		if self.pendingBySource[input.source] != 0 {
+		if self.pendingBySource[input.source.GenesisSha256] != 0 {
 			foreground = nil
 		}
 		self.noteHolderWithLock(record, input.offline)
@@ -1062,7 +1062,7 @@ func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput)
 			Filling: true, State: EvsQueueWaiting, Source: &input.source,
 		}
 		foreground := input.online
-		if self.pendingBySource[input.source] != 0 {
+		if self.pendingBySource[input.source.GenesisSha256] != 0 {
 			foreground = nil
 		}
 		self.noteHolderWithLock(record, nil)
@@ -1110,7 +1110,7 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 		self.client.log.Warningf("[evs]the write queue's index of change %s: %v", record.QueueId, err)
 	}
 	if record.Source != nil {
-		self.pendingBySource[*record.Source] += 1
+		self.pendingBySource[record.Source.GenesisSha256] += 1
 	}
 	if record.Kind == EvsQueueKindRecord {
 		self.recordSeqs[record.QueueId] = record.Seq
@@ -1421,7 +1421,7 @@ func (self *evsQueue) pickRemoval(source *evsCacheStoreRef) (*evsQueueRecord, er
 	if err := self.loadWithLock(); err != nil {
 		return nil, err
 	}
-	if self.pendingBySource[*source] == 0 {
+	if self.pendingBySource[source.GenesisSha256] == 0 {
 		return nil, errEvsQueueStoreChanged
 	}
 	store, err := self.store()
@@ -1439,7 +1439,7 @@ func (self *evsQueue) pickRemoval(source *evsCacheStoreRef) (*evsQueueRecord, er
 		if err != nil {
 			return nil, err
 		}
-		if record.Source == nil || *record.Source != *source {
+		if record.Source == nil || !record.Source.sameStore(*source) {
 			continue
 		}
 		free := record.Kind == EvsQueueKindFile && !record.Filling && !self.foreground[record.QueueId] && !repos[record.RepoId]
@@ -1491,7 +1491,7 @@ func (self *evsQueue) oldestWithLock(source *evsCacheStoreRef) (*evsQueueRecord,
 	if self.waitingCount.Load() == 0 && len(self.foreground) == 0 {
 		return nil, nil
 	}
-	if source != nil && self.pendingBySource[*source] == 0 {
+	if source != nil && self.pendingBySource[source.GenesisSha256] == 0 {
 		return nil, errEvsQueueStoreChanged
 	}
 	store, err := self.store()
@@ -1507,7 +1507,7 @@ func (self *evsQueue) oldestWithLock(source *evsCacheStoreRef) (*evsQueueRecord,
 		if err != nil {
 			return nil, err
 		}
-		if source != nil && (record.Source == nil || *record.Source != *source) {
+		if source != nil && (record.Source == nil || !record.Source.sameStore(*source)) {
 			continue
 		}
 		if self.foreground[record.QueueId] {
@@ -1559,9 +1559,9 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 			self.waitingCount.Add(-1)
 		}
 		if record.Source != nil {
-			self.pendingBySource[*record.Source] -= 1
-			if self.pendingBySource[*record.Source] == 0 {
-				delete(self.pendingBySource, *record.Source)
+			self.pendingBySource[record.Source.GenesisSha256] -= 1
+			if self.pendingBySource[record.Source.GenesisSha256] == 0 {
+				delete(self.pendingBySource, record.Source.GenesisSha256)
 			}
 		}
 		if self.going[record.QueueId] {

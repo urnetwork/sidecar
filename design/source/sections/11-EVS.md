@@ -2208,6 +2208,9 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
+          a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
+          waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
+          goes again there as it is;
           a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
           that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
