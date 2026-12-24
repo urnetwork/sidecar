@@ -108,6 +108,8 @@ type testEnrollApi struct {
 	projection *sidecarConfigProjectionReply
 	// the token POST /network/enroll answers for a new client; nil for testClientTokenOf's
 	mint func(clientId Id) string
+	// GET /network/config/projection's answer to a bearer; nil for a 404
+	onProjection func(bearer string) (*http.Response, error)
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -235,6 +237,10 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		chain := make([]byte, 32)
 		chain[0] = byte(len(self.deltaPosts))
 		return testApiAnswer(http.StatusOK, map[string]any{"n": 100 + len(self.deltaPosts), "chain": chain})
+	case "/network/config/projection":
+		if self.onProjection != nil {
+			return self.onProjection(bearer)
+		}
 	case "/network/remove-client":
 		if self.removeRefusal != nil {
 			return testApiAnswer(self.removeRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.removeRefusal.code})
