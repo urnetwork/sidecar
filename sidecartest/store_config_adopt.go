@@ -133,7 +133,7 @@ func RunConfigLogAdoptSuite(t testing.TB, source, destination sidecar.BlobCluste
 	if err := configLogAdoptContinuationDescent(t.Context(), source, factory); err != nil {
 		t.Error(err)
 	}
-	if err := configLogAdoptLongDescent(t.Context(), source, factory); err != nil {
+	if err := configLogAdoptLongDescent(t.Context(), source, destination, factory); err != nil {
 		t.Error(err)
 	}
 	if err := configLogAdoptKeepsOrphan(t.Context(), source, destination, factory); err != nil {
@@ -467,10 +467,10 @@ func configLogAdoptContinuationDescent(ctx context.Context, cluster sidecar.Blob
 }
 
 // A config repo of more versions than one base may add is handed over by the versions of each base in turn: all of them
-// where the log still has base 1, and else those after its first base, which is what a log that kept no older base can
-// give. A renewal's holder may send all of them or those the receiving log lacks. The versions of one base stay bounded,
-// and a walk with a version left out, or past another head than a base's, is refused.
-func configLogAdoptLongDescent(ctx context.Context, cluster sidecar.BlobCluster, factory ConfigLogAdoptFactory) error {
+// where the log still has base 1, and else those after its first base, or all of them. A renewal's holder may send all of
+// them or those the receiving log lacks. A walk with a version left out, or past another head than a base's, is refused.
+// A lost store takes its log back from a device's upload of the whole of them.
+func configLogAdoptLongDescent(ctx context.Context, cluster, destination sidecar.BlobCluster, factory ConfigLogAdoptFactory) error {
 	world := NewConfigLogSuiteWorld(ctx, cluster)
 	env := world.env
 	core := factory(world.Clock(), cluster, nil, nil)
@@ -511,7 +511,7 @@ func configLogAdoptLongDescent(ctx context.Context, cluster sidecar.BlobCluster,
 		}
 		return err
 	}
-	for kept, want := range []uint64{0, 0, versions[2], versions[3]} {
+	for kept, want := range []uint64{0, versions[1], versions[2], versions[3]} {
 		after, err := sidecar.ConfigHandoffPushesAfter(world.NetworkId(), read.Entries[kept:])
 		if err != nil || after != want {
 			return fmt.Errorf("without its first %d bases the pushes start after %d, want %d: %v", kept, after, want, err)
@@ -519,22 +519,44 @@ func configLogAdoptLongDescent(ctx context.Context, cluster sidecar.BlobCluster,
 		if err := verify(read.Entries[kept:], after); err != nil {
 			return fmt.Errorf("a handoff without the log's first %d bases: %w", kept, err)
 		}
+		if err := verify(read.Entries[kept:], 0); err != nil {
+			return fmt.Errorf("a handoff without the log's first %d bases, with every push: %w", kept, err)
+		}
 		for _, wrong := range []uint64{after + 1, 1} {
-			if wrong != after && wrong < newest && !(0 < kept && wrong == versions[kept]) {
+			if wrong < newest {
 				if err := verify(read.Entries[kept:], wrong); !errors.Is(err, sidecar.ErrConfigRule) {
 					return fmt.Errorf("a handoff without the log's first %d bases, its pushes from after %d: %v", kept, wrong, err)
 				}
 			}
 		}
 	}
-	// all of them, for a log that no longer divides the first 5,000
-	if err := verify(read.Entries[2:], 0); !errors.Is(err, sidecar.ErrConfigRule) {
-		return fmt.Errorf("one base took %d versions: %v", versions[2], err)
-	}
 	pushes := world.ConfigPushes(0, newest)
 	pushes[3000] = pushes[3001]
-	if _, err := sidecar.VerifyConfigHandoff(read.SignedGenesis, read.Entries, read.Rows, pushes); !errors.Is(err, sidecar.ErrConfigRule) {
-		return fmt.Errorf("a push out of its place between two bases: %v", err)
+	for _, kept := range []int{0, 2} {
+		if _, err := sidecar.VerifyConfigHandoff(read.SignedGenesis, read.Entries[kept:], read.Rows, pushes); !errors.Is(err, sidecar.ErrConfigRule) {
+			return fmt.Errorf("a push out of its place, without the log's first %d bases: %v", kept, err)
+		}
+	}
+
+	// a lost store, whose new one has no base to go on from
+	restore := func(entries [][]byte, configPushes [][]byte) error {
+		run, err := sidecar.AdoptConfigUploads(read.Tip, []sidecar.ConfigAdoptUpload{{
+			SidecarId: world.OwnerSidecarId(), Upload: &sidecar.ConfigReseedUpload{
+				SignedGenesis: read.SignedGenesis, Entries: entries, Rows: read.Rows, ConfigPushes: configPushes,
+			},
+		}})
+		if err != nil {
+			return err
+		}
+		return factory(world.Clock(), destination, &ConfigLogMemoryControl{}, nil).Restore(ctx, world.NetworkId(), run)
+	}
+	for _, wrong := range [][][]byte{pushes, world.ConfigPushes(versions[2], newest)} {
+		if err := restore(read.Entries[2:], wrong); err == nil {
+			return fmt.Errorf("a lost store took its log back on %d pushes that prove no descent", len(wrong))
+		}
+	}
+	if err := restore(read.Entries[2:], world.ConfigPushes(0, newest)); err != nil {
+		return fmt.Errorf("a lost store did not take its log back: %w", err)
 	}
 
 	// the renewal: a log past 4,096 versions takes the holder's next bases
