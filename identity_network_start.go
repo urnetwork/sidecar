@@ -145,6 +145,7 @@ func (self *Sidecar) tellNetworkStart() {
 	if told, _ := self.networkStartTold.Swap(start).(SidecarNetworkStart); told != start {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventNetworkStart})
 	}
+	self.tellWaiting()
 }
 
 // Where this device stands. It reads memory and the keychain, and no network.
@@ -211,10 +212,16 @@ func (self *Sidecar) NetworkStarter() (Id, bool) {
 	return id, err == nil
 }
 
-// Has the follower ask for the network's log now, where it waits for its next turn: the person looks at the page.
+// Has the follower ask for the network's log now, where it waits for its next turn: the person looks at the page. A
+// device that isn't in yet gets no hint, and its follow backs off to an hour.
 func (self *Sidecar) AskNetworkLog() {
-	if follower := self.ConfigFollower(); follower != nil {
-		follower.askAnchor()
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return
+	}
+	follower.askAnchor()
+	if client := follower.followingClient(); client != nil {
+		client.requestFollow()
 	}
 }
 

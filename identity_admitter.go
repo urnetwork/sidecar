@@ -8,7 +8,7 @@ package sidecar
 
 import "time"
 
-// Who lets in a device that starts over.
+// Who lets in a new device.
 type SidecarAdmitter string
 
 const (
@@ -26,7 +26,7 @@ const (
 	SidecarAdmitterCode SidecarAdmitter = "code"
 )
 
-// How a device that starts over comes in.
+// How a new device comes in, one that starts over too.
 type SidecarStartOverAdmission struct {
 	By SidecarAdmitter
 	// The person's recovery code lets it in by itself, whoever else can.
@@ -37,12 +37,20 @@ type SidecarStartOverAdmission struct {
 	CodeWait time.Duration
 }
 
-// The answer at a state that was read whole: the log's own rule (AdmissionSigning) asked of every device but the lost
-// one, for a device that isn't in yet. That rule counts no device that was revoked, parked or suspended, whose member
-// left, or that is let in for a time only.
+// The answer for a device that starts over, at a state that was read whole and names the lost one.
 func startOverAdmissionAt(state *ConfigState, memberId Id, lostId Id) *SidecarStartOverAdmission {
+	if state.SidecarRow(lostId) == nil {
+		return &SidecarStartOverAdmission{By: SidecarAdmitterUnknown}
+	}
+	return newDeviceAdmissionAt(state, memberId, lostId)
+}
+
+// The answer for a device of memberId's that isn't in yet: the log's own rule (AdmissionSigning) asked of every device but
+// withoutId. That rule counts no device that was revoked, parked or suspended, whose member left, or that is let in for a
+// time only.
+func newDeviceAdmissionAt(state *ConfigState, memberId Id, withoutId Id) *SidecarStartOverAdmission {
 	member := state.Member(memberId)
-	if _, err := state.Acl(); err != nil || member == nil || state.SidecarRow(lostId) == nil {
+	if _, err := state.Acl(); err != nil || member == nil {
 		return &SidecarStartOverAdmission{By: SidecarAdmitterUnknown}
 	}
 	answer := &SidecarStartOverAdmission{By: SidecarAdmitterNobody}
@@ -55,7 +63,7 @@ func startOverAdmissionAt(state *ConfigState, memberId Id, lostId Id) *SidecarSt
 	newId := NewId()
 	own, others := false, map[Id]bool{}
 	for _, sidecarId := range state.SidecarIds() {
-		if sidecarId == lostId || !state.AdmissionSigning(sidecarId, newId, memberId).Counts {
+		if sidecarId == withoutId || !state.AdmissionSigning(sidecarId, newId, memberId).Counts {
 			continue
 		}
 		if signerId, untagged := configRowMember(state.SidecarRow(sidecarId)); untagged && signerId == memberId {
