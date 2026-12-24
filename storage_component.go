@@ -115,6 +115,9 @@ type storageRestrictedSessionsSwitch interface {
 	SetRestrictedSessions(on bool)
 }
 
+// storageComponent.storesElsewhere where the build has a sign-out that takes the stores (storage_logout.go), else nil.
+var storageComponentStoresElsewhere func(component *storageComponent) func(networkId Id) error
+
 // The storage component for settings, on every host (QD-1887): with the host's engines where it set them, and its
 // limits half alone where it set none. Nil only for settings with no connect half.
 func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) SidecarComponent {
@@ -130,9 +133,11 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	if restricted, ok := any(sidecar).(storageRestrictedSessionsSwitch); ok {
 		component.restrictedSessions = restricted.SetRestrictedSessions
 	}
-	if elsewhere := component.storesElsewhere(); elsewhere != nil && sidecar.instance != nil {
-		// stores of a network that ended here, which the instance's own start can't reach (identity_left_storage.go)
-		sidecar.instance.resumeLeftStores(elsewhere)
+	if storageComponentStoresElsewhere != nil && sidecar.instance != nil {
+		if elsewhere := storageComponentStoresElsewhere(component); elsewhere != nil {
+			// stores of a network that ended here, which the instance's own start can't reach (identity_left_storage.go)
+			sidecar.instance.resumeLeftStores(elsewhere)
+		}
 	}
 	return component
 }

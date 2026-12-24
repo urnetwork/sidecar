@@ -26,7 +26,7 @@
 //	moved    a migration's frees (§11.12's Migration): repo/ moved under the migration the job names in its deletion's
 //	         place runs phases 1 to 6 as shredding does, a hold stopping them alike, and never phase 7: moved stays
 //	         the store's tombstone, and the final pass ends EvsShredFreed. The keys live on in the destination's slots
-//	         (move.go queues the job at the completion)
+//	         (move.go queues the job at the completion, and the reconciler's walk while an object of the repo is left)
 //
 // Every step is idempotent: a delete of a key already gone is no error, and a rerun after a crash at any step does
 // the steps again. The 20 s and 10 min waits are fixed by §11.8's windows and §19.6's request deadline, so they are
@@ -456,11 +456,52 @@ func (self *evsShredRun) holdsAtDelete(ctx context.Context) error {
 	return nil
 }
 
+// Step 5's families under <prefix><repo>/, on the repo's cluster and on the segment cluster: what deleteFamilies deletes
+// and what EvsMovedRepoLeft looks for.
+var (
+	evsShredFamilyPrefixes = []string{
+		indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix,
+		parcelKeyPrefix, reseedKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix,
+	}
+	evsShredSegmentFamilyPrefixes = []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix}
+)
+
+// Whether a moved repo still has an object its frees delete, gkm's GroupForms among them, which go in the final pass
+// alone and after the group's other objects. cluster is the repo's metadata cluster. One listing of one key a family,
+// ending at the first that stands. The reconciler's walk and a network's deletion ask it before they take a moved repo
+// as finished.
+func EvsMovedRepoLeft(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id) (bool, error) {
+	repoKey := sidecar.EvsKeyId(repoId) + "/"
+	stands := func(cluster sidecar.BlobCluster, prefix string) (bool, error) {
+		infos, _, err := cluster.List(ctx, prefix, "", 1)
+		return 0 < len(infos), err
+	}
+	prefixes := []string{evsGkmFormPrefix(repoId), slotKeyPrefix + repoKey, DropsKey(repoId)}
+	for _, prefix := range evsShredFamilyPrefixes {
+		prefixes = append(prefixes, prefix+repoKey)
+	}
+	for _, prefix := range prefixes {
+		if left, err := stands(cluster, prefix); left || err != nil {
+			return left, err
+		}
+	}
+	segmentCluster, err := blobs.SegmentCluster()
+	if err != nil {
+		return false, err
+	}
+	for _, prefix := range evsShredSegmentFamilyPrefixes {
+		if left, err := stands(segmentCluster, prefix+repoKey); left || err != nil {
+			return left, err
+		}
+	}
+	return false, nil
+}
+
 // Step 5's families: the repo's metadata objects but repo/ and its keys' families, its Redis families, and its
 // segment cluster objects.
 func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	repoKey := sidecar.EvsKeyId(self.repoId) + "/"
-	for _, prefix := range []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix} {
+	for _, prefix := range evsShredFamilyPrefixes {
 		if err := self.deletePrefix(ctx, self.cluster, prefix+repoKey); err != nil {
 			return err
 		}
@@ -487,7 +528,7 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, prefix := range []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix} {
+	for _, prefix := range evsShredSegmentFamilyPrefixes {
 		if err := self.deletePrefix(ctx, segmentCluster, prefix+repoKey); err != nil {
 			return err
 		}
