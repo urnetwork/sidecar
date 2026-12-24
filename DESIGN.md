@@ -13980,7 +13980,10 @@ touch     for each object git-lfs asks it to upload, the agent writes the object
           version citing the stored content (no re-upload); a creation's 409 means another writer stored it
 requires  R(c), the objects a commit or tag c requires: each blob of c's tree (a tag peeled to it) at a path whose
           filter attribute, under that tree's own .gitattributes files (gitattributes(5)), is lfs and whose bytes are
-          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md)
+          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md); a commit
+          of git stash's shape (its second parent's one parent is its first, a third parent a root commit), which
+          reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked files
+          judged under the stash's own .gitattributes, since `git stash apply` checks both out
 tip check git-lfs uploads only objects of commits the remote's old tip does not reach, so a force push to an
           ancestor, a new ref or tag at old history, an import, or a push that skips the pre-push hook (--no-verify,
           GIT_LFS_SKIP_PUSH) uploads nothing; so for every git-mode update from old to new, through any listener or
@@ -14016,12 +14019,29 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           object's version, so a
           concurrent touch wins at path-level CAS and the prune reruns; the purge deletes the content a minute after
           the prune commits (11.13)
+  built   `ur daemon` runs it for each repo mounted on the device, a mount being what holds every ref, one repo at a
+          time and off its foreground work; the run that ended writes its UTC day to the evs component's sealed
+          store, so no restart runs that day twice, a run cut short runs anew, and a device that missed a whole day
+          runs at its next wake whatever the hour; the pushes of the window are read from every git-mode ref's
+          verified log, deleted refs' among them, and git's own gc in a mount keeps what nothing reaches for the
+          window beyond its 14 days, so a commit forced away stays readable while it counts
+  refuses with nothing removed, asked at the start and again before each removing push of 256 objects at most: storage
+          format 2 not known to stand; no api answer yet, or a device clock over 5 minutes from api's; no verified
+          state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
+          (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
+          not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
+          again after 5 minutes, doubling to 4 hours, that day staying open
+  told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
+          reason, and `ur status` when the next is due: never a path
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
           any file, so it needs no §2.8 row; N is 30 when it is absent or window_days is 0, 1 to 6 read as 7, and 7
           or more as written; a version counts only if its push's signer held repo admin (§8.8) at its auth pin,
-          else devices alarm and use the newest version such a signer wrote; a prune reads it at its start s, and
+          else devices alarm and use the newest version such a signer wrote, a removal such a signer wrote reading as
+          absent; where that cannot be told, the version's bytes not parsing, its signer's rights at its pin being
+          out of the state's rows or the history ending before such a version, no prune runs until an admin sets it
+          again; a prune reads it at its start s, and
           `ur evs lfs window <days>` writes it, 7 to 365
 ```
 
