@@ -1165,7 +1165,7 @@ pass:
 
 | Leg | What runs |
 |---|---|
-| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
+| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is the hosted EVS of a network on a compute plan or Team, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
 | `live` | the same Go test against the outside party itself, in a test account, on a schedule and before a release. The world then runs where that party can reach it |
 
 ### 10.3 What every test checks
