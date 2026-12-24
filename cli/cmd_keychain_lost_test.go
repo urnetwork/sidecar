@@ -102,10 +102,11 @@ func TestUrKeychainRecoverTypesTheCodeForTheLostNetwork(t *testing.T) {
 
 func TestUrKeychainStartOverAsksFirst(t *testing.T) {
 	lost := &testUrKeysLost{networks: testUrKeysLostNetworks(sidecar.SidecarReasonKeystoreLost), memberId: sidecar.Id{0x41}.String()}
-	// nobody could let the new device in, so nothing is given up
-	code, stdout, stderr, shown := lost.run(t, []string{"n", "y"}, "start-over")
-	if code == urExitOk || stdout != "" || !strings.Contains(stderr, errUrStartOverAlone.Error()) || len(lost.started) != 0 {
-		t.Fatalf("with nobody to let it in: exit %d, %q, %q, %d started over", code, stdout, stderr, len(lost.started))
+	// a no gives nothing up, and names the way back and what stays closed without it
+	code, stdout, _, shown := lost.run(t, []string{"n", "y"}, "start-over")
+	if code != urExitOk || len(lost.started) != 0 || !strings.HasPrefix(stdout, "nothing changed\nIf you have your recovery code, run ur keychain recover") ||
+		!strings.Contains(stdout, "Without it, the mail and agents") || strings.Contains(stdout, "ur unlock") {
+		t.Fatalf("with nobody to let it in: exit %d, %q, %d started over", code, stdout, len(lost.started))
 	}
 	for _, want := range []string{"ur keychain recover", "Another device of yours", "an admin of your Team", "Is there one that can?"} {
 		if !strings.Contains(shown, want) {
@@ -119,7 +120,7 @@ func TestUrKeychainStartOverAsksFirst(t *testing.T) {
 	if code != urExitOk || stdout != "nothing changed\n" || len(lost.started) != 0 || !strings.Contains(shown, "can't be read again") {
 		t.Fatalf("a no: exit %d, %q, %q, %d started over", code, stdout, shown, len(lost.started))
 	}
-	code, stdout, stderr, _ = lost.run(t, []string{"y", "y"}, "start-over")
+	code, stdout, stderr, _ := lost.run(t, []string{"y", "y"}, "start-over")
 	if code != urExitOk || !strings.Contains(stdout, "ur login") || !strings.Contains(stdout, "ur devices revoke "+sidecar.Id{0x12}.String()) {
 		t.Fatalf("a yes: exit %d, %q, %q", code, stdout, stderr)
 	}
@@ -135,10 +136,13 @@ func TestUrKeychainLostKeysNameThePassFirst(t *testing.T) {
 	networks[1].LostPassOpens = true
 	lost := &testUrKeysLost{networks: networks, memberId: sidecar.Id{0x41}.String()}
 	for index, wants := range []bool{false, true} {
-		_, _, _, shown := lost.run(t, []string{"n"}, "start-over", "--network="+networks[index].NetworkId.String())
+		_, stdout, _, shown := lost.run(t, []string{"n"}, "start-over", "--network="+networks[index].NetworkId.String())
 		passAt, codeAt := strings.Index(shown, "ur unlock"), strings.Index(shown, "ur keychain recover")
 		if codeAt < 0 || (0 <= passAt) != wants || wants && codeAt < passAt {
 			t.Errorf("network %d asks %q", index, shown)
+		}
+		if strings.HasPrefix(stdout, "nothing changed\nRun ur unlock") != wants || strings.Contains(stdout, "Without the pass or the code") != wants {
+			t.Errorf("network %d answers a no with %q", index, stdout)
 		}
 	}
 	findings := urDoctorIdentity(&urStatusReply{Networks: networks})

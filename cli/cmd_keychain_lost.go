@@ -33,9 +33,7 @@ var (
 	errUrKeysLimited       = errors.New("too many wrong tries. Try again in 10 minutes")
 	errUrKeysLocked        = errors.New("this computer's key store is locked. Unlock it and run this again")
 	errUrStartOverUnsaved  = errors.New("ur couldn't save this on the disk. Restart ur, and ur status says whether the old device is given up")
-	errUrStartOverAlone    = errors.New("nothing changed: with nobody to let it in, this computer couldn't get back into the network after starting over. " +
-		"Your recovery code brings the keys back (ur keychain recover). Without it the mail and agents of this network stay closed. The VPN, your earnings and your payments still work")
-	errUrKeysCopied = errors.New("ur's files on this computer were copied or restored, so their keys can't come back here. ur login --replace adds the computer as a new device")
+	errUrKeysCopied        = errors.New("ur's files on this computer were copied or restored, so their keys can't come back here. ur login --replace adds the computer as a new device")
 )
 
 // The network to act on, --network's or the one whose keys are lost, and whose device this was in it. passOpens says that
@@ -99,6 +97,12 @@ const (
 		"Starting over adds this computer as a new device. Another device of yours that is in the network, or an admin of your Team, has to let it in.\n" +
 		"Is there one that can?"
 	urStartOverWords = "What only the old device held can't be read again. Start over?"
+
+	// What the answer no to the first question prints, whichever of the three reasons the person had for it.
+	urStartOverNoWords     = "nothing changed\n"
+	urStartOverNoPassWords = "Run ur unlock: the pass you had then opens it.\n"
+	urStartOverNoCodeWords = "If you have your recovery code, run ur keychain recover: it brings the keys back.\n" +
+		"Without %s, the mail and agents of this network stay closed on this computer. The VPN, your earnings and your payments still work.\n"
 )
 
 func runUrKeychainStartOver(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -107,22 +111,25 @@ func runUrKeychainStartOver(ctx context.Context, cli *urCli, options docopt.Opts
 		return err
 	}
 	question := "This computer lost its keys to the network.\n"
+	without, passLine := "it", ""
 	if passOpens {
 		question += urStartOverPassWords
+		without, passLine = "the pass or the code", urStartOverNoPassWords
 	}
 	letIn, err := confirmOnTty(cli, question+urStartOverWhoWords)
 	if err != nil {
 		return err
 	}
 	if !letIn {
-		return errUrStartOverAlone
+		cli.printf(urStartOverNoWords+passLine+urStartOverNoCodeWords, without)
+		return nil
 	}
 	confirmed, err := confirmOnTty(cli, urStartOverWords)
 	if err != nil {
 		return err
 	}
 	if !confirmed {
-		cli.printf("nothing changed\n")
+		cli.printf(urStartOverNoWords)
 		return nil
 	}
 	reply := &sidecar.DaemonKeychainStartOverReply{}
