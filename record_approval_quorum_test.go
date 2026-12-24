@@ -23,21 +23,29 @@ type testQuorumLog struct {
 	*testApproverLog
 }
 
-func (self *testQuorumLog) undecided(ctx context.Context) ([]*RecordPendingApproval, error) {
-	return self.undecidedRead()
+// The requests nobody answered, as the record lists them.
+func (self *testQuorumLog) Pending(ctx context.Context) ([]*RecordPendingApproval, error) {
+	return self.waitingWhere(false), nil
 }
 
-func (self *testQuorumLog) undecidedRead() ([]*RecordPendingApproval, error) {
+func (self *testQuorumLog) approved() ([]*RecordPendingApproval, error) {
+	return self.waitingWhere(true), nil
+}
+
+// The requests that hold an approval, or those that hold none.
+func (self *testQuorumLog) waitingWhere(approved bool) []*RecordPendingApproval {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	undecided := []*RecordPendingApproval{}
-	for _, waiting := range self.pending {
-		item := *waiting
-		item.Approvals = self.approvalsWithLock(waiting.Request.ApprovalId())
+	waiting := []*RecordPendingApproval{}
+	for _, put := range self.pending {
+		item := *put
+		item.Approvals = self.approvalsWithLock(put.Request.ApprovalId())
 		item.Approved = 0 < len(item.Approvals)
-		undecided = append(undecided, &item)
+		if item.Approved == approved {
+			waiting = append(waiting, &item)
+		}
 	}
-	return undecided, nil
+	return waiting
 }
 
 func (self *testQuorumLog) approvals(logId Id, approvalId Id) [][]byte {

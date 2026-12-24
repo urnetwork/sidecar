@@ -30,10 +30,9 @@ import (
 // The approvals a request's log holds, for the approver's side. RecordApprovals implements it; with a log that does not,
 // a request's first answer settles it for its approvers, and an activation embeds this device's approval alone.
 type approverApprovals interface {
-	// Pending's requests and those that an approval stands on (RecordApprovals.undecided).
-	undecided(ctx context.Context) ([]*RecordPendingApproval, error)
-	// undecided as this device last read the logs, asking none.
-	undecidedRead() ([]*RecordPendingApproval, error)
+	// The requests an approval stands on, which nobody denied or cancelled and which have not expired, as this device
+	// last read the logs: Pending leaves them out.
+	approved() ([]*RecordPendingApproval, error)
 	// Each decision approving approvalId in logId, its Signed as stored, in the log's order.
 	approvals(logId Id, approvalId Id) [][]byte
 	// Whether sidecarId reads logId, and so finds there what its approvers file.
@@ -43,17 +42,18 @@ type approverApprovals interface {
 var _ approverApprovals = (*RecordApprovals)(nil)
 
 // See approverApprovals.
-func (self *RecordApprovals) undecidedRead() ([]*RecordPendingApproval, error) {
+func (self *RecordApprovals) approved() ([]*RecordPendingApproval, error) {
 	logIds, err := self.approvalLogs()
 	if err != nil {
 		return nil, err
 	}
 	undecided := []*RecordPendingApproval{}
+	unsent := self.writer.unsentAnswers()
 	held := map[string]bool{}
 	for _, logId := range logIds {
-		undecided = append(undecided, self.undecidedIn(logId, held, map[Id]bool{})...)
+		undecided = append(undecided, self.undecidedIn(logId, held, unsent)...)
 	}
-	return undecided, nil
+	return slices.DeleteFunc(undecided, func(waiting *RecordPendingApproval) bool { return !waiting.Approved }), nil
 }
 
 // See approverApprovals, over the entries this device's reader holds.
@@ -185,26 +185,35 @@ func (self *ApprovalApprover) countingState() SpendState {
 // The requests that wait for this device's member: the log's unanswered ones, and those an approval stands on whose rule
 // still wants this member's.
 func (self *ApprovalApprover) waiting(ctx context.Context) ([]*RecordPendingApproval, error) {
-	log, ok := self.log.(approverApprovals)
-	if !ok {
-		return self.log.Pending(ctx)
-	}
-	undecided, err := log.undecided(ctx)
+	pending, err := self.log.Pending(ctx)
 	if err != nil {
 		return nil, err
 	}
-	_, _, own, standingErr := self.standing()
+	log, ok := self.log.(approverApprovals)
+	if !ok {
+		return pending, nil
+	}
+	_, _, own, err := self.standing()
 	state := self.countingState()
-	return slices.DeleteFunc(undecided, func(waiting *RecordPendingApproval) bool {
-		if !waiting.Approved {
-			return false
+	if err != nil || state == nil {
+		return pending, nil
+	}
+	approved, err := log.approved()
+	if err != nil {
+		// Pending read the same logs, and says why none can be
+		return pending, nil
+	}
+	for _, waiting := range approved {
+		if waiting.Request == nil || slices.ContainsFunc(pending, func(listed *RecordPendingApproval) bool {
+			return listed.Request != nil && listed.Request.ApprovalId() == waiting.Request.ApprovalId()
+		}) {
+			continue
 		}
-		if standingErr != nil || state == nil || waiting.Request == nil {
-			return true
+		if tally := approvalTallyOf(state, waiting.Request, waiting.Approvals, self.sidecar.clock.Now()); tally != nil && tally.wants(own.MemberId) {
+			pending = append(pending, waiting)
 		}
-		tally := approvalTallyOf(state, waiting.Request, waiting.Approvals, self.sidecar.clock.Now())
-		return tally == nil || !tally.wants(own.MemberId)
-	}), nil
+	}
+	return pending, nil
 }
 
 // What an ApprovalLog may also answer: every decision on an approval, in its log's order up to a cancel, for a request

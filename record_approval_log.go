@@ -104,8 +104,8 @@ type RecordPendingApproval struct {
 	// This device's person answered the request, and evs does not hold the answer yet: it is kept and goes again on its
 	// own (RECORD.md section 5.3's retry row), and whoever asked hears of it then.
 	AnswerUnsent bool
-	// The log holds an approval of the request and neither a denial nor a cancel: Pending leaves it out, and undecided
-	// answers it, since the rule that governs it may ask for more approvers (§16.6's k approvers).
+	// The log holds an approval of the request and neither a denial nor a cancel: Pending leaves it out, and
+	// approved answers it, since the rule that governs it may ask for more approvers (§16.6's k approvers).
 	Approved bool
 	// The approvals the log holds on it, each its Signed as stored, in the log's order: whether one verifies and counts
 	// is the caller's to check (record_approval_quorum.go).
@@ -461,16 +461,6 @@ func (self *RecordApprovals) approvalLogs() ([]Id, error) {
 // listed, and once answered there the team record's waits no more. None waits for a member with no vault yet, since a
 // request has nowhere to go before.
 func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingApproval, error) {
-	undecided, err := self.undecided(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(undecided, func(waiting *RecordPendingApproval) bool { return waiting.Approved }), nil
-}
-
-// Pending's requests, and with them those an approval stands on, Approved set, which nobody denied or cancelled: more
-// approvers may be asked for them.
-func (self *RecordApprovals) undecided(ctx context.Context) ([]*RecordPendingApproval, error) {
 	logIds, err := self.approvalLogs()
 	if errors.Is(err, errRecordNoVault) {
 		return []*RecordPendingApproval{}, nil
@@ -489,11 +479,13 @@ func (self *RecordApprovals) undecided(ctx context.Context) ([]*RecordPendingApp
 		}
 		pending = append(pending, self.undecidedIn(logId, held, unsent)...)
 	}
-	return pending, nil
+	return slices.DeleteFunc(pending, func(waiting *RecordPendingApproval) bool { return waiting.Approved }), nil
 }
 
-// undecided's requests among the entries this device's reader holds of one log, without those held has from the logs
-// before it, and adds the log's own to held. unsent names the approvals answered here whose answer waits.
+// Pending's requests among the entries this device's reader holds of one log, and with them those an approval stands
+// on, Approved set, which nobody denied or cancelled: more approvers may be asked for them. Those held has from the logs
+// before it are left out, and the log's own are added to held. unsent names the approvals answered here whose answer
+// waits.
 func (self *RecordApprovals) undecidedIn(logId Id, held map[string]bool, unsent map[Id]bool) []*RecordPendingApproval {
 	nowMillis := self.writer.clock.Now().UnixMilli()
 	entries, _ := self.reader.EntriesOfKinds(logId, 0, recordApprovalAskKinds...)

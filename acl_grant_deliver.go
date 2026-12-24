@@ -216,14 +216,14 @@ func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
 	if err != nil || !ok {
 		return false, nil
 	}
-	undecided, err := log.undecidedRead()
+	approved, err := log.approved()
 	if err != nil {
 		return false, nil
 	}
 	state := approver.countingState()
 	left := false
-	for _, waiting := range undecided {
-		if !waiting.Approved || waiting.Request == nil || approver.activatedAsk(authority, waiting.LogId, waiting.Request) == nil {
+	for _, waiting := range approved {
+		if waiting.Request == nil || approver.activatedAsk(authority, waiting.LogId, waiting.Request) == nil {
 			continue
 		}
 		if state == nil {
