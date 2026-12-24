@@ -47,6 +47,10 @@ func (self *harnessTestApprovals) Withdraw(runId Id, agentId Id, approvalId Id, 
 	return nil
 }
 
+func (self *harnessTestApprovals) CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error) {
+	return nil, ErrSidecarApprovalNotEligible
+}
+
 func (self *harnessTestApprovals) withdrawals() []harnessTestWithdrawal {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

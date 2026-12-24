@@ -3,15 +3,18 @@
 // A request its requester took back (record_approval_withdraw.go): a decision that comes afterwards, from this device
 // or another, spends nothing, not even for the same action asked again, nor after a restart; a template approved
 // afterwards covers nothing; the approvers hear of a person's withdrawal once; and a withdrawal and a decision at the
-// same moment leave either one use that was reserved before it, or none.
+// same moment leave either one use that was reserved before it, or none. The same where another of the person's devices
+// takes it back.
 
 package sidecar
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -222,4 +225,170 @@ func TestWithdrawalAgainstAUse(t *testing.T) {
 		}
 	}
 	t.Logf("%d ran, %d stopped", ran, stopped)
+}
+
+// Another device of the person's takes the request back, and both its cancel and an approval wait in the log when the
+// asking device is back: whichever was filed first, nothing runs, and the same action is asked anew. A cancel by
+// someone else's device counts for nothing. One that comes after the action ran leaves what was done.
+func TestWithdrawnElsewhereBeforeTheDecisionIsTakenUp(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		cancelFirst bool
+		colleague   bool
+		ran         bool
+	}{{name: "approved, then taken back"}, {name: "taken back, then approved", cancelFirst: true}, {name: "a colleague's cancel", colleague: true}, {name: "ran, then taken back", ran: true}} {
+		t.Run(test.name, func(t *testing.T) {
+			world := newTestApprovalWorld(t)
+			stored := world.mailAction("someone@example.com")
+			request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+			approvalId := request.ApprovalId()
+			signer := world.spend.phone
+			if test.colleague {
+				signer = world.spend.otherDevice
+			}
+			world.log.putDecision(approvalId, world.approveOn(request, false, 1))
+			if test.ran {
+				if err := world.inbox.Poll(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := world.gate.Authorize(t.Context(), world.action(stored), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			world.log.putCancel(t, approvalId, world.signedCancel(signer, approvalId), test.cancelFirst)
+			notified := 0
+			defer world.inbox.AddUpdateCallback(func(updated Id) {
+				if updated == approvalId {
+					notified += 1
+				}
+			})()
+			for range 2 {
+				if err := world.inbox.Poll(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, effects, again := ApprovalStatusCancelled, 0, false
+			switch {
+			case test.colleague:
+				want, effects, again = ApprovalStatusApproved, 1, true
+			case test.ran:
+				want, effects, again = ApprovalStatusSpent, 1, false
+			}
+			if got := world.status(approvalId); got != want || !test.ran && notified != 1 {
+				t.Fatalf("the request is %s and not %s, told %d times", got, want, notified)
+			}
+			err := world.gate.Authorize(t.Context(), world.action(stored), nil)
+			if again != (err == nil) {
+				t.Fatalf("the same action again: %v", err)
+			}
+			if _, did := world.effect.counts(); did != effects {
+				t.Fatalf("%d effects and not %d", did, effects)
+			}
+			if !again {
+				if second := world.pendingRequest(err); second.ApprovalId() == approvalId {
+					t.Fatal("the same action waits on the request that was taken back")
+				}
+			}
+		})
+	}
+}
+
+// Puts an approver's cancel in the log, as its device files it, before the decision there or after it.
+func (self *testApprovalLog) putCancel(t *testing.T, approvalId Id, cancel *bridge.Signed, first bool) {
+	t.Helper()
+	storedSigned, err := proto.Marshal(cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.approvalIdCancels[approvalId] = storedSigned
+	self.approvalIdCancelled[approvalId] = first
+}
+
+// A device of the member's takes back what another of their devices asked for, by its own key and only once it is told
+// to: the requests that were named, and of them those which that device's agent asked for in that run. Never a
+// colleague's, never one that ran out, and never by anything but the person's own press.
+func TestWithdrawAskedOnAnotherDevice(t *testing.T) {
+	world := newTestApproverWorld(t)
+	colleagueId, colleague := NewId(), NewId()
+	world.authority.stateLock.Lock()
+	world.authority.sidecars[world.requesterId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: world.requesterId.Bytes(), MemberId: world.memberId.Bytes()}, MemberId: world.memberId}
+	world.authority.sidecars[colleagueId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: colleagueId.Bytes(), MemberId: colleague.Bytes()}, MemberId: colleague}
+	world.authority.stateLock.Unlock()
+	runId, agentId := NewId(), NewId()
+	put := func(requesterId Id, runId Id, agentId Id, left time.Duration) Id {
+		request := world.put(requesterId, testApproverDnsSet(t, "198.51.100.7"), "agent words")
+		body := proto.Clone(request.Request).(*protocol.ApprovalRequest)
+		body.RunId, body.AgentId = runId.Bytes(), agentId.Bytes()
+		body.NotAfterMillis = world.sidecar.clock.Now().Add(left).UnixMilli()
+		stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err := ParseStoredApprovalRequest(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.log.stateLock.Lock()
+		defer world.log.stateLock.Unlock()
+		world.log.pending[len(world.log.pending)-1].Request = changed
+		return changed.ApprovalId()
+	}
+	first, second := put(world.requesterId, runId, agentId, time.Hour), put(world.requesterId, runId, agentId, time.Hour)
+	asked := func(sidecarId Id, approvalIds ...Id) *ApprovalAsked {
+		return &ApprovalAsked{SidecarId: sidecarId, RunId: runId, AgentId: agentId, ApprovalIds: approvalIds}
+	}
+	filed := func() []Id {
+		world.log.stateLock.Lock()
+		defer world.log.stateLock.Unlock()
+		approvalIds := []Id{}
+		for _, storedSigned := range world.log.cancels {
+			signed := &bridge.Signed{}
+			cancel := &protocol.ApprovalCancel{}
+			if err := errors.Join(proto.Unmarshal(storedSigned, signed), proto.Unmarshal(signed.GetBody(), cancel)); err != nil {
+				t.Fatal(err)
+			}
+			if err := bridge.VerifySigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bridge.SignedKeyAlgSigning,
+				ed25519.PublicKey(world.sidecar.currentIdentity().IdentityPublicKey)); err != nil {
+				t.Fatal(err)
+			}
+			approvalIds = append(approvalIds, recordIdOf(cancel.GetApprovalId()))
+		}
+		return approvalIds
+	}
+	// none of these is this run's agent's to take back, or can be spent any more
+	passed := []Id{put(world.requesterId, NewId(), agentId, time.Hour), put(world.requesterId, runId, NewId(), time.Hour),
+		put(colleagueId, runId, agentId, time.Hour), put(world.requesterId, runId, agentId, 0), NewId()}
+	file, err := world.approver.CancelAsked(t.Context(), asked(world.requesterId, append(passed, first, second)...), SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filed(); len(got) != 0 {
+		t.Fatalf("%v taken back before the person's choice was written", got)
+	}
+	if err := file(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := filed(); !slices.Equal(got, []Id{first, second}) {
+		t.Fatalf("took back %v and not %v", got, []Id{first, second})
+	}
+	if _, err := world.approver.CancelAsked(t.Context(), asked(world.requesterId, first), SidecarActOrigin(0)); !errors.Is(err, ErrSidecarActMode) {
+		t.Fatalf("taken back with nobody's press: %v", err)
+	}
+	for _, sidecarId := range []Id{colleagueId, NewId()} {
+		if _, err := world.approver.CancelAsked(t.Context(), asked(sidecarId, first), SidecarActConfirmed); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+			t.Fatalf("taken back for a device that isn't the member's: %v", err)
+		}
+	}
+	// a device that may not answer requests takes none back
+	world.authority.stateLock.Lock()
+	clear(world.authority.consents)
+	world.authority.stateLock.Unlock()
+	if _, err := world.approver.CancelAsked(t.Context(), asked(world.requesterId, first), SidecarActConfirmed); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+		t.Fatalf("taken back by a device that may not answer: %v", err)
+	}
+	if got := filed(); len(got) != 2 {
+		t.Fatalf("%d taken back", len(got))
+	}
 }

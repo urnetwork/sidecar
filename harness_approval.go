@@ -55,6 +55,9 @@ type HarnessApprovals interface {
 	// person where a person's own act did it: its approvers then hear of it (record_approval_withdraw.go).
 	WithdrawRun(runId Id, agentId Id, person bool) error
 	Withdraw(runId Id, agentId Id, approvalId Id, person bool) error
+	// Signs, as this device of the person's, the cancels of what another device of theirs asked for. Nothing is filed
+	// until the function it answers is called. See ApprovalApprover.CancelAsked.
+	CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error)
 }
 
 // SAFE's record of an automatic decision (§27.9's auto_verdict): why the device's check let the action go ahead, and
@@ -389,6 +392,8 @@ func (self *HarnessRun) emitResolved(approvalId Id) {
 // The installed §16.6 gate's inbox and ledger, as a Harness run waits on them.
 type harnessGateApprovals struct {
 	gate *ApprovalGate
+	// this device's approver, for what another device asked; nil where there is none
+	approver func() (*ApprovalApprover, error)
 }
 
 // The approvals of the gate installed on sidecar, or an error where none is.
@@ -397,7 +402,7 @@ func newHarnessGateApprovals(sidecar *Sidecar) (HarnessApprovals, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &harnessGateApprovals{gate: gate}, nil
+	return &harnessGateApprovals{gate: gate, approver: sidecar.ApprovalApprover}, nil
 }
 
 // The inbox's update callbacks.
@@ -418,6 +423,18 @@ func (self *harnessGateApprovals) WithdrawRun(runId Id, agentId Id, person bool)
 // See HarnessApprovals.
 func (self *harnessGateApprovals) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
 	return self.gate.Inbox().Withdraw(runId, agentId, approvalId, person)
+}
+
+// See HarnessApprovals.
+func (self *harnessGateApprovals) CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error) {
+	if self.approver == nil {
+		return nil, ErrSidecarApprovalNotEligible
+	}
+	approver, err := self.approver()
+	if err != nil {
+		return nil, err
+	}
+	return approver.CancelAsked(ctx, asked, origin)
 }
 
 // The ledger's request for the approval, rendered as an approver's device shows it.

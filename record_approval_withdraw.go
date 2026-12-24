@@ -12,6 +12,8 @@
 //	          approver's list. Only where a person withdrew it (QD-2017): a program, a parent agent or a deadline retires
 //	          it here alone. It is filed by the poll, which tries again until the log took it, so one withdrawn while the
 //	          device is away, or just before the app ends, goes out later
+//	elsewhere another of the person's devices takes back what this one asked for, by the same ApprovalCancel under its own
+//	          key (CancelAsked). Read beside a decision, a cancel comes first: that decision is not taken up any more
 //	again     the same action asked later is a new request: a withdrawn one refuses nothing
 //
 // Safe for concurrent use.
@@ -19,8 +21,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -201,6 +205,66 @@ func (self *ApprovalInbox) tellWithdrawn(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// What one agent of one run asked for on SidecarId, a device of the person's.
+type ApprovalAsked struct {
+	SidecarId   Id
+	RunId       Id
+	AgentId     Id
+	ApprovalIds []Id
+}
+
+// Takes back, on this device of the same member, what another device of theirs asked for: the person dropped the action
+// here (T35, T37). It checks and signs now, and files the cancels, each beside its request, once the function it
+// answers is called, so that a caller can first write what the person decided. Only a request of the member's own vault
+// that names that device, run and agent is cancelled: one that isn't there, names others or ran out is passed over, and
+// never a colleague's (ErrSidecarApprovalNotEligible). An approval filed before the cancel may have been used already:
+// the asking device's ledger decides, and says so.
+func (self *ApprovalApprover) CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error) {
+	if origin != SidecarActConfirmed {
+		return nil, ErrSidecarActMode
+	}
+	authority, _, own, err := self.standing()
+	if err != nil {
+		return nil, err
+	}
+	if requester := authority.Admission(asked.SidecarId); requester == nil || requester.MemberId == (Id{}) || requester.MemberId != own.MemberId {
+		return nil, fmt.Errorf("%w: %s is no device of this member's", ErrSidecarApprovalNotEligible, asked.SidecarId)
+	}
+	type signedCancel struct {
+		logId        Id
+		storedSigned []byte
+	}
+	cancels := []signedCancel{}
+	for _, approvalId := range asked.ApprovalIds {
+		logId, request, err := self.log.VaultRequest(ctx, approvalId)
+		if errors.Is(err, ErrRecordApprovalUnknown) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		body := request.Request
+		if !bytes.Equal(body.GetRequesterSidecarId(), asked.SidecarId[:]) || !bytes.Equal(body.GetRunId(), asked.RunId[:]) ||
+			!bytes.Equal(body.GetAgentId(), asked.AgentId[:]) || body.GetNotAfterMillis() <= self.sidecar.clock.Now().UnixMilli() {
+			continue
+		}
+		storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
+		if err != nil {
+			return nil, err
+		}
+		cancels = append(cancels, signedCancel{logId: logId, storedSigned: storedSigned})
+	}
+	return func(ctx context.Context) error {
+		errs := []error{}
+		for _, cancel := range cancels {
+			if _, err := self.log.FileCancel(ctx, cancel.logId, cancel.storedSigned); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
+	}, nil
+}
+
 // ApprovalCancel{approvalId} by the identity key, its Signed as stored.
 func (self *Sidecar) signApprovalCancel(approvalId Id) ([]byte, error) {
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ApprovalCancel{ApprovalId: approvalId.Bytes()})
@@ -212,6 +276,30 @@ func (self *Sidecar) signApprovalCancel(approvalId Id) ([]byte, error) {
 		return nil, err
 	}
 	return proto.Marshal(signed)
+}
+
+// The request of approvalId in this member's own vault, answered or not, and that log. ErrRecordApprovalUnknown where the
+// vault holds none, or this device only deposits there.
+func (self *RecordApprovals) VaultRequest(ctx context.Context, approvalId Id) (Id, *StoredApprovalRequest, error) {
+	route, err := self.route()
+	if err != nil {
+		return Id{}, nil, err
+	}
+	if route.deposit || !self.writer.auth().Reads(route.logId, self.writer.sidecarId) {
+		return Id{}, nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
+	}
+	if err := self.reader.Sync(ctx, route.logId); err != nil {
+		return Id{}, nil, err
+	}
+	entry, _, ok := self.requestEntry(route.logId, approvalId)
+	if !ok {
+		return Id{}, nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
+	}
+	request, err := ParseStoredApprovalRequest(entry.Body)
+	if err != nil {
+		return Id{}, nil, err
+	}
+	return route.logId, request, nil
 }
 
 // Files the cancel of a request this device filed and a person withdrew here, in the log the request went to and by

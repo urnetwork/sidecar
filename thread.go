@@ -161,6 +161,10 @@ const (
 	// the state it named is gone with no merge to show for it: uncommitted changes since committed or discarded, a stash
 	// applied or dropped, a worktree cleared or removed, a repository that reads again (QD-1929)
 	ThreadEvidenceCleared ThreadEvidence = 12
+	// of a waiting action that was dropped on another device: the one that asked for it says that nothing runs it any
+	// more, or that it had started before
+	ThreadEvidenceTakenBack ThreadEvidence = 13
+	ThreadEvidenceStarted   ThreadEvidence = 14
 )
 
 var (

@@ -427,11 +427,20 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	case ThreadRestore:
 		_, err = decision.mark(ctx, ThreadStateOpen, 0, "")
 	case ThreadDrop:
-		var dropped *ThreadVersion
-		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
-		if err == nil && decision.pull != nil {
+		cancels, err := self.dropCancels(ctx, decision)
+		if err != nil {
+			return err
+		}
+		dropped, err := decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
+		switch {
+		case err != nil:
+			return err
+		case cancels != nil:
+			return decision.fileDropCancels(ctx, dropped, cancels)
+		case decision.pull != nil:
 			return decision.pull.request(ctx, dropped.EntryId)
 		}
+		return nil
 	case ThreadFinish:
 		if decision.version == nil || decision.version.Thread.Kind != ThreadKindProblem {
 			return ErrThreadInvalid
@@ -455,6 +464,11 @@ func (self *threadDecision) mark(ctx context.Context, state ThreadState, evidenc
 		t.ActivityMillis = max(t.ActivityMillis, now.UnixMilli())
 		if t.What != ThreadWhatPullRequest {
 			t.WaitsOn = ThreadWaitsOnPerson
+		}
+		if t.What == ThreadWhatParkedCall && state == ThreadStateDropped {
+			// the device it waits on says what became of the Drop, whichever device writes it
+			holder := v.actionHolder()
+			t.Source.SidecarId, t.Next = &holder, ""
 		}
 		if evidence != 0 {
 			t.Close = &ThreadClose{By: ThreadCloserPerson, AtMillis: now.UnixMilli(), Evidence: evidence, Text: text}

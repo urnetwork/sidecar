@@ -61,6 +61,17 @@ func (self *testApproverLog) FileCancel(ctx context.Context, logId Id, storedSig
 	return nil, ErrRecordApprovalUnknown
 }
 
+func (self *testApproverLog) VaultRequest(ctx context.Context, approvalId Id) (Id, *StoredApprovalRequest, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, waiting := range self.pending {
+		if waiting.Request != nil && waiting.Request.ApprovalId() == approvalId {
+			return waiting.LogId, waiting.Request, nil
+		}
+	}
+	return Id{}, nil, ErrRecordApprovalUnknown
+}
+
 func (self *testApproverLog) approvalLogs() ([]Id, error) {
 	return self.logIds, nil
 }

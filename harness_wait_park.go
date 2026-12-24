@@ -526,6 +526,9 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		switch status.State {
 		case ApprovalStatusDenied, ApprovalStatusCancelled:
 			entry.agent.run.emitResolved(approvalId)
+			if status.State == ApprovalStatusCancelled && self.droppedElsewhere(entry) {
+				return
+			}
 			self.settle(ctx, entry, HarnessParkedDenied, fmt.Sprintf("the person %s it, so it did not run", status.State))
 			return
 		case ApprovalStatusExpired:
@@ -851,7 +854,10 @@ func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 		// its agent closed, or the app ends: the request still waits for the person, and so does its thread
 		return
 	}
-	self.closeThread(threadId)
+	if version := self.closeThread(threadId); version != nil && outcome != HarnessParkedWithdrawn {
+		// a Drop that came while the call ran took nothing back
+		self.dropThread(version)
+	}
 }
 
 // Emits a parked-call event, logging one that does not emit.

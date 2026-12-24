@@ -414,3 +414,41 @@ func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
 		}
 	}
 }
+
+// A device of the member's finds the request another of their devices filed in the member's vault, answered or not, so
+// that it can take it back there. A device that only deposits into the vault finds none.
+func TestRecordApprovalsVaultRequest(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, phone, tagged := world.device(true), world.device(true), world.device(false)
+	delete(world.fixture.Members, tagged.sidecarId)
+	world.fixture.Sponsors[tagged.sidecarId] = world.memberId
+	world.publish()
+	requesterRecord, phoneRecord := requester.open(), phone.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "", nil))
+	if _, _, err := phoneRecord.Approvals().VaultRequest(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalUnknown) {
+		t.Fatalf("a request nobody filed: %v", err)
+	}
+	if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, answered := range []bool{false, true} {
+		if answered {
+			if _, err := phoneRecord.Approvals().FileDecision(t.Context(), world.vaultId, phone.decide(request), nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := phoneRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		logId, found, err := phoneRecord.Approvals().VaultRequest(t.Context(), request.ApprovalId())
+		if err != nil || logId != world.vaultId || !bytes.Equal(found.Bytes, request.Bytes) {
+			t.Fatalf("answered %t: the request in %s is %v, %v", answered, logId, found, err)
+		}
+	}
+	if _, _, err := tagged.open().Approvals().VaultRequest(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalUnknown) {
+		t.Fatalf("a device that only deposits found it: %v", err)
+	}
+}

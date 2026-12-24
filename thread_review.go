@@ -53,7 +53,9 @@ type ThreadReviewRow struct {
 	Amber        bool             `json:"amber"`
 	ClosedMillis int64            `json:"closedMillis,omitempty"`
 	// what closed it, one of threadEvidenceNames, beside Closed's words
-	Evidence           string                  `json:"evidence,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
+	// A waiting action was dropped, and the device that asked for it hasn't said yet what became of it.
+	Unconfirmed        bool                    `json:"unconfirmed,omitempty"`
 	RestoreUntilMillis int64                   `json:"restoreUntilMillis,omitempty"`
 	Device             string                  `json:"device,omitempty"`
 	Question           *HarnessQuestionRequest `json:"question,omitempty"`
@@ -105,7 +107,7 @@ var threadEvidenceNames = map[ThreadEvidence]string{
 	ThreadEvidenceAnswer: "answered", ThreadEvidenceWithdrawn: "withdrawn", ThreadEvidenceNextMessage: "next_message",
 	ThreadEvidenceReachable: "merged", ThreadEvidenceMergedPullRequest: "pull_request_merged", ThreadEvidencePatchIds: "merged",
 	ThreadEvidenceDiffPatchId: "merged", ThreadEvidencePushed: "pushed", ThreadEvidenceSettled: "settled", ThreadEvidenceDropped: "dropped",
-	ThreadEvidenceFinished: "finished", ThreadEvidenceCleared: "cleared",
+	ThreadEvidenceFinished: "finished", ThreadEvidenceCleared: "cleared", ThreadEvidenceTakenBack: "taken_back", ThreadEvidenceStarted: "started",
 }
 
 // See ThreadReviewFrom.
@@ -149,6 +151,7 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 		}
 		row.ClosedMillis = t.Close.AtMillis
 		row.Evidence = threadEvidenceNames[t.Close.Evidence]
+		row.Unconfirmed = v.dropUnconfirmed()
 		closed := time.UnixMilli(row.ClosedMillis)
 		if now.Before(closed) {
 			return nil
