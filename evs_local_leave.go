@@ -7,10 +7,12 @@
 //	branch   main first, then each other branch with a push waiting, at the tip its mount has: one import a branch,
 //	         which a stop resumes. A branch the island's repo has at that tip is done, one the last push deleted has
 //	         nothing to bring
-//	stays    a branch the import refuses for good (ErrEvsImportRefused, a step past a push's bounds, git's own
-//	         refusal): the pushes of its repo wait on, and are written out for the person (storage_left.go)
-//	later    a full disk, and a git command its time bound or the system ended, say nothing of the branch, nor does a
-//	         mount its record names that this start has not opened: the next pass goes on from there
+//	stays    a branch the import refuses for good (ErrEvsImportRefused, a step past a push's bounds, git-lfs objects
+//	         neither this device nor the island holds) and one whose history this mount no longer holds whole: the
+//	         pushes of its repo wait on, and are written out for the person (storage_left.go)
+//	later    a full disk, a git command its time bound or the system ended, and any other failure of git while the
+//	         branch's history is whole here, say nothing of the branch, nor does a mount its record names that this
+//	         start has not opened: the next pass goes on from there
 //	end      once every branch is there, each push ends committed, its journal entry and its pin gone first, so no
 //	         later start sends it anywhere. One that a stop cut off before it was accepted changed nothing, and goes
 
@@ -93,7 +95,15 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || evsGitRefused(err) {
+	stays := errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || errors.Is(err, ErrEvsLfsObjectsMissing)
+	if !stays && evsGitRefused(err) {
+		damaged, checkErr := self.damaged(ctx)
+		if checkErr != nil {
+			return errors.Join(err, checkErr)
+		}
+		stays = damaged
+	}
+	if stays {
 		// what the import had begun goes, and what it brought stays as the branch it is
 		if _, abandonErr := to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch, Abandon: true}); abandonErr != nil &&
 			!errors.Is(abandonErr, ErrEvsImportRefused) {
@@ -102,6 +112,17 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 		return fmt.Errorf("%w: %w", errEvsQueueGitStays, err)
 	}
 	return err
+}
+
+// Whether git finds an object of the bare repository missing or broken. git ends with the same code where the system
+// ended a program of its own, or a file may not be opened just now, as where it cannot read a history, so its refusal
+// is the branch's only where this holds.
+func (self *EvsLocalRepo) damaged(ctx context.Context) (bool, error) {
+	_, err := self.Git(ctx, "fsck", "--no-dangling", "--no-progress")
+	if evsGitRefused(err) {
+		return true, nil
+	}
+	return false, err
 }
 
 // Whether this repo's mount has replayed branch to tip.

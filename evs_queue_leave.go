@@ -16,7 +16,8 @@
 //	         writes the same bytes once more, a version and nothing else
 //	git      before a repo's files: each branch with a push waiting comes whole, with its history, out of the bare
 //	         repository its mount kept (evs_local_leave.go), and the pushes then end committed. One that cannot, for
-//	         its commits name git-lfs objects this device never had, say, stays
+//	         its commits name git-lfs objects this device never had, say, stays. One that cannot come yet, on a full
+//	         disk, say, has the files of its own repo wait and no other repo's
 //	ends     a change of the list each device keeps of what it listens on: every device writes its own again in the store
 //	         it uses, so the one for the store left is of no use to anyone
 //	stays    everything else the queue holds for the store left: a tag, a change of a mailbox or another repo the network
@@ -221,6 +222,7 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 		// this device is at that store again, where its changes are delivered as they are
 		return true, store.Remove(evsQueueLeftName)
 	}
+	var waits error
 	for _, repo := range slices.Clone(left.Repos) {
 		if !repo.Made {
 			if err := place(ctx, repo); err != nil {
@@ -233,7 +235,11 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 		}
 		if !repo.GitDone {
 			if err := self.carryLeftGit(ctx, store, left.GenesisSha256, repo); err != nil {
-				return false, err
+				if ctx.Err() != nil {
+					return false, err
+				}
+				waits = errors.Join(waits, err)
+				continue
 			}
 			repo.GitDone = true
 			if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
@@ -258,6 +264,9 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 		}
 	}
 	self.changed()
+	if waits != nil {
+		return false, waits
+	}
 	return true, self.forgetLeft(store)
 }
 
