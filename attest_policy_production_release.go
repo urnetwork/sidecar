@@ -9,10 +9,10 @@
 //     (attest_policy_production_deny.go);
 //   - every display identity it names is one this build approves for production: each TEE provider's id, each direct
 //     provider's slug, each custody line's provider, each provider the enclaves line pins, and the slug of each
-//     inference, enclave and search disclosure but inference:local, which is a person's own device. A provider is named
-//     only once its written agreement lets URnetwork name it in the catalog and its disclosure (Q-TEEP-3, K-109), and
-//     this build records no such agreement, so its list is empty and the signer refuses every policy that names a
-//     provider: the fail-closed answer until an approval is recorded here;
+//     inference, enclave and search disclosure but inference:local, which is a person's own device. A provider is
+//     approved by the owner's decision on the terms it is used under, recorded beside its name below: its public terms,
+//     the person's own contract with it, or, for Partner P, its written agreement to be named (Q-TEEP-3, K-109). The
+//     signer refuses every other name, a provider the design plans included, until a decision is recorded here;
 //   - each TEE provider that serves a catalog model carries its inference:<id> disclosure, and while the external audit
 //     of the code that checks the TEE is pending (K-111) the English text of each TEE provider's inference disclosure
 //     says so, ComputePolicyExternalAuditLine among what could be exposed; once the audit passes, none does;
@@ -39,7 +39,7 @@ import (
 
 // The reasons a production release's policy is refused, beside the deny list's.
 var (
-	// A display identity the policy names is not on the approved list (K-109).
+	// A display identity the policy names is not on the approved list.
 	errComputePolicyProductionIdentity = errors.New("the production policy names a display identity not approved for production")
 	// A TEE provider's disclosure is missing, or does not state the external audit as it stands (K-111).
 	errComputePolicyProductionAudit = errors.New("the production policy's disclosures do not state the external audits as they stand")
@@ -69,9 +69,19 @@ const ComputePolicyEnclaveAuditPassed = false
 // new version.
 const ComputePolicyExternalAuditPassed = false
 
-// The display identities this build approves for a production policy: each provider's slug whose written agreement
-// lets URnetwork name it in the catalog and its disclosure (Q-TEEP-3, K-109). None is recorded yet.
-var computePolicyProductionApprovedIdentities = []string{}
+// The display identities this build approves for a production policy, each by the owner's decision on its terms. A name
+// here only lets a policy carry it: whether anything of the provider's is sold is still its gate's to say (§4.7). Left
+// out until the owner decides or the provider commits: engy and saygm, whose gates ask for written terms (N4), hippius
+// and lium (QD-1633, "Hold until a provider commits"), and Partner P, which has to agree to be named (Q-TEEP-3, K-109).
+var computePolicyProductionApprovedIdentities = []string{
+	// CO-83, Q-TEEP-13, R-TEEP-7: "No, launch under their public terms"
+	"chutes",
+	// CO-143: "Public terms for now"
+	"cathedral",
+	// QD-1632, "Own cloud + Cathedral as offered", and owner decision 817: the person's own account and contract (§2.3)
+	"gcp",
+	"aws",
+}
 
 // This build's approved display identities, a copy.
 func ComputePolicyProductionApprovedIdentities() []string {
@@ -187,7 +197,7 @@ func (self *computePolicyProductionCheck) checkIdentities(policy *ComputePolicy)
 	for _, named := range computePolicyDisplayIdentities(policy) {
 		if _, approved := slices.BinarySearch(self.approved, named.identity); !approved {
 			return computePolicyBuildError(errComputePolicyProductionIdentity,
-				"%s names %s, which no recorded agreement approves for production (K-109)", named.where, named.identity)
+				"%s names %s, which no recorded agreement approves for production", named.where, named.identity)
 		}
 	}
 	return nil
