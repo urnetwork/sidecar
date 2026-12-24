@@ -22856,6 +22856,7 @@ An SSH client asks for a signature over the session, the user and the key. It na
 ```text
 source      a folder of an EVS repo: Go files, a go.mod and what a //go:embed names; plain text, always open to
             the person. Anything else there, such as what the Go app keeps, is no source and in no build
+            A vendor folder isn't used: modules come by go.mod and are checked against go.sum
 file        one .wasm, GOOS=wasip1 GOARCH=wasm, kept beside its source with the toolchain's version
 identity    the SHA-256 of the file; permissions belong to it (58.6)
 starts      by the person's tap, `ur go run`, or "Keep running on" a device (58.7)
