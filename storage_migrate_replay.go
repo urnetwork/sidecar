@@ -30,6 +30,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -87,12 +88,28 @@ func storageMigrateReplay(ctx context.Context, args *StorageMergeArgs) (*Storage
 		if err != nil {
 			return nil, err
 		}
+		if bytes.Equal(name, EvsIndexRefName) {
+			// each store builds its own
+			continue
+		}
 		replayed = append(replayed, &storageMigrateReplayed{name: name, since: since, mode: head.GetRefMode()})
 	}
+	slices.SortStableFunc(replayed, func(a, b *storageMigrateReplayed) int { return storageMergeFilesFirst(a.mode, b.mode) })
 	result := &StorageMergeResult{}
 	for _, ref := range replayed {
 		if ref.mode == protocol.EvsRefMode_EVS_REF_GIT {
 			if err := storageMergeGitRef(ctx, args, ref.name, result); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if bytes.Equal(ref.name, EvsLfsRefName) {
+			// its settings are replayed as any file is, but its objects never change: they are carried as a merge does,
+			// and the destination prunes its own
+			if err := storageMigrateReplayPath(ctx, args, ref, evsLfsSettingsName, result); err != nil {
+				return nil, err
+			}
+			if err := storageMergeFilesRef(ctx, args, ref.name, result); err != nil {
 				return nil, err
 			}
 			continue
@@ -169,7 +186,9 @@ func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *
 		if version.Removed && expected == 0 {
 			continue
 		}
-		write := &EvsPathWrite{Path: filePath, Remove: version.Removed}
+		write := &EvsPathWrite{
+			Path: filePath, Remove: version.Removed, Options: storageMergeWriteOptions(ref.name, filePath, EvsVersioningKeepSetting),
+		}
 		held := expected
 		write.IfVersion = &held
 		var content *Blob
@@ -179,7 +198,7 @@ func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *
 				return err
 			}
 			content = blob
-			write.Content, write.Mode, write.Options = blob, info.Mode, &EvsWriteOptions{}
+			write.Content, write.Mode = blob, info.Mode
 		}
 		written, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: ref.name, Writes: []*EvsPathWrite{write}})
 		if content != nil {
@@ -198,7 +217,8 @@ func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *
 			expected = 0
 		}
 	}
-	if !conflict {
+	if !conflict || bytes.Equal(ref.name, EvsLfsRefName) {
+		// the destination's git-lfs settings stay where both changed them: nothing reads a copy beside them
 		return nil
 	}
 	if !args.KeepBoth {
@@ -387,14 +407,30 @@ const (
 	storageMergeOther
 )
 
+// The options a merge writes a file of refName with. ur/lfs takes its store's writes alone, so its files are written as
+// the store does: an object versionless, the settings versioned.
+func storageMergeWriteOptions(refName []byte, filePath string, versioning string) *EvsWriteOptions {
+	options := &EvsWriteOptions{Versioning: versioning}
+	if bytes.Equal(refName, EvsLfsRefName) {
+		options.Reserved = EvsReservedLfs
+		if filePath == evsLfsSettingsName {
+			options.Versioning = EvsVersioningOn
+		}
+	}
+	return options
+}
+
 // A create-only write of blob at filePath, judged by the content and mode the destination then holds.
 func storageMergeCreate(ctx context.Context, args *StorageMergeArgs, refName []byte, filePath string, blob BlobSource, info *EvsFileInfo, versioning string) (storageMergeOutcome, error) {
-	absent := uint64(0)
+	absent, options := uint64(0), storageMergeWriteOptions(refName, filePath, versioning)
 	_, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{{
-		Path: filePath, Content: blob, Mode: info.Mode, IfVersion: &absent, Options: &EvsWriteOptions{Versioning: versioning},
+		Path: filePath, Content: blob, Mode: info.Mode, IfVersion: &absent, Options: options,
 	}}})
 	if err == nil {
 		return storageMergeCreated, nil
+	}
+	if options.Reserved == EvsReservedLfs && errors.Is(err, ErrEvsFormatUnsupported) {
+		return storageMergeOther, fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
 	}
 	if !storageMergeConflicted(err) {
 		return storageMergeOther, err
