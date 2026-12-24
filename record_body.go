@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -357,7 +358,9 @@ func RecordCoverageGapParse(gap string) (string, int, bool) {
 }
 
 // ContextBody.agent_label and §16.11's AnnounceWho.
-var recordAgentLabelPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+var recordAgentLabelPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+})
 
 // One rule check: a refusal naming the field, nil when it holds.
 func recordBodyRule(holds bool, format string, args ...any) error {
@@ -1101,7 +1104,7 @@ func recordContextValidate(body *protocol.ContextBody) error {
 	settings := DefaultRecordBodySettings()
 	checks := []error{
 		recordBodyRule(body.GetStage() == 1 || body.GetStage() == 2, "context stage %d", body.GetStage()),
-		recordBodyRule(body.GetAgentLabel() == "" || recordAgentLabelPattern.MatchString(body.GetAgentLabel()), "an agent label outside [a-z0-9-]{1,64}"),
+		recordBodyRule(body.GetAgentLabel() == "" || recordAgentLabelPattern().MatchString(body.GetAgentLabel()), "an agent label outside [a-z0-9-]{1,64}"),
 		recordBodyRule(len(body.GetSessionIds()) <= settings.SessionIdCount, "%d session ids", len(body.GetSessionIds())),
 		recordBodyRule(len(body.GetModel()) <= settings.ModelByteCount, "model of %d bytes", len(body.GetModel())),
 		recordBodyRule(len(body.GetPermissionMode()) <= settings.PermissionModeByteCount, "permission_mode of %d bytes", len(body.GetPermissionMode())),
@@ -1124,7 +1127,7 @@ func recordContextValidate(body *protocol.ContextBody) error {
 			recordBodyRule(len(run.GetThreadId()) == recordIdByteCount, "run thread_id of %d bytes", len(run.GetThreadId())),
 			recordBodyRule(len(run.GetSidecarId()) == recordIdByteCount, "run sidecar_id of %d bytes", len(run.GetSidecarId())),
 			recordBodyRule(len(run.GetMemberId()) == recordIdByteCount, "run member_id of %d bytes", len(run.GetMemberId())),
-			recordBodyRule(run.GetAgent() == "" || recordAgentLabelPattern.MatchString(run.GetAgent()), "invalid asking agent label"),
+			recordBodyRule(run.GetAgent() == "" || recordAgentLabelPattern().MatchString(run.GetAgent()), "invalid asking agent label"),
 		)
 	}
 	for _, sessionId := range body.GetSessionIds() {

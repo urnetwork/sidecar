@@ -233,7 +233,7 @@ func NewInferModelDownload(args *InferModelDownloadArgs) (*InferModelDownload, e
 // The state of file in the download's directory, refused unless its pins are whole: a lowercase hex SHA-256 and index
 // pin, and a size from 0 to the settings' ManifestFileMaxByteCount.
 func (self *InferModelDownload) File(file *InferManifestModelFile) (*InferModelFile, error) {
-	if file == nil || !inferManifestSha256Pattern.MatchString(file.Sha256) || !inferManifestSha256Pattern.MatchString(file.IndexSha256) ||
+	if file == nil || !inferManifestSha256Pattern().MatchString(file.Sha256) || !inferManifestSha256Pattern().MatchString(file.IndexSha256) ||
 		file.ByteCount < 0 || self.settings.ManifestFileMaxByteCount < file.ByteCount {
 		return nil, fmt.Errorf("%w: a model file whose pins are not whole", ErrInferManifestInvalid)
 	}

@@ -222,7 +222,7 @@ func (self *cloudAwsStack) usable() bool {
 // know, which a well-formed name can mean nothing else. An answer naming another stack, or more than one, is refused.
 func cloudAwsDescribeStack(ctx context.Context, client *http.Client, settings *cloudAwsConfig,
 	credentials *cloudAwsCredentials, region string, stackName string, now time.Time) (*cloudAwsStack, error) {
-	if !cloudAwsStackNamePattern.MatchString(stackName) {
+	if !cloudAwsStackNamePattern().MatchString(stackName) {
 		return nil, errCloudAwsSettings
 	}
 	answer, err := cloudAwsQuery(ctx, client, settings, credentials, cloudAwsServiceCloudFormation, region, "DescribeStacks",

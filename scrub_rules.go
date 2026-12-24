@@ -22,6 +22,7 @@ package sidecar
 import (
 	"bytes"
 	"regexp"
+	"sync"
 )
 
 // A redaction class (the file's comment).
@@ -169,10 +170,14 @@ var scrubNeverPatterns = []*regexp.Regexp{
 }
 
 // The user part immediately before a connection string's password.
-var scrubUrlPasswordPrefix = regexp.MustCompile(`://[^[:space:]:/?#@'"<>]{1,128}:$`)
+var scrubUrlPasswordPrefix = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`://[^[:space:]:/?#@'"<>]{1,128}:$`)
+})
 
 // A UUID or GUID, which a generic rule never takes on entropy alone.
-var scrubUuidPattern = regexp.MustCompile(`^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$`)
+var scrubUuidPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$`)
+})
 
 // Whether a value of class is never a candidate (the file's comment). ur's formats, the person's own strings and
 // exact values are always taken.
@@ -185,12 +190,14 @@ func scrubNeverCandidate(class ScrubClass, value []byte) bool {
 			return true
 		}
 	}
-	return class == ScrubClassGeneric && scrubUuidPattern.Match(value)
+	return class == ScrubClassGeneric && scrubUuidPattern().Match(value)
 }
 
 // An AWS secret access key's shape: 40 characters of base64's alphabet with a slash or a plus where it may.
 // An equals sign can introduce an unquoted value but cannot follow the key.
-var scrubAwsSecretPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`)
+var scrubAwsSecretPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`)
+})
 
 // The other halves of the key pairs in text: for each AWS access key id a rule found, a secret access key's shape
 // within pairLineCount lines either side, whose entropy passes 4 bits a character and which is not hex.
@@ -201,7 +208,7 @@ func scrubPairMatches(text []byte, matches []RedactMatch, pairLineCount int) []R
 			continue
 		}
 		start, end := scrubLinesAround(text, match.Start, match.End, pairLineCount)
-		for _, groups := range scrubAwsSecretPattern.FindAllSubmatchIndex(text[start:end], -1) {
+		for _, groups := range scrubAwsSecretPattern().FindAllSubmatchIndex(text[start:end], -1) {
 			secret := text[start+groups[2] : start+groups[3]]
 			if redactShannonEntropy(secret) <= 4 || scrubHexOnly(secret) {
 				continue

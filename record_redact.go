@@ -59,7 +59,9 @@ const (
 )
 
 // A marker either form leaves, which a later pass leaves alone.
-var redactMarkerPattern = regexp.MustCompile(`\[REDACTED:([a-z0-9-]+)(?::[0-9a-f]{8})?\]`)
+var redactMarkerPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\[REDACTED:([a-z0-9-]+)(?::[0-9a-f]{8})?\]`)
+})
 
 // One rule's compiled form.
 type redactCompiledRule struct {
@@ -122,7 +124,7 @@ func findRedactMatches(text []byte, withPii bool) (matches []RedactMatch, work i
 func redactMatchesIn(text []byte, withPii bool, publicDocumentKeys map[[2]int]bool) (matches []RedactMatch, work int) {
 	lowered := bytes.ToLower(text)
 	// markers do not overlap and come in order, so the first that ends past start is the only one that can meet it
-	markers := redactMarkerPattern.FindAllIndex(text, -1)
+	markers := redactMarkerPattern().FindAllIndex(text, -1)
 	insideMarker := func(start int, end int) bool {
 		at, _ := slices.BinarySearchFunc(markers, start, func(marker []int, start int) int {
 			if marker[1] <= start {
@@ -157,7 +159,7 @@ func redactMatchesIn(text []byte, withPii bool, publicDocumentKeys map[[2]int]bo
 				}
 			}
 			secret := text[start:end]
-			if compiled.rule.id == "pii-email" && scrubUrlPasswordPrefix.Match(text[max(0, start-160):start]) {
+			if compiled.rule.id == "pii-email" && scrubUrlPasswordPrefix().Match(text[max(0, start-160):start]) {
 				// A connection string's password and host belong to the
 				// credential rule. Together they are not an email address.
 				continue

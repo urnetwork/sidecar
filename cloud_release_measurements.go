@@ -29,6 +29,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"sync"
 )
 
 // The file's name, as the sums list it, and its format: identifiers.
@@ -38,10 +39,14 @@ const (
 )
 
 // A Google Cloud machine type, such as n2d-standard-2.
-var cloudReleaseGcpMachinePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)+$`)
+var cloudReleaseGcpMachinePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)+$`)
+})
 
 // A vTPM register, pcr0 to pcr23.
-var cloudReleasePcrPattern = regexp.MustCompile(`^pcr([0-9]|1[0-9]|2[0-3])$`)
+var cloudReleasePcrPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^pcr([0-9]|1[0-9]|2[0-3])$`)
+})
 
 // enclave-measurements.json, format 2. Read-only once returned.
 type CloudReleaseMeasurements struct {
@@ -131,7 +136,7 @@ func parseCloudReleaseMeasurements(document []byte, manifest *CloudReleaseManife
 	if gcp == nil || image == nil || gcp.ImageSha256 != image.Sha256 {
 		return refuse("it does not measure the release's Google enclave image")
 	}
-	if !cloudReleaseSha256Pattern.MatchString(gcp.PayloadRootSha256) {
+	if !cloudReleaseSha256Pattern().MatchString(gcp.PayloadRootSha256) {
 		return refuse("the payload root hash is not a SHA-256")
 	}
 	if settings.GceCertificateMaxCount < len(gcp.Certificates) || settings.CloudReleaseMachineMaxCount < len(gcp.Machines) {
@@ -144,7 +149,7 @@ func parseCloudReleaseMeasurements(document []byte, manifest *CloudReleaseManife
 	}
 	seen := []string{}
 	for _, machine := range gcp.Machines {
-		if machine == nil || !cloudReleaseGcpMachinePattern.MatchString(machine.MachineType) || slices.Contains(seen, machine.MachineType) || machine.Vcpus == 0 {
+		if machine == nil || !cloudReleaseGcpMachinePattern().MatchString(machine.MachineType) || slices.Contains(seen, machine.MachineType) || machine.Vcpus == 0 {
 			return refuse("a machine type is unknown, listed twice or without a vCPU count")
 		}
 		seen = append(seen, machine.MachineType)
@@ -161,15 +166,15 @@ func (self *CloudReleaseGcpMachine) registersOfCpu() bool {
 	rtmrs := []string{self.Rtmr0, self.Rtmr1, self.Rtmr2, self.Rtmr3}
 	switch self.Cpu {
 	case ComputePolicyCpuTdx:
-		return len(self.Replayed) == 0 && !slices.ContainsFunc(rtmrs, func(rtmr string) bool { return !cloudReleaseMeasurementPattern.MatchString(rtmr) })
+		return len(self.Replayed) == 0 && !slices.ContainsFunc(rtmrs, func(rtmr string) bool { return !cloudReleaseMeasurementPattern().MatchString(rtmr) })
 	case ComputePolicyCpuSnp:
 		if slices.ContainsFunc(rtmrs, func(rtmr string) bool { return rtmr != "" }) {
 			return false
 		}
 		registers := []string{}
 		for _, replayed := range self.Replayed {
-			if replayed == nil || !cloudReleasePcrPattern.MatchString(replayed.Register) || slices.Contains(registers, replayed.Register) ||
-				len(replayed.Events) == 0 || slices.ContainsFunc(replayed.Events, func(event string) bool { return !cloudReleaseSha256Pattern.MatchString(event) }) {
+			if replayed == nil || !cloudReleasePcrPattern().MatchString(replayed.Register) || slices.Contains(registers, replayed.Register) ||
+				len(replayed.Events) == 0 || slices.ContainsFunc(replayed.Events, func(event string) bool { return !cloudReleaseSha256Pattern().MatchString(event) }) {
 				return false
 			}
 			registers = append(registers, replayed.Register)

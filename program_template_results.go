@@ -15,10 +15,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // How a linter names itself in golangci-lint's report.
-var templateLinterName = regexp.MustCompile(`^[A-Za-z][\w-]{0,63}$`)
+var templateLinterName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z][\w-]{0,63}$`)
+})
 
 // A report carries only parsed observations about that one check.
 type templateMachineReport struct {

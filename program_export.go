@@ -243,7 +243,7 @@ func (self *programExportReview) scan(ctx context.Context, program *Program) (*P
 	remaining := self.limits.matchMaxCount
 	counts := map[string]int{}
 	clean := func(value string) bool {
-		return ctx.Err() == nil && !redactMarkerPattern.MatchString(value) && !matcher.Matches([]byte(value))
+		return ctx.Err() == nil && !redactMarkerPattern().MatchString(value) && !matcher.Matches([]byte(value))
 	}
 	redact := func(field *string) bool {
 		value, err := programExportText(ctx, matcher, *field, &remaining, counts)
@@ -311,7 +311,7 @@ func programExportPatterns(ctx context.Context, text []byte, limit int) ([]Redac
 	if len(matches) > limit {
 		return nil, errProgramExportUnavailable
 	}
-	markers := redactMarkerPattern.FindAllIndex(text, -1)
+	markers := redactMarkerPattern().FindAllIndex(text, -1)
 	if len(markers) == 0 {
 		return matches, nil
 	}
@@ -427,7 +427,7 @@ func programExportText(ctx context.Context, matcher *SecretMatcher, value string
 			return "", errProgramExportUnavailable
 		}
 	}
-	if redactMarkerPattern.Match(result) {
+	if redactMarkerPattern().Match(result) {
 		if _, err := programExportPatterns(ctx, result, 0); err != nil {
 			return "", errProgramExportUnavailable
 		}

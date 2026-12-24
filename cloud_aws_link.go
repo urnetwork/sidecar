@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The fragment's keys in a Return to the app link, in the template's order.
@@ -51,9 +52,13 @@ var (
 	// A 12-digit account number.
 	cloudAwsAccountPattern = regexp.MustCompile(`^[0-9]{12}$`)
 	// A stack name the link gives: ur- and the stack id in Id's 8-4-4-4-12 form.
-	cloudAwsStackNamePattern = regexp.MustCompile(`^ur-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	cloudAwsStackNamePattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^ur-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	})
 	// A Roles Anywhere resource id, a lowercase UUID.
-	cloudAwsResourceIdPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	cloudAwsResourceIdPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	})
 	// What an invite may hold: printable ASCII with no space, as the template's Invite allows; its length is the
 	// template's to bound.
 	cloudAwsInvitePattern = regexp.MustCompile(`^[!-~]+$`)
@@ -188,7 +193,7 @@ func cloudAwsOutputsLink(settings *cloudAwsConfig, stackName string, region stri
 	if err != nil {
 		return "", err
 	}
-	if !cloudAwsStackNamePattern.MatchString(stackName) && !cloudAwsDeviceStackNamePattern.MatchString(stackName) ||
+	if !cloudAwsStackNamePattern().MatchString(stackName) && !cloudAwsDeviceStackNamePattern().MatchString(stackName) ||
 		!cloudAwsRegionPattern.MatchString(region) {
 		return "", errCloudAwsNotOffered
 	}
@@ -250,13 +255,13 @@ func cloudAwsParseReturnLink(settings *cloudAwsConfig, link string, stackName st
 	if !cloudAwsAccountPattern.MatchString(account) || !cloudAwsRegionPattern.MatchString(region) {
 		return nil, fmt.Errorf("%w: the account or region", errCloudAwsReturnLink)
 	}
-	if !cloudAwsStackNamePattern.MatchString(stackName) || values[cloudAwsReturnStack] != stackName {
+	if !cloudAwsStackNamePattern().MatchString(stackName) || values[cloudAwsReturnStack] != stackName {
 		return nil, fmt.Errorf("%w: another stack's", errCloudAwsReturnLink)
 	}
 	rolesAnywherePrefix := "arn:aws:rolesanywhere:" + region + ":" + account + ":"
 	for name, resource := range map[string]string{cloudAwsReturnAnchor: "trust-anchor/", cloudAwsReturnProfile: "profile/"} {
 		id, found := strings.CutPrefix(values[name], rolesAnywherePrefix+resource)
-		if !found || !cloudAwsResourceIdPattern.MatchString(id) {
+		if !found || !cloudAwsResourceIdPattern().MatchString(id) {
 			return nil, fmt.Errorf("%w: the %s is not in this account and region", errCloudAwsReturnLink, name)
 		}
 	}

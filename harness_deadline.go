@@ -185,7 +185,9 @@ type harnessDeadlineState struct {
 
 // A relative interval or a clock time in the person's zone. The model's
 // account of the same words has no authority over the bound.
-var harnessRelativeTime = regexp.MustCompile(`(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`)
+var harnessRelativeTime = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`)
+})
 var harnessWallTime = regexp.MustCompile(`(?i)\bby\s+([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\b`)
 
 // Resolve a concrete time from the admitted person's request only.
@@ -193,7 +195,7 @@ func harnessRequestDeadline(text string, now time.Time, zone *time.Location) tim
 	if zone != nil {
 		now = now.In(zone)
 	}
-	if parts := harnessRelativeTime.FindStringSubmatch(text); parts != nil {
+	if parts := harnessRelativeTime().FindStringSubmatch(text); parts != nil {
 		count, err := strconv.Atoi(parts[1])
 		if err != nil {
 			count = 1
