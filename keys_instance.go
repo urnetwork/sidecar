@@ -46,10 +46,18 @@ var (
 	ErrSidecarStartOverStore = errors.New("the state store does not support retaining a lost network")
 	// The network is waiting for a fresh enrollment after a confirmed loss.
 	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
+	// Nothing of a start over of this network is kept: there was none, or it stands since the new device's admission.
+	ErrSidecarStartOverNothingKept = errors.New("no old device of this network is kept here: it was never started over, or another device has let the new one in since")
+	// The old device's keychain had no pass, so only its member's recovery code opens it.
+	ErrSidecarStartOverNoPass = errors.New("the old device kept here had no pass")
+	// The network's log shows the new device admitted, so the start over stands.
+	ErrSidecarStartOverAdmitted = errors.New("the new device has been let into this network, so starting over can't be taken back any more")
+	// The network's log was not read to its tip, so nobody can say whether the new device was admitted.
+	ErrSidecarStartOverUnchecked = errors.New("whether the new device has been let into this network could not be checked: try again once this device is online")
+	// The network's log shows the old device revoked, so it would come back to nothing.
+	ErrSidecarStartOverRevoked = errors.New("the old device was revoked in this network, so it can't come back")
 	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
 	ErrSidecarStartOverCommitPending = errors.New("the start-over commit needs the state store reopened")
-	// Signing out would discard the proof needed to finish a previous replacement's cleanup.
-	ErrSidecarStartOverCleanupPending = errors.New("the old network files must be removed before signing out")
 )
 
 // A record with an id unset, which a reader of sidecar.json would refuse.
@@ -122,6 +130,8 @@ type SidecarInstance struct {
 	stateLock sync.Mutex
 	// Nil once sidecar.json fails to decode, which holds this instance at Failed.
 	document *sidecarStateDocument
+	// This process wrote or synced sidecar.json, so a power cut cannot take back what it says.
+	documentDurable bool
 	// U by generation. Holds more than one only during a rotation.
 	generationUnlockKeys map[uint64][]byte
 	unlockGeneration     uint64
@@ -187,6 +197,12 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 	if err := self.backend.RemoveTemp(); err != nil {
 		self.log.Warningf("[keys]a killed write's temp files were not removed")
 	}
+	// it moves files alone, so it waits for no unlock. A failure is met again where the network is read
+	self.operationLock.Lock()
+	if err := self.finishStartOverReturnsWithLock(); err != nil {
+		self.log.Warningf("[identity]a start over that was taken back is not finished")
+	}
+	self.operationLock.Unlock()
 	if 0 < self.settings.AutoLockTimeout {
 		go self.run()
 	}
@@ -219,6 +235,11 @@ func (self *SidecarInstance) loadDocument() error {
 	if document.MachineIdHash != "" && machineIdHash != "" && document.MachineIdHash != machineIdHash {
 		for i := range document.NetworkRecords {
 			document.NetworkRecords[i].ReplaceRequired = true
+		}
+		for i := range document.RetainedNetworks {
+			if record := &document.RetainedNetworks[i].Record; record.valid() {
+				record.ReplaceRequired = true
+			}
 		}
 	}
 	self.setDocument(document)
@@ -256,8 +277,16 @@ func (self *SidecarInstance) editDocumentWithLock(edit func(document *sidecarSta
 	if err := writeBackendFile(self.backend, stateJsonPath, encoded); err != nil {
 		return err
 	}
-	self.setDocument(next)
+	self.setDurableDocument(next)
 	return nil
+}
+
+// setDocument for one this process has just written whole.
+func (self *SidecarInstance) setDurableDocument(document *sidecarStateDocument) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.document = document
+	self.documentDurable = true
 }
 
 // What the instance reads as now, and the channel that closes on its next change.
@@ -330,8 +359,8 @@ type SidecarStartOverResult struct {
 func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult {
 	var pending []SidecarStartOverResult
 	if document := self.currentDocument(); document != nil {
-		for _, retained := range document.RetainedNetworks {
-			if document.awaitsNewDevice(retained.NetworkId) {
+		for i, retained := range document.RetainedNetworks {
+			if document.awaitsNewDevice(retained.NetworkId) && document.retainedNetworkIndex(retained.NetworkId) == i {
 				pending = append(pending, SidecarStartOverResult{NetworkId: retained.NetworkId, OldSidecarId: retained.OldSidecarId})
 			}
 		}
@@ -339,7 +368,7 @@ func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult
 	return pending
 }
 
-// The receipt at the latest local commit, if one exists for the network.
+// The network's newest receipt at the latest local commit, if it has one.
 func (self *SidecarInstance) retainedStartOverNetwork(networkId Id) (sidecarRetainedNetwork, bool) {
 	if document := self.currentDocument(); document != nil {
 		if i := document.retainedNetworkIndex(networkId); i >= 0 {
@@ -407,7 +436,7 @@ func (self *SidecarInstance) commitNetworkRecord(record SidecarNetworkRecord, re
 		}
 		document := self.currentDocument().clone()
 		retained := &document.RetainedNetworks[document.retainedNetworkIndex(record.NetworkId)]
-		if replace || record.Generation != 1 || record.SidecarId == retained.OldSidecarId {
+		if replace || record.Generation != 1 || 0 <= document.retainedDeviceIndex(record.NetworkId, record.SidecarId) {
 			return ErrSidecarStartOverPending
 		}
 		if err := edit(document); err != nil {
@@ -528,6 +557,10 @@ func (self *SidecarInstance) keychainWithLock(networkId Id) (*keychain, error) {
 // Reads a keychain without updating its wrap or cache. A recorded network with a missing wrap or
 // keychain is lost. A damaged one stays failed.
 func (self *SidecarInstance) readNetworkKeychainWithLock(networkId Id) (*keychain, *keychainWrap, error) {
+	// until a start over that was taken back is finished, the live tree is not the recorded device's
+	if err := self.finishStartOverReturnWithLock(networkId); err != nil {
+		return nil, nil, err
+	}
 	recorded := self.currentDocument().recordsNetwork(networkId)
 	wrap, err := self.readKeychainWrap(networkId)
 	if errors.Is(err, ErrSidecarStoreAbsent) {

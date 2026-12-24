@@ -97,6 +97,21 @@ func requireNoLostKey(t *testing.T, instance *SidecarInstance) {
 	}
 }
 
+// What the start over of network i moved aside still needs its lost U, which is kept for it whole until the network's log
+// admits the new device.
+func (self *lostKeyTestWorld) requireLostKeyKeptFor(t *testing.T, instance *SidecarInstance, i int) {
+	t.Helper()
+	networkId := self.records[i].NetworkId
+	if document := instance.currentDocument(); document.LostUnlockGeneration != 1 || document.retainedNetworkIndex(networkId) < 0 {
+		t.Errorf("every U up to %d counts as given up, the receipt at %d", document.LostUnlockGeneration, document.retainedNetworkIndex(networkId))
+	}
+	readBackend(t, instance.backend, lostUnlockPath(1))
+	kept := instance.KeptDevices(networkId)
+	if len(kept) != 1 || kept[0].OldSidecarId != self.records[i].SidecarId || !kept[0].CodeOpens {
+		t.Errorf("kept: %+v", kept)
+	}
+}
+
 // Opens the instance as a restart does, with want as its unlock's answer.
 func reopenLostKey(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore, want error) *SidecarInstance {
 	t.Helper()
@@ -161,7 +176,11 @@ func TestALostKeyIsMendedOneNetworkAtATime(t *testing.T) {
 				t.Fatal(err)
 			}
 			world.requireOpens(t, instance, 1)
-			requireNoLostKey(t, instance)
+			if act.name == "start over" {
+				world.requireLostKeyKeptFor(t, instance, 0)
+			} else {
+				requireNoLostKey(t, instance)
+			}
 			instance.Close()
 			instance = reopenLostKey(t, backend, keyStore, nil)
 			world.requireOpens(t, instance, 1)
@@ -234,7 +253,7 @@ func TestThePassOpensWhatItsLostKeyLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.requireOpens(t, instance, 1)
-	requireNoLostKey(t, instance)
+	world.requireLostKeyKeptFor(t, instance, 0)
 	if attempts := instance.currentDocument().PassAttemptMillis; len(attempts) != 0 {
 		t.Errorf("the right pass left %d tries", len(attempts))
 	}
@@ -508,7 +527,11 @@ func TestAnActOnALostKeySurvivesAKillAtEveryStep(t *testing.T) {
 					t.Fatalf("after %q, the other network's code: %v", trace, err)
 				}
 				world.requireOpens(t, instance, 1)
-				requireNoLostKey(t, instance)
+				if act.name == "start over" {
+					world.requireLostKeyKeptFor(t, instance, 0)
+				} else {
+					requireNoLostKey(t, instance)
+				}
 			})
 		})
 	}

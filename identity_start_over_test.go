@@ -6,10 +6,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A native fixture faults only at the selected start-over durability boundaries.
@@ -21,6 +25,9 @@ type startOverTestBackend struct {
 	beforeReplacementRename atomic.Pointer[func()]
 	failReplacementSync     atomic.Bool
 	failRemoval             atomic.Bool
+	failReturn              atomic.Bool
+	// a removal that is about to fail
+	onRemoval func()
 }
 
 func (self *startOverTestBackend) retainStartOverNetwork(livePath string, retainedPath string) error {
@@ -29,6 +36,19 @@ func (self *startOverTestBackend) retainStartOverNetwork(livePath string, retain
 	}
 	if self.afterMove != nil {
 		self.afterMove()
+	}
+	if self.afterStep != nil {
+		self.afterStep()
+	}
+	return nil
+}
+
+func (self *startOverTestBackend) returnStartOverNetwork(retainedPath string, livePath string) error {
+	if self.failReturn.Load() {
+		return errMediumFault
+	}
+	if err := self.osStoreBackend.returnStartOverNetwork(retainedPath, livePath); err != nil {
+		return err
 	}
 	if self.afterStep != nil {
 		self.afterStep()
@@ -46,6 +66,9 @@ func (self *startOverTestBackend) CreateTemp() (SidecarStoreBackendFile, error) 
 
 func (self *startOverTestBackend) removeStartOverNetwork(retainedPath string) error {
 	if self.failRemoval.Load() {
+		if self.onRemoval != nil {
+			self.onRemoval()
+		}
 		return errMediumFault
 	}
 	return self.osStoreBackend.removeStartOverNetwork(retainedPath)
@@ -175,9 +198,15 @@ func newStartOverTestWorldOf(t *testing.T, token func(networkId Id, clientId Id)
 
 func (self *startOverTestWorld) open(t *testing.T, networkId *Id) {
 	t.Helper()
+	self.openWith(t, networkId, testPass, nil)
+}
+
+// Opens the world as a restart does, with want as its unlock's answer to passphrase.
+func (self *startOverTestWorld) openWith(t *testing.T, networkId *Id, passphrase []byte, want error) {
+	t.Helper()
 	self.instance = newInstanceOn(t, self.backend, self.keyStore)
-	if err := self.instance.Unlock(testPass); err != nil {
-		t.Fatal(err)
+	if err := self.instance.Unlock(passphrase); !errors.Is(err, want) {
+		t.Fatalf("the unlock answered %v, want %v", err, want)
 	}
 	self.sidecar = self.newSidecar(t, networkId, self.api)
 }
@@ -240,6 +269,60 @@ func (self *startOverTestWorld) requireRetained(t *testing.T) {
 	}
 }
 
+// The authority as a follower installs it, which names nobody admitted yet.
+func (self *startOverTestWorld) install(t *testing.T) *startOverTestAuthority {
+	t.Helper()
+	authority := &startOverTestAuthority{testActAuthority: newTestActAuthority()}
+	t.Cleanup(self.sidecar.InstallAuthority(authority))
+	return authority
+}
+
+// A log that a refresh reads to its tip, except where fault says why it can't.
+type startOverTestAuthority struct {
+	*testActAuthority
+	fault atomic.Pointer[error]
+	// what a refresh finds in the log
+	atRefresh atomic.Pointer[func()]
+	// the device whose own log this is, while no other is in it
+	founderId atomic.Pointer[Id]
+}
+
+func (self *startOverTestAuthority) foundedAlone(sidecarId Id) bool {
+	founderId := self.founderId.Load()
+	return founderId != nil && *founderId == sidecarId
+}
+
+func (self *startOverTestAuthority) Refresh(ctx context.Context) error {
+	if fault := self.fault.Load(); fault != nil {
+		return *fault
+	}
+	if atRefresh := self.atRefresh.Load(); atRefresh != nil {
+		(*atRefresh)()
+	}
+	return nil
+}
+
+// An entry that admits the device, and at revokedAt, zero for never, revokes it.
+func (self *startOverTestAuthority) admit(sidecarId Id, revokedAt uint64) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.sidecars[sidecarId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), AdmittedAt: 41, RevokedAt: revokedAt}}
+	}()
+	self.apply(&SidecarAuthorityEntry{Pin: &bridge.AuthPin{Version: 41, Chain: make([]byte, 32)}})
+}
+
+// The old device's files outlive the new one's enrollment. They go once the network's log names the new one admitted.
+func (self *startOverTestWorld) requireRemovedOnceAdmitted(t *testing.T) {
+	t.Helper()
+	self.requireRetained(t)
+	self.install(t).admit(self.sidecar.Identity().SidecarId, 0)
+	awaitSearchState(t, "the old device's files to go", func() bool {
+		return self.instance.currentDocument().retainedNetworkIndex(self.api.networkId) < 0
+	})
+	self.requireRemoved(t)
+}
+
 func (self *startOverTestWorld) requireRemoved(t *testing.T) {
 	t.Helper()
 	entries, err := self.backend.List(self.retainedPath + "/")
@@ -249,8 +332,6 @@ func (self *startOverTestWorld) requireRemoved(t *testing.T) {
 	if self.instance.currentDocument().retainedNetworkIndex(self.api.networkId) >= 0 {
 		t.Fatal("retention receipt remains")
 	}
-	_, err = self.instance.secrets(self.api.networkId, sidecarCoreSecretsNamespace).Get(startOverReceiptName)
-	requireError(t, err, ErrSidecarStoreAbsent)
 	if got := readBackend(t, self.backend, networkFilePath(otherTestNetworkId, startOverTestFilePath)); !bytes.Equal(got, self.otherFile) {
 		t.Fatal("another network's sealed file changed")
 	}
@@ -264,7 +345,7 @@ func startOverTestWaiting(status SidecarStatus) bool {
 	return status.State == SidecarStateUnenrolled && status.Reason == "" && status.Generation == 0
 }
 
-func TestStartOverRetainsUntilTheSameNetworksNewDeviceCommits(t *testing.T) {
+func TestStartOverRetainsUntilTheLogAdmitsTheNewDevice(t *testing.T) {
 	world := newStartOverTestWorld(t)
 	world.confirm(t)
 	if records := world.instance.Networks(); len(records) != 1 || records[0].NetworkId != otherTestNetworkId {
@@ -309,7 +390,7 @@ func TestStartOverRetainsUntilTheSameNetworksNewDeviceCommits(t *testing.T) {
 	if identity == nil || identity.SidecarId == world.oldSidecarId || identity.NetworkId != world.api.networkId || !world.sidecar.Paired() {
 		t.Fatalf("replacement identity = %+v", identity)
 	}
-	world.requireRemoved(t)
+	world.requireRemovedOnceAdmitted(t)
 	world.api.stateLock.Lock()
 	defer world.api.stateLock.Unlock()
 	if len(world.api.removed) != 1 || world.api.removed[0] != world.api.clients[1] {
@@ -346,7 +427,7 @@ func TestStartOverWhereTheInstancesKeyIsLost(t *testing.T) {
 	if world.sidecar.Identity().SidecarId == world.oldSidecarId {
 		t.Fatal("the old device came back")
 	}
-	world.requireRemoved(t)
+	world.requireRemovedOnceAdmitted(t)
 	_, err = world.instance.keychainFor(otherTestNetworkId)
 	requireError(t, err, ErrSidecarKeystoreLost)
 	if err := world.sidecar.UnlockLostNetworks(testPass); err != nil {
@@ -430,7 +511,7 @@ func TestStartOverCanceledBeforeReplacementCommitKeepsTheRetainedNetwork(t *test
 	if err != nil || anchor == nil || anchor.Source != SidecarAnchorFirstUse || !bytes.Equal(anchor.GenesisSha256, genesis[:]) {
 		t.Fatalf("replacement anchor = %+v, %v", anchor, err)
 	}
-	world.requireRemoved(t)
+	world.requireRemovedOnceAdmitted(t)
 }
 
 // Pause first use after selecting the namespace. While that call is in flight, lose the keychain,
@@ -506,33 +587,67 @@ func TestStartOverUncertainReplacementCommitPreservesClientAndFiles(t *testing.T
 	if world.sidecar.Identity().SidecarId == world.oldSidecarId {
 		t.Fatal("the old identity was restored")
 	}
-	world.requireRemoved(t)
+	world.requireRemovedOnceAdmitted(t)
 }
 
-func TestStartOverRetainsCleanupProofWhileSignOutIsBlocked(t *testing.T) {
+// A removal that fails is made again at the next start, once the log is read, and until then nothing of it is forgotten.
+func TestStartOverRemovalGoesOnAfterAFailure(t *testing.T) {
 	world := newStartOverTestWorld(t)
 	world.confirm(t)
+	if err := world.enroll(); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	refused := make(chan struct{}, 1)
+	world.backend.onRemoval = func() {
+		select {
+		case refused <- struct{}{}:
+		default:
+		}
+	}
 	world.backend.failRemoval.Store(true)
+	world.install(t).admit(world.sidecar.Identity().SidecarId, 0)
+	select {
+	case <-refused:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the removal was not tried")
+	}
+	world.requireRetained(t)
+	if _, ok := world.instance.retainedStartOverNetwork(world.api.networkId); !ok {
+		t.Fatal("the receipt went before its files")
+	}
+	world.close(t)
+	world.backend.onRemoval = nil
+	world.backend.failRemoval.Store(false)
+	world.open(t, &world.api.networkId)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	world.requireRemovedOnceAdmitted(t)
+}
+
+// Signing out takes the old device's files with the live ones, admitted or not, and with them what was kept of the lost key.
+// While a start over waits for its new device it is refused as before.
+func TestStartOverGoesWithTheLogout(t *testing.T) {
+	world := newStartOverTestWorld(t)
+	world.confirm(t)
+	requireError(t, world.sidecar.Logout(t.Context()), ErrSidecarStartOverPending)
+	world.requireRetained(t)
 	if err := world.enroll(); err != nil {
 		t.Fatal(err)
 	}
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	world.requireRetained(t)
-	requireError(t, world.sidecar.Logout(context.Background()), ErrSidecarStartOverCleanupPending)
-	world.api.stateLock.Lock()
-	removed := len(world.api.removed)
-	statements := len(world.api.deltaPosts)
-	world.api.stateLock.Unlock()
-	if removed != 0 || statements != 0 {
-		t.Fatalf("sign-out sent %d removals and %d statements before cleanup", removed, statements)
+	world.install(t)
+	if err := world.sidecar.Logout(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	receipt, err := world.instance.secrets(world.api.networkId, sidecarCoreSecretsNamespace).Get(startOverReceiptName)
-	if err != nil || !bytes.Equal(receipt, world.oldSidecarId[:]) {
-		t.Fatalf("cleanup proof missing: %v", err)
-	}
-	world.close(t)
-	world.backend.failRemoval.Store(false)
-	world.open(t, &world.api.networkId)
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	world.requireRemoved(t)
+	networkId := world.api.networkId.String()
+	for path := range backendSnapshot(t, world.backend) {
+		if strings.Contains(path, networkId) {
+			t.Errorf("%s stayed", path)
+		}
+	}
+	if bytes.Contains(readBackend(t, world.backend, stateJsonPath), []byte(networkId)) {
+		t.Error("sidecar.json still names the network")
+	}
 }

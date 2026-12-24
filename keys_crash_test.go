@@ -221,40 +221,93 @@ func (self *crashBackend) RemoveTemp() error {
 
 // The move of a lost network's tree, a step, and its sync, another: a power cut between them undoes it whole.
 func (self *crashBackend) retainStartOverNetwork(livePath string, retainedPath string) error {
-	if err := self.world.step("move " + livePath); err != nil {
+	if err := self.moveTree(livePath, retainedPath); err != nil {
 		return err
 	}
-	func() {
-		self.world.stateLock.Lock()
-		defer self.world.stateLock.Unlock()
-		for filePath, content := range maps.Clone(self.world.visible) {
-			relative, ok := strings.CutPrefix(filePath, livePath+"/")
-			if !ok {
-				continue
-			}
-			movedPath := retainedPath + "/" + relative
-			if _, ok := self.world.unsynced[filePath]; !ok {
-				self.world.unsynced[filePath] = content
-			}
-			self.world.unsynced[movedPath] = nil
-			self.world.visible[movedPath] = content
-			delete(self.world.visible, filePath)
+	return self.syncTrees("the move of "+livePath, livePath, retainedPath)
+}
+
+// The way back in the OS store's steps: what a new device left goes, the tree takes its place, and both are synced.
+func (self *crashBackend) returnStartOverNetwork(retainedPath string, livePath string) error {
+	if self.hasTree(retainedPath) {
+		if err := self.dropTree(livePath); err != nil {
+			return err
 		}
-	}()
-	if err := self.world.step("sync the move of " + livePath); err != nil {
+		if err := self.moveTree(retainedPath, livePath); err != nil {
+			return err
+		}
+	}
+	return self.syncTrees("the return of "+livePath, livePath, retainedPath)
+}
+
+// The removal, a step, and its sync, another.
+func (self *crashBackend) removeStartOverNetwork(retainedPath string) error {
+	if err := self.dropTree(retainedPath); err != nil {
+		return err
+	}
+	return self.syncTrees("the removal of "+retainedPath, retainedPath)
+}
+
+// Whether a file is under treePath.
+func (self *crashBackend) hasTree(treePath string) bool {
+	entries, err := self.List(treePath + "/")
+	return err == nil && len(entries) != 0
+}
+
+// A step that takes the files under from to the same names under to.
+func (self *crashBackend) moveTree(from string, to string) error {
+	if err := self.world.step("move " + from); err != nil {
+		return err
+	}
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	for filePath, content := range maps.Clone(self.world.visible) {
+		if relative, ok := strings.CutPrefix(filePath, from+"/"); ok {
+			self.world.changeUnsynced(filePath, nil)
+			self.world.changeUnsynced(to+"/"+relative, content)
+		}
+	}
+	return nil
+}
+
+// A step that removes every file under treePath.
+func (self *crashBackend) dropTree(treePath string) error {
+	if err := self.world.step("remove the tree " + treePath); err != nil {
+		return err
+	}
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	for filePath := range maps.Clone(self.world.visible) {
+		if strings.HasPrefix(filePath, treePath+"/") {
+			self.world.changeUnsynced(filePath, nil)
+		}
+	}
+	return nil
+}
+
+// A step that makes every change under the trees durable.
+func (self *crashBackend) syncTrees(what string, treePaths ...string) error {
+	if err := self.world.step("sync " + what); err != nil {
 		return err
 	}
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	maps.DeleteFunc(self.world.unsynced, func(filePath string, content []byte) bool {
-		return strings.HasPrefix(filePath, livePath+"/") || strings.HasPrefix(filePath, retainedPath+"/")
+		return slices.ContainsFunc(treePaths, func(treePath string) bool { return strings.HasPrefix(filePath, treePath+"/") })
 	})
 	return nil
 }
 
-// Nothing here ends a start over.
-func (self *crashBackend) removeStartOverNetwork(retainedPath string) error {
-	return ErrSidecarStartOverStore
+// Puts content at filePath, nil for none, as a power cut may still take back. The caller holds stateLock.
+func (self *crashWorld) changeUnsynced(filePath string, content []byte) {
+	if _, ok := self.unsynced[filePath]; !ok {
+		self.unsynced[filePath] = self.visible[filePath]
+	}
+	if content == nil {
+		delete(self.visible, filePath)
+	} else {
+		self.visible[filePath] = content
+	}
 }
 
 // A temp file on a crashWorld. A rename before its Sync is the bug this exists to catch: a power cut
