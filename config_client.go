@@ -302,6 +302,9 @@ type ConfigClientArgs struct {
 	Settings   *ConfigClientSettings
 	// A foreground-only member parks its recurring follows between items.
 	beforeWork sidecarWorkWait
+	// This device's own sidecar, whose signed removal the refusal of a read may carry (config_removed.go). Zero takes
+	// none from a read.
+	sidecarId Id
 	// Keeps the verified store join floor before authlog/ can discard the older proof. The preceding
 	// state, if present, is the same log's state before a contiguous, verified apply.
 	keepJoinFloor func(before, state *ConfigState, sourceSelection uint64) error
@@ -346,6 +349,8 @@ type ConfigClient struct {
 	// the Genesis this client trusts, once a start or the store read it: whose config repo a joining device's key client
 	// is asked about
 	genesis atomic.Pointer[bridge.Genesis]
+	// the sidecar whose removal a refusal carried and this client verified, past what its log holds (config_removed.go)
+	removed atomic.Pointer[Id]
 	// the newest position the confirmed log applied, which WaitFor watches
 	position *MonitorValue[uint64]
 	// the fork that stopped this client (Fork) as the newest follow left it, nil while it follows: its change wakes
@@ -879,6 +884,12 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 	}
 	err := self.followPages(ctx)
 	self.dropLeftStore()
+	var removed *ConfigRemovedError
+	if errors.As(err, &removed) && self.args.sidecarId != (Id{}) {
+		if removalErr := self.takeRemovalWithLock(ctx, self.args.sidecarId, removed.Entry); removalErr != nil {
+			self.log.Infof("[config]%s a refusal's removal did not verify: %v", self.args.NetworkId, removalErr)
+		}
+	}
 	if err == nil && self.saveDue {
 		// nothing new was applied and kept since: the follower tries again at its retry interval
 		err = saveErr
@@ -944,6 +955,8 @@ func (self *ConfigClient) followAhead(ctx context.Context) error {
 // The one place the coverage is minted: a follow whose last page says no More (cover). A read that fails ends it as the
 // read returns (noteCoverageRead), an apply that fails and the page budget here.
 func (self *ConfigClient) followConfirmed(ctx context.Context) error {
+	// the tip of the last page whose head met a key made at a later entry
+	outrun := uint64(0)
 	for range max(self.settings.MaxPagesPerFollow, 1) {
 		log := self.configLog.Load()
 		after := uint64(0)
@@ -957,6 +970,12 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		more, last, err := self.applyProjection(ctx, log, projection)
 		if err = projection.finish(err); err != nil {
 			self.uncover()
+			if tip := projection.Tip.GetVersion(); errors.Is(err, ErrGkmAuthAhead) && outrun < tip {
+				// the log went on while the head was read, and a key of it is judged at the later entry: a page that
+				// holds the entry reads it, and one that ends where this one did says the key's entry is not served
+				outrun = tip
+				continue
+			}
 			return err
 		}
 		if !more {
@@ -2193,7 +2212,8 @@ func verifyConfigAuthProofAt(state *ConfigState, entries [][]byte, through *brid
 }
 
 // GET /network/config/projection?after= (§7.9's read row; plan-TEAM-genesis-custody #3): the entries after a position,
-// with their bases' rows and, from 0, the Signed Genesis. 503 while entry 1 exists without its genesis.
+// with their bases' rows and, from 0, the Signed Genesis. 503 while entry 1 exists without its genesis. A removed
+// client's 401 that carries its removal is a *ConfigRemovedError.
 func (self *SidecarApi) GetConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	route := "GET /network/config/projection"
 	query := url.Values{"after": []string{strconv.FormatUint(after, 10)}}
@@ -2204,6 +2224,9 @@ func (self *SidecarApi) GetConfigProjection(ctx context.Context, after uint64) (
 		method:    "GET",
 		url:       self.settings.ApiUrl + "/network/config/projection?" + query.Encode(),
 		bearer:    true,
+		refusal: func(status int, body []byte) error {
+			return configRemovedRefusal(route, status, body)
+		},
 	}, nil, reply)
 	if err != nil {
 		return nil, err

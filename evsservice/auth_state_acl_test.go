@@ -182,6 +182,45 @@ func TestAclEvsAuthStateClosesALiveTokensScopeAtTheNextState(t *testing.T) {
 	}
 }
 
+// A state behind the one a token was scoped from, its proj_v, refuses nothing (§7.9's read row): a device that filed a
+// RepoCreate, or was admitted, a moment ago is told to ask again, and the newer state is loaded. The same state, asked
+// by a token no newer than itself, refuses.
+func TestAclEvsAuthStateRefusesNothingBehindTheTokensState(t *testing.T) {
+	probe := newProbeRoute(http.MethodGet, "/evs/v1/repos/{repo_id}/probe", sidecar.AclEvsRead, false, false, false)
+	fixture := newAclAuthFixture(t, probe.route)
+	fixture.install(0, nil)
+	held := fixture.view.Pin().GetVersion()
+	read := func(sidecarId sidecar.Id, version uint64) *httptest.ResponseRecorder {
+		connectSidecarId := connect.Id(sidecarId)
+		token := fixture.host.Authenticator.Issue(&sidecar.Principal{
+			NetworkId:   fixture.networkId,
+			ClientId:    connect.Id(fixture.clientOf(sidecarId)),
+			SidecarId:   &connectSidecarId,
+			Audience:    EvsAudience,
+			Scopes:      []string{repoScope(fixture.repoId, "r")},
+			ProjVersion: version,
+			IssuedAt:    fixture.clock.Now(),
+			ExpiresAt:   fixture.clock.Now().Add(15 * time.Minute),
+		})
+		return fixture.serve(http.MethodGet, "/evs/v1/repos/"+sidecar.EvsKeyId(fixture.repoId)+"/probe", token, nil)
+	}
+	for i, sidecarId := range []sidecar.Id{fixture.device, testId("admitted a moment ago")} {
+		requireRefusal(t, read(sidecarId, held), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		if changed := fixture.states.ChangedNetworks(); len(changed) != i {
+			t.Errorf("a state as new as the token was asked for again: %v", changed)
+		}
+		requireRefusal(t, read(sidecarId, held+1), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+		if changed := fixture.states.ChangedNetworks(); len(changed) != i+1 || changed[i] != sidecar.Id(fixture.networkId) {
+			t.Errorf("the state the token was scoped from was not asked for: %v", changed)
+		}
+	}
+	// a right the older state already gives is honored, as the token's scope agrees with it
+	fixture.install(0, []protocol.AclAction{protocol.AclAction_ACL_ACTION_READ})
+	if recorder := read(fixture.device, held+1); recorder.Code != http.StatusOK || probe.calls != 1 {
+		t.Errorf("with the read: %d, the route ran %d times", recorder.Code, probe.calls)
+	}
+}
+
 // FS-3's inputs to step 7's recheck: a grant honored before its expiry is refused once evs's clock passes it, and one a
 // later projection drops is refused at that state, each with the token unchanged.
 func TestAclEvsAuthStateHonorsAGrantUntilItsExpiry(t *testing.T) {

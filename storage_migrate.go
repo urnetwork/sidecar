@@ -783,7 +783,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	args.PeerAuthenticated = endpoint.PeerAuthenticated
 	// This client is pinned to one side of the run. The driver handles the authorized store switch at cut-over.
 	args.observeStoreMove = nil
-	return NewEvsClient(&args)
+	return newStorageMigrationEvsClient(&args)
 }
 
 // The configured migration settings, or the defaults.
@@ -1005,7 +1005,7 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 	}
 	if proposal.Count {
 		var err error
-		if repos, err = self.countRepos(ctx, proposal.Source, repos, proposal.LeaveEmptyVaults && !whole); err != nil {
+		if repos, err = self.countRepos(ctx, proposal.Source, repos, whole, proposal.LeaveEmptyVaults && !whole); err != nil {
 			return nil, err
 		}
 		if proposal.LeaveEmptyVaults && !whole &&
@@ -1025,7 +1025,7 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		copied.BoundaryFiled, copied.GrantsRefiled = false, false
 		copied.ListenerMergeApplied = false
 		copied.ClashId, copied.SameId, copied.Forks = nil, "", nil
-		copied.GroupAddress = ""
+		copied.GroupAddress, copied.Error = "", ""
 		migration.Repos = append(migration.Repos, copied)
 		migration.ByteCount += copied.ByteCount
 	}
@@ -1547,6 +1547,10 @@ func storageMigrateRetryableRepoError(err error) bool {
 	}
 	if gkm, ok := GkmErrorOf(err); ok {
 		return gkm.RefusesNothing()
+	}
+	if errors.Is(err, errEvsNoServiceToken) || errors.Is(err, errGkmNoServiceToken) {
+		// the request never went: api gave no token for now, or refused one for good
+		return !sidecarServiceTokenRefusalOf(err).final
 	}
 	var transport storeTransportFailure
 	_, holderOffline := EvsHolderOfflineOf(err)

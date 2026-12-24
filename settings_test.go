@@ -38,6 +38,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				RefreshRetryTimeout:        15 * time.Minute,
 				NoExpirationRefreshTimeout: 7 * 24 * time.Hour,
 				ServiceTokenCacheTimeout:   10 * time.Minute,
+				RemovalCheckTimeout:        2 * time.Minute,
+				RemovalCheckRetryInterval:  time.Second,
 			},
 		},
 		// §5.9's pass, at the leg's Argon2id cost (TestPassCostOnThisLeg); auto-lock is a reading

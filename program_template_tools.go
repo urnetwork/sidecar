@@ -240,6 +240,7 @@ func templateGremlinsMutants(data []byte) ([]templateMutant, error) {
 				Type   string `json:"type"`
 				Status string `json:"status"`
 				Line   int    `json:"line"`
+				Column int    `json:"column"`
 			} `json:"mutations"`
 		} `json:"files"`
 		MutantsTotal *int `json:"mutants_total"`
@@ -250,7 +251,8 @@ func templateGremlinsMutants(data []byte) ([]templateMutant, error) {
 	var mutants []templateMutant
 	for _, file := range report.Files {
 		for _, mutation := range file.Mutations {
-			mutants = append(mutants, templateMutant{File: file.FileName, Line: mutation.Line, Id: mutation.Type, Status: mutation.Status})
+			mutants = append(mutants, templateMutant{File: file.FileName, Line: mutation.Line, Id: mutation.Type, Status: mutation.Status,
+				Edit: templateMutantEdit{Form: templateEditOperator, Line: mutation.Line, Column: mutation.Column}})
 		}
 	}
 	return mutants, nil
@@ -284,9 +286,15 @@ func templateCargoMutants(data []byte) ([]templateMutant, error) {
 				File string `json:"file"`
 				Span struct {
 					Start struct {
-						Line int `json:"line"`
+						Line   int `json:"line"`
+						Column int `json:"column"`
 					} `json:"start"`
+					End struct {
+						Line   int `json:"line"`
+						Column int `json:"column"`
+					} `json:"end"`
 				} `json:"span"`
+				Replacement *string `json:"replacement"`
 			}
 		}
 		if json.Unmarshal(outcome.Scenario, &scenario) != nil {
@@ -298,7 +306,11 @@ func templateCargoMutants(data []byte) ([]templateMutant, error) {
 		if !ok {
 			return nil, errTemplateReport
 		}
-		mutants = append(mutants, templateMutant{File: mutant.File, Line: mutant.Span.Start.Line, Id: name, Status: outcome.Summary})
+		read := templateMutant{File: mutant.File, Line: mutant.Span.Start.Line, Id: name, Status: outcome.Summary}
+		if start, end := mutant.Span.Start, mutant.Span.End; mutant.Replacement != nil {
+			read.Edit = templateMutantEdit{Form: templateEditRange, Line: start.Line, Column: start.Column, EndLine: end.Line, EndColumn: end.Column, Text: *mutant.Replacement}
+		}
+		mutants = append(mutants, read)
 	}
 	if !baseline {
 		return nil, errTemplateReport
@@ -323,6 +335,7 @@ func templateCosmicMutants(data []byte) ([]templateMutant, error) {
 		var result *struct {
 			WorkerOutcome string `json:"worker_outcome"`
 			TestOutcome   string `json:"test_outcome"`
+			Diff          string `json:"diff"`
 		}
 		if json.Unmarshal(line, &pair) != nil || len(pair) != 2 || json.Unmarshal(pair[0], &item) != nil || json.Unmarshal(pair[1], &result) != nil || result == nil || len(item.Mutations) == 0 || len(item.Mutations[0].StartPos) == 0 {
 			return nil, errTemplateReport
@@ -342,7 +355,8 @@ func templateCosmicMutants(data []byte) ([]templateMutant, error) {
 			return nil, errTemplateReport
 		}
 		mutation := item.Mutations[0]
-		mutants = append(mutants, templateMutant{File: mutation.ModulePath, Line: mutation.StartPos[0], Id: mutation.OperatorName, Status: status})
+		mutants = append(mutants, templateMutant{File: mutation.ModulePath, Line: mutation.StartPos[0], Id: mutation.OperatorName, Status: status,
+			Edit: templateMutantEdit{Form: templateEditDiff, Text: result.Diff}})
 	}
 	return mutants, nil
 }

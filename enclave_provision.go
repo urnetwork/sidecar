@@ -188,7 +188,7 @@ func (self *enclaveAttempt) current(ctx context.Context) error {
 	if review != self.review {
 		return ErrEnclaveLaunchChanged
 	}
-	if err := launcher.cathedralPolicy(&review); err != nil {
+	if err := launcher.settledCathedralPolicy(ctx, &review); err != nil {
 		return err
 	}
 	disclosure := "enclave:" + review.Provider

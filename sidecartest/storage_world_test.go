@@ -121,6 +121,8 @@ func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed 
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
+	// as every client a move opens
+	client.EnableFormat2Reader()
 	return client
 }
 
@@ -251,6 +253,12 @@ func newMigrateWorld(t *testing.T) *migrateWorld {
 	t.Helper()
 	world, writer, _ := newMirrorWorld(t)
 	mirrorWorldAdmin(world, "w")
+	return newMigrateWorldOf(t, world, writer)
+}
+
+// The migration world over what world's current store holds, written by writer, its admin.
+func newMigrateWorldOf(t *testing.T, world *epochWorld, writer *epochDevice) *migrateWorld {
+	t.Helper()
 	migrate := &migrateWorld{
 		epochWorld: world, writer: writer, source: world.currentStore(), destination: world.destinationStore(),
 		records: NewFakeStore().Root(), migrationId: sidecar.NewId(), holderId: sidecar.NewId(),
@@ -504,6 +512,7 @@ func (self *migrateWorld) checkMoved(migration *sidecar.SidecarMigration, paths 
 	self.useStore(self.destination)
 	defer self.useStore(self.source)
 	reader := self.device("r", nil)
+	reader.client.EnableFormat2Reader()
 	for path, want := range paths {
 		got, _, err := reader.read(path)
 		if err != nil {

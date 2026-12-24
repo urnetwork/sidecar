@@ -91,11 +91,15 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		self.coreSecrets = nil
 		self.endedGeneration = 0
 	}()
-	// the run loop ends the generation, and the wipe waits for it, so nothing of it writes under the keychain again
+	// the run loop ends the generation, and the wipe waits for it, so nothing of it writes under the keychain again. A pass
+	// that read the network before it was taken away may still start one, so the wipe waits for that pass first.
 	self.wake()
 	// Independent record readers can outlive a generation. Stop their pin I/O
 	// before the network wipe, including a logout with no running generation.
 	self.closeRecordPinSession()
+	if err := self.awaitPassEnded(ctx); err != nil {
+		return err
+	}
 	for {
 		running, changed := self.runningGenerationNumber.Get()
 		if running == 0 {
@@ -131,6 +135,24 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	}
 	self.enqueueEvent(event)
 	self.log.Infof("[identity]logged out")
+	return nil
+}
+
+// Waits until the pass the run loop is in, if any, has ended. A Sidecar whose loop has ended is in none.
+func (self *Sidecar) awaitPassEnded(ctx context.Context) error {
+	for self.done != nil {
+		reconciled, changed := self.reconciledInstanceState.Get()
+		if reconciled != "" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.done:
+			return nil
+		case <-changed:
+		}
+	}
 	return nil
 }
 

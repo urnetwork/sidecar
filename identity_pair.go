@@ -96,7 +96,15 @@ func (self *Sidecar) checkPairable() error {
 // before; unenrolled, it enrolls in the child's network as generation 1. The token stays in the keychain and the
 // generation's holders; nothing returns it.
 func (self *Sidecar) Pair(ctx context.Context, childJwt string) error {
-	_, err := self.pair(ctx, childJwt)
+	return self.PairJoining(ctx, childJwt, "")
+}
+
+// Pair by a Team member whose app accepted the invite link invite, empty for none (§7.5's invite block): a sidecar that
+// enrolls by this pairing takes its anchor from the link's client-only part and posts the join's MAC with its first
+// binding, so the inviting device is asked about it (member_invite_join.go). One that holds the network already keeps
+// its own admission, and the invite is not used.
+func (self *Sidecar) PairJoining(ctx context.Context, childJwt string, invite string) error {
+	_, err := self.pair(ctx, childJwt, invite)
 	return err
 }
 
@@ -124,11 +132,24 @@ func (self *Sidecar) boundIdentity() *SidecarIdentity {
 }
 
 // Pair's work, answering the generation bound.
-func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
+func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink string) (int64, error) {
 	if childJwt == "" {
 		return 0, fmt.Errorf("%w: no token", ErrSidecarPairToken)
 	}
 	testHookSecret("by_client_jwt", []byte(childJwt))
+	joining := &SidecarEnrollCredential{Invite: inviteLink}
+	defer joining.Erase()
+	invite, err := joining.takeInvite()
+	if err != nil {
+		return 0, err
+	}
+	if invite != nil {
+		defer invite.Erase()
+	}
+	anchor, err := sidecarAnchorOfCredential(joining, nil)
+	if err != nil {
+		return 0, err
+	}
 	if self.instance == nil || self.sidecarApi == nil {
 		return 0, ErrSidecarClosed
 	}
@@ -186,7 +207,6 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	var keys *sidecarIdentityKeys
 	var sidecarId Id
 	generation := int64(1)
-	var err error
 	if previous != nil {
 		keys, err = previous.keys.withNewClientKey(rand.Reader)
 		sidecarId = previous.identity.SidecarId
@@ -233,8 +253,15 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		}
 		return generation, nil
 	}
+	var join *SidecarInviteJoin
+	if invite != nil {
+		join, err = invite.joinOf(childJwt, networkId, sidecarId, keys.identityPublicKey())
+		if err != nil {
+			return abandon(err)
+		}
+	}
 	testHookBarrier("identity.pair.bind.before", sidecarId.String())
-	boundGeneration, err := childApi.Bind(ctx, signedBinding)
+	boundGeneration, err := childApi.BindJoining(ctx, signedBinding, join)
 	testHookBarrier("identity.pair.bind.after", sidecarId.String())
 	if err != nil {
 		return abandon(err)
@@ -256,6 +283,11 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	}
 	if readerKeySeed != nil {
 		if err := secrets.Put(sidecarReaderKeyRecordName, readerKeySeed); err != nil {
+			return abandon(err)
+		}
+	}
+	if anchor != nil {
+		if err := persistSidecarAnchor(secrets, anchor); err != nil {
 			return abandon(err)
 		}
 	}

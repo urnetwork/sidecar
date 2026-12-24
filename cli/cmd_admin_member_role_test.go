@@ -1,0 +1,178 @@
+// ur admin members role shows the change's plan and, on a yes, has the daemon sign it; ur approve shows another admin
+// what an open change does and cosigns exactly that.
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A daemon target whose role plan and open proposals a test sets, and which records what it signs.
+type testUrMemberRolesTarget struct {
+	testUrDaemonTarget
+	signatures int
+	pending    bool
+	changes    []sidecar.MemberRoleMove
+	proposals  []*sidecar.MemberProposal
+	cosigned   []string
+}
+
+func (self *testUrMemberRolesTarget) planMemberRole(memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+	if role == bridge.MemberRole_MEMBER_ROLE_MEMBER {
+		return nil, sidecar.ErrMemberRoleSame
+	}
+	return &sidecar.MemberRolePlan{
+		MemberId: memberId, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, NewRole: role,
+		AdminSet: role == bridge.MemberRole_MEMBER_ROLE_ADMIN, Signatures: self.signatures, AdminCount: 3, AdminThreshold: 2,
+	}, nil
+}
+
+func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRoleChange, error) {
+	self.changes = append(self.changes, sidecar.MemberRoleMove{MemberId: memberId, NewRole: role})
+	switch {
+	case self.pending:
+		return &sidecar.MemberRoleChange{Pending: true}, sidecar.ErrSidecarActPending
+	case 1 < self.signatures:
+		return &sidecar.MemberRoleChange{Entry: &bridge.AuthPin{Version: 42}, ProposalId: bytes.Repeat([]byte{0xab}, 32)}, nil
+	}
+	return &sidecar.MemberRoleChange{Entry: &bridge.AuthPin{Version: 42}}, nil
+}
+
+func (self *testUrMemberRolesTarget) memberProposals() ([]*sidecar.MemberProposal, error) {
+	return self.proposals, nil
+}
+
+func (self *testUrMemberRolesTarget) cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
+	self.cosigned = append(self.cosigned, hex.EncodeToString(proposalId)+" "+effect)
+	for _, proposal := range self.proposals {
+		if bytes.Equal(proposal.ProposalId, proposalId) {
+			if proposal.Effect != effect {
+				return nil, sidecar.ErrMemberProposalChanged
+			}
+			return &sidecar.MemberCosign{Proposal: proposal, Entry: &bridge.AuthPin{Version: 43}}, nil
+		}
+	}
+	return nil, sidecar.ErrMemberProposalUnknown
+}
+
+func TestAdminMembersRoleShowsThePlanThenSigns(t *testing.T) {
+	target := &testUrMemberRolesTarget{signatures: 1}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	memberId := sidecar.NewId()
+	run := func(role string, answer string) (int, string) {
+		stdout.Reset()
+		stderr.Reset()
+		tty := &testTty{lines: []string{answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		code := cli.main(context.Background(), []string{"ur", "admin", "members", "role", memberId.String(), role})
+		return code, tty.written.String()
+	}
+
+	code, shown := run("auditor", "n")
+	if code != urExitOk || len(target.changes) != 0 || !strings.Contains(stdout.String(), "nothing changed") {
+		t.Fatalf("a no: exit %d, changes %v", code, target.changes)
+	}
+	if !strings.Contains(shown, "change member "+memberId.String()+" from member to auditor") || strings.Contains(shown, "signatures") {
+		t.Errorf("the plan: %s", shown)
+	}
+	if code, _ = run("auditor", "yes"); code != urExitOk || len(target.changes) != 1 ||
+		target.changes[0].MemberId != memberId || target.changes[0].NewRole != bridge.MemberRole_MEMBER_ROLE_AUDITOR ||
+		!strings.Contains(stdout.String(), "is auditor, at entry 42") {
+		t.Fatalf("a yes: exit %d, changes %v: %s%s", code, target.changes, stdout, stderr)
+	}
+
+	// k of n: the plan says so, and the output names what the other admin runs
+	target.signatures = 2
+	code, shown = run("admin", "yes")
+	if code != urExitOk || !strings.Contains(stdout.String(), "ur approve "+strings.Repeat("ab", 32)) {
+		t.Fatalf("a proposed change: exit %d: %s%s", code, stdout, stderr)
+	}
+	if !strings.Contains(shown, "it takes 2 of the admins' signatures") || !strings.Contains(shown, "3 Owner(s) and Admin(s), and 2 of them") {
+		t.Errorf("the plan of a proposed change: %s", shown)
+	}
+
+	target.signatures, target.pending = 1, true
+	if code, _ = run("auditor", "yes"); code != urExitOk || !strings.Contains(stdout.String(), "sent again until it lands") {
+		t.Errorf("a change whose answer was lost: exit %d: %s", code, stdout)
+	}
+	for role, want := range map[string]error{"member": sidecar.ErrMemberRoleSame, "Admin": sidecar.ErrMemberRoleUnknown, "boss": sidecar.ErrMemberRoleUnknown} {
+		if code, shown := run(role, "yes"); code != urExitFailed || shown != "" || !strings.Contains(stderr.String(), want.Error()) {
+			t.Errorf("the role %q: exit %d, shown %q: %s", role, code, shown, stderr)
+		}
+	}
+	if len(target.changes) != 3 {
+		t.Errorf("a refused role was signed: %v", target.changes)
+	}
+}
+
+func TestApproveCosignsAMemberProposalAsShown(t *testing.T) {
+	proposerId, memberId := sidecar.NewId(), sidecar.NewId()
+	proposal := &sidecar.MemberProposal{
+		ProposalId: bytes.Repeat([]byte{0xcd}, 32), AdminCount: 4, AdminThreshold: 2, SignedBy: []sidecar.Id{proposerId}, Signatures: 2,
+		Moves: []sidecar.MemberRoleMove{{
+			MemberId: memberId, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, NewRole: bridge.MemberRole_MEMBER_ROLE_ADMIN,
+		}},
+		ProposedAt: 41, NotAfter: time.Date(2027, time.January, 15, 8, 0, 0, 0, time.UTC), MaySign: true, Effect: "synthetic-effect",
+	}
+	target := &testUrMemberRolesTarget{proposals: []*sidecar.MemberProposal{proposal}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	approve := func(answer string) (found bool, shown string, err error) {
+		stdout.Reset()
+		tty := &testTty{lines: []string{answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		found, err = runUrApproveMemberProposal(t.Context(), cli, strings.Repeat("cd", 32))
+		return found, tty.written.String(), err
+	}
+
+	found, shown, err := approve("n")
+	if !found || err != nil || len(target.cosigned) != 0 {
+		t.Fatalf("a no: found %t, cosigned %v: %v", found, target.cosigned, err)
+	}
+	for _, want := range []string{
+		"member " + memberId.String() + " from member to admin", proposerId.String() + ": 1 of the 2", "2027-01-15T08:00:00Z", "4 Owner(s) and Admin(s)",
+	} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("the terminal does not show %q: %s", want, shown)
+		}
+	}
+	if _, _, err := approve("yes"); err != nil || len(target.cosigned) != 1 || target.cosigned[0] != strings.Repeat("cd", 32)+" synthetic-effect" ||
+		!strings.Contains(stdout.String(), "approved at entry 43") {
+		t.Fatalf("a yes: cosigned %v: %v: %s", target.cosigned, err, stdout)
+	}
+	pending, err := urPendingMemberProposals(t.Context(), cli)
+	if err != nil || len(pending) != 1 {
+		t.Errorf("ur approve lists %d changes: %v", len(pending), err)
+	}
+
+	// one this device's member signed, or is changed by, is not this device's to sign, and is not listed
+	proposal.MaySign = false
+	if found, _, err := approve("yes"); !found || err == nil || len(target.cosigned) != 1 {
+		t.Errorf("a change of another's: found %t, cosigned %v: %v", found, target.cosigned, err)
+	}
+	if pending, err := urPendingMemberProposals(t.Context(), cli); err != nil || len(pending) != 0 {
+		t.Errorf("ur approve lists %d changes it may not sign: %v", len(pending), err)
+	}
+	target.proposals = nil
+	if found, _, err := approve("yes"); found || err != nil {
+		t.Errorf("a closed proposal: found %t: %v: %s", found, err, stderr)
+	}
+
+	confirmed := map[string]bool{}
+	for _, method := range urAdminMemberRoleMethods(target) {
+		confirmed[method.Name] = method.Confirm
+	}
+	if len(confirmed) != 4 || !confirmed[urMethodAdminMemberRole] || !confirmed[urMethodAdminMemberCosign] ||
+		confirmed[urMethodAdminMemberRolePlan] || confirmed[urMethodAdminMemberProposals] {
+		t.Errorf("the methods' confirmations: %v", confirmed)
+	}
+}

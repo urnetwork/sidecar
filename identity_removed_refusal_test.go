@@ -1,0 +1,221 @@
+//go:build !sidecar_http && !ios_extension && !js
+
+// A device whose credential api refuses before its follower read the entry that removes it (§5.6, §7.10): the two race,
+// since the entry's effects end the client while the hint of it is still on its way. The refusal of the log's read
+// carries that one signed entry, which the device verifies with the keys it holds.
+
+package sidecar
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A sidecar online at the tip of its network's log, with the network and what api answers its reads of the log.
+type testRemovedDevice struct {
+	net        *testConfigNet
+	projection *testConfigProjection
+	sidecar    *Sidecar
+	client     *ConfigClient
+	device     testConfigDevice
+	refusals   *MonitorValue[int]
+	// how often the log was asked for with the refused credential
+	asked *MonitorValue[int]
+	// the entry the refusal carries, nil for a refusal that says nothing more
+	entry func() []byte
+}
+
+func newTestRemovedDevice(t *testing.T) *testRemovedDevice {
+	t.Helper()
+	registerTestConfigAclCompiler(t)
+	sidecar, enrollment, refusals := newRevocationTestSidecar(t)
+	net := newTestConfigNetOfId(t, enrollment.networkId, testConfigLogSettings(), testConfigStartMs)
+	world := &testConfigClientWorld{
+		t:          t,
+		net:        net,
+		projection: newTestConfigProjection(net),
+		heads:      newTestConfigHeadReader(net),
+		store:      newTestConfigClientStore(),
+		clock:      newTestConfigClock(),
+		gkm:        &testConfigGkm{},
+	}
+	device := net.device("removed phone", net.ownerMemberId)
+	device.sidecarId = enrollment.sidecarId
+	net.admitDevice(net.owner, device, 0)
+	world.publish()
+	self := &testRemovedDevice{net: net, projection: world.projection, sidecar: sidecar, device: device, refusals: refusals, asked: NewMonitorValue(0)}
+	sidecar.sidecarApi.setTransport(&scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		if request.URL.Path != "/network/config/projection" || request.Header.Get("Authorization") == "" {
+			return syntheticResponse(request, http.StatusServiceUnavailable, "", nil), nil
+		}
+		self.asked.Update(func(count int) int { return count + 1 })
+		refusal := map[string]any{"error": "Not authorized."}
+		if self.entry != nil {
+			refusal["code"], refusal["revocation"] = "sidecar_revoked", self.entry()
+		}
+		answer, err := json.Marshal(refusal)
+		if err != nil {
+			return nil, err
+		}
+		return syntheticResponse(request, http.StatusUnauthorized, string(answer), nil), nil
+	}})
+	self.client = world.client(nil)
+	world.caughtUp(self.client)
+	t.Cleanup(sidecar.InstallAuthority(self.client.Authority()))
+	return self
+}
+
+// Signs the device's removal, which its follower is never served.
+func (self *testRemovedDevice) remove() uint64 {
+	self.net.mustPost(self.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		self.net.revocation(self.device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	return self.net.n
+}
+
+// api refuses the credential, as its confirmed 401 does.
+func (self *testRemovedDevice) refuse(t *testing.T) {
+	t.Helper()
+	self.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonParentLost)
+}
+
+// The refusal stands before the entry was read: the device learns its signed removal from the refusal.
+func TestARefusedDeviceLearnsItsSignedRemoval(t *testing.T) {
+	removed := newTestRemovedDevice(t)
+	revokedAt := removed.remove()
+	removed.entry = func() []byte { return removed.net.entries[revokedAt-1] }
+	removed.refuse(t)
+	awaitSidecarStatus(t, removed.sidecar, func(status SidecarStatus) bool {
+		return status.State == SidecarStateRevoked && status.Reason == SidecarReasonSigned
+	})
+	state := removed.client.State()
+	if state.Pin().GetVersion() != revokedAt || state.SidecarRow(removed.device.sidecarId).GetRevokedAt() != revokedAt {
+		t.Fatalf("the device's log stands at %d with its removal at %d, not at %d",
+			state.Pin().GetVersion(), state.SidecarRow(removed.device.sidecarId).GetRevokedAt(), revokedAt)
+	}
+}
+
+// The device stands further behind than the entry before its removal: the entries between are not its to read any more,
+// so its log stays where it was and the removal is verified by the keys and roles it holds.
+func TestARefusedDeviceBehindItsRemovalLearnsIt(t *testing.T) {
+	removed := newTestRemovedDevice(t)
+	tip := removed.client.State().Pin().GetVersion()
+	for _, label := range []string{"tablet", "watch"} {
+		removed.net.admitDevice(removed.net.owner, removed.net.device(label, removed.net.ownerMemberId), 0)
+	}
+	revokedAt := removed.remove()
+	if revokedAt != tip+3 {
+		t.Fatalf("the removal stands at %d, not two entries past the held tip %d", revokedAt, tip)
+	}
+	removed.entry = func() []byte { return removed.net.entries[revokedAt-1] }
+	removed.refuse(t)
+	awaitSidecarStatus(t, removed.sidecar, func(status SidecarStatus) bool {
+		return status.State == SidecarStateRevoked && status.Reason == SidecarReasonSigned
+	})
+	if pin := removed.client.State().Pin().GetVersion(); pin != tip {
+		t.Errorf("the device's log moved from %d to %d over entries nobody served it", tip, pin)
+	}
+	if !removed.client.Removed(removed.device.sidecarId) || removed.client.Removed(removed.net.owner.sidecarId) {
+		t.Error("the client does not hold exactly its own removal")
+	}
+}
+
+// A refusal's claim is judged, never believed: another device's removal, a removal nobody with the right signed, one
+// of another network and bytes that are no entry all leave the sidecar Unenrolled(refused) with the alarm, its log and
+// identity as they were.
+func TestARefusalsFalseRemovalIsRefusedAndAlarms(t *testing.T) {
+	for _, forged := range []struct {
+		name  string
+		entry func(removed *testRemovedDevice) []byte
+	}{
+		{name: "another device's removal", entry: func(removed *testRemovedDevice) []byte {
+			other := removed.net.device("tablet", removed.net.ownerMemberId)
+			removed.net.admitDevice(removed.net.owner, other, 0)
+			removed.projection.publish(removed.net)
+			if err := removed.client.CatchUp(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			removed.net.mustPost(removed.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+				removed.net.revocation(other, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+			return removed.net.entries[removed.net.n-1]
+		}},
+		{name: "a stranger's signature", entry: func(removed *testRemovedDevice) []byte {
+			stranger := removed.net.device("stranger", removed.net.ownerMemberId)
+			return removed.net.makeEntry(bridge.AuthEntryKindStatement, removed.net.sign(stranger, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+				removed.net.revocation(removed.device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)))
+		}},
+		{name: "another network's entry", entry: func(removed *testRemovedDevice) []byte {
+			foreign := newTestConfigNetOf(t, "another network")
+			device := removed.device
+			device.memberId = foreign.ownerMemberId
+			foreign.admitDevice(foreign.owner, device, 0)
+			for foreign.n <= removed.net.n {
+				foreign.admitDevice(foreign.owner, foreign.device(string(rune('a'+foreign.n)), foreign.ownerMemberId), 0)
+			}
+			foreign.mustPost(foreign.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+				foreign.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+			return foreign.entries[foreign.n-1]
+		}},
+		{name: "no entry", entry: func(removed *testRemovedDevice) []byte { return []byte{0xff, 0xff, 0xff} }},
+	} {
+		removed := newTestRemovedDevice(t)
+		entry := forged.entry(removed)
+		removed.entry = func() []byte { return entry }
+		tip := removed.client.State().Pin().GetVersion()
+		removed.refuse(t)
+		for {
+			count, changed := removed.refusals.Get()
+			if 0 < count {
+				break
+			}
+			<-changed
+		}
+		if status := removed.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != SidecarReasonRefused {
+			t.Errorf("%s: the sidecar is %s (%s)", forged.name, status.State, status.Reason)
+		}
+		if pin := removed.client.State().Pin().GetVersion(); pin != tip || removed.client.Removed(removed.device.sidecarId) || removed.client.Fork() != nil {
+			t.Errorf("%s: the log moved from %d to %d", forged.name, tip, pin)
+		}
+		if identity := removed.sidecar.currentIdentity(); identity == nil || identity.SidecarId != removed.device.sidecarId {
+			t.Errorf("%s: the refusal dropped the identity", forged.name)
+		}
+	}
+}
+
+// A refusal that names no removal says no more than that the client is gone, and raises no alarm.
+func TestARefusalWithNoRemovalStaysARefusal(t *testing.T) {
+	removed := newTestRemovedDevice(t)
+	removed.refuse(t)
+	for {
+		count, changed := removed.asked.Get()
+		if 0 < count {
+			break
+		}
+		<-changed
+	}
+	awaitSidecarStatus(t, removed.sidecar, func(status SidecarStatus) bool {
+		return status.State == SidecarStateUnenrolled && status.Reason == SidecarReasonParentLost
+	})
+	if count, _ := removed.refusals.Get(); count != 0 {
+		t.Errorf("a refusal with no claim raised %d alarms", count)
+	}
+}
+
+// The follower's own read meets the refusal first: the log takes the removal there, with no second question.
+func TestAFollowersRefusedReadTakesTheRemoval(t *testing.T) {
+	removed := newTestRemovedDevice(t)
+	removed.client.args.sidecarId = removed.device.sidecarId
+	revokedAt := removed.remove()
+	removed.entry = func() []byte { return removed.net.entries[revokedAt-1] }
+	removed.client.args.Projection = removed.sidecar.sidecarApi.withByJwt(testByJwt)
+	var refusal *SidecarApiError
+	if err := removed.client.CatchUp(t.Context()); !errors.As(err, &refusal) || refusal.Status != http.StatusUnauthorized {
+		t.Fatalf("the read a removal is refused on stays a refusal: %v", err)
+	}
+	if at := removed.client.State().SidecarRow(removed.device.sidecarId).GetRevokedAt(); at != revokedAt {
+		t.Fatalf("the follower holds its removal at %d, not %d", at, revokedAt)
+	}
+}

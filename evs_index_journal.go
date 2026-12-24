@@ -20,8 +20,9 @@
 //	          is never above the epoch at its commit; a build whose erasure set's listed_since passes a unit's stamp
 //	          strips it as the bound does, since the set may have dropped a complete erasure the unit's key sets
 //	          still hold (§11.14's epoch row; the epoch guard's rebuildJournal)
-//	search    the device's own searches read committed and sent units as a local overlay (searchJournalEntries,
-//	          the local layer's seam); ApplyErase and ApplyCut remove a listed document's units
+//	search    the local layer's seam reads committed and sent units (searchJournalEntries); a git push's units are
+//	          stripped, so its documents reach this device's searches through searchLocalWrites instead; ApplyErase
+//	          and ApplyCut remove a listed document's units
 //
 // One repo's units are files of the search journal directory of the network's store, sealed under file class search,
 // one a unit, named by an ascending sequence, each written whole and rewritten whole at a change of state, so a unit

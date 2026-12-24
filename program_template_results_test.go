@@ -235,6 +235,30 @@ func TestProgramTemplateFindingMoves(t *testing.T) {
 	}
 }
 
+// Of findings that differ in their line alone, the ones fixed are those whose lines nothing names any more. One line may
+// have moved all of them, and then it is by their number.
+func TestProgramTemplateGoneFindings(t *testing.T) {
+	const low, high, last = "api/limit.go:4 CONDITIONALS_BOUNDARY", "api/limit.go:8 CONDITIONALS_BOUNDARY", "api/limit.go:12 CONDITIONALS_BOUNDARY"
+	for _, row := range []struct {
+		after []string
+		gone  []bool
+		whole bool
+	}{
+		{after: []string{low, high, last}, gone: []bool{false, false, false}, whole: true},
+		{after: []string{high, last}, gone: []bool{true, false, false}, whole: true},
+		{after: []string{last}, gone: []bool{true, true, false}, whole: true},
+		{after: []string{low}, gone: []bool{false, true, true}, whole: true},
+		{after: []string{"api/limit.go:9 CONDITIONALS_BOUNDARY", last}, gone: []bool{false, true, false}, whole: true},
+		{gone: []bool{true, true, true}, whole: true},
+		{after: []string{high, high, high, high}, gone: []bool{false, false, false}},
+		{after: []string{"api/other.go:4 CONDITIONALS_BOUNDARY"}, gone: []bool{true, true, true}},
+	} {
+		if gone, whole := templateGoneFindings([]string{low, high, last}, row.after); !slices.Equal(gone, row.gone) || whole != row.whole {
+			t.Errorf("after %q are gone %t, whole %t", row.after, gone, whole)
+		}
+	}
+}
+
 // Only a suite that passed without a base test had it removed. One that broke
 // before it got there is a failure to fix.
 func TestProgramTemplateLostTest(t *testing.T) {
@@ -291,11 +315,12 @@ func TestProgramTemplateDisplayCapsOff(t *testing.T) {
 // Weekly mutation scores are ratios. Coverage is shown but it does not
 // replace five passes, an assertion or a failed run against the mutant.
 func TestProgramTemplateMutationGate(t *testing.T) {
-	test := ProgramTemplateMutantTest{Built: true, Passes: [5]bool{true, true, true, true, true}, FailedOnMutant: true, Asserts: true}
-	if !test.accepted() {
+	test := ProgramTemplateMutantTest{Test: "TestEdge", Built: true, Passes: [5]bool{true, true, true, true, true}, FailedOnMutant: true, Asserts: true}
+	if test.refused() != "" {
 		t.Fatal("valid test refused")
 	}
 	for _, change := range []func(*ProgramTemplateMutantTest){
+		func(test *ProgramTemplateMutantTest) { test.Test = "" },
 		func(test *ProgramTemplateMutantTest) { test.Passes[3] = false },
 		func(test *ProgramTemplateMutantTest) { test.Built = false },
 		func(test *ProgramTemplateMutantTest) { test.FailedOnMutant = false },
@@ -305,7 +330,7 @@ func TestProgramTemplateMutationGate(t *testing.T) {
 	} {
 		candidate := test
 		change(&candidate)
-		if candidate.accepted() {
+		if candidate.refused() == "" {
 			t.Fatal("unsafe mutant test")
 		}
 	}

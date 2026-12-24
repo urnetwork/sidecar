@@ -84,7 +84,7 @@ type SidecarEnrollCredential struct {
 	// The invite link by which this device joins a Team its person has accepted the invitation of, whole
 	// (config_invite.go). Enroll takes the Anchor from its client-only part and posts the join's MAC with the first
 	// binding (member_invite_join.go); neither its bearer nor its join secret is sent. Only a new, lasting device's
-	// enrollment with an auth key takes one.
+	// enrollment takes one, with an auth key or through MintChild.
 	Invite string
 	// An enclave's incarnation's keys, made in its memory at boot and bound by the evidence a device verified
 	// (DESIGN-COMPUTE §11.7 steps 4 and 8; ENC-M14-10): Enroll takes them, and the sidecar id the device drew, in place

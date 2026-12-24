@@ -38,8 +38,9 @@
 // writes or removes is replaced: its kind-5 content the mirror no longer holds is not sent, and the version goes as its
 // statement and entry versions, which read `collected`, as do its staged segments, which no later version cites. A
 // version no held version replaces sends its kind-5 content, and a kind-5 segment the mirror lacks for it stops the ref
-// as any missing segment does; its staged segments, which ride its record's tail in the mirror and in no reseed call,
-// go first through PUT .../segments as ordinary kind-5 uploads. A stale mirror's upload of what another device's
+// as any missing segment does; its staged segments, which ride its record's tail in the mirror, or lie in its seg/ where
+// the record came without them, and ride in no reseed call, go first through PUT .../segments as ordinary kind-5
+// uploads. A stale mirror's upload of what another device's
 // re-seed replaced is refused by evs at the version's call, 409 VERSIONING, and that ref stops there: such a mirror
 // holds nothing past that version that evs lacks.
 //
@@ -538,7 +539,7 @@ func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, 
 				self.result.CollectedCount++
 				continue
 			}
-			if err := self.sendStaged(ctx, checked.Staged, object.Id, pushId); err != nil {
+			if err := self.sendStaged(ctx, checked.stagedWithin(object.Id), object, pushId); err != nil {
 				return err
 			}
 		}
@@ -813,20 +814,15 @@ func (self *evsReseedRun) putSegment(ctx context.Context, segmentId []byte, push
 	return nil
 }
 
-// One staged segment of a format-2 version, from its record's tail as the mirror holds it, to evs as an ordinary
-// kind-5 upload under the push that stages it, which its header names (§11.13's re-seed row).
-func (self *evsReseedRun) sendStaged(ctx context.Context, staged []*EvsStagedSegment, segmentId []byte, pushId Id) error {
-	var segment *EvsStagedSegment
-	for _, candidate := range staged {
-		if bytes.Equal(candidate.Id[:], segmentId) {
-			segment = candidate
-			break
-		}
-	}
+// One staged segment of a format-2 version to evs, as an ordinary kind-5 upload under the push that stages it, which
+// its header names (§11.13's re-seed row): from its record's tail as the mirror holds it, else, where the record came
+// to the mirror without it (segment nil), from the mirror's seg/, as any segment.
+func (self *evsReseedRun) sendStaged(ctx context.Context, segment *EvsStagedSegment, object *EvsNewObject, pushId Id) error {
 	if segment == nil {
-		return fmt.Errorf("%w: no staged segment %x in its record", ErrEvsReseedMirrorPartial, segmentId[:8])
-	}
-	if err := self.putSegment(ctx, segmentId, pushId, newEvsRawBodyOfBytes(segment.Bytes)); err != nil {
+		if err := self.sendSegment(ctx, object, pushId); err != nil {
+			return err
+		}
+	} else if err := self.putSegment(ctx, object.Id, pushId, newEvsRawBodyOfBytes(segment.Bytes)); err != nil {
 		return err
 	}
 	self.result.StagedCount += 1

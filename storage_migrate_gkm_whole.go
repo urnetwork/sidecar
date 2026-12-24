@@ -342,6 +342,12 @@ func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) Stor
 // on once it is started again after that (§11.13.1's again row).
 var errStorageWholeStillFreeing = errors.New("storage: the store still deletes the copy of this repo it gave away earlier, start the move again in a minute")
 
+// Whether a whole move's place is refused only because api's gate does not hold the log it adopted just now: it knows
+// none of the network's state yet, and answers the exchange 503, or an older one that lacks the repo.
+func storageWholePlaceLagging(err error) bool {
+	return storageMergePlaceLagging(err) || errors.Is(err, errEvsNoServiceToken) && !sidecarServiceTokenRefusalOf(err).final
+}
+
 // Reserves a fresh destination for a whole move before any ordinary arrival route can
 // write to it. The driver persists this choice before the request and binds the frozen source before copying.
 func (self *EvsRepo) PlaceWholeMigration(ctx context.Context, migrationId Id) error {
@@ -351,7 +357,7 @@ func (self *EvsRepo) PlaceWholeMigration(ctx context.Context, migrationId Id) er
 	call := evsPlaceCall(self.repoId)
 	call.path += "?migration=whole-" + evsUrlId(migrationId)
 	// the destination adopted the log just now, which its gate may not hold yet
-	err := self.callFreshAdmin(ctx, call, storageMergePlaceLagging)
+	err := self.callFreshAdmin(ctx, call, storageWholePlaceLagging)
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY) {
 		return fmt.Errorf("%w: %w", errStorageWholeStillFreeing, err)
 	}

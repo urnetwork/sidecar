@@ -67,8 +67,10 @@ type HarnessUiRequest struct {
 	// A continuation can only be confirmed by this device's native view.
 	// The digest is local. It is never serialized or supplied by a model.
 	continuationReview string
-	Id                 string
-	Method             HarnessUiKind
+	// What that review is over, to tell a person asked again what changed.
+	continuationFacts []harnessYesFact
+	Id                string
+	Method            HarnessUiKind
 	// A dialog's title, a confirm's message, a select's options, an input's placeholder.
 	Title       string
 	Message     string

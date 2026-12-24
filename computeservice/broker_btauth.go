@@ -182,7 +182,7 @@ type computeBtauthSigned struct {
 }
 
 // The broker's settlement key in the block's vault (§6.6): YAML with one member, key, the base64 of 32 random bytes.
-// server/computehost reads it through HostDeps.SecretFile once its list of area files names it.
+// server/computehost reads it through HostDeps.SecretFile, whose list of area files names it.
 const ComputeSettlementKeySecretFileName = "compute-settlement-tag.yml"
 
 // The settlement tag's labels and sizes: identifiers and cryptographic constants of its format.

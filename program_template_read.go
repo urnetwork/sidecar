@@ -110,13 +110,19 @@ func templateDeadFunctions(data []byte) ([]string, error) {
 
 // Individual test results, including retried failures, retained by the runner's junit export.
 type templateTestCase struct {
-	Name    string    `xml:"name,attr"`
-	Class   string    `xml:"classname,attr"`
-	Failure *struct{} `xml:"failure"`
-	Error   *struct{} `xml:"error"`
-	Flaky   *struct{} `xml:"flakyFailure"`
-	Rerun   *struct{} `xml:"rerunFailure"`
-	Skipped *struct{} `xml:"skipped"`
+	Name    string             `xml:"name,attr"`
+	Class   string             `xml:"classname,attr"`
+	Failure *templateTestFault `xml:"failure"`
+	Error   *templateTestFault `xml:"error"`
+	Flaky   *struct{}          `xml:"flakyFailure"`
+	Rerun   *struct{}          `xml:"rerunFailure"`
+	Skipped *struct{}          `xml:"skipped"`
+}
+
+// What a runner wrote of one failure.
+type templateTestFault struct {
+	Message string `xml:"message,attr"`
+	Text    string `xml:",chardata"`
 }
 
 // A single test report or test suite. A counters-only report or a truncated set
@@ -129,6 +135,11 @@ type templateTestSuite struct {
 	Failures int                 `xml:"failures,attr"`
 	Errors   int                 `xml:"errors,attr"`
 	Skipped  int                 `xml:"skipped,attr"`
+	// What a plugin of the runner's adds to its report.
+	Properties []struct {
+		Name  string `xml:"name,attr"`
+		Value string `xml:"value,attr"`
+	} `xml:"properties>property"`
 }
 
 // Match all declared suite counts against the observed individual outcomes.

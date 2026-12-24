@@ -37,13 +37,16 @@ func (self *evsTestTransport) RoundTrip(request *http.Request) (*http.Response, 
 
 // A clock whose waits end at once and whose deadlines never fire, recording each wait, so a retry needs no sleep.
 type evsTestClock struct {
+	// more waits than any test takes: past it a retry waits for a time that only advance brings, and would never end
+	waitLimit int
+
 	stateLock sync.Mutex
 	now       time.Time
 	waits     []time.Duration
 }
 
 func newEvsTestClock() *evsTestClock {
-	return &evsTestClock{now: time.Date(2026, time.November, 8, 9, 10, 11, 0, time.UTC)}
+	return &evsTestClock{waitLimit: 100_000, now: time.Date(2026, time.November, 8, 9, 10, 11, 0, time.UTC)}
 }
 
 func (self *evsTestClock) Now() time.Time {
@@ -61,6 +64,9 @@ func (self *evsTestClock) advance(by time.Duration) {
 func (self *evsTestClock) After(timeout time.Duration) <-chan time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.waitLimit <= len(self.waits) {
+		panic(fmt.Sprintf("evs test clock: %d waits, and its time stands until advance moves it", len(self.waits)))
+	}
 	self.waits = append(self.waits, timeout)
 	fired := make(chan time.Time, 1)
 	fired <- self.now

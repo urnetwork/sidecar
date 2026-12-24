@@ -702,16 +702,14 @@ func (self *evsMirrorRun) mirrorVersion(
 			return false, records, err
 		}
 	}
-	segments := []*EvsNewObject{}
 	slotIds := [][]byte{}
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
-			segments = append(segments, object)
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT:
 			slotIds = append(slotIds, object.Id)
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
-			// format 2's staged segment rides in its push's record, which the mirror holds whole
+			// format 2's: it rides in its push's record, which the mirror holds whole, or lies apart as any segment
 			if mirror.client.format2Reader() == nil {
 				return false, records, fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
 			}
@@ -722,7 +720,7 @@ func (self *evsMirrorRun) mirrorVersion(
 	// format 2: what judges a segment evs does not serve at the walk's end (evs_mirror_format2.go)
 	self.noteChanges(head.RefId, statement.Version, checked)
 	names := self.segmentNames(statement, checked)
-	segmentsWhole, err := self.mirrorSegments(ctx, head, statement, segments, names)
+	segmentsWhole, err := self.mirrorSegments(ctx, head, statement, checked.segmentsApart(), names)
 	if err != nil {
 		return false, records, err
 	}
@@ -858,6 +856,7 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 		return nil, false, err
 	}
 	defer staged.Close()
+	stagedSizes := checked.stagedSizes()
 	for part := uint32(0); part <= partCount; part += 1 {
 		// a record held already is the one put before
 		if at, ok := stagedAt[part]; ok {
@@ -865,6 +864,11 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 			err := mirror.store.Put(EvsMirrorRecordKey(pushId, part), reader)
 			reader.Close()
 			if err != nil {
+				return nil, false, err
+			}
+		}
+		if 0 < part && 0 < len(stagedSizes) {
+			if err := self.holdPartStaged(stagedSizes, pushId, part); err != nil {
 				return nil, false, err
 			}
 		}
@@ -1518,8 +1522,8 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				continue
 			}
 			lack.note(statement, checked)
-			for _, object := range checked.NewObjects {
-				if object.Kind != protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT || checkedSegments[hex.EncodeToString(object.Id)] {
+			for _, object := range checked.segmentsApart() {
+				if checkedSegments[hex.EncodeToString(object.Id)] {
 					continue
 				}
 				checkedSegments[hex.EncodeToString(object.Id)] = true

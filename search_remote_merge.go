@@ -39,7 +39,8 @@
 // read's pin is at or above the leg's pinned version, else nothing is decided. RemoteMismatchCount mismatches from one
 // indexer within RemoteMismatchInterval void every claim and span of its legs and distrust it RemoteDistrustTimeout.
 //
-// Omission: search_alarm{omission} only where both sides judged the same version: the device's own confirmed claim in a
+// Omission: search_alarm{omission} only where both sides judged the same version: the device's own match, confirmed by a
+// display field or verified against text it holds (evs_search_text.go), in a
 // repo a leg serves from text with uncovered 0, inside the leg's span by its first three lines, the index riding the
 // content ref and the leg's pinned (version, chain) the device's own pin, no page having returned the document, and
 // the confirming field not cut at its cap.
@@ -450,12 +451,12 @@ func (self *searchRemoteMerge) recheckPins() []*searchRemotePinWait {
 	return forked
 }
 
-// Omission's test (the file header): whether the device's own confirmed claim of key lies where source examined the
-// same version and returned nothing.
+// Omission's test (the file header): whether the device's own match of key lies where source examined the same
+// version and returned nothing.
 func (self *searchRemoteMerge) omitted(source *searchRemoteSource, key searchRemoteMergeKey) bool {
 	sources := self.claims[key]
 	own := sources[self.device]
-	if own == nil || own.hit.State != SearchConfirmed || len(sources) != 1 || own.hit.Cut || self.masked != nil && self.masked(key, own.hit.Version) {
+	if own == nil || searchRemoteClass(own.hit.State) != 0 || len(sources) != 1 || own.hit.Cut || self.masked != nil && self.masked(key, own.hit.Version) {
 		return false
 	}
 	span := source.spans[key.repoId]
@@ -470,7 +471,7 @@ func (self *searchRemoteMerge) omitted(source *searchRemoteSource, key searchRem
 	return ok && !ownIndex.companion && ownIndex.pin.Version == span.pinVersion && string(ownIndex.pin.Chain[:]) == string(span.pinChain)
 }
 
-// The keys of the device's own confirmed claims no indexer returned that source examined at the same version: what
+// The keys of the device's own matches no indexer returned that source examined at the same version: what
 // raises omission once its leg is complete.
 func (self *searchRemoteMerge) omissions(source *searchRemoteSource) []searchRemoteMergeKey {
 	keys := []searchRemoteMergeKey{}
@@ -575,7 +576,7 @@ func (self *searchRemoteSearch) distrust(indexerId Id) []searchRemoteMergeKey {
 	return touched
 }
 
-// Omission, once leg is done: search_alarm{omission, indexer, repo} for each of the device's own confirmed claims it
+// Omission, once leg is done: search_alarm{omission, indexer, repo} for each of the device's own matches it
 // examined at the same pin and did not return. The rows stay as the device's own.
 func (self *searchRemoteSearch) raiseOmissions(leg *searchRemoteLeg) []searchRemoteMergeKey {
 	if leg.source == nil {

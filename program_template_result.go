@@ -49,7 +49,8 @@ const (
 	ProgramTemplateNoteOwner = "owner"
 	// A change the checks themselves need, for a pull request of its own.
 	ProgramTemplateNoteChanges = "changes"
-	// A rule, a task or a draft the eval suite was asked for and didn't measure.
+	// A rule, a task or a draft the eval suite was asked for and didn't measure, or findings no fix of which can be
+	// proved where the run was.
 	ProgramTemplateNoteUnmeasured = "unmeasured"
 )
 
@@ -264,6 +265,8 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 	switch problem := templateProblemWords(err); {
 	case problem != "":
 		result.State, result.Words = ProgramTemplateRunBroken, problem
+	case err == nil && run != nil && run.tree == nil && run.left != 0 && run.unproved != "":
+		result.State, result.Words = ProgramTemplateRunQuiet, fmt.Sprintf("%s: 0 fixed, %d left; no fix can be proved here: %s", name, run.left, run.unproved)
 	case err == nil && run != nil && run.tree == nil && run.left != 0:
 		result.State, result.Words = ProgramTemplateRunQuiet, fmt.Sprintf("%s: 0 fixed, %d left, each with a question for you", name, run.left)
 	case err == nil && run != nil && run.tree == nil:

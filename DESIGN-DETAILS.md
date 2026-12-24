@@ -7517,7 +7517,7 @@ Client state, all local and sealed under §5's AEAD:
 EvsReadRecord   gains Floor (the path's floor, 0 none) and PinEpoch (the ref's current epoch at PinVersion);
                 HeadReadRecordCount and its eviction stay
 ref epoch       per (repo, ref), in memory: the epoch state of the last verified head and the time it was verified
-listing cache   per (repo, ref, head version, directory path), in memory, at most ListingCacheCount = 256: the
+listing cache   per (repo, ref, head version, directory path), in memory, at most ListingCacheCount = 2,048: the
                 opened rows of a verified listing, each with its epoch
 map job         evs/epoch/<repo>/<ref>/job: EvsMapJob {p_new, source_version, source_chain, source_epoch, sources,
                 path_map_sha256, part_count, uploaded (a bit per part), built_ms, state, tail_refusals};
@@ -7531,7 +7531,7 @@ Settings, in the client's `EvsSettings` unless marked evs:
 ```text
 EpochFreshFor            5 s     a new name is tokenized only on a head verified this recently
 ReadEpochCount           8       token paths per path in one read request
-ListingCacheCount        256
+ListingCacheCount        2,048
 MapperSpread             10 min  the random delay of a mapper that did not rotate
 MapperBatchedLead        2 h     a batched epoch is mapped this long before due_by_ms
 MapPartFillByteCount     7 MiB   a part is closed at this size (1 MiB on mobile, as iOS and Android builds set,

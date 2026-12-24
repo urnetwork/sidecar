@@ -87,6 +87,8 @@ type ProgramSettings struct {
 	TemplateFuzzTargetMinTimeout time.Duration
 	// Places a run with nothing to fix asks properties for. Zero asks for none.
 	TemplateProposalMaxCount int `settings:"zero"`
+	// Faults a run puts into the code one at a time to see whether one property notices (§41.17). Zero proves none.
+	TemplateSeedMaxCount int `settings:"zero"`
 	// How far back a commit that removed a flag still speaks for a deletion (§41.18).
 	TemplateSignalMaxAge time.Duration
 	// Commits one read of a repository's history follows, the bytes of one object it takes, and the bytes of one
@@ -328,6 +330,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		TemplateFuzzRunTimeout:            time.Hour,
 		TemplateFuzzTargetMinTimeout:      time.Minute,
 		TemplateProposalMaxCount:          12,
+		TemplateSeedMaxCount:              8,
 		TemplateSignalMaxAge:              180 * 24 * time.Hour,
 		TemplateHistoryCommitMaxCount:     2000,
 		TemplateHistoryObjectMaxByteCount: 16 * 1024 * 1024,

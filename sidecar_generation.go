@@ -265,8 +265,13 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		Install:            install,
 		RequestHostRefresh: hostRefreshRequest(source),
 		Refused: func(refusedGeneration int64, reason SidecarStateReason) {
+			// read before the generation's end takes the token out of SidecarApi
+			refusedByJwt := self.sidecarApi.currentByJwt()
 			self.tokenRefused(refusedGeneration, reason)
 			self.generationRefused(refusedGeneration)
+			if reason != SidecarReasonExpired {
+				self.checkRemoval(refusedGeneration, refusedByJwt)
+			}
 		},
 		Restore: func(ctx context.Context) error {
 			var restorers []SidecarRestorer

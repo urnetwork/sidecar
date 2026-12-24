@@ -62,15 +62,18 @@ func (self *ConfigState) Threshold() (k int, n int) {
 			n += 1
 		}
 	}
+	return configThreshold(n, self.threshold), n
+}
+
+// The k an AdminSet's threshold gives for n Owners and Admins: 1 where n forces it, else its own, or 2 for none set.
+func configThreshold(n int, threshold uint32) int {
 	switch {
 	case n <= 2:
-		k = 1
-	case self.threshold == 0:
-		k = 2
-	default:
-		k = int(self.threshold)
+		return 1
+	case threshold == 0:
+		return 2
 	}
-	return k, n
+	return int(threshold)
 }
 
 // The distinct members signers count as for a statement acting on targets, judged at this state's time (§7.9's

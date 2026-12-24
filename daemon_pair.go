@@ -32,10 +32,16 @@ import (
 // The pairing method.
 const DaemonMethodPair = "pair"
 
+// A host that pairs no invited member's device.
+var errDaemonPairInvite = errors.New("this daemon takes no invite with a pairing")
+
 // pair's params.
 type DaemonPairParams struct {
 	// The child's token, which the app minted and gives up: the daemon keeps it in the network's keychain.
 	ChildJwt string `json:"child_jwt"`
+	// The invite link by which the app's person joined the Team, for a daemon that enrolls by this pairing: a credential,
+	// kept no longer than the call (Sidecar.PairJoining). Empty for none.
+	Invite string `json:"invite,omitempty"`
 }
 
 // pair's reply: no token.
@@ -47,6 +53,11 @@ type DaemonPairReply struct {
 // What a pairing reaches: a host's choice of the Sidecar that takes the child, which pairs it and answers.
 type DaemonPairTarget interface {
 	PairChild(ctx context.Context, childJwt string) (*DaemonPairReply, error)
+}
+
+// A pairing's target that takes an invite with the child. One without it refuses a pairing that brings an invite.
+type DaemonPairJoinTarget interface {
+	PairChildJoining(ctx context.Context, childJwt string, invite string) (*DaemonPairReply, error)
 }
 
 // The network a child's token names, read without verifying it, for a host choosing the Sidecar that takes it: false
@@ -72,12 +83,19 @@ func DaemonPairMethod(target DaemonPairTarget) *DaemonMethod {
 			testHookSecret("by_client_jwt", []byte(params.ChildJwt))
 			// refused before any host, which then starts no Sidecar for it; Pair checks the token again
 			if _, ok := DaemonPairNetwork(params.ChildJwt); !ok {
-				params.ChildJwt = ""
+				params.ChildJwt, params.Invite = "", ""
 				return nil, ErrSidecarPairToken
 			}
-			reply, err := target.PairChild(ctx, params.ChildJwt)
-			params.ChildJwt = ""
-			return reply, err
+			childJwt, invite := params.ChildJwt, params.Invite
+			params.ChildJwt, params.Invite = "", ""
+			if invite == "" {
+				return target.PairChild(ctx, childJwt)
+			}
+			joining, ok := target.(DaemonPairJoinTarget)
+			if !ok {
+				return nil, errDaemonPairInvite
+			}
+			return joining.PairChildJoining(ctx, childJwt, invite)
 		},
 	}
 }

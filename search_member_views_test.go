@@ -285,6 +285,50 @@ func TestMemberSearchRecordScanFindsTheTurnsOfARun(t *testing.T) {
 	}
 }
 
+// A named repo with no index is searched by the text of the very versions this device read and still holds, and by name
+// alone where it holds none or only an older version's (FIND-1; DESIGN 11.14's off row).
+func TestMemberSearchFileScanReadsTheTextThisDeviceHolds(t *testing.T) {
+	repo, ref := evsTestId("repo"), evsTestId("ref")
+	named := func(path string, version uint64) *SearchScanDocument {
+		return &SearchScanDocument{RefId: ref, Kind: IndexDocFile, Name: []byte(path), Version: version, TimeMs: 1000, Signer: evsTestId("signer"), Tainted: path == "src/dock.go", Display: &SearchScanDisplay{}}
+	}
+	documents := []*SearchScanDocument{named("src/berth.go", 5), named("src/dock.go", 2), named("src/quay.go", 3)}
+	text := testSearchTextSource(map[string][]byte{
+		"src/dock.go@2": []byte("package dock\n\nfunc Harbormaster() {}\n"),
+		"src/quay.go@2": []byte("package quay\n\nfunc Harbormaster() {}\n"),
+	}, protocol.RepoKind_REPO_KIND_GENERAL)
+	search := func(source SearchScanSource, words string) []*searchRankedHit {
+		t.Helper()
+		query, err := ParseSearchQuery(words)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := searchNoIndexScan(t.Context(), &searchScanArgs{
+			query: query, normalizer: testSearchNormalizer(t), settings: DefaultSearchResultSettings(), source: source, repoId: repo,
+			registry: searchRegistryOf(protocol.RepoKind_REPO_KIND_GENERAL),
+		})
+		if err != nil || !result.done || !result.indexOff {
+			t.Fatalf("the scan for %s: %+v, %v", words, result, err)
+		}
+		return result.hits
+	}
+	held := &memberFileSearchScan{repoId: repo, documents: documents, text: text}
+	for words, want := range map[string][]string{"harbormaster": {"src/dock.go"}, "dock": {"src/dock.go"}, "quay": {"src/quay.go"}, "berth": {"src/berth.go"}, "orchard": {}} {
+		if found := testHitLocators(search(held, words)); !slices.Equal(found, want) {
+			t.Errorf("the search for %s finds %q, want %q", words, found, want)
+		}
+	}
+	if hits := search(held, "harbormaster"); len(hits) == 1 && (hits[0].match != searchMatchVerified || hits[0].version != 2 || hits[0].row.flags&indexRowTainted == 0) {
+		t.Errorf("the text's hit is %+v", hits[0])
+	}
+	if documents[1].Display == nil || documents[1].Documents != nil {
+		t.Error("the scan kept a text of its own")
+	}
+	if hits := search(&memberFileSearchScan{repoId: repo, documents: documents}, "harbormaster"); len(hits) != 0 {
+		t.Errorf("a device that holds no text finds %q", testHitLocators(hits))
+	}
+}
+
 // A scan whose context ends while a sync holds the log gives up with that context's error. It never answers that there
 // is nothing to scan.
 func TestMemberSearchRecordScanGivesUpWithItsContext(t *testing.T) {

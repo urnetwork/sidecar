@@ -143,6 +143,8 @@ type templateRunResult struct {
 	flaky []templateFlakyTest
 	// What proved each new test of the mutation template's.
 	mutants []ProgramTemplateMutantTest
+	// Why no fix of what it found can be proved where it ran, the first reason of them, "" where one can.
+	unproved string
 	// The independent review's last verdict on work every check passed, nil where none judged it (§49.6).
 	review *HarnessReview
 }
@@ -228,14 +230,19 @@ func (self *templateRun) verify(ctx context.Context) error {
 
 // Runs one row on a tree under the base's rules. more is the time beside the row's own that a step was given.
 func (self *templateRun) startRow(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, more time.Duration) ([]byte, int, error) {
+	return self.timedRow(ctx, check, more, func(ctx context.Context, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+		return self.work.CheckTree(ctx, self.guard.checked(tree, check), check, pin, env)
+	})
+}
+
+// Runs one row by its pin and in the one environment, within its time, the run's budget and the output's bound.
+func (self *templateRun) timedRow(ctx context.Context, check ProgramTemplateCheck, more time.Duration, run func(context.Context, ProgramSha256, map[string]string) ([]byte, int, error)) ([]byte, int, error) {
 	if _, _, err := self.meter(ctx); err != nil {
 		return nil, 0, err
 	}
-	pin := self.pins[check.Tool+"@"+check.Version]
-	env := templateCheckEnvironment()
 	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second+more)
 	defer cancel()
-	output, exit, err := self.work.CheckTree(checkCtx, self.guard.checked(tree, check), check, pin, env)
+	output, exit, err := run(checkCtx, self.pins[check.Tool+"@"+check.Version], templateCheckEnvironment())
 	if err == nil {
 		err = checkCtx.Err()
 	}
@@ -366,6 +373,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	maps.Copy(skipped, self.suites)
 	var findings []string
 	var described []ProgramTemplateDeliveredFinding
+	var places []templateRowFinding
 	room := self.limits()
 	found := make([]*templateMachineReport, len(base))
 	for i, report := range base {
@@ -377,6 +385,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 				result.flaky = append(result.flaky, templateFlakyTest{tool: self.checks[i].Tool, id: report.ids[finding]})
 			}
 			findings = append(findings, self.checks[i].Tool+" "+finding)
+			places = append(places, templateRowFinding{row: i, finding: finding})
 			described = append(described, templateDeliveredFinding(self.checks[i], finding))
 			result.observations = append(result.observations, templateObservation{Rule: templateFindingCheck(self.checks[i], finding), FindingId: NewId()})
 		}
@@ -397,12 +406,21 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	var items []*templateSweepItem
 	asked := map[int]bool{}
 	edits := self.answered(found, skipped)
+	// what no evidence can ever come of is nobody's to fix here, and no agent is paid for it
+	missing, unproved := self.unprovable(found, skipped), map[int]string{}
 	var open []string
 	for i, finding := range findings {
-		if edits[i] == nil {
+		switch {
+		case edits[i] != nil:
+			delete(missing, places[i])
+		case missing[places[i]] != "":
+			unproved[i] = missing[places[i]]
+			result.unproved = cmp.Or(result.unproved, unproved[i])
+		default:
 			open = append(open, finding)
 		}
 	}
+	result.notes = append(result.notes, self.unprovableNotes(findings, unproved)...)
 	if self.template.Id == "dead-code" {
 		if items, err = self.sweepItems(ctx, found, skipped); err != nil {
 			return result, err
@@ -428,12 +446,14 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	}
 	proposal := ""
 	if len(findings) == 0 {
+		noted := len(self.notes)
 		proposal = self.proposal()
+		result.notes = append(result.notes, self.notes[noted:]...)
 	}
 	templateNoteLines(result.notes, self.guard.base)
 	if len(open) == 0 && len(edits) == 0 && proposal == "" {
 		if len(findings) != 0 {
-			// each is its owner's to answer, and no agent is asked
+			// each is its owner's to answer, or has no evidence to be had, and no agent is asked
 			result.observations, result.left = nil, len(findings)
 		}
 		return result, nil
@@ -578,6 +598,10 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			if err := after.against(before, witness); err != nil {
 				failures = append(failures, self.checks[i].Tool+": "+err.Error())
 			}
+			if len(missing) != 0 {
+				counted[i] = counted[i].standing(i, found[i], missing)
+				after, _ = counted[i].withoutPaused(self.checks[i], paused)
+			}
 			if !self.suites[templateCheckName(self.checks[i])] {
 				left += len(after.findings)
 			}
@@ -609,15 +633,21 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 			crashes := self.crashEvidence(tree, candidate, witness)
 			var evidence ProgramTemplateFinishEvidence
-			if self.template.Id != "dead-code" && (len(crashes) == 0 || len(crashes) != fixed || proposal != "") {
-				if evidence, err = self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree)); err != nil {
-					return result, err
+			prover := self.prover()
+			switch {
+			case self.template.Id == "dead-code", len(crashes) != 0 && len(crashes) == fixed && proposal == "":
+				// a sweep's evidence and a fixed crash's are what the checks and the replays said already
+				if holder, ok := self.work.(templateOwnEvidence); ok {
+					err = holder.ownEvidence(ctx, self.guard.base, tree)
 				}
-			} else if own, ok := self.work.(templateOwnEvidence); ok {
-				// a sweep's evidence and a fixed crash's are all the runner's own
-				if err := own.ownEvidence(ctx, self.guard.base, tree); err != nil {
-					return result, err
-				}
+			case prover != nil:
+				proofs := &templateProofs{run: self, work: prover, tree: tree, base: base, candidate: candidate}
+				evidence, err = self.proved(ctx, prover, proofs, self.fixedFindings(found, counted, skipped), proposal != "", added)
+			default:
+				evidence, err = self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree))
+			}
+			if err != nil {
+				return result, err
 			}
 			proved := fixed
 			switch self.template.Id {

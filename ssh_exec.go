@@ -91,7 +91,9 @@ type SshExecTool struct {
 	run        *RunFile
 	disclosure uint32
 	request    *StoredCanonicalAction
-	tool       string
+	// The facts of the card the call parked on, nil for this tool's own. Set before the gate runs it.
+	asked []harnessYesFact
+	tool  string
 	// The name the Harness's call gave, for its failures. Empty at the other entry points.
 	host string
 	// The call may run in several enclaves, so its answer names this one.
@@ -248,6 +250,8 @@ func (self *EnclaveTools) prepareSshExec(ctx context.Context, tool string, args 
 	if err != nil || route.target.MemberId != self.place.memberId || route.target.CallerId != self.place.sidecarId {
 		return nil, ErrSshCommandRefused
 	}
+	// what else the command rests on is compared, as its person's yes is
+	route.later = true
 	view, err := route.reach(ctx)
 	if err != nil {
 		return nil, err
@@ -274,25 +278,43 @@ func (self *EnclaveTools) prepareSshExec(ctx context.Context, tool string, args 
 	return cmd, nil
 }
 
-// No automatic upgrade to a different role, setting, ACL pin or reach.
+// No automatic upgrade to a different role, setting, right or reach.
 func (self *SshExecTool) current(ctx context.Context) bool {
+	changed, ok := self.changed(ctx)
+	return ok && len(changed) == 0
+}
+
+// What a person's yes to this command rests on that is no longer as it was, or false where the command may not run
+// whatever they say.
+func (self *SshExecTool) changed(ctx context.Context) ([]string, bool) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	file := self.tools.current(ctx)
 	begun := self.request == nil && self.begun.Load()
-	if !self.sameRun(file) || self.tools.commandMatcher(&self.op) == nil {
-		return false
+	if file == nil || self.tools.commandMatcher(&self.op) == nil {
+		return nil, false
+	}
+	if !self.sameRun(file) {
+		if self.request == nil || self.started.Load() {
+			return nil, false
+		}
+		return []string{harnessYesRead}, true
 	}
 	if self.request != nil && len(self.request.Action.GetAuto().GetRules()) == 0 && !self.nativeCommand() {
-		return false
+		return nil, false
 	}
 	v, err := self.tools.disclosure(ctx, self.reach.enclave.Provider)
 	if err != nil || v != self.disclosure {
-		return false
+		return nil, false
 	}
 	view, err := self.route.reach(ctx)
-	return err == nil && view.guest == self.reach.guest && view.sponsor == self.reach.sponsor && view.mode == self.op.egress && view.dials == self.op.dials &&
-		self.samePin(view) && proto.Equal(view.enclave, self.reach.enclave) &&
+	if err != nil {
+		return nil, false
+	}
+	if changed := self.yesChanged(view); 0 < len(changed) {
+		return changed, true
+	}
+	return nil, view.sameReach(self.reach) && view.mode == self.op.egress && view.dials == self.op.dials &&
 		(self.submitted || begun || sshExecOutward(file, view) == (self.request != nil))
 }
 
@@ -316,12 +338,28 @@ func (self *SshExecTool) sameRun(now *RunFile) bool {
 	return sshExecSameRun(self.run, now, self.request == nil && self.begun.Load())
 }
 
-// An approval still being asked is for one configuration, and any later one ends it. A command that needs none, or that
-// started, goes on past a later one: the route refuses each that changed more than the network's repos, and the run's own
-// agent makes one as it starts, which is when its first command runs.
-func (self *SshExecTool) samePin(view *harnessCrossingView) bool {
-	return self.request == nil || self.started.Load() || proto.Equal(view.pin, self.reach.pin)
+// What an approval still being asked rests on that view, a later one, no longer has. A command that needs none, or that
+// started, is held to its reach alone.
+func (self *SshExecTool) yesChanged(view *harnessCrossingView) []string {
+	if self.request == nil || self.started.Load() {
+		return nil
+	}
+	return harnessYesChanged(self.yesFacts(), view.facts())
 }
+
+// The facts of the card this command waits on, its own unless its call parked on an earlier one (harnessYesEffect).
+func (self *SshExecTool) yesFacts() []harnessYesFact {
+	if self.asked != nil {
+		return self.asked
+	}
+	return self.reach.facts()
+}
+
+// See harnessYesEffect.
+func (self *SshExecTool) askedWith(facts []harnessYesFact) { self.asked = facts }
+
+// The same command may be asked for again once its person's yes no longer held (SidecarReaskedEffect).
+func (self *SshExecTool) AsksAgain() bool { return true }
 
 // A nil request means a verified write, never permission to retry.
 func (self *SshExecTool) Approval() *HarnessAuthorizeRequest {
@@ -368,8 +406,15 @@ func sshCommandSpend(ctx context.Context, stored *StoredCanonicalAction, key []b
 // The single reservation may only name this same active call.
 func (self *SshExecTool) Run(ctx context.Context, key []byte) ([]byte, error) {
 	origin, ok := sshCommandSpend(ctx, self.request, key)
-	if !ok || origin.run != self.tools.run || origin.agent != self.tools.agent || origin.device != self.route.target.CallerId || !self.current(ctx) {
+	if !ok || origin.run != self.tools.run || origin.agent != self.tools.agent || origin.device != self.route.target.CallerId {
 		return nil, ErrSidecarEffectNotDone
+	}
+	changed, ok := self.changed(ctx)
+	if !ok {
+		return nil, ErrSidecarEffectNotDone
+	}
+	if 0 < len(changed) {
+		return nil, &harnessYesChangedError{what: changed}
 	}
 	stored, err := self.action()
 	if err != nil || !bytes.Equal(self.request.Bytes, stored.Bytes) {

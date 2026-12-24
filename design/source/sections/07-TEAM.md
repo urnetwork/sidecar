@@ -140,6 +140,8 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
 
 **The last Owner** (owner decision 329). An account deletion is refused while its user is the last Owner of any team: the route answers which team and what to do first, make another member Owner or delete the team; nothing is deleted on the refusal, and the user deletes freely once the team is handed on or gone, so every team stays administrable at the server (inviting, roles, buying, cancelling, deleting) through a person holding the Owner role. Where a deletion proceeds, it deletes the user's `network_member` and `network_idp_identity` rows in its transaction. An Owner lost any other way (a restore that dropped the member row, a user removed outside this route) comes back through the team's own authority: a signed `AdminSet` naming another member Owner reaches the server's role mirror, which writes that member's role; the server never originates a role.
 
+**Changing a role.** An app's Team screen and `ur admin members role <member_id> <role>` show the change from the verified log and sign it on the person's own device once they confirm; api has no route for it and mirrors the role from the entry. A role of the table's first four is given by an `AdminSet` that moves the member and keeps every other list, one of the last three by a `MemberAdmit`, which takes a member out of the `AdminSet` it was in; whichever touches the `AdminSet` is an authority statement of k of n (7.9), so a change with k over 1 is proposed and waits up to 7 days for another Owner or Admin, who reads what it does in their app or with `ur approve <proposal_id>` and cosigns exactly that: a proposal that would do something else at the newest state than the person was shown is read again, never signed. An Owner alone starts a change to who is in the `AdminSet`, the table's "admin set", and any other Owner or Admin may cosign it, as the log counts them; an Owner or Admin gives and takes the last three roles. Nobody changes their own role, the last Owner keeps theirs, and one such change waits at a time, since each `AdminSet` carries the whole set. A threshold the team set stays while the new count allows it, and is otherwise the default. Every signature runs the presence check of 7.9's presence row.
+
 **Removal and deletion (QD-1722).** On 8 December the owner chose “Give a person left with no network a new, empty personal network, and make deletion work by role.”
 
 | Choice or event | What happens |
@@ -187,10 +189,20 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             address, and switches to the Team for this one consent; the browser stays signed in where it was. A no
             joins nothing, and a refusal is shown and signs in nowhere; so is a join that waits for a seat (20.9),
             after which the person signs the device in with ur login, from the Team, and an admin lets it in
-  join      the daemon takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
+  app       an app accepts a link with the person's own sign-in, posting the bearer alone, and keeps the whole link in
+            its device's secret store under one item, urnetwork-sidecar-v1/team-joins, one link a Team, at most 16 and
+            none longer than 30 days, the time the inviting device keeps the join secret past the invite's end: the
+            person's sign-in then goes to the Team, whose own sidecar enrolls next, and the app may stop between any two
+            of these. That enrollment, a child of the app's device client or a daemon's pairing the app hands the link
+            to (5.8), joins by it, and the app erases it once the device is bound. A refused or cut enrollment keeps it,
+            and a store that is locked or fails refuses the enrollment, so no device that holds an invite falls back to
+            trust on first use. The answer says whether the link was kept; where it was not, the person opens it again,
+            which api answers the same. Until the join is approved the app shows its device's safety number, a daemon's
+            read by login.admission for the Team it paired in
+  join      the device takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
             invite's id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a
-            device already enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key
-            are refused. api takes a join only from a lasting, untagged client of the member who accepted that invite,
+            device already enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key or
+            an app's child of its own device client are refused. api takes a join only from a lasting, untagged client of the member who accepted that invite,
             or showed it last, so one person's invite, and the role it names, joins no other's device
   admit     api names the device to the Team's Owners and Admins (5.15). Only the inviting device holds the join
             secret, so it alone verifies the MAC and asks its person, with the new device's safety number, whatever
