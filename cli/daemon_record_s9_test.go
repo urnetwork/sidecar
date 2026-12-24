@@ -48,7 +48,7 @@ func testDaemonS9Recording(t *testing.T, restart bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vaultId := world.memberVault(engines).awaitVault(writer, reader)
+	vaultId := world.awaitVault(engines, writer, reader)
 	alternateId, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
 		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
 	})

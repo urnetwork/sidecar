@@ -2774,7 +2774,8 @@ when      hourly (so each day everything older than 24 h leaves the batches; own
           batches leave NVMe within 26 h, and a small repo's history leaves its parcels within 7 d (move, below),
           except while P0 holds the write budget's bucket empty, when evacuation waits with every class but P0 and
           batches pass 26 h within the hour; it restarts as the P0 storm ends, oldest minute first, while the bucket
-          refills (owner decisions 186, 190; 11.21)
+          refills (owner decisions 186, 190; 11.21); a run passes over at most 1,440 minutes that wait, and a minute
+          that waits only for a preservation hold isn't one of them (owner decision 1279; not joined yet)
 resolve   per batch, GET it whole; per record, Resolve its push id on its ref (11.8): committed at this place ->
           keep; committed at another place -> drop; dead -> drop, deleting of the slots its record lists only
           those whose origin, read by a HEAD after the repo recheck, is that record's statement and whose

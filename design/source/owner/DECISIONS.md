@@ -7996,7 +7996,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: While the service isn't installed, the Linux app shows a banner that says so, and tapping it opens the install wizard. An act that needs the service brings the banner to the front as a dialog, from which the person installs it.
     - It changes how 1230 says why.
     - The lead's reading: without the service nothing asks for a password. The administrator's password is asked once, in the wizard, after the person presses Install. Every other password prompt follows directly on the person's own press, never on an agent's request or on a page that opens.
-    - Not built yet (2026-12-24).
+    - DESIGN-UI.md's D-UI-152 says how. Written, not built and not tested yet (2026-12-24).
 
 1234. **May four finished changes go to the main branch of the Android app?**
     - Statement: the owner chose “Yes, push to main (Recommended)” (2026-12-24). It was for that one push alone.
@@ -8065,9 +8065,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1246. **Is a model call that may already have been paid repeated by itself?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
-    - Answer: Never: not at the same seller, at no other, and not with the person’s own key. The person presses Retry. A run that nobody attends pauses and says why. Calls that surely cost nothing are repeated as before.
-    - It changes the Retry row of DESIGN-COMPUTE.md §7.4.
-    - Not joined yet (2026-12-24).
+    - Answer: Never: not at the same seller, at no other, and not with the person’s own key. The person presses Retry, and is told first that the call may have been paid. Calls that surely cost nothing are repeated as before, and so is a call on a subscription, which isn’t paid by the call. A summary that was lost counts as one that may have been paid.
+    - A run that nobody attends doesn’t end. It keeps its place and its work, gives its work slot back, and holds the question for 7 days: one day in an enclave, or a schedule’s pause limit if that ends sooner. Then it ends as stopped, with its work kept.
+    - It changes the rows Retry and Model failure of DESIGN-COMPUTE.md §7.4, and K-17.
+    - Written, not tested and not joined yet (2026-12-24).
 
 1247. **What does a device do with a word in the policy that it doesn’t know?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -8084,7 +8085,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: The ones that run on the device. The list of these models is filled for this release, for phones and desktops, Gemma 4 first. The engine in the browser comes in a later version.
     - Reason: otherwise that person would have had no model on any plan.
-    - Our store has to hold the files before the release, which is a step of the owner’s. Chutes is charged by the token counts in its answer (1243).
+    - Our api has to serve the files before the release, from config (1278). Chutes is charged by the token counts in its answer (1243).
     - Not finished (2026-12-24).
 
 1250. **Does every way of signing out ask the same question?**
@@ -8229,3 +8230,29 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Yes. An app that was killed while it held a session goes on with that session when it is opened again (DESIGN-COMPUTE.md §7.10). It joins together with the change that closes an agent whole.
     - Written, not joined yet (2026-12-24).
+
+1276. **What does signing out on a computer do to it?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Where the app runs the services itself, on Windows, on Linux and in both Mac apps, Sign out asks the same question as on a phone (1250). The computer then leaves the network, and nothing of the person goes on running there.
+    - Where the person's own installed `ur` runs them, the computer stays in the network. The question says that everything stays here, and how to take the computer out.
+    - It is a condition of the first release, as part of 1250. Not joined yet (2026-12-24).
+
+1277. **Where does a person see and take back what they allowed for good?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and told the owner, who can change it.
+    - Answer: In one list, in every app under Settings, Approvals, and in `ur`. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. No app has such a list today.
+    - “Always finish work in this repository” ends by itself, as its text promises. The core has to hold it to that.
+    - Until the list is there, a key held on this computer (1272) approves only what already has a place to take it back: shared links, schedules and repositories.
+    - It is a condition of the first release. Not built yet (2026-12-24).
+
+1278. **Where do the models that run on a device come from?**
+    - Statement: the owner’s own, 2026-12-24. Asked whether an app may take a model’s file from Hugging Face while our storage lacks it: “the models will be served from our api, and will be versioned in config/all”. Then: “Go ahead and download the models into config now”.
+    - Answer: From our api alone. No app and no `ur` asks Hugging Face for a model’s file.
+    - The files stand in config as a dated version, `all/models/<version>/`, with `manifest.json` and `LICENSE` beside them, and the api serves them from there. That form is the lead’s reading of the owner’s words.
+    - It changes D-INFER-12 and QD-1409 of DESIGN-COMPUTE.md, and where 1249’s files are held.
+    - The code still has the earlier way (2026-12-24).
+
+1279. **What happens when storage moves back to our servers while a legal hold keeps its old copy there?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: The way back waits, with the ordinary answer that the store is busy. It never says why, as 184 asks.
+    - Minutes of the write batches that wait only for a hold don’t count toward the 1,440 waiting minutes that a run of the hourly evacuation passes over, so a hold on one network holds up no other’s.
+    - Moving storage home is switched off today, so nobody meets this yet. Not joined yet (2026-12-24).

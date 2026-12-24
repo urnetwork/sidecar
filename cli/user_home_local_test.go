@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -41,6 +42,9 @@ func TestE2eUserHome1LocalGit(t *testing.T) {
 	if sidecarIds := state.SidecarIds(); len(state.MemberIds()) != 1 || len(sidecarIds) != 1 || sidecarIds[0] != device.Identity().SidecarId {
 		t.Fatalf("the enrolled network has %d members and devices %v, want one member and this device", len(state.MemberIds()), sidecarIds)
 	}
+	// the device makes the member's vault by itself as it stands, which moves the network's log on
+	member := &testMemberVaultWorld{t: t, ctx: ctx, net: world, engines: engines, networkId: networkId, memberId: state.MemberIds()[0], pace: 5, limit: 2 * time.Minute}
+	member.awaitVault(device)
 	repoId, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{
 		Sidecar: device, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_GENERAL,
 	})

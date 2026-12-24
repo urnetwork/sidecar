@@ -20,9 +20,10 @@ type inferAlternate struct {
 }
 
 // Capacity includes the provider's rate refusal. A provider stop or pending
-// provider decision permits the same move. No other refusal authorizes one.
+// provider decision permits the same move. No other refusal authorizes one,
+// and no failure of a call that may have been paid.
 func inferCanFailOver(failure *InferError) bool {
-	if failure == nil {
+	if failure == nil || failure.taken {
 		return false
 	}
 	switch failure.Code {

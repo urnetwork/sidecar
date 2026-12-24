@@ -902,6 +902,20 @@ func (self *Sidecar) resendJoin(ctx context.Context) error {
 	return err
 }
 
+// Records what an invite's link vouches for, the genesis and the log's position when it was made, as this sidecar's
+// anchor: a log that ends below that position, from before a removal, is then refused. As TrustFirstUse, it replaces none.
+func (self *Sidecar) anchorToInvite(fragment *MemberInviteFragment) error {
+	anchor, err := sidecarAnchorOfCredential(&SidecarEnrollCredential{Anchor: fragment.EnrollAnchor()}, nil)
+	if err != nil {
+		return err
+	}
+	secrets, err := self.anchorSecrets()
+	if err != nil {
+		return err
+	}
+	return anchorOnceInSecrets(secrets, anchor)
+}
+
 // How long after a join it goes again, taken being whether api took it.
 func (self *SidecarSettings) memberJoinInterval(taken bool) time.Duration {
 	switch {

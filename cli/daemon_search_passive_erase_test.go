@@ -102,7 +102,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		return len(upkeep.CurrentReaderKeySha256()) != 0, nil
 	})
 
-	vault := world.memberVault(engines).awaitVault(writer)
+	vault := world.awaitVault(engines, writer)
 	writerEvs, err := urDaemonEvsClient(writer)
 	if err != nil {
 		t.Fatal(err)

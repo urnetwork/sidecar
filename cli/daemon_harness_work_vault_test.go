@@ -61,7 +61,7 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	pair := pairs[0]
 	writer, reader := pair.writer, pair.reader
 	writerId := writer.Identity().SidecarId
-	vaultId := world.memberVault(engines).awaitVault(writer, reader)
+	vaultId := world.awaitVault(engines, writer, reader)
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, writer.ConfigFollower().Client().Pin().GetVersion()); err != nil {
 		t.Fatal(err)
 	}

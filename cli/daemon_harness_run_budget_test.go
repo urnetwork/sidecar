@@ -124,7 +124,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 			t.Errorf("the writer did not close: %v", err)
 		}
 	}()
-	world.memberVault(engines).awaitVault(writer)
+	world.awaitVault(engines, writer)
 	// the fixture's sequencer takes the device's signed agent repository declarations, and its record writes directly
 	prepare := func(device *sidecar.Sidecar) {
 		t.Helper()

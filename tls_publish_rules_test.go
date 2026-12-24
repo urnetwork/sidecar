@@ -171,6 +171,17 @@ func TestTlsPublishRulesStateJoinsGrantsPublishesAndTheBlock(t *testing.T) {
 	if string(encoded) != want {
 		t.Errorf("the state\n%s\nwant\n%s", encoded, want)
 	}
+	// paying turned off here says so until api ended what visitors agreed to, and only then
+	for _, pending := range []bool{true, false} {
+		backend.published[0].ChargesToEnd = pending
+		state, err := tlsSignInStateOf(backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.Endpoints[0].ChargesPending != pending || state.Endpoints[1].ChargesPending {
+			t.Errorf("with charges to end %t: %+v, %+v", pending, state.Endpoints[0], state.Endpoints[1])
+		}
+	}
 	// no compiled head: every endpoint's default, no invite
 	backend.localPolicy = nil
 	backend.writer = false
