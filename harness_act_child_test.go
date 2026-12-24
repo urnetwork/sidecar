@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -511,13 +512,36 @@ func (self *testActWorld) succeed(child HarnessAgent) {
 		self.t.Fatal(err)
 	}
 	successor, named := self.keeper.(*harnessAgent), &harnessOpenAct{id: child.Run().Id(), isChild: true, began: time.UnixMilli(1000), evidence: testActNoResult}
-	known := (&SessionContinue{harness: successor.harness}).childActs(self.t.Context(), named, nil)
+	known := (&SessionContinue{harness: successor.harness}).childActs(self.t.Context(), named, nil, nil)
 	if known.isRead || !known.mayDoMore {
 		self.t.Fatalf("the child is here and at work, and this is known of it: %+v", known)
 	}
 	named.mayDoMore = known.mayDoMore
 	if err := successor.carryActs(self.t.Context(), []*harnessOpenAct{named}); err != nil {
 		self.t.Fatal(err)
+	}
+}
+
+// The agent that went on hears nothing of what the child does just then either, and the child's own calls are no question to itself.
+func TestHarnessChildHereIsAskedAboutWhatItDoesNow(t *testing.T) {
+	world := newTestActWorld(t)
+	child := world.launch("helper")
+	world.succeed(child)
+	sha256 := world.approval.mailAction(testActTo).PayloadSha256()
+	looked := 0
+	world.tool.setAfter(func() {
+		looked += 1
+		open, isOwn := world.keeper.(*harnessAgent).openActFor(t.Context(), SidecarActionMail, sha256[:])
+		if open == nil || isOwn || open.evidence != testActNoResult || !bytes.Equal(open.sha256, sha256[:]) {
+			t.Errorf("the mail is going out, and the successor is told %+v", open)
+		}
+		if open, _ := child.(*harnessAgent).openActFor(t.Context(), SidecarActionMail, sha256[:]); open != nil {
+			t.Errorf("the child is told %+v of its own mail", open)
+		}
+	})
+	world.askOf(child, testActTo)
+	if looked != 1 {
+		t.Fatalf("looked %d times, want once", looked)
 	}
 }
 
@@ -629,8 +653,8 @@ func TestHarnessClosedChildLeavesItsOpenActs(t *testing.T) {
 				}
 				marks += 1
 			}
-			if marks != 1 {
-				t.Fatalf("%d marks name the child, want 1", marks)
+			if marks != 2 {
+				t.Fatalf("%d marks name the child, want one before its act and one as it closed", marks)
 			}
 			evidence := testActUncertain
 			if c.isErased {

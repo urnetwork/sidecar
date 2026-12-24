@@ -646,13 +646,14 @@ func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinue
 }
 
 // What a child of the run left open. One that is open here says so itself, and nothing says what it did to a run that goes on.
-func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAct, open func(runId Id) (*SessionRunView, error)) *harnessChildActs {
+func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAct, isSent func(runId Id) bool,
+	open func(runId Id) (*SessionRunView, error)) *harnessChildActs {
 	if self.harness != nil && self.harness.hasRun(child.id) {
 		return &harnessChildActs{isHere: true, mayDoMore: true}
 	}
 	// the claim first: a device that gave the session up has written all of it
 	known := &harnessChildActs{mayDoMore: self.available.mayAct(ctx, child.id, child.deviceId)}
-	known.isUnread = self.harness != nil && !self.harness.isSent(ctx, child.id)
+	known.isUnread = !isSent(child.id)
 	view, err := open(child.id)
 	if err != nil {
 		known.isUnread = known.isUnread || !harnessRecordGone(err)
@@ -795,7 +796,11 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 			plan.PreviousModelHere = err == nil
 		}
 	}
-	work.acts = sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return self.childActs(ctx, child, open) })
+	isSent := func(runId Id) bool { return true }
+	if self.harness != nil {
+		isSent = self.harness.sending(ctx)
+	}
+	work.acts = sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return self.childActs(ctx, child, isSent, open) })
 	if act != SessionContinueActContinue && self.available.mayAct(ctx, plan.RunId, plan.WriterSidecarId) {
 		// the agent of a fork, or of a clone, knows as little of what that device did since
 		work.acts = append(work.acts, &harnessOpenAct{id: NewId(), deviceId: plan.WriterSidecarId,

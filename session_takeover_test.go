@@ -315,6 +315,7 @@ func TestSessionAsksAboutASilentDeviceUntilToldNotTo(t *testing.T) {
 // has a result.
 func TestSessionTakenOverAsksAboutAChildsActs(t *testing.T) {
 	const noResult = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	const isDone = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE
 	for _, stays := range []bool{false, true} {
 		func() {
 			t.Log("the act's result is in the record", stays)
@@ -347,34 +348,35 @@ func TestSessionTakenOverAsksAboutAChildsActs(t *testing.T) {
 				t.Fatalf("the laptop's record: %v", err)
 			}
 			phone.ask(phone.take(agent.Run().Id(), sidecar.Id{}), "Is it done?")
-			if stays {
-				if act.done() != 2 || len(phone.gate.Requests()) != 0 {
-					t.Fatalf("%d acts, %d requests: nothing is open, so the grant covers it", act.done(), len(phone.gate.Requests()))
-				}
-				return
-			}
 			if act.done() != 1 {
 				t.Fatalf("%d acts, and nobody was asked", act.done())
 			}
-			phone.wantAsked(laptop.device.sidecarId, noResult, true)
+			evidence := noResult
+			if stays {
+				// the child didn't close, so its agent didn't hear of it
+				evidence = isDone
+			}
+			phone.wantAsked(laptop.device.sidecarId, evidence, true)
 		}()
 	}
 }
 
 // The laptop's agent was closed, so its session was given up, and its child works on there. The child's record says that its act is done, which
-// nobody told the phone's agent, so that one acts on no standing grant: while the laptop has the child, once it gives the child up, and after
-// the person wanted no more questions about the laptop.
+// nobody told the phone's agent, so that one acts on no standing grant: while the laptop has the child, once it gives the child up, where the
+// child had closed before the phone went on, and after the person wanted no more questions about the laptop.
 func TestSessionTakenOverAsksAboutAChildThatWorksOn(t *testing.T) {
 	const isDone = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE
 	for _, c := range []struct {
-		name string
-		then func(phone *testSessionActHost, agent sidecar.HarnessAgent) error
+		name     string
+		isClosed bool
+		then     func(phone *testSessionActHost, agent sidecar.HarnessAgent) error
 	}{
 		{name: "the laptop has the child", then: func(phone *testSessionActHost, agent sidecar.HarnessAgent) error { return nil }},
 		{name: "the laptop gave the child up", then: func(phone *testSessionActHost, agent sidecar.HarnessAgent) error {
 			phone.continues.SetSilentHolderForTest(sidecar.Id{})
 			return nil
 		}},
+		{name: "the child closed before", isClosed: true, then: func(phone *testSessionActHost, agent sidecar.HarnessAgent) error { return nil }},
 		{name: "the person wants no more questions", then: func(phone *testSessionActHost, agent sidecar.HarnessAgent) error {
 			return phone.harness.StopAskingAwayActs(t.Context(), agent.Id())
 		}},
@@ -395,13 +397,18 @@ func TestSessionTakenOverAsksAboutAChildThatWorksOn(t *testing.T) {
 			}
 			laptop.ask(child, "Make the alias ada.")
 			agent.Close()
+			silentId := laptop.device.sidecarId
+			if c.isClosed {
+				child.Close()
+				silentId = sidecar.Id{}
+			}
 			if act.done() != 1 {
 				t.Fatalf("the child did %d acts", act.done())
 			}
 			if err := laptop.record.Flush(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			onPhone := phone.take(agent.Run().Id(), laptop.device.sidecarId, child.Run().Id())
+			onPhone := phone.take(agent.Run().Id(), silentId, child.Run().Id())
 			if err := c.then(phone, onPhone); err != nil {
 				t.Fatal(err)
 			}
