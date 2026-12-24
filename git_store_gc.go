@@ -225,7 +225,7 @@ func (self *GitStore) dropLoose(oids []EvsGitOid) error {
 // The objects of a pack, in its index's order, each with where it stands. The index's count is its word alone, a
 // container's among them, so nothing is allocated by it.
 func (self *GitStore) packObjects(pack *gitPack) ([]gitPackIndexRow, error) {
-	index := pack.indexReader(self.settings.PackIndexCacheByteCount)
+	index := self.packs.indexReader(pack)
 	rows := []gitPackIndexRow{}
 	for at := range pack.count {
 		oid, err := pack.oidAt(index, at)
