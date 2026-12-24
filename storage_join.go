@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Community's network store, found and joined (STORAGE-814 T44; D-TEAM-35, D-TEAM-37; §7.9's discover and join rows,
 // §11.13.1's join row, §5.6's safety row, FS-129). An Owner designates the store indexer (DesignateIndexerSidecar,

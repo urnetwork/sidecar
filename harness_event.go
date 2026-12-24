@@ -138,6 +138,7 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventJobUpdate:        {origin: harnessEventOriginSidecar},
 	HarnessEventJobEnd:           {origin: harnessEventOriginSidecar},
 	HarnessEventLoop:             {origin: harnessEventOriginSidecar},
+	HarnessEventProviderOnce:     {origin: harnessEventOriginSidecar},
 }
 
 // Registers a card another area owns (thread_message, mail_summary, calendar_event, connection, enclave_status,

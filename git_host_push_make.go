@@ -66,13 +66,14 @@ type gitHostPushMaker struct {
 	defaultRef string
 	// the commits of the host's refs that are here, and its default branch's where it is
 	listed        []EvsGitOid
+	seen          map[EvsGitOid]bool
 	defaultCommit *EvsGitOid
 }
 
 // The push asked for, against what the host listed, nil where the host has it all already. read names the outside
 // repositories the session has opened.
 func (self *GitRepository) makeHostPush(ctx context.Context, name string, ask *gitHostPushAsk, listed *gitHostRefs, read []string) (*GitHostPush, error) {
-	maker := &gitHostPushMaker{repository: self, settings: self.host.open.Settings, source: newGitPushSource(self.objects), defaultRef: ask.DefaultRef}
+	maker := &gitHostPushMaker{repository: self, seen: map[EvsGitOid]bool{}, settings: self.host.open.Settings, source: newGitPushSource(self.objects), defaultRef: ask.DefaultRef}
 	if err := maker.see(ctx, listed); err != nil {
 		return nil, err
 	}
@@ -114,7 +115,8 @@ func (self *gitHostPushMaker) see(ctx context.Context, listed *gitHostRefs) erro
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(self.listed, commit) {
+		if !self.seen[commit] {
+			self.seen[commit] = true
 			self.listed = append(self.listed, commit)
 		}
 		if ref.Name == self.defaultRef {
@@ -337,7 +339,7 @@ func (self *GitRepository) prepareHostPush(ctx context.Context, push *GitHostPus
 
 // Writes the pack an approved push sends: what the host's refs, as they are listed now, don't have.
 func (self *GitRepository) writeHostPack(ctx context.Context, push *GitHostPush, listed *gitHostRefs, out io.Writer) error {
-	maker := &gitHostPushMaker{repository: self, settings: self.host.open.Settings, source: newGitPushSource(self.objects)}
+	maker := &gitHostPushMaker{repository: self, seen: map[EvsGitOid]bool{}, settings: self.host.open.Settings, source: newGitPushSource(self.objects)}
 	if err := maker.see(ctx, listed); err != nil {
 		return err
 	}

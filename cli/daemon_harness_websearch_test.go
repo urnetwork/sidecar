@@ -52,7 +52,10 @@ func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
 	}
 
 	clock := world.net.Clock()
-	processes := sidecartest.NewFakeProcessTable(clock)
+	processes, err := sidecartest.NewFakeProcessTableOfThisProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
 	harness := sidecartest.NewFakeHarness(processes, 1, kind, project, nil)
 	processes.SpawnPid(os.Getpid(), harness.Process().Identity.Pid, "ur")
 	fixture := &harnessSearchFixture{}

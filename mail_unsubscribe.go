@@ -267,6 +267,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		return nil, ErrMailUnsubscribeTarget
 	}
 	post := func(ctx context.Context) (int, error) {
+		defer self.noteUnsubscribing()()
 		// A B19 request is a standalone job. The wizard owns the job it
 		// passed in. Neither spends an approval until the gate runs the effect.
 		now := self.clock.Now()
@@ -667,6 +668,20 @@ func mailUnsubscribeAction(repoId Id, ref MailMessageRef, prepared *mailUnsubscr
 		Host:       prepared.host,
 		Url:        prepared.target.String(),
 	})
+}
+
+// Notes one request on its way until the answer is called: the first try, once the person's approval spends, and each
+// later one of the same approval.
+func (self *MailClient) noteUnsubscribing() (ended func()) {
+	self.unsubscribing.Update(func(noted MailUnsubscribing) MailUnsubscribing {
+		return MailUnsubscribing{Running: noted.Running + 1, Started: noted.Started + 1}
+	})
+	return func() {
+		self.unsubscribing.Update(func(noted MailUnsubscribing) MailUnsubscribing {
+			noted.Running -= 1
+			return noted
+		})
+	}
 }
 
 // Kind 30's effect for one call: the POST, once under its key.

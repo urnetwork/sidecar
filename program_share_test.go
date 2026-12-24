@@ -18,6 +18,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -550,7 +551,7 @@ func TestShareRefusedUnderOff(t *testing.T) {
 	}
 	// approved, and the policy turns off between the gate's door and the effect: the effect writes nothing
 	world.policy = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE
-	turnOff := &testShareOffGate{world: world, next: &testShareGate{approvalId: world.gate.approvalId, approved: true}}
+	turnOff := &testSharePolicyGate{world: world, policy: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF, next: &testShareGate{approvalId: world.gate.approvalId, approved: true}}
 	offShares, err := sidecar.NewProgramShares(&sidecar.ProgramSharesArgs{
 		Record: func() (*sidecar.SidecarRecord, error) { return world.record, nil }, Authorize: turnOff.authorize, Source: world.source,
 		Policy: func() (protocol.ProgramsShareMode, error) { return world.policy, world.policyErr }, Clock: world.records.clock,
@@ -570,16 +571,279 @@ func TestShareRefusedUnderOff(t *testing.T) {
 	}
 }
 
-// A gate whose door passes kind 28 and then the policy turns off before its effect runs.
-type testShareOffGate struct {
-	world *testShareWorld
-	next  *testShareGate
+// A gate whose door passes kind 28 and then the policy turns to policy before its effect runs.
+type testSharePolicyGate struct {
+	world  *testShareWorld
+	policy protocol.ProgramsShareMode
+	next   *testShareGate
 }
 
-// Turns the world's policy off, then answers as next.
-func (self *testShareOffGate) authorize(ctx context.Context, action *sidecar.SidecarAction, decision *bridge.Signed) error {
-	self.world.policy = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF
+// Turns the world's policy, then answers as next.
+func (self *testSharePolicyGate) authorize(ctx context.Context, action *sidecar.SidecarAction, decision *bridge.Signed) error {
+	self.world.policy = self.policy
 	return self.next.authorize(ctx, action, decision)
+}
+
+// The review of the world's program for any URnetwork account, which must build.
+func (self *testShareWorld) reviewWide() *sidecar.ProgramShareReview {
+	self.t.Helper()
+	sheet, err := self.shares.Review(self.t.Context(), &sidecar.ProgramShareArgs{ProgramId: self.program.Id, Audience: sidecar.ProgramShareAudienceNameAnyone}, true)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return sheet
+}
+
+// The world's one share as this device lists it and as a serving device reads it: whom it is for, whom its page signs in
+// now, and its version.
+func (self *testShareWorld) requireShare(label string, audience string, audienceNow string) sidecar.Id {
+	self.t.Helper()
+	views, err := self.shares.Shares(self.t.Context(), self.program.Id)
+	if err != nil || len(views) != 1 || views[0].Audience != audience || views[0].AudienceNow != audienceNow {
+		self.t.Fatalf("%s, the shares listed: %+v, %v", label, views, err)
+	}
+	served, err := self.store.CommunityShares(self.t.Context())
+	want := sidecar.ProgramShareAudienceTeam
+	if audience == sidecar.ProgramShareAudienceNameAnyone {
+		want = sidecar.ProgramShareAudienceAnyone
+	}
+	if err != nil || len(served.Shares) != 1 || served.Shares[0].Audience != want || served.Shares[0].EntryId != views[0].EntryId {
+		self.t.Fatalf("%s, the shares served: %+v, %v", label, served, err)
+	}
+	return views[0].EntryId
+}
+
+// A device of the same member beside this one, over the same vault, with the world's program and policy.
+func (self *testShareWorld) peer() *testShareWorld {
+	self.t.Helper()
+	peer := *self
+	peer.device = self.records.device(true)
+	peer.record = peer.device.open()
+	peer.store = testOpenProgramStore(self.t, peer.record)
+	peer.open()
+	return &peer
+}
+
+// The person picks whom a share is for, the network's members unless they pick any URnetwork account: the card names it
+// in full words with what a stranger reads, and the version holds what the card named. programs.share is the upper limit
+// at the review, at Share and at the effect, and what the page signs in follows it both ways while the share stays.
+func TestShareTakesTheAudienceThePersonPicked(t *testing.T) {
+	const anyone, team = sidecar.ProgramShareAudienceNameAnyone, sidecar.ProgramShareAudienceNameTeam
+	world := newTestShareWorld(t)
+	members := world.review()
+	if members.Audience != team || !slices.Equal(members.Audiences, []string{team, anyone}) || len(members.StrangerLines) != 0 {
+		t.Fatalf("a review that names no audience: %+v", members)
+	}
+	sheet := world.reviewWide()
+	if sheet.Audience != anyone || !slices.Equal(sheet.Audiences, []string{team, anyone}) || len(sheet.StrangerLines) == 0 {
+		t.Fatalf("the review for any account: %+v", sheet)
+	}
+	for _, line := range append([]string{"Anyone signed in with a URnetwork account, in any network, sees the graph and the file"}, sheet.StrangerLines...) {
+		if !slices.Contains(sheet.Lines, line) {
+			t.Errorf("the card lacks %q: %q", line, sheet.Lines)
+		}
+	}
+	if _, err := world.shares.Review(t.Context(), &sidecar.ProgramShareArgs{ProgramId: world.program.Id, Audience: "everyone"}, true); !errors.Is(err, sidecar.ErrProgramShareAudienceUnknown) {
+		t.Errorf("an audience that is none: %v", err)
+	}
+
+	result := world.approve(sheet)
+	action, err := sidecar.ParseProgramShareAction(world.gate.presented[0].Canonical, nil)
+	if err != nil || action.Audience != sidecar.ProgramShareAudienceAnyone {
+		t.Fatalf("the approval's audience: %+v, %v", action, err)
+	}
+	entries, bodies := world.versions()
+	if len(bodies) != 1 || bodies[0].GetAudience() != sidecar.ProgramShareAudienceAnyone || len(entries[0].Header.Header.GetActionId()) == 0 {
+		t.Fatalf("the version: %v", bodies)
+	}
+	if entryId := world.requireShare("under anyone", anyone, anyone); entryId != *result.EntryId {
+		t.Errorf("listed by version %s, not %s", entryId, result.EntryId)
+	}
+	world.policy = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM
+	world.requireShare("under team", anyone, team)
+	world.policy = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF
+	world.requireShare("under off", anyone, "")
+	world.policy, world.policyErr = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, sidecar.ErrComputePolicyUnread
+	world.requireShare("with the setting unread", anyone, "")
+	world.policyErr = nil
+	world.requireShare("under anyone again", anyone, anyone)
+
+	// under team only the members are offered, and nothing wider gets through at any step
+	held := world.reviewWide()
+	presented := len(world.gate.presented)
+	world.policy = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM
+	if _, err := world.shares.Review(t.Context(), &sidecar.ProgramShareArgs{ProgramId: world.program.Id, Audience: anyone}, true); !errors.Is(err, sidecar.ErrProgramShareMembersOnly) {
+		t.Errorf("a review for any account under team: %v", err)
+	}
+	if sheet := world.review(); !slices.Equal(sheet.Audiences, []string{team}) {
+		t.Errorf("under team a share may take %v", sheet.Audiences)
+	}
+	if _, err := world.shares.Share(t.Context(), held.ReviewId, true); !errors.Is(err, sidecar.ErrProgramShareMembersOnly) || len(world.gate.presented) != presented {
+		t.Errorf("a share for any account under team: %v, %d presented", err, len(world.gate.presented)-presented)
+	}
+	world.policy = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE
+	turned := &testSharePolicyGate{world: world, policy: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM,
+		next: &testShareGate{approvalId: sidecar.NewId(), approved: true}}
+	shares, err := sidecar.NewProgramShares(&sidecar.ProgramSharesArgs{
+		Record: func() (*sidecar.SidecarRecord, error) { return world.record, nil }, Authorize: turned.authorize, Source: world.source,
+		Policy: func() (protocol.ProgramsShareMode, error) { return world.policy, world.policyErr }, Clock: world.records.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := shares.Review(t.Context(), &sidecar.ProgramShareArgs{ProgramId: world.program.Id, Audience: anyone}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shares.Share(t.Context(), late.ReviewId, true); !errors.Is(err, sidecar.ErrSidecarEffectNotDone) || !errors.Is(err, sidecar.ErrProgramShareMembersOnly) {
+		t.Errorf("an effect after the setting turned to team: %v", err)
+	}
+	if _, bodies := world.versions(); len(bodies) != 1 {
+		t.Errorf("%d versions after the refusals", len(bodies))
+	}
+}
+
+// Narrow gives a share to the network's members by the same link: a version over the share's own, the person's act with
+// no approval, that says all the share said but its audience. It is for good: narrowing again writes nothing, and only a
+// new review makes a wider share, with a link of its own.
+func TestShareNarrowsForGood(t *testing.T) {
+	const anyone, team = sidecar.ProgramShareAudienceNameAnyone, sidecar.ProgramShareAudienceNameTeam
+	world := newTestShareWorld(t)
+	shared := world.approve(world.reviewWide())
+	presented := len(world.gate.presented)
+	narrow := world.methods()[sidecar.DaemonMethodProgramShareNarrow]
+	call := func(share string, confirmed bool) (*sidecar.ProgramShareNarrowResult, error) {
+		data, err := json.Marshal(&sidecar.DaemonProgramShareNarrowParams{Share: share})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := narrow.Handler(t.Context(), &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, Params: data, Confirmed: confirmed})
+		if err != nil {
+			return nil, err
+		}
+		return answer.(*sidecar.ProgramShareNarrowResult), nil
+	}
+	if _, err := call(shared.ShareId, false); !errors.Is(err, sidecar.ErrProgramPersonAct) {
+		t.Errorf("an unconfirmed call under a harness: %v", err)
+	}
+	if _, err := call("", true); !errors.Is(err, sidecar.ErrProgramInvalid) {
+		t.Errorf("a call that names no share: %v", err)
+	}
+	if _, err := world.shares.Narrow(t.Context(), shared.ShareId, false); !errors.Is(err, sidecar.ErrProgramConfirmationRequired) {
+		t.Errorf("unconfirmed: %v", err)
+	}
+	unknown, _, _ := sidecar.NewProgramShareId(nil)
+	if _, err := call(unknown, true); !errors.Is(err, sidecar.ErrProgramShareNotFound) {
+		t.Errorf("an unknown share: %v", err)
+	}
+	world.requireShare("before", anyone, anyone)
+
+	if result, err := call(shared.ShareId, true); err != nil || !result.Narrowed || result.ShareId != shared.ShareId {
+		t.Fatalf("the narrowing: %+v, %v", result, err)
+	}
+	entryId := world.requireShare("after", team, team)
+	entries, bodies := world.versions()
+	if len(bodies) != 2 || len(world.gate.presented) != presented {
+		t.Fatalf("%d versions, %d more approvals", len(bodies), len(world.gate.presented)-presented)
+	}
+	for index, body := range bodies {
+		if entries[index].EntryId != entryId {
+			continue
+		}
+		want := proto.Clone(bodies[1-index]).(*protocol.ProgramShareBody)
+		want.Audience, want.Replaces = sidecar.ProgramShareAudienceTeam, shared.EntryId[:]
+		if !proto.Equal(body, want) || len(entries[index].Header.Header.GetActionId()) != 0 {
+			t.Errorf("the narrowing's version: %v", body)
+		}
+	}
+	if result, err := call(shared.ShareId, true); err != nil || result.Narrowed {
+		t.Errorf("narrowed again: %+v, %v", result, err)
+	}
+	if _, bodies := world.versions(); len(bodies) != 2 {
+		t.Errorf("%d versions after a narrowing of nothing", len(bodies))
+	}
+	// wider is another share, by another link
+	wider := world.approve(world.reviewWide())
+	if wider.ShareId == shared.ShareId || wider.Link == shared.Link {
+		t.Error("a wider share took the narrowed one's link")
+	}
+	if _, err := world.shares.Unshare(t.Context(), shared.ShareId, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(shared.ShareId, true); !errors.Is(err, sidecar.ErrProgramShareNotFound) {
+		t.Errorf("a revoked share: %v", err)
+	}
+	// a share the members alone were given has nothing to narrow
+	if _, err := world.shares.Unshare(t.Context(), wider.ShareId, true); err != nil {
+		t.Fatal(err)
+	}
+	members := world.approve(world.review())
+	if result, err := call(members.ShareId, true); err != nil || result.Narrowed {
+		t.Errorf("the members' share: %+v, %v", result, err)
+	}
+	world.requireShare("the members' share", team, team)
+}
+
+// Runs before once, ahead of the next append.
+type testShareAppendInterleave struct {
+	sidecar.RecordStreams
+	once   sync.Once
+	before func()
+}
+
+// See sidecar.RecordStreams.
+func (self *testShareAppendInterleave) Append(ctx context.Context, repoId sidecar.Id, push *sidecar.RecordStreamPush) (*sidecar.RecordStreamCommit, error) {
+	self.once.Do(self.before)
+	return self.RecordStreams.Append(ctx, repoId, push)
+}
+
+// Two of a member's devices each narrow a share before either sees the other's version, which forks its line: both read
+// the same share, still served and for the members, and either ends it.
+func TestShareNarrowedOnTwoDevicesApart(t *testing.T) {
+	const anyone, team = sidecar.ProgramShareAudienceNameAnyone, sidecar.ProgramShareAudienceNameTeam
+	world := newTestShareWorld(t)
+	peer := world.peer()
+	shared := world.approve(world.reviewWide())
+	world.versions()
+	peer.requireShare("on the other device", anyone, anyone)
+
+	var there *sidecar.ProgramShareNarrowResult
+	var thereErr error
+	world.device.tap.RecordStreams = &testShareAppendInterleave{RecordStreams: world.device.tap.RecordStreams, before: func() {
+		there, thereErr = peer.shares.Narrow(t.Context(), shared.ShareId, true)
+	}}
+	here, err := world.shares.Narrow(t.Context(), shared.ShareId, true)
+	if err != nil || !here.Narrowed {
+		t.Fatalf("the narrowing here: %+v, %v", here, err)
+	}
+	_, bodies := world.versions()
+	if thereErr != nil || there == nil || !there.Narrowed {
+		t.Fatalf("the narrowing there: %+v, %v", there, thereErr)
+	}
+	over := 0
+	for _, body := range bodies {
+		if bytes.Equal(body.GetReplaces(), shared.EntryId[:]) && body.GetAudience() == sidecar.ProgramShareAudienceTeam {
+			over++
+		}
+	}
+	if len(bodies) != 3 || over != 2 {
+		t.Fatalf("%d versions, %d of them over the first", len(bodies), over)
+	}
+	if world.requireShare("here", team, team) != peer.requireShare("there", team, team) {
+		t.Error("the two devices read different versions")
+	}
+	if revoked, err := peer.shares.Unshare(t.Context(), shared.ShareId, true); err != nil || !slices.Equal(revoked.Revoked, []string{shared.ShareId}) {
+		t.Fatalf("the revocation: %+v, %v", revoked, err)
+	}
+	peer.versions()
+	for label, device := range map[string]*testShareWorld{"here": world, "there": peer} {
+		if served, err := device.store.CommunityShares(t.Context()); err != nil || len(served.Shares) != 0 {
+			t.Errorf("%s after the revocation: %+v, %v", label, served, err)
+		}
+		if views, err := device.shares.Shares(t.Context(), world.program.Id); err != nil || len(views) != 0 {
+			t.Errorf("%s after the revocation, listed: %+v, %v", label, views, err)
+		}
+	}
 }
 
 // History is off by default and the share carries the manifest alone; asking for it, or for a goal's piece, is refused

@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -151,5 +152,57 @@ func TestApproveCountsTheAdminsWhoSigned(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "approve", signed.String()}); code == urExitOk || len(target.decisions) != 1 {
 		t.Fatalf("one signed already: exit %d, %v", code, target.decisions)
+	}
+}
+
+// A target whose waiting devices say something of themselves.
+type testUrClaimsTarget struct {
+	testUrApprovalsTarget
+	claims map[sidecar.Id]sidecar.SidecarAdmissionClaims
+}
+
+func (self *testUrClaimsTarget) admissionClaims(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]sidecar.SidecarAdmissionClaims {
+	return self.claims
+}
+
+// approvals.list carries what a waiting device says of itself for the app that asks, and nothing for a device of which
+// nothing is known.
+func TestApprovalsListCarriesWhatAWaitingDeviceSays(t *testing.T) {
+	named, mine, unknown := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	target := &testUrClaimsTarget{
+		claims: map[sidecar.Id]sidecar.SidecarAdmissionClaims{
+			named: {DeviceName: "Studio Mac", MemberEmail: "colleague@example.invalid"},
+			mine:  {MemberMine: true},
+		},
+	}
+	for _, approvalId := range []sidecar.Id{named, mine, unknown} {
+		target.items = append(target.items, &sidecar.SidecarApprovalItem{ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmission})
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	client, err := sidecar.DialDaemon(context.Background(), daemon.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	reply := struct {
+		Items []map[string]any `json:"items"`
+	}{}
+	if err := client.Call(context.Background(), urMethodApprovalsList, nil, false, &reply); err != nil || len(reply.Items) != 3 {
+		t.Fatalf("the list: %v %+v", err, reply)
+	}
+	for i, want := range []map[string]any{
+		{"claimed_device_name": "Studio Mac", "claimed_member_email": "colleague@example.invalid"},
+		{"claimed_member_mine": true},
+		{},
+	} {
+		said := map[string]any{}
+		for name, value := range reply.Items[i] {
+			if strings.HasPrefix(name, "claimed_") {
+				said[name] = value
+			}
+		}
+		if !maps.Equal(said, want) {
+			t.Errorf("item %d says %v, want %v", i, said, want)
+		}
 	}
 }

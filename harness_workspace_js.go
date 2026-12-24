@@ -53,6 +53,45 @@ func (self *harnessMemoryWorkspace) closeWorkspace(remove bool) error {
 	return self.Remove()
 }
 
+// Nothing outlives the page, so nobody asks whose it was.
+func (self *harnessMemoryWorkspace) leftBy(session *harnessFolderSession) error {
+	return nil
+}
+
+// The browser keeps nothing.
+type harnessKept struct{}
+
+func (self *harnessKept) close() {}
+
+// The session that leaves a folder.
+type harnessFolderSession struct {
+	RunId   Id
+	AgentId Id
+	Name    string
+	Tainted bool
+}
+
+// See HarnessKept: none here.
+func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
+	return &HarnessKept{Folders: []*HarnessKeptFolder{}}, nil
+}
+
+func (self *Harness) DeleteKeptFolder(ctx context.Context, name string, origin SidecarActOrigin) error {
+	return ErrHarnessKeptNotFound
+}
+
+func (self *Harness) PrepareKeptPush(ctx context.Context, name string, directory string, origin SidecarActOrigin) (*HarnessKeptPush, error) {
+	return nil, ErrHarnessKeptNotFound
+}
+
+func (self *Harness) SendKeptPush(ctx context.Context, name string, directory string, digest string, origin SidecarActOrigin) (*HarnessKeptPush, error) {
+	return nil, ErrHarnessKeptNotFound
+}
+
+func (self *Harness) UnsavedSessionCount(ctx context.Context) (int, error) {
+	return 0, nil
+}
+
 // The browser has no on-disk worktrees.
 func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) error {
 	return self.workspace.Remove()

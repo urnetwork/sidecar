@@ -46,7 +46,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The evs component.
@@ -399,37 +398,17 @@ func (self *MemberReplica) SetPresenceCheck(check SidecarPresenceCheck) {
 	self.presence = check
 }
 
-// A native lifecycle call files the signed act at the installed authority, then waits for the
-// following client to observe it before the EVS route or a subsequent create step consumes it.
+// Files this device's repo statements as the person's: an app's calls are made in its UI.
 func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
-	args.FileStatement = func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-		client := self.Config()
-		if client == nil {
-			return ErrEvsNoConfig
-		}
-		act, err := self.running.newAct(SidecarActConfirmed)
-		if err != nil {
-			return err
-		}
-		if err := act.Add(kind, body); err != nil {
-			return err
-		}
-		self.presenceLock.Lock()
-		check := self.presence
-		self.presenceLock.Unlock()
-		pins, err := act.Run(ctx, check)
-		if err != nil {
-			return err
-		}
-		if len(pins) == 0 {
-			return ErrSidecarActState
-		}
-		if err := client.CatchUp(ctx); err != nil {
-			return err
-		}
-		_, err = client.WaitFor(ctx, pins[len(pins)-1].GetVersion())
-		return err
-	}
+	args.FileStatement = self.running.StatementPoster(&StatementPosterArgs{
+		Config: self.Config,
+		Origin: func(ctx context.Context) SidecarActOrigin { return SidecarActConfirmed },
+		Presence: func() SidecarPresenceCheck {
+			self.presenceLock.Lock()
+			defer self.presenceLock.Unlock()
+			return self.presence
+		},
+	})
 }
 
 // A native host can file the protected private marker when a repo is created, and keeps a write queue where its store

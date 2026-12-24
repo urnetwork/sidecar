@@ -344,7 +344,7 @@ func (self *repository) sidecarHttpMailFindings(t testing.TB) []string {
 	return findings
 }
 
-// §4.4, §18.10: no engine runs in the page Worker, so host_*.go carries !sidecar_http. Read off the
+// §4.4, §18.10: no engine runs in the extension's Worker, so host_*.go carries !sidecar_http. Read off the
 // root package's files as the leg compiles them.
 func (self *repository) hostFileFindings(t testing.TB) []string {
 	t.Helper()

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A local store's lists (§11.13.1's backend row). A list walks directories in key order, and it is whole or it fails.
 //

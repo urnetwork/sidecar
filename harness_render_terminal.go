@@ -306,6 +306,10 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		if event.Decode("cut", &cut) {
 			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
 		}
+	case HarnessEventProviderOnce:
+		if name := event.fields.str("provider"); name != "" {
+			self.noteWithLock(prefix, HarnessSanitizeLine(name)+" · once. Your model settings didn't change.")
+		}
 	case HarnessEventSkeleton:
 		if event.Field("withheld") == nil {
 			self.noteWithLock(prefix, "Skeleton working")

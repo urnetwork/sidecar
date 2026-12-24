@@ -156,6 +156,59 @@ func TestStorageMigrationStoreRefusesIncompleteVerifiedFollow(t *testing.T) {
 	}
 }
 
+// A hosted log names no tip on a page past its end, as a second follow with nothing new reads it. The store then shows
+// the entry this device holds as its newest: a store behind it is refused, and one that moved on meanwhile is read on.
+func TestStorageMigrationStoreRefreshesWhereNothingIsNew(t *testing.T) {
+	network := newTestConfigNetOf(t, "migration quiet network")
+	network.createRepo("migration quiet repo")
+	client := &ConfigClient{clock: &mailTestClock{now: time.UnixMilli(network.timeMs)}}
+	client.configLog.Store(network.log)
+	identity := &SidecarIdentity{
+		NetworkId: network.networkId, SidecarId: network.owner.sidecarId, IdentityPublicKey: network.owner.publicKey(),
+	}
+	tip := network.log.Pin().GetVersion()
+	served := newTestConfigProjection(network)
+	projection := &storageMigrationProjection{reader: served, genesis: bridge.GenesisChain(network.signedGenesis)}
+	read := func() *ConfigProjection {
+		t.Helper()
+		page, err := projection.ReadConfigProjection(t.Context(), tip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	if page := read(); page.Tip != nil || len(page.Entries) != 0 {
+		t.Fatalf("the fixture needs a page past the log's end: %+v", page)
+	}
+	if state, err := projection.verifiedState(client, identity); err != nil || state == nil || served.readCount() != 2 {
+		t.Fatalf("nothing new: %v, %v after %d reads", state, err, served.readCount())
+	}
+
+	served.withhold(tip)
+	read()
+	if _, err := projection.verifiedState(client, identity); !errors.Is(err, ErrConfigClientWithheld) {
+		t.Fatalf("a store behind this device: %v", err)
+	}
+
+	served.withhold(0)
+	moves := 0
+	projection.reader = storageMigrationTestProjection(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		page, err := served.ReadConfigProjection(ctx, after)
+		if after == tip && moves == 0 {
+			moves += 1
+			network.createRepo("migration quiet repo made meanwhile")
+			served.publish(network)
+		}
+		return page, err
+	})
+	if page := read(); len(page.Entries) != 1 {
+		t.Fatalf("an entry between the two reads: %d entries", len(page.Entries))
+	}
+	if state, err := projection.verifiedState(client, identity); err != nil || state.Pin().GetVersion() != tip+1 {
+		t.Fatalf("the entry between the two reads: %v", err)
+	}
+}
+
 func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
 	network := newTestConfigNetOf(t, "migration signing-key lookup")
 	reader := storageMigrationTestProjection(func(context.Context, uint64) (*ConfigProjection, error) {

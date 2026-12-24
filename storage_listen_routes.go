@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // evs/store's access matrix (§11.13.1's caller rows, D-EVS-74; STORAGE-814 section 3) and the Sidecar's own routes on
 // it. The service's route table applies it on every request after classifying the caller at the store's tip

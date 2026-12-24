@@ -52,12 +52,20 @@ type sshEnclaveInstance struct {
 	bootstrap   []byte
 	keys        *protocol.EnclavePublicKeys
 	result      *protocol.AttestationResult
+	// A room at a provider that shows no evidence of its own (Cathedral as offered, QD-1632): result is nil and no
+	// session asks for evidence, since there is none to give. What identifies the host is its key alone, which must be
+	// both the one the sponsor's device saved as it provisioned the room and the one the incarnation registered. Set from
+	// the sponsor's own signed settings, or by the room's guest of itself, never from what a peer says.
+	room bool
 }
 
 // Validate the same admission, measured image, provider, key set and
 // bootstrap saved at provisioning. Never treat a newer settings file
 // or the SSH peer's own claim as proof of this host.
 func (self *sshEnclaveInstance) check(limits *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
+	if self != nil && self.room {
+		return self.checkRoom(limits)
+	}
 	if self == nil || self.id == (Id{}) || self.network == (Id{}) || self.device == (Id{}) || self.incarnation == 0 ||
 		self.keys == nil || self.result == nil || self.result.GetProvider() == "" || self.result.GetProvider() == EnclaveProviderCathedral ||
 		self.result.GetScheme() != string(AttestSchemeEnclave) || !enclaveNoUnknownFields(self.result) {
@@ -76,11 +84,27 @@ func (self *sshEnclaveInstance) check(limits *EnclaveFormatSettings) (*protocol.
 	return bootstrap, nil
 }
 
+// The same admission, key set and bootstrap of a room that shows no evidence. It holds no attestation, and none may be
+// attached to it.
+func (self *sshEnclaveInstance) checkRoom(limits *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
+	if self.id == (Id{}) || self.network == (Id{}) || self.device == (Id{}) || self.incarnation == 0 || self.result != nil ||
+		enclavePublicKeysCheck(self.keys) != nil {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	bootstrap, err := ParseEnclaveBootstrap(self.bootstrap, limits)
+	if err != nil || bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS || bootstrap.GetCloud() != "" ||
+		!bytes.Equal(bootstrap.GetNetworkId(), self.network[:]) || !bytes.Equal(bootstrap.GetEnclaveId(), self.id[:]) ||
+		bootstrap.GetIncarnation() != self.incarnation {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	return bootstrap, nil
+}
+
 // Check the original image again against current policy. The TEE's
 // report data must cover this caller's nonce and this exchange hash.
 // No session verification leaves a pass for a later connection.
 func (self *EnclaveVerifier) verifySshSession(ctx context.Context, host *sshEnclaveInstance, nonce, exchange, body []byte) error {
-	if self == nil || self.attest == nil || self.policy == nil || ctx.Err() != nil || len(exchange) == 0 ||
+	if self == nil || self.attest == nil || self.policy == nil || ctx.Err() != nil || len(exchange) == 0 || host == nil || host.room ||
 		CheckEnclaveEvidenceRequest(&protocol.EnclaveEvidenceRequest{Nonce: nonce}, self.formats) != nil || self.spent(nonce) {
 		return ErrEnclaveEvidenceInvalid
 	}

@@ -23,6 +23,7 @@
 //	agents.watch  a long poll of the person's view (agents_person.go): the messages after the caller's cursor, and
 //	              whether the cards, statuses or summaries changed, waiting up to SkillSettings.DaemonWatchWait; one
 //	              person's watch a network runs while any caller polls, closed once none has for twice that wait
+//	agents.working  whether an agent is at work on any of the member's devices (agents_working_daemon.go)
 //
 // A caller the daemon cannot read the ancestry of is under a harness, the closed reading. ur native-host relays none of
 // these.
@@ -201,6 +202,7 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 	}
 	hub := newDaemonAgentsHub()
 	return []*DaemonMethod{
+		newDaemonAgentsWorkingHub().method(),
 		{
 			Name:    DaemonMethodAgentsList,
 			Network: true,
