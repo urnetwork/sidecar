@@ -2,9 +2,10 @@
 
 // The idle rule and indexer retirement (§5.8, §7.9, D-CORE-9, D-TEAM-27, owner decision 150; CORE-M2-09). An
 // auto-spawned daemon exits once idle, unless something keeps it up: a hosted Sidecar's component that serves, mail,
-// sockets or bridge, which it asks through the optional SidecarActiveComponent, never a list of names, a socket forward
-// or a live share the daemon holds itself, or a hosted device the network stands as an indexer (§7.9's IndexerSet). An
-// indexer runs from its unit, which `ur indexer add` installs if absent, and a unit-run daemon never idles out at all.
+// sockets, bridge or the keeper an enclave names (daemon_enclave_keeper.go), which it asks through the optional
+// SidecarActiveComponent, never a list of names, a socket forward or a live share the daemon holds itself, or a hosted
+// device the network stands as an indexer (§7.9's IndexerSet). An indexer runs from its unit, which `ur indexer add`
+// installs if absent, and a unit-run daemon never idles out at all.
 //
 // The same rule, and the same local requests, say when the instance's keychain locks itself (ServeKeychain; owner
 // decision 284).
