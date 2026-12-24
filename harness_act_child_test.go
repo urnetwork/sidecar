@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -96,7 +97,8 @@ func TestHarnessChildsRecordedActHoldsNothingUp(t *testing.T) {
 	world.wantNobodyAsked("nothing was open")
 }
 
-// A child closes after an act that nobody knows the end of. The act stays open in the session, after a restart too.
+// A child closes after an act that nobody knows the end of. The act stays open in the session, and is known to the byte until a restart. The
+// root agent's record only names the child: nothing there says what the act was, so nothing is left of it once the child's own is erased.
 func TestHarnessClosedChildLeavesItsOpenActs(t *testing.T) {
 	for _, isRestart := range []bool{false, true} {
 		func() {
@@ -107,14 +109,54 @@ func TestHarnessClosedChildLeavesItsOpenActs(t *testing.T) {
 			world.askOf(child, testActTo)
 			world.approval.effect.setAnswer(nil)
 			child.Close()
+			nodes, _ := (&harnessTestRunReader{journal: world.journal}).Nodes(t.Context(), world.runId())
+			marks := 0
+			for _, node := range nodes {
+				if !harnessIsActEntry(node.Entry) {
+					continue
+				}
+				mark := &harnessActMark{}
+				if err := json.Unmarshal(node.Entry.Field("data"), mark); err != nil || mark.State != harnessActChild || mark.Kind != 0 || mark.Sha256 != nil {
+					t.Fatalf("the root agent's record says of the child's act: %+v, %v", mark, err)
+				}
+				marks += 1
+			}
+			if marks != 1 {
+				t.Fatalf("%d marks name the child, want 1", marks)
+			}
+			evidence := testActUncertain
 			if isRestart {
 				world.restart()
+				evidence = testActNoResult
 			}
 			sent := world.sent()
 			world.ask(testActTo)
 			world.wantSent(sent, "nobody has decided")
-			world.wantSettledBy(world.wantAsked(testActUncertain, true), world.keeper)
+			world.wantSettledBy(world.wantAsked(evidence, !isRestart), world.keeper)
 		}()
+	}
+}
+
+// A child acts for the first time after its root agent closed, so no record can name it any more. The person is asked once, and then the
+// standing grant counts.
+func TestHarnessChildOfAClosedAgentAsksOnce(t *testing.T) {
+	world := newTestActWorld(t)
+	child := world.launch("helper")
+	world.keeper.Close()
+	world.askOf(child, testActTo)
+	world.wantSent(0, "nobody has decided")
+	requests := world.requests()
+	if len(requests) != 1 || requests[0].Request.GetEarlier() != nil {
+		t.Fatalf("%d requests, want one that names no earlier act", len(requests))
+	}
+	world.router.script(harnessTextCall("It went out."))
+	world.approve(requests[0])
+	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
+	world.idleOf(child)
+	world.askOf(child, "bob@example.test")
+	world.wantSent(2, "after the person was asked once")
+	if count := len(world.requests()); count != 1 {
+		t.Fatalf("%d requests in all, want 1", count)
 	}
 }
 

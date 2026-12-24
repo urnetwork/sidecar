@@ -212,6 +212,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			return nil, ErrSessionActionWaits
 		}
 		action.earlier = step.look()
+		action.asksPerson = step.asksPerson
 		err := self.gate.Authorize(ctx, action, nil)
 		step.end(ctx, action.Outcome)
 		pending := &ApprovalPendingError{}
