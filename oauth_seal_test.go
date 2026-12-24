@@ -208,6 +208,13 @@ func (self *testDeviceSealWorld) withdraw(memberId Id, device Id) {
 	self.consentIds[memberId] = slices.DeleteFunc(self.consentIds[memberId], func(listed Id) bool { return listed == device })
 }
 
+// Puts device back among memberId's consented devices: approved again.
+func (self *testDeviceSealWorld) consent(memberId Id, device Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.consentIds[memberId] = append(self.consentIds[memberId], device)
+}
+
 // A new owner-bound secret repo of memberId's.
 func (self *testDeviceSealWorld) newRepo(memberId Id) Id {
 	repoId := NewId()

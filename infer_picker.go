@@ -59,6 +59,9 @@ type InferPicker struct {
 	Rows            []*InferPickerRow `json:"rows"`
 }
 
+// The group of the models a person picked for their own provider keys (DESIGN-THIRD-PASS §56.5).
+const inferPickerKeysGroup = "Your keys"
+
 // Return only a row that actually appears under the current filter.
 func (self *InferPicker) Entry(id string) *InferPickerRow {
 	for _, row := range self.Rows {
@@ -111,6 +114,11 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 			name, company = "Grok", "xAI"
 		}
 		return "Your plans", company + " sees it", "On your " + name + " plan"
+	case "key":
+		if entry.Key == nil {
+			return inferPickerKeysGroup, entry.Provider + " sees it", "On your own key · price unknown"
+		}
+		return inferPickerKeysGroup, entry.Key.Reader + " sees it", "On " + entry.Key.Name + " · " + entry.Key.Price.words()
 	case "direct":
 		return "Providers that see your work", entry.Provider + " sees it", tokenPrice
 	default:
@@ -127,10 +135,12 @@ func inferPickerGroup(group string) int {
 		return 1
 	case "Your plans":
 		return 2
-	case "Providers that see your work":
+	case inferPickerKeysGroup:
 		return 3
-	default:
+	case "Providers that see your work":
 		return 4
+	default:
+		return 5
 	}
 }
 

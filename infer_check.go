@@ -247,7 +247,12 @@ type inferSourceChecker struct {
 	sources  *InferCheckSources
 	// why the sources do not serve: an installer failed or two set one source
 	sourcesErr error
+	// the route of the person's own provider keys, bound as the router is assembled; nil for none
+	keyPath *providerKeyPath
 }
+
+// The context key of a list that is read for one model a caller named, rather than shown.
+type inferCheckNamedKey struct{}
 
 // The checks for sidecar's router: the policy and its gate and the person's models key wired here, the rest from the
 // registered installers.
@@ -316,6 +321,9 @@ func inferRefused(call *InferCall, rule string, format string, a ...any) *InferE
 func (self *inferSourceChecker) check(ctx context.Context, call *InferCall, selectionBound bool) error {
 	if call.Entry.Kind == InferCatalogKindPlan {
 		return self.checkPlan(ctx, call)
+	}
+	if call.Entry.Kind == InferCatalogKindKey {
+		return self.checkKey(ctx, call)
 	}
 	local := call.Entry.Kind == InferCatalogKindLocal
 	facts := self.read(ctx, !local)
@@ -609,7 +617,7 @@ func inferCatalogEntryKey(entry *InferCatalogEntry) string {
 }
 
 // See inferChecker: each entry the static checks refuse listed unavailable with why, the facts read once for the
-// list. Budgets, marks and disclosures turn on the call, so they leave an entry listed; the router answers them when it
+// list. A plan's and a key's rows are judged as their calls would be, and no one is asked anything. Budgets, marks and disclosures turn on the call, so they leave an entry listed; the router answers them when it
 // is called. Where no remote entry stays usable, why: the one reason every remote refusal gave, else a general one.
 func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog) *InferCatalog {
 	entries := catalog.Entries()
@@ -617,6 +625,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		return entry.remote() && entry.Unavailable == ""
 	})
 	facts := self.read(ctx, remote)
+	ctx = inferCheckReadingOnce(inferCheckWithoutAsking(ctx))
 	refusals := map[string]string{}
 	remoteReasons := []string{}
 	policyChanged := false
@@ -628,11 +637,21 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		call := &InferCall{Entry: entry, Effort: entry.DefaultEffort, Name: entry.Name(entry.DefaultEffort)}
 		var refused *InferError
 		if entry.Kind == InferCatalogKindPlan {
-			if err := self.checkPlan(inferCheckWithoutAsking(ctx), call); err != nil {
+			if err := self.checkPlan(ctx, call); err != nil {
 				refused = inferErrorOf(err)
 				// Keep the selector usable so the caller gets plan_limit with
 				// its deadline, or can acknowledge the current disclosure.
 				if refused.Code == InferErrorPlanLimit || refused.Code == InferErrorDisclosureRequired {
+					refused = nil
+				}
+			}
+		} else if entry.Kind == InferCatalogKindKey {
+			if err := self.checkKey(ctx, call); err != nil {
+				refused = inferErrorOf(err)
+				if named, _ := ctx.Value(inferCheckNamedKey{}).(bool); refused.Code == InferErrorDisclosureRequired ||
+					named && (refused.Code == InferErrorKeyLimit || refused.Code == InferErrorKeyRefused) {
+					// a caller who names it hears from its call why the key stopped, as an agent does that runs on it;
+					// a list says so at the row
 					refused = nil
 				}
 			}
