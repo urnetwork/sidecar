@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -127,14 +129,39 @@ func (self *testHarnessStarts) holds(folder string, subject string) {
 	}
 }
 
+// Loses the connection once a push has arrived: reads after it fail until it is back.
+type testHarnessReadCut struct {
+	next http.RoundTripper
+	// Whether the next push that arrives cuts it, and whether it is cut.
+	armed, cut atomic.Bool
+	// The reads it failed.
+	lost atomic.Int64
+}
+
+func (self *testHarnessReadCut) RoundTrip(request *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(request.URL.Path, "/read") && self.cut.Load() {
+		self.lost.Add(1)
+		return nil, errors.New("the connection is lost")
+	}
+	response, err := self.next.RoundTrip(request)
+	if err == nil && response.StatusCode == http.StatusOK && strings.HasSuffix(request.URL.Path, "/push") && self.armed.Load() {
+		self.cut.Store(true)
+	}
+	return response, err
+}
+
 // A session ends while the device is offline. Its folder stays and is listed with what it holds, and the device tries
-// again by itself. Online, it goes on where a try stopped: in the push, and before the thread was filed. Then the commit
-// stands on the run's own branch, an open thread names it, and the folder goes.
+// again by itself. Online, it goes on where a try stopped: in the push, and after it, before this folder knew that the push
+// arrived and before the thread was filed. Then the commit stands on the run's own branch, an open thread names it, and the
+// folder goes.
 func TestHarnessKeptSavedOnceOnline(t *testing.T) {
 	kept := newTestHarnessKept(t, newTestHarnessStarts(t))
 	kept.commitNote("Kept.\n", "Add the note")
 	run, offline := kept.agent.Run().Id(), errors.New("offline")
 	online, uses := make(chan struct{}), 0
+	client := kept.writer.test.client
+	cut := &testHarnessReadCut{next: client.args.Transport}
+	client.args.Transport, client.http.transport = cut, wrapSidecarApiTransport(cut)
 	folder := kept.close(func(ctx context.Context) error {
 		select {
 		case <-online:
@@ -147,10 +174,13 @@ func TestHarnessKeptSavedOnceOnline(t *testing.T) {
 		case 1:
 			// the server knows no such branch yet, so the first try's push fails
 		case 3:
-			// the second try's push arrives, and its thread isn't filed
+			// the second try's push arrives, the fetch after it fails, and its thread isn't filed
 			kept.writer.world.otherRef([]byte(threadRunBranch(run)))
+			cut.armed.Store(true)
 			kept.filed.refuse(offline)
 		case 5:
+			cut.armed.Store(false)
+			cut.cut.Store(false)
 			kept.filed.refuse(nil)
 		}
 		return nil
@@ -186,6 +216,9 @@ func TestHarnessKeptSavedOnceOnline(t *testing.T) {
 	kept.gone(folder)
 	if uses != 6 {
 		t.Errorf("%d uses of the network, not two for each of three tries", uses)
+	}
+	if cut.lost.Load() == 0 {
+		t.Error("no fetch failed after the second try's push")
 	}
 	threads, err := kept.store.List(t.Context())
 	branch := threadRunBranch(run)

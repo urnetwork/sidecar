@@ -79,7 +79,7 @@ func TestAclMailRulesCompileOnlyWithTheFeature(t *testing.T) {
 		}
 		if request := requests[0]; !bytes.Equal(request.GetRuleId(), aclImplicitFeatureRuleId(AuthFeatureMailRules, 2).Bytes()) ||
 			len(request.GetApproverAtoms()) != 1 || !bytes.Equal(request.GetApproverAtoms()[0], admin) || request.GetApprovers() != 1 ||
-			!slices.Equal(request.GetEvidence(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE)}) {
+			!slices.Equal(request.GetEvidence(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE), uint32(ApprovalChannelUnlock)}) {
 			t.Errorf("beside %s, the receiver's request: %+v", others, request)
 		}
 	}
@@ -101,6 +101,23 @@ func TestAclMailRulesCompileOnlyWithTheFeature(t *testing.T) {
 		world.authFeatures = AuthFeatureMailRules
 		if rows := world.compile(t); len(rows.GetRules()) != 1 || !mailSend(rows.GetRules()[0]) {
 			t.Errorf("%s with the feature on: %+v", form, rows.GetRules())
+		}
+	}
+}
+
+// A person with one computer says yes to receiving there by its unlock, under the implicit document and under Team's
+// starting one: the request with no end takes it in the rows a server reads and in the document the computer reads.
+func TestAclMailRulesReceivingTakesAnUnlock(t *testing.T) {
+	for name, source := range map[string]string{"no policy": "", "Team's starting document": string(AclTeamStartDocumentFor(AuthFeatureMailRules))} {
+		local, rows := testAutoMustLocal(t, source, AuthFeatureMailRules)
+		requests := slices.DeleteFunc(slices.Clone(rows.GetRequests()), func(request *protocol.AclRequestRule) bool {
+			return request.GetMaxExpirySeconds() != int64(AclMaxExpiryNone/time.Second)
+		})
+		if len(requests) != 1 {
+			t.Fatalf("%s: %d requests with no end", name, len(requests))
+		}
+		if !slices.Contains(requests[0].GetEvidence(), uint32(ApprovalChannelUnlock)) || !local.EvidenceAdmitsUnlock(requests[0].GetRuleId()) {
+			t.Errorf("%s: %v", name, requests[0].GetEvidence())
 		}
 	}
 }

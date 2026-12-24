@@ -6,7 +6,8 @@
 //	    where the build added to them. --add-modules adds the module of a package that go.mod has none for. A fault of
 //	    the source is a line with its file, line and column, and ur exits 1
 //	ur go run [<folder>] [--add-modules] [--offline]
-//	    builds, then runs the file with only what the person allowed it (§58.6); a .wasm file runs as it is
+//	    builds, then runs the file with only what the person allowed it (§58.6). The folder is one of a clone of the
+//	    network's repositories, with its source pushed (cmd_go_run.go); of a .wasm file, the folder that it lies in
 //	ur go ls [--json]
 //	    the Go apps of this network, and which of them run where
 //	ur go stop <app>
@@ -64,7 +65,7 @@ type urGoAppHost interface {
 
 type urGoRunArgs struct {
 	network string
-	// the file, and the folder of its source, which is empty for a file run by itself
+	// the file, and the folder of its source, which is empty where only the file was named
 	filePath     string
 	sourceFolder string
 }

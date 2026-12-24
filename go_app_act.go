@@ -172,6 +172,19 @@ type goAppActKind struct {
 	digest string
 }
 
+// Whether an act of the kind may have been done without anybody knowing. The run is tainted from then on, so that the next
+// one goes to the person alone.
+func (self *goAppRun) doubts(ctx context.Context, kind string) (bool, error) {
+	open, err := self.acts.isOpen(kind)
+	if err == nil && open {
+		err = self.taint(ctx, RunTaintActUnknown)
+	}
+	if err != nil {
+		return false, newGoAppError(GoAppCodeFailed, "the app couldn't look up what this Go app did before", err)
+	}
+	return open, nil
+}
+
 // Does one act outward: attempt passes the gate and has the effect, and is made again once the person decided on what it
 // waits for. marked is nil for an act that asking twice does once.
 func (self *goAppRun) outward(ctx context.Context, request *goAppRequest, need *goAppNeed, marked *goAppActKind, attempt func() error) error {
@@ -180,12 +193,9 @@ func (self *goAppRun) outward(ctx context.Context, request *goAppRequest, need *
 		self.recordAct(request.name(), need.name, goAppOutcomeOf(err), "")
 		return err
 	}
-	open, err := self.acts.isOpen(marked.kind)
-	if err == nil && open {
-		err = self.taint(ctx, RunTaintActUnknown)
-	}
+	open, err := self.doubts(ctx, marked.kind)
 	if err != nil {
-		return newGoAppError(GoAppCodeFailed, "the app couldn't look up what this Go app did before", err)
+		return err
 	}
 	err = self.approved(ctx, need, func() error {
 		actId, err := self.acts.begin(marked.kind, marked.digest)

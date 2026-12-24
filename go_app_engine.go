@@ -74,6 +74,8 @@ type GoAppEngine interface {
 const (
 	// the compiler and the library come first, by bytes
 	GoAppPhaseTools = "tools"
+	// the compiler is made ready for this device, once after an update of the app, in thousandths (GoAppBuilderPreparer)
+	GoAppPhasePrepare = "prepare"
 	// the modules, by count
 	GoAppPhaseModules = "modules"
 	// the packages, by count, and the link after them

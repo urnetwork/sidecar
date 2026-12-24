@@ -26,7 +26,7 @@ func TestAclMailGroupsAreAnOwnersOrAdmins(t *testing.T) {
 		{name: "Team's starting document", policy: string(AclTeamStartDocumentFor(AuthFeatureMailRules))},
 		{name: "a document that names the groups for dana", named: true, policy: `{ "grants": [
 			{ "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
-			{ "src": ["autogroup:admin", "dana@team.example"], "dst": ["mail:autogroup:groups"], "allow": ["send", "listen"] },
+			{ "src": ["autogroup:admin", "user:dana@team.example"], "dst": ["mail:autogroup:groups"], "allow": ["send", "listen"] },
 		] }`},
 	} {
 		world := newAclCompileWorld("mail groups")

@@ -340,6 +340,32 @@ func TestUrGoBuildSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
+// An app's own toolchain comes before one beside its program, and is told by its manifest and its compiler's file.
+func TestUrGoDaemonOpensTheAppsToolchain(t *testing.T) {
+	setTestUrGoToolchain(t, &testUrGoRunner{})
+	folder, named := t.TempDir(), urGoAppsFolder
+	t.Cleanup(func() { urGoAppsFolder = named })
+	urGoAppsFolder = func() string { return folder }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if builder, err := newUrGoAppBuilder(ctx, &sidecar.Sidecar{}, t.TempDir()); builder != nil || err != nil {
+		t.Errorf("an app without the compiler: %v, %v", builder, err)
+	}
+	manifest := strings.Replace(testUrGoManifest, `"packages"`, `"wasmTool":{"file":"go-tool.wasm"},"packages"`, 1)
+	for name, content := range map[string]string{"manifest.json": manifest, "go-tool.wasm": "no program"} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	builder, err := newUrGoAppBuilder(ctx, &sidecar.Sidecar{}, t.TempDir())
+	if err != nil || builder == nil {
+		t.Fatalf("an app with the compiler: %v, %v", builder, err)
+	}
+	if _, err := builder.BuildGoApp(ctx, &sidecar.GoAppBuildRun{Source: fstest.MapFS{"main.go": {Data: []byte(testUrGoMain)}}}); err == nil {
+		t.Error("the compiler beside ur was taken")
+	}
+}
+
 func TestUrGoDaemonBuildsWithTheCompilerBesideUr(t *testing.T) {
 	opened := openUrGoToolchain
 	t.Cleanup(func() { openUrGoToolchain = opened })

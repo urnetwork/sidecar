@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -33,6 +34,9 @@ const urMailAddressUsage = "  ur mail address add <name> [--json] [--network=<ne
 
 // What mail from outside does while no ur runs to take it.
 const urMailAwayWords = "Mail arrives only while ur runs on this computer. When it doesn't, senders try again later."
+
+// Said beside it where nothing starts ur with the computer: after a restart mail waits for the next ur command.
+const urMailRestartWords = "To have ur start with this computer, so that mail arrives after a restart too: ur install-daemon."
 
 // ur mail address add's --json.
 type urMailAddressReply struct {
@@ -57,12 +61,16 @@ func runUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	return errors.New("ur mail address takes add, ls or rm")
 }
 
-// Turns the network's mail on where it is off, asking the person what turnOnUrMail asks with ask. turnedOn is whether it
-// was off.
+// Turns the network's mail on where it is off, asking the person what turnOnUrMail asks with ask, and refuses where the
+// network's rules give the person no address. turnedOn is whether it was off.
 func enableUrMail(ctx context.Context, cli *urCli, network string, ask bool) (turnedOn bool, err error) {
 	status := &urMailStatusReply{}
 	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, status); err != nil {
 		return false, err
+	}
+	if words := urMailRulesWords(status.Rules); words != "" {
+		// the address would be refused after the person's yes and unlock
+		return false, fmt.Errorf("no address was made: %s", words)
 	}
 	if status.Enabled {
 		return false, nil
@@ -150,7 +158,30 @@ func addUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	for _, line := range urMailReceivingNotes(reply, where) {
 		fmt.Fprintf(cli.stderr, "%s\n", sidecar.HarnessSanitizeLine(line))
 	}
+	if !urStartsWithComputer(cli) {
+		fmt.Fprintf(cli.stderr, "%s\n", urMailRestartWords)
+	}
 	return nil
+}
+
+// Whether the instance's daemon starts by itself, as its unit's file tells. False on Windows, whose task has no file, and
+// where it can't be told.
+func urStartsWithComputer(cli *urCli) bool {
+	env, err := cli.unitEnv()
+	if err != nil {
+		return false
+	}
+	// any path will do: only where the unit's file is matters
+	plan, err := unitPlanFor(env, cli.instance, "/ur", 0)
+	if err != nil || plan.path == "" {
+		return false
+	}
+	path := plan.path
+	if env.goos == "linux" {
+		path = systemdEnabledPath(path)
+	}
+	_, err = os.Lstat(path)
+	return err == nil
 }
 
 // Takes this computer's receiver from status. A failed read leaves the address standing.
