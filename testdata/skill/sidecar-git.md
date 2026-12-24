@@ -1,8 +1,9 @@
 ---
 name: sidecar-git
 description: >-
-  Read to find sidecar repositories, clone and push a Git repository, serve a folder, or read and write files in a
-  file-mode repository.
+  Read before you start when the person wants code or files backed up, kept in their own repositories rather than on a
+  public Git host, or wants to find, clone, push or change a project they keep there. Not for local commits and
+  branches, or for work with an ordinary Git remote.
 ---
 
 Use `evs_repos` to find the repository ID and whether you can write. If its result includes `url` and `ref_mode`,
@@ -12,8 +13,9 @@ ask them which one applies. A repository's kind does not tell you its mode.
 For a Git repository, run `git clone <url>` with its `ur://` URL and then use plain Git in the clone. If the URL is
 missing, use `ur://<net>/id:<repo_id>` with the hosted network's label or alias and the repository ID. Leave the
 clone's author settings alone. If a push rejects your committer identity, ask your person about the identity printed
-by the refusal. To serve a working folder, run `ur mount add <dir> --repo=<repo_id>`. That mount configures the
-committer identity in its working clone.
+by the refusal. To back up a project that is already a Git repository, `ur evs import <repo_id> <dir>` copies its
+history into a repository your person administers. To serve a working folder, run
+`ur mount add <dir> --repo=<repo_id>`. That mount configures the committer identity in its working clone.
 
 If your person uses jj, run `ur jj setup` in the clone once, then use plain jj. Push with `jj git push -c @`.
 
