@@ -325,8 +325,11 @@ func TestHarnessStopEndsASummaryWrittenAhead(t *testing.T) {
 	router := newHarnessScriptedRouter(t, entry)
 	world := newHarnessTestWorld(t, router, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
-	if _, err := agent.journalMessage(ctx, NewHarnessPiUserMessage(strings.Repeat("A", 84000), nil, world.clock.Now().UnixMilli()), false, ""); err != nil {
-		t.Fatal(err)
+	// the newest message is kept as it is, so a summary needs one before it
+	for _, text := range []string{strings.Repeat("A", 71000), strings.Repeat("B", 13000)} {
+		if _, err := agent.journalMessage(ctx, NewHarnessPiUserMessage(text, nil, world.clock.Now().UnixMilli()), false, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	held := harnessTextCall("never")
 	held.release = make(chan struct{})

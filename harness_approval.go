@@ -207,6 +207,10 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	defer func() { resumeWork() }()
 	for {
 		resumeWork()
+		if err := ctx.Err(); err != nil {
+			// a stop took back what the call asked for, which woke it: it asks for nothing more
+			return nil, err
+		}
 		err := self.gate.Authorize(ctx, action, nil)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {

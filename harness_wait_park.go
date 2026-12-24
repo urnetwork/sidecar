@@ -841,12 +841,16 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 // Drops entry from the parked calls.
 func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 	self.stateLock.Lock()
-	threadId := entry.threadId
+	threadId, outcome := entry.threadId, entry.view.Outcome
 	delete(self.agents[entry.agent.id], entry.view.Id)
 	if len(self.agents[entry.agent.id]) == 0 {
 		delete(self.agents, entry.agent.id)
 	}
 	self.stateLock.Unlock()
+	if outcome == "" || outcome == HarnessParkedChanged {
+		// its agent closed, or the app ends: the request still waits for the person, and so does its thread
+		return
+	}
 	self.closeThread(threadId)
 }
 

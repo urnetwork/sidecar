@@ -402,6 +402,7 @@ func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
 		if tagged {
 			continue
 		}
+		world.clock.Advance(time.Second)
 		if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(requests[0]), nil); err != nil {
 			t.Fatal(err)
 		}

@@ -443,11 +443,19 @@ func TestHarnessToolsLoadRechecksAtTheNextAdmission(t *testing.T) {
 // The app's foreground state, switched by a test.
 type harnessToolsLoadForeground struct {
 	in atomic.Bool
+	// closed at agent's look back once its paused run has ended, nil for no such agent
+	agent    *harnessAgent
+	lookOnce sync.Once
+	looked   chan struct{}
 }
 
 // See HarnessForeground.
 func (self *harnessToolsLoadForeground) Foreground() bool {
-	return self.in.Load()
+	in := self.in.Load()
+	if self.agent != nil && !in && !self.agent.Running() {
+		self.lookOnce.Do(func() { close(self.looked) })
+	}
+	return in
 }
 
 // Names accepted before the next admission reopen as requests: the app leaves the foreground after the load, the run
@@ -561,7 +569,10 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	agent := world.agent(t, harnessStrengthTestWeakModel)
 	onFetch = func() { foreground.in.Store(false) }
 	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["report"]}`}, {"c2", "web_fetch", `{}`}})
+	foreground.agent, foreground.looked = agent, make(chan struct{})
 	world.prompt(t, agent, "Load report.")
+	// before that look the app's return would take the paused run up again
+	<-foreground.looked
 	foreground.in.Store(true)
 	// the next admission's patch, after the newest context node
 	selection, err := world.harness.modelEntry(t.Context(), agent.currentModel())

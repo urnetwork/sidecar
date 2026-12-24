@@ -195,7 +195,7 @@ func TestHarnessMemoryOfAMemberWithNoVault(t *testing.T) {
 // is older than the vault, not while it can't learn the newest one, and not before the vault's keys have come.
 func TestHarnessMemoryOfAVaultThisDeviceHasNotYet(t *testing.T) {
 	world := newTestMemberConfigWorld(t)
-	kept := []byte(`{"memory":{"entries":[{"id":"` + NewId().String() + `","run":"` + NewId().String() + `","source":"human","kind":"preference","text":"short"}]}}`)
+	kept := []byte(`{"version":1,"memory":{"entries":[{"id":"` + NewId().String() + `","run":"` + NewId().String() + `","source":"human","kind":"preference","text":"short"}]}}`)
 	world.vault.put(world.laptop, kept)
 	newest := *world.authority
 	newest.vaults = map[Id]Id{world.member: world.vaultId}
