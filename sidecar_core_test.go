@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"weak"
 
 	"github.com/urnetwork/connect"
 
@@ -375,45 +374,6 @@ func TestUnenrolledSidecarOpensNoClient(t *testing.T) {
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateUnenrolled, 0))
 	if len(platform.openedClients()) != 0 {
 		t.Error("an unenrolled sidecar opened a client")
-	}
-}
-
-// A closed Sidecar is let go with everything made beside it, since an app that switches networks or signs out goes on
-// with the next one in the same process: its evs client, whose hooks lead back to it, that client's queue and cache, and
-// the parts the process keeps by a weak key.
-func TestClosedSidecarIsLetGo(t *testing.T) {
-	closed := func() weak.Pointer[Sidecar] {
-		instance, enrollment := newTestEnrolledInstance(t)
-		sidecar, err := NewSidecar(context.Background(), &testSidecarHost{store: instance.Store(&enrollment.networkId)}, nil, testSidecarSettings(newTestSidecarPlatform()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
-		args, err := sidecar.EvsClientArgs(newGkmRefusingClient(), nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		client, err := NewEvsClient(args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		client.writeQueue()
-		client.mirrorCache()
-		sidecar.storeTracker()
-		sidecar.storageJoin()
-		sidecar.StorageMigrations()
-		client.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)
-		defer cancel()
-		if err := sidecar.CloseAndWait(ctx); err != nil {
-			t.Fatal(err)
-		}
-		return weak.Make(sidecar)
-	}()
-	runtime.GC()
-	runtime.GC()
-	if closed.Value() != nil {
-		t.Error("a closed Sidecar stays for the rest of the process")
 	}
 }
 

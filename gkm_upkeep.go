@@ -569,15 +569,18 @@ func (self *GkmUpkeep) retryReaderKey(ctx context.Context) {
 }
 
 // Sets the ReaderKey's retry from how its step ended (the file header). None once it ended well, once ctx ended, for
-// gkm's 400 or 401, which no try of the same bytes and token mends, and with ReaderKeyRetryWait non-positive; else
+// gkm's 400 or 401, which no try of the same bytes and token mends, and with ReaderKeyRetryWait non-positive; but a
+// holder's 401 to a device that its store has yet to answer is tried again, since its gate may lag the log in which the
+// device read its own admission (errGkmPeerRefused); else
 // the backoff's next wait: ReaderKeyRetryWait after a step that ended well, ReaderKeyRetryFactor times the last wait
 // after one that failed, up to ReaderKeyRetryMaxWait, so a pass does not start it over. A step that found no scope to
 // present waits for the api's scopes only while the api holds none, so an api that holds one by now is tried again
 // on the backoff and never in a loop with no wait.
 func (self *GkmUpkeep) noteReaderKeyUpload(ctx context.Context, err error) {
 	settings := self.settings
+	refused := errors.Is(err, ErrGkmTokenRefused) && !(errors.Is(err, errGkmPeerRefused) && self.readerKeyUnread())
 	retries := err != nil && ctx.Err() == nil && 0 < settings.ReaderKeyRetryWait &&
-		!errors.Is(err, ErrGkmTokenRefused) && !IsGkmStatus(err, http.StatusBadRequest)
+		!refused && !IsGkmStatus(err, http.StatusBadRequest)
 	retryAfter := time.Duration(0)
 	if gkmError, ok := GkmErrorOf(err); ok && gkmError.Status == http.StatusTooManyRequests {
 		retryAfter = gkmError.RetryAfter
@@ -882,7 +885,11 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) (uploadDue 
 	if err != nil {
 		return false, err
 	}
-	func() {
+	// not before the keychain says what the answer means: one that fails there leaves the store unread, and the check due
+	defer func() {
+		if returnErr != nil && !errors.Is(returnErr, ErrGkmMalformed) {
+			return
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.selfCheckedAt = now

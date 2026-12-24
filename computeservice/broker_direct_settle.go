@@ -129,6 +129,9 @@ type ComputeDirectSettleLedger interface {
 	// Whether the network's row of opKey names sidecarId as the caller it was held for: false for another's, and where
 	// the network has no such row.
 	HeldFor(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id, sidecarId sidecar.Id) (bool, error)
+	// Whether the network's charge chargeId is sidecarId's own: its operation's row names it, or, the row deleted once
+	// booked, the booked charge does. False for another's, and where neither stands, as past the charges' retention.
+	ChargedTo(ctx context.Context, networkId sidecar.Id, chargeId sidecar.Id, sidecarId sidecar.Id) (bool, error)
 }
 
 // See ComputeDirectSettleLedger: controller.ComputeSettle on the direct path, which charges the network the whole
@@ -187,6 +190,33 @@ func (self *envComputeDirectLedger) HeldFor(ctx context.Context, networkId sidec
 		return false, err
 	}
 	return op.SidecarId == sidecarId, nil
+}
+
+// See ComputeDirectSettleLedger. The row is read first: booking writes the charge before it deletes the row, so a
+// charge booked between the two reads is found by the second.
+func (self *envComputeDirectLedger) ChargedTo(ctx context.Context, networkId sidecar.Id, chargeId sidecar.Id, sidecarId sidecar.Id) (bool, error) {
+	if held, err := self.HeldFor(ctx, networkId, chargeId, sidecarId); held || err != nil {
+		return held, err
+	}
+	clock, err := self.env.Clock()
+	if err != nil {
+		return false, err
+	}
+	db, err := self.env.Db()
+	if err != nil {
+		return false, err
+	}
+	since := clock.Now().Add(-self.settings.ChargeRetention)
+	var charge *model.ComputeCharge
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		charge, err = model.ComputeChargeGetInTx(self.env, ctx, tx, &networkId, chargeId, since)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
+	if err != nil {
+		return false, err
+	}
+	return charge != nil && charge.SidecarId == sidecarId, nil
 }
 
 // Where a settlement reaches a provider's adapter for work under way: the registry's Reachable, which serves a

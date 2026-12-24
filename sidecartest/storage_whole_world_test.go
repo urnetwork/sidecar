@@ -313,6 +313,73 @@ func TestStorageWholeMoveGoesOnAfterAnError(t *testing.T) {
 	}
 }
 
+// A device uploads a segment before the push that names it, so a move's source holds one whose push it refused as the repo
+// went moving, until its collection takes it. It is no part of the history that moves: the move passes it over and asks
+// the person nothing. One that a push names and the destination lacks still stops the repo by its name.
+func TestStorageMovePassesOverASegmentNoPushNames(t *testing.T) {
+	for _, test := range []struct{ whole, lost bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
+		func() {
+			defer nameTestCase(t, fmt.Sprintf("%+v", test))()
+			world := newWholeWorld(t)
+			left, lost := false, ""
+			leave := func(at sidecar.StorageMigrateBarrier, repoId sidecar.Id) error {
+				if at != sidecar.StorageMigrateBarrierFinal || left {
+					return nil
+				}
+				left = true
+				source, err := world.source.host.Blobs.SegmentCluster()
+				if err != nil {
+					return err
+				}
+				for i := range 8 {
+					body := []byte(fmt.Sprintf("a segment whose push was refused, %d", i))
+					if _, err := source.PutIfNoneMatch(world.ctx, fmt.Sprintf("seg/%s/%x", sidecar.EvsKeyId(repoId), sha256.Sum256(body)), body, nil); err != nil {
+						return err
+					}
+				}
+				if !test.lost {
+					return nil
+				}
+				destination, err := world.destination.host.Blobs.SegmentCluster()
+				if err != nil {
+					return err
+				}
+				for key := range world.held {
+					lost = key
+					return destination.Delete(world.ctx, key)
+				}
+				return errors.New("the source held no segment as the move began")
+			}
+			var engine *sidecar.StorageMigrationEngine
+			destinationId := sidecar.Id{}
+			if test.whole {
+				engine = world.wholeEngine(leave)
+				world.proposeWhole(engine)
+			} else {
+				engine = world.engine(func(at sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+					return leave(at, repoId)
+				})
+				world.propose(engine)
+				destinationId = world.holderId
+			}
+			migration, err := engine.Start(world.ctx, world.migrationId, destinationId, sidecar.SidecarActConfirmed)
+			if err != nil || !left {
+				t.Fatalf("the move left segments %t and ended %v", left, err)
+			}
+			if !test.lost {
+				world.checkMoved(migration, migrateWorldPaths())
+				return
+			}
+			if migration.State != sidecar.SidecarMigrationClashed || len(migration.Clashes) != 1 || migration.Clashes[0].Reason != sidecar.SidecarMigrationClashMismatch {
+				t.Fatalf("a segment the destination lost left %s with clashes %v", migration.State, migration.Clashes)
+			}
+			if key := migration.Repos[0].MismatchKey; key != "seg/"+lost[strings.LastIndex(lost, "/")+1:] {
+				t.Fatalf("the clash names %q, not the lost %s", key, lost)
+			}
+		}()
+	}
+}
+
 // A whole move leaves the network's settings nowhere: where the store's log has gone and its settings find no room, the
 // question on them offers a retry alone, a skip is refused with nothing changed, and the retry moves them.
 func TestStorageWholeMoveNeverLeavesTheSettingsBehind(t *testing.T) {

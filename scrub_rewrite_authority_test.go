@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // Whose word a history rewrite takes, and what it reads again (DESIGN-COMPUTE §37.6 and §37.9; RECORD.md section 6.4),
 // over the share tests' world. Every value is made up.

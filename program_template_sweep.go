@@ -331,14 +331,14 @@ func templateFlagData(name string) bool {
 	return slices.Contains([]string{".json", ".yaml", ".yml", ".toml", ".properties", ".env", ".ini"}, path.Ext(name))
 }
 
-// The flags recent commits removed for good: a name on a line a commit took from a file of flags, which no file of
-// flags of that kind has at the base. A source's own declaration of a switch that nothing configures any more is the
-// dead code itself, so it keeps no flag of the configuration's standing.
+// The flags recent commits removed for good: a flag a commit took from a file of flags, whose name no file of flags of
+// that kind has at the base. A source's own declaration of a switch that nothing configures any more is the dead code
+// itself, so it keeps no flag of the configuration's standing.
 func (self *templateHistory) removedFlags(ctx context.Context, base string, files map[string]string, age time.Duration) ([]templateRemovedFlag, error) {
 	standing := map[bool]map[string]bool{true: {}, false: {}}
 	for name, text := range files {
 		if templateFlagFile().MatchString(name) && !templateVendored(name) {
-			for _, word := range templateWord().FindAllString(text, -1) {
+			for _, word := range slices.Concat(templateWord().FindAllString(text, -1), templateFlagNames(name, text)) {
 				standing[templateFlagData(name)][templateFolded(word)] = true
 			}
 		}
@@ -351,13 +351,13 @@ func (self *templateHistory) removedFlags(ctx context.Context, base string, file
 			if !file.stood || templateVendored(file.path) {
 				continue
 			}
-			lines := templateRemovedLines(file.before, file.after)
-			removed.WriteString(lines)
+			removed.WriteString(templateRemovedLines(file.before, file.after))
 			if !templateFlagFile().MatchString(file.path) {
 				continue
 			}
-			for line := range strings.Lines(lines) {
-				if name := templateFlagName(line); name != "" && !standing[templateFlagData(file.path)][templateFolded(name)] {
+			after := templateFlagNames(file.path, file.after)
+			for _, name := range templateFlagNames(file.path, file.before) {
+				if !slices.Contains(after, name) && !standing[templateFlagData(file.path)][templateFolded(name)] {
 					names = append(names, name)
 				}
 			}
@@ -370,16 +370,119 @@ func (self *templateHistory) removedFlags(ctx context.Context, base string, file
 	return flags, err
 }
 
-// The flag a line of a file of flags defines: its first name, a key's or a declaration's.
-func templateFlagName(line string) string {
-	if match := templateDeclaredName().FindStringSubmatch(line); match != nil {
-		return match[1]
+// How a file of flags names one. Each form stands at its line's start, so no comment and no text has one.
+var (
+	templateFlagJsonKey = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`"([A-Za-z_][\w.-]*)"\s*:`)
+	})
+	// "legacy_cart: false", "cart.legacy = false" and "[features.legacy_cart]"
+	templateFlagKey = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:-\s+|export\s+)?["']?([A-Za-z_][\w.-]*)["']?\s*(?::(?:\s|$)|=)|^\[+(?:[\w-]+\.)*([\w-]+)\]+$`)
+	})
+	// "const legacyCart = false", a value declared
+	templateFlagValue = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(templateFlagMarks + `(?:const|let|var|val|static)\s+(?:mut\s+)?([A-Za-z_]\w*)`)
+	})
+	// "legacyCart: false," "LEGACY_CART = False", "LegacyCart Flag = 1" and "LegacyCart bool", a member or a value set
+	templateFlagMember = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(templateFlagMarks + `(?:["'\[]*([A-Za-z_][\w-]*)["'\]]*\??\s*(?::\s*[^=:\s]|=\s*[^=>\s])|([A-Za-z_]\w*)\s+(?:[\w.*\[\]]+\s*=\s*[^=]|bool\b))`)
+	})
+	// "const (", "type Flags struct {", "export default {", what holds members and no code
+	templateFlagBlock = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(templateFlagMarks + `(?:(?:const|var)\s*\($|(?:enum|class|struct|object|interface|type|data|companion|namespace)\b|export\s+default\b|module\.exports\b)`)
+	})
+	templateFlagCode = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`=>|\bfunc(?:tion)?\b|\blambda\b`)
+	})
+	// A name of more than one word, which prose has only where it means the name.
+	templateFlagCompound = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`[_.-]|[a-z0-9][A-Z]`)
+	})
+	templateFlagMention = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(?:flag|toggle|feature)`)
+	})
+)
+
+const templateFlagMarks = `^(?:(?:export|public|private|internal|protected|open|final|override|pub(?:\([^)]*\))?|declare|readonly|static|const|lateinit)\s+)*`
+
+// Folded words that name no flag: those of the languages, and those a file describes its flags with.
+var templateFlagWords = []string{
+	"true", "false", "null", "none", "export", "import", "return", "package", "default", "const", "let", "var", "val", "enum", "class", "struct", "object",
+	"interface", "type", "func", "function", "static", "else", "case",
+	"flag", "flags", "feature", "features", "toggle", "toggles", "enabled", "disabled", "name", "key", "kind", "value", "values", "description", "owner", "owners", "title", "state", "version",
+}
+
+// The flags a file of flags defines: in configuration its keys, in a source the values it declares or sets outside of
+// any function. A comment, a keyword, an entry of a list and a document define none, so taking one away removes no flag,
+// and what is left without a signal is its owner's to say (§41.18).
+func templateFlagNames(name, text string) []string {
+	var names []string
+	add := func(match []string) {
+		for _, name := range match[min(len(match), 1):] {
+			if folded := templateFolded(name); 3 <= len(folded) && !slices.Contains(templateFlagWords, folded) && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
 	}
-	name := templateWord().FindString(line)
-	if len(name) < 3 || slices.Contains([]string{"true", "false", "null", "export", "import", "return", "default", "package"}, name) {
-		return ""
+	data := templateFlagData(name)
+	switch {
+	case path.Ext(name) == ".json":
+		for _, match := range templateFlagJsonKey().FindAllStringSubmatch(text, -1) {
+			add(match)
+		}
+		return names
+	case !data && templateLanguageOf(name) == "":
+		return nil
 	}
-	return name
+	// each line's indent above the current one, and whether what stands under it is a member
+	type level struct {
+		indent  int
+		members bool
+	}
+	var above []level
+	end := ""
+	for line := range strings.Lines(text) {
+		trimmed := strings.TrimSpace(line)
+		if data {
+			add(templateFlagKey().FindStringSubmatch(trimmed))
+			continue
+		}
+		if end != "" {
+			if strings.Contains(trimmed, end) {
+				end = ""
+			}
+			continue
+		}
+		for mark, last := range map[string]string{"/*": "*/", `"""`: `"""`, "'''": "'''"} {
+			if rest, ok := strings.CutPrefix(trimmed, mark); ok && !strings.Contains(rest, last) {
+				end = last
+			}
+		}
+		if trimmed == "" || end != "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		for len(above) != 0 && indent <= above[len(above)-1].indent {
+			above = above[:len(above)-1]
+		}
+		members := false
+		if (len(above) == 0 || above[len(above)-1].members) && !templateFlagCode().MatchString(trimmed) {
+			match := templateFlagValue().FindStringSubmatch(trimmed)
+			if match == nil {
+				match = templateFlagMember().FindStringSubmatch(trimmed)
+			}
+			add(match)
+			members = match != nil || templateFlagBlock().MatchString(trimmed)
+		}
+		above = append(above, level{indent: indent, members: members})
+	}
+	return names
+}
+
+// Whether a declaration's own lines say that it is the flag's. A plain word, "checkout", is any comment's, so it counts
+// only beside the word flag, toggle or feature.
+func templateSaysFlag(head, name string) bool {
+	return templateNames(head, name) && (templateFlagCompound().MatchString(name) || templateFlagMention().MatchString(head))
 }
 
 // The lines before has more often than after.
@@ -415,7 +518,7 @@ func templateSweepSignal(item *templateSweepItem, files map[string]string, flags
 	}
 	for _, flag := range flags {
 		// it carries the flag's name, says so where it is declared, or lost its last use with the flag
-		if templateFolded(flag.name) == templateFolded(item.symbol) || templateNames(head, flag.name) || templateNames(flag.removed, item.symbol) {
+		if templateFolded(flag.name) == templateFolded(item.symbol) || templateSaysFlag(head, flag.name) || templateNames(flag.removed, item.symbol) {
 			item.flag = true
 			item.signal = fmt.Sprintf("the flag %s was removed on %s in %s", flag.name, flag.time.UTC().Format(time.DateOnly), flag.commit[:min(len(flag.commit), 12)])
 			return

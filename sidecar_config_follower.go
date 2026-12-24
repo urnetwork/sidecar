@@ -112,6 +112,16 @@ type SidecarConfigFollowerStatus struct {
 	Reason string
 	// The client's verified pin, nil before its first state.
 	Pin *bridge.AuthPin
+	// Since when K_sock has been due to rotate, on a member device whose socket_key_overdue stands (§9.4); zero while
+	// none does. It stands until a head rotates the key, where the event is raised once.
+	SocketKeyOverdueSince time.Time
+}
+
+// What a person reads while K_sock's rotation is overdue: the devices that were taken away still hold the key, and
+// only an Owner's or Admin's device can change it.
+func SocketKeyOverdueNotice(since time.Time) string {
+	return fmt.Sprintf("the network's connection key should have changed on %s and has not, so a device removed before then still holds it; an Owner or Admin should open sidecar on their device",
+		since.UTC().Format(time.RFC3339))
 }
 
 // Tunables of a network's config follower, each with its default in DefaultSidecarConfigFollowerSettings.
@@ -200,6 +210,9 @@ type SidecarConfigFollower struct {
 	// what WaitStanding watches; it moves under stateLock, and never out of refused or closed
 	state *MonitorValue[SidecarConfigFollowerState]
 
+	// when K_sock fell due, unix milliseconds, while socket_key_overdue stands; else 0 (socket_key_watch.go)
+	socketKeyOverdueMs atomic.Int64
+
 	stateLock sync.Mutex
 	reason    string
 	// why it refused, wrapping ErrSidecarConfigRefused; nil before
@@ -216,6 +229,11 @@ type SidecarConfigFollower struct {
 	aclEngine       *AclEngine
 	aclFollower     *AclFollower
 	removeAuthority func()
+	// takes down the member's record and the indexes over it, nil as removeAuthority is; it waits for the record's loop,
+	// which can be what read a refused log, or be waiting for the read that did
+	removeRecord func()
+	// the record removals that a refusal began, which Close waits for
+	recordRemovals sync.WaitGroup
 	// takes the component off the Sidecar
 	remove func()
 	// one head_alarm for a refused genesis
@@ -304,9 +322,7 @@ func (self *SidecarConfigFollower) followIdentity(identity *SidecarIdentity) err
 	if !ours {
 		return fmt.Errorf("the config follower of network %s takes no generation of network %s", networkId, identity.NetworkId)
 	}
-	if client := self.followingClient(); client != nil {
-		client.requestFollow()
-	}
+	self.followAgain()
 	sidecarId := identity.SidecarId
 	self.startOnce.Do(func() {
 		self.stateLock.Lock()
@@ -331,13 +347,13 @@ func (self *SidecarConfigFollower) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
 		var aclFollower *AclFollower
-		var removeAuthority func()
+		var removeAuthority, removeRecord func()
 		var client *ConfigClient
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			aclFollower, removeAuthority, client = self.aclFollower, self.removeAuthority, self.client
-			self.aclFollower, self.removeAuthority = nil, nil
+			aclFollower, removeAuthority, removeRecord, client = self.aclFollower, self.removeAuthority, self.removeRecord, self.client
+			self.aclFollower, self.removeAuthority, self.removeRecord = nil, nil, nil
 			self.state.Set(SidecarConfigFollowerClosed)
 		}()
 		if aclFollower != nil {
@@ -346,9 +362,13 @@ func (self *SidecarConfigFollower) Close() {
 		if removeAuthority != nil {
 			removeAuthority()
 		}
+		if removeRecord != nil {
+			removeRecord()
+		}
 		if client != nil {
 			client.Close()
 		}
+		self.recordRemovals.Wait()
 	})
 	remove := func() func() {
 		self.stateLock.Lock()
@@ -409,6 +429,9 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	status := SidecarConfigFollowerStatus{State: self.state.Value(), Reason: self.reason}
+	if overdueMs := self.socketKeyOverdueMs.Load(); overdueMs != 0 && status.State == SidecarConfigFollowerStanding {
+		status.SocketKeyOverdueSince = time.UnixMilli(overdueMs)
+	}
 	if self.client != nil {
 		status.Pin = self.client.Pin()
 		if unconfirmed := self.client.UnconfirmedPin(); unconfirmed != nil && status.State == SidecarConfigFollowerCatchingUp {
@@ -685,14 +708,14 @@ func (self *SidecarConfigFollower) moveTo(state SidecarConfigFollowerState, reas
 }
 
 // Refuses the log for the follower's life: the client stops, so nothing is applied past what refused, and whatever
-// stood comes down, the authority and the acl follower. Never blocks: a read of the client's calls it under the
-// client's follow.
+// stood comes down, the authority, the acl follower and the member's record. Never blocks: a read of the client's calls it
+// under the client's follow, and the record's own loop makes such reads, so the record comes down beside it.
 func (self *SidecarConfigFollower) refuse(err error) {
 	if !errors.Is(err, ErrSidecarConfigRefused) {
 		err = fmt.Errorf("%w: %w", ErrSidecarConfigRefused, err)
 	}
 	var aclFollower *AclFollower
-	var removeAuthority func()
+	var removeAuthority, removeRecord func()
 	refused := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -702,8 +725,12 @@ func (self *SidecarConfigFollower) refuse(err error) {
 		}
 		self.reason, self.refusal = err.Error(), err
 		self.state.Set(SidecarConfigFollowerRefused)
-		aclFollower, removeAuthority = self.aclFollower, self.removeAuthority
-		self.aclFollower, self.removeAuthority = nil, nil
+		aclFollower, removeAuthority, removeRecord = self.aclFollower, self.removeAuthority, self.removeRecord
+		self.aclFollower, self.removeAuthority, self.removeRecord = nil, nil, nil
+		if removeRecord != nil {
+			// counted here, so a Close that finds nothing left to take down waits for it
+			self.recordRemovals.Add(1)
+		}
 		return true
 	}()
 	if !refused {
@@ -715,6 +742,12 @@ func (self *SidecarConfigFollower) refuse(err error) {
 	}
 	if removeAuthority != nil {
 		removeAuthority()
+	}
+	if removeRecord != nil {
+		go func() {
+			defer self.recordRemovals.Done()
+			removeRecord()
+		}()
 	}
 	if client := self.followingClient(); client != nil {
 		client.Close()
@@ -735,6 +768,13 @@ func (self *SidecarConfigFollower) followingClient() *ConfigClient {
 func (self *SidecarConfigFollower) receiveNotice(notice PushNotice) {
 	if client := self.followingClient(); client != nil {
 		client.ReceiveNotice(notice)
+	}
+}
+
+// Asks the client for a follow now: what its last ones failed on may be over.
+func (self *SidecarConfigFollower) followAgain() {
+	if client := self.followingClient(); client != nil {
+		client.requestFollow()
 	}
 }
 
@@ -1270,12 +1310,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	} else {
 		removeSigningAuthority = self.sidecar.InstallAuthority(client.Authority())
 	}
-	removeAuthority := func() {
-		removeSigningAuthority()
-		if removeRecord != nil {
-			removeRecord()
-		}
-	}
+	removeAuthority := removeSigningAuthority
 	aclArgs := &AclFollowerArgs{
 		Source: client,
 		Engine: engine,
@@ -1294,6 +1329,9 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	aclFollower, err := NewAclFollower(self.ctx, aclArgs)
 	if err != nil {
 		removeAuthority()
+		if removeRecord != nil {
+			removeRecord()
+		}
 		self.refuse(fmt.Errorf("%w: the acl follower did not start: %w", ErrSidecarConfigRefused, err))
 		return
 	}
@@ -1310,12 +1348,15 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		case SidecarConfigFollowerRefused, SidecarConfigFollowerClosed:
 			return false
 		}
-		self.aclEngine, self.aclFollower, self.removeAuthority = engine, aclFollower, removeAuthority
+		self.aclEngine, self.aclFollower, self.removeAuthority, self.removeRecord = engine, aclFollower, removeAuthority, removeRecord
 		return true
 	}()
 	if !kept {
 		aclFollower.Close()
 		removeAuthority()
+		if removeRecord != nil {
+			removeRecord()
+		}
 		return
 	}
 	if self.gkm != nil {
@@ -1615,7 +1656,7 @@ func (self *sidecarConfigFollowerProjection) readPage(ctx context.Context, after
 	if _, active := self.follower.sidecar.storeTracker().activeSelection(handle.selection, false); !active {
 		return nil, projection.finish(ErrStorageStoreUnreachable)
 	}
-	projection.sourceSelection = handle.selection
+	projection.sourceSelection, projection.byHolder = handle.selection, local
 	if served != nil && *served != self.genesisChain {
 		self.follower.refuseGenesis(self.genesisChain, *served)
 	}

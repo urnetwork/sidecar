@@ -221,6 +221,8 @@ type GkmGroupClient struct {
 	repoIdHeads map[Id]*gkmRepoHead
 	// when a late ask for a GroupInfo or a waiting leaf's want last went, by repo (H2)
 	repoIdWantAskedAt map[Id]time.Time
+	// why each moved repo's deliveries last waited, which the log gets once a reason
+	repoIdMigrationWaits map[Id]string
 	// when a late ask with no current ReaderKey last asked the upkeep to publish one (PublishReaderKey), zero for never
 	readerKeyAskedAt time.Time
 	// when a followed re-form last had the upkeep check gkm's copy of the ReaderKey (CheckReaderKey), zero for never
@@ -1868,8 +1870,23 @@ func (self *GkmGroupClient) followLateAsk(repoId Id, since time.Time, now time.T
 	})
 }
 
-// After gkm answered that it has no placement of a repo this device holds nothing of yet, or gave no answer about it, the
-// repo is synced again, as UnplacedRetryInterval says. The creator's delivery hints this device once, and a gkm that
+// Whether err says that gkm has yet to answer for a repo of which this device holds nothing: no placement of it, no
+// answer at all, or a refusal of this device where state, which it read of the same store's log, lists it among the
+// repo's readers. gkm then judged by a state that is behind, as a holder's gate is for a moment after it signed a
+// device's admission (StorageService.logLanded), and api's is after a grant (§8.9).
+func (self *GkmGroupClient) repoUnanswered(ctx context.Context, state GkmAuthView, repoId Id, err error) bool {
+	if IsGkmStatus(err, http.StatusNotFound) || gkmUnreachable(ctx, err) {
+		return true
+	}
+	if ctx.Err() != nil || !IsGkmStatus(err, http.StatusForbidden) && !errors.Is(err, errGkmPeerRefused) {
+		return false
+	}
+	_, reads := gkmFindId(state.RepoReaders(repoId), self.args.SidecarId)
+	return reads
+}
+
+// After gkm answered that it has no placement of a repo this device holds nothing of yet, or gave no answer about it, or
+// refused it on a state that is behind (repoUnanswered), the repo is synced again, as UnplacedRetryInterval says. The creator's delivery hints this device once, and a gkm that
 // still keeps its 404 then has nothing for it; and a device that joins a network's store asks for the config's key once,
 // at the state its rows-only pass reached (AuthUnconfirmed), maybe of a holder whose gkm has yet to load the network's
 // state or whose connection just went. Without this the device would hold no key of the repo until the hourly resync,
@@ -1896,7 +1913,9 @@ func (self *GkmGroupClient) followUnplaced(repoId Id) {
 				}
 				err := self.SyncRepo(ctx, repoId)
 				self.logFlowError("unplaced repo", err)
-				unplaced = IsGkmStatus(err, http.StatusNotFound) || gkmUnreachable(ctx, err)
+				if state, stateErr := self.keyState(repoId); stateErr == nil {
+					unplaced = self.repoUnanswered(ctx, state, repoId, err)
+				}
 			}) || !unplaced {
 				return
 			}

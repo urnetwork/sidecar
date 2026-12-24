@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
 // A fake of AWS for the AWS adapter's tests (§22.4, owner decision 817, STORAGE-814 T67): the CloudFormation console
 // a quick-create link opens, which checks the link's parameters against the template the release publishes, makes the
 // stack in memory on the Net's clock and answers its Return to the app link, and which makes a further device's small
@@ -619,6 +621,19 @@ func (self *FakeAws) Vm(stackId sidecar.Id) (string, string, int64, bool) {
 		size = volume.sizeGiB
 	}
 	return instance.state, instance.instanceType, size, true
+}
+
+// Every stack whose VM the account holds, running or stopped.
+func (self *FakeAws) VmStacks() []sidecar.Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stackIds := []sidecar.Id{}
+	for _, stack := range self.stacks {
+		if instance := self.instances[stack.instanceId]; instance != nil && instance.state != "terminated" {
+			stackIds = append(stackIds, stack.stackId)
+		}
+	}
+	return stackIds
 }
 
 // Whether the stack's volume and trust anchors are gone.

@@ -23,10 +23,14 @@ type ingestGatewayNetwork interface {
 	SessionGatewayRecorded(runId sidecar.Id) bool
 }
 
-// Arms the idle coverage, CoverageIdleTimeout from now. The run's lock is held.
+// Arms the idle coverage, CoverageIdleTimeout from now, none once the ingest closed. The run's lock is held.
 func (self *Ingest) armIdleWithLock(run *ingestRun) {
 	if run.idleStop != nil {
 		run.idleStop()
+		run.idleStop = nil
+	}
+	if self.closed.Load() {
+		return
 	}
 	run.idleStop = self.clock.AfterFunc(self.record.CoverageIdleTimeout, func() {
 		self.idleTick(run)
@@ -59,14 +63,7 @@ func (self *Ingest) idleTick(run *ingestRun) {
 // Seals the run's coverage entry and ends the run. The run's lock is held.
 func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor) {
 	state := run.state
-	if run.idleStop != nil {
-		run.idleStop()
-		run.idleStop = nil
-	}
-	if run.tailStop != nil {
-		run.tailStop()
-		run.tailStop = nil
-	}
+	self.stopWaitsWithLock(run)
 	if self.restore != nil {
 		if _, ok := self.restore.Point(run.networkId, run.runId); ok {
 			// the last changes, which no hook followed
@@ -150,22 +147,30 @@ func (self *Ingest) detach() {
 	defer self.stateLock.Unlock()
 	for _, run := range self.runs {
 		run.runLock.Lock()
-		if run.idleStop != nil {
-			run.idleStop()
-			run.idleStop = nil
-		}
-		if run.tailStop != nil {
-			run.tailStop()
-			run.tailStop = nil
-		}
+		self.stopWaitsWithLock(run)
 		self.stopCardWithLock(run)
 		run.runLock.Unlock()
 	}
 }
 
+// Stops the run's idle coverage and its periodic tail. The run's lock is held.
+func (self *Ingest) stopWaitsWithLock(run *ingestRun) {
+	if run.idleStop != nil {
+		run.idleStop()
+		run.idleStop = nil
+	}
+	if run.tailStop != nil {
+		run.tailStop()
+		run.tailStop = nil
+	}
+}
+
 // Ends every live run now: what the daemon calls at shutdown, so each run's coverage is sealed rather than left to
-// the next start's downtime gap.
+// the next start's downtime gap. No run waits past it, one whose network answers no more included, since a wait holds
+// the network's Sidecar until it is due.
 func (self *Ingest) Close(ctx context.Context) {
+	// before any run's lock, so an event at work arms its wait before this stops it, or none
+	self.closed.Store(true)
 	self.answers.close()
 	self.stopFileWatches()
 	runs := func() []*ingestRun {
@@ -182,11 +187,13 @@ func (self *Ingest) Close(ctx context.Context) {
 			run.runLock.Lock()
 			defer run.runLock.Unlock()
 			defer self.saveRunWithLock(run)
+			self.stopWaitsWithLock(run)
 			if run.state.Covered {
 				return
 			}
 			redactor, err := self.redactor(run.network)
 			if err != nil {
+				self.stopCardWithLock(run)
 				return
 			}
 			self.tailTranscriptWithLock(ctx, run, redactor)

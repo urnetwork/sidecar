@@ -166,7 +166,7 @@ func (self *gkmGroupManager) takeGenerationsInFlow(ctx context.Context, state Gk
 	_, err := self.client.repoPins(self.repoId)
 	if errors.Is(err, ErrGkmKeyMissing) {
 		err := self.firstWrapInFlow(ctx, state)
-		if gkmUnreachable(ctx, err) {
+		if self.client.repoUnanswered(ctx, state, self.repoId, err) {
 			// what asked is over, a joining device's one ask for the config's key among it, and no hint comes for a try
 			// that failed
 			self.client.followUnplaced(self.repoId)

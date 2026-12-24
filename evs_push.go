@@ -529,6 +529,9 @@ func (self *EvsRepo) postPushBody(
 		if unsettled {
 			return nil, &evsUnsettledPushError{cause: err}
 		}
+		if queued && errors.Is(err, ErrEvsHolderOffline) {
+			return nil, &evsUnsentPushError{cause: err}
+		}
 		return nil, err
 	}
 	return reply, nil

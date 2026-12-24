@@ -214,10 +214,15 @@ func ingestSkipLine(file *os.File, offset int64, bufferByteCount int) (skipped i
 	}
 }
 
-// Arms the periodic tail, every TranscriptTailInterval, while the run lives. The run's lock is held.
+// Arms the periodic tail, every TranscriptTailInterval, while the run lives, none once the ingest closed. The run's lock
+// is held.
 func (self *Ingest) armTailWithLock(run *ingestRun) {
 	if run.tailStop != nil {
 		run.tailStop()
+		run.tailStop = nil
+	}
+	if self.closed.Load() {
+		return
 	}
 	run.tailStop = self.clock.AfterFunc(self.settings.TranscriptTailInterval, func() {
 		self.tailTick(run)

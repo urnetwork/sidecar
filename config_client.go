@@ -104,6 +104,8 @@ type ConfigProjection struct {
 	More bool
 	// The active storage selection that supplied this page, set by the native follower.
 	sourceSelection uint64
+	// A device's store served this page and not api, set by the native follower (checkWithheld).
+	byHolder bool
 	// Only the private follower read uses sealed scratch in place of Entries and Rows.
 	// Public projection readers continue to return independent byte slices.
 	index configProjectionIndex
@@ -234,11 +236,12 @@ type ConfigClientSettings struct {
 	// How long one follow may run before it gives up until the next hint or interval: 60 s, past a page of 1,024
 	// entries and a base's 4 MiB of rows on a slow link.
 	FollowTimeout time.Duration
-	// The wait after a failed follow, doubling on each failure up to FollowInterval: 10 s.
+	// The wait after a failed follow, doubling on each failure up to FollowInterval, and starting over once a config key
+	// comes that the follows waited for: 10 s.
 	RetryInterval time.Duration
 	// How long after a holder first names a tip below this device's pin it is asked again, and still names one, before
-	// the rollback head_alarm (§6.4): 1 minute, past a holder that restarts, moves or lags for a moment and is then
-	// current.
+	// the rollback head_alarm (§6.4), and the same for a device's store that ends below a hint and its withheld one: 1
+	// minute, past a holder that restarts, moves or lags for a moment and is then current.
 	RollbackConfirmInterval time.Duration
 	// The longest a write waits after a start for the log to be read to its end, before it fails and is tried again: 20 s,
 	// past the few seconds another device takes to deliver a config key made while this one was off.
@@ -350,9 +353,9 @@ type ConfigClient struct {
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
-	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow read
-	// the log to its end past it: Fork answers it, so nothing acts on the old state, while the follows go on to that
-	// base, where the log itself holds again and upgrade_required is raised
+	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow applied
+	// the log past that base: Fork answers it, so nothing acts on the old state, while the follows go on to that base,
+	// where the log itself holds again and upgrade_required is raised
 	keptHold atomic.Pointer[ConfigForkError]
 	// the Genesis this client trusts, once a start or the store read it: whose config repo a joining device's key client
 	// is asked about
@@ -368,6 +371,8 @@ type ConfigClient struct {
 	// when this client started, and whether a follow has read the log to its end since (config_client_start_read.go)
 	startedAt time.Time
 	startRead *MonitorValue[bool]
+	// how many follows have ended, each with what FollowError answers, which a write that waits for startRead looks at
+	followsEnded *MonitorValue[uint64]
 
 	stateLock sync.Mutex
 	// the newest pin this device held, persisted: no restart lands below it
@@ -388,6 +393,8 @@ type ConfigClient struct {
 	withheldSince time.Time
 	// when the holder first named a tip below floor, zero while its log reaches it (checkRollback)
 	rollbackSince time.Time
+	// since when a device's store has ended below a hinted position, zero for none (checkWithheld)
+	behindSince time.Time
 	// the lowest tip the rollback head_alarm was raised for since then, nil before it is
 	rollbackTip *bridge.AuthPin
 	// the heads this device verified, by config_head_sha256, with the settings each held: a restart from authlog/
@@ -496,6 +503,7 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		stopped:       NewMonitorValue[*ConfigForkError](nil),
 		startedAt:     clock.Now(),
 		startRead:     NewMonitorValue(false),
+		followsEnded:  NewMonitorValue[uint64](0),
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
@@ -805,7 +813,7 @@ func (self *ConfigClient) run() {
 		} else {
 			retry = 0
 		}
-		if confirm := self.rollbackConfirmWait(); 0 < confirm {
+		if confirm := self.confirmWait(); 0 < confirm {
 			wait = min(wait, confirm)
 		}
 		select {
@@ -814,15 +822,22 @@ func (self *ConfigClient) run() {
 		case <-self.wake:
 		case <-self.clock.After(wait):
 		case <-self.takeConfigKeyWait():
+			// the follows until now failed for want of this key, so one that fails from here on is no more of the same
+			retry = 0
 		}
 	}
 }
 
 // Keeps what the last follow ended with (FollowError).
 func (self *ConfigClient) noteFollowed(err error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.followErr = err
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.followErr = err
+	}()
+	if self.followsEnded != nil {
+		self.followsEnded.Update(func(count uint64) uint64 { return count + 1 })
+	}
 }
 
 // What stopped the last follow, nil where it ended well or none has ended yet.
@@ -1005,8 +1020,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.checkRollback(last.Tip)
-			// read to its end with no hold: the base the kept one names is none of this log's now
-			self.keptHold.Store(nil)
+			self.endKeptHold()
 			self.cover(last)
 			self.rejudgeBridgeBodies()
 			return nil
@@ -1015,6 +1029,15 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 	// the page budget ended the follow with more to read: the published prefix is verified, not complete
 	self.uncover()
 	return nil
+}
+
+// Drops the hold a restart kept once this log has applied an entry at or past its base with no hold of its own: the base
+// there is another. A store that serves less, as one that lags does, says nothing of that base. Under followLock.
+func (self *ConfigClient) endKeptHold() {
+	hold, log := self.keptHold.Load(), self.configLog.Load()
+	if hold != nil && log != nil && hold.N <= log.Pin().GetVersion() {
+		self.keptHold.Store(nil)
+	}
 }
 
 // Ends the coverage until a follow's terminal page mints it again.
@@ -1409,7 +1432,11 @@ func (self *ConfigClient) readProjection(ctx context.Context, after uint64) (*Co
 // noted before that read, or a held pin, past what the follow applied is withheld (§7.9's retain row), which alarms
 // once until api serves it. A hint noted after the read is no evidence against that answer, since api may have
 // sequenced its position once it answered: the next follow judges it. A joining device counts its rows-only pass's
-// position as served. Under followLock.
+// position as served.
+//
+// A log a device holds ends where its store moved, and goes on in the next one: a hint past that end may reach this
+// device before it hears of the move, from a peer that went over first. So a hint alone alarms there as a rollback does,
+// if the log still ends below it RollbackConfirmInterval later. Under followLock.
 func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 	position := self.appliedPosition()
 	alarm, hinted, floor := false, uint64(0), uint64(0)
@@ -1417,15 +1444,26 @@ func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		hinted, floor = self.readHinted, self.floor.GetVersion()
-		known := max(hinted, floor)
-		if position < known {
-			if self.withheldSince.IsZero() {
-				self.withheldSince = self.clock.Now()
-				alarm = true
-			}
+		if max(hinted, floor) <= position {
+			self.withheldSince, self.behindSince = time.Time{}, time.Time{}
 			return
 		}
-		self.withheldSince = time.Time{}
+		if !self.withheldSince.IsZero() {
+			return
+		}
+		now := self.clock.Now()
+		if projection.byHolder && floor <= position {
+			if self.behindSince.IsZero() {
+				self.behindSince = now
+				// as checkRollback: the follower takes confirmWait's wait in place of its hour
+				self.requestFollow()
+			}
+			if now.Sub(self.behindSince) < self.settings.RollbackConfirmInterval {
+				return
+			}
+		}
+		self.withheldSince = now
+		alarm = true
 	}()
 	if alarm {
 		vaultSupport{log: self.args.SupportLog}.configWithheld()
@@ -1460,7 +1498,7 @@ func (self *ConfigClient) checkRollback(served *bridge.AuthPin) {
 		now := self.clock.Now()
 		if self.rollbackSince.IsZero() {
 			self.rollbackSince = now
-			// a CatchUp's follow found it: the follower, waiting out its hour, takes rollbackConfirmWait's instead
+			// a CatchUp's follow found it: the follower, waiting out its hour, takes confirmWait's instead
 			self.requestFollow()
 		}
 		if now.Sub(self.rollbackSince) < self.settings.RollbackConfirmInterval ||
@@ -1478,14 +1516,22 @@ func (self *ConfigClient) checkRollback(served *bridge.AuthPin) {
 	}
 }
 
-// How long until the follower asks a holder that named a tip below the pin again, zero or less when none waits on it.
-func (self *ConfigClient) rollbackConfirmWait() time.Duration {
+// How long until the follower asks a holder that named a tip below the pin, or below a hint, again, zero or less when none
+// waits on it.
+func (self *ConfigClient) confirmWait() time.Duration {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.rollbackSince.IsZero() || self.rollbackTip != nil {
+	since := time.Time{}
+	if self.rollbackTip == nil {
+		since = self.rollbackSince
+	}
+	if self.withheldSince.IsZero() && !self.behindSince.IsZero() && (since.IsZero() || self.behindSince.Before(since)) {
+		since = self.behindSince
+	}
+	if since.IsZero() {
 		return 0
 	}
-	return self.rollbackSince.Add(self.settings.RollbackConfirmInterval).Sub(self.clock.Now())
+	return since.Add(self.settings.RollbackConfirmInterval).Sub(self.clock.Now())
 }
 
 // Applies one page: the first one starts the log at genesis or at the newest base it holds; a page that starts past

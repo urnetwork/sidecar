@@ -311,6 +311,16 @@ func (self *evsUnsettledPushError) Error() string {
 // The failure of the push's last send.
 func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
 
+// A push whose holder no send of it reached: each one that failed ended at the dial, or was refused with nothing applied.
+type evsUnsentPushError struct{ cause error }
+
+func (self *evsUnsentPushError) Error() string {
+	return fmt.Sprintf("evs: the push never reached the holder: %v", self.cause)
+}
+
+// The failure of the push's last send.
+func (self *evsUnsentPushError) Unwrap() error { return self.cause }
+
 // The *EvsError err holds. An unsettled push has no effective refusal, even if its last send met one.
 func EvsErrorOf(err error) (*EvsError, bool) {
 	var unsettled *evsUnsettledPushError

@@ -30,11 +30,16 @@ type attachedReservation struct {
 	resumed bool
 	// The run starts, or runs, in a session of its own (§34.11), and why.
 	extra *attachedNewSession
+	// How the run ended, until its thread says so, and the id of the message that
+	// says it, one however often it is tried. The first end is the run's.
+	ending   *AgentAttachedRun
+	endingId AgentMessageId
 }
 
-// Whether the run is the open session's own turn.
+// Whether the run is the open session's own turn. One that ended is not, though
+// its thread is still to say how, so no later turn answers for it.
 func (self *attachedReservation) inSession() bool {
-	return self.started && self.extra == nil
+	return self.started && self.extra == nil && self.ending == nil
 }
 
 // What the adapter receives after the request was admitted. Text is
@@ -339,6 +344,10 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 	for _, card := range cards {
 		msg := card.opening.Message
 		held := session.tasks[msg.Thread]
+		if card.started && held == nil && self.leftBehind(msg.Thread) {
+			// a session of this name that ended before still has to say how it ended
+			continue
+		}
 		if card.started && held == nil && card.NewSession {
 			// the session it had ended with the daemon that started it, or its end
 			// could not be told then, and nothing else will answer for it
@@ -455,25 +464,31 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 	if err := self.checkTask(ctx, vault, session, card); err != nil {
 		return nil, self.refuse(ctx, vault, session, card, err)
 	}
-	if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "started", Path: session.session.Path}, AgentMessageId{}); err != nil {
-		self.endUndelivered(ctx, vault, session, held)
+	start, err := NewAgentMessageId()
+	if err != nil {
+		return nil, errors.Join(err, self.refuse(ctx, vault, session, card, err))
+	}
+	if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "started", Path: session.session.Path}, start); err != nil {
+		// one that waits to be written now may not follow the run's end
+		vault.agents.outboxRemove(start)
+		self.endUndelivered(ctx, vault, session, held, attachedPolicyEnding(err))
 		return nil, err
 	}
 	if !self.holdsRegistration(ctx, vault, session) {
-		self.endUndelivered(ctx, vault, session, held)
+		self.endUndelivered(ctx, vault, session, held, attachedPolicyEnding(errAttachedStale))
 		return nil, errAttachedStale
 	}
 	// Writing the start receipt can outlive that policy read as well. No task
 	// text has left yet, but the card reads started, so the run ends in words.
 	err = self.eligible(ctx, vault, session.relay)
 	if ctx.Err() != nil {
-		self.endUndelivered(ctx, vault, session, held)
+		self.endUndelivered(ctx, vault, session, held, attachedPolicyEnding(ctx.Err()))
 		return nil, errAttachedStale
 	}
 	if err != nil {
-		ended := self.endRefused(ctx, vault, session, held, err)
+		self.endUndelivered(ctx, vault, session, held, attachedPolicyEnding(err))
 		if attachedPolicyRefusal(session.session.Harness, err) {
-			return nil, ended
+			return nil, nil
 		}
 		return nil, errAttachedStale
 	}
@@ -486,20 +501,15 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 	return &AttachedDelivery{Thread: id, Op: "request", Model: task.Model, Effort: task.Effort, Text: attachedDeliveryText(session.session, task, text), ReadOnly: task.ReadOnly, NewSession: decision.NewSession}, nil
 }
 
-// The adapter left while its task's start was being written, so the task
-// reaches no harness. The asking device may already read that it started, and
-// nothing later can answer for it, so the run ends here as failed. A session
-// that is no longer this device's answers nothing.
-func (self *AttachedHarnessHost) endUndelivered(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation) {
-	defer self.release(session, held.opening.Message.Thread)
-	if ctx.Err() == nil {
-		return
-	}
+// The task reaches no harness, though its start was written or may have been:
+// the write's answer was lost, the adapter left, the session's claim was lost or
+// a policy turned on. The asking device may already read that it started, and
+// nothing later can answer for it, so the run ends here. An end that can't be
+// written now is kept, as any is.
+func (self *AttachedHarnessHost) endUndelivered(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation, ending *AgentAttachedRun) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
 	defer cancel()
-	if self.holdsRegistration(ctx, vault, session) {
-		held.end(ctx, vault, "failed")
-	}
+	self.endWithLock(ctx, session, held, ending)
 }
 
 // The only pick-up point for an idle adapter. The identity of the relay
@@ -549,7 +559,7 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 		if held.inSession() {
 			return nil, nil
 		}
-		if !held.queued && held.extra == nil {
+		if !held.started && !held.queued && held.extra == nil {
 			return self.begin(ctx, vault, session, held)
 		}
 	}

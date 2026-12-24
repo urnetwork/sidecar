@@ -1707,10 +1707,6 @@ type harnessAgentsTool struct {
 	wakes *harnessImportWakes
 	// whether a person started a call's run; nil where the tool has no use for it
 	forPerson func(call *HarnessCall) bool
-
-	stateLock sync.Mutex
-	// each O call's kind-24 send, from its before-hook to its Execute
-	callSends map[*HarnessCall]*AgentTaintedSend
 }
 
 var _ HarnessTool = (*harnessAgentsTool)(nil)
@@ -1726,8 +1722,7 @@ func newHarnessAgentsTool(harness *Harness, spec *AgentToolSpec) (HarnessTool, e
 	if !ok || skill == nil || skill.tools == nil {
 		return nil, ErrHarnessToolOff
 	}
-	return &harnessAgentsTool{spec: spec, tools: skill.tools, skill: skill, network: harness.network, wakes: newHarnessImportWakes(harness),
-		callSends: map[*HarnessCall]*AgentTaintedSend{}}, nil
+	return &harnessAgentsTool{spec: spec, tools: skill.tools, skill: skill, network: harness.network, wakes: newHarnessImportWakes(harness)}, nil
 }
 
 // The tool's name (§20.10).
@@ -1893,9 +1888,7 @@ func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, a
 		if err != nil {
 			return nil, err
 		}
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.callSends[call] = gated
+		call.agentSend = gated
 		return gated.Request(), nil
 	}
 	if name := self.stoppedImport(ctx, call, args); name != "" {
@@ -1912,11 +1905,7 @@ func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, a
 	if err != nil {
 		return nil, agentToolSendError(err)
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.callSends[call] = tainted
-	}()
+	call.agentSend = tainted
 	return tainted.Request(), nil
 }
 
@@ -1926,13 +1915,8 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 	if !ok || call.Run() == nil {
 		return nil, ErrHarnessRunInvalid
 	}
-	tainted := func() *AgentTaintedSend {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		tainted := self.callSends[call]
-		delete(self.callSends, call)
-		return tainted
-	}()
+	tainted := call.agentSend
+	call.agentSend = nil
 	var answer *AgentsToolAnswer
 	if woken, err := self.wakes.woken(call); err != nil {
 		return nil, err

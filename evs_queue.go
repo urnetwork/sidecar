@@ -7,7 +7,8 @@
 //
 //	when     only a client whose store another device holds (EvsClient.cacheHolder): a Write or a Deposit queues where
 //	         a change already waits, so none overtakes one made before it, or where its own try met the holder away
-//	         (EVS_HOLDER_OFFLINE), the attempt it may have sent kept with it; on Pro's and Team's hosted store, on an
+//	         (EVS_HOLDER_OFFLINE), the attempt it may have sent kept with it, or this device has yet to read its
+//	         network's log since it started (config_client_start_read.go); on Pro's and Team's hosted store, on an
 //	         island and on the holder itself nothing queues, and a caller hears every error as before
 //	record   queue/r/<seq> in the evs component's sealed store: its queue_id (an Id, which §16.5 shows as
 //	         `queued:<id>`), seq, kind, repo and ref, the writes with their bases, the effect key and the provenance its
@@ -178,6 +179,8 @@ type evsQueueRecord struct {
 	Kind    EvsQueueKind `json:"kind"`
 	Git     *evsQueueGit `json:"git,omitempty"`
 	RepoId  Id           `json:"repo_id"`
+	// the repo's name as the change was made, "" where none was known
+	RepoName string `json:"repo_name,omitempty"`
 	// the ref's name bytes, nil for main
 	RefName []byte `json:"ref_name,omitempty"`
 	// a file change's writes, in its push's order
@@ -1113,8 +1116,12 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 	return &EvsQueued{QueueId: record.QueueId, Count: int(count)}, nil
 }
 
-// The holder a record waits for: the refusal's, else the one the queue last heard, else the store's.
+// The holder a record waits for: the refusal's, else the one the queue last heard, else the store's. With it the name of
+// its repo, which that holder's store holds.
 func (self *evsQueue) noteHolderWithLock(record *evsQueueRecord, offline *EvsHolderOfflineError) {
+	if named := self.client.args.QueueRepoName; named != nil {
+		record.RepoName = named(record.RepoId)
+	}
 	switch {
 	case offline != nil && (record.Source == nil || offline.HolderId == record.Source.HolderId):
 		holderId := offline.HolderId

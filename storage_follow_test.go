@@ -427,6 +427,43 @@ func TestStorageFollowListsTheMoveThatEndedUnderIt(t *testing.T) {
 	}
 }
 
+// A holder that stays away says no more of the move: it is over, and shown so, once the hosted store holds each repo of the
+// log, but not in the moment in which the holder that ended it stops one listener and starts the other.
+func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	network := newTestConfigNet(t)
+	device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	store, _ := device.storeFollowed()
+	store.HolderId = &network.owner.sidecarId
+	left := storageStateStoreRef(store)
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreFollowed = &left }); err != nil {
+		t.Fatal(err)
+	}
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	moved, skipped := &SidecarMigrationRepo{RepoId: NewId(), Step: SidecarMigrationStepVerified}, &SidecarMigrationRepo{RepoId: NewId(), Step: SidecarMigrationStepSkipped}
+	move := &SidecarMigration{
+		MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationRunning,
+		Repos: []*SidecarMigrationRepo{moved, skipped},
+	}
+	device.noteHeldMigrations([]*SidecarMigration{move}, nil)
+	world.listen()
+	const least = 200 * time.Millisecond
+	wait, follows := device.followStoreMove(t.Context(), least, time.Minute)
+	if !follows || wait != least {
+		t.Fatalf("a holder that is away for a moment: asked again in %s, %t", wait, follows)
+	}
+	<-time.After(wait)
+	if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows {
+		t.Fatal("a holder that stays away is asked on, with every repo in the hosted store")
+	}
+	done, _, over := device.followedStoreDone()
+	if !over || done.MigrationId != move.MigrationId || done.State != SidecarMigrationDone || done.Repos[0].Step != SidecarMigrationStepFreed ||
+		done.Repos[1].Step != SidecarMigrationStepSkipped {
+		t.Fatalf("the move the hosted store shows over: %+v, %t", done, over)
+	}
+}
+
 func TestStorageFollowIsKeptAcrossARestart(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	restarted := newTestStorageSidecar(t, world.device.instance, world.holder.peer.SidecarId)

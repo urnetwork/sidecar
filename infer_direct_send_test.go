@@ -74,7 +74,15 @@ func TestDirectRetryWaitsOutTheEarlierWindow(t *testing.T) {
 		return nil
 	}
 	// the wait the second ask's held starts: one second past the clock the late answer left
-	wait := world.clock.Now().Add(11*time.Second + time.Second)
+	inferThroughHeldWindow(t, world, world.clock.Now().Add(11*time.Second+time.Second), time.Second)
+	if asked := world.broker.asked(); len(asked) != 3 {
+		t.Errorf("%d asks", len(asked))
+	}
+}
+
+// Makes one call that the broker holds once, and moves the clock by window once the call waits until until.
+func inferThroughHeldWindow(t *testing.T, world *testDirectPathWorld, until time.Time, window time.Duration) {
+	t.Helper()
 	done := make(chan error, 1)
 	go func() {
 		_, err := world.infer(world.call("hello"))
@@ -82,7 +90,7 @@ func TestDirectRetryWaitsOutTheEarlierWindow(t *testing.T) {
 	}()
 	for {
 		pending, added := world.clock.WatchTimers()
-		if slices.ContainsFunc(pending, wait.Equal) {
+		if slices.ContainsFunc(pending, until.Equal) {
 			break
 		}
 		select {
@@ -91,11 +99,54 @@ func TestDirectRetryWaitsOutTheEarlierWindow(t *testing.T) {
 			t.Fatalf("ended before the held was waited out: %v", err)
 		}
 	}
-	world.clock.Advance(time.Second)
+	world.clock.Advance(window)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if asked := world.broker.asked(); len(asked) != 3 {
+}
+
+// The broker took the first ask and its answer was lost, so the client's resend finds the nonce used. The call asks
+// under a new nonce, waits out the earlier one's window and is signed, all as the one request the broker holds for.
+func TestDirectLostAuthorizationIsWaitedOutAndSigned(t *testing.T) {
+	world := newTestDirectPathWorld(t, nil)
+	world.provider.Script(testDirectTurn())
+	const window = 10 * time.Second
+	world.broker.refuse = func(n int) error {
+		refusal := &sidecar.ComputeServiceError{Route: "POST /v1/infer/authorize", Status: http.StatusBadRequest}
+		switch n {
+		case 0:
+			refusal.Code, refusal.Reason = "invalid", "nonce_reused"
+			// the broker's clock went on
+			world.clock.Advance(time.Millisecond)
+		case 1:
+			refusal.Code, refusal.Reason, refusal.RetryAfter = "held", "window", window
+		default:
+			return nil
+		}
+		return refusal
+	}
+	inferThroughHeldWindow(t, world, world.clock.Now().Add(time.Millisecond+window), window)
+	asked := world.broker.asked()
+	if len(asked) != 3 {
+		t.Fatalf("%d asks", len(asked))
+	}
+	for _, again := range asked[1:] {
+		if !bytes.Equal(again.GetRequestId(), asked[0].GetRequestId()) || again.GetNonce() == asked[0].GetNonce() {
+			t.Errorf("asked again as request %x under nonce %d, want request %x under a new nonce", again.GetRequestId(), again.GetNonce(), asked[0].GetRequestId())
+		}
+	}
+	if calls := world.provider.Calls(); len(calls) != 1 {
+		t.Errorf("the provider took %d calls", len(calls))
+	}
+	// a nonce that is always taken is asked for once more and no further
+	world = newTestDirectPathWorld(t, nil)
+	world.broker.refuse = func(int) error {
+		return &sidecar.ComputeServiceError{Route: "POST /v1/infer/authorize", Status: http.StatusBadRequest, Code: "invalid", Reason: "nonce_reused"}
+	}
+	if _, err := world.infer(world.call("hello")); sidecar.InferErrorCodeOf(err) != sidecar.InferErrorCapacity {
+		t.Errorf("err %v", err)
+	}
+	if asked := world.broker.asked(); len(asked) != 2 {
 		t.Errorf("%d asks", len(asked))
 	}
 }

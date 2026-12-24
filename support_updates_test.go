@@ -53,6 +53,34 @@ func TestSupportWatchHearsUpdatesBetweenItsCalls(t *testing.T) {
 	}
 }
 
+// An agent's watch hears its own items' updates, and that a message of its own was not sent; the person's items and
+// another agent's neither end its wait nor show in it.
+func TestSupportAgentWatchHearsItsOwnUpdatesAlone(t *testing.T) {
+	client := newTestSupportWorld(t).client
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, revision := client.WatchAgentUpdates(ended, 0, "", "release-bot")
+	heard := make(chan []*SupportUpdate, 1)
+	go func() {
+		updates, _ := client.WatchAgentUpdates(context.Background(), revision, "", "release-bot")
+		heard <- updates
+	}()
+	client.notify(&SupportUpdate{Entry: "100001", Seq: 2, Type: "note"})
+	client.notify(&SupportUpdate{Entry: "100002", Seq: 2, Type: "note", Agents: []string{"docs-bot"}})
+	client.notify(&SupportUpdate{Entry: "100003", Seq: 2, Type: "note", Agents: []string{"docs-bot", "release-bot"}})
+	if updates := <-heard; len(updates) != 1 || updates[0].Entry != "100003" {
+		t.Fatalf("the agent's watch heard %+v", updates)
+	}
+	client.notify(&SupportUpdate{Type: "not_sent"})
+	client.notify(&SupportUpdate{Type: "not_sent", sender: "release-bot"})
+	if updates, next := client.WatchAgentUpdates(ended, revision, "", "release-bot"); len(updates) != 2 || updates[1].sender != "release-bot" || next != revision+5 {
+		t.Fatalf("the agent's watch heard %+v and stands at %d after %d", updates, next, revision)
+	}
+	if updates, _ := client.WatchAgentUpdates(ended, revision, "100001", "release-bot"); len(updates) != 0 {
+		t.Fatalf("the agent's watch of the person's item heard %+v", updates)
+	}
+}
+
 // An update wakes a watch that waits for it.
 func TestSupportWatchWakesAtAnUpdate(t *testing.T) {
 	client := newTestSupportWorld(t).client

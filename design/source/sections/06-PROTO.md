@@ -114,6 +114,9 @@ alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's
            until it reaches the pin again or falls lower still, with my pin and the tip it names; a holder that
            answers nothing, or an older one that names no tip, raises nothing; the alarm stops no sealing, the
            tip being the holder's word and no entry
+           withheld for a hint alone, no pin, waits the same minute where a device's store serves the log: that
+           log ends where the store moved, and a peer that went over first may hint past its end; until then this
+           device takes the hint for one it has not reached, as before. api, which holds one log, has no such wait
 revoker  the signer of a revocation shows it unwitnessed until a HeadCheck peer holds an auth pin at or past
            its position, retrying every 10 min and at each start; the console alarms after 1 h
 ```

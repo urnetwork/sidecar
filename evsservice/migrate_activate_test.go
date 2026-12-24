@@ -296,6 +296,45 @@ func TestMigrateActivationRechecksTheProofWhileTheDestinationIsActive(t *testing
 	}
 }
 
+// A merge that followed a key turn activates over its second form, and a holder re-forms the group again after it: the
+// receipt is held to the form it was proved over, wherever that stands, and to none once that is gone.
+func TestMigrateActivationKeepsTheFormItWasProvedOver(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	forms, limit := evsGkmFormPrefix(repoId), world.settings.GenerationRecordMaxByteCount
+	_, activated, err := evsReadGroupForm(world.ctx, world.cluster, repoId, forms+keyNumber(1), limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.putGroupForm(sha256.Sum256([]byte("the ladder before the turn")))
+	_, first, err := evsReadGroupForm(world.ctx, world.cluster, repoId, forms+keyNumber(1), limit)
+	if err != nil || bytes.Equal(first, activated) {
+		t.Fatalf("the move's first form is its second: %v", err)
+	}
+	put := func(seq uint64, signed []byte) {
+		if _, err := world.cluster.PutIfNoneMatch(world.ctx, forms+keyNumber(seq), signed, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(2, activated)
+	path := world.activationPath(world.activationDigest())
+	for _, method := range []string{http.MethodPost, http.MethodPost, http.MethodGet} {
+		if response := world.call(world.token, method, path, nil); response.Code != http.StatusOK {
+			t.Fatalf("%s of an activation over the second form: %d %s", method, response.Code, refusalOf(t, response).GetCode())
+		}
+	}
+	put(3, first)
+	if response := world.call(world.token, http.MethodGet, path, nil); response.Code != http.StatusOK {
+		t.Fatalf("the receipt after a later re-form: %d %s", response.Code, refusalOf(t, response).GetCode())
+	}
+	if err := world.cluster.Delete(world.ctx, forms+keyNumber(2)); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, world.call(world.token, http.MethodGet, path, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+}
+
 func TestMigrateMergeRejectsACarriedLadderWithDifferentBytes(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	key := sidecar.GkmGenerationPath(world.groupId, 1)

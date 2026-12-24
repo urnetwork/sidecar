@@ -104,3 +104,52 @@ func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
 		updated.Close()
 	}
 }
+
+// A store that serves less of the log than the held device has seen, as a copy of it that lags does, ends no hold: the
+// device that restarts there still seals nothing, and says that it is held, until it meets the base again.
+func TestAuthFeatureHoldOutlivesAStoreThatLags(t *testing.T) {
+	WithAuthFeaturesImplementedForTest(t, 0, nil)
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	net.log.authFeatures = AuthFeatureAgentRepos
+	net.consentedMember("m")
+	net.fold(net.owner, net.n, 2)
+	world.publish()
+	settings := DefaultConfigClientSettings()
+	client := world.client(settings)
+	world.caughtUp(client)
+	configVersion := net.log.State().Base().GetConfigVersion() + 1
+	net.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureAgentRepos)}
+	net.fold(net.owner, net.n, configVersion)
+	baseAt := net.n
+	lagging := func(withheldFrom uint64) {
+		world.projection.stateLock.Lock()
+		defer world.projection.stateLock.Unlock()
+		world.projection.withheldFrom = withheldFrom
+	}
+	world.publish()
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: baseAt})
+	testFeatureStopped(t, client)
+	client.Close()
+
+	lagging(baseAt)
+	restarted := world.client(settings)
+	defer restarted.Close()
+	device := &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}}
+	device.authorities.authority = &ConfigAuthority{client: restarted}
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	if err := restarted.CatchUp(ctx); err != nil {
+		t.Fatalf("a follow of what the store serves: %v", err)
+	}
+	if err := device.groupSealAllowed()(NewId()); !errors.Is(err, ErrConfigUpgradeRequired) {
+		t.Errorf("a seal at a store that lags behind the hold: %v", err)
+	}
+	if hold := restarted.Fork(); hold == nil || hold.N != baseAt || !hold.Held() {
+		t.Errorf("the restart's stop at a store that lags: %v", hold)
+	}
+	lagging(0)
+	if _, err := restarted.WaitFor(ctx, baseAt); !errors.Is(err, ErrConfigUpgradeRequired) {
+		t.Errorf("the follow that meets the base again: %v", err)
+	}
+}

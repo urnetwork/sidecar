@@ -5,6 +5,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"sync"
@@ -25,6 +26,8 @@ type testListenersViewFiles struct {
 	absent  bool
 	reads   map[sidecar.Id]*sidecar.ListenersFileRead
 	version uint64
+	// what every read ends in, nil for none
+	refused error
 	// the lease's callback while one is held, and how many were taken and released
 	changed  func()
 	leases   int
@@ -40,6 +43,9 @@ func (self *testListenersViewFiles) Read(ctx context.Context, known []sidecar.Id
 	defer self.stateLock.Unlock()
 	if self.absent {
 		return sidecar.Id{}, nil, sidecar.ErrListenersRepoNoState
+	}
+	if self.refused != nil {
+		return sidecar.Id{}, nil, self.refused
 	}
 	reads := []*sidecar.ListenersFileRead{}
 	for sidecarId, read := range self.reads {
@@ -348,6 +354,39 @@ func TestListenersViewWaitingNamesItsCause(t *testing.T) {
 		if !c.waiting && deviceView.Badge.Kind != "" {
 			t.Errorf("%s: %+v", c.device.ClientName, deviceView.Badge)
 		}
+	}
+}
+
+// The log names the listeners repo some seconds before its filer has formed its key: the list of a device asked in
+// between shows the network's devices as waiting for their first list, as before the repo is filed, and theirs once the
+// key is there. A read refused for anything else, or for a key once lists were taken, ends in its error.
+func TestListenersViewBeforeTheReposFirstKey(t *testing.T) {
+	world := newTestListenersViewWorld(t)
+	refuse := func(err error) {
+		world.files.stateLock.Lock()
+		defer world.files.stateLock.Unlock()
+		world.files.refused = err
+	}
+	noKey := fmt.Errorf("%w: no generation of the repo is held: %w", sidecar.ErrGkmUnavailable, sidecar.ErrGkmKeyMissing)
+	refuse(errors.New("the store is gone"))
+	if _, err := world.viewer.List(t.Context()); err == nil {
+		t.Fatal("a store that is gone reads as a repo with no file")
+	}
+	refuse(noKey)
+	view := world.list()
+	if deviceView := testListenersDeviceIn(t, view, world.laptop); view.RepoStands || deviceView.Listed ||
+		deviceView.Badge.Kind != sidecar.ListenersBadgeWaiting {
+		t.Fatalf("before the first key: stands %t, %+v", view.RepoStands, deviceView)
+	}
+	refuse(nil)
+	world.files.write(world.laptop.SidecarId, world.laptop.SidecarId,
+		world.file(world.laptop, world.clock.Now(), protocol.ListenersWithheld_LISTENERS_WITHHELD_HIDDEN))
+	if view := world.list(); !view.RepoStands || !testListenersDeviceIn(t, view, world.laptop).Listed {
+		t.Fatalf("with the key: stands %t", view.RepoStands)
+	}
+	refuse(noKey)
+	if _, err := world.viewer.List(t.Context()); !errors.Is(err, sidecar.ErrGkmKeyMissing) {
+		t.Fatalf("a key that went missing after lists were taken: %v", err)
 	}
 }
 

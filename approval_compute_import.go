@@ -45,7 +45,7 @@ type ProgramImportSettings struct {
 	IdleMinutes uint32
 	// Default monthly budget for time and tokens. Zero refuses all spending.
 	MonthNanoUsd uint64
-	// Time available to the pack setup with its socket unmounted. Zero refuses setup.
+	// Time for a setup's four phases together (K-122). Zero refuses setup.
 	SetupTimeout time.Duration
 	// The commits of one branch a pull request is proposed for (§43.12): at most 250, the most a git host lists of one,
 	// a reading. A longer branch stays in the person's store. Zero proposes none.
