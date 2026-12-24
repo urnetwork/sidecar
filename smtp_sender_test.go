@@ -166,12 +166,12 @@ func TestSmtpSenderWithNoProverQueues(t *testing.T) {
 	}
 }
 
-// A crash between MAIL and the result leaves or/ queued; the replay, once the take-over time has passed, sends at most
-// once more and says so, and a replay of a sent message sends nothing.
+// An attempt that ended before the server had the message leaves or/ queued; the replay, once the take-over time has
+// passed, sends it and says so, and a replay of a sent message sends nothing (smtp_once_test.go has the rest).
 func TestSmtpSenderReplaySendsAtMostOnceMore(t *testing.T) {
 	world := newTestSenderWorld(t, nil)
 	message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
-	// what a crash after MAIL leaves: queued, never rewritten
+	// what it leaves: queued, never rewritten
 	crashed := &sidecar.SmtpDomainOutcome{Domain: testTlsDomain, Outcome: sidecar.SmtpOutcomeQueued, UpdateTime: world.tls.clock.Now()}
 	if err := world.mailbox.WriteOutcomes(context.Background(), message.EffectKey, []*sidecar.SmtpDomainOutcome{crashed}); err != nil {
 		t.Fatal(err)

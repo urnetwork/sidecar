@@ -184,6 +184,8 @@ type proverRun struct {
 	// Whether the message's first part was submitted, after which a late server record is covered by a
 	// part of its own, since the message's parts hold none.
 	messageStarted bool
+	// The message's last record went, or may have (offer).
+	offered bool
 	// Every reply code read inside TLS, in order, and each RCPT's, once any was read, for the result.
 	replyCodes          []uint32
 	recipientReplyCodes []uint32
@@ -365,6 +367,10 @@ func (self *Prover) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.Sm
 		nextPart: 1,
 	}
 	result, err := run.run(ctx)
+	if result == nil && run.offered {
+		// the MX may have the whole message, and nothing came back to say what it did
+		result = &sidecar.SmtpProofResult{Mode: run.mode, Unconfirmed: true}
+	}
 	if result != nil {
 		result.ReplyCodes = run.replyCodes
 		result.CheckMailRecords = run.checkMailRecords
@@ -530,6 +536,21 @@ func (self *proverRun) run(ctx context.Context) (*sidecar.SmtpProofResult, error
 		body = bytes.NewReader(stuffed.Bytes())
 	}
 	return self.sendMessage(ctx, prefix[:headerEnd], body)
+}
+
+// Says that the next record completes the message at the MX, once: from here on only the MX's answer tells whether it
+// took it.
+func (self *proverRun) offer(ctx context.Context) error {
+	if self.offered {
+		return nil
+	}
+	if self.job.Offer != nil {
+		if err := self.job.Offer(ctx); err != nil {
+			return err
+		}
+	}
+	self.offered = true
+	return nil
 }
 
 // The most octets of a message's header block a prover reads to find its end: past every block a send's

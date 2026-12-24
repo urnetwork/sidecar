@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
 // RFC 3464 delivery status notifications for the sender's own failures (§14.4, §14.5, D-SMTP-20; SMTP-M9-08): a
-// recipient domain's send that ends without delivery, refused, tls_refused, too_large or failed, gives the
-// composing member one DSN naming the domain, its recipients and why, deposited to the sending mailbox through
+// recipient domain's send that ends without delivery, refused, tls_refused, too_large or failed, or with no answer from
+// a server that had the whole message, unconfirmed, gives the composing member one DSN naming the domain, its recipients and why, deposited to the sending mailbox through
 // SmtpMailbox.DepositDsn as received mail is (§15.10's last line). A held send makes none: deferred and queued
 // are not ends.
 //
@@ -34,7 +34,7 @@ type SmtpDsnRecipient struct {
 	Address string
 	// RFC 3463's enhanced status, a 5.x.x: 5.0.0 for the MX's own refusal, 5.7.10 for TLS that could not be
 	// authenticated (SmtpTlsRefusalStatus), 5.7.30 for a missing REQUIRETLS extension, 5.3.4 for a message
-	// too large, 4.4.7 for one that timed out.
+	// too large, 4.4.7 for one that timed out, 4.4.2 for one whose server never answered.
 	Status string
 	// The MX's reply code, when it refused the recipient; 0 otherwise.
 	ReplyCode uint32
@@ -48,7 +48,7 @@ type SmtpDsn struct {
 	To string
 	// The recipient domain the DSN is for, which every recipient below is at.
 	RecipientDomain string
-	// refused, tls_refused, too_large or failed.
+	// refused, tls_refused, too_large, failed or unconfirmed.
 	Outcome    SmtpOutcomeKind
 	Recipients []*SmtpDsnRecipient
 	// Why, in words, beside the outcome's own sentence: a TLS refusal's Reason, or the sender's.
@@ -79,6 +79,8 @@ func (self *SmtpDsn) summary() string {
 		return fmt.Sprintf("The message is %d bytes, over the %d bytes this device can prove to the mail server for %s, "+
 			"which takes mail only by DATA, so it was not sent there. Recipients at other domains are not affected.",
 			self.ByteCount, self.CapByteCount, self.RecipientDomain)
+	case SmtpOutcomeUnconfirmed:
+		return fmt.Sprintf("We can't tell whether %s took this mail.", self.RecipientDomain)
 	}
 	return fmt.Sprintf("The message could not be sent to %s.", self.RecipientDomain)
 }
@@ -86,7 +88,7 @@ func (self *SmtpDsn) summary() string {
 // The DSN's RFC 5322 bytes. Refuses a DSN with no recipient or of an outcome that is no end.
 func (self *SmtpDsn) Encode() ([]byte, error) {
 	switch self.Outcome {
-	case SmtpOutcomeRefused, SmtpOutcomeTlsRefused, SmtpOutcomeTooLarge, SmtpOutcomeFailed:
+	case SmtpOutcomeRefused, SmtpOutcomeTlsRefused, SmtpOutcomeTooLarge, SmtpOutcomeFailed, SmtpOutcomeUnconfirmed:
 	default:
 		return nil, fmt.Errorf("%w: outcome %d is no end", errSmtpDsn, self.Outcome)
 	}
@@ -102,6 +104,12 @@ func (self *SmtpDsn) Encode() ([]byte, error) {
 			return r
 		}, value)
 	}
+	// the message may well have arrived, so an unconfirmed one is not reported as failed, which a mail program would
+	// show as a bounce. RFC 3464 has no action for it, and delayed is the one that claims neither end
+	subject, action := "Undelivered mail to ", "failed"
+	if self.Outcome == SmtpOutcomeUnconfirmed {
+		subject, action = "Unconfirmed mail to ", "delayed"
+	}
 	var out bytes.Buffer
 	line := func(text string) {
 		out.WriteString(text)
@@ -109,7 +117,7 @@ func (self *SmtpDsn) Encode() ([]byte, error) {
 	}
 	line("From: Mail Delivery System <mailer-daemon@" + clean(self.ReportingDomain) + ">")
 	line("To: <" + clean(self.To) + ">")
-	line("Subject: Undelivered mail to " + clean(self.RecipientDomain))
+	line("Subject: " + subject + clean(self.RecipientDomain))
 	line("Date: " + self.Now.UTC().Format(time.RFC1123Z))
 	if self.MessageId != "" {
 		line("Message-ID: <" + clean(self.MessageId) + ">")
@@ -146,7 +154,7 @@ func (self *SmtpDsn) Encode() ([]byte, error) {
 	for _, recipient := range self.Recipients {
 		line("")
 		line("Final-Recipient: rfc822; " + clean(recipient.Address))
-		line("Action: failed")
+		line("Action: " + action)
 		line("Status: " + clean(recipient.Status))
 		if recipient.ReplyCode != 0 {
 			line(fmt.Sprintf("Diagnostic-Code: smtp; %d", recipient.ReplyCode))
@@ -182,6 +190,8 @@ const (
 	smtpDsnStatusTooLarge = "5.3.4"
 	// Delivery time expired: given up at 5 days.
 	smtpDsnStatusExpired = "4.4.7"
+	// Bad connection: it was made, and the transaction could not be completed on it. unconfirmed.
+	smtpDsnStatusUnconfirmed = "4.4.2"
 	// Other or undefined status: a send that ended for a reason of its own.
 	smtpDsnStatusOther = "5.0.0"
 )

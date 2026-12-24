@@ -103,14 +103,6 @@ type SpendRule interface {
 	AdminClauseMet(memberIds []Id) bool
 }
 
-// The format's evidence list where a rule's row or the rows' evidence_default lists none: every §16.6 channel (§8.8's
-// AclRequestRule and AclRows).
-var spendAllChannels = []protocol.ApprovalChannel{
-	protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE,
-	protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
-	protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
-}
-
 // Why a state cannot answer for the spend check.
 var ErrSpendStateInvalid = errors.New("spend state invalid")
 
@@ -132,19 +124,6 @@ func NewConfigSpendState(config *ConfigState, forked bool) (*ConfigSpendState, e
 		return nil, fmt.Errorf("%w: %w", ErrSpendStateInvalid, err)
 	}
 	return &ConfigSpendState{config: config, acl: acl, forked: forked}, nil
-}
-
-// A list of ApprovalDecision.channel values as rows carry it: the format's three for none, else the listed values,
-// one outside §16.6's three among them, which no decision that verifies carries. A new list.
-func spendRowsEvidence(channels []uint32) []protocol.ApprovalChannel {
-	if len(channels) == 0 {
-		return slices.Clone(spendAllChannels)
-	}
-	evidence := make([]protocol.ApprovalChannel, 0, len(channels))
-	for _, channel := range channels {
-		evidence = append(evidence, protocol.ApprovalChannel(channel))
-	}
-	return evidence
 }
 
 // The state's (n, A_n).

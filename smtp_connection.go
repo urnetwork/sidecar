@@ -19,15 +19,15 @@
 //	sign      the message gains the issued X-UR-Ref and Feedback-ID and §14.6's two signatures under the
 //	          pinned selector (SmtpDkimSign), and SmtpProofJob carries it, the key set the preamble named and
 //	          the envelope group bound
-//	send      SendSmtp over the same stream, its parts and SHTS through the stream's SmtpProofChannel; ctx
-//	          ends it at any point, the stream reset under it, so a 2 h DATA send stays cancellable
+//	send      SendSmtp over the same stream, its parts and SHTS as records of their own on it, both through one
+//	          SmtpProofStream (smtp_channel.go), since a part is megabytes (owner decision 1214); ctx ends it at
+//	          any point, the stream reset under it, so a 2 h DATA send stays cancellable
 //	report    the post-TLS mode goes to the pin store, and SmtpOutcome (§14.4's step 5) to the edge's listener
 //	          after the stream ends, a NO_REPLY envelope
 //
 // A daemon's stream reaches its edge's listener, the client its ur/ ticket names, through §6's dispatcher with no
-// Hello, which an edge carries no binding to answer (§6.4, owner decision 624): the parts and SHTS as calls marked
-// for the edge (smtp_channel.go) and the outcome by Subprotocol.SendEdge. The verified ticket is the edge's identity,
-// as for the stream.
+// Hello, which an edge carries no binding to answer (§6.4, owner decision 624): the outcome goes by
+// Subprotocol.SendEdge. The verified ticket is the edge's identity, as for the stream.
 //
 // An empty key set makes no connection: the host has no ready family, and the send reports NoProver, which the
 // sender queues (DESIGN-DETAILS 3.7). An edge crash ends the stream: one that ends before the preamble's answer
@@ -75,8 +75,6 @@ var (
 // splices to the MX. Safe for concurrent use as net.Conn is.
 type SmtpEdgeStream interface {
 	net.Conn
-	// The channel for the SHTS and parts of the send sendId names, to the edge this stream reached.
-	ProofChannel(sendId []byte) SmtpProofChannel
 	// The send's self-report (§14.4's step 5), to the edge's listener once the stream has ended.
 	SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error
 	// Ends the stream with a reset, as §6.11's protocol errors and a cancelled send do.
@@ -93,7 +91,6 @@ type SmtpEdgeDialer interface {
 // What a daemon's stream reaches its edge's listener through: §6's dispatcher of the generation the stream opened on
 // (Subprotocol), or a test's.
 type smtpEdgeSubprotocol interface {
-	smtpEdgeCaller
 	SendEdge(ctx context.Context, clientId Id, messageType protocol.MessageType, body []byte) error
 }
 
@@ -155,11 +152,6 @@ func newSidecarSmtpEdgeStream(conn *SocketConn, subprotocol smtpEdgeSubprotocol,
 	return &sidecarSmtpEdgeStream{SocketConn: conn, subprotocol: subprotocol, edgeClientId: edgeClientId, settings: settings}, nil
 }
 
-// See SmtpEdgeStream. The calls go to the ticket's listener, marked for an edge, so they run no Hello.
-func (self *sidecarSmtpEdgeStream) ProofChannel(sendId []byte) SmtpProofChannel {
-	return newSmtpProofChannel(self.subprotocol, self.edgeClientId, sendId, self.settings)
-}
-
 // See SmtpEdgeStream: a NO_REPLY envelope of type SMTP_OUTCOME to the ticket's listener (SendEdge), which waits for
 // connect until ctx ends. nil says connect took it, never that the edge did.
 func (self *sidecarSmtpEdgeStream) SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error {
@@ -192,6 +184,8 @@ type smtpConnectionArgs struct {
 	KeySet []byte
 	// SmtpProofJob.EnvelopeGroupMaxCount: 0 for what fits.
 	EnvelopeGroupMaxCount int
+	// Writes down that the MX of the connection sendId is about to have the whole message (SmtpProofJob.Offer).
+	Offer func(ctx context.Context, sendId []byte) error
 	// SmtpOutcome's counts of DSNs made or received since the last outcome sent.
 	DsnCount        uint32
 	HardBounceCount uint32
@@ -223,6 +217,9 @@ type SmtpConnectionResult struct {
 	TlsRefusal *SmtpTlsRefusal
 	// The prover's result, including an acknowledged delivery if the subsequent QUIT failed.
 	Proof *SmtpProofResult
+	// The edge took no part for now: the network's day of proof octets is spent, or the edge is too busy to check one.
+	// A hold, never a failure: nothing of the message went, and the mail goes again after its RetryAfter.
+	ProofHold *SmtpProofHold
 	// The connection's own failure: the dial, the frames, a reset, the store, a DKIM selector, the prover.
 	// Never wraps a reply's or a message's text.
 	Err error
@@ -241,6 +238,10 @@ func (self *SmtpConnectionResult) MailMayHaveGone() bool {
 	}
 	if self.TlsRefusal != nil {
 		return false
+	}
+	if self.ProofHold != nil {
+		// part 1 opens EHLO and part 2 MAIL, whose record goes once part 2 is taken
+		return 2 < self.ProofHold.PartIndex
 	}
 	if self.Proof == nil {
 		return true
@@ -469,14 +470,27 @@ func (self *smtpConnection) runStream(
 		KeySet:                args.KeySet,
 		EnvelopeGroupMaxCount: args.EnvelopeGroupMaxCount,
 	}
+	if args.Offer != nil {
+		job.Offer = func(ctx context.Context) error {
+			return args.Offer(ctx, sendId)
+		}
+	}
 	testHookBarrier("smtp.send", barrierKey)
-	proofResult, err := self.prover.SendSmtp(ctx, stream, job, stream.ProofChannel(sendId))
+	// from here the stream carries the TLS and the proof's own records, so the TLS client reads it through this
+	proofStream := NewSmtpProofStream(stream, sendId, self.settings, self.clock)
+	defer func() {
+		closeStream()
+		proofStream.Close()
+	}()
+	proofResult, err := self.prover.SendSmtp(ctx, proofStream, job, proofStream)
 	testHookBarrier("smtp.send.after", barrierKey)
 	result.TlsLevel = authentication.Level()
 	result.TlsRefusal = authentication.Refusal()
 	result.Proof = proofResult
 	if errors.Is(err, ErrSmtpProverUnmeasured) {
 		result.NoProver = true
+	} else if errors.As(err, &result.ProofHold) {
+		// the mail waits, and nothing of the message went
 	} else if err != nil {
 		result.Err = err
 	}
@@ -509,6 +523,8 @@ func (self *SmtpConnectionResult) describe() string {
 		return "keys refused"
 	case self.EnvelopeRefused:
 		return "the edge derived another envelope"
+	case self.ProofHold != nil:
+		return self.ProofHold.Error()
 	case self.Err != nil && self.PreambleCode == protocol.SmtpPreambleCode_SMTP_PREAMBLE_CODE_UNSPECIFIED:
 		return fmt.Sprintf("before the preamble's answer: %v", self.Err)
 	case self.Err != nil:

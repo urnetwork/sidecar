@@ -30,6 +30,8 @@ import (
 type gkmFakeSecrets struct {
 	stateLock  sync.Mutex
 	nameValues map[string][]byte
+	// a kill before a write, where it answers an error; nil for none
+	beforePut func(name string) error
 }
 
 func newGkmFakeSecrets() *gkmFakeSecrets {
@@ -49,6 +51,11 @@ func (self *gkmFakeSecrets) Get(name string) ([]byte, error) {
 func (self *gkmFakeSecrets) Put(name string, value []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.beforePut != nil {
+		if err := self.beforePut(name); err != nil {
+			return err
+		}
+	}
 	self.nameValues[name] = bytes.Clone(value)
 	return nil
 }

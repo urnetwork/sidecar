@@ -437,13 +437,18 @@ func (self *proverRun) sendMessage(ctx context.Context, headerBlock []byte, body
 			return nil, err
 		}
 		self.messageStarted = true
+		if i == len(plannedParts)-1 && (planned.spec.body == nil || planned.spec.body.source.Size() == 0) {
+			if err := self.offer(ctx); err != nil {
+				return nil, err
+			}
+		}
 		for _, record := range planned.spec.writes {
 			if err := self.client.writeSealed(record); err != nil {
 				return nil, err
 			}
 		}
 		if planned.spec.body != nil {
-			if err := self.writeBody(planned.spec.body); err != nil {
+			if err := self.writeBody(ctx, planned.spec.body); err != nil {
 				return nil, err
 			}
 		}
@@ -617,11 +622,12 @@ type proverBodyStream struct {
 	firstSeq    uint64
 }
 
-// Seals and writes body's records in order, a record at a time.
-func (self *proverRun) writeBody(body *proverBodyStream) error {
+// Seals and writes body's records in order, a record at a time, the last once the message is offered.
+func (self *proverRun) writeBody(ctx context.Context, body *proverBodyStream) error {
 	reader := sidecar.NewBlobReader(body.source)
 	defer reader.Close()
 	content := make([]byte, body.recordBytes)
+	remaining := body.source.Size()
 	for seq := body.firstSeq; ; seq += 1 {
 		read, err := io.ReadFull(reader, content)
 		if read == 0 && (err == io.EOF || err == io.ErrUnexpectedEOF) {
@@ -633,6 +639,11 @@ func (self *proverRun) writeBody(body *proverBodyStream) error {
 		record, sealErr := self.sealAt(seq, content[:read])
 		if sealErr != nil {
 			return sealErr
+		}
+		if remaining -= int64(read); remaining <= 0 {
+			if offerErr := self.offer(ctx); offerErr != nil {
+				return offerErr
+			}
 		}
 		if writeErr := self.client.writeSealed(record); writeErr != nil {
 			return writeErr

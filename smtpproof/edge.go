@@ -87,8 +87,10 @@ type edgeOpenedRecord struct {
 
 // A verified part, as far as the gate needs it.
 type edgePart struct {
-	part      *sidecar.SmtpProofPart
-	statement *partStatement
+	// Without its proof, which is megabytes and which nothing reads again: its hash tells a resend.
+	part        *sidecar.SmtpProofPart
+	proofSha256 [sha256.Size]byte
+	statement   *partStatement
 	// Each opened record by sequence number.
 	openedRecords map[uint64]*edgeOpenedRecord
 	// The commands it opens, which the MX answers: EHLO, MAIL, RCPT, DATA.
@@ -873,10 +875,10 @@ func (self *edgeSession) contentBytes(record []byte) (int, error) {
 	return len(ciphertext), nil
 }
 
-// Whether two parts are the same part, field for field and octet for octet: an exact resend.
+// Whether two parts are the same part but for their proofs, field for field and octet for octet.
 func edgePartsEqual(a *sidecar.SmtpProofPart, b *sidecar.SmtpProofPart) bool {
 	return bytes.Equal(a.SendId, b.SendId) && a.Index == b.Index && a.Mode == b.Mode &&
-		a.FirstRecord == b.FirstRecord && a.LastRecord == b.LastRecord && bytes.Equal(a.Proof, b.Proof) &&
+		a.FirstRecord == b.FirstRecord && a.LastRecord == b.LastRecord &&
 		a.Last == b.Last && a.ServerRecordCount == b.ServerRecordCount &&
 		slices.EqualFunc(a.Records, b.Records, bytes.Equal) && bytes.Equal(a.KeyCommitment, b.KeyCommitment) &&
 		a.ReplyCount == b.ReplyCount && a.HeaderRecordCount == b.HeaderRecordCount && bytes.Equal(a.Carry, b.Carry)
@@ -896,7 +898,7 @@ func (self *edgeSession) preparePartWithLock(part *sidecar.SmtpProofPart) (*edge
 	// 3: an exact resend of the latest is a no-op, and nothing else replaces a verified part
 	switch {
 	case part.Index != 0 && int(part.Index) == len(self.parts):
-		if edgePartsEqual(part, self.parts[len(self.parts)-1].part) {
+		if latest := self.parts[len(self.parts)-1]; edgePartsEqual(part, latest.part) && sha256.Sum256(part.Proof) == latest.proofSha256 {
 			return nil, nil
 		}
 		return nil, edgeRefuse(checkE3, "part %d changed after it was verified", part.Index)
@@ -1141,6 +1143,28 @@ func (self *edgeSession) preparePartWithLock(part *sidecar.SmtpProofPart) (*edge
 	return gated, nil
 }
 
+// OpenPart of sidecar.SmtpProofSession: the gate's checks of a part whose proof has yet to come. A refusal ends the
+// session, as VerifyPart's does. An exact resend of the latest part passes here and costs what the part did; VerifyPart
+// then tells it by its proof. The checks run again there, since the gate's state can move meanwhile.
+func (self *edgeSession) OpenPart(part *sidecar.SmtpProofPart) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.phase == edgePhaseEnded {
+		return errors.New("connection has ended")
+	}
+	if self.mxClosed {
+		return sidecar.ErrSmtpPartMoot
+	}
+	if 0 < len(self.parts) && int(part.Index) == len(self.parts) && edgePartsEqual(part, self.parts[len(self.parts)-1].part) {
+		return nil
+	}
+	if _, err := self.preparePartWithLock(part); err != nil {
+		self.endWithLock()
+		return err
+	}
+	return nil
+}
+
 // VerifyPart of sidecar.SmtpProofSession: DESIGN-DETAILS 3.2.5's gate, its fences in order. Each refusal
 // ends the session; a proof that fails to verify is a cut (14.7), unless the MX has already closed,
 // which makes the part moot. The verification runs with no lock held, and a part commits only if no
@@ -1181,6 +1205,10 @@ func (self *edgeSession) VerifyPart(ctx context.Context, part *sidecar.SmtpProof
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if errors.Is(err, sidecar.ErrSmtpPartUnchecked) {
+			// nothing was learned of the proof, so nothing is held against its sender
+			return nil, err
+		}
 		return nil, edgeCut("part %d did not verify: %v", part.Index, err)
 	}
 
@@ -1198,6 +1226,9 @@ func (self *edgeSession) VerifyPart(ctx context.Context, part *sidecar.SmtpProof
 			return nil, edgeRefuse(checkE3, "part %d verified while another landed", part.Index)
 		}
 		// 15
+		kept := *part
+		kept.Proof = nil
+		gated.part, gated.proofSha256 = &kept, sha256.Sum256(part.Proof)
 		self.parts = append(self.parts, gated)
 		self.partCommits += 1
 		if part.Index == 1 {

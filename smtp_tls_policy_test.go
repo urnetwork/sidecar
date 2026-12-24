@@ -376,7 +376,9 @@ func (self *testTlsWorld) sendTo(t *testing.T, recipientDomain string, edge *sid
 	job.Preamble.XUrRef = result.XUrRef
 	job.Preamble.FeedbackId = result.FeedbackId
 	job.VerifyPeer = authentication.VerifyPeer
-	proofResult, err := sidecartest.NewFakeSmtpProver(nil).SendSmtp(ctx, sidecarConn, job, edge.ProofChannel(result.SendId))
+	stream := sidecar.NewSmtpProofStream(sidecarConn, result.SendId, sidecar.DefaultSmtpSenderSettings(), nil)
+	defer stream.Close()
+	proofResult, err := sidecartest.NewFakeSmtpProver(nil).SendSmtp(ctx, stream, job, stream)
 	if proofResult != nil && proofResult.Mode != 0 {
 		if err := authentication.RecordMode(sidecar.SmtpMode(proofResult.Mode)); err != nil {
 			t.Fatal(err)

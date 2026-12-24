@@ -20,8 +20,8 @@ var testSkillMailAreas = []struct {
 	name          string
 	inventoryLine string
 }{
-	{name: SkillMailName, inventoryLine: "- Read `sidecar-mail` for inbox summaries, reading messages, and mail approvals.\n"},
-	{name: SkillSearchName, inventoryLine: "- Read `sidecar-search` for index and web search, and reading web pages.\n"},
+	{name: SkillMailName, inventoryLine: "- Read `sidecar-mail` to check the person's mail or send a message.\n"},
+	{name: SkillSearchName, inventoryLine: "- Read `sidecar-search` to find things beyond this folder, or on the web.\n"},
 	{name: SkillCalendarName, inventoryLine: "- Read `sidecar-calendar` for listing and changing calendar events.\n"},
 }
 
