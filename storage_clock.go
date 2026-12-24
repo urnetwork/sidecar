@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.ClockCheck, in two views (§19.6's clocks row and §11.13.1's work row, as they are answered
 // for a holder: QD-1550, storage-plan-holder-clock; QD-1715, storage-host-holder-clock-maxerror; and QD-1726,

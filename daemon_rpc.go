@@ -286,7 +286,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return answer(DaemonRpcTimeout, "the call timed out")
 	}
 	if err != nil {
-		response := answer(DaemonRpcFailed, err.Error())
+		response := answer(daemonFailureCode(err), err.Error())
 		if response != nil {
 			failure := err
 			if call.Sidecar != nil {
@@ -315,4 +315,27 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return nil
 	}
 	return &daemonRpcResponse{JsonRpc: "2.0", Id: id, Result: encoded}
+}
+
+// A handler's refusal with the code an app tells it by.
+type daemonRefusal struct {
+	code int
+	err  error
+}
+
+func (self *daemonRefusal) Error() string {
+	return self.err.Error()
+}
+
+func (self *daemonRefusal) Unwrap() error {
+	return self.err
+}
+
+// The code a handler's error answers: its own, or DaemonRpcFailed.
+func daemonFailureCode(err error) int {
+	var refusal *daemonRefusal
+	if errors.As(err, &refusal) {
+		return refusal.code
+	}
+	return DaemonRpcFailed
 }

@@ -211,6 +211,21 @@ type ProgramListShare struct {
 	Host      string    `json:"host"`
 	History   bool      `json:"history"`
 	Created   time.Time `json:"created"`
+	// Whom it was shared with and whom its page signs in now, as ProgramShareView has them.
+	Audience    string `json:"audience"`
+	AudienceNow string `json:"audience_now"`
+	// Its host awaits verification, so nothing answers the link yet.
+	Warning ProgramCommunityServingWarning `json:"warning,omitempty"`
+}
+
+// The rows of a program's page for the member's active shares.
+func programListShares(views []*ProgramShareView) []*ProgramListShare {
+	shares := []*ProgramListShare{}
+	for _, view := range views {
+		shares = append(shares, &ProgramListShare{ProgramId: view.ProgramId, ShareId: view.ShareId, Host: view.Host, History: view.History,
+			Created: view.Created, Audience: view.Audience, AudienceNow: view.AudienceNow, Warning: view.Warning})
+	}
+	return shares
 }
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
@@ -1054,7 +1069,7 @@ func (self *ProgramList) Favorite(ctx context.Context, id Id, favorite bool, con
 	program.Favorite = favorite
 	replaces := version.EntryId
 	ref, err := self.sources.Put(ctx, &ProgramPutArgs{
-		Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true,
+		Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram,
 	})
 	if err != nil {
 		return nil, err
@@ -1160,6 +1175,18 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 			}
 			return schedules.List(ctx)
 		},
+		// read for a program's page alone, never for the list
+		Shares: func(ctx context.Context) ([]*ProgramListShare, error) {
+			shares, err := self.ProgramShares()
+			if err != nil {
+				return nil, err
+			}
+			views, err := shares.Shares(ctx, Id{})
+			if err != nil {
+				return nil, err
+			}
+			return programListShares(views), nil
+		},
 		Agents:        self.programListAgents,
 		refineSetting: self.programRefineSetting,
 		LocalAgents:   self.programLocalAgents,
@@ -1191,26 +1218,35 @@ func (self *Sidecar) programListAgents(ctx context.Context) ([]*ProgramListAgent
 	state, _, hasState := listenersSidecarState(self)
 	agents := []*ProgramListAgent{}
 	for _, agent := range read.Agents {
-		if agent == nil || agent.Card == nil || agent.Card.AgentCardRead == nil || agent.Card.Card == nil || agent.Card.Card.Person() {
+		row := programListAgentOf(agent)
+		if row == nil {
 			continue
 		}
-		card := agent.Card.Card
-		row := &ProgramListAgent{
-			Name: string(card.Name), AgentId: card.AgentId, SidecarId: card.SidecarId, Host: agent.Card.Host,
-			Harness: card.Harness, Model: card.Model, Parent: string(card.Parent), Program: card.Program, Started: card.Started,
-			Retired: card.IsRetired(),
-		}
 		if hasState {
-			row.Enclave = configRowEnclave(state.SidecarRow(card.SidecarId))
-		}
-		if status := agent.Status; status != nil && status.Status != nil {
-			row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
-			row.Activity, row.Work = status.Status.Activity, status.Status.Work
-			row.WorkWaits = status.Status.WorkWaits.copy()
+			row.Enclave = configRowEnclave(state.SidecarRow(row.SidecarId))
 		}
 		agents = append(agents, row)
 	}
 	return agents, nil
+}
+
+// One agent's card with its status, nil for the person's own and for one with no card.
+func programListAgentOf(agent *AgentRead) *ProgramListAgent {
+	if agent == nil || agent.Card == nil || agent.Card.AgentCardRead == nil || agent.Card.Card == nil || agent.Card.Card.Person() {
+		return nil
+	}
+	card := agent.Card.Card
+	row := &ProgramListAgent{
+		Name: string(card.Name), AgentId: card.AgentId, SidecarId: card.SidecarId, Host: agent.Card.Host,
+		Harness: card.Harness, Model: card.Model, Parent: string(card.Parent), Program: card.Program, Started: card.Started,
+		Retired: card.IsRetired(),
+	}
+	if status := agent.Status; status != nil && status.Status != nil {
+		row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
+		row.Activity, row.Work = status.Status.Activity, status.Status.Work
+		row.WorkWaits = status.Status.WorkWaits.copy()
+	}
+	return row
 }
 
 // This device's Harness agents with their measures (programLocalAgentsOf), from the component the Sidecar

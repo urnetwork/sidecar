@@ -10,6 +10,12 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **Entry 5 is new and not folded.** It reverses Q-GW-4: a person may connect their own provider API keys (owner decision 1136). §56 is reserved for it in DESIGN-COMPUTE.md, and §55 for entry 4. Its core is built beside it, on the answers to its questions, and nothing shows it to a person until it has been reviewed.
 
+**Go apps, a second entry numbered 4, is folded, and its text here no longer governs the build.** The owner added it on 2026-12-24, beside the work on the entry on tuning. Its handoff note had it wait for the third pass. The same day the owner decided that it is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). The design is DESIGN-COMPUTE.md §58, and none of it is built yet. Name it "Go apps" and not "entry 4", since that is tuning's number too.
+
+**Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. Its core is in, and no app has it yet (2026-12-24).
+
+**Numbers taken outside this file.** CO-192 is `ur`'s releases. The next free numbers are §59 and CO-199.
+
 **Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
 ## Entries
@@ -21,13 +27,15 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 | 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) | not folded; the opening check runs before launch (CO-186) |
 | 4 | [Tuning in the app](#4-tuning-in-the-app-co-189) | CO-189, with owner decisions 1136 and 1137 | 2026-12-23 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4 (IC-44), §18.1, §28.6, §31.2, §31.4 and §31.14.1; DESIGN-UI.md T49 and a new screen | not folded |
 | 5 | [Your own provider keys](#5-your-own-provider-keys-co-190) | CO-190 (owner decision 1136) | 2026-12-23 | DESIGN-COMPUTE.md: a new §56, and edits to the non-goals, §2.8, §6.3, §6.4, §8.12 (Q-GW-4), §9.13, §15.1, §16.4, §30.8, §30.10, §40.13, §46, §47.5 and §47.6; DESIGN-UI.md A6, T4, T7 and T49; the security page and the Bot page of the site | not folded |
+| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-192 as it numbers them (CO-193 to CO-198 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §58, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) | folded |
+| 6 | [Git on outside hosts, with the person's own SSH key](#6-git-on-outside-hosts-with-the-persons-own-ssh-key-co-191) | CO-191, with owner decisions 1146, 1147 and 1157 | 2026-12-23 | DESIGN-COMPUTE.md: a new §57, and edits to §13.5, §13.11, §16.3 and §16.4; DESIGN.md §2.6, §2.8, §11.11 and §16.8; INTEGRATION.md's GITH tests; DESIGN-UI.md's page "Git and sign-ins" is still to come | folded |
 
 **The rest of the fold of entries 1 and 2.** The changes for long sessions (CO-187, 2026-12-22) had no entry here. The same fold wrote them into DESIGN-COMPUTE.md §7.6, §7.7, §24.5 and §24.6, with [the LONG tests](INTEGRATION.md#long-1).
 
 **What the fold left open:**
 
-- *Not built, or not in the code yet.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest are `ur jj` with its bench, the executed drop's applier, and the log under the record and the session journal.
-- *Two edits not made.* Entry 2's "one fetch of a ref at a time on a device, its result shared", for §13.4, was not built, so §13.4 does not say it. Its text for DESIGN.md §16.7, when a hook answers, goes in with the code that does it.
+- *Not built, or not in the code yet.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest are `ur jj` with its bench and the executed drop's applier.
+- *One edit not made.* Entry 2's "one fetch of a ref at a time on a device, its result shared", for §13.4, was not built, so §13.4 does not say it. DESIGN.md §16.7 says since 2026-12-24 when a hook answers.
 - *A test in part, and one with no entry in INTEGRATION.md.* MANY-1 (200 agents, one log) holds for the log alone. Its test of 200 agents recording tool calls comes with the record's code. MANY-13 (200 agents on one desktop for 10 minutes, no call failing for a device limit, shared waits under 100 ms at p95, text still streaming; on a machine of its own) has no test.
 - *The owner's decision list.* CO-180 to CO-183, CO-187 and CO-188 are not yet entered as numbered owner decisions in design/source/owner/DECISIONS.md. The next records fold does that, as it did for CO-133 to CO-140.
 - *The recommended answers.* The owner accepted them together on 2026-12-23 (CO-188). They were not answered one by one, so DESIGN-COMPUTE.md marks each "taken under CO-188".
@@ -1282,3 +1290,115 @@ Read on 2026-12-23. No provider was called and no key was used.
 - **xAI:** [models](https://docs.grok.com/developers/rest-api-reference/inference/models) (window, efforts and prices, in cents for 100 million tokens), [Responses](https://docs.grok.com/docs/api-reference), [errors](https://docs.grok.com/developers/debugging.md), [security](https://docs.grok.com/developers/faq/security.md). docs.x.ai sends readers to docs.grok.com. No page says when `api.x.ai` ends.
 - **OpenRouter:** [calls](https://openrouter.ai/docs/api-reference/overview), [the current key](https://openrouter.ai/docs/api-reference/api-keys/get-current-api-key), [models](https://openrouter.ai/docs/guides/overview/models), [choice of host](https://openrouter.ai/docs/guides/routing/provider-selection), [reasoning](https://openrouter.ai/docs/use-cases/reasoning-tokens), [errors](https://openrouter.ai/docs/api-reference/errors), [what it keeps](https://openrouter.ai/docs/guides/privacy/data-collection).
 - **Not found in any page:** the exact body of a wrong key's answer at xAI, whether a restricted OpenAI key may list models, how Google's, xAI's and OpenAI's keys begin, and a way to tell from outside whether a Google key's project has billing. The release check looks at the first two.
+
+**The next entry, Go apps, keeps the numbers it was written with.** In it CO-187 to CO-192 are its own owner statements and §55 is its own section. Elsewhere those numbers mean long sessions, the standing answer, tuning, own provider keys, git access and `ur`'s releases, and tuning's section. At the fold CO-187 became CO-193, CO-188 became CO-194, CO-189 became CO-195, CO-190 became CO-196, CO-191 became CO-197, CO-192 became CO-198, and §55 became §58. Its R-WASM, D-WASM, Q-WASM and WASM numbers stayed ([owner decision 1191](DESIGN.md#od-1191)).
+
+## 4. Go apps: built and run on every app (CO-187)
+
+### The owner's words
+
+> CO-187: "I want to evaluate bundling a go compiler into the default ur toolset (ur-go-build), which can compile to wasm, and a pure go wasm runtime to run wasm programs (ur-run). Does the go core lib make it possible to bundle the build code?" (2026-12-24)
+
+> CO-188: "The use case i'd like to support is to be able to build go programs as wasm and run them on all apps"; then, of a plan that built on phones last, "i wasn tto be able to build on all apps and run on all apps"; and of memory, "the ios app can use a lot of memory. it's only the network extension that is constrained, but we don't need the full sidecar in the network extension" (2026-12-24)
+
+> CO-189: "Please map out the following scenario to the proposal: i want to build an api on my phone that responds to requests using the tls edge, and stores and reads data from my evs. could a wasm program embed sidecar to do this?" (2026-12-24)
+
+> CO-190: "Expanding ` Small ur package that calls sidecar` can we provide a bridge for most sidecar functionality in the running sidecar to the wasm? in this way the wasm program itself would set up the listentls and not require an external coordinator to set it up on its behalf" (2026-12-24)
+
+> CO-191: "`I recommend as itself.` accepted" (2026-12-24), answering "Should a program act as you, or as itself with only the permissions you gave it?"; and "go ahead", answering "Want me to write this up as entry 4 of `DESIGN-THIRD-PASS.md`, with programs acting as themselves and your phone API as the acceptance test?"
+
+> CO-192: Answered five questions one at a time (2026-12-24), each with its recommended option: Q-WASM-2 "Go apps (Recommended)"; Q-WASM-3 "Yes, in the sandbox (Recommended)"; Q-WASM-4 "Not at first (Recommended)"; Q-WASM-5 "Yes, first version (Recommended)"; Q-WASM-6 "Not at first (Recommended)".
+
+**Status.** Drafted 2026-12-24, and folded the same day into DESIGN-COMPUTE.md §58. It is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. Q-WASM-7 to Q-WASM-9 are technical and open, each with a recommended answer. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
+
+### Summary
+
+**A person writes Go in any app, builds it there, and runs the result on any of their devices.** The result is one `.wasm` file, a **Go app**. It reaches sidecar through a bridge, so its own `main()` can publish a name at the TLS edge and keep its data in EVS. It holds no key, and it can do only what the person approved for that file.
+
+| Part | What | Recommended |
+|---|---|---|
+| A | **The toolchain**: Go's own compiler and linker, copied under our import path, in every app | Yes |
+| B | **Running**: wazero on desktops, the web engine on phones and ur.io | Yes |
+| C | **The bridge**: a Go package, `ur`, for most of what the running sidecar does | Yes |
+| D | **Its own identity**: permissions held by the file, asked for as it needs them | Decided (CO-191) |
+
+The name is the owner's choice (Q-WASM-2). "Program" already means a set of agent instructions (§29).
+
+### What was tried
+
+On 2026-12-24, with Go 1.27.5 and wazero v1.12.0, on the test Mac, which was busy, so CPU time is given where it was measured. The code was a throwaway. Nothing ran on a real phone, in a web view inside our apps, or against a real sidecar.
+
+**Can the standard library do it?** No. It has the front end alone (`go/parser`, `go/types`, `go/build`). The compiler and linker are in `cmd/compile/internal` and `cmd/link/internal`, which Go refuses to other modules. Go's own build gets round this by copying them under a new import path (`cmd/dist/buildtool.go`), and the same copy works for us: 868 files, about 524,000 lines, built as one ordinary program with no cgo.
+
+| Piece | Size | Compressed (gzip) |
+|---|---|---|
+| Compiler and linker, wasm output only, native | 20.7 MB | 7.2 MB |
+| The same, itself built as wasm | 41.6 MB | 8.9 MB |
+| wazero, in a program that has none | about 4 MB | not measured |
+| Standard library, 371 packages, prebuilt | 142 MB | 33.7 MB, or 21.0 MB with xz |
+| Standard library, as source | not measured | 7.2 MB |
+
+**Building.** The test program sorts, hashes, and reads and writes JSON. Its output was byte-identical from V8 and from both of wazero's modes. The native build's output differed from theirs, and the cause wasn't looked for (WASM-3).
+
+| Where the toolchain ran | Compile and link | Peak wasm memory |
+|---|---|---|
+| WebKit, iOS 27.2 simulator (Safari) | 0.6 s | 114 MB |
+| V8 (Node) | 0.8 s | 117 MB |
+| V8, a program that uses `net/http` | 1.7 s | 257 MB |
+| wazero's interpreter | 19 s of CPU, and 2 s to load | process peak 1.5 GB |
+
+**Running the test program**, in CPU time:
+
+| Native | V8 | wazero, compiled | wazero, interpreted |
+|---|---|---|---|
+| 0.05 s | 0.6 s | 0.8 s, and 1.4 s to load | **36 s** |
+
+wazero compiles only for the systems in its own list, which has neither `ios` nor `android` (`internal/platform/platform.go`), and an iPhone app may not make machine code. So on phones wazero would interpret, about 47 times slower than its compiled mode here. Speed rules it out there, not memory.
+
+**The bridge.** A Go app whose `main()` calls `ur.ListenTls` and hands the result to `http.Serve`, with stand-ins for the edge and EVS, in Node:
+
+- 1,000 requests over 50 connections took about 0.25 s, with 9 MB of wasm memory.
+- When publishing was refused, `ListenTls` returned an error and the app ended.
+- **The file listed what it could use:** EVS, TLS and streams. The `ur` package also offered mail, which the app never called, and mail was not in the list. Go's linker drops what isn't used.
+
+### What we have today
+
+- **`Sidecar.ListenTls`** (`tls_component.go:856`) serves a `tls/` name inside the app's process and answers a `net.Listener` of plain HTTP/1.1. TLS ends on the device, with its own key. This is the hard half of CO-189, and it is built.
+- **Tool handlers, each with a tier and its checks, in two places.** The root package has the Harness's (`HarnessTool`, 33 types), which every app links: files, git, search, web, mail, calendars, agents, enclaves, connected services. `mcp/` has about 80 more by name, DNS, sockets and TLS among them, but the sdk refuses to link `mcp/`, so phones have none of those.
+- **Phones listen only while the app is open; ur.io's pages and the extension never listen** (DESIGN §18.4, "Listen: mail, sockets, TLS"; D-SDK-40).
+- **Agents on a person's device have no way to run code** (R-HARN-4, IC-36).
+- **Embedding sidecar in the app itself doesn't build.** `connect` fails to compile for `wasip1`, which has no sockets. It would also give each Go app a device identity and keys of its own, and the page Worker's sidecar alone is about 58 MB unstripped.
+
+### Where the design is
+
+DESIGN-COMPUTE.md §58 holds it, each part under the number it had here: 55.3 is 58.3. One part changed at the fold. The entry had App Review asked before the iOS work. The owner decided the same day to "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). The edits to other sections are made there. The tests are INTEGRATION.md's [WASM tests](INTEGRATION.md#wasm-1).
+
+### Research
+
+- Go 1.27.5's source: `cmd/dist/buildtool.go` for the copy and its list. Go's release notes for 1.27 mention wasm only for its experimental SIMD packages.
+- wazero v1.12.0's README and source. The WASI post on Go's blog (2023-09-13), for `wasip1` having no full sockets.
+- Apple's App Review Guidelines, 2.5.2 and 4.7, and Google Play's Device and Network Abuse policy, read 2026-12-24. How they apply to wasm is our reading.
+- The code at 54e4cb6b7. No papers were used, so nothing is filed in factury.
+
+## 6. Git on outside hosts, with the person's own SSH key (CO-191)
+
+### The owner's words
+
+2026-12-23: "Is it possible for the mobile appharness to clone a git repo, make a commit, and push using the bundled tools? also can we prompt the user to set git@<you>.ur.network and <your network name> as the default git credentials, and have a settings section to edit the git credentials and other tool credentials?"
+
+Asked the same day whether agents on a phone should also be able to clone from and push to GitHub and other git hosts, the owner answered: "The user should be able to add their ssh keys as the access to github and others. I want to avoid access tokens" ([owner decision 1146](DESIGN.md#od-1146)).
+
+Asked whether all of a person's devices should use the same key or each its own, the owner chose "One key for all devices (Recommended)" ([owner decision 1147](DESIGN.md#od-1147)).
+
+**Status.** Drafted 2026-12-23, and folded on 2026-12-24 into DESIGN-COMPUTE.md §57, once its core had joined. No app has a screen for it yet, and nobody has cloned or pushed from a phone.
+
+### Where the design is
+
+DESIGN-COMPUTE.md §57 holds it, each part under the number it had here. The edits to other sections are made there. The tests are INTEGRATION.md's [GITH tests](INTEGRATION.md#gith-1). The apps' page, "Git and sign-ins", comes into DESIGN-UI.md with its screens.
+
+### Research
+
+- **GitHub:** [SSH over the HTTPS port](https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port), [its host keys](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints), [deploy keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys), [what a network of forks shares](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/what-happens-to-forks-when-a-repository-is-deleted-or-changes-visibility), [the address of a commit](https://docs.github.com/en/account-and-profile/setting-up-and-managing-your-personal-account-on-github/managing-email-preferences/setting-your-commit-email-address).
+- **GitLab.com:** [settings](https://docs.gitlab.com/user/gitlab_com/): altssh.gitlab.com on 443, and its host keys.
+- **Bitbucket:** [port 22 blocked](https://support.atlassian.com/bitbucket-cloud/kb/port-22-is-blocked-on-local-network/) (altssh.bitbucket.org on 443), [the change of its host keys](https://support.atlassian.com/bitbucket-cloud/kb/bitbucket-cloud-ssh-host-key-rotation-faq/).
+- **Read on 2026-12-23.** No host was connected to with a key.

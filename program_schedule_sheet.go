@@ -217,6 +217,36 @@ func (self *ProgramSchedules) Review(ctx context.Context, programId Id, draft *P
 	return self.holdReview(review, devices, nil)
 }
 
+// Review for ur.io's page, by its leg's rules (program_page_leg.go): the page runs no schedule and no other browser's
+// read-only page does, whatever the draft names, and no draft asks for the cheaper time, which the page has no figures
+// for. The page's own device is no candidate. Schedule files exactly this runner, so it needs no rule of its own.
+func (self *ProgramSchedules) ReviewForPage(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest) (*ProgramPageScheduleReview, error) {
+	if draft == nil || draft.CheapestBy || self.devices == nil {
+		return nil, ErrProgramStandingInvalid
+	}
+	runnerId, err := ParseId(draft.Runner)
+	if err != nil {
+		return nil, ErrProgramStandingInvalid
+	}
+	devices, err := self.devices()
+	if err != nil {
+		return nil, err
+	}
+	if err := programPageRunnerRefusal(devices, runnerId); err != nil {
+		return nil, err
+	}
+	review, devices, err := self.prepare(ctx, programId, draft, nil)
+	if err != nil {
+		return nil, err
+	}
+	sheet, err := self.holdReview(review, devices, nil)
+	if err != nil {
+		return nil, err
+	}
+	sheet.Runners, sheet.Candidates = programPageRunners(devices)
+	return sheet, nil
+}
+
 // Retain the canonical action and timing proof separately from every
 // presentation field. Never accept a rendered estimate as permission.
 func (self *ProgramSchedules) holdReview(review *ProgramStandingReview, devices *ProgramPageDevices, current func() bool) (*ProgramPageScheduleReview, error) {

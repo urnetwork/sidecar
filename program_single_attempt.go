@@ -82,7 +82,7 @@ func (self *ProgramList) SetSingleAttempt(ctx context.Context, id Id, version Id
 		return current, nil
 	}
 	ref, err := store.put(ctx, &ProgramPutArgs{
-		Program: &program, Replaces: &version, Source: RecordSourceApprover, Confirmed: true, NoPending: true,
+		Program: &program, Replaces: &version, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram,
 	}, func(vault Id) error {
 		if scope.vaultId != vault {
 			return ErrProgramVaultUnavailable

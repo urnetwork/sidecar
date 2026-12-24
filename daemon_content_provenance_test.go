@@ -111,15 +111,16 @@ func TestContentGuardJudgesAWriteThatQueues(t *testing.T) {
 	writer.commit(t, "seed.md", []byte("seed"))
 	writer.holder.goAway()
 	writer.server.know("agent.md", "harness/claude/settings.json")
-	kinds := map[Id]protocol.RepoKind{writer.world.repoId: protocol.RepoKind_REPO_KIND_GENERAL}
-	ctx := withEvsContentGuard(t.Context(), newTestContentGuard(&testContentRuns{under: true, tainted: true, limitedUse: true}, kinds))
-	result, err := writer.repo.Write(ctx, &EvsWriteArgs{Path: "agent.md", Content: strings.NewReader("agent\n"), Size: 6})
+	// one call of an agent whose runs hold both marks, on a repo of the kind
+	callOn := func(kind protocol.RepoKind) context.Context {
+		return withEvsContentGuard(t.Context(), newTestContentGuard(&testContentRuns{under: true, tainted: true, limitedUse: true}, map[Id]protocol.RepoKind{writer.world.repoId: kind}))
+	}
+	result, err := writer.repo.Write(callOn(protocol.RepoKind_REPO_KIND_GENERAL), &EvsWriteArgs{Path: "agent.md", Content: strings.NewReader("agent\n"), Size: 6})
 	if err != nil || result.Queued == nil || result.Queued.Count != 1 {
 		t.Fatalf("a write away from the store: %+v, %v", result, err)
 	}
-	kinds[writer.world.repoId] = protocol.RepoKind_REPO_KIND_VAULT
 	refused := &EvsWriteArgs{Path: "harness/claude/settings.json", Content: strings.NewReader("{}"), Size: 2}
-	if again, err := writer.repo.Write(ctx, refused); !errors.Is(err, ErrHarnessGuardRefused) {
+	if again, err := writer.repo.Write(callOn(protocol.RepoKind_REPO_KIND_VAULT), refused); !errors.Is(err, ErrHarnessGuardRefused) {
 		t.Fatalf("a queued write of the vault's harness/: %+v, %v", again, err)
 	}
 	writer.holder.comeBack()

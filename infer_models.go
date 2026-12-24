@@ -740,7 +740,12 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 		}
 		apply = checked
 	}
-	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, apply)
+	content, err := json.Marshal(change)
+	if err != nil {
+		return nil, err
+	}
+	saving := &harnessSaving{save: HarnessSaveModels, content: content}
+	written, err := self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), apply)
 	if err != nil {
 		return nil, err
 	}

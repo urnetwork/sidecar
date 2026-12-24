@@ -41,6 +41,8 @@ var (
 	ErrHarnessJournalUnavailable = errors.New("no context journal is wired, so no call is sent")
 	// The agent is running: Prompt is refused; use Steer or FollowUp.
 	ErrHarnessAgentRunning = errors.New("the agent is running: steer or follow up instead")
+	// The agent was stopped and its run hasn't ended yet: a steer and a follow-up are refused too. An ErrHarnessAgentRunning.
+	ErrHarnessAgentStopping error = harnessAgentStopping{}
 	// The agent was closed.
 	ErrHarnessAgentClosed = errors.New("the agent is closed")
 	// The agent has had no prompt, so it has no run, and no run card.
@@ -883,3 +885,11 @@ func (self *Harness) Close() {
 	self.tokens.close()
 	self.subscribers.close()
 }
+
+type harnessAgentStopping struct{}
+
+func (harnessAgentStopping) Error() string {
+	return "the agent is stopping: send it again in a moment"
+}
+
+func (harnessAgentStopping) Unwrap() error { return ErrHarnessAgentRunning }

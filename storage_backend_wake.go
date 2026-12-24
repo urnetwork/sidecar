@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A holder's wakes through api (D-PROTO-24, §6.8's Local stores, §18.7's Community wakes, FS-129's phone clause): a
 // subscriber whose lease is live but whose hints stream to the holder is closed, a phone whose app sleeps among them,

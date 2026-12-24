@@ -303,6 +303,24 @@ func (self *harnessSidecarApprovals) Render(approvalId Id) (*ApprovalRender, err
 	return approvals.Render(approvalId)
 }
 
+// The installed gate's withdrawal; without a gate nothing was asked.
+func (self *harnessSidecarApprovals) WithdrawRun(runId Id, agentId Id, person bool) error {
+	approvals, err := self.approvals()
+	if err != nil {
+		return nil
+	}
+	return approvals.WithdrawRun(runId, agentId, person)
+}
+
+// See WithdrawRun.
+func (self *harnessSidecarApprovals) Withdraw(approvalId Id, person bool) error {
+	approvals, err := self.approvals()
+	if err != nil {
+		return nil
+	}
+	return approvals.Withdraw(approvalId, person)
+}
+
 // The Harness's compute component on a Sidecar.
 type sidecarHarness struct {
 	sidecar   *Sidecar

@@ -364,55 +364,63 @@ func TestMemberDevicesMakingAVaultAtOnceLeaveOne(t *testing.T) {
 	}
 }
 
-// A device that made the vault, or added itself, and was then removed as its admin stays out: at the next entries of
-// the network's log, and after its restart. The member's other device goes on as its admin.
+// The device that made the vault and was then removed as its admin stays out: at the next entries of the network's log,
+// and after its restart. The member's other device goes on as its admin.
 func TestMemberDeviceRemovedAsTheVaultsAdminStaysOut(t *testing.T) {
-	for _, removed := range []string{"first", "second"} {
-		world, first := newTestMemberVaultWorld(t)
-		devices := map[string]*sidecar.Sidecar{"first": first, "second": world.join("second", first, 0)}
-		vaultId := world.awaitVault(first, devices["second"])
-		other := map[string]string{"first": "second", "second": "first"}[removed]
-		removedId := devices[removed].Identity().SidecarId
-		if _, err := world.engines.PostStatement(world.ctx, devices[other], bridge.SignedType_SIGNED_REPO_ADMIN, func(header *bridge.StatementHeader) proto.Message {
-			return &protocol.RepoAdmin{
-				Header: header, RepoId: vaultId.Bytes(), SidecarId: removedId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE,
-			}
-		}); err != nil {
-			t.Fatal(err)
+	testMemberRemovedAdminStaysOut(t, "first")
+}
+
+// The same of a device that added itself as an admin.
+func TestMemberDeviceThatAddedItselfRemovedAsTheVaultsAdminStaysOut(t *testing.T) {
+	testMemberRemovedAdminStaysOut(t, "second")
+}
+
+func testMemberRemovedAdminStaysOut(t *testing.T, removed string) {
+	t.Helper()
+	world, first := newTestMemberVaultWorld(t)
+	devices := map[string]*sidecar.Sidecar{"first": first, "second": world.join("second", first, 0)}
+	vaultId := world.awaitVault(first, devices["second"])
+	other := map[string]string{"first": "second", "second": "first"}[removed]
+	removedId := devices[removed].Identity().SidecarId
+	if _, err := world.engines.PostStatement(world.ctx, devices[other], bridge.SignedType_SIGNED_REPO_ADMIN, func(header *bridge.StatementHeader) proto.Message {
+		return &protocol.RepoAdmin{
+			Header: header, RepoId: vaultId.Bytes(), SidecarId: removedId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE,
 		}
-		staysOut := func(when string) {
-			world.await("the removal at both devices", func() (bool, string) {
-				seen := fmt.Sprintf("%v and %v", world.vaults(devices[removed]), world.vaults(devices[other]))
-				return !slices.Contains(world.vaults(devices[removed])[vaultId], removedId) && !slices.Contains(world.vaults(devices[other])[vaultId], removedId), seen
-			})
-			tip, err := world.engines.Api().Tip(world.ctx, world.networkId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			passes := 0
-			world.await("the removed admin's looks", func() (bool, string) {
-				passes += 1
-				return 20 <= passes, ""
-			})
-			after, err := world.engines.Api().Tip(world.ctx, world.networkId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if after.GetVersion() != tip.GetVersion() {
-				t.Fatalf("%s, %s: the network's log went from %d to %d after its removal as the vault's admin", removed, when, tip.GetVersion(), after.GetVersion())
-			}
-			if adminIds := world.vaults(devices[other])[vaultId]; slices.Contains(adminIds, removedId) || !slices.Contains(adminIds, devices[other].Identity().SidecarId) {
-				t.Fatalf("%s, %s: the vault's admins are %v", removed, when, adminIds)
-			}
-		}
-		staysOut("running")
-		if err := world.instances[removed].Restart(); err != nil {
-			t.Fatal(err)
-		}
-		devices[removed] = world.instances[removed].Sidecar(world.networkId)
-		world.open(devices[removed])
-		staysOut("after its restart")
+	}); err != nil {
+		t.Fatal(err)
 	}
+	staysOut := func(when string) {
+		world.await("the removal at both devices", func() (bool, string) {
+			seen := fmt.Sprintf("%v and %v", world.vaults(devices[removed]), world.vaults(devices[other]))
+			return !slices.Contains(world.vaults(devices[removed])[vaultId], removedId) && !slices.Contains(world.vaults(devices[other])[vaultId], removedId), seen
+		})
+		tip, err := world.engines.Api().Tip(world.ctx, world.networkId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		passes := 0
+		world.await("the removed admin's looks", func() (bool, string) {
+			passes += 1
+			return 20 <= passes, ""
+		})
+		after, err := world.engines.Api().Tip(world.ctx, world.networkId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.GetVersion() != tip.GetVersion() {
+			t.Fatalf("%s, %s: the network's log went from %d to %d after its removal as the vault's admin", removed, when, tip.GetVersion(), after.GetVersion())
+		}
+		if adminIds := world.vaults(devices[other])[vaultId]; slices.Contains(adminIds, removedId) || !slices.Contains(adminIds, devices[other].Identity().SidecarId) {
+			t.Fatalf("%s, %s: the vault's admins are %v", removed, when, adminIds)
+		}
+	}
+	staysOut("running")
+	if err := world.instances[removed].Restart(); err != nil {
+		t.Fatal(err)
+	}
+	devices[removed] = world.instances[removed].Sidecar(world.networkId)
+	world.open(devices[removed])
+	staysOut("after its restart")
 }
 
 // A read_only device files nothing: not the vault, and not itself as its admin.

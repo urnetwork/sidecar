@@ -574,7 +574,7 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 			arm, _, ended := strings.Cut(always, "default:")
 			if !ok || !ended || !strings.Contains(arm, "router.sidecar.rememberAlternate(ctx, model, name)") ||
 				len(calls["rememberAlternate"].FindAll(source, -1)) != 1 || len(calls["SetModelsKey"].FindAll(source, -1)) != 1 ||
-				!strings.Contains(text, "self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}") ||
+				!strings.Contains(text, "self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving)") ||
 				!strings.Contains(text, "&InferModelsChange{Alternates: map[string][]string{model: {name}}}") ||
 				strings.Contains(text, "Egress") {
 				t.Fatal("the confirmed alternate provider edit acquired a second writer or a different authority")
