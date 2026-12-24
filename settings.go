@@ -199,9 +199,11 @@ type SidecarSettings struct {
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
 	// How often a device that waits to be let in sends its join again (identity_member_invite.go): 6 h after one api
-	// took, and 1 min after one it did not, which doubles up to 1 h while nobody looks (JoinState). api takes 20 a day of
-	// a person, a new invite's among them, and counts none it refuses. Non-positive is the default.
-	MemberJoinInterval      time.Duration
+	// took. api takes 20 a day of a person, a new invite's among them, and counts none it refuses. Non-positive is the
+	// default.
+	MemberJoinInterval time.Duration
+	// The same after a join that api did not take: 1 min, which doubles up to 1 h while nobody looks (JoinState).
+	// Non-positive is the default.
 	MemberJoinRetryInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
@@ -302,7 +304,7 @@ type SidecarKeychainSettings struct {
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
 	// On a phone the idle time runs from the person's last touch or request (SidecarInstance.Use), so what the core reads by
-	// itself, as mail does every few minutes, doesn't prolong it. Elsewhere every read does.
+	// itself, as mail does every few minutes, doesn't prolong it. Elsewhere this is off, its zero, and every read does.
 	AutoLockIgnoresReads bool `settings:"zero"`
 	// How long work that a person started and watches keeps an unlocked keychain open without getting on: 10 min. The
 	// idle time begins then, or a copy whose other device went away would keep the keys in memory for days.
