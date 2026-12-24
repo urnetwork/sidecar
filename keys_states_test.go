@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +97,60 @@ func TestAbsentWithRecordedIdCreatesNothing(t *testing.T) {
 	requireSameBackend(t, before, backend)
 	if keyStore.writeCount != writeCount {
 		t.Error("the key store was written")
+	}
+}
+
+// A store that can't say whether it ever held the key loses nobody's (owner decision 1133): with an identity recorded
+// that is Locked, for an unlock by the pass too, and nothing is written, there or in the state directory. The key it was
+// opens the instance once the store has it.
+func TestAStoreThatIsUnsureLosesNothing(t *testing.T) {
+	instance, backend, keyStore := enrolledInstance(t)
+	if err := instance.ChangePass(nil, testPass); err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
+	before := backendSnapshot(t, backend)
+	items := keyStore.snapshot()
+
+	reopened := newInstanceOn(t, backend, keyStore)
+	keyStore.answer(SidecarKeyStoreUnsure)
+	requireError(t, reopened.Unlock(nil), ErrSidecarStoreLocked)
+	requireState(t, reopened, SidecarInstanceLocked)
+	requireSameBackend(t, before, backend)
+	if !reopened.PassOpens() {
+		t.Error("the pass that is set is not offered")
+	}
+	if err := reopened.Unlock(testPass); err != nil {
+		t.Fatalf("by the pass: %v", err)
+	}
+	if reopened.PassOpens() {
+		t.Error("a pass is offered for an open instance")
+	}
+	reopened.Lock()
+	if reopened.PassOpens() {
+		t.Error("a pass is offered before the key store was tried")
+	}
+	keyStore.recover()
+	if !reflect.DeepEqual(items, keyStore.snapshot()) {
+		t.Error("the key store was written")
+	}
+	if err := reopened.Unlock(nil); err != nil {
+		t.Errorf("once the store has the key: %v", err)
+	}
+}
+
+// With nothing recorded a store that is unsure is a first run's.
+func TestAFirstRunCreatesInAStoreThatIsUnsure(t *testing.T) {
+	keyStore := newFakeKeyStore()
+	unsure := SidecarKeyStoreUnsure
+	keyStore.readStatus = &unsure
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), keyStore)
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	requireState(t, instance, SidecarInstanceOpen)
+	if keyStore.writeCount != 1 {
+		t.Errorf("%d items written", keyStore.writeCount)
 	}
 }
 
@@ -585,8 +640,8 @@ func TestAStaleItemCannotShadowANewInstance(t *testing.T) {
 	}
 }
 
-// Only a loss that the open instance itself reads is one: a store that is locked, that fails or that lost the instance's
-// own key says nothing of one network's, and nothing moves or goes.
+// A store that is locked or that fails says nothing of a network's loss, and nothing moves or goes. One that lost the
+// instance's own key is keys_lost_test.go's.
 func TestConfirmNewNetworkDeviceRefusesWhileTheInstanceIsNotOpen(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -595,7 +650,6 @@ func TestConfirmNewNetworkDeviceRefusesWhileTheInstanceIsNotOpen(t *testing.T) {
 	}{
 		{name: "locked", close: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreLocked) }, want: ErrSidecarStoreLocked},
 		{name: "failed", close: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreFailed) }, want: ErrSidecarStoreFailed},
-		{name: "lost", close: func(keyStore *fakeKeyStore) { keyStore.lose() }, want: ErrSidecarKeystoreLost},
 	} {
 		instance, backend, keyStore := enrolledInstance(t)
 		instance.Close()
@@ -804,11 +858,20 @@ func TestPassAttemptsAreLimitedAndPersisted(t *testing.T) {
 	requireError(t, second.Unlock(wrong), ErrSidecarPassLimited)
 	requireError(t, second.Unlock(testPass), ErrSidecarPassLimited)
 	requireState(t, second, SidecarInstanceLocked)
+	requireWait := func(want time.Duration) {
+		t.Helper()
+		if wait := second.PassAttemptWait(); wait != want {
+			t.Errorf("the next attempt in %s, want %s", wait, want)
+		}
+	}
+	requireWait(10*time.Minute - 5*time.Second)
 
 	// the window slides past the first attempt, and no further
 	clock.advance(10*time.Minute - 6*time.Second)
 	requireError(t, second.Unlock(testPass), ErrSidecarPassLimited)
+	requireWait(1 * time.Second)
 	clock.advance(1 * time.Second)
+	requireWait(0)
 	if err := second.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
@@ -856,6 +919,9 @@ func TestABackwardClockFreesNoAttempt(t *testing.T) {
 	}
 	clock.advance(-24 * time.Hour)
 	requireError(t, reopened.Unlock(testPass), ErrSidecarPassLimited)
+	if wait := reopened.PassAttemptWait(); wait != 10*time.Minute {
+		t.Errorf("the next attempt in %s", wait)
+	}
 	clock.advance(10*time.Minute - 1*time.Second)
 	requireError(t, reopened.Unlock(testPass), ErrSidecarPassLimited)
 	clock.advance(1 * time.Second)

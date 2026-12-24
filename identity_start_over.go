@@ -1,11 +1,16 @@
 //go:build !ios_extension
 
 // A confirmed local act starts a lost network over as a new device (QD-1764). The old device stays
-// admitted until another device revokes it. Its sealed local files remain until replacement commits.
+// admitted until another device revokes it. Its sealed local files remain until the network's log shows
+// the new device admitted, and until then the person can take the start over back
+// (identity_start_over_back.go).
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Starts over only for this Sidecar's lost network, and only for the person whose sidecar it is: signIn
 // is the host's own (ErrSidecarOtherMember). The host must supply the person's app or
@@ -27,6 +32,14 @@ func (self *Sidecar) StartOverAsNewDevice(ctx context.Context, signIn SidecarSig
 	return result, nil
 }
 
+// The network waits for its new device: nothing of the device before is told of it, one a taken back start over ends
+// while it was online included.
+func (self *Sidecar) leaveForStartOver() {
+	self.leaveForUnenrolled("")
+	self.clearLostIdentity()
+	self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+}
+
 // Serializes the person's confirmation and local reset with this Sidecar's enrollments.
 func (self *Sidecar) startOverConfirmed(ctx context.Context, signIn SidecarSignIn) (*SidecarStartOverResult, error) {
 	self.enrollLock.Lock()
@@ -42,7 +55,8 @@ func (self *Sidecar) startOverConfirmed(ctx context.Context, signIn SidecarSignI
 		if lifecycle.state == SidecarStateRevoked {
 			return ErrSidecarRevoked
 		}
-		if err := self.instance.stateError(); err != nil {
+		// the instance's own key may be what is lost
+		if err := self.instance.stateError(); err != nil && !errors.Is(err, ErrSidecarKeystoreLost) {
 			return err
 		}
 		if lifecycle.state == SidecarStateLocked {
@@ -106,14 +120,14 @@ type sidecarFirstEnrollment struct {
 }
 
 // Writes the keychain first and commits sidecar.json last. A partial replacement never becomes
-// the next retry's identity and cannot authorize cleanup of the retired device.
+// the next retry's identity. Neither it nor a finished one clears the retired device's files, which wait
+// for the new device's admission.
 func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sidecarFirstEnrollment) error {
 	instance := self.instance
 	instance.firstEnrollmentLock.Lock()
 	defer instance.firstEnrollmentLock.Unlock()
 	record := enrollment.record
 	record.MemberId, _ = sidecarClientMemberId(enrollment.byJwt, record.NetworkId)
-	retained, _ := instance.retainedStartOverNetwork(record.NetworkId)
 	startingOver := instance.startOverPending(record.NetworkId)
 	if enrollment.startingOver && !startingOver {
 		return ErrSidecarEnrolled
@@ -167,18 +181,17 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 			return err
 		}
 	}
-	if startingOver {
-		if err := secrets.Put(startOverReceiptName, retained.OldSidecarId[:]); err != nil {
-			return err
-		}
+	return instance.commitNetworkRecord(record, enrollment.replace, checkStartOver)
+}
+
+// Removes what the network's start overs kept, once the installed state names this device admitted.
+func (self *Sidecar) dropAdmittedStartOver(networkId Id) {
+	identity := self.currentIdentity()
+	if _, kept := self.instance.retainedStartOverNetwork(networkId); !kept || identity == nil || identity.NetworkId != networkId ||
+		!self.letInBy(self.authority()) {
+		return
 	}
-	if err := instance.commitNetworkRecord(record, enrollment.replace, checkStartOver); err != nil {
-		return err
+	if err := self.instance.removeRetainedStartOvers(networkId, identity.SidecarId); err != nil {
+		self.log.Warningf("[identity]retained network files could not be removed")
 	}
-	if startingOver {
-		if err := instance.finishRetainedStartOver(record.NetworkId); err != nil {
-			self.log.Warningf("[identity]the enrolled replacement's retained files could not be removed")
-		}
-	}
-	return nil
 }

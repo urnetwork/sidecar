@@ -255,7 +255,8 @@ func WithDaemonQuiet(ctx context.Context) context.Context {
 
 // Calls method with params, JSON-encoded, and decodes the result into result when it is not nil. confirmed says the
 // person confirmed this call on /dev/tty or in an app's UI (D-CORE-13), which only a control session carries. A
-// refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed.
+// refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed. The bytes
+// that carried the call are cleared once they are sent; params stays the caller's.
 func (self *DaemonClient) Call(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	return self.CallNotified(ctx, method, params, confirmed, result, nil)
 }
@@ -282,7 +283,15 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 		self.conn.Close()
 	})
 	defer stop()
-	if _, err := self.conn.Write(append(encoded, '\n')); err != nil {
+	line := append(encoded, '\n')
+	_, err = self.conn.Write(line)
+	// Any request may hold what a person typed, a recovery code's words or a new secret. Two copies stay that no code
+	// here reaches: the JSON encoder's own buffer, which it keeps for later calls, and the text that a typed recovery
+	// code is parsed from, which is a string.
+	clear(line)
+	clear(encoded)
+	clear(request.Params)
+	if err != nil {
 		return err
 	}
 	var response *daemonRpcResponse
@@ -392,7 +401,14 @@ func readDaemonLine(reader *bufio.Reader, maxByteCount int64) ([]byte, error) {
 		if int64(len(line)+len(chunk)) > maxByteCount+1 {
 			return nil, errDaemonLineTooLong
 		}
-		line = append(line, chunk...)
+		grown := append(line, chunk...)
+		if cap(grown) != cap(line) {
+			// moved to a larger array: what it left goes too
+			clear(line)
+		}
+		line = grown
+		// the reader's buffer keeps what it handed out until later bytes take its place
+		clear(chunk)
 		if err == nil {
 			return line[:len(line)-1], nil
 		}

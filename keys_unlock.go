@@ -19,8 +19,9 @@
 // every keychain.wrap has moved off them.
 //
 // D-CORE-15's table is exact, and unlockWithLock is it, row for row: only Absent with no sidecar_id
-// recorded creates U, Locked and Failed create, overwrite and delete nothing, and a value failing
-// decoding or AEAD is Failed. A kill in any step below leaves a file that opens.
+// recorded creates U, or after a loss the person gave the lost one up (keys_lost.go), Locked and Failed
+// create, overwrite and delete nothing, and a value failing decoding or AEAD is Failed. A kill in any
+// step below leaves a file that opens.
 
 package sidecar
 
@@ -33,6 +34,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -444,10 +446,21 @@ func (self *SidecarInstance) Unlock(passphrase []byte) error {
 		if self.state.Value() == SidecarInstanceOpen {
 			return nil
 		}
-		return self.unlockWithLock(passphrase)
+		err := self.unlockWithLock(passphrase)
+		self.unlockRefused.Store(err != nil)
+		return err
 	}()
 	testHookBarrier("keys.unlock.after", "")
 	return err
+}
+
+// Whether a pass is what opens this instance now: the key store was tried and didn't open it, and a pass is set.
+func (self *SidecarInstance) PassOpens() bool {
+	if !self.unlockRefused.Load() || self.state.Value() == SidecarInstanceOpen {
+		return false
+	}
+	wrap, err := self.readUnlockWrap()
+	return err == nil && wrap != nil && wrap.pass != nil
 }
 
 // D-CORE-15's table. Anything that reaches Failed or Locked here has changed nothing on any medium.
@@ -481,7 +494,7 @@ func (self *SidecarInstance) unlockWithLock(passphrase []byte) error {
 	case SidecarKeyStorePresent:
 		if wrap == nil {
 			// W with nothing it wraps: U went with unlock.wrap
-			return self.settle(SidecarInstanceLost, ErrSidecarKeystoreLost)
+			return self.loseUnlockKeyWithLock(wrap, passphrase)
 		}
 		if wrap.store == nil {
 			// this file holds U under the pass alone, so only the pass opens it
@@ -494,13 +507,20 @@ func (self *SidecarInstance) unlockWithLock(passphrase []byte) error {
 		}
 		testHookSecret("U", unlockKey)
 		return self.openWithLock(wrap, unlockKey)
-	case SidecarKeyStoreAbsent:
+	case SidecarKeyStoreAbsent, SidecarKeyStoreUnsure:
 		recorded, err := self.identityRecordedWithLock()
 		if err != nil {
 			return self.settle(SidecarInstanceFailed, err)
 		}
+		if recorded && status == SidecarKeyStoreUnsure && wrap != nil {
+			return self.settle(SidecarInstanceLocked, ErrSidecarStoreLocked)
+		}
 		if recorded {
-			return self.settle(SidecarInstanceLost, ErrSidecarKeystoreLost)
+			return self.loseUnlockKeyWithLock(wrap, passphrase)
+		}
+		if self.currentDocument().LostUnlockGeneration != 0 {
+			// nothing is enrolled, and the new U still goes past every one that was given up
+			return self.renewUnlockKeyWithLock(wrap, passphrase)
 		}
 		if self.keyStore == nil && len(passphrase) == 0 {
 			// pass only, and nothing to make U with yet
@@ -574,6 +594,43 @@ func (self *SidecarInstance) countPassAttemptWithLock() error {
 		return ErrSidecarPassLimited
 	}
 	return nil
+}
+
+// How long until countPassAttemptWithLock takes another pass, zero while it takes one now.
+func (self *SidecarInstance) PassAttemptWait() time.Duration {
+	document := self.currentDocument()
+	if document == nil {
+		return 0
+	}
+	now := self.now().UnixMilli()
+	window := self.settings.PassAttemptInterval.Milliseconds()
+	ends := []int64{}
+	for _, attemptMillis := range document.PassAttemptMillis {
+		// one the clock has stepped back behind is held to now, as the count holds it
+		if end := min(attemptMillis, now) + window; now < end {
+			ends = append(ends, end)
+		}
+	}
+	if len(ends) < self.settings.PassAttemptCount {
+		return 0
+	}
+	slices.Sort(ends)
+	return time.Duration(ends[len(ends)-self.settings.PassAttemptCount]-now) * time.Millisecond
+}
+
+// Holds a typed recovery code to want, the SHA-256 of the key it must derive, under the pass's limit and on its count: a
+// try is on the disk before the code is compared, and only a right one clears it. refusal is a wrong code's answer. A
+// word off the list or a failed checksum never comes here: ParseRecoveryCode refuses those, and they use no try.
+func (self *SidecarInstance) checkRecoveryCode(keySha256 []byte, want []byte, refusal error) error {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	if err := self.countPassAttemptWithLock(); err != nil {
+		return err
+	}
+	if !bytes.Equal(keySha256, want) {
+		return refusal
+	}
+	return self.clearPassAttemptsWithLock()
 }
 
 // Clears the attempts once a pass opened U.
@@ -681,27 +738,9 @@ func (self *SidecarInstance) createUnlockKeyWithLock(passphrase []byte) error {
 
 // Moves to Open on unlockKey, which this takes, opening any older U a rotation left behind it.
 func (self *SidecarInstance) openWithLock(wrap *unlockWrap, unlockKey []byte) error {
-	generationUnlockKeys := map[uint64][]byte{wrap.generation: unlockKey}
-	if len(wrap.previousKeys) != 0 {
-		chainKey, err := deriveLocalKey(unlockKey, unlockPreviousClass)
-		if err != nil {
-			clear(unlockKey)
-			return self.settle(SidecarInstanceFailed, storeFault(err))
-		}
-		defer clear(chainKey)
-		testHookSecret("K_unlock_previous", chainKey)
-		for i := range wrap.previousKeys {
-			previous := &wrap.previousKeys[i]
-			previousKey, err := previous.wrapped.open(chainKey, unlockPreviousAdditionalData(wrap.generation, previous.generation))
-			if err != nil {
-				for _, key := range generationUnlockKeys {
-					clear(key)
-				}
-				return self.settle(SidecarInstanceFailed, err)
-			}
-			testHookSecret("U", previousKey)
-			generationUnlockKeys[previous.generation] = previousKey
-		}
+	generationUnlockKeys, err := wrap.openKeys(unlockKey)
+	if err != nil {
+		return self.settle(SidecarInstanceFailed, err)
 	}
 	func() {
 		self.stateLock.Lock()
@@ -712,6 +751,7 @@ func (self *SidecarInstance) openWithLock(wrap *unlockWrap, unlockKey []byte) er
 	self.touchAsked()
 	self.personLocked.Store(false)
 	self.state.Set(SidecarInstanceOpen)
+	self.forgetLostUnlocksWithLock()
 	return nil
 }
 

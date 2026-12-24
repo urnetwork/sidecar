@@ -125,6 +125,9 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	if self.instance == nil || self.sidecarApi == nil {
 		return 0, ErrSidecarClosed
 	}
+	if self.isStartingOver(self.enrolledNetworkId()) {
+		return self.pairNewDevice(ctx, childJwt)
+	}
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	if err := self.checkPairable(); err != nil {
@@ -282,4 +285,22 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	self.log.Infof("[identity]paired generation %d", generation)
 	self.wake()
 	return generation, nil
+}
+
+// The pairing that finishes a start over (StartOverAsNewDevice): the child is a new device's, with an identity of its own,
+// and goes the way of a phone's new device, which holds it to the member who started over and removes the old device's
+// files once it is recorded.
+func (self *Sidecar) pairNewDevice(ctx context.Context, childJwt string) (int64, error) {
+	_, clientId, ok := sidecarJwtClient(childJwt)
+	if !ok || !sidecarJwtPairMarks(childJwt) {
+		return 0, ErrSidecarPairToken
+	}
+	credential := &SidecarEnrollCredential{paired: true, MintChild: func(context.Context, []byte) (*SidecarAuthClientResult, error) {
+		// the marks are the token's own, read above
+		return &SidecarAuthClientResult{ByClientJwt: childJwt, ClientId: clientId, AdminRefused: true, StrictExp: true}, nil
+	}}
+	if err := self.enrollChild(ctx, credential); err != nil {
+		return 0, err
+	}
+	return self.BoundGeneration(), nil
 }
