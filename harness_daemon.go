@@ -58,7 +58,6 @@ const (
 	HarnessDaemonMethodClose           = "harness.close"
 	HarnessDaemonMethodDeadline        = "harness.deadline"
 	HarnessDaemonMethodModelSwitch     = "harness.model_switch"
-	HarnessDaemonMethodStopAskingAway  = "harness.stop_asking_away"
 )
 
 // harness.prompt's modes.
@@ -213,12 +212,6 @@ type HarnessRespondQuestionParams struct {
 
 // harness.close's params.
 type HarnessCloseParams struct {
-	Network string `json:"network,omitempty"`
-	Agent   string `json:"agent"`
-}
-
-// harness.stop_asking_away's params.
-type HarnessStopAskingAwayParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
 }
