@@ -50,6 +50,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/urnetwork/connect"
 )
 
 // What a status says an agent is doing (§20.6).
@@ -694,6 +696,9 @@ type agentStatusLine struct {
 	// refreshed while open, until done closes
 	open bool
 	done <-chan struct{}
+	// the run whose newest write failed, and why; none once a write lands
+	failedRunId Id
+	failure     error
 	// another network's agent, or one that is not this sidecar's: left alone
 	foreign bool
 	// Native calls of one run, true while the gate actually holds them for approval.
@@ -748,6 +753,8 @@ type AgentStatusWriter struct {
 	cancel   context.CancelFunc
 	wake     chan struct{}
 	done     chan struct{}
+	// Notified once a write's outcome stands on its line.
+	settled *connect.Monitor
 
 	stateLock sync.Mutex
 	lines     map[AgentName]*agentStatusLine
@@ -814,6 +821,7 @@ func newAgentStatusWriter(client func() (*AgentsClient, error), settings *SkillS
 		cancel:   cancel,
 		wake:     make(chan struct{}, 1),
 		done:     make(chan struct{}),
+		settled:  connect.NewMonitor(),
 		lines:    map[AgentName]*agentStatusLine{},
 	}
 	go writer.run()
@@ -923,6 +931,40 @@ func (self *AgentStatusWriter) releaseRun(name AgentName, runId Id) {
 	}
 }
 
+// Waits until a status of name's run is written: another device reads it before it starts a child of that run, and the
+// write lags the turn that noted it, by the time it takes or, soon after a run before, by StatusMinInterval. Nil as
+// well where the writer holds no note of the run, so that no write is to come. A write that failed is the answer, though
+// it may be tried again.
+func (self *AgentStatusWriter) AwaitRun(ctx context.Context, name AgentName, runId Id) error {
+	for {
+		settled := self.settled.NotifyChannel()
+		waits, err := func() (bool, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			line := self.lines[name]
+			switch {
+			case line == nil, line.foreign, runId == Id{}, line.latest == nil || line.latest.RunId != runId:
+				return false, nil
+			case line.last != nil && line.last.RunId == runId:
+				return false, nil
+			case line.failedRunId == runId:
+				return false, line.failure
+			}
+			return true, nil
+		}()
+		if !waits {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.done:
+			return ErrSidecarClosed
+		case <-settled:
+		}
+	}
+}
+
 // One write the goroutine makes, taken from a line under the lock.
 type agentStatusJob struct {
 	name             AgentName
@@ -982,6 +1024,7 @@ func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.T
 
 // Records a job's outcome on its line: written, lost to another write, or another network's agent, left alone.
 func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
+	defer self.settled.NotifyAll()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	line := self.lines[job.name]
@@ -996,8 +1039,10 @@ func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
 	}
 	if job.statusPublished {
 		line.last, line.lastTainted = job.status, job.tainted
+		line.failedRunId, line.failure = Id{}, nil
 		return
 	}
+	line.failedRunId, line.failure = job.status.RunId, err
 	switch {
 	case errors.Is(err, ErrAgentCardAbsent), errors.Is(err, ErrAgentsNotWriter):
 		// no card of this sidecar's at the name in this network: another network's agent, left alone here. A network
@@ -1342,6 +1387,19 @@ func (self *harnessAgent) statusWriter() (*AgentStatusWriter, bool) {
 	}
 	writer, _ := skill.statusWriter()
 	return writer, true
+}
+
+// Waits until the agent's own status writer has written a status of its run, where that writer has one to write.
+func (self *harnessAgent) awaitRunStatus(ctx context.Context) error {
+	writer, _ := self.statusWriter()
+	if writer == nil {
+		return nil
+	}
+	name, err := ParseAgentName(self.name, writer.settings)
+	if err != nil {
+		return err
+	}
+	return writer.AwaitRun(ctx, name, self.run.Id())
 }
 
 // Drops refresh state on close while allowing any due final status to write.
