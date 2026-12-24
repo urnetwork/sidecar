@@ -240,6 +240,10 @@ func testUrJoinSecondOwnerDevice(t *testing.T, ctx context.Context, net *sidecar
 	if err != nil {
 		t.Fatalf("the second device's follower: %v (%+v)", err, second.ConfigFollower().Status())
 	}
+	// The first device stands at the log's end too, so what a caller plans on it stays in force.
+	if err := first.ConfigFollower().Client().CatchUp(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := engines.Sync(ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
