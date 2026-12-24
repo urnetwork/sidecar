@@ -413,8 +413,8 @@ order       per deposit ref, in version order (§11.12); per entry, no outcome h
   4 body    open with the deposit's key, recompute body_commitment; a body that does not open or a mismatch: consume
             unrecorded, alarm
   5 class   a receipt-only depositor: only kind read with source observed, else consume unrecorded, alarm (§11.12)
-  6 erased  an entry_id an erasure entry or an ERASE's note names: consume unrecorded, so a spool re-uploaded after a
-            site loss (§16.8) or a late deposit brings no erased body back
+  6 erased  an entry_id an erasure entry or the note of an ERASE that counts names (section 5.5's hidden row): consume
+            unrecorded, so a spool re-uploaded after a site loss (§16.8) or a late deposit brings no erased body back
   7 chain   as section 5.5's step 4: a gap or fork is kept and alarmed, never dropped
   8 write   a new slot row, then the entry in the ingester's next push, unless it reads this leaf in a stream already;
             once it commits or is found there, CONSUME, declaring consumed_through (§11.12)
@@ -510,6 +510,17 @@ verify      per entry, in stream order, on every reader:
             above it judged or vouched for, and is refused otherwise with the last judged node named. Listings, pages,
             sizes, caps and search take these entries with the rest, each with its right, and an export and a record
             check say how many they left out
+  hidden    an ERASE counts where the state at its pin made its signer the repo's admin, or this device judged it so
+            before, or its signer is an admin today, or it lies within a merged repo's history, which the merge's admin
+            signed for (owner decision 1125). One of a device removed as compromised, whatever its pin, counts only
+            where this device judged it before that removal reached it, at a pin before the revocation's since. Any
+            other is unchecked: whoever holds a removed device's key can sign one at an old pin. It hides the text of
+            the entries it names, by key or in its note, whose keys stand: they read hidden, are given to no search
+            and no agent, and are counted by eraser. An entry something acts on (an approval, a schedule, a policy) is
+            not hidden, since that could start what it stopped. No device goes on from an unchecked ERASE: no late
+            pass, no take-over, no BASE, no refused deposit, no merge, no index mask, no ERASE sent again on a
+            restored store. What a person then erases here is this device's own ERASE. An erasure entry of a
+            compromised writer hides in the same way. An entry whose key is gone reads erased whoever took it
   expired   a gap, or a chain whose first readable entry is past seq 1, raises nothing once committed BASEs account for
             it (§11.8): where n equals seq, they removed those seqs' own paths; in an ingested stream, where paths do
             not map to seqs, they removed at least as many of the log's paths as the gap holds; any other gap stands;
@@ -523,7 +534,8 @@ verify      per entry, in stream order, on every reader:
   6 kind    known: parse as the kind's one message, keeping the stored bytes; unknown: keep, verify steps 1-5, show
             generically (§16.8); a known kind from a writer section 6.3 does not admit: ignore and alarm
 states      live; erased (an ERASE named a key of any copy; header kept, but for an ERASE of the entry file's
-            own key, which reads as a gap at step 4; owner decision 672); expired (past keep_days and erased; after
+            own key, which reads as a gap at step 4; owner decision 672); hidden (the hidden row); expired (past
+            keep_days and erased; after
             BASE and GC only its push statement and any checkpoint leaf remain); archived (section 8); forked; lost
             (a checkpoint leaf with no entry, after a site loss); and for a session entry's body deferred, withheld
             and dropped (the bodies row)

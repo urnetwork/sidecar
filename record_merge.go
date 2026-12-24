@@ -37,9 +37,10 @@
 // and repo admin of the destination's vault, or no reader of the source's; a source or destination that is no vault,
 // the team record, the directory or a ledger, an R log keeping both or skipping as RepoKind_REPO_KIND_RECORD's clash
 // offers (no merge is registered for it); a source that does not read whole, or that holds an entry whose right its
-// reader did not judge (record_unchecked.go), which would read as judged once merged; a source deposit its state cannot
-// judge yet; a source entry of another log than the source's, as a vault that holds a merge of its own does; an entry the
-// destination's state does not verify, its writer unknown there or a compromise revocation reaching it; and past
+// reader did not judge (record_unchecked.go), which would read as judged once merged, or one that an erasure hides
+// which nobody can vouch for (record_hidden.go); a source deposit its state cannot judge yet; a source entry of
+// another log than the source's, as a vault that holds a merge of its own does; an entry the destination's state
+// does not verify, its writer unknown there or a compromise revocation reaching it; and past
 // RecordMergeSettings.EntryCount. Once it has written, each failure goes back as it came, for the engine's rerun.
 //
 // Memory (§11.15; owner decision 815): a single transcript holds the carried entries in discovery order. Two
@@ -405,6 +406,8 @@ type recordMergeSnapshot struct {
 	erasedEntryIds map[Id]bool
 	// the writers of the entries whose right was not judged, in id order (record_unchecked.go)
 	unjudgedWriterIds []Id
+	// how many entries an ERASE hides that nobody can vouch for (record_hidden.go)
+	hiddenCount int
 }
 
 // Collapse to exactly RecordReader.Holds and RecordReader.Erased. Keep every leaf key, even a lost leaf,
@@ -490,6 +493,12 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 	for _, entry := range log.apart {
 		unjudgedWriterIds[recordIdOf(entry.Header.Header.GetWriterSidecarId())] = true
 	}
+	hiddenCount := 0
+	for _, entry := range log.shownWithLock() {
+		if entry.State == RecordEntryHidden {
+			hiddenCount += 1
+		}
+	}
 	return &recordMergeSnapshot{
 		complete:          log.complete,
 		ordered:           log.ordered,
@@ -497,6 +506,7 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 		leafEntries:       log.leafEntries,
 		erasedEntryIds:    log.erasedEntryIds,
 		unjudgedWriterIds: slices.SortedFunc(maps.Keys(unjudgedWriterIds), Id.Cmp),
+		hiddenCount:       hiddenCount,
 	}, nil
 }
 
@@ -546,6 +556,10 @@ func (self *recordVaultMerge) carryStreams(ctx context.Context, log *recordMerge
 	if len(log.unjudgedWriterIds) != 0 {
 		// a merged entry reads as judged in its source's log (record_reader.go), which these were not
 		return self.refuse("the source vault holds entries of %v whose right is not judged", log.unjudgedWriterIds)
+	}
+	if log.hiddenCount != 0 {
+		// carried they would be shown again, and left without their text they would be erased for good
+		return self.refuse("the source vault holds %d entries an erasure hides that nobody can vouch for", log.hiddenCount)
 	}
 	heads, err := args.Source.Streams(ctx, args.SourceLogId)
 	if err != nil {

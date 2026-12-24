@@ -983,8 +983,8 @@ func (self *RecordRetention) rebase(ctx context.Context, logId Id) (int, error) 
 // immutable strings and value IDs. No entry, copy or payload is retained.
 type recordRetentionBasePaths map[Id]map[string]struct{}
 
-// The paths of logId's erased entries' copies, by stream, that a base pass removes; log-class entries and those pending
-// names are left out.
+// The paths of the copies, by stream, that a base pass removes: those of logId's entries that an ERASE that counts
+// erased; log-class entries and those pending names are left out.
 func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) recordRetentionBasePaths {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -995,6 +995,10 @@ func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) reco
 	streams := recordRetentionBasePaths{}
 	for _, entry := range log.shownWithLock() {
 		if !entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] {
+			continue
+		}
+		if !log.erasedEntryIds[entry.EntryId] && !log.erasedCopyWithLock(entry) {
+			// its key is gone, and no ERASE that counts says why (record_hidden.go): a copy may still open
 			continue
 		}
 		for _, entryCopy := range entry.Copies {

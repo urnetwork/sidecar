@@ -252,7 +252,7 @@ func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, e
 			slotKeys:   slotKeys,
 			body:       entry.Body,
 			unreadable: entry.BodyInvalid || entry.BodyGeneric,
-			keyGone:    entry.State.KeyGone(),
+			keyGone:    entry.State.TextGone(),
 		})
 	}
 	return entries
@@ -925,7 +925,9 @@ func (self *IndexRecordLog) ReadErasures(ctx context.Context) error {
 		if erasure.Version <= self.erasureVersion {
 			continue
 		}
-		self.erasures = append(self.erasures, erasure)
+		if !erasure.Unchecked {
+			self.erasures = append(self.erasures, erasure)
+		}
 		self.erasureVersion = erasure.Version
 	}
 	return nil

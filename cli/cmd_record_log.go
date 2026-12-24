@@ -96,6 +96,14 @@ type urRecordLogUnshown struct {
 	UncheckedCount int `json:"unchecked_count,omitempty"`
 }
 
+// What one device erased and this one can't check, in record.log.status's reply: hidden here, and not deleted.
+type urRecordLogHidden struct {
+	EraserSidecarId sidecar.Id `json:"eraser_sidecar_id"`
+	EntryCount      int        `json:"entry_count"`
+	// what it erased too and is shown all the same, since something acts on it
+	ShownCount int `json:"shown_count,omitempty"`
+}
+
 // record.log.status's reply: ids, sizes and public keys, never the log key.
 type urRecordLogStatusReply struct {
 	LogId             sidecar.Id                  `json:"log_id"`
@@ -115,6 +123,7 @@ type urRecordLogStatusReply struct {
 	Stopped           string                      `json:"stopped,omitempty"`
 	Findings          []string                    `json:"findings,omitempty"`
 	Unshown           []*urRecordLogUnshown       `json:"unshown,omitempty"`
+	Hidden            []*urRecordLogHidden        `json:"hidden,omitempty"`
 }
 
 // What the log methods act on: a daemon target that runs a Sidecar's record.
@@ -205,6 +214,9 @@ func (self *urDaemonNetwork) recordLogStatus(ctx context.Context, log string) (*
 		reply.Unshown = append(reply.Unshown, &urRecordLogUnshown{
 			SidecarId: count.SidecarId, RefusedCount: count.RefusedCount, VouchedCount: count.VouchedCount, UncheckedCount: count.UncheckedCount,
 		})
+	}
+	for _, count := range record.Reader().HiddenCounts(logId) {
+		reply.Hidden = append(reply.Hidden, &urRecordLogHidden{EraserSidecarId: count.EraserSidecarId, EntryCount: len(count.EntryIds), ShownCount: len(count.ShownEntryIds)})
 	}
 	return reply, nil
 }
@@ -402,6 +414,14 @@ func printUrRecordLogStatus(cli *urCli, reply *urRecordLogStatusReply) {
 		}
 		if 0 < unshown.RefusedCount {
 			cli.printf("%d entries in the stream of %s failed a check and are not shown\n", unshown.RefusedCount, unshown.SidecarId)
+		}
+	}
+	for _, hidden := range reply.Hidden {
+		if 0 < hidden.EntryCount {
+			cli.printf("%d entries were erased by %s, which this device could not check: they are hidden, not deleted\n", hidden.EntryCount, hidden.EraserSidecarId)
+		}
+		if 0 < hidden.ShownCount {
+			cli.printf("%d entries were erased by %s, which this device could not check: something acts on them, so they stay shown\n", hidden.ShownCount, hidden.EraserSidecarId)
 		}
 	}
 }

@@ -96,6 +96,9 @@ const (
 	RecordEntryExpired RecordEntryState = "expired"
 	// Past keep_days with archive set (section 8).
 	RecordEntryArchived RecordEntryState = "archived"
+	// An ERASE names it that nobody here can vouch for: its key and its files stand, and its body is held back
+	// (record_hidden.go).
+	RecordEntryHidden RecordEntryState = "hidden"
 	// A later branch of a writer's fork.
 	RecordEntryForked RecordEntryState = "forked"
 	// A checkpoint leaf with no entry, after a site loss.
@@ -194,6 +197,8 @@ type RecordReadEntry struct {
 	// What this reader knows of its writer's right at its own pin (record_unchecked.go). Entries and every other reader
 	// answer judged ones alone, and EntriesApart the rest.
 	Right RecordEntryRight
+	// The eraser whose ERASE hides it, zero for any other entry (record_hidden.go).
+	HiddenBy Id
 	// Every copy, first read first.
 	Copies []*RecordEntryCopy
 }
@@ -509,6 +514,8 @@ type recordReadLog struct {
 	erasedEntryIds map[Id]bool
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
+	// what the ERASEs that nobody here can vouch for name, nil for none (record_hidden.go)
+	hidden *recordHidden
 	// each stream's ref id and verified pushes, in version order
 	streamRefIds map[Id]Id
 	streamPushes map[Id][]*RecordReadPush
@@ -1339,6 +1346,8 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			var discard *Blob
 			if gone {
 				discard = recordEraseArrivalWithLock(entry)
+			} else {
+				log.hideWithLock(entry)
 			}
 			log.searchChangedWithLock()
 			if arrival.fields.bodyApart && !repeated {
@@ -1534,6 +1543,7 @@ func (self *RecordReader) publishArrival(ctx context.Context, log *recordReadLog
 		if entry.State == RecordEntryErased && expired {
 			entry.State = RecordEntryExpired
 		}
+		log.hideWithLock(entry)
 		if log.notes == nil {
 			log.leafEntries[entry.Leaf] = entry
 		}
@@ -2536,12 +2546,18 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 		log.searchChangedWithLock()
 	}
 	for _, erasure := range erasures {
+		log.erasureVersion = max(log.erasureVersion, erasure.Version)
+		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
+		// entry lands; a note of another kind's names none
+		body, ok := recordErasureNoteBody(erasure)
+		if erasure.Unchecked {
+			log.hideNamedWithLock(erasure.EraserSidecarId, erasure.destroyedKeys(), body.GetEntryIds())
+			continue
+		}
 		for _, key := range erasure.destroyedKeys() {
 			log.erasedKeys[*key] = true
 		}
-		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
-		// entry lands; a note of another kind's names none
-		if body, ok := recordErasureNoteBody(erasure); ok {
+		if ok {
 			for _, entryId := range body.GetEntryIds() {
 				if len(entryId) == len(Id{}) {
 					log.erasedEntryIds[Id(entryId)] = true
@@ -2551,7 +2567,6 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 				}
 			}
 		}
-		log.erasureVersion = max(log.erasureVersion, erasure.Version)
 	}
 	for _, entry := range log.shownWithLock() {
 		if log.erasedEntryIds[entry.EntryId] {
@@ -2563,6 +2578,7 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 				recordEraseEntryWithLock(entry)
 			}
 		}
+		log.hideWithLock(entry)
 	}
 	log.markExpiredWithLock()
 	return nil
@@ -2672,16 +2688,29 @@ func (self *RecordReader) noteErased(logId Id, entryIds []Id, keys []*RecordSlot
 
 // An erasure entry's named entries: erased here, and refused by an ingester (section 5.4's erased step). A merged
 // erasure entry, whose right its source's log judged (the file header's merge row), erases only the entries merged
-// from that log, an expiry among them reading expired, so no writer of the source erases an entry of this log.
+// from that log, an expiry among them reading expired, so no writer of the source erases an entry of this log. One of a
+// writer removed as compromised hides them alone (record_hidden.go).
 func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordReadEntry) {
 	body := &protocol.ErasureBody{}
 	if err := proto.Unmarshal(erasure.Body, body); err != nil {
 		return
 	}
 	sourceLogId, merged := erasure.SourceLogId()
+	eraserId := recordIdOf(erasure.Header.Header.GetWriterSidecarId())
+	compromised := false
+	if auth := self.auth(); auth != nil {
+		_, compromised = auth.CompromisedSince(eraserId)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	log.searchChangedWithLock()
+	if compromised && !merged {
+		log.hideNamedWithLock(eraserId, nil, body.GetEntryIds())
+		for _, entry := range log.shownWithLock() {
+			log.hideWithLock(entry)
+		}
+		return
+	}
 	for _, entryId := range body.GetEntryIds() {
 		if len(entryId) != len(Id{}) {
 			continue
@@ -2730,6 +2759,7 @@ func recordEraseEntryWithLock(entry *RecordReadEntry) {
 	entry.BodyGeneric = false
 	entry.BodyInvalid = false
 	entry.State = RecordEntryErased
+	entry.HiddenBy = Id{}
 }
 
 // The log's entries as read, in read order, each a copy.

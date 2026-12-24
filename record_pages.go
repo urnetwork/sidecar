@@ -60,6 +60,8 @@ type RecordDisplayEntry struct {
 	Body           []byte
 	// What this device knows of the writer's right (record_unchecked.go): an unchecked row is shown named so.
 	Right RecordEntryRight
+	// The device whose ERASE hides the row's text, zero for any other row (record_hidden.go).
+	HiddenBy Id
 }
 
 // Display rows with the same bounds, order and snapshot as EntriesPage, and
@@ -91,6 +93,6 @@ func recordDisplayFields(entry *RecordReadEntry) *RecordDisplayEntry {
 	return &RecordDisplayEntry{
 		EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
 		Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid, PushTimeMillis: entry.PushTimeMillis,
-		Skewed: entry.Skewed, CopyCount: len(entry.Copies), Right: entry.Right,
+		Skewed: entry.Skewed, CopyCount: len(entry.Copies), Right: entry.Right, HiddenBy: entry.HiddenBy,
 	}
 }

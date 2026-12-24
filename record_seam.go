@@ -282,6 +282,9 @@ type RecordStreamErasure struct {
 	Complete        bool
 	// A completion names previously destroyed keys as evidence. It destroys no keys or entries itself.
 	Completion bool
+	// Nothing says that the eraser was the log's admin when it signed (evs_erase_judged.go): it hides what it names,
+	// and no device goes on from it (record_hidden.go).
+	Unchecked  bool
 	Keys       []*RecordSlotKey
 	SealedNote []byte
 }

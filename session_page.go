@@ -902,7 +902,7 @@ func (self *sessionPageRead) resolve(ctx context.Context, ref *sessionPageRef) e
 		// pushed since it was listed: the copy took it before the queue let it go
 		return self.fromCopy(ctx, ref)
 	}
-	if entry.State.KeyGone() || entry.BodyInvalid {
+	if entry.State.TextGone() || entry.BodyInvalid {
 		return nil
 	}
 	if entry.BodySource() != nil {
@@ -1182,7 +1182,7 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
 		for _, ref := range checks {
-			if ref.held != nil && ref.held.State.KeyGone() {
+			if ref.held != nil && ref.held.State.TextGone() {
 				ref.entry.State = ref.held.State
 				clear(ref.entry.Body)
 				ref.entry.Body = nil
@@ -1421,7 +1421,7 @@ func (self *SessionReader) Part(ctx context.Context, args *SessionPartArgs) (*Se
 	}
 	node := page.Nodes[0]
 	switch {
-	case node.State.KeyGone():
+	case node.State.TextGone():
 		return nil, ErrSessionPartGone
 	case refs[0].away:
 		return nil, ErrSessionPartAway
@@ -1529,7 +1529,7 @@ func (self *sessionPageRead) piece(ctx context.Context, blobEntryId Id, offset i
 		}
 		return nil, ""
 	}()
-	if state.KeyGone() {
+	if state.TextGone() {
 		return nil, nil, ErrSessionPartGone
 	}
 	if blob, content, err := localCopy.blobRange(self.logId, self.runId, blobEntryId, offset, count); blob != nil || err != nil {

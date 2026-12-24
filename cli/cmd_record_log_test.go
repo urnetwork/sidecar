@@ -97,6 +97,7 @@ func TestRecordLogCheckpointAndStatusPrint(t *testing.T) {
 			Unshown: []*urRecordLogUnshown{
 				{SidecarId: phone, VouchedCount: 3, UncheckedCount: 40}, {SidecarId: checkpointer, RefusedCount: 2},
 			},
+			Hidden: []*urRecordLogHidden{{EraserSidecarId: phone, EntryCount: 7, ShownCount: 2}},
 		},
 	}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -113,7 +114,9 @@ func TestRecordLogCheckpointAndStatusPrint(t *testing.T) {
 	}
 	for _, want := range []string{": on", "(this device)", "log key's Ed25519 half: origin+00000000+AAAA", "log key's ML-DSA-44 half: origin+00000001+BgAA", "batch 4, size 91", "2 leaves wait", "403", "a fork",
 		"40 entries from " + phone.String() + " were not checked on this device", "3 entries from " + phone.String() + " are vouched for by a later entry",
-		"2 entries in the stream of " + checkpointer.String() + " failed a check"} {
+		"2 entries in the stream of " + checkpointer.String() + " failed a check",
+		"7 entries were erased by " + phone.String() + ", which this device could not check: they are hidden, not deleted",
+		"2 entries were erased by " + phone.String() + ", which this device could not check: something acts on them, so they stay shown"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("status lacks %q: %s", want, stdout.String())
 		}

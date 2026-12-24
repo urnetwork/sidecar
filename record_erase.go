@@ -62,6 +62,8 @@
 //	          is written, the first naming the entry. Its rewrite lists before it trusts a complete it reads
 //	          (IndexRewriteArgs.Relisted), so another device's ERASE that ended the erasure after this copy's reopened
 //	          it leaves no file holding the copy's documents unrewritten
+//	counts    the late pass, ResumeOthers and complete go by the ERASEs that count alone: one that nobody here can vouch
+//	          for, a removed device's at an old pin, hides what it names and destroys nothing more (record_hidden.go)
 //	complete  in a format-2 log an erasure is complete while its newest ERASE says so (recordEraseNewestStore and the
 //	          binding's complete), so a late copy's ERASE opens it again until that copy's rewrite ends it, and no CUT
 //	          drops its set entry meanwhile
@@ -1383,6 +1385,7 @@ func (self *RecordEraser) reenter(ctx context.Context, logId Id, index RecordEra
 	if err != nil {
 		return nil, err
 	}
+	erasures = recordErasuresJudged(erasures)
 	erasing := self.record.erasingState()
 	erasing.stateLock.Lock()
 	cardStream := erasing.cardStream
@@ -1583,6 +1586,8 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 	if err != nil {
 		return nil, err
 	}
+	// one that nobody here can vouch for is no reason to destroy anything (record_hidden.go)
+	erasures = recordErasuresJudged(erasures)
 	journals, err := self.readJournals()
 	if err != nil {
 		return nil, err
@@ -1707,6 +1712,8 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 	if err != nil {
 		return nil, err
 	}
+	// one that nobody here can vouch for is no reason to destroy anything (record_hidden.go)
+	erasures = recordErasuresJudged(erasures)
 	journals, err := self.readJournals()
 	if err != nil {
 		return nil, err
@@ -2096,7 +2103,7 @@ func NewRecordEvsEraseIndex(args *RecordEvsEraseIndexArgs) (RecordEraseIndexOpen
 				if err != nil {
 					return nil, err
 				}
-				return recordEraseCompleteByNewest(erasures, (*EvsErasure).completionState), nil
+				return recordEraseCompleteByNewest(evsErasuresJudged(erasures), (*EvsErasure).completionState), nil
 			},
 			refKey: refKey, padKey: padKey, events: args.Events, clock: client.clock, log: client.log,
 		})

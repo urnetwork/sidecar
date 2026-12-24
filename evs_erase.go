@@ -96,8 +96,11 @@ type EvsErasure struct {
 	Complete bool
 	// Flagged COMPLETION: it destroyed nothing (QD-1137).
 	Completion bool
-	Keys       []*EvsErasedKey
-	Note       []byte
+	// Nothing says that the eraser was the repo's admin when it signed (evs_erase_judged.go): what the ERASE names is
+	// not this device's to destroy.
+	Unchecked bool
+	Keys      []*EvsErasedKey
+	Note      []byte
 }
 
 // A completion signs a claim about an earlier ERASE. Its keys remain visible in the audit log.
@@ -282,6 +285,10 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 	isErase := func(statement *EvsVerifiedStatement) bool {
 		return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0
 	}
+	unchecked, err := self.uncheckedErasures(refId, walked, isErase)
+	if err != nil {
+		return nil, err
+	}
 	erasures := []*EvsErasure{}
 	for index, statement := range walked {
 		if statement.Version <= afterVersion || !isErase(statement) {
@@ -291,6 +298,7 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 		if err != nil {
 			return nil, err
 		}
+		erasure.Unchecked = unchecked[statement.Version]
 		if erasure.Completion {
 			// QD-1137's readers: a completion ends its erasure only where an earlier ERASE of the erasure named each
 			// key it names; else it completes nothing
@@ -370,12 +378,14 @@ func (self *EvsRepo) erasureNoteOf(ctx context.Context, head *EvsVerifiedHead, s
 
 // The repo's erasures as this device sees them from evs's state (§18.5, §11.12's reconcile row): one per erasure the
 // committed ERASEs name, done while its newest applicable ERASE completes it, stalled 25 h after the newest ERASE, else
-// rewriting. Erasures with no committed ERASE yet, a crash before the first, are their devices' journals'.
+// rewriting. Erasures with no committed ERASE yet, a crash before the first, are their devices' journals'. One this
+// device can't vouch for is none it runs (evs_erase_judged.go).
 func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	erasures, err := self.ReadErasures(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
+	erasures = evsErasuresJudged(erasures)
 	now := self.client.clock.Now()
 	byId := map[Id]*SidecarErasure{}
 	last := map[Id]time.Time{}

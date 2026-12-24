@@ -619,11 +619,11 @@ func (self *indexEvsStore) Progress(ctx context.Context, erasureId Id) (*indexEr
 		return erased.ErasureId, erased.Keys
 	})
 	for _, closure := range closures {
-		if closure.ErasureId == erasureId {
+		if closure.ErasureId == erasureId && !closure.Unchecked {
 			progress.closures = append(progress.closures, &indexEraseClosed{version: closure.Version, keys: closure.Keys})
 		}
 	}
-	for _, erasure := range erasures {
+	for _, erasure := range evsErasuresJudged(erasures) {
 		if erasure.ErasureId == erasureId && (!erasure.Completion || erasure.Complete) {
 			progress.erases = append(progress.erases, &indexEraseErased{keys: erasure.Keys, complete: erasure.Complete, timeMs: erasure.Time.UnixMilli()})
 		}
