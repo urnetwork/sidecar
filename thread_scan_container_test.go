@@ -399,12 +399,16 @@ func TestThreadContainerExchange(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	stuck := &testThreadContainerWorker{testHarnessBashContainer: newTestHarnessBashContainer(), program: func(in io.Reader, out io.Writer) int {
+	stuck := &testThreadContainerWorker{testHarnessBashContainer: newTestHarnessBashContainer()}
+	stuck.program = func(in io.Reader, out io.Writer) int {
 		cancel()
-		// until the kill, or the exchange's own end of the pipe, lets it go
-		io.Copy(io.Discard, in)
+		// the end of its request does not end it, only the kill
+		select {
+		case <-stuck.process.exited:
+		case <-t.Context().Done():
+		}
 		return 0
-	}}
+	}
 	if _, err = threadContainerExchange(ctx, stuck, spec(), nil, 1024); !errors.Is(err, errThreadContainerScan) || stuck.process.killCount() == 0 {
 		t.Errorf("a cancelled worker ends with %v after %d kills", err, stuck.process.killCount())
 	}
