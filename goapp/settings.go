@@ -1,5 +1,7 @@
 package goapp
 
+import "time"
+
 // The driver's limits and choices. The formats' own numbers are constants beside their code.
 type BuildSettings struct {
 	// compiles that may run at once. A phone and ur.io have one engine and one core's worth of patience, so theirs is 1;
@@ -13,6 +15,11 @@ type BuildSettings struct {
 	ModuleRecordMaxByteCount int64
 	// downloads that may run at once. Values under 1 count as 1
 	ModuleFetchMaxCount int
+	// one download, from its request to its last byte
+	ModuleFetchTimeout     time.Duration
+	ModuleRedirectMaxCount int
+	// what is kept of each of a native tool's two output streams
+	ToolOutputMaxByteCount int
 	// Go's public module proxy, which also mirrors the checksum database, so one host sees which modules are asked for
 	ModuleProxyUrl string
 	// the checksum database's keys in the form of golang.org/x/mod/sumdb/note: an Ed25519 one, which names the database,
@@ -30,6 +37,9 @@ func DefaultBuildSettings() *BuildSettings {
 		ModuleMaxByteCount:       64 * 1024 * 1024,
 		ModuleRecordMaxByteCount: 16 * 1024 * 1024,
 		ModuleFetchMaxCount:      4,
+		ModuleFetchTimeout:       2 * time.Minute,
+		ModuleRedirectMaxCount:   5,
+		ToolOutputMaxByteCount:   4 * 1024 * 1024,
 		ModuleProxyUrl:           "https://proxy.golang.org",
 		ChecksumDbKey:            checksumDbKey,
 		ChecksumDbSecondKey:      checksumDbSecondKey,

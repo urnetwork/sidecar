@@ -33,7 +33,7 @@ type ModuleFetcher interface {
 }
 
 // Where downloads are kept: a folder of the person's EVS. A name has forward slashes, and an absent one gives an error
-// that wraps fs.ErrNotExist. What it returns is checked again, so a store that somebody else can write is no danger.
+// that wraps fs.ErrNotExist. A build goes on without a module file that it can't read or write here. What it returns is checked again, so a store that somebody else can write is no danger.
 // Safe for concurrent use.
 type ModuleStore interface {
 	ReadModuleFile(ctx context.Context, name string) ([]byte, error)
@@ -190,8 +190,6 @@ func (self *moduleCache) checkedFile(ctx context.Context, version module.Version
 			if self.checkSum(ctx, version, sumVersion, content, hash) == nil {
 				return content, nil
 			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
 		}
 		self.countFetch(version, 1, 0)
 		defer self.countFetch(version, 0, 1)
@@ -202,7 +200,9 @@ func (self *moduleCache) checkedFile(ctx context.Context, version module.Version
 		if err := self.checkSum(ctx, version, sumVersion, content, hash); err != nil {
 			return nil, err
 		}
-		return content, self.store.WriteModuleFile(ctx, "module/"+name, content)
+		// a build doesn't need its store: one that can't be written makes the next build download again
+		self.store.WriteModuleFile(ctx, "module/"+name, content)
+		return content, nil
 	}
 	return self.downloadOnce(name, download)()
 }
