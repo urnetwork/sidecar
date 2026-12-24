@@ -326,8 +326,8 @@ func (self *programImportGate) resolve(host string) (netip.Addr, error) {
 	return address, nil
 }
 
-// Host's checked public addresses, one lookup of a name at a time. A name the review does not list is refused, and
-// said so in the log, before it takes a place here.
+// Host's checked public addresses, each one a connection may be made to, one lookup of a name at a time. A name the
+// review does not list is refused, and said so in the log, before it takes a place here.
 func (self *programImportGate) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	if !self.args.Network.listed(host) {
 		return self.args.Network.Resolve(ctx, host)
@@ -351,7 +351,14 @@ func (self *programImportGate) lookup(ctx context.Context, host string) ([]netip
 		return nil, ctx.Err()
 	}
 	defer func() { <-entry.resolving }()
-	return self.args.Network.Resolve(ctx, host)
+	addresses, err := self.args.Network.Resolve(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	// permitted before the next lookup of the name begins, which has no address until its own answer
+	return slices.DeleteFunc(addresses, func(address netip.Addr) bool {
+		return !self.args.Network.Permit(host, "tcp", netip.AddrPortFrom(address, serviceEgressHttpsPort), 0)
+	}), nil
 }
 
 // Carries one connection to host's public address and back, and counts its bytes both ways.
@@ -360,16 +367,10 @@ func (self *programImportGate) carry(host string, inside net.Conn) {
 	defer cancel()
 	// Resolved again, since an answer may have changed since the name was given its address.
 	addresses, err := self.lookup(dialCtx, host)
-	if err != nil {
+	if err != nil || len(addresses) == 0 {
 		return
 	}
-	permitted := slices.DeleteFunc(slices.Clone(addresses), func(address netip.Addr) bool {
-		return !self.args.Network.Permit(host, "tcp", netip.AddrPortFrom(address, serviceEgressHttpsPort), 0)
-	})
-	if len(permitted) == 0 {
-		return
-	}
-	outside, err := self.args.Dial(dialCtx, host, permitted)
+	outside, err := self.args.Dial(dialCtx, host, addresses)
 	if err != nil {
 		return
 	}
