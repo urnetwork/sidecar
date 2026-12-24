@@ -84,10 +84,13 @@ type HarnessSettings struct {
 	// §7.10, QD-1759. The local term and renewal interval, longest peer
 	// term understood, direct request timeout, and bounds on one sealed
 	// claim and the number of observed held sessions retained for expiry.
-	SessionClaimDuration         time.Duration
-	SessionClaimRenewAfter       time.Duration
-	SessionClaimMaxDuration      time.Duration
-	SessionClaimTimeout          time.Duration
+	SessionClaimDuration    time.Duration
+	SessionClaimRenewAfter  time.Duration
+	SessionClaimMaxDuration time.Duration
+	SessionClaimTimeout     time.Duration
+	// How long a turn waits for an answer before it goes on as offline, and how often the claim is asked for while it isn't proved.
+	SessionClaimOfflineAfter     time.Duration
+	SessionClaimAskAgainAfter    time.Duration
 	SessionClaimByteCount        int
 	SessionClaimObservationCount int
 	// Maximum sealed payload for one enclave run's card and tool ceiling.
@@ -474,6 +477,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SessionClaimRenewAfter:       30 * time.Second,
 		SessionClaimMaxDuration:      5 * time.Minute,
 		SessionClaimTimeout:          10 * time.Second,
+		SessionClaimOfflineAfter:     3 * time.Second,
+		SessionClaimAskAgainAfter:    10 * time.Second,
 		SessionClaimByteCount:        1024,
 		SessionClaimObservationCount: 256,
 		SessionEnclaveRunByteCount:   16 * 1024,

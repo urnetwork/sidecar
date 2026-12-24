@@ -461,10 +461,18 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	// Only the original daemon reaches here through its sealed registry.
 	// Acquiring a lease by itself never restores a run.
-	lease, err := self.sessionClaims.acquire(ctx, open.RunId)
+	acquire := self.sessionClaims.acquire
+	if self.profile() != HarnessProfileEnclave && self.runs != nil {
+		// a scheduled run needs its claim proved at each step, and so does one that isn't known to be the person's own
+		if file, err := self.runs.Get(open.RunId); err == nil && file != nil && !file.Scheduled {
+			acquire = self.sessionClaims.acquireOwn
+		}
+	}
+	lease, err := acquire(ctx, open.RunId)
 	if err != nil {
 		return nil, err
 	}
+	self.askSent(lease)
 	published := false
 	defer func() {
 		if !published {
@@ -501,7 +509,8 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
-		if harnessQuestionStoppedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
+		if harnessQuestionStoppedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker ||
+			harnessIsActEntry(entry) {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
@@ -614,7 +623,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err := self.addMentor(ctx, spec, resolution, toolSet, skillText); err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
+	runArgs := &HarnessRunArgs{harness: self, lease: lease, RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
 	if open.AffinityRunId != nil {
 		runArgs.AffinityRunId = *open.AffinityRunId
@@ -626,6 +635,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	// a context_edit branch's copies report no work, usage or turn of their own
 	originals := harnessWithoutContextEditCopies(nodes)
 	run.readerTargets.restore(originals, self.settings.ReaderTargetCount)
+	run.openActs.restore(open.RunId, originals)
 	if _, err := run.replayWork(ctx, originals, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
