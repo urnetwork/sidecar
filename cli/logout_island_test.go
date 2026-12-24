@@ -14,6 +14,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/storageengines"
 )
 
 // A person alone on Community signs their one device out (owner decision 1187), over the shipped engines and a real
@@ -40,7 +41,7 @@ func TestSigningOutTheOnlyDeviceDeletesItsStoreOnlyWhenTold(t *testing.T) {
 		Backend: backend,
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
-			settings.Connect.StorageEngines = urStorageEngines
+			settings.Connect.StorageEngines = storageengines.New(nil)
 			return settings
 		},
 		Start: func(running *sidecar.Sidecar) error {
