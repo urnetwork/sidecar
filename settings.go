@@ -198,9 +198,9 @@ type SidecarSettings struct {
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
-	// How often a device that waits to be let in sends its join again, while somebody asks after it (JoinState,
-	// identity_member_invite.go): 6 h after one api took, and 1 min after one it did not. api takes 20 a day of a
-	// person, a new invite's among them. Non-positive is the default.
+	// How often a device that waits to be let in sends its join again (identity_member_invite.go): 6 h after one api
+	// took, and 1 min after one it did not, which doubles up to 1 h while nobody looks (JoinState). api takes 20 a day of
+	// a person, a new invite's among them, and counts none it refuses. Non-positive is the default.
 	MemberJoinInterval      time.Duration
 	MemberJoinRetryInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
