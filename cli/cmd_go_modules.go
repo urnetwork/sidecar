@@ -82,7 +82,7 @@ type urGoModuleSession struct {
 func newUrGoModuleDownloads(args *urGoModuleDownloadsArgs) *urGoModuleDownloads {
 	settings := args.Settings
 	if settings == nil {
-		settings = defaultUrGoSettings().buildSettings()
+		settings = defaultUrGoSettings().Build
 	}
 	return &urGoModuleDownloads{args: args, settings: settings, open: map[*sidecar.Sidecar]*urGoModuleSession{}}
 }
