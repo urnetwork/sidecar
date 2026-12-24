@@ -74,19 +74,9 @@ func ConfigCompileRowsOf(state *ConfigState) *ConfigCompileRows {
 	if state.aclRows != nil {
 		aclStatements = proto.Clone(state.aclRows).(*protocol.AclRows)
 	}
-	return &ConfigCompileRows{
-		recoveryBodies: state.recoveryBodies,
-		Members:        rows.GetMembers(),
-		Sidecars:       rows.GetSidecars(),
-		Delegations:    rows.GetDelegations(),
-		RegisteredKeys: rows.GetRegisteredKeys(),
-		TeamScopes:     rows.GetTeamScopes(),
-		AclStatements:  aclStatements,
-		Proposals:      rows.GetProposals(),
-		Ring:           rows.GetRing(),
-		Indexers:       rows.GetIndexers(),
-		TagClaims:      rows.GetTagClaims(),
-	}
+	compileRows := configCompileLogRows(rows)
+	compileRows.recoveryBodies, compileRows.TeamScopes, compileRows.AclStatements = state.recoveryBodies, rows.GetTeamScopes(), aclStatements
+	return compileRows
 }
 
 // The log-derived part of a base's rows, as compile reads it: L(ft) when a new base keeps the previous base's fold,
@@ -96,18 +86,23 @@ func configCompileRowsFromRows(rows *bridge.ProjectionRows) (*ConfigCompileRows,
 	if err := proto.Unmarshal(rows.GetAcl(), aclStatements); err != nil {
 		return nil, fmt.Errorf("%w: acl: %w", ErrConfigRowsMalformed, err)
 	}
+	compileRows := configCompileLogRows(rows)
+	compileRows.TeamScopes, compileRows.AclStatements = rows.GetTeamScopes(), aclStatements
+	return compileRows, nil
+}
+
+// The part of rows that the log alone gives (configLogPart).
+func configCompileLogRows(rows *bridge.ProjectionRows) *ConfigCompileRows {
 	return &ConfigCompileRows{
 		Members:        rows.GetMembers(),
 		Sidecars:       rows.GetSidecars(),
 		Delegations:    rows.GetDelegations(),
 		RegisteredKeys: rows.GetRegisteredKeys(),
-		TeamScopes:     rows.GetTeamScopes(),
-		AclStatements:  aclStatements,
 		Proposals:      rows.GetProposals(),
 		Ring:           rows.GetRing(),
 		Indexers:       rows.GetIndexers(),
 		TagClaims:      rows.GetTagClaims(),
-	}, nil
+	}
 }
 
 // L(0) for base 1, which the log before it holds nothing of: the Genesis's owner an Owner, and its first device that

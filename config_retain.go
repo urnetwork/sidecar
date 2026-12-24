@@ -71,8 +71,8 @@ func (self *ConfigLog) SaveTo(store ConfigStateStore) error {
 // Moves the retention point to a new base's: drops the entries and chain digests before it, keeps the new base's
 // (n, A_n) beside those still within BasePinRetention, and the rows of the new and previous bases only. state is the
 // new base's, not yet published, so its chains may still change. An owned
-// row buffer is exclusively the log's after the head check.
-func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
+// row buffer is exclusively the log's after the head check. digest is the base's rows_sha256.
+func (self *ConfigLog) retainBase(state *ConfigState, digest [sha256.Size]byte, rows []byte, owned bool) {
 	point := state.RetentionPoint()
 	if self.keptFrom < point {
 		dropCount := min(int(point-self.keptFrom), len(self.kept))
@@ -95,6 +95,7 @@ func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
 	state.basePins = append(basePins, configBasePin{n: state.base.n, chain: state.base.chain, timeMs: state.base.timeMs})
 
 	if self.indexedReplay {
+		self.baseRows = map[[sha256.Size]byte][]byte{digest: rows}
 		return
 	}
 	baseRows := map[[sha256.Size]byte][]byte{}
@@ -107,7 +108,6 @@ func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
 	}
 	// A policy-only base can carry the same rows as its predecessor.
 	// Reuse the retained copy in that case.
-	digest := sha256.Sum256(rows)
 	if _, held := baseRows[digest]; !held {
 		if !owned {
 			rows = bytes.Clone(rows)

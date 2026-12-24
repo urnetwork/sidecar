@@ -442,7 +442,10 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	// An outside full reader can keep its CheckHead argument. The
 	// internal checks never exposed the owned bytes to their callers.
 	_, privatePage := rowsSource.next.(*configClientRowsSource)
-	self.retainBase(result, rowsBytes, self.rowsOnly || rowsSource.privateRestart || privatePage)
+	if indexed != nil {
+		rowsBytes = indexed.logRows
+	}
+	self.retainBase(result, rowsSha256, rowsBytes, self.rowsOnly || rowsSource.privateRestart || privatePage)
 	testHookBarrier("config.restore", self.networkId.String())
 	// StateAt's window starts here: no state before b was built
 	self.history.reset(result, start)
