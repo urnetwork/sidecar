@@ -103,7 +103,7 @@ func harnessMemoryPlace(store *MemberHarnessConfig) (*memberHarnessConfigPlace, 
 		return nil, errHarnessMemoryUnopened
 	}
 	if missing != nil || place == nil {
-		return nil, ErrHarnessConfigNoVault
+		return nil, store.noVault()
 	}
 	if !place.authority.ConfigWriter(place.sidecarId, place.memberId) {
 		return nil, ErrHarnessConfigRefused

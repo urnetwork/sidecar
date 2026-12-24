@@ -326,7 +326,7 @@ also                    Web Risk, reviewer and pager routing, and counsel's out-
 | Free Sybil networks | High | High | probation, verification, the send gate, creation limits, label-scoped halts |
 | A shared lb address is listed for a user name's phishing (§13.16), as for mail (§14.15's row), also blocking api and connect ingress there (accepted; owner decision 124) | Medium | High | §14.15's row; 1 h kills |
 | Without a policy, untagged sidecars and their agents reach providers' LAN and loopback (accepted, disclosed; owner decisions 50, 120) | High | High | §2.18's disclosure; policies on any tier (owner decision 73); suspension |
-| A preservation order or production about a Community network finds only server rows, its content and store metadata being off URnetwork's servers (owner decision 816) | Medium | Medium | 21.9 says so; counsel told with holds' other conditions (§23.7); Pro and Team keep hosted copies |
+| A preservation order or production about a Community network finds only server rows, its content and store metadata being off URnetwork's servers (owner decision 816) | Medium | Medium | 21.9 says so; counsel told with holds' other conditions (§23.7); compute plans and Team keep hosted copies |
 | During a suspension a Community network's devices cannot reach their store's holder, their contracts refused (D-ABUSE-9) | Low | Medium | the holder keeps the store and its export; caches and queued writes; the lift restores at once |
 
 ### 21.18 Phasing

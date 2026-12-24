@@ -54,11 +54,11 @@ func (self *PlanDeviceForTest) RouterForTest(t *testing.T, version uint64, signi
 		store:  func() (*PlanStore, error) { return self.Plans, nil },
 		tokens: func() (PlanTokenSource, error) { return self.Renewal, nil }, http: self.Renewal.http}
 	world.router.remotePaths.paths[InferCatalogKindPlan] = path
-	// The person's choice as PlanTokenSource reads it, on each leg. A page moves a login that a device saved to auto
-	// before it takes the token.
+	// The person's choice as PlanTokenSource reads it, for a device of this leg.
 	self.Renewal.choice = func(ctx context.Context, planId string) (ModelEgress, error) {
-		return router.Key.ModelEgressFor(planId, true), nil
+		return router.Key.modelEgressOnLeg(planId, true, false), nil
 	}
+	self.Renewal.page = modelEgressInPage
 	if signin != nil {
 		signin.signedIn = path.signedIn
 	}

@@ -170,6 +170,7 @@ type supportHost interface {
 	supportWithdraw(ctx context.Context, approvalId Id) error
 	// Whether a kind-27 request was taken back because the run that wrote its message was stopped.
 	supportWithdrawn(approvalId Id) bool
+	holdOpen(ctx context.Context) (held context.Context, release func())
 }
 
 // The vault's writer for kind 30, from the Sidecar's record.
@@ -1401,6 +1402,13 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.
 func (self *SupportClient) postAttachments(owner supportWriteOwner, token string, entry string, item *supportOutboxItem) error {
+	ctx := self.ctx
+	if item.Attempts == 0 {
+		// the person watches the first try, and later ones run by themselves
+		held, release := self.host.holdOpen(ctx)
+		defer release()
+		ctx = held
+	}
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
@@ -1423,9 +1431,10 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 		if err := owner.current(self.ctx); err != nil {
 			return err
 		}
-		if err := self.service.postAttachment(self.ctx, host, token, entry, key, contentType, data); err != nil {
+		if err := self.service.postAttachment(ctx, host, token, entry, key, contentType, data); err != nil {
 			return err
 		}
+		workProgressed(ctx)()
 	}
 	return nil
 }

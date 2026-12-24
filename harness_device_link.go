@@ -1,0 +1,320 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// A person's links to their other devices from an app or a terminal attached to ur daemon (DESIGN-COMPUTE §7.10; decided
+// 2026-12-23). Any program of the same user may send a confirmed call, and a link lets it read and control agent sessions
+// on another computer. So before the first link to a device the daemon asks the person for this computer's unlock, which
+// no program can give in their place, and the prompt names the device as the signed config does.
+//
+//	a permission  of one control connection, for one device of the daemon's own member. Another connection asks again,
+//	              and no view of one connection uses a link of another's
+//	its end       with the connection, a lock, a sign-out, a change of member or the device's removal, and after
+//	              harnessLinkMaxDuration at the most. Its links end with it
+//	no prompt     for a device that is not the member's, that is away or that a setting of the network keeps apart: those
+//	              are refused before the person is asked
+//	no unlock     no link, with a reason a page has words for. There is no weaker way in its place
+//	the record    a link that opens is written into this device's record, as it is at the other end
+
+package sidecar
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The longest that a person's permission to open links to one device lasts.
+const harnessLinkMaxDuration = 12 * time.Hour
+
+// How many characters of an id tell a device from another of the same name.
+const harnessLinkShortIdLength = 8
+
+// Asks the person at this computer for its unlock, to open and control agent sessions on device: "" once they gave it,
+// else a HarnessLinkRefusal's reason. shortId is "" where the name alone tells the device.
+type harnessLinkAsk func(ctx context.Context, device string, shortId string) string
+
+// The permissions of one control connection.
+type harnessDeviceLinks struct {
+	core *Sidecar
+	// ends with the connection
+	life context.Context
+	// whether the connection is the person's own still
+	admitted func(ctx context.Context) bool
+	ask      func() harnessLinkAsk
+	record   func() (RecordWriter, error)
+	// one asking at a time
+	turn chan struct{}
+
+	stateLock      sync.Mutex
+	deviceIdPermit map[Id]*harnessDevicePermit
+}
+
+// The permission for one device.
+type harnessDevicePermit struct {
+	*harnessLinkPermit
+	target HarnessDeviceTarget
+	end    context.CancelFunc
+}
+
+// The permissions of call's connection, which life ends with.
+func (self *harnessDaemonRemote) deviceLinks(life context.Context, call *DaemonCall) *harnessDeviceLinks {
+	core := call.Sidecar
+	// Confirmed is of the request that asks, which handle has checked. call may be an earlier one of the connection's: a
+	// terminal's preview of a device, which claims no confirmation.
+	witness := &DaemonCall{Hello: call.Hello, NetworkId: call.NetworkId, Sidecar: core, Confirmed: true, SessionDone: call.SessionDone}
+	return &harnessDeviceLinks{
+		core: core,
+		life: life,
+		admitted: func(ctx context.Context) bool {
+			return witness.Hello.Mode == DaemonModeControl && !witness.Hello.fromContainer && self.admitted(ctx, witness)
+		},
+		ask:            self.linkAsk,
+		record:         func() (RecordWriter, error) { return self.linkRecord(core) },
+		turn:           make(chan struct{}, 1),
+		deviceIdPermit: map[Id]*harnessDevicePermit{},
+	}
+}
+
+// Where core's links are recorded: its own record.
+func harnessDaemonLinkRecord(core *Sidecar) (RecordWriter, error) {
+	record, err := core.Record()
+	if err != nil {
+		return nil, err
+	}
+	return record.Writer(), nil
+}
+
+// The person's permission for links to the device of name, asked for unless it stands. See the file header. Nil with no
+// error for a name that is no device's: that target opens over the member replica alone, as an app's own does.
+func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harnessLinkPermit, error) {
+	device, ok := strings.CutPrefix(name, "device:")
+	if !ok {
+		return nil, nil
+	}
+	deviceId, valid := harnessWatchId(device)
+	if !valid {
+		return nil, ErrHarnessRpcRefused
+	}
+	select {
+	case self.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ErrHarnessRpcClosed
+	}
+	defer func() { <-self.turn }()
+	if !self.admitted(ctx) {
+		return nil, ErrHarnessPersonOnly
+	}
+	target, shortId, err := self.find(ctx, deviceId)
+	if err != nil {
+		return nil, err
+	}
+	if permit := self.standing(target); permit != nil {
+		return permit, nil
+	}
+	ask := self.ask()
+	if ask == nil {
+		return nil, &HarnessLinkRefusal{Reason: HarnessLinkUnlockUnsupported}
+	}
+	if reason := self.askFor(ctx, ask, target.Name, shortId); reason != "" {
+		return nil, &HarnessLinkRefusal{Reason: reason}
+	}
+	// the prompt may have stood for minutes
+	if !self.admitted(ctx) {
+		return nil, ErrHarnessPersonOnly
+	}
+	found, foundShortId, err := self.find(ctx, deviceId)
+	if err != nil {
+		return nil, err
+	}
+	if found != target || foundShortId != shortId {
+		return nil, &HarnessLinkRefusal{Reason: HarnessLinkUnlockChanged}
+	}
+	return self.grant(target)
+}
+
+// The member's own device of deviceId, which answers and which no setting keeps apart, with its short id where its name
+// alone does not tell it. A device that was removed or is kept apart loses its permission, one that is away keeps it.
+func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessDeviceTarget, string, error) {
+	capture := harnessDaemonScope(self.core)
+	identity := self.core.currentIdentity()
+	if identity == nil {
+		return HarnessDeviceTarget{}, "", ErrRemoteHarnessUnavailable
+	}
+	target, err := self.core.currentHarnessDevice(ctx, capture, identity.SidecarId, deviceId)
+	if err != nil {
+		if state, stateErr := self.core.verifiedConfigState(); stateErr == nil {
+			nowMs := max(state.TimeMs(), clockOrReal(self.core.clock).Now().UnixMilli())
+			if _, standing := state.standingSidecar(deviceId, nowMs); !standing {
+				self.revoke(deviceId)
+			}
+		}
+		return HarnessDeviceTarget{}, "", err
+	}
+	name := "device:" + deviceId.String()
+	list, _, _, err := self.core.remoteHarnessListFor(ctx, capture, name, target.Member)
+	if err != nil {
+		return HarnessDeviceTarget{}, "", err
+	}
+	var found *RemoteHarnessListEntry
+	shortId := ""
+	for _, row := range list.Harnesses {
+		switch {
+		case row.Id == name:
+			found = row
+		case row.Kind == "device" && harnessLinkNamesAlike(row.Name, target.Name):
+			shortId = deviceId.String()[:harnessLinkShortIdLength]
+		}
+	}
+	if target.Name == "" {
+		shortId = deviceId.String()[:harnessLinkShortIdLength]
+	}
+	if found == nil {
+		self.revoke(deviceId)
+		return HarnessDeviceTarget{}, "", self.core.harnessAbsence(ctx, capture, list, name)
+	}
+	if err := found.refusal(); err != nil {
+		if found.DeniedBy != "" {
+			self.revoke(deviceId)
+		}
+		return HarnessDeviceTarget{}, "", err
+	}
+	return target, shortId, nil
+}
+
+// Whether a person may have given two devices one name: the signed config's names tell a second one of a name apart by
+// a number at its end (ConfigNames), which says nothing to someone who did not number them.
+func harnessLinkNamesAlike(a string, b string) bool {
+	plain := func(name string) string {
+		if at := strings.LastIndexByte(name, '-'); 0 < at && at+1 < len(name) && strings.Trim(name[at+1:], "0123456789") == "" {
+			return name[:at]
+		}
+		return name
+	}
+	return plain(a) == plain(b)
+}
+
+// Asks the person, with an asking that ends with its connection, a lock and a sign-out too.
+func (self *harnessDeviceLinks) askFor(ctx context.Context, ask harnessLinkAsk, device string, shortId string) string {
+	open, end := self.whileOpen(ctx)
+	defer end()
+	stop := context.AfterFunc(self.life, end)
+	defer stop()
+	return ask(open, device, shortId)
+}
+
+// The permission that stands for target.
+func (self *harnessDeviceLinks) standing(target HarnessDeviceTarget) *harnessLinkPermit {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	permit := self.deviceIdPermit[target.Device]
+	if permit == nil || !permit.current() || permit.target.Network != target.Network || permit.target.Member != target.Member ||
+		permit.target.Caller != target.Caller {
+		return nil
+	}
+	return permit.harnessLinkPermit
+}
+
+// Takes the person's yes for target.
+func (self *harnessDeviceLinks) grant(target HarnessDeviceTarget) (*harnessLinkPermit, error) {
+	clock := clockOrReal(self.core.clock)
+	life, end := self.whileOpen(self.life)
+	until := clock.Now().Add(harnessLinkMaxDuration)
+	stop := ClockAfterFuncAt(clock, until, end)
+	context.AfterFunc(life, func() { stop() })
+	permit := &harnessDevicePermit{
+		harnessLinkPermit: &harnessLinkPermit{
+			life:    life,
+			capture: harnessDaemonScope(self.core),
+			current: func() bool { return life.Err() == nil && clock.Now().Before(until) },
+			opened:  self.recordLink,
+		},
+		target: target,
+		end:    end,
+	}
+	if !permit.current() {
+		end()
+		return nil, ErrHarnessRpcClosed
+	}
+	self.revoke(target.Device)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.deviceIdPermit[target.Device] = permit
+	return permit.harnessLinkPermit, nil
+}
+
+// Ends the permission for a device, and its links.
+func (self *harnessDeviceLinks) revoke(deviceId Id) {
+	self.stateLock.Lock()
+	permit := self.deviceIdPermit[deviceId]
+	delete(self.deviceIdPermit, deviceId)
+	self.stateLock.Unlock()
+	if permit != nil {
+		permit.end()
+	}
+}
+
+// ctx, ending too with the daemon's Sidecar and once its keys are locked, until end is called.
+func (self *harnessDeviceLinks) whileOpen(ctx context.Context) (open context.Context, end context.CancelFunc) {
+	open, end = context.WithCancel(ctx)
+	instance := self.core.instance
+	if instance == nil {
+		end()
+		return open, end
+	}
+	state, changed := instance.State()
+	if state != SidecarInstanceOpen {
+		end()
+		return open, end
+	}
+	var closed <-chan struct{}
+	if self.core.ctx != nil {
+		closed = self.core.ctx.Done()
+	}
+	go func() {
+		defer end()
+		for state == SidecarInstanceOpen {
+			select {
+			case <-open.Done():
+				return
+			case <-closed:
+				return
+			case <-changed:
+				state, changed = instance.State()
+			}
+		}
+	}()
+	return open, end
+}
+
+// Writes the opening of a link into this device's record, and its close once it ends. A link that can't be written is
+// refused, as the other end refuses one (QD-2019).
+func (self *harnessDeviceLinks) recordLink(session *HarnessRemoteSession) error {
+	link, ok := session.codec.link.(*sshDeviceLink)
+	if !ok || link.grant == nil || len(link.exchange) == 0 {
+		return ErrHarnessRpcRefused
+	}
+	writer, err := self.record()
+	if err != nil {
+		return err
+	}
+	clock := clockOrReal(self.core.clock)
+	action := sshDeviceAttachAction(link.exchange)
+	opened := clock.Now().UnixMilli()
+	if err := appendSshDeviceReceipt(writer, link.grant, action, opened, 0, link.written.Load(), link.read.Load()); err != nil {
+		return err
+	}
+	go func() {
+		<-session.closed
+		closed := max(opened, clock.Now().UnixMilli())
+		if err := appendSshDeviceReceipt(writer, link.grant, action, opened, closed, link.written.Load(), link.read.Load()); err != nil && self.core.log != nil {
+			self.core.log.Warningf("[harness]the end of a link to another device was not recorded: %s", err)
+		}
+	}()
+	return nil
+}
+
+// How the daemon asks for the computer's unlock before a link, nil for a computer with none. ur has no call for it until
+// the unlock that shows a login's password is in: until then every link is refused, and a listing says so beforehand.
+func (self *Daemon) deviceLinkAsk() harnessLinkAsk {
+	return nil
+}

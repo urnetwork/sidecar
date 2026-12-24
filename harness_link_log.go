@@ -188,6 +188,7 @@ func (self *HarnessLinkLog) meetWithLock(after uint64) {
 	}
 }
 
+// Has the thread start again, and wakes who waits for it. With stateLock held.
 func (self *HarnessLinkLog) restartWithLock() {
 	self.isBroken = false
 	self.restartCount += 1

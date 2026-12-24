@@ -42,6 +42,8 @@ type harnessManagementHost struct {
 	hangup context.CancelFunc
 	core   *Sidecar
 	name   string
+	// whose link it is, nil for the app's own
+	permit *harnessLinkPermit
 	// a turn is taken before lock
 	turns harnessLinkTurns
 	views harnessOpenViews
@@ -62,8 +64,14 @@ type harnessManagementHost struct {
 // when a view remains open during a change of enrollment.
 type harnessManagementTable struct {
 	lock   sync.Mutex
-	hosts  map[string]*harnessManagementHost
+	hosts  map[harnessManagementKey]*harnessManagementHost
 	closed bool
+}
+
+// Views share a target's connection under one permission alone: under another, or none, each has its own.
+type harnessManagementKey struct {
+	name   string
+	permit *harnessLinkPermit
 }
 
 // Close the enrolled device's distinct management hosts.
@@ -85,6 +93,12 @@ func (self *harnessManagementTable) close() {
 // Acquire one verified target by its exact roster id. A caller cannot
 // borrow a person's management authority through a tool context.
 func (self *Sidecar) OpenHarnessManagement(ctx context.Context, name string) (*HarnessManagement, error) {
+	return self.openHarnessManagementAs(ctx, nil, name)
+}
+
+// OpenHarnessManagement by permit, nil for an app's own over its member replica. The reconnects of its views ask the
+// permission again.
+func (self *Sidecar) openHarnessManagementAs(ctx context.Context, permit *harnessLinkPermit, name string) (*HarnessManagement, error) {
 	if _, run := HarnessCallFromContext(ctx); run || ctx.Err() != nil || name == "" {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -98,7 +112,7 @@ func (self *Sidecar) OpenHarnessManagement(ctx context.Context, name string) (*H
 		return nil, ErrHarnessRpcClosed
 	}
 	if component.links == nil {
-		component.links = &harnessManagementTable{hosts: map[string]*harnessManagementHost{}}
+		component.links = &harnessManagementTable{hosts: map[harnessManagementKey]*harnessManagementHost{}}
 	}
 	table, ok := component.links.(*harnessManagementTable)
 	component.stateLock.Unlock()
@@ -110,10 +124,20 @@ func (self *Sidecar) OpenHarnessManagement(ctx context.Context, name string) (*H
 		table.lock.Unlock()
 		return nil, ErrHarnessRpcClosed
 	}
-	host := table.hosts[name]
+	key := harnessManagementKey{name: name, permit: permit}
+	host := table.hosts[key]
 	if host == nil {
-		host = &harnessManagementHost{table: table, core: self, name: name, open: self.ManageRemoteHarness, owners: map[*HarnessManagement]bool{}}
-		table.hosts[name] = host
+		open := self.ManageRemoteHarness
+		if permit != nil {
+			open = func(ctx context.Context, name string) (*HarnessRemoteSession, error) {
+				if ctx.Value(sshJoinTarget{}) != nil {
+					return nil, ErrHarnessRpcRefused
+				}
+				return self.openRemoteHarnessAs(ctx, permit, name, Id{})
+			}
+		}
+		host = &harnessManagementHost{table: table, core: self, name: name, permit: permit, open: open, owners: map[*HarnessManagement]bool{}}
+		table.hosts[key] = host
 	}
 	host.refs++
 	table.lock.Unlock()
@@ -134,8 +158,9 @@ func (self *harnessManagementHost) release() {
 	table.lock.Lock()
 	defer table.lock.Unlock()
 	self.refs--
-	if self.refs == 0 && table.hosts[self.name] == self {
-		delete(table.hosts, self.name)
+	key := harnessManagementKey{name: self.name, permit: self.permit}
+	if self.refs == 0 && table.hosts[key] == self {
+		delete(table.hosts, key)
 	}
 }
 

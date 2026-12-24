@@ -150,7 +150,7 @@ func (self *MemberDeviceScope) admissionEnded() bool {
 		return false
 	}
 	defer client.followLock.Unlock()
-	if client.startFork.Load() != nil {
+	if client.stoppedAtStart() {
 		return true
 	}
 	log := client.Log()
