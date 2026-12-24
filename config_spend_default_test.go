@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -24,11 +26,11 @@ func newTestSpentGrantNet(t *testing.T) (*testSpendNet, uint64) {
 	return net, verdict.Pin.GetVersion()
 }
 
-// The next base's entry, which leaves the approval at the tip unfolded and names its verdict.
-func (self *testSpendNet) baseOverGrant() []byte {
+// The next base's entry, which leaves the approval at grantAt and what follows it unfolded and names their verdicts.
+func (self *testSpendNet) baseOverGrant(grantAt uint64) []byte {
 	self.t.Helper()
-	folded := self.statesAt[self.n-1]
-	return self.makeBase(self.owner, folded.Rows(), self.n-1, folded.Base().GetConfigVersion()+1, folded.threshold)
+	folded := self.statesAt[grantAt-1]
+	return self.makeBase(self.owner, folded.Rows(), grantAt-1, folded.Base().GetConfigVersion()+1, folded.threshold)
 }
 
 // Whether M's laptop reaches M's phone at log's tip.
@@ -58,7 +60,7 @@ func (self *testSpendNet) replay(settings *ConfigLogSettings, n uint64) (*Config
 
 func TestAReaderWithoutTheSpendCheckTakesTheNextBasesWord(t *testing.T) {
 	net, grantAt := newTestSpentGrantNet(t)
-	baseAt := net.push(net.baseOverGrant()).Pin.GetVersion()
+	baseAt := net.push(net.baseOverGrant(grantAt)).Pin.GetVersion()
 	settings := testConfigLogSettings()
 	settings.AclSpendCheck = nil
 	log, err := net.replay(settings, grantAt)
@@ -108,15 +110,15 @@ func TestAReaderWithoutTheSpendCheckRefusesWhatFailsAnyway(t *testing.T) {
 	refused.Refusal = nil
 	net.verdicts[grantAt] = refused
 	fork := &ConfigForkError{}
-	if _, err := log.Apply(net.baseOverGrant(), net.source); !errors.As(err, &fork) || !fork.RefusedBase {
+	if _, err := log.Apply(net.baseOverGrant(grantAt), net.source); !errors.As(err, &fork) || !fork.RefusedBase {
 		t.Fatalf("a base that says one approval of two sufficed: %v", err)
 	}
 }
 
 // What such a reader can judge it still holds a base to.
 func TestAReaderWithoutTheSpendCheckStillRefusesAForgedBase(t *testing.T) {
-	net, _ := newTestSpentGrantNet(t)
-	baseAt := net.push(net.baseOverGrant()).Pin.GetVersion()
+	net, grantAt := newTestSpentGrantNet(t)
+	baseAt := net.push(net.baseOverGrant(grantAt)).Pin.GetVersion()
 	folded := net.statesAt[baseAt]
 	rows := folded.Rows()
 	for _, member := range rows.GetMembers() {
@@ -148,7 +150,52 @@ func TestABaseThatDeniesAGoodApprovalIsRefused(t *testing.T) {
 	verdict.Refusal = ErrConfigRefused
 	net.verdicts[grantAt] = verdict
 	fork := &ConfigForkError{}
-	if _, err := log.Apply(net.baseOverGrant(), net.source); !errors.As(err, &fork) || !fork.RefusedBase {
+	if _, err := log.Apply(net.baseOverGrant(grantAt), net.source); !errors.As(err, &fork) || !fork.RefusedBase {
 		t.Fatalf("a base that calls a spent approval refused: %v", err)
+	}
+}
+
+// The subject of the grant ends it before the next base. A reader that could not judge the approval can't judge that
+// either, and takes both from the base; what is wrong with the end by itself it still refuses.
+func TestAReaderWithoutTheSpendCheckLeavesTheGrantsEndOpen(t *testing.T) {
+	net, grantAt := newTestSpentGrantNet(t)
+	activate, err := configParseStatementUnverified(net.log.keptEntry(grantAt).entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoke := func() *bridge.GrantRevoke {
+		return &bridge.GrantRevoke{Header: net.header(), GrantId: activate.body.(*protocol.GrantActivate).GetGrantId()}
+	}
+	// the same end, its signature broken
+	broken := &bridge.Signed{}
+	if err := proto.Unmarshal(net.sign(net.laptop, bridge.SignedType_SIGNED_GRANT_REVOKE, revoke()), broken); err != nil {
+		t.Fatal(err)
+	}
+	broken.Signature[0] ^= 1
+	brokenAt := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, broken))).Pin.GetVersion()
+	revokeAt := net.mustPost(net.laptop, bridge.SignedType_SIGNED_GRANT_REVOKE, revoke()).Pin.GetVersion()
+
+	settings := testConfigLogSettings()
+	settings.AclSpendCheck = nil
+	log, err := net.replay(settings, revokeAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept := log.keptEntry(revokeAt); kept.verdictHeld || kept.verdict.Accepted() {
+		t.Fatalf("the end of a grant this reader could not judge: %+v", kept)
+	}
+	if kept := log.keptEntry(brokenAt); !kept.verdictHeld || kept.verdict.Accepted() {
+		t.Fatalf("an end nobody signed: %+v", kept)
+	}
+	if _, err := log.Apply(net.baseOverGrant(grantAt), net.source); err != nil {
+		t.Fatalf("an honest base after a grant and its end was refused: %v", err)
+	}
+	for _, n := range []uint64{grantAt, revokeAt} {
+		if kept := log.keptEntry(n); !kept.verdictHeld || !kept.verdict.Accepted() {
+			t.Errorf("the base's word at %d: %+v", n, kept.verdict)
+		}
+	}
+	if net.reaches(log) {
+		t.Error("the grant that was ended reaches past the base")
 	}
 }
