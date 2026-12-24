@@ -116,7 +116,11 @@ func (self *Sidecar) askStoreTakenBack(ctx context.Context, settings *SidecarSto
 			SidecarId: candidate.SidecarId, AppMode: SocketStoreAppModeIsland, StoreGenesis: bytes.Clone(candidate.StoreGenesis),
 		}, settings, device)
 		if err != nil {
-			self.log.Infof("[storage]the island a silent holder's store became did not answer: %s", err)
+			why := ""
+			if cause := SocketDialCause(err); cause != "" {
+				why = ": " + cause
+			}
+			self.log.Infof("[storage]the island a silent holder's store became did not answer: %s%s", err, why)
 			continue
 		}
 		if state, err := self.verifiedConfigState(); err != nil || !verified.state.OnChain(state.Pin()) || !storeLeftDevice(verified.state, identity.SidecarId) {
