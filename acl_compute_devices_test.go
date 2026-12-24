@@ -45,6 +45,9 @@ func TestAclOwnDeviceAttachDefault(t *testing.T) {
 	if explicit.AllowsDeviceHarnessAttach(source, target, "agent", now) {
 		t.Fatal("an explicit document inherited an implicit attach")
 	}
+	if by, explicitBy := acl.deviceHarnessDeniedBy(), explicit.deviceHarnessDeniedBy(); by != "" || explicitBy != RemoteHarnessDeniedByPolicy {
+		t.Errorf("the implicit rule is off by %q, with an access policy by %q", by, explicitBy)
+	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
 		Header: net.header(), Subject: desktop.sidecarId.Bytes(), SuspendId: aclTestSuspendId("desktop"),
 	})
@@ -91,6 +94,9 @@ func TestAclOwnDeviceAttachBeforeFeatureRefusedAlike(t *testing.T) {
 		if log.State().AuthFeatureOn(AuthFeatureEnclaves) ||
 			acl.AllowsDeviceHarnessAttach(AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(desktop.sidecarId), "agent", time.UnixMilli(net.timeMs)) {
 			t.Fatal("the feature was off at this base")
+		}
+		if by := acl.deviceHarnessDeniedBy(); by != RemoteHarnessDeniedByFeature {
+			t.Errorf("the implicit rule is off by %q", by)
 		}
 	}
 }

@@ -158,6 +158,15 @@ func (self *testClock) after(timeout time.Duration) <-chan time.Time {
 func openTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore, settings *SidecarSettings,
 	clock *testClock) *SidecarInstance {
 	t.Helper()
+	instance := buildTestInstance(t, backend, keyStore, settings, clock)
+	t.Cleanup(instance.Close)
+	return instance
+}
+
+// The same instance, which the caller closes: a Cleanup would hold it and its medium to the test's end.
+func buildTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore, settings *SidecarSettings,
+	clock *testClock) *SidecarInstance {
+	t.Helper()
 	instance, err := newSidecarInstance(
 		context.Background(),
 		&SidecarInstanceArgs{Backend: backend, KeyStore: keyStore, Settings: settings},
@@ -168,7 +177,6 @@ func openTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore Sideca
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(instance.Close)
 	return instance
 }
 
@@ -240,6 +248,9 @@ func readBackend(t *testing.T, backend SidecarStoreBackend, path string) []byte 
 	return content
 }
 
+// Whose enrollTestNetwork's networks are.
+var testEnrolledSignIn = SidecarSignIn{MemberId: Id{0xa1}, ClientId: Id{0xc1}}
+
 // One enrolled network, as CORE-M1-09 leaves it.
 func enrollTestNetwork(t *testing.T, instance *SidecarInstance, networkId Id) *keychain {
 	t.Helper()
@@ -255,6 +266,7 @@ func enrollTestNetwork(t *testing.T, instance *SidecarInstance, networkId Id) *k
 		ClientId:          NewId(),
 		SidecarId:         NewId(),
 		ConnectInstanceId: NewId(),
+		MemberId:          testEnrolledSignIn.MemberId,
 	})
 	if err != nil {
 		t.Fatal(err)

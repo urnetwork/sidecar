@@ -335,6 +335,7 @@ func (self *storageExportBody) Read(p []byte) (int, error) {
 	self.remaining -= int64(count)
 	switch {
 	case 0 < count:
+		workProgressed(self.ctx)()
 		// an error after some bytes comes back at the next read
 		return count, nil
 	case err == io.EOF || err == nil:
@@ -670,6 +671,8 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 	if networkId == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	ctx, release := self.holdOpen(ctx)
+	defer release()
 	check := &StorageExportCheck{NetworkId: *networkId}
 	if state, err := self.configState(); err == nil {
 		check.Genesis = state.Genesis()

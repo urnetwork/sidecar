@@ -66,6 +66,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -121,6 +122,8 @@ type SidecarRequestItem struct {
 	ApprovalId Id
 	LogId      Id
 	EntryId    Id
+	// When its requester filed it, by that device's clock; zero for none known.
+	RaisedAt time.Time
 	// Nil when Refused is set.
 	Render *ApprovalRender
 	// Why this device will not render it, printable; empty for none. Shown refused, never approved unseen (D-MCP-17).
@@ -395,9 +398,10 @@ func (self *ApprovalApprover) standing() (SidecarAuthority, *SidecarIdentity, *A
 	if authority == nil {
 		return nil, nil, nil, ErrSidecarActNoAuthority
 	}
-	// a reader held at a feature its release lacks approves nothing until it is updated (DESIGN-COMPUTE §16.6's hold)
-	if hold := sidecarAuthorityHold(authority); hold != nil {
-		return nil, nil, nil, hold
+	// a reader whose log stopped, at a fork or held at a feature its release lacks (DESIGN-COMPUTE §16.6), approves
+	// nothing until it follows again
+	if stop := sidecarAuthorityStop(authority); stop != nil {
+		return nil, nil, nil, stop
 	}
 	identity := self.sidecar.currentIdentity()
 	if identity == nil {
@@ -451,7 +455,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		}
 	}
 	for _, waiting := range pending {
-		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, Decisions: []string{}}
+		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, RaisedAt: waiting.RaisedAt, Decisions: []string{}}
 		if waiting.Refused != nil || waiting.Request == nil {
 			item.Refused = "this device will not render it"
 			if waiting.Refused != nil {

@@ -309,6 +309,23 @@ func (self *MemberHarnessConfig) place() (*memberHarnessConfigPlace, *MemberHarn
 	return &memberHarnessConfigPlace{authority: authority, sidecarId: sidecarId, memberId: memberId, vaultId: vaultId, vault: vault}, nil, nil
 }
 
+// ErrHarnessConfigNoVault, naming why the member's vault isn't made yet too, where the state shows that it isn't.
+func (self *MemberHarnessConfig) noVault() error {
+	sidecarId, err := self.args.Self()
+	if err != nil {
+		return ErrHarnessConfigNoVault
+	}
+	authority, err := self.args.Authority()
+	if err != nil {
+		return ErrHarnessConfigNoVault
+	}
+	state, ok := authority.(*memberHarnessConfigStateAuthority)
+	if !ok {
+		return ErrHarnessConfigNoVault
+	}
+	return recordVaultWaiting(state.auth, sidecarId, ErrHarnessConfigNoVault)
+}
+
 // The file as this sidecar reads it now: see the file header. An error reads nothing: no state, no evs client, or a
 // read of the vault that failed.
 func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfigRead, error) {
@@ -439,7 +456,7 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 		return nil, err
 	}
 	if defaults != nil {
-		return nil, ErrHarnessConfigNoVault
+		return nil, self.noVault()
 	}
 	return self.updateAt(ctx, place, change, nil)
 }

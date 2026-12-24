@@ -30,6 +30,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The ceremonies a prompt names.
@@ -361,6 +363,50 @@ func (self *PageApprovalChannel) EnrollPresence(ctx context.Context, confirmatio
 			self.notify()
 		}
 	})
+}
+
+// Whether this browser holds a live presence key of this device, which PresenceCheck asks for.
+func (self *PageApprovalChannel) PresenceHeld() bool {
+	_, state := self.presenceState()
+	return state == PagePresenceReady
+}
+
+// The presence check of an act this Worker makes for the person's press on one of its screens, nil while the browser
+// holds no live key of this device. Each call of it runs a session of its own: ask hands the page the session's one
+// ceremony, and the page answers it with AnswerPresence or ends it with CancelPresence, as any other's. The session
+// ends with ctx too, and there is no evidence once the page may no longer decide.
+func (self *PageApprovalChannel) PresenceCheck(ctx context.Context, ask func(step *PagePresenceStep)) SidecarPresenceCheck {
+	host, state := self.presenceState()
+	if state != PagePresenceReady {
+		return nil
+	}
+	return func(message []byte) (*bridge.WebAuthnEvidence, error) {
+		var evidence *bridge.WebAuthnEvidence
+		ended := make(chan error, 1)
+		step, err := self.beginPresence(ctx, func(sessionCtx context.Context, session *pagePresenceSession) error {
+			stop := context.AfterFunc(ctx, session.cancel)
+			defer stop()
+			answered, err := host.check(session)(message)
+			if err != nil {
+				return err
+			}
+			if err := self.ready(sessionCtx); err != nil {
+				return err
+			}
+			evidence = answered
+			return nil
+		}, func(err error) {
+			ended <- err
+		})
+		if err != nil {
+			return nil, err
+		}
+		ask(step)
+		if err := <-ended; err != nil {
+			return nil, err
+		}
+		return evidence, nil
+	}
 }
 
 // Gives the waiting ceremony of session sessionId the browser's answer and answers the session's next step.

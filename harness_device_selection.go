@@ -11,16 +11,6 @@ import (
 	"unicode/utf8"
 )
 
-// Bind a displayed name to a network, both enrolled devices and their
-// common member. Only current signed state can establish these facts.
-type HarnessDeviceTarget struct {
-	Network Id     `json:"network"`
-	Member  Id     `json:"member"`
-	Caller  Id     `json:"caller"`
-	Device  Id     `json:"device"`
-	Name    string `json:"name"`
-}
-
 // A literal id always selects that id. A display label equal to the
 // id of a different row makes the input ambiguous.
 func harnessChooseDevice(rows []*RemoteHarnessView, selector string) (Id, error) {
@@ -57,7 +47,7 @@ func harnessChooseDevice(rows []*RemoteHarnessView, selector string) (Id, error)
 
 // Derive the target locally from a verified roster. Never resolve a
 // requested grant to another member or infer a name from remote input.
-func (self *Sidecar) harnessDeviceTarget(ctx context.Context, selector string) (HarnessDeviceTarget, error) {
+func (self *Sidecar) harnessDeviceTarget(ctx context.Context, capture memberTeamScopeCapture, selector string) (HarnessDeviceTarget, error) {
 	var none HarnessDeviceTarget
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
@@ -68,7 +58,7 @@ func (self *Sidecar) harnessDeviceTarget(ctx context.Context, selector string) (
 	if !ok {
 		return none, ErrRemoteHarnessUnavailable
 	}
-	rows, err := self.RemoteHarnessesForMember(ctx, member)
+	rows, err := self.remoteHarnessViews(ctx, capture, member)
 	if err != nil {
 		return none, err
 	}
@@ -76,7 +66,7 @@ func (self *Sidecar) harnessDeviceTarget(ctx context.Context, selector string) (
 	if err != nil {
 		return none, err
 	}
-	target, err := self.currentHarnessDevice(ctx, identity.SidecarId, id)
+	target, err := self.currentHarnessDevice(ctx, capture, identity.SidecarId, id)
 	if err != nil || target.Network != identity.NetworkId || target.Member != member ||
 		selector != id.String() && selector != target.Name {
 		return none, ErrRemoteHarnessUnavailable
@@ -87,36 +77,10 @@ func (self *Sidecar) harnessDeviceTarget(ctx context.Context, selector string) (
 	return target, nil
 }
 
-// Recompute both sides of a management link at the exact authenticated
-// endpoint. A name in the caller's plan cannot redirect a receiver.
-func (self *Sidecar) currentHarnessDevice(ctx context.Context, caller, device Id) (HarnessDeviceTarget, error) {
-	var none HarnessDeviceTarget
-	identity := self.currentIdentity()
-	state, err := self.verifiedConfigState()
-	if caller == (Id{}) || device == (Id{}) || caller == device || identity == nil ||
-		identity.SidecarId != caller && identity.SidecarId != device || err != nil || state.NetworkId() != identity.NetworkId {
-		return none, ErrRemoteHarnessUnavailable
-	}
-	member, own := configRowMember(state.SidecarRow(caller))
-	to, other := configRowMember(state.SidecarRow(device))
-	if !own || !other || to != member || member == (Id{}) {
-		return none, ErrRemoteHarnessUnavailable
-	}
-	scope, err := self.CaptureMemberTeamScope(ctx, member)
-	if err != nil || scope.state != state || scope.owner.identity.SidecarId != identity.SidecarId {
-		return none, ErrRemoteHarnessUnavailable
-	}
-	names, err := self.computeConfigSidecarNames(ctx)
-	if err != nil || !scope.Current() || ctx.Err() != nil {
-		return none, ErrRemoteHarnessUnavailable
-	}
-	return HarnessDeviceTarget{Network: identity.NetworkId, Member: member, Caller: caller, Device: device, Name: names[device]}, nil
-}
-
 // A continuation and an attachment require the same current own-device
 // permission, independently of any requested grants.
-func (self *Sidecar) deviceManagementAllowed(ctx context.Context, target HarnessDeviceTarget) bool {
-	current, err := self.currentHarnessDevice(ctx, target.Caller, target.Device)
+func (self *Sidecar) deviceManagementAllowed(ctx context.Context, capture memberTeamScopeCapture, target HarnessDeviceTarget) bool {
+	current, err := self.currentHarnessDevice(ctx, capture, target.Caller, target.Device)
 	if err != nil || current != target {
 		return false
 	}

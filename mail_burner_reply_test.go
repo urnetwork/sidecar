@@ -96,7 +96,7 @@ func TestMailBurnerReplyQueuesUnderItsLabel(t *testing.T) {
 	domain := label + ".acme.root.example"
 	result, err := world.client.Reply(ctx, &MailReplyArgs{
 		From: "shop@" + domain, To: []string{"orders@store.example"}, Subject: "Re: your order", Text: "Thanks.",
-		InReplyTo: "order-77@store.example",
+		InReplyTo: "order-77@store.example", References: []string{"order-70@store.example", "order-71@store.example"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +125,7 @@ func TestMailBurnerReplyQueuesUnderItsLabel(t *testing.T) {
 		"From: shop@" + domain + "\r\n",
 		"Message-ID: <" + MailOutboxMessageId(result.SendId, domain) + ">\r\n",
 		"In-Reply-To: <order-77@store.example>\r\n",
+		"References: <order-70@store.example>\r\n <order-71@store.example>\r\n <order-77@store.example>\r\n",
 	} {
 		if !strings.Contains(message, want) {
 			t.Errorf("no %q in\n%s", want, message)

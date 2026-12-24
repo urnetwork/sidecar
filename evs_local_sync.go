@@ -1560,9 +1560,9 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 }
 
 // Packs and prunes the mount's bare repository, M held exclusively, at most once each GcMinInterval, once its loose
-// objects or packs pass their thresholds (DESIGN-DETAILS 8.2.11). It is the device's store of its repo, so its upkeep is
-// the store's, which knows what each worktree that borrows it reaches and the blobs it defers (git_store_gc.go); `git gc`
-// knows neither. A store a command holds now is left to the next round.
+// objects or packs pass their thresholds (DESIGN-DETAILS 8.2.11), and joins large packs whatever their number. It is the
+// device's store of its repo, so its upkeep is the store's, which knows what each worktree that borrows it reaches and
+// the blobs it defers (git_store_gc.go); `git gc` knows neither. A store a command holds now is left to the next round.
 func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 	now := self.clock.Now()
 	due := func() bool {
@@ -1587,7 +1587,9 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 			counts[name] = count
 		}
 	}
-	if counts["count"] <= self.settings.GcLooseObjectCount && counts["packs"] <= self.settings.GcPackCount {
+	settings := *self.client.gitSettings()
+	passed := self.settings.GcLooseObjectCount < counts["count"] || self.settings.GcPackCount < counts["packs"]
+	if !passed && gitLargePackCount(self.mount.BareDir, settings.StoreJoinByteCount) < 2 {
 		return nil
 	}
 	release, err := self.mount.locks.LockUpkeepExclusive(ctx)
@@ -1595,7 +1597,6 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	settings := *self.client.gitSettings()
 	settings.StoreLoosePackCount, settings.StorePackCount, settings.StorePruneAge = self.settings.GcLooseObjectCount, self.settings.GcPackCount, self.settings.GcPruneAge
 	settings.StoreLockTimeout = 0
 	store, err := openGitStore(self.mount.BareDir, &settings)
@@ -1603,7 +1604,7 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 		return err
 	}
 	defer store.Close()
-	_, err = store.upkeep(ctx, &gitStoreUpkeepArgs{packer: self.mount.git.packStore, prune: true, now: true})
+	_, err = store.upkeep(ctx, &gitStoreUpkeepArgs{packer: self.mount.git.packStore, prune: passed, now: passed})
 	switch {
 	case errors.Is(err, ErrGitStoreBusy):
 		return nil

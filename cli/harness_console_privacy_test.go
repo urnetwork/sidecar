@@ -54,10 +54,16 @@ func TestUrHarnessConsoleRedactHistory(t *testing.T) {
 	if !strings.Contains(preview, "3 local record") || !strings.Contains(preview, "test_session") || len(calls) != 1 || <-calls != sidecar.RedactionsDaemonMethodPreview {
 		t.Fatal("confirmation before preview")
 	}
+	if !strings.HasSuffix(input.view.frame.privateText, urRedactionCommits) {
+		t.Fatal("the question does not say what commits keep")
+	}
 	input.feed("\r")
 	input.checkIntents(t)
 	if len(calls) != 1 || <-calls != sidecar.RedactionsDaemonMethodRedact || !bytes.Equal(held, make([]byte, len(value))) {
 		t.Fatal("incorrect decision or input retained")
+	}
+	if !strings.Contains(input.view.frame.hint, urRedactionCommits) {
+		t.Fatal("the result does not say what commits keep")
 	}
 	transcript := &urHarnessConsoleTranscript{data: make([]byte, 0, 2048)}
 	transcript.WriteString("earlier " + value + "\n" + strings.Repeat("later\n", 9) + value)

@@ -713,6 +713,22 @@ func (self *ConfigState) Suspended(subjectId Id) bool {
 // that hold the same rows give the same bytes. Rows that compile a config head are TEAM-M2-08's
 // CompileProjectionRows; these are what this state holds.
 func (self *ConfigState) Rows() *bridge.ProjectionRows {
+	rows := self.logRows()
+	if self.aclRows != nil {
+		aclBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(self.aclRows)
+		if err == nil {
+			rows.Acl = aclBytes
+		}
+	}
+	rows.Settings = proto.Clone(self.Settings()).(*bridge.ProjectionSettings)
+	for _, scope := range self.teamScopes {
+		rows.TeamScopes = append(rows.TeamScopes, proto.Clone(scope).(*bridge.TeamScopeRow))
+	}
+	return rows
+}
+
+// The rows that the log alone gives (configLogPart), as Rows has them.
+func (self *ConfigState) logRows() *bridge.ProjectionRows {
 	rows := &bridge.ProjectionRows{}
 	for _, memberId := range self.MemberIds() {
 		rows.Members = append(rows.Members, proto.Clone(self.members[memberId]).(*bridge.MemberRow))
@@ -735,16 +751,6 @@ func (self *ConfigState) Rows() *bridge.ProjectionRows {
 	slices.Sort(keyIds)
 	for _, keyId := range keyIds {
 		rows.RegisteredKeys = append(rows.RegisteredKeys, proto.Clone(self.keys[keyId]).(*bridge.KeyRow))
-	}
-	if self.aclRows != nil {
-		aclBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(self.aclRows)
-		if err == nil {
-			rows.Acl = aclBytes
-		}
-	}
-	rows.Settings = proto.Clone(self.Settings()).(*bridge.ProjectionSettings)
-	for _, scope := range self.teamScopes {
-		rows.TeamScopes = append(rows.TeamScopes, proto.Clone(scope).(*bridge.TeamScopeRow))
 	}
 	rows.Proposals = self.openProposalRows()
 	rows.Ring = self.ringRows()

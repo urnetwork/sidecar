@@ -647,9 +647,9 @@ func TestMailSecretReplyIsWrittenOnceAndCleared(t *testing.T) {
 func TestPersonUnlockDeviceLinkWords(t *testing.T) {
 	const lasts = ". This lasts until the app closes, 12 hours at most."
 	for _, named := range []struct{ name, shortId, words string }{
-		{"dana-laptop", "", `open and control agent sessions on "dana-laptop"`},
-		{"dana-laptop", "018f3a7c", `open and control agent sessions on "dana-laptop" (018f3a7c)`},
-		{"dana\n\u202elaptop\". Unlock", "", `open and control agent sessions on "dana laptop?. Unlock"`},
+		{name: "dana-laptop", shortId: "", words: `open and control agent sessions on "dana-laptop"`},
+		{name: "dana-laptop", shortId: "018f3a7c", words: `open and control agent sessions on "dana-laptop" (018f3a7c)`},
+		{name: "dana\n\u202elaptop\". Unlock", shortId: "", words: `open and control agent sessions on "dana laptop?. Unlock"`},
 	} {
 		prompt := &PersonUnlockPrompt{Purpose: PersonUnlockDeviceLink, Device: named.name, DeviceShortId: named.shortId}
 		if words := prompt.Words() + "."; words != named.words+lasts {
@@ -663,23 +663,23 @@ func TestPersonUnlockDeviceLinkWords(t *testing.T) {
 
 // What a daemon's methods ask for is one prompt at a time, whichever of them asks, and a yes is the asking's own.
 func TestDaemonAskPersonSharesOnePrompt(t *testing.T) {
-	started := startTestDaemon(t, nil)
+	daemon := newDaemonOn(t.Context(), &DaemonSettings{Local: DefaultSidecarSettings().LocalSettings}, nil, nil)
 	var refused *PersonUnlockRefusal
 	link := &PersonUnlockPrompt{Purpose: PersonUnlockDeviceLink, Device: "dana-laptop"}
-	if err := started.daemon.askPerson(t.Context(), link); !errors.As(err, &refused) || refused.Reason != PersonUnlockUnsupported || !refused.Reason.Unavailable() {
+	if err := daemon.askPerson(t.Context(), link); !errors.As(err, &refused) || refused.Reason != PersonUnlockUnsupported || !refused.Reason.Unavailable() {
 		t.Errorf("a daemon with no unlock: %v", err)
 	}
 	unlock := &testPersonUnlock{prompts: make(chan *testPersonPrompt, 1)}
-	started.daemon.SetPersonUnlock(unlock)
+	daemon.SetPersonUnlock(unlock)
 	asked := func(prompt *PersonUnlockPrompt) chan error {
 		answered := make(chan error, 1)
-		go func() { answered <- started.daemon.askPerson(t.Context(), prompt) }()
+		go func() { answered <- daemon.askPerson(t.Context(), prompt) }()
 		return answered
 	}
 	first := asked(link)
 	shown := <-unlock.prompts
 	// a login's prompt while the link's is open ends both
-	err := started.daemon.askPerson(t.Context(), &PersonUnlockPrompt{Purpose: PersonUnlockPassword, Site: "shop.example"})
+	err := daemon.askPerson(t.Context(), &PersonUnlockPrompt{Purpose: PersonUnlockPassword, Site: "shop.example"})
 	shown.answer <- nil
 	for when, err := range map[string]error{"the link": <-first, "the login": err} {
 		if !errors.As(err, &refused) || refused.Reason != PersonUnlockOtherAsked || refused.Reason.Unavailable() {
@@ -689,7 +689,7 @@ func TestDaemonAskPersonSharesOnePrompt(t *testing.T) {
 	for _, malformed := range []*PersonUnlockPrompt{
 		{Purpose: PersonUnlockDeviceLink, Device: "dana-laptop", DeviceShortId: "your own"}, {Purpose: PersonUnlockDeviceLink, Device: "\n"},
 	} {
-		if err := started.daemon.askPerson(t.Context(), malformed); !errors.As(err, &refused) || refused.Reason != PersonUnlockFailed || len(unlock.prompts) != 0 {
+		if err := daemon.askPerson(t.Context(), malformed); !errors.As(err, &refused) || refused.Reason != PersonUnlockFailed || len(unlock.prompts) != 0 {
 			t.Errorf("the device %q, %q: %v", malformed.Device, malformed.DeviceShortId, err)
 		}
 	}

@@ -14,6 +14,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/binary"
@@ -24,9 +26,8 @@ import (
 type gitMergeNode struct {
 	tree    EvsGitOid
 	parents []EvsGitOid
-	// the committer's time, seconds since the epoch; 0 for a virtual commit or one whose committer does not read
-	time int64
-	// the time a walk orders it by: a virtual commit's the later of its parents', since it stands over them
+	// the committer's time, seconds since the epoch, which a walk orders it by: a virtual commit's the later of its
+	// parents', since it stands over them
 	walkTime int64
 	// a virtual commit, held in memory alone
 	virtual bool
@@ -55,9 +56,6 @@ func (self *gitMergeGraph) node(ctx context.Context, oid EvsGitOid) (*gitMergeNo
 		return nil, err
 	}
 	node := &gitMergeNode{tree: view.TreeOid, parents: view.ParentOids, walkTime: gitHistoryTime(view)}
-	if node.walkTime != gitHistoryNoTime {
-		node.time = node.walkTime
-	}
 	self.nodes[oid] = node
 	return node, nil
 }
@@ -105,15 +103,19 @@ func gitMergeBase(ctx context.Context, graph *gitMergeGraph, a EvsGitOid, b EvsG
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(bases, func(x EvsGitOid, y EvsGitOid) int {
-		xNode, yNode := graph.nodes[x], graph.nodes[y]
-		switch {
-		case xNode.time != yNode.time && yNode.time < xNode.time:
-			return -1
-		case xNode.time != yNode.time:
-			return 1
+	// asked as the walk asks: one the store's commit-graph answered for was never read into nodes
+	oidTimes := map[EvsGitOid]int64{}
+	for _, oid := range bases {
+		_, seconds, err := graph.historyCommit(ctx, oid)
+		if err != nil {
+			return nil, err
 		}
-		return slices.Compare(x[:], y[:])
+		if seconds != gitHistoryNoTime {
+			oidTimes[oid] = seconds
+		}
+	}
+	slices.SortFunc(bases, func(x EvsGitOid, y EvsGitOid) int {
+		return cmp.Or(cmp.Compare(oidTimes[y], oidTimes[x]), bytes.Compare(x[:], y[:]))
 	})
 	return bases, nil
 }

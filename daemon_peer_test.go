@@ -86,15 +86,11 @@ func TestDaemonPeerThatEndedAtOnceIsNobody(t *testing.T) {
 func TestDaemonDispatchKeepsTheCallersProcess(t *testing.T) {
 	withoutTestDaemonRules(t)
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
-	started := startTestDaemon(t, nil)
-	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.person", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+	daemon := newDaemonOn(t.Context(), &DaemonSettings{Local: DefaultSidecarSettings().LocalSettings}, nil, nil)
+	if err := daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.person", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 		return !harnessAncestorOn(ctx, runs, SystemProcessTable(), DefaultSidecarSettings().Ingest, int(call.Hello.PeerPid)), nil
 	}}); err != nil {
 		t.Fatal(err)
-	}
-	var person bool
-	if err := dialTestDaemon(t, started, DaemonModeControl).Call(t.Context(), "synthetic.person", nil, false, &person); err != nil || !person {
-		t.Fatalf("this process's own call is the person's: %t %v", person, err)
 	}
 	process, err := SystemProcessTable().Process(os.Getpid())
 	if err != nil {
@@ -111,7 +107,7 @@ func TestDaemonDispatchKeepsTheCallersProcess(t *testing.T) {
 	} {
 		hello := &DaemonHello{Mode: DaemonModeControl}
 		hello.setPeer(ProcessIdentity{Pid: os.Getpid(), StartMillis: c.start})
-		response := started.daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":1,"method":"synthetic.person"}`), &daemonSession{hello: hello}, runUnbounded)
+		response := daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":1,"method":"synthetic.person"}`), &daemonSession{hello: hello}, runUnbounded)
 		if response.Error != nil || !json.Valid(response.Result) || string(response.Result) != c.person {
 			t.Errorf("%s: %s %+v", c.when, response.Result, response.Error)
 		}

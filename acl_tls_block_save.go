@@ -18,9 +18,9 @@
 //	          and only while the writer's head still holds the document and record the plan stood on, and the verified
 //	          state its pin
 //
-// A device that is no config writer saves nothing (ErrConfigWriterNotWriter): in a Team a member asks an admin, and the
-// front serves every route required until then. Not on the page Worker's leg, which writes no config head, nor the
-// forwarding leg.
+// A device that is no config writer, or an IT admin's, saves nothing (ErrConfigWriterNotWriter; CheckAclPolicyWriter):
+// in a Team they ask an Owner, an Admin or a Network admin, and the front serves every route required until then. Not on
+// the page Worker's leg, which writes no config head, nor the forwarding leg.
 
 package sidecar
 
@@ -118,6 +118,9 @@ func AclTlsRecordSave(ctx context.Context, writer *ConfigWriter, base *ConfigHea
 		current := writer.args.Client.State()
 		if current == nil || !proto.Equal(state.Pin(), current.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
+		}
+		if err := CheckAclPolicyWriter(current, writer.args.SidecarId); err != nil {
+			return nil, err
 		}
 		for _, path := range []string{ConfigHeadPolicyPath, ConfigHeadTlsPath} {
 			if !head.sameFile(base, path) {
@@ -279,7 +282,7 @@ func TlsBlockSave(ctx context.Context, writer *ConfigWriter, plan *TlsBlockSaveP
 
 // Saves edit's change to this network's tls block on this device's config writer, on the person's confirmation alone
 // (D-CORE-13): never from MCP, a hook or an unconfirmed call. Answers the base's pin, nil where the edit changes
-// nothing; ErrConfigWriterNotWriter on a device that is no config writer.
+// nothing; ErrConfigWriterNotWriter on a device that may not save the policy (CheckAclPolicyWriter).
 func (self *Sidecar) SaveTlsBlock(ctx context.Context, edit func(source []byte) ([]byte, error), origin SidecarActOrigin) (*bridge.AuthPin, error) {
 	return self.saveTlsBlockIn(ctx, nil, edit, origin)
 }
