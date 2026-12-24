@@ -13608,8 +13608,10 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           path, the newest committed version (older ones on request, by number, a removed path's too, a number the
           path holds no version at answering its newest version below it, so History walks a removed path's
           versions and, across a removal, the life it ended, and stops with an alarm on a walk that does not
-          descend (owner decision 380); below a re-created path's entry and the window evs reads the ref's
-          statements, newest first through their log pages, in the epochs the request names the path in, at most
+          descend (owner decision 380); a standing directory keeps no versions and answers any number as it stands,
+          where History ends with no alarm once a head read shows it there; below a re-created path's entry and the
+          window evs reads the ref's statements, newest first through their log pages, in the epochs the request
+          names the path in, at most
           EvsSettings.ReadVersionScanCount versions (16,384, about 256 log pages), past which it answers 503,
           unfinished, never "nothing", History then ending with BelowUnknown, Lookup answering unknown and a mailcfg
           reader keeping the record unknown to Resolve, as one past its replay bound; the scan ends at the newest
