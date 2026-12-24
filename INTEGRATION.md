@@ -210,6 +210,7 @@ This document refers to it rather than repeating it.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
   JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
+  WASM-1 to WASM-14 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -908,17 +909,18 @@ These bound the build and the review, and they bind integration testing too:
 ## 9. Gates and owner decisions that bound the testing
 
 **The v1 scope (owner, 2026-11-26 and 27).** TEE models, encrypted enclaves and web search are in the first release.
-Their gates move onto the critical path, and none goes away:
+Their gates move onto the critical path. Since 2026-12-24 the reviews, audits and counsel's readings in them run
+alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests stay gates:
 
 - **G-SRCH-parallel.** Three parts:
   - the payment-path test (CTEST-M13-06);
-  - the external review of `searchsigner`, which should confirm QD-1453's binding of the sealed payee to network,
+  - alongside, the external review of `searchsigner`, which should confirm QD-1453's binding of the sealed payee to network,
     asset and amount;
-  - counsel's read on payee screening (DESIGN-COMPUTE §21.11).
+  - alongside, counsel's read on payee screening (DESIGN-COMPUTE §21.11).
 
-  Until it passes, the signed policy carries no search line and the Harness leaves `web_search` out of its tools, so
+  Until the payment-path test passes, the signed policy carries no search line and the Harness leaves `web_search` out of its tools, so
   no app shows search.
-- **G-PROV-hippius and its audit** (EPC-1 to EPC-9), for users' enclaves and for Burner's indexer enclave.
+- **G-PROV-hippius** (EPC-1 to EPC-9), its audit alongside, for users' enclaves and for Burner's indexer enclave.
   CTEST-M14-03 is its end-to-end evidence.
 - **A TEE provider ready at launch.** CO-32 drops any provider that does not accept gamma at launch, so TEE models
   need a provider that does, or a revision of CO-32. That decision is the owner's, and it is still open.
@@ -927,7 +929,7 @@ Their gates move onto the critical path, and none goes away:
 
 **Other owner items that touch testing:**
 
-- Counsel confirms the broker's refused regions (QD-1439) before M12's exit.
+- Counsel reads the broker's refused regions (QD-1439) alongside, holding no exit.
 - There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony. Owner decision 1149 has the
   apps' release keys sign `ur`'s releases instead, so that ceremony is for the compute policy's certificate alone
   (DESIGN-COMPUTE.md §5.4).
@@ -1070,6 +1072,9 @@ Its entry 3 adds SKO-1, SKO-4 and SKO-5 in the same way, for the opening check o
 recorded sessions and scripted models. The check itself, on real models, costs money and is no test here: a skill that
 misses its goal is fixed and holds no release (DESIGN-COMPUTE §54.4). SKO-2, SKO-3 and SKO-6 to SKO-9 wait with the
 rest of that entry.
+
+Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-14, which gate this release. They need the real apps, so 10.7's
+leg-runs and hours don't count them either.
 
 ### 10.1 What a test is, and is not
 
@@ -2113,6 +2118,20 @@ parentheses.
 | [SKO-1](#sko-1) | An opening is text that arrived | P0 | before launch, on M13a | package tests |
 | [SKO-4](#sko-4) | A description decides whether its skill is opened | P1 | before launch, on M13a | package tests |
 | [SKO-5](#sko-5) | The judging half stays unseen | P1 | before launch, on M13a | package tests |
+| [WASM-1](#wasm-1) | The API on a phone | P0 | this release, on M13a | the phone apps, a desktop and a visitor's browser |
+| [WASM-2](#wasm-2) | Every app builds, every app runs | P0 | this release, on M13a | every app |
+| [WASM-3](#wasm-3) | One source, one file | P0 | this release, on M13a | every app |
+| [WASM-4](#wasm-4) | Only what it was given | P0 | this release, on M13a | every app |
+| [WASM-5](#wasm-5) | A changed file asks again | P0 | this release, on M13a | every app |
+| [WASM-6](#wasm-6) | Never the person | P0 | this release, on M13a | every app |
+| [WASM-7](#wasm-7) | Serving strangers | P0 | this release, on M13a | the phone apps and a desktop |
+| [WASM-8](#wasm-8) | Apart from the keys | P0 | this release, on M13a | ur.io and the phone apps |
+| [WASM-9](#wasm-9) | Refusals are errors | P1 | this release, on M13a | every app |
+| [WASM-10](#wasm-10) | Go's own code works | P1 | this release, on M13a | every app |
+| [WASM-11](#wasm-11) | One that never yields | P1 | this release, on M13a | every app |
+| [WASM-12](#wasm-12) | Not in the VPN | P0 | this release, on M13a | package tests |
+| [WASM-13](#wasm-13) | A module that lies | P0 | this release, on M13a | package tests |
+| [WASM-14](#wasm-14) | An agent's Go app | P0 | this release, on M13a | a desktop and the phone apps |
 
 ### 10.5 The map: every use case, and its tests
 
@@ -2351,6 +2370,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
 | CO-192 | `ur`'s releases on the sidecar repository, signed by the keys that sign the apps' releases | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-13](#upd-13) |
+| CO-193 | Go's compiler in every app, and a runtime for what it builds | [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-13](#wasm-13) |
+| CO-194 | Go apps built and run on every app, none of it in the VPN | [WASM-2](#wasm-2), [WASM-8](#wasm-8), [WASM-11](#wasm-11), [WASM-12](#wasm-12) |
+| CO-195 | An API on a phone, at the TLS edge, with its data in EVS | [WASM-1](#wasm-1) |
+| CO-196 | The bridge: a Go app sets itself up and uses the running sidecar | [WASM-1](#wasm-1), [WASM-9](#wasm-9), [WASM-10](#wasm-10) |
+| CO-197 | A Go app acts as itself, with only what the person approved | [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7) |
+| CO-198 | Agents build and run them, and "Keep running on" is in the first version | [WASM-1](#wasm-1), [WASM-14](#wasm-14) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3218,6 +3243,7 @@ itself (10.1).
 | Many agents at once | [MANY-3](#many-3), [MANY-4](#many-4), [MANY-7](#many-7), [MANY-10](#many-10), [MANY-14](#many-14) |
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| Go apps | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-4](#wasm-4), [WASM-6](#wasm-6), [WASM-8](#wasm-8), [WASM-14](#wasm-14) |
 
 ### 10.7 Order, cadence and gates
 
@@ -3244,6 +3270,7 @@ features a test needs, P0 before P1 before P2:
 | 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47, §49 and §50, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV, then entry 25's CACHE, then entry 26's DEC, then entry 27's MERGE, then entry 28's SCOPE, then entry 29's ATTACH, then entry 30's NOTICE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12); CACHE: **P1** [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15); **P2** [CACHE-16](#cache-16). Then DEC: **P0** [DEC-1](#dec-1), [DEC-2](#dec-2), [DEC-4](#dec-4), [DEC-5](#dec-5), [DEC-6](#dec-6), [DEC-7](#dec-7), [DEC-9](#dec-9), [DEC-10](#dec-10), [DEC-12](#dec-12), [DEC-13](#dec-13), [DEC-14](#dec-14); **P1** [DEC-3](#dec-3), [DEC-8](#dec-8), [DEC-11](#dec-11), [DEC-15](#dec-15), [DEC-16](#dec-16). Then MERGE: **P0** [MERGE-1](#merge-1), [MERGE-2](#merge-2), [MERGE-3](#merge-3), [MERGE-5](#merge-5), [MERGE-6](#merge-6), [MERGE-7](#merge-7), [MERGE-8](#merge-8), [MERGE-9](#merge-9), [MERGE-11](#merge-11), [MERGE-12](#merge-12), [MERGE-13](#merge-13), [MERGE-14](#merge-14), [MERGE-15](#merge-15), [MERGE-16](#merge-16); **P1** [MERGE-4](#merge-4), [MERGE-10](#merge-10), [MERGE-17](#merge-17); SCOPE: **P0** [SCOPE-1](#scope-1), [SCOPE-2](#scope-2), [SCOPE-3](#scope-3), [SCOPE-4](#scope-4), [SCOPE-7](#scope-7), [SCOPE-8](#scope-8), [SCOPE-9](#scope-9), [SCOPE-11](#scope-11), [SCOPE-12](#scope-12), [SCOPE-14](#scope-14); **P1** [SCOPE-5](#scope-5), [SCOPE-6](#scope-6), [SCOPE-10](#scope-10), [SCOPE-13](#scope-13), [SCOPE-15](#scope-15); ATTACH: **P0** [ATTACH-1](#attach-1), [ATTACH-3](#attach-3), [ATTACH-5](#attach-5), [ATTACH-6](#attach-6), [ATTACH-7](#attach-7), [ATTACH-8](#attach-8), [ATTACH-10](#attach-10), [ATTACH-12](#attach-12), [ATTACH-13](#attach-13), [ATTACH-14](#attach-14), [ATTACH-16](#attach-16); **P1** [ATTACH-2](#attach-2), [ATTACH-4](#attach-4), [ATTACH-9](#attach-9), [ATTACH-11](#attach-11), [ATTACH-15](#attach-15), [ATTACH-17](#attach-17); NOTICE: **P0** [NOTICE-2](#notice-2), [NOTICE-3](#notice-3), [NOTICE-4](#notice-4), [NOTICE-5](#notice-5), [NOTICE-6](#notice-6), [NOTICE-7](#notice-7), [NOTICE-8](#notice-8), [NOTICE-9](#notice-9), [NOTICE-10](#notice-10), [NOTICE-12](#notice-12), [NOTICE-13](#notice-13); **P1** [NOTICE-1](#notice-1), [NOTICE-11](#notice-11), [NOTICE-14](#notice-14) |
 | 9 | The third pass (DESIGN-COMPUTE §52, §53, §7.6, §24.5): the store and stock jj, then many agents and long sessions | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-5](#jj-5), [JJ-6](#jj-6), [JJ-7](#jj-7), [JJ-8](#jj-8), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12), [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12), [MANY-14](#many-14), [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | 10 | The skills' opening check (DESIGN-COMPUTE §54), before launch; it waits on no other wave | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -3276,6 +3303,7 @@ and fewer once the first runs measure real times.
 - JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
 - SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
   (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 212.
+- WASM-1 to WASM-14 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. None of them is written yet (2026-12-24).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -22980,6 +23008,122 @@ model that caches by itself.
 **It holds when** — A mark in each request shows where its words go. What whoever rewrites a description is given holds the rewriting half and nothing of the judging half. Nor does the judging report, or anything the check prints, also when a judging file is broken.
 
 *In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko5WriterSeesOneHalf`.
+
+#### WASM. Go apps: built and run on every app (this release)
+
+*From DESIGN-COMPUTE.md §58, none of which is built yet (2026-12-24). No test here is written yet. Each entry says what has to hold, and names its functions once they exist.*
+
+<a id="wasm-1"></a>
+
+##### WASM-1. The API on a phone
+
+*P0 · this release, on M13a · the phone apps, a desktop and a visitor's browser · from CO-195; §58.7*
+
+**It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.**
+
+<a id="wasm-2"></a>
+
+##### WASM-2. Every app builds, every app runs
+
+*P0 · this release, on M13a · every app · from CO-194; §58.3, §58.4*
+
+**It holds when** — One source is built on each app, and each file runs on every app with the same output.
+
+<a id="wasm-3"></a>
+
+##### WASM-3. One source, one file
+
+*P0 · this release, on M13a · every app · from CO-193; §58.3*
+
+**It holds when** — The files built on each app, native compiler and wasm compiler alike, are byte-identical.
+
+<a id="wasm-4"></a>
+
+##### WASM-4. Only what it was given
+
+*P0 · this release, on M13a · every app · from CO-197; §58.6*
+
+**It holds when** — A Go app given one folder is refused another folder, the vault, mail and a second host. A file whose import list lacks mail can't call it, even with its bytes edited to try, since the edited file is another file.
+
+<a id="wasm-5"></a>
+
+##### WASM-5. A changed file asks again
+
+*P0 · this release, on M13a · every app · from CO-197; §58.6*
+
+**It holds when** — After a rebuild with one line changed, no earlier permission applies until the person agrees.
+
+<a id="wasm-6"></a>
+
+##### WASM-6. Never the person
+
+*P0 · this release, on M13a · every app · from CO-197; §58.6*
+
+**It holds when** — A Go app can't approve, read a key or a secret, or change a member, device or policy, by any call the bridge accepts.
+
+<a id="wasm-7"></a>
+
+##### WASM-7. Serving strangers
+
+*P0 · this release, on M13a · the phone apps and a desktop · from CO-197; §58.6, §7.8*
+
+**It holds when** — While `api` is public, a request that makes the app send mail or spend waits for the person, and the visitor gets an error.
+
+<a id="wasm-8"></a>
+
+##### WASM-8. Apart from the keys
+
+*P0 · this release, on M13a · ur.io and the phone apps · from CO-194; §58.4*
+
+**It holds when** — On ur.io and on phones, a hostile file finds no key origin storage, cookie, network connection or app file.
+
+<a id="wasm-9"></a>
+
+##### WASM-9. Refusals are errors
+
+*P1 · this release, on M13a · every app · from CO-196; §58.5*
+
+**It holds when** — A refused publish, a page that can't listen, an offline store and a changed file each reach the Go app as their own error, and none ends the app unasked.
+
+<a id="wasm-10"></a>
+
+##### WASM-10. Go's own code works
+
+*P1 · this release, on M13a · every app · from CO-196; §58.5*
+
+**It holds when** — Goroutines, `time.Sleep`, deadlines, `http.Serve` and `http.Get` behave as in Go's own tests for them.
+
+<a id="wasm-11"></a>
+
+##### WASM-11. One that never yields
+
+*P1 · this release, on M13a · every app · from CO-194; §58.4*
+
+**It holds when** — An endless loop is stopped by the person within a second, on each app, and the app stays usable.
+
+<a id="wasm-12"></a>
+
+##### WASM-12. Not in the VPN
+
+*P0 · this release, on M13a · package tests · from CO-194; §58.4; DESIGN §18.10*
+
+**It holds when** — The `ios_extension` leg and Android's VPN service link no toolchain, wazero or bridge, and their size limits hold.
+
+<a id="wasm-13"></a>
+
+##### WASM-13. A module that lies
+
+*P0 · this release, on M13a · package tests · from CO-193; §58.3*
+
+**It holds when** — A module whose bytes don't match its checksum is refused, and nothing it holds runs.
+
+<a id="wasm-14"></a>
+
+##### WASM-14. An agent's Go app
+
+*P0 · this release, on M13a · a desktop and the phone apps · from CO-198; §58.6, §42.7*
+
+**It holds when** — On a device, an agent builds and runs a Go app. It gets nothing the agent's run lacks, a tainted run's app is tainted, and no process but our compiler starts.
 
 ## 11. Build targets (2026-12-16)
 

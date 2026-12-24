@@ -7457,7 +7457,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1153. **How does somebody with only a phone or a browser send mail to other people's addresses?**
     - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
-    - Answer: They can't yet, and the apps say so plainly. A computer proves and sends such mail (D-SMTP-18). A prover for people without a computer comes later.
+    - Answer: They can't yet, and the apps say so plainly. A computer proves and sends such mail (D-SMTP-18). A prover for people without a computer comes later. Owner decision 1197 replaces this part.
     - Cost: a mail to an outside address stays in the outbox until a computer of the network sends it. Mail between the network's own addresses isn't affected.
     - The words in the apps are not built (2026-12-23).
 
@@ -7654,3 +7654,78 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes, with the person's passkey, once for each save, under owner decision 1183's rule. A save that changes nothing takes none.
     - Not in the code yet (2026-12-24).
+
+1186. **Does ur.io also ask before it accepts what a provider sees, for the person's later runs?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. Accepting a provider's disclosure on ur.io takes the person's passkey, once for each acceptance. The disclosure says what that provider sees, and later runs go to it without asking.
+    - Withdrawing it takes none.
+    - One press that accepts and saves takes one passkey, whose sentence names both.
+    - “Always use this other provider” in a run counts as saving the models (owner decision 1185). Going on with a paused check of a template counts as saving a program (owner decision 1183).
+    - Not in the code yet (2026-12-24).
+
+1187. **What happens to the storage that a device holds when the person signs that device out?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: If only this device uses the storage, it is removed at sign-out. Before that, the page has named what is lost for good and the person has given a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
+    - If others use it, or that can't be read, sign-out is refused until the storage is moved or those devices are removed.
+    - A sign-in that merely ended removes nothing.
+    - An agent's shell can't sign out at all.
+    - Not in the code yet (2026-12-24).
+
+1188. **What happens to a free or Pro network whose log and files URnetwork's server already holds?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: It stays there, as today, until moving it to the person's own devices is built and the person has run it.
+    - The rule that free and Pro networks keep their storage themselves applies to new networks first.
+    - Not in the code yet (2026-12-24).
+
+1189. **Does a run say when a note it kept couldn't be stored?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. The run's result says so, under an id of its own, and a one-shot `ur` prompt prints one line.
+    - Not in the code yet (2026-12-24).
+
+1190. **What does the approval show of a device that asks to be let in?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The name the device gave and the member's address, both marked as what the request says. The safety number stays what is compared.
+    - Not in the code yet (2026-12-24).
+
+1191. **Which numbers does Go apps, entry 4 of DESIGN-THIRD-PASS.md, get when it is folded?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: DESIGN-COMPUTE.md §58 and CO-193 to CO-198. The entry was written with DESIGN-COMPUTE.md §55 and CO-187 to CO-192, which were already in use for long sessions, the standing answer, tuning, a person's own provider keys, git access and `ur`'s releases.
+    - Until the fold the entry keeps the numbers it was written with, and a line above it says so. Its R-WASM, D-WASM, Q-WASM and WASM numbers stay.
+
+1192. **Does the release of what is being built now wait for Go apps?**
+    - Statement: asked whether the release should now wait for Go apps, since the handoff note had them wait for the third pass while the entry's tests gate it, the owner said (2026-12-24): “include go apps in the release. why does apple ahve to be contacted?”
+    - Answer: Go apps (DESIGN-COMPUTE.md §58) is part of this release, and its tests WASM-1 to WASM-14 gate it.
+    - Not built yet (2026-12-24).
+
+1193. **How do Go apps go into the iPhone app?**
+    - Statement: told that Apple doesn't have to be contacted, and that it could hold up the whole app's update under its rule 2.5.2, the owner chose “Submit without asking” (2026-12-24).
+    - Answer: This release's iPhone app carries Go apps, and is submitted without asking App Review first. There is no build without them.
+    - The first version stays as designed: the source is always open to view and edit, only what the person or their agents built runs, and there is no gallery and no share link.
+
+1194. **May more be spent on the opening check of our own skills?**
+    - Statement: told what the first run had shown and cost, the owner chose “Small and large Claude (Recommended)” (2026-12-24).
+    - Answer: Once the descriptions are rewritten, the check runs again with Claude's small model, and once with its large one, which stops at $15. The bench's key may be used for these two runs and nothing else.
+
+1195. **When does mail to addresses outside URnetwork open?**
+    - Statement: asked when mail to addresses outside URnetwork should open, the owner said (2026-12-24): “we need to release sending mail with sidecar. We must have sufficient tests to measure the proof version 1 effectiveness. All reviews will be in parallel and not block release.”
+    - Answer: Sending mail is part of this release. The tests that measure the first version of the proof gate it. The reviews of the proof run alongside and hold nothing.
+    - The key files for the proof are not made yet (2026-12-24), so nothing sends to outside addresses until they are.
+
+1196. **Do reviews hold the release?**
+    - Statement: the owner said (2026-12-24): “All of sidecar must be released with the current set of tests and correctness checks. All reviews will be done in parallel and not block release.”
+    - Answer: No review, audit, outside engineer's argument, counsel's answer or exit review holds a milestone, a format or the release. Who reviews and what they look at stay as they were, and the review runs alongside.
+    - What decides is that the tests and correctness checks pass. A fault that a review finds is repaired as any other.
+    - The lead's reading, not the owner's words: no new review and no new programme of tests becomes a gate, but for the tests the owner asked for by name (1192, 1195).
+
+1197. **How does somebody with only a phone or a browser send mail to outside addresses?**
+    - Statement: asked about mail to outside addresses from a phone or a browser alone, and told that it is new work for iPhone, Android and browsers, that its download and memory may rule out many phones, and that the release would wait for it, the owner chose “Make the proof on the phone” (2026-12-24).
+    - Answer: The phone, or the browser, makes the proof itself. It replaces owner decision 1153, which left that for later.
+    - So the proof's key files are made only once the circuits that a phone can prove are settled.
+    - Not built yet (2026-12-24).
+
+1198. **What does the privacy page say about Burner and Bot?**
+    - Statement: shown the texts for ur.io's privacy page, sections A to L, the owner chose “Yes, as written (Recommended)” (2026-12-24).
+    - Answer: A to C say what the mail servers see of mail a person receives, what is kept of it and how it is checked. D to H say the same of mail they send, with reports and signing keys. I to L say where what is kept in Burner and Bot is, what the storage servers see, how long it is kept and what is recorded about it.
+    - Each section goes live only once it is true of the running servers. D to H go live with sending, which is in this release (1195).
+    - If code changes what a section says, the text is corrected, and the owner sees the old and the new words before it goes live. Counsel may read it alongside (1196).
+    - None of it is live yet (2026-12-24).

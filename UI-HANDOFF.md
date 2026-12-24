@@ -703,8 +703,8 @@ carry these decisions yet.
 
   What this means for the build:
   - The gates move onto v1's critical path; none goes away.
-    - G-SRCH-parallel: the payment-path test, the external review of searchsigner, and counsel's read on payee screening (§21.11).
-    - G-PROV-hippius and the audit, for user enclaves and for Burner's indexer enclave (B10).
+    - G-SRCH-parallel: the payment-path test. The external review of searchsigner and counsel's read on payee screening (§21.11) run alongside ([owner decision 1196](DESIGN.md#od-1196)).
+    - G-PROV-hippius, for user enclaves and for Burner's indexer enclave (B10).
     - A TEE provider ready at launch.
   - CO-32 still drops any provider that doesn't accept gamma at launch. TEE models in v1 need a TEE provider that takes gamma, or the owner revises CO-32.
     That needs the owner's decision.

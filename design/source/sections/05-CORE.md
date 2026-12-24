@@ -658,6 +658,13 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 
 **Enrollment and sign-out (QD-1764, QD-1767).** When a single network loses its keychain, follow §5.9’s single-network recovery before enrollment. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation.
 
+**Signing out a device that holds storage (owner decision 1187; not in the code yet, 2026-12-24).**
+- *Only this device uses it.* The storage is removed at sign-out. Before that, the page names what is lost for good and takes a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
+- *Others use it, or that can't be read.* Sign-out is refused until the storage is moved or those devices are removed.
+- *A sign-in that merely ended* removes nothing. An agent's shell can't sign out at all.
+
+**What the approval of a new device shows (owner decision 1190; not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares.
+
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|
 | `ur login [--invite <link>]` | §7.8's `ur-cli` (PKCE; the device grant in v1) mints a single-use, user-owned auth key (≤5 min) for the daemon, then drops the OAuth token, and offers to register a platform presence key (§16.6). `--invite`, which joins a Team, is not built yet (2026-12-23) and is refused | top-level (§20.8); a child after pairing (5.8, M8) |
@@ -1122,7 +1129,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 - The lost device's sealed files are moved aside and stay past the login. They go once the log shows the device now in place admitted by an act of the network. If nobody ever admits it, as on an account with one device, they stay.
 - On Community a new device starts a log of its own and is in it from the first entry. A device alone in the log it started doesn't count as admitted.
 - Each start over keeps its own files. An `unlock.wrap` of a lost key stays as long as files moved aside still need it.
-- A logout, or erasing the account here, takes them along like the live ones. A logout while the network still waits for its new device is refused, as before.
+- A logout, or erasing the account here, takes them along like the live ones. A logout while the network still waits for its new device is refused, as before. The refusal says what helps: set this device up again in the network, or take the start over back.
 
 *Taking it back.*
 - *Whose act.* The person's own confirmed act, for the member whose device it was, and refused to an agent's program.

@@ -308,6 +308,8 @@ cost     one Redis script per relayed contract (one per 1-256 MiB moved); no Pos
 
 **Downgrade clock.** A downgrade's 14 days count from `NetworkDowngradeTime` (20.5): a Team whose cycle invoice never pays keeps `team` for the period `RefreshTeamTransferBalances` granted at its anchor plus the grace, and its 14 days of withholding, and with them DNS's (§12), count from the moment `NetworkTierOf` drops, so day 13 changes nothing for a Team as for Pro (owner decision 523). Only a fall to Community with a hosted log and no credit funding starts storage grace at that time. Uncharged Pro migration and the suspension of storage on credits have separate start times (below).
 
+**Networks that are already hosted (owner decision 1188; not in the code yet, 2026-12-24).** A free or Pro network whose log and files URnetwork's server already holds stays there, as today, until moving it to the person's own devices is built and the person has run it. Until then the plan-change grace in the transition row below, which ends in deletion, must not start for such a network. The rule that free and Pro networks keep their storage themselves applies to new networks first.
+
 **Tier changes and the store (owner decision 816, amended by CO-125, CO-129, CO-138 and CO-139).** The migration wizard moves between local islands, the store indexer's network store and hosted storage (§11.12). A Community or Pro network uses local stores. At the change a Pro network moves its existing hosted content locally or takes a compute plan to stay hosted. A compute plan or Team uses a hosted store.
 
 ```text

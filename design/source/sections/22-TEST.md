@@ -15,7 +15,7 @@ Compute's verification, its tiers, gates, fuzz targets, scenarios and conformanc
 | R-TEST-3 | Servers never receive plaintext or keys, except §2.8 mx-4's report intake (D-TRUST-4); §2.8's list stays true | CONVENTIONS §0; I-2, I-18 |
 | R-TEST-4 | A removed member reads nothing new | PLAN.md:149, :167; I-15 |
 | R-TEST-5 | §10.4's MLS subset passes vectors, differential tests and fuzzing | owner decision 43; D-KEYS-10 |
-| R-TEST-6 | No audit gates a freeze or the "end-to-end encrypted" claim | owner decisions 99, 119 |
+| R-TEST-6 | No audit or review gates a freeze, the release or the "end-to-end encrypted" claim | owner decisions 99, 119, 1196 |
 | R-TEST-7 | Verify §8.9, §10.6, §11.13 with its drive-write budget on the PM9A3 set, §11.15, §13.5, §17.5 and D-SMTP-16; publish the twenty-agent test | sidecar/design/market2.md:513-531; owner decisions 137-140 |
 | R-TEST-8 | Gate platform budgets; census before burners | §18.4, §18.10; D-MAIL-9 |
 | R-TEST-9 | A failed attempt fails the run despite a passing retry | tests/RUN-ALL.md:956 |
@@ -1976,10 +1976,10 @@ FS-41  §19    drives lost past parity first (readers alarm on heads naming miss
               the stated residual; a shredded repo is not resurrected; a vault is re-formed by
               its owner's devices, its group's owner marker written again by the re-seed's
               form and a form for another repo naming that group refused at it (D-KEYS-27); a
-              recovery-code-only member keeps access; a hosted network fallen to Community, once
-              in a lapse's grace and once in a chosen downgrade's, keeps its grace, its kind
-              and its end through the loss: its hosted copies and its log through api's tip
-              are re-seeded from its devices' mirrors, caches and retained runs as any
+              recovery-code-only member keeps access; a hosted network fallen to Community,
+              once in a lapse's grace and once in a chosen downgrade's, keeps its grace, its
+              kind and its end through the loss: its hosted copies and its log through api's
+              tip are re-seeded from its devices' mirrors, caches and retained runs as any
               network's, after which a lapse's mail lands within its room and a payment or an
               upgrade restores everything, while a Community network outside a grace re-seeds
               nothing, its stores untouched on its devices (owner decision 816's answer 21;
@@ -2478,10 +2478,10 @@ FS-77  §11,18 an ios32 and an Android surrogate cell and a page Worker, each ho
               an ERASE: the deleted message is in no search until all is fetched again
               (DESIGN-DETAILS.md section 7); the search stays within §18.4's budgets, all
               encrypted on disk and one 64 KiB frame decrypted at a time; the page Worker
-              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web Lock's
-              holder, and the quick burner keeps its buckets in memory only; an erasure hint
-              drops the erased document from every cached block before the next search; the
-              page Worker's conditions come from the key-origin frame, so a
+              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web
+              Lock's holder, and the quick burner keeps its buckets in memory only; an erasure
+              hint drops the erased document from every cached block before the next search;
+              the page Worker's conditions come from the key-origin frame, so a
               Chromium-on-Android tab on Wi-Fi while charging keeps all while open, while
               Safari and Firefox, which hide them, count as metered and not charging: all
               waits for "search more", and one over 25 MiB for AllowMetered; an app that has
@@ -3609,8 +3609,8 @@ FS-139 §8     gates on Community (owner decision 816): a network whose signed p
               any non-client, connect closing its clients within 90 s, and the holder and
               every member sidecar refuse it at their next config apply; a non-client is
               refused at the gate as before; 22.7's revocation suite passes with every server
-              gate so; twins: the same policy on a hosted plan refuses X's flow at the gates too, and at
-              an upgrade's adoption the gates start refusing it (FS-135)
+              gate so; twins: the same policy on a hosted plan refuses X's flow at the gates
+              too, and at an upgrade's adoption the gates start refusing it (FS-135)
 FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified storage        FI-10,34    T2     M5-out
               service, T2 alone): holder H sequences statement S to desktop D and S' to phone
               P at one position n+1: at their next HeadCheck, direct and again through a third
@@ -3930,7 +3930,7 @@ Beyond the schedules:
 
 ### 22.10 Internal review gates
 
-Gates (§23.8), with no external review (owner decision 99). The build runs each gate's local checks and reports them, listing open what needs hardware, production or people, and no freeze moves (owner decision 194). Each format freezes twice (D-PHASE-7), its specification at Gn-in and its bytes at Gn-out:
+Gates (§23.8), with no external review (owner decision 99). **The reviews named here run alongside and hold nothing (owner decision 1196):** where the table or a line below names a review or somebody's written argument, who does it and what it reads stay, and the freeze waits for the tests, models and vectors alone. The build runs each gate's local checks and reports them, listing open what needs hardware, production or people, and no freeze moves (owner decision 194). Each format freezes twice (D-PHASE-7), its specification at Gn-in and its bytes at Gn-out:
 
 ```text
 format                        spec freeze (Gn-in)                      final freeze (Gn-out)
@@ -3995,7 +3995,7 @@ data rule                     before a final freeze, only local, T3, canary and 
 - **`record.proto` (M3):** RECORD.md's review and the hashed bytes named (Gn-in); vectors over the stored bytes, fuzzing, FS-25 to FS-29 (Gn-out).
 - **Escrow order, owner decision 92 (M6):** by M6's entry, on M4's dark build, 20.9's draw order (D-QUOTA-9), FS-46 and 22.8's escrow run (Q-QUOTA-3's residual), the one Gn-in that runs code (D-PHASE-7); the benchmark again at M6's exit.
 - **`directory.proto` (M6):** at Gn-in, §16.11's announcement, request, decision, notice and erasure request messages reviewed and specified; at Gn-out, their bytes freeze on FS-84, FS-85, FS-87, FS-88, FS-100 and FS-101's M6 cases (§23.8); its cards and repo files freeze with format 2 at M10.
-- **`smtpproof/SPEC.md` (M9):** two non-authors' written soundness argument; a checker of the public relation written apart from the prover tree, deriving the public inputs from the ciphertext transcript and the edge's own values; for each of E1-E3 and Z1-Z9, a mutated witness that only that check refuses; FS-31's scripted MXs; 22.9's ZK row.
+- **`smtpproof/SPEC.md` (M9):** two non-authors' written soundness argument, which runs alongside and holds nothing (owner decision 1195). What gates it: a checker of the public relation written apart from the prover tree, deriving the public inputs from the ciphertext transcript and the edge's own values; for each of E1-E3 and Z1-Z9, a mutated witness that only that check refuses; FS-31's scripted MXs; 22.9's ZK row.
 - **Format 2 (M10, owner decision 169):** at Gn-in, peer review of its schemas, both models passing TLC, its FS rows written and the vector schemas fixed; at Gn-out, the table's evidence with the vectors and D-TEST-13's projection; production only after, dark first, where D-TEST-13 confirms the projection (D-PHASE-10; owner decision 174).
 - **0x0010 interop (when MLS returns; Later, owner decision 610):**
 

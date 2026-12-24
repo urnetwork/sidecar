@@ -249,6 +249,8 @@ enum TlsChargeBindStatus {
 }
 ```
 
+**Go apps (DESIGN-COMPUTE.md §58.5; not built yet, 2026-12-24).** The connections of an app's in-process listener may be handed to a Go app, whose own `http.Serve` reads them. The publish grant, the sign-in check and the end of TLS stay the sidecar's, as for any listener here.
+
 ### 13.8 Certificates
 
 **Reserved host (QD-1517, QD-1518).** Reserve every `programs-` label for §13.9. Refuse ordinary `tls/` listeners and DNS owners, including in `ScreenHost` and `ValidateListen`.
