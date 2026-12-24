@@ -111,7 +111,9 @@ type SidecarInstance struct {
 	firstEnrollmentLock sync.Mutex
 
 	lastUseMillis atomic.Int64
-	holdCount     atomic.Int64
+	// The last use somebody asked for, which auto-lock runs from under AutoLockIgnoresReads.
+	lastAskedMillis atomic.Int64
+	holdCount       atomic.Int64
 	// The person closed the keychain: only an unlock of theirs opens it.
 	personLocked atomic.Bool
 	// The last unlock didn't open the keychain, and nothing locked it since (PassOpens).
@@ -180,7 +182,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		durableWrapPaths:   map[string]bool{},
 		documentFolds:      map[storeDocumentFold]func() error{},
 	}
-	self.touch()
+	self.touchAsked()
 	if err := self.loadDocument(); err != nil {
 		self.state.Set(SidecarInstanceFailed)
 	}
@@ -734,16 +736,24 @@ func (self *SidecarInstance) removeTreeWithLock(prefix string) error {
 	return nil
 }
 
-// Marks a use of the keychain, which is what holds off auto-lock. Costs an atomic store.
+// Marks a use of the keychain, which is what holds off auto-lock, but on a phone (AutoLockIgnoresReads). Costs an atomic
+// store.
 func (self *SidecarInstance) touch() {
 	self.lastUseMillis.Store(self.now().UnixMilli())
+}
+
+// Marks a use that somebody asked for, or work that is still going on, which holds off auto-lock everywhere.
+func (self *SidecarInstance) touchAsked() {
+	at := self.now().UnixMilli()
+	self.lastUseMillis.Store(at)
+	self.lastAskedMillis.Store(at)
 }
 
 // For what a person or a request asks of the keychain (§5.9's auto-lock): counts as a use, and opens one that the idle
 // time closed, or whose key store could not answer before, where the key store alone can. One the person locked stays
 // shut, and a failed or lost one waits for their word. Nothing that runs by itself calls this, or no lock would last.
 func (self *SidecarInstance) Use() error {
-	self.touch()
+	self.touchAsked()
 	if self.state.Value() != SidecarInstanceLocked {
 		return self.stateError()
 	}
@@ -773,7 +783,7 @@ func (self *SidecarInstance) Hold() func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			self.touch()
+			self.touchAsked()
 			self.holdCount.Add(-1)
 		})
 	}
@@ -833,7 +843,11 @@ func (self *SidecarInstance) idleRemaining() time.Duration {
 	if 0 < self.holdCount.Load() {
 		return self.settings.AutoLockTimeout
 	}
-	idle := time.Duration(self.now().UnixMilli()-self.lastUseMillis.Load()) * time.Millisecond
+	last := self.lastUseMillis.Load()
+	if self.settings.AutoLockIgnoresReads {
+		last = self.lastAskedMillis.Load()
+	}
+	idle := time.Duration(self.now().UnixMilli()-last) * time.Millisecond
 	return max(self.settings.AutoLockTimeout-idle, 0)
 }
 
@@ -862,7 +876,7 @@ func (self *SidecarInstance) run() {
 		case <-changed:
 		case <-expired:
 			if self.idleRemaining() == 0 && self.busy() {
-				self.touch()
+				self.touchAsked()
 				continue
 			}
 			lockIfIdle()

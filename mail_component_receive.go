@@ -216,6 +216,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 		receiver, err := NewMailReceiver(&MailReceiverArgs{
 			Host: "mx", Indexer: args.Indexer,
 			Listen: func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error) {
+				settings.YieldsToIdleLock = args.YieldsToIdleLock
 				listener, err := sidecar.Listen(ctx, address, settings)
 				if err != nil {
 					return nil, err
