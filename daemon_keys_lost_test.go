@@ -59,6 +59,10 @@ func TestDaemonOpensLostKeysByCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
+	record.MemberId = testRecoveryMemberId
+	if err := first.RecordNetwork(record); err != nil {
+		t.Fatal(err)
+	}
 	first.Close()
 	keyStore.lose()
 	before := backendSnapshot(t, backend)
@@ -111,6 +115,37 @@ func TestDaemonOpensLostKeysByCode(t *testing.T) {
 	}
 }
 
+// A record of an earlier build names no member. The code that fits then says whose the network is: another member's app
+// hears what a wrong code hears, on the same count, and the person's own gets in.
+func TestDaemonOpensLostKeysOfARecordThatNamesNobody(t *testing.T) {
+	backend, keyStore := NewSidecarMemoryBackend(), newFakeKeyStore()
+	first := newInstanceOn(t, backend, keyStore)
+	if err := first.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
+	first.Close()
+	keyStore.lose()
+	instance := newInstanceOn(t, backend, keyStore)
+	requireError(t, instance.Unlock(nil), ErrSidecarKeystoreLost)
+	log := NewNoopLogger()
+	started, _ := startTestKeysLostDaemon(t, record.NetworkId, newTestLostHostSidecar(instance, record.NetworkId, log), log)
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	call := func(memberId Id) error {
+		return client.Call(t.Context(), DaemonMethodKeychainRecover, &DaemonKeychainRecoverParams{
+			DaemonRecoveryScope: DaemonRecoveryScope{Network: record.NetworkId.String(), ExpectedMemberId: memberId.String()}, Words: []byte(words),
+		}, true, nil)
+	}
+	requireTestDaemonRefusal(t, call(NewId()), ErrRecoveryCopyKey)
+	if tries := len(instance.currentDocument().PassAttemptMillis); tries != 1 {
+		t.Errorf("%d tries counted", tries)
+	}
+	if err := call(testRecoveryMemberId); err != nil {
+		t.Fatal(err)
+	}
+	requireRecoveryUnlockIdentity(t, instance, record)
+}
+
 // A desktop app can only pair, so its next pairing is the new device a start over waits for: regression test for a pairing
 // that answered ErrSidecarStartOverPending for ever.
 func TestDaemonStartsOverAndPairsAsANewDevice(t *testing.T) {
@@ -158,6 +193,8 @@ func TestDaemonStartsOverAndPairsAsANewDevice(t *testing.T) {
 	if err := world.sidecar.Pair(t.Context(), testPairChildToken(networkId, child, true)); err != nil {
 		t.Fatal(err)
 	}
+	// the run loop moves to what a pairing bound
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	identity := world.sidecar.Identity()
 	if identity == nil || identity.SidecarId == world.oldSidecarId || identity.ClientId != child || identity.Generation != 1 || !world.sidecar.Paired() {
 		t.Fatalf("the new device: %+v", identity)
