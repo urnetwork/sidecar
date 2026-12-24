@@ -221,6 +221,44 @@ func TestRecordQueueKeepsUnansweredDepositAtOriginalGenesis(t *testing.T) {
 	}
 }
 
+// A deposit whose holder was switched off before its answer may stand there too, though the device then finds the holder
+// away: a later refusal of the same request does not make it a second deposit.
+func TestRecordQueueKeepsADepositWhoseHolderLeftBeforeItsAnswer(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt = 2
+	transport := writer.holder.next
+	left := false
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		response, err := transport.RoundTrip(request)
+		if err != nil || left || len(seen.requests) == 0 {
+			return response, err
+		}
+		left = true
+		response.Body.Close()
+		return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline, Unanswered: true}
+	})
+	note := queueRecordNote(t, record, "one deposit")
+	if err := record.Flush(t.Context()); !errors.Is(err, ErrEvsHolderOffline) || len(seen.requests) != 1 {
+		t.Fatalf("the holder left before its answer: %v, %d posts", err, len(seen.requests))
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	writer.restart(t)
+	record = queuedRecordDepositor(t, writer, store)
+	if err := writer.test.client.DeliverQueue(t.Context()); err == nil || len(seen.requests) != 2 {
+		t.Fatalf("a refusal of the deposit sent again: %v, %d posts", err, len(seen.requests))
+	}
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry := writer.requireCommitted(t, plan.Order.QueueId)
+	if *entry.PushId != plan.PushId || len(seen.requests) != 3 || !bytes.Equal(seen.requests[0], seen.requests[2]) {
+		t.Fatalf("the deposit became a second one: %d posts", len(seen.requests))
+	}
+}
+
 // A first, definitive refusal spends only the attempt. The replacement cannot include a later capture.
 func TestRecordQueueRebuildKeepsPositionAndBatch(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)

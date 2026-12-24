@@ -117,6 +117,9 @@ type EvsHolderOfflineError struct {
 	Since time.Time
 	// The dial's own error, for errors.Is and errors.As: ErrStorageHolderOffline, a socket code, or another.
 	Err error
+	// The request had gone out on a stream that the holder then fell silent on, and the dial only asked why: the holder may
+	// have done what it was asked. False where the dial failed for the request itself, which then reached nobody.
+	Unanswered bool
 }
 
 // The code and what it means, with nothing of the holder's.

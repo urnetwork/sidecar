@@ -1179,6 +1179,35 @@ func TestEvsQueueSendsAgainAPushThatNeverReachedTheHolder(t *testing.T) {
 	writer.requireCommittedOnceInOrder(t, tried, delivered)
 }
 
+// A holder that is switched off with the push in hand reads as away too, and may have committed it: the statement is not
+// sent again before the history says that it did not land.
+func TestEvsQueueWaitsForAPushWhoseHolderLeftBeforeItsAnswer(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "seed.txt", []byte("seed"))
+	transport := writer.holder.next
+	pushes := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			return transport.RoundTrip(request)
+		}
+		if pushes += 1; pushes != 1 {
+			return transport.RoundTrip(request)
+		}
+		request.Body.Close()
+		return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline, Unanswered: true}
+	})
+	queued := writer.queue(t, "sent/unanswered.txt", []byte("unanswered"), 1, nil)
+	writer.restart(t)
+	if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueuePending) || pushes != 1 {
+		t.Fatalf("a push that the holder may have taken: %v, %d sends", err, pushes)
+	}
+	writer.test.clock.advance(evsQueueStatementPostBound + 2*writer.test.client.settings.JournalResolveMargin)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil || pushes != 2 {
+		t.Fatalf("once it can no longer land: %v, %d sends", err, pushes)
+	}
+	writer.requireCommittedOnceInOrder(t, queued)
+}
+
 // A crash before the seal leaves the signed statement, every PART body and the seal-only slots durable.
 func TestEvsQueueRetainsMultipartSlotsBeforeTheFirstPart(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)

@@ -542,6 +542,9 @@ func evsPushMayHaveCommitted(err error) bool {
 	if refusal, ok := EvsErrorOf(err); ok {
 		return refusal.OutcomeUnknown || (refusal.Status >= http.StatusInternalServerError && !refusal.RefusesNothing())
 	}
+	if offline, away := EvsHolderOfflineOf(err); away {
+		return offline.Unanswered
+	}
 	// These failures are returned before a write can reach the holder.
 	return !(errors.Is(err, errEvsNoServiceToken) || errors.Is(err, ErrEvsUnauthorized) ||
 		errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst))
