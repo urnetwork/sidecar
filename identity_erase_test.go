@@ -71,7 +71,8 @@ func (self *testNetworkEraseWorld) exists(t *testing.T, path string) bool {
 	return err == nil
 }
 
-// Every file of the network is there, or none is, its folders included; the other network's are there in any case.
+// Every file of the network is there, or none is, its folders included; the other network's are there in any case, byte
+// for byte.
 func (self *testNetworkEraseWorld) assertOwn(t *testing.T, there bool) {
 	t.Helper()
 	for _, path := range self.own {
@@ -86,8 +87,8 @@ func (self *testNetworkEraseWorld) assertOwn(t *testing.T, there bool) {
 		t.Errorf("the keychain there %t, want %t", !there, there)
 	}
 	for _, path := range self.other {
-		if !self.exists(t, path) {
-			t.Errorf("%s of another network is gone", path)
+		if content, err := os.ReadFile(filepath.Join(self.directory, filepath.FromSlash(path))); err != nil || string(content) != path {
+			t.Errorf("%s of another network reads %q, %v", path, content, err)
 		}
 	}
 }
@@ -162,8 +163,8 @@ func TestErasingADeletedNetworkTakesAllOfItAndNothingElse(t *testing.T) {
 		t.Errorf("records %v, still marked %t", records, world.instance.networkErasePending(world.networkId))
 	}
 	awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateUnenrolled })
-	if err := world.sidecar.EraseDeletedNetwork(t.Context(), world.networkId, SidecarActConfirmed, false); !errors.Is(err, ErrSidecarNoIdentity) {
-		t.Errorf("an erase with nothing left: %v", err)
+	if err := world.sidecar.EraseDeletedNetwork(t.Context(), world.networkId, SidecarActConfirmed, false); err != nil || world.instance.networkErasePending(world.networkId) {
+		t.Errorf("an erase with nothing left: %v, marked %t", err, world.instance.networkErasePending(world.networkId))
 	}
 }
 
@@ -200,6 +201,11 @@ func TestErasingOneOfTwoNetworksLeavesTheOtherRunning(t *testing.T) {
 		}
 		if err := wrong.EraseDeletedNetwork(t.Context(), other, SidecarActConfirmed, false); !errors.Is(err, ErrSidecarEraseOtherNetwork) {
 			t.Fatalf("an erase of another network than its own: %v", err)
+		}
+	}
+	for _, networkId := range []Id{world.networkId, identity.NetworkId} {
+		if world.instance.networkErasePending(networkId) {
+			t.Fatal("a refused erase marked a network")
 		}
 	}
 	calls := len(store.awaitCalls(t, 1))
@@ -239,6 +245,83 @@ func TestErasingOneOfTwoNetworksLeavesTheOtherRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	intact(reopened)
+}
+
+// An enrollment that was cut off before sidecar.json recorded it leaves the network's keys and no device. Once the
+// account is deleted they go too, from a Sidecar that is in no network, at once or, after a kill between the mark and the
+// removal, at the next start. It ends no network another Sidecar of the instance is in.
+func TestErasingTakesWhatACutOffEnrollmentLeft(t *testing.T) {
+	world := newTestNetworkEraseWorld(t)
+	unenrolled := newTestRunningSidecar(t, world.instance, nil, testSidecarSettings(newTestSidecarPlatform()))
+	cutOff := func(instance *SidecarInstance) Id {
+		t.Helper()
+		networkId := NewId()
+		opened, err := instance.createKeychain(networkId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := opened.secrets(sidecarCoreSecretsNamespace).Put("seed", []byte("synthetic")); err != nil {
+			t.Fatal(err)
+		}
+		return networkId
+	}
+	left := func(instance *SidecarInstance, networkId Id) (there bool, marked bool) {
+		t.Helper()
+		return world.exists(t, networkDirectoryPath(networkId)), instance.networkErasePending(networkId)
+	}
+
+	networkId := cutOff(world.instance)
+	if there, _ := left(world.instance, networkId); !there {
+		t.Fatal("the enrollment left nothing")
+	}
+	for _, refused := range []struct {
+		networkId Id
+		origin    SidecarActOrigin
+		harness   bool
+		want      error
+	}{
+		{networkId: networkId, origin: SidecarActMcp, want: ErrSidecarActMode},
+		{networkId: networkId, origin: SidecarActConfirmed, harness: true, want: ErrSidecarActMode},
+		{networkId: world.networkId, origin: SidecarActConfirmed, want: ErrSidecarEraseOtherNetwork},
+		{networkId: Id{}, origin: SidecarActConfirmed, want: ErrSidecarEraseOtherNetwork},
+	} {
+		if err := unenrolled.EraseDeletedNetwork(t.Context(), refused.networkId, refused.origin, refused.harness); !errors.Is(err, refused.want) {
+			t.Fatalf("%+v: %v", refused, err)
+		}
+		if there, marked := left(world.instance, networkId); !there || marked || world.instance.networkErasePending(world.networkId) {
+			t.Fatalf("%+v: a refused erase changed something", refused)
+		}
+	}
+	if err := unenrolled.EraseDeletedNetwork(t.Context(), networkId, SidecarActConfirmed, false); err != nil {
+		t.Fatal(err)
+	}
+	if there, marked := left(world.instance, networkId); there || marked {
+		t.Errorf("after the erase: there %t, marked %t", there, marked)
+	}
+
+	killed := cutOff(world.instance)
+	if err := unenrolled.BeginNetworkErase(t.Context(), killed, SidecarActConfirmed, false); err != nil {
+		t.Fatal(err)
+	}
+	if there, marked := left(world.instance, killed); !there || !marked {
+		t.Fatalf("after the mark: there %t, marked %t", there, marked)
+	}
+	// an enrollment that still runs records nothing any more
+	err := world.instance.RecordNetwork(SidecarNetworkRecord{NetworkId: killed, ClientId: NewId(), SidecarId: NewId(), ConnectInstanceId: NewId()})
+	if !errors.Is(err, ErrSidecarErasePending) {
+		t.Fatalf("a record for a network being erased: %v", err)
+	}
+	if err := unenrolled.CloseAndWait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reopened := world.reopen(t, nil)
+	if there, marked := left(reopened, killed); there || marked {
+		t.Errorf("after the next start: there %t, marked %t", there, marked)
+	}
+	if records := reopened.Networks(); len(records) != 1 || records[0].NetworkId != world.networkId {
+		t.Errorf("the records left: %+v", records)
+	}
+	world.assertOwn(t, true)
 }
 
 // A device that stops after the mark never opens the network again: the next start erases it before anything runs. One

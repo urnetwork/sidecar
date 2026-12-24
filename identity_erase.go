@@ -10,15 +10,19 @@
 //	         says so there: whoever got into the account and deleted it must not reach the copies on every device
 //	mark     first, in one write of sidecar.json, the network's record goes and erasing_networks names it, with the device
 //	         this instance was in it. From there no start opens the network again, and each start of the instance goes on
-//	         with what is left
-//	stop     the network's generation and the store this device serves end, and nothing of either writes again
-//	files    each keychain.wrap first, the old devices' that its start overs kept included, so what a kill leaves is
-//	         ciphertext without its key; then everything a sign-out takes, the way it takes it (forgetNetworkWithLock), the
-//	         old devices' folders before the live one; then the network's own directories outside net/, each by the
-//	         network's exact id, so another network of the instance is never touched
+//	         with what is left. An enrollment that was cut off before its record left keys and no device: it is marked
+//	         without one, and it has no sessions' folders, which only a recorded device makes
+//	stop     the network's generation, the store this device serves and its open sessions end, and nothing of them writes
+//	         again. The sessions' folders go here, what isn't saved in them included: workspaces.json says first that the
+//	         person had this device's erased, and those of the old devices its start overs kept (state_workspaces.go; owner
+//	         decision 1177)
+//	files    each keychain.wrap first, the old devices' included, so what a kill leaves is ciphertext without its key; then
+//	         everything a sign-out takes, the way it takes it (forgetNetworkWithLock), the old devices' folders before the
+//	         live one; then the network's own directories outside net/, each by the network's exact id, so another network
+//	         of the instance is never touched
 //	unmark   last, once every directory is gone durably
 //
-// The folders a person opened from the network's repos are theirs, outside the instance's state, and stay.
+// The folders a person chose to keep the network's files in are theirs, outside the instance's state, and stay.
 
 package sidecar
 
@@ -50,9 +54,11 @@ func (self *Sidecar) EraseDeletedNetwork(ctx context.Context, deletedNetworkId I
 // networks running. The host then ends what it runs of the network itself, and calls FinishNetworkErase.
 //
 // deletedNetworkId is the network the server's answer to the account's deletion named, which the host has read, or this
-// Sidecar's own while its state says SidecarReasonNetworkDeleted. ErrSidecarActMode without the person's confirmation,
-// ErrSidecarNoIdentity with no network held, ErrSidecarEraseOtherNetwork for another id: each changes nothing.
-// ErrSidecarErasePending when the mark stands and the wait for the network's end was cut short.
+// Sidecar's own while its state says SidecarReasonNetworkDeleted. A Sidecar in no network marks what an enrollment that
+// was cut off, or a start-over waiting for its new device, left of it, and nothing left is nothing to do.
+// ErrSidecarActMode without the person's confirmation, ErrSidecarEraseOtherNetwork for a network that this Sidecar isn't
+// in while it is in another, or another Sidecar of the instance is in it: each changes nothing. ErrSidecarErasePending
+// when the mark stands and the wait for the network's end was cut short.
 func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id, origin SidecarActOrigin, harnessAncestor bool) error {
 	if origin != SidecarActConfirmed || harnessAncestor {
 		return ErrSidecarActMode
@@ -63,15 +69,17 @@ func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id,
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	networkId := self.enrolledNetworkId()
-	switch {
-	case networkId == nil:
-		return ErrSidecarNoIdentity
-	case *networkId != deletedNetworkId:
+	if networkId != nil && *networkId != deletedNetworkId {
 		return ErrSidecarEraseOtherNetwork
 	}
 	identity := self.Identity()
-	if err := self.instance.markNetworkErase(deletedNetworkId); err != nil {
+	if err := self.instance.markNetworkErase(deletedNetworkId, networkId != nil); err != nil || networkId == nil {
 		return err
+	}
+	// before a session ends, since one that ends with no such word keeps what isn't saved in its folder
+	if err := self.instance.eraseWorkspaces(deletedNetworkId); err != nil {
+		// FinishNetworkErase says it again, and the folders go at the next start
+		self.log.Warningf("[identity]the sessions' folders of a deleted account's network wait for the next start: %s", err)
 	}
 	func() {
 		self.stateLock.Lock()
@@ -84,7 +92,7 @@ func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id,
 	// a pass of the run loop that saw no network has closed the store this device serves and ended the generation
 	self.wake()
 	self.closeRecordPinSession()
-	if !self.awaitRunLoop(ctx, self.wakes.Value()) {
+	if !self.awaitRunLoop(ctx, self.wakes.Value()) || !self.endErasedSessions(ctx) {
 		return ErrSidecarErasePending
 	}
 	event := sidecarQueuedEvent{
@@ -120,8 +128,9 @@ func (self *Sidecar) awaitRunLoop(ctx context.Context, number uint64) bool {
 	}
 }
 
-// Drops networkId's record and marks it for erasing, in one write.
-func (self *SidecarInstance) markNetworkErase(networkId Id) error {
+// Drops networkId's record and marks it for erasing, in one write. held is false from a Sidecar that is in no network:
+// a network with a record is then another Sidecar's, and stays.
+func (self *SidecarInstance) markNetworkErase(networkId Id, held bool) error {
 	if networkId == (Id{}) {
 		return ErrSidecarEraseOtherNetwork
 	}
@@ -130,6 +139,9 @@ func (self *SidecarInstance) markNetworkErase(networkId Id) error {
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
 		if document.erasesNetwork(networkId) {
 			return nil
+		}
+		if !held && document.recordsNetwork(networkId) {
+			return ErrSidecarEraseOtherNetwork
 		}
 		erasing := sidecarErasingNetwork{NetworkId: networkId}
 		if i := document.retainedNetworkIndex(networkId); 0 <= i {
@@ -143,9 +155,6 @@ func (self *SidecarInstance) markNetworkErase(networkId Id) error {
 			erasing.SidecarId = record.SidecarId
 			return true
 		})
-		if erasing.SidecarId == (Id{}) {
-			return ErrSidecarNoIdentity
-		}
 		document.ErasingNetworks = append(document.ErasingNetworks, erasing)
 		for i := range document.RetainedNetworks {
 			// the receipts stand until the folders they name are gone, and nothing waits for a new device or comes back

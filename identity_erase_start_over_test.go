@@ -79,7 +79,7 @@ func TestErasingWhatAStartOverKeptSurvivesAKillAtEveryStep(t *testing.T) {
 				if err := instance.Unlock(nil); err != nil {
 					return err
 				}
-				if err := instance.markNetworkErase(networkId); err != nil {
+				if err := instance.markNetworkErase(networkId, true); err != nil {
 					return err
 				}
 				return instance.FinishNetworkErase(networkId)

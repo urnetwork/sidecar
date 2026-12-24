@@ -67,6 +67,10 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			}
 		}
 	}
+	// from here on nothing of the network stays, unsaved work in its agents' folders included, whatever cuts this short
+	if err := self.instance.eraseWorkspaces(*networkId); err != nil {
+		return err
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -83,6 +87,9 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	if err := self.awaitGenerationStopped(ctx); err != nil {
 		return err
 	}
+	// the sessions still open end as erased, and every folder of this device goes at once, one kept for its unsaved work
+	// included: this Sidecar may run on for days before a next start would take them. Cut short, the next start does
+	self.endErasedSessions(ctx)
 	if err := self.instance.forgetNetwork(*networkId); err != nil {
 		return err
 	}
@@ -140,7 +147,8 @@ type sidecarLogoutDirectoryBackend interface {
 // Wipes network networkId from this instance: its open keychain closed, what its start overs kept removed, then
 // net/<network_id>/ (the whole directory where the backend can, else every file in it), and its sidecar.json record and
 // receipts dropped, so a later enrollment there is a first one (§5.9). What was kept of a lost U goes with the last file
-// that names it. Only Logout calls this, after api has removed the client; the erase of a deleted account's network
+// that names it. The folders its agents worked in go too (state_workspaces.go), which only an act the person confirmed
+// here may do. Only Logout calls this, after api has removed the client; the erase of a deleted account's network
 // (identity_erase.go) has no client to remove and calls forgetNetworkWithLock.
 func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	self.operationLock.Lock()
@@ -153,6 +161,9 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 
 // See forgetNetwork. An erase of a deleted account's network goes on with it at a start too, before anything is unlocked.
 func (self *SidecarInstance) forgetNetworkWithLock(networkId Id) error {
+	if err := self.eraseWorkspacesWithLock(networkId); err != nil {
+		return err
+	}
 	var opened *keychain
 	func() {
 		self.stateLock.Lock()

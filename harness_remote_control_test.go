@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -161,6 +162,20 @@ func TestHarnessRemoteRootCommand(t *testing.T) {
 	}
 	if spec, err := harnessPersonLaunch(cmd); err != nil || spec.Name != "editor" {
 		t.Fatal(err)
+	}
+	// the person's git repositories come with it, each in its one form
+	for _, repositories := range [][]string{{"code.example/acme/app"}, {}, {"git@code.example:acme/app.git"}} {
+		chosen := NewHarnessRpcCommand(cmd.Id, HarnessRpcLaunchAgent)
+		chosen.Origin = HarnessPersonOrigin()
+		for name, value := range map[string]any{"name": "editor", "model": "local-gemma", "instructions": "review notes", "git_repositories": repositories} {
+			if err := chosen.SetField(name, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		spec, err := harnessPersonLaunch(chosen)
+		if held := len(repositories) == 1 && repositories[0] == "code.example/acme/app"; held != (err == nil) || held && !slices.Equal(spec.GitHostRepositories, repositories) {
+			t.Errorf("%q: %+v, %v", repositories, spec, err)
+		}
 	}
 	cmd.Origin = HarnessRunOrigin(NewId(), NewId(), false)
 	if _, err := harnessPersonLaunch(cmd); err == nil {

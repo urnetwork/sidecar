@@ -126,6 +126,10 @@ type RunFile struct {
 	// The classifier asked in the run, or the person declined one of its actions: every later taint-driven approval in
 	// it, and in its continuations and forks, goes to the person, run_flagged (§27.8). Never cleared.
 	AutoFlagged bool `json:"auto_flagged,omitempty"`
+	// The outside git repositories the person chose for the run and those it opened, and the runs above it, the one
+	// that launched it first (record_run_git_host.go).
+	GitHostRepositories []RunGitHostRepository `json:"git_host_repositories,omitempty"`
+	GitHostRunIds       []Id                   `json:"git_host_run_ids,omitempty"`
 }
 
 // A deep copy.
@@ -135,6 +139,8 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	cloned.GitHostRepositories = slices.Clone(self.GitHostRepositories)
+	cloned.GitHostRunIds = slices.Clone(self.GitHostRunIds)
 	return &cloned
 }
 
