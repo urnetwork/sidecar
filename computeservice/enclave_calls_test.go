@@ -347,6 +347,29 @@ func TestDisputeTakesAnEnclavesOwnChargesAlone(t *testing.T) {
 	}
 }
 
+// Booking deletes a call's row within seconds and keeps its charge, so an enclave's dispute that comes after it is
+// recorded as one before it is, and another sidecar's booked charge is refused still.
+func TestDisputeTakesAnEnclavesBookedCharge(t *testing.T) {
+	callers := newTestEnclaveCallers(t, "")
+	world := newTestDisputeWorld(t)
+	ledger := newTestDirectLedger()
+	world.fixture.engine.deps.DirectLedger = ledger
+	own, laptops := testDisputeOf(testComputeId("the enclave's call")), testDisputeOf(testComputeId("the laptop's call"))
+	own.ChargeId, laptops.ChargeId = testComputeId("the enclave's charge").Bytes(), testComputeId("the laptop's charge").Bytes()
+	book := func(dispute *protocol.InferDispute, caller *ComputeCaller) {
+		chargeId := sidecar.Id(dispute.GetChargeId())
+		ledger.open[chargeId] = &ComputeDirectHoldRequest{NetworkId: caller.NetworkId, SidecarId: caller.SidecarId}
+		ledger.book(chargeId)
+	}
+	book(own, callers.enclave)
+	book(laptops, callers.laptop)
+	callers.serveAs(t, world.fixture, callers.enclave)
+	requireComputeRefusal(t, world.dispute(world.fixture.token(), laptops), http.StatusBadRequest, ComputeRefusalInvalid)
+	if !world.recorded(world.dispute(world.fixture.token(), own)) {
+		t.Fatal("the enclave's dispute of its own booked charge was not recorded")
+	}
+}
+
 // An enclave's budget rises only by a person's decision (§9.7, §16.6): on the network's own verified state, its
 // sponsor's laptop's decision for its request spends, and one the enclave signed itself never does, as a device or
 // for its harness, since it is no approving device of the sponsor it would name.

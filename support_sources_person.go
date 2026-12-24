@@ -50,21 +50,36 @@ func (self *memberSupportPersonSource) read(ctx context.Context) (*MemberHarness
 // See SupportPersonSource. The caller holds the person's confirmation: the app's own settings or /dev/tty (§28.6). A
 // vault that cannot take the change now is an error, as for any other key of the config: kept here alone, the change
 // would hold on none of their other devices, and the next read of the vault would undo it.
-func (self *memberSupportPersonSource) SetSupportPerson(ctx context.Context, key *SupportPersonKey) error {
+func (self *memberSupportPersonSource) SetSupportPerson(ctx context.Context, change *SupportPersonChange) (*SupportPersonKey, error) {
 	config, err := self.sidecar.MemberHarnessConfig()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return setSupportPersonKey(ctx, config, key)
+	return changeSupportPersonKey(ctx, config, change)
 }
 
-// Writes the person's support key in config by their confirmed act.
-func setSupportPersonKey(ctx context.Context, config *MemberHarnessConfig, key *SupportPersonKey) error {
-	value, err := json.Marshal(key)
-	if err != nil {
-		return err
-	}
-	_, err = config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+// Makes the person's change to their support key in config by their confirmed act, on the key of the version it is
+// written over: a switch they did not name stays as any device of theirs last set it. Answers the key as written.
+func changeSupportPersonKey(ctx context.Context, config *MemberHarnessConfig, change *SupportPersonChange) (*SupportPersonKey, error) {
+	written := &SupportPersonKey{}
+	_, err := config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		held := &SupportPersonKey{Agents: true, AgentLogs: true}
+		if value, ok := read.Key(supportPersonConfigKey); ok {
+			parsed, err := parseSupportPersonKey(value)
+			switch {
+			case err == nil:
+				held = parsed
+			case change.Agents == nil || change.AgentLogs == nil:
+				// what the switch they did not name stands at is unknown, and neither value is theirs
+				return nil, fmt.Errorf("%w: set both switches to write it anew", err)
+			}
+		}
+		key := change.applyTo(*held)
+		value, err := json.Marshal(key)
+		if err != nil {
+			return nil, err
+		}
+		written = key
 		edits := []*MemberHarnessConfigEdit{{Path: []string{supportPersonConfigKey}, Value: value}}
 		if !key.Agents {
 			// off for the agents ends each agent's own grant of automatic reports, in the same write
@@ -78,7 +93,10 @@ func setSupportPersonKey(ctx context.Context, config *MemberHarnessConfig, key *
 		}
 		return edits, nil
 	})
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return written, nil
 }
 
 // The key of value, each switch it leaves out on, as §28.6's default is. A value of another shape is an error.

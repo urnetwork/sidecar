@@ -189,16 +189,16 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err := plan.usable(ctx); err != nil {
 		return nil, err
 	}
-	if err := self.withheld(ctx, access, out.Text+out.diagnostics, output.encoded); err != nil {
+	if err := self.withheld(ctx, access, out.Text+out.diagnostics, output); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
 // Refuses a result over refs that holds a credential as it was read, or that still reads as one the way the caller will
-// show it. encoded is what the result prints in another form.
-func (self *harnessRgTool) withheld(ctx context.Context, access *RgAccess, text string, encoded []byte) error {
-	if access.Secret != nil && (access.Secret([]byte(text)) || access.Secret(encoded)) {
+// show it. output holds the lines that text shows in parts or in another form.
+func (self *harnessRgTool) withheld(ctx context.Context, access *RgAccess, text string, output *harnessRgOutput) error {
+	if access.Secret != nil && (access.Secret([]byte(text)) || access.Secret(output.read)) {
 		return errHarnessDesignSecret
 	}
 	if access.Shown == nil {
@@ -208,7 +208,7 @@ func (self *harnessRgTool) withheld(ctx context.Context, access *RgAccess, text 
 	if err != nil {
 		return err
 	}
-	if access.Shown(shown) || access.Shown(encoded) {
+	if access.Shown(shown) || access.Shown(output.shown) {
 		return errHarnessDesignSecret
 	}
 	return nil

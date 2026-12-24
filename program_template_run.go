@@ -49,6 +49,17 @@ type ProgramTemplateFixRequest struct {
 	Reviewer string
 }
 
+// What an attempt left in its checkout that no check can take, in words that tell the fixer which file it is. The
+// checkout stands, so its next attempt can put it right.
+type templateUnreadWork struct {
+	reason string
+}
+
+// The words the next attempt gets.
+func (self *templateUnreadWork) Error() string {
+	return self.reason + " Remove what isn't part of the fix, or have it written outside the repository."
+}
+
 // The schedule owner rechecks the active approval, runner, release, base,
 // consent and meter at each boundary. Missing authority stops all work.
 type templateRun struct {
@@ -130,7 +141,9 @@ type templateRunResult struct {
 	// Every attempt ran, and none passed.
 	ended bool
 	notes []ProgramTemplateRunNote
-	score *ProgramTemplateMutationScore
+	// The findings its last reports still have, by their keys, nil where they aren't known.
+	standing []string
+	score    *ProgramTemplateMutationScore
 	// Files the Harness writes into the work beside the agent's, by path.
 	written map[string]string
 	// Tests the work adds that found nothing, which a run with nothing to fix asked for.
@@ -391,6 +404,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 	}
 	result.checks = templateRunChecks(self.checks, found, nil, paused)
+	result.standing = self.standing(found, self.guard.base, nil)
 	result.notes = slices.Clone(self.notes)
 	recorded, err := templateRecordedScore(self.guard.base)
 	if err != nil {
@@ -490,6 +504,13 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 				if !slices.Contains(result.outward, tried) {
 					result.outward = append(result.outward, tried)
 				}
+			}
+			var unread *templateUnreadWork
+			if errors.As(err, &unread) {
+				// no check can take what it left, which it hears as any failed attempt's reason (§41.8)
+				request.Failure, request.Reviewer = unread.Error(), ""
+				result.failures = append(result.failures, request.Failure)
+				continue
 			}
 			if err != nil {
 				return result, err
@@ -739,6 +760,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		// every test passed on the finished work
 		result.flaky = nil
 		result.tree = tree
+		result.standing = self.standing(counted, tree, missing)
 		result.fixed = len(findings) - left
 		result.left = left
 		if proposal != "" {

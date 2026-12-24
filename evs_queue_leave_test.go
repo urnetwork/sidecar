@@ -138,3 +138,37 @@ func TestEvsQueueEndsTheListenersListOfALeftDevice(t *testing.T) {
 		}
 	}
 }
+
+// A device that was off as the store left it starts with no evs client and reads no head: what it holds is noted from the
+// queue as it is kept, under the name its repo had when the change was made, and goes onto the island once a client
+// stands.
+func TestEvsQueueOfADeviceThatWasOffIsNotedWithNoClient(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left := writer.holder.genesis
+	writer.test.client.args.QueueRepoName = func(repoId Id) string {
+		if repoId != writer.world.repoId {
+			t.Errorf("a change of repo %s asks for the name of %s", writer.world.repoId, repoId)
+		}
+		return "the trip"
+	}
+	writer.holder.goAway()
+	change := writer.queue(t, "notes.txt", []byte("made on the way"), 1, nil)
+
+	args := writer.test.client.args
+	kept := evsQueueKept(args.Store, writer.test.client.clock, writer.test.client.log, writer.test.client.settings)
+	if err := kept.noteLeft(left, func(Id) (string, evsQueueLeftFate) { return "", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+
+	writer.holder.genesis = [32]byte{3}
+	writer.restart(t)
+	stop := errors.New("the test's stop")
+	var noted []evsQueueLeftRepo
+	_, err := writer.test.client.writeQueue().takeLeft(t.Context(), writer.holder.genesis, func(_ context.Context, repo *evsQueueLeftRepo) error {
+		noted = append(noted, *repo)
+		return stop
+	})
+	if !errors.Is(err, stop) || len(noted) != 1 || noted[0].Name != "the trip" || noted[0].RepoId != writer.world.repoId {
+		t.Fatalf("change %s is noted as %+v, %v", change, noted, err)
+	}
+}

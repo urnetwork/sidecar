@@ -119,6 +119,15 @@ func inboxKeysHold(inboxes []*InboxKeys) error {
 // ends the member, nil for a device alone, as ownId sees them: inboxKeysHere stands for each it goes on reading, whose
 // key is still to be looked for. In id order.
 func (self *ConfigState) inboxesLosingDevices(revokedIds []Id, memberId *Id, ownId Id) []*InboxKeys {
+	memberIds := []Id{}
+	if memberId != nil {
+		memberIds = append(memberIds, *memberId)
+	}
+	return self.inboxesLosing(revokedIds, memberIds, ownId)
+}
+
+// inboxesLosingDevices for the devices and recovery keys of several members.
+func (self *ConfigState) inboxesLosing(revokedIds []Id, memberIds []Id, ownId Id) []*InboxKeys {
 	at := time.UnixMilli(self.timeMs)
 	inboxes := []*InboxKeys{}
 	for _, repoId := range configShrinkRepoIds(self) {
@@ -144,7 +153,7 @@ func (self *ConfigState) inboxesLosingDevices(revokedIds []Id, memberId *Id, own
 			switch {
 			case holder.Kind == GkmHolderLeaf && slices.Contains(revokedIds, holderId):
 				revoked = true
-			case holder.Kind == GkmHolderRecovery && memberId != nil && *memberId == holderId:
+			case holder.Kind == GkmHolderRecovery && slices.Contains(memberIds, holderId):
 			case holder.Kind == GkmHolderLeaf && holderId == ownId:
 				inbox.Keys = inboxKeysHere
 			case inbox.Keys == InboxKeysNobody:
@@ -159,8 +168,33 @@ func (self *ConfigState) inboxesLosingDevices(revokedIds []Id, memberId *Id, own
 	return inboxes
 }
 
-// The admin inbox where memberId stops reading it by no longer being an Owner or Admin, as inboxesLosingDevices tells it.
-func (self *ConfigState) inboxesLosingAdmin(memberId Id, ownId Id) []*InboxKeys {
+// The admin inbox where memberIds stop reading it by no longer being an Owner or Admin, as inboxesLosingDevices tells it.
+func (self *ConfigState) inboxesLosingAdmin(ownId Id, memberIds ...Id) []*InboxKeys {
+	deviceIds := []Id{}
+	for _, memberId := range memberIds {
+		deviceIds = append(deviceIds, self.standingDeviceIds(memberId)...)
+	}
+	return slices.DeleteFunc(self.inboxesLosing(deviceIds, memberIds, ownId), func(inbox *InboxKeys) bool {
+		return inbox.Inbox != protocol.RepoInbox_REPO_INBOX_ADMIN
+	})
+}
+
+// The inboxes an open proposal's removal, or its role changes together, take along, as inboxesLosingDevices tells them.
+func (self *ConfigState) inboxesLosingMoves(proposal *MemberProposal, ownId Id) []*InboxKeys {
+	if proposal.removes != nil {
+		return self.inboxesLosingDevices(self.standingDeviceIds(*proposal.removes), proposal.removes, ownId)
+	}
+	memberIds := []Id{}
+	for _, move := range proposal.Moves {
+		if configRoleAdmitsMembers(move.Role) && !configRoleAdmitsMembers(move.NewRole) {
+			memberIds = append(memberIds, move.MemberId)
+		}
+	}
+	return self.inboxesLosingAdmin(ownId, memberIds...)
+}
+
+// memberId's untagged devices that no entry has revoked.
+func (self *ConfigState) standingDeviceIds(memberId Id) []Id {
 	deviceIds := []Id{}
 	for _, sidecarId := range self.SidecarIds() {
 		row := self.sidecars[sidecarId]
@@ -168,9 +202,7 @@ func (self *ConfigState) inboxesLosingAdmin(memberId Id, ownId Id) []*InboxKeys 
 			deviceIds = append(deviceIds, sidecarId)
 		}
 	}
-	return slices.DeleteFunc(self.inboxesLosingDevices(deviceIds, &memberId, ownId), func(inbox *InboxKeys) bool {
-		return inbox.Inbox != protocol.RepoInbox_REPO_INBOX_ADMIN
-	})
+	return deviceIds
 }
 
 // The inboxes whose keys revoking revokedIds may lose, after waiting up to timeout for those on their way here; not

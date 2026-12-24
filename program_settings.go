@@ -80,6 +80,9 @@ type ProgramSettings struct {
 	TemplateResultTextMaxCharCount int
 	// Entries in each of its lists.
 	TemplateResultListMaxCount int
+	// Findings a run may leave and still name in its result, each in 19 bytes. With more, a question about one that is
+	// gone stays its person's to answer (§41.8).
+	TemplateResultStandingMaxCount int
 	// How long a run fuzzes one target, and all of them together (§41.17). Where more targets share the whole than fit,
 	// each gets its part of it, and never less than the least. Zero for the first two fuzzes nothing.
 	TemplateFuzzTargetTimeout    time.Duration `settings:"zero"`
@@ -326,6 +329,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		TemplateResultMaxByteCount:        32 * 1024,
 		TemplateResultTextMaxCharCount:    600,
 		TemplateResultListMaxCount:        64,
+		TemplateResultStandingMaxCount:    512,
 		TemplateFuzzTargetTimeout:         10 * time.Minute,
 		TemplateFuzzRunTimeout:            time.Hour,
 		TemplateFuzzTargetMinTimeout:      time.Minute,

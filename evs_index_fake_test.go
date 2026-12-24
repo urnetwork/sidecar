@@ -251,6 +251,7 @@ func (self *testIndexStore) commitWithLock(push *indexPush) (*indexCommitted, er
 				path:            file.path,
 				version:         entryVersion,
 				commitVersion:   version,
+				baseVersion:     push.baseVersion,
 				contentSha256:   sha256.Sum256(file.plaintext),
 				byteCount:       len(file.plaintext),
 				signerSidecarId: self.signer,

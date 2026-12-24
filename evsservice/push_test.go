@@ -580,6 +580,40 @@ func TestPushSecondOfTwoOnOnePathConflicts(t *testing.T) {
 	}
 }
 
+// A push made on the version before the head merges for the reads of one made on the head and one record more, however
+// long the window before its base, and a claimed chain that is not the base's is refused as ever: an evs that holds
+// none of the window's records, as a second one does, read each of them again for every such push.
+func TestPushBehindTheHeadReadsOnlyWhatLiesPastItsBase(t *testing.T) {
+	// no fold, whose reads would count among a push's
+	fixture := newPushFixture(t, func(settings *EvsSettings) {
+		settings.FoldUnfoldedTriggerCount, settings.FoldIdleDelay = 0, 0
+	})
+	fixture.commitOthers("before", 40)
+	token := fixture.token(fixture.check.signerId)
+	onHead, behind, forged := fixture.plan(), fixture.plan(), fixture.plan()
+	fixture.create(onHead, "on the head")
+	fixture.create(behind, "behind it")
+	fixture.create(forged, "forged")
+	forged.BaseChain[0] ^= 1
+	// each on an evs with nothing cached, both signed on version 40
+	reads := func(plan *sidecar.EvsPushPlan) (*httptest.ResponseRecorder, int) {
+		engine := fixture.otherEngine()
+		body := fixture.body(plan)
+		before := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet)
+		recorder := fixture.postOn(engine, token, body)
+		return recorder, fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet) - before
+	}
+	recorder, straight := reads(onHead)
+	fixture.requireCommitted(recorder, 41)
+	recorder, merged := reads(behind)
+	fixture.requireCommitted(recorder, 42)
+	if straight+1 < merged {
+		t.Errorf("a push behind the head took %d reads, one on it %d", merged, straight)
+	}
+	recorder, _ = reads(forged)
+	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+}
+
 // FS-1's two concurrent retries of one push id commit once, each answering the same version.
 func TestPushConcurrentRetriesCommitOnce(t *testing.T) {
 	fixture := newPushFixture(t, nil)

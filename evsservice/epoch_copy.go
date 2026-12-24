@@ -257,7 +257,7 @@ func (self *copyRun) run() error {
 	if self.result.Superseded || len(self.sourceEpochs) == 0 {
 		return nil
 	}
-	index, err := newCopyMoveIndex("")
+	index, err := newCopyMoveIndex(spoolPlace{blobs: self.host.Blobs})
 	if err != nil {
 		return err
 	}
@@ -361,7 +361,7 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the map's part %d: %w", part, err)
 		}
-		pathMap, err := scanCopyMapPart(object, hasher, func(move *sidecar.EvsScannedPathMove) error {
+		pathMap, err := scanCopyMapPart(spoolPlace{blobs: self.host.Blobs}, object, hasher, func(move *sidecar.EvsScannedPathMove) error {
 			if ordered && move.Path.Compare(previous) <= 0 {
 				return invalid(fmt.Sprintf("part %d holds moves out of order", part))
 			}
@@ -411,8 +411,8 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 	return order, order.sortTail()
 }
 
-func scanCopyMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher, visit func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, error) {
-	part, _, err := spoolPathMapPart(object, hasher)
+func scanCopyMapPart(spools spoolPlace, object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher, visit func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, error) {
+	part, _, err := spoolPathMapPart(spools, object, hasher)
 	if err != nil {
 		return nil, err
 	}

@@ -290,7 +290,12 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	state.driftWarned, state.checksPassed, state.withdrawn = false, nil, nil
 	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
+	pinned := self.delivery.pinned()
 	self.resetDelivery()
+	if input.wake {
+		// the agent has worked since the run started, so only what was pinned then is the original
+		self.delivery.checkout, self.delivery.protected = pinned.checkout, pinned.protected
+	}
 	state.scope, state.laterTaken = nil, 0
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
 	self.setDeadlineWithLock(reading, requested)

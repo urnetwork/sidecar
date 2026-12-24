@@ -73,6 +73,8 @@ func DaemonStorageLeftMethods(daemon *Daemon) []*DaemonMethod {
 			Name:    DaemonMethodStorageLeftExport,
 			Network: true,
 			Confirm: true,
+			// one cut short leaves a part of the content, readable, in a folder its caller never hears of
+			Long: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonStorageFolderParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {

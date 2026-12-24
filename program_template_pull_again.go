@@ -70,14 +70,16 @@ func (self *templatePullHost) asked(ctx context.Context, gate *ApprovalGate, pul
 		case ApprovalStatusExpired:
 			return nil, nil, errTemplateUnanswered
 		}
+		// it was being spent or is spent, so its push may be at the host
+		answered := &templateDelivered{Request: id}
 		number, open, err := pull.standing(ctx)
 		switch {
 		case err != nil:
-			return nil, nil, err
+			return answered, nil, err
 		case number != "" && (!open || status.State == ApprovalStatusSpent):
 			return &templateDelivered{Pull: number, Request: id}, nil, nil
 		case status.State != ApprovalStatusUncertain:
-			return nil, nil, errProgramPullParked
+			return answered, nil, errProgramPullParked
 		}
 		return nil, request, nil
 	}

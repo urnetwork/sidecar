@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,6 +96,10 @@ func (self *templateTestRunWork) Fix(ctx context.Context, request ProgramTemplat
 		if request.Attempt == 1 {
 			tree["api/user.go"] = "worse"
 		}
+	case "unread":
+		if request.Attempt == 1 {
+			return nil, &templateUnreadWork{reason: "The checkout has more than 5 files, the most a template reads: out/a.o is past it."}
+		}
 	case "revoke":
 		self.revoked = true
 	}
@@ -129,7 +134,7 @@ func testTemplateRepair(mode string) (*templateRun, *templateTestRunWork) {
 // A clean fix can be reviewed. No tampering, unproved authority, deletion,
 // unreadable output or repeated refusal can reach the delivery stage.
 func TestProgramTemplateRepair(t *testing.T) {
-	for _, mode := range []string{"clean", "retry", "broken-fix", "tampered", "broken", "suppression", "policy", "two refusals", "deleted", "revoke"} {
+	for _, mode := range []string{"clean", "retry", "unread", "broken-fix", "tampered", "broken", "suppression", "policy", "two refusals", "deleted", "revoke"} {
 		testProgramTemplateRepair(t, mode)
 	}
 }
@@ -141,13 +146,16 @@ func testProgramTemplateRepair(t *testing.T, mode string) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	result, err := run.run(ctx)
-	if mode == "clean" || mode == "retry" {
+	if mode == "clean" || mode == "retry" || mode == "unread" {
 		if err != nil || result.fixed != 1 || result.left != 0 || result.tree["api/user.go"] != "fixed" {
 			t.Fatalf("%s: fix %+v %v", mode, result, err)
 		}
 		first := work.requests[0]
 		if first.Instructions != run.template.Goal || first.RemainingNanoUsd != 90 || first.Turns != 4 || first.Deadline.IsZero() {
 			t.Fatalf("%s: unmeasured instructions or wrong limits %+v", mode, first)
+		}
+		if mode == "unread" && (len(work.requests) != 2 || !strings.Contains(work.requests[1].Failure, "out/a.o is past it. Remove what isn't part of the fix") || !slices.Equal(result.failures, []string{work.requests[1].Failure})) {
+			t.Fatalf("a checkout no check takes was answered with %+v", work.requests)
 		}
 		if mode == "retry" && (len(work.requests) != 2 || !strings.Contains(work.requests[1].Failure, "F841")) {
 			t.Fatal(mode, "missing exact failure feedback")
