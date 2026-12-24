@@ -723,6 +723,55 @@ func TestProviderKeyThatARemovedDeviceHad(t *testing.T) {
 	}
 }
 
+// The person's word that a removed device needn't worry them is on the key that device had. A device that came back, got
+// the next key too and was removed again is told of again, and no caller of Save or SetChoices can say the word for them.
+func TestProviderKeyWordOnAnOldKey(t *testing.T) {
+	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
+	ctx := t.Context()
+	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
+	testProviderKeyShare(t, entry.RepoId, desktop, laptop)
+	world.withdraw(member, laptop.id)
+	accepted, err := desktop.keys.AcceptFormer(ctx, "anthropickey", true, []Id{laptop.id})
+	if err != nil || len(accepted.FormerSidecarIds) != 0 {
+		t.Fatalf("the person's word: %+v %v", accepted, err)
+	}
+	// a change of the limit leaves the word as it is
+	limited, err := desktop.keys.SetChoices(ctx, "anthropickey", true, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
+		choices.LimitNanoUsd = 7_000_000_000
+		choices.AcceptedGeneration, choices.AcceptedSidecarIds = 0, nil
+		return nil
+	})
+	if err != nil || limited.Choices.LimitNanoUsd != 7_000_000_000 || len(limited.FormerSidecarIds) != 0 {
+		t.Errorf("after another choice: %+v %v", limited, err)
+	}
+
+	world.consent(member, laptop.id)
+	next := desktop.save(t, testProviderKeySave(testProviderKeyCanaryNext))
+	testProviderKeyShare(t, next.RepoId, desktop, laptop)
+	if key, err := laptop.openKey(t, next.RepoId); err != nil || key != testProviderKeyCanaryNext {
+		t.Fatalf("the device that came back opens %q: %v", key, err)
+	}
+	world.withdraw(member, laptop.id)
+	again, err := desktop.keys.Get(ctx, "anthropickey")
+	if err != nil || !slices.Equal(again.FormerSidecarIds, []Id{laptop.id}) {
+		t.Errorf("a word on the old key hides who had the new one: %+v %v", again, err)
+	}
+
+	// a word nobody said, given beside a key and beside another choice
+	args := testProviderKeySave(testProviderKeyCanary)
+	args.Choices = &ProviderKeyChoices{LimitNanoUsd: 5_000_000_000, AcceptedGeneration: next.Generation + 1, AcceptedSidecarIds: []Id{laptop.id}}
+	if saved := desktop.save(t, args); saved.Choices.AcceptedGeneration != 0 || len(saved.Choices.AcceptedSidecarIds) != 0 {
+		t.Errorf("a save says whom the person accepted: %+v", saved.Choices)
+	}
+	set, err := desktop.keys.SetChoices(ctx, "anthropickey", true, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
+		choices.AcceptedGeneration, choices.AcceptedSidecarIds = entry.Generation, []Id{laptop.id}
+		return nil
+	})
+	if err != nil || set.Choices.AcceptedGeneration != 0 || len(set.Choices.AcceptedSidecarIds) != 0 {
+		t.Errorf("another choice says whom the person accepted: %+v %v", set, err)
+	}
+}
+
 // The devices kept are the latest, each once, and a file with more or one twice doesn't read.
 func TestProviderKeyFormerDevicesBounded(t *testing.T) {
 	ids := []Id{}

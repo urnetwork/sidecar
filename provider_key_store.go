@@ -469,8 +469,9 @@ func (self *ProviderKeyStore) readFormer(entry *ProviderKeyEntry, memberId Id) e
 		}
 	}
 	entry.FormerSidecarIds = []Id{}
+	accepted := entry.Choices.accepted(entry.Generation)
 	for _, holder := range held {
-		if slices.Contains(entry.Choices.AcceptedSidecarIds, holder) {
+		if slices.Contains(accepted, holder) {
 			continue
 		}
 		standing, err := self.sealer.host.consented(holder, memberId)
@@ -499,7 +500,7 @@ type ProviderKeySaveArgs struct {
 	Key []byte
 	// How the free check ended (CheckTyped).
 	Check ProviderKeyCheckState
-	// The limit and the models the person chose beside it; nil leaves what stands, of an address only while it stays the
+	// The limit and the models the person chose beside it, and nothing else of them: nil leaves what stands, of an address only while it stays the
 	// same one, since another service's models and prices are not this one's: then the limit stays and no model does.
 	Choices *ProviderKeyChoices
 }
@@ -570,7 +571,10 @@ func (self *ProviderKeyStore) Save(ctx context.Context, args *ProviderKeySaveArg
 	}
 	var choices *ProviderKeyChoices
 	if args.Choices != nil {
-		if choices, err = self.chosen(args.Choices); err != nil {
+		given := args.Choices.Clone()
+		// a word on who had a key is said of a key that stands, never of the one being typed
+		given.AcceptedGeneration, given.AcceptedSidecarIds = 0, nil
+		if choices, err = self.chosen(given); err != nil {
 			return nil, err
 		}
 	}
@@ -741,8 +745,17 @@ func (self *ProviderKeyStore) readBack(ctx context.Context, repoId Id, memberId 
 
 // Changes the limit and the models of slug's key by the person's confirmed act: change is given a copy of what counts
 // now, which is what the person was shown, and what it leaves is theirs from this device on. A write that lost to
-// another device's decides again.
+// another device's decides again. Which removed devices the person accepted isn't change's to say (AcceptFormer).
 func (self *ProviderKeyStore) SetChoices(ctx context.Context, slug string, confirmed bool, change func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error) (*ProviderKeyEntry, error) {
+	return self.changeChoices(ctx, slug, confirmed, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
+		err := change(entry, choices)
+		choices.AcceptedGeneration, choices.AcceptedSidecarIds = entry.Choices.AcceptedGeneration, slices.Clone(entry.Choices.AcceptedSidecarIds)
+		return err
+	})
+}
+
+// SetChoices with the accepted devices change's to say too.
+func (self *ProviderKeyStore) changeChoices(ctx context.Context, slug string, confirmed bool, change func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error) (*ProviderKeyEntry, error) {
 	if !confirmed {
 		return nil, ErrProviderKeyUnconfirmed
 	}
@@ -792,10 +805,8 @@ func (self *ProviderKeyStore) ConfirmChoices(ctx context.Context, slug string, c
 			return ErrProviderKeyNotFound
 		}
 		if keep {
-			// what it says of other devices isn't what the person is asked about
-			accepted := choices.AcceptedSidecarIds
+			// what it says of other devices isn't what the person is asked about, and SetChoices leaves it out
 			*choices = *entry.Unconfirmed.Clone()
-			choices.AcceptedSidecarIds = accepted
 		}
 		return nil
 	})
@@ -803,15 +814,17 @@ func (self *ProviderKeyStore) ConfirmChoices(ctx context.Context, slug string, c
 
 // The person's word that slug's key needn't be replaced though the devices of sidecarIds had it, which are the ones they
 // were shown. ErrProviderKeyNotFound where one of them isn't among those that wait for their word. What a removed device
-// wrote is answered first (ConfirmChoices), since this act would settle it unseen.
+// wrote is answered first (ConfirmChoices), since this act would settle it unseen. Their word is on the key that stands:
+// one typed later is another key, which such a device has only if it got it again.
 func (self *ProviderKeyStore) AcceptFormer(ctx context.Context, slug string, confirmed bool, sidecarIds []Id) (*ProviderKeyEntry, error) {
-	return self.SetChoices(ctx, slug, confirmed, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
+	return self.changeChoices(ctx, slug, confirmed, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
 		if entry.Unconfirmed != nil {
 			return fmt.Errorf("%w: a device you removed changed the limit or the models, and that has to be answered first", ErrProviderKeyInvalid)
 		}
 		if len(sidecarIds) == 0 {
 			return ErrProviderKeyNotFound
 		}
+		choices.AcceptedGeneration, choices.AcceptedSidecarIds = entry.Generation, slices.Clone(choices.accepted(entry.Generation))
 		for _, sidecarId := range sidecarIds {
 			if !slices.Contains(entry.FormerSidecarIds, sidecarId) {
 				return ErrProviderKeyNotFound

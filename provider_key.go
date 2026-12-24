@@ -24,6 +24,8 @@
 //	  format
 //	  no_limit | limit_nano_usd the limit a month
 //	  models                    [{id, name, title, window, window_assumed, max_output, efforts, adaptive, images, price}]
+//	  accepted_generation, accepted_sidecar_ids
+//	                            the removed devices the person said they needn't replace that key for
 //	  saved_ms
 //
 // Why three. The keeper on any of the person's devices writes the first again as it seals a copy for another device, so
@@ -196,9 +198,11 @@ type ProviderKeyChoices struct {
 	NoLimit      bool                `json:"no_limit,omitempty"`
 	LimitNanoUsd int64               `json:"limit_nano_usd,omitempty"`
 	Models       []*ProviderKeyModel `json:"models"`
-	// The devices the person removed that had this key, and that they said they needn't replace it for.
-	AcceptedSidecarIds []Id  `json:"accepted_sidecar_ids,omitempty"`
-	SavedMs            int64 `json:"saved_ms"`
+	// The devices the person removed that had the key of AcceptedGeneration, and that they said they needn't replace it
+	// for. It says nothing of a key typed since. Only that word sets the two (ProviderKeyStore.AcceptFormer).
+	AcceptedGeneration uint64 `json:"accepted_generation,omitempty"`
+	AcceptedSidecarIds []Id   `json:"accepted_sidecar_ids,omitempty"`
+	SavedMs            int64  `json:"saved_ms"`
 }
 
 // What a key of provider is sealed under.
@@ -385,8 +389,8 @@ func (self *ProviderKeyChoices) check(settings *ProviderKeySettings) error {
 		return refuse("no time")
 	case max(0, settings.ModelMaxCount) < len(self.Models):
 		return refuse("more models than a key may have")
-	case !providerKeyFormerValid(self.AcceptedSidecarIds):
-		return refuse("an accepted device twice, or too many")
+	case !providerKeyFormerValid(self.AcceptedSidecarIds) || (self.AcceptedGeneration == 0) != (len(self.AcceptedSidecarIds) == 0):
+		return refuse("an accepted device twice, too many, or of no key")
 	}
 	ids, names := map[string]bool{}, map[string]bool{}
 	for _, model := range self.Models {
@@ -451,6 +455,14 @@ func (self *ProviderKeyPrice) check() error {
 		return refuse("no day")
 	}
 	return nil
+}
+
+// The devices the person said are fine to have had the key of generation, which is none for a key typed since.
+func (self *ProviderKeyChoices) accepted(generation uint64) []Id {
+	if self.AcceptedGeneration != generation {
+		return []Id{}
+	}
+	return self.AcceptedSidecarIds
 }
 
 // A deep copy; nil for nil.
