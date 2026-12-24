@@ -88,14 +88,17 @@ type programImportRoomFailure struct {
 	Usage []ProgramImportUsage `json:"usage,omitempty"`
 }
 
-// Every code a failure may carry, in the order an error is matched against them.
+// Every code a failure may carry, in the order an error is matched against them. A reason is a code of a later release,
+// which goes only to a side that says it knows it (programImportCheckArgs): any other gets the next code that matches.
 func programImportRoomErrors() []struct {
-	code string
-	err  error
+	code   string
+	err    error
+	reason bool
 } {
 	return []struct {
-		code string
-		err  error
+		code   string
+		err    error
+		reason bool
 	}{
 		{code: "setup_failed", err: ErrProgramImportSetupFailed},
 		{code: "install_failed", err: ErrProgramImportInstallFailed},
@@ -104,6 +107,8 @@ func programImportRoomErrors() []struct {
 		{code: "link", err: ErrProgramImportLink},
 		{code: "no_driver", err: ErrProgramImportNoDriver},
 		{code: "held", err: ErrProgramImportHeld},
+		{code: "budget_held", err: ErrProgramImportBudgetHeld, reason: true},
+		{code: "budget_other", err: ErrProgramImportBudgetOther, reason: true},
 		{code: "budget", err: ErrProgramImportBudget},
 		{code: "tree", err: ErrProgramImportTree},
 		{code: "changed", err: ErrProgramImportChanged},
@@ -112,10 +117,11 @@ func programImportRoomErrors() []struct {
 	}
 }
 
-// The code err goes under. An error with none says only that the room could not.
-func programImportRoomCode(err error) string {
+// The code err goes under, a reason only where the other side knows them. An error with none says only that the room could
+// not.
+func programImportRoomCode(err error, reasons bool) string {
 	for _, known := range programImportRoomErrors() {
-		if errors.Is(err, known.err) {
+		if errors.Is(err, known.err) && (reasons || !known.reason) {
 			return known.code
 		}
 	}

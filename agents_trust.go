@@ -86,11 +86,12 @@ func (self *AgentMessageTrust) Taints() bool {
 }
 
 // What judging a message reads beside its version: the reader's member and the member's cards by name, whose agent's
-// id and repo confirm from's. Nil cards confirm no name or repo.
+// id and repo confirm from's. Nil cards confirm no name or repo, and a card that could not be read leaves the message
+// unjudged.
 type agentMessageJudge struct {
 	authority AgentsAuthority
 	memberId  Id
-	card      func(name AgentName) *AgentCard
+	card      func(name AgentName) (*AgentCard, error)
 	// Whether repoId is memberId's agent repo labeled agent/<name> (AgentsClient.AgentRepoLabeled), the check of
 	// another member's from.repo; nil confirms none.
 	labeled func(memberId Id, name AgentName, repoId Id) bool
@@ -98,7 +99,7 @@ type agentMessageJudge struct {
 
 // The verdict on message, written by signer under provenance (see the file header): its class from the provenance
 // alone, and whether from holds.
-func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenance *EvsPushProvenance) *AgentMessageTrust {
+func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenance *EvsPushProvenance) (*AgentMessageTrust, error) {
 	trust := &AgentMessageTrust{Class: AgentMessageTrustUntrusted, Sender: AgentMessageSender{SidecarId: signer}}
 	signerMember, found := self.authority.MemberOf(signer)
 	if found {
@@ -117,16 +118,16 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 		// a notice from a device of the agent's member or the agent's own sidecar, both the member's: else ignored
 		if message.Kind != AgentMessageKindSupport || !found || signerMember != self.memberId {
 			trust.Class = AgentMessageTrustRefused
-			return trust
+			return trust, nil
 		}
 		trust.Class, trust.FromVerified = AgentMessageTrustSupport, true
-		return trust
+		return trust, nil
 	case from.Person:
 		trust.FromVerified = found && from.MemberId == signerMember && trust.Sender.AgentId == nil
 		if trust.FromVerified && untaintedOnMemberDevice && from.MemberId == self.memberId {
 			trust.Class = AgentMessageTrustPerson
 		}
-		return trust
+		return trust, nil
 	}
 	memberHolds := found && from.MemberId == signerMember
 	sidecarHolds := from.SidecarId == signer
@@ -135,7 +136,11 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 	switch {
 	case !memberHolds || !agentHolds:
 	case from.MemberId == self.memberId && self.card != nil:
-		if card := self.card(from.Name); card != nil && !card.Person() && card.AgentId == from.AgentId && card.SidecarId == signer {
+		card, err := self.card(from.Name)
+		if err != nil {
+			return nil, err
+		}
+		if card != nil && !card.Person() && card.AgentId == from.AgentId && card.SidecarId == signer {
 			trust.Sender.Name = card.Name
 			trust.Sender.RepoId = card.AgentRepo
 			repoHolds = card.AgentRepo == from.RepoId
@@ -149,5 +154,5 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 	if trust.FromVerified && untaintedOnMemberDevice {
 		trust.Class = AgentMessageTrustMemberRun
 	}
-	return trust
+	return trust, nil
 }

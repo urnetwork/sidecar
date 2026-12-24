@@ -409,20 +409,31 @@ func TestAttachedStartLandedUndelivered(t *testing.T) {
 }
 
 // A device's repo whose store answers for everything but the agents' cards, as
-// where it went away halfway through a read.
+// where it went away halfway through a read, or answers for only part of each
+// card's versions.
 type testAttachedNoCardsRepo struct {
 	AgentsRepoAccess
+	withheld bool
 }
 
 func (self *testAttachedNoCardsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-	if strings.HasPrefix(args.Path, agentCardDirectory) {
+	if !strings.HasPrefix(args.Path, agentCardDirectory) {
+		return self.AgentsRepoAccess.History(ctx, args)
+	}
+	if !self.withheld {
 		return nil, errTestAttachedOffline
 	}
-	return self.AgentsRepoAccess.History(ctx, args)
+	history, err := self.AgentsRepoAccess.History(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	part := *history
+	part.Whole = false
+	return &part, nil
 }
 
 func (self *testAttachedNoCardsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
-	if strings.HasPrefix(args.Path, agentCardDirectory) {
+	if !self.withheld && strings.HasPrefix(args.Path, agentCardDirectory) {
 		return nil, errTestAttachedOffline
 	}
 	return self.AgentsRepoAccess.List(ctx, args)
@@ -493,11 +504,16 @@ func TestAttachedWaitingTaskKeptPastAStaleRead(t *testing.T) {
 			}
 			continue
 		}
-		clock.Advance(d.local.agents.settings.Attached.WatchTimeout)
-		cards(0)
+		// the store answers again, and the cards are withheld
+		d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: true}
+		}
 		held := d.session.tasks[d.sent.Message.Thread]
-		if task, err := d.host.begin(t.Context(), d.local, d.session, held); task != nil || !errors.Is(err, errAttachedStale) || len(d.session.tasks) != 0 {
-			t.Fatalf("a thread that stays unverified left %d runs, %+v, %v", len(d.session.tasks), task, err)
+		for _, left := range []int{1, 0} {
+			if task, err := d.host.begin(t.Context(), d.local, d.session, held); task != nil || !errors.Is(err, errAttachedStale) || len(d.session.tasks) != left {
+				t.Fatalf("a thread that stays unverified left %d runs, want %d, %+v, %v", len(d.session.tasks), left, task, err)
+			}
+			clock.Advance(d.local.agents.settings.Attached.WatchTimeout)
 		}
 	}
 }
@@ -506,7 +522,7 @@ func TestAttachedWaitingTaskKeptPastAStaleRead(t *testing.T) {
 // and told once it can be, or by the session's end. The turns after it answer for
 // nothing. A result longer than a message holds is cut to fit.
 func TestAttachedResultKeptUntilTold(t *testing.T) {
-	for _, away := range []string{"writes", "reads", "cards", "hook", "closed"} {
+	for _, away := range []string{"writes", "reads", "cards", "withheld", "hook", "closed"} {
 		d := newTestAttachedDispatch(t)
 		if err := d.host.publish(t.Context()); err != nil {
 			t.Fatal(err)
@@ -523,8 +539,10 @@ func TestAttachedResultKeptUntilTold(t *testing.T) {
 			d.world.writeRefused[d.world.laptop] = true
 		case "reads":
 			d.local.agents.args.Repo = func(Id) AgentsRepoAccess { return nil }
-		case "cards":
-			d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess { return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId)} }
+		case "cards", "withheld":
+			d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+				return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: away == "withheld"}
+			}
 		case "hook":
 			leave()
 		}
@@ -568,7 +586,9 @@ func TestAttachedResultKeptUntilTold(t *testing.T) {
 	clock.now = d.host.clock.Now()
 	d.host.clock = clock
 	repo := d.local.agents.args.Repo
-	d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess { return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId)} }
+	d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: true}
+	}
 	if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "the report", "done", ""); err != nil {
 		t.Fatal(err)
 	}

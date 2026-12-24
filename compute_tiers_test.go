@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 package sidecar
 
 import (
@@ -15,10 +17,10 @@ func TestComputeTierReviewSaysWhatRenews(t *testing.T) {
 		tier    ComputeTier
 		want    string
 	}{
-		{ComputePeriod{Tier: "ultra", EndMs: end}, ComputeTierPro, "Compute Pro starts when Compute Ultra renews on Jan 3, 2027"},
-		{ComputePeriod{Tier: "ultra", EndMs: end}, ComputeTierUltra, "Compute Ultra renews on Jan 3, 2027"},
-		{ComputePeriod{Tier: "pro", EndMs: end}, ComputeTierUltra, ""},
-		{ComputePeriod{}, ComputeTierMini, ""},
+		{current: ComputePeriod{Tier: "ultra", EndMs: end}, tier: ComputeTierPro, want: "Compute Pro starts when Compute Ultra renews on Jan 3, 2027"},
+		{current: ComputePeriod{Tier: "ultra", EndMs: end}, tier: ComputeTierUltra, want: "Compute Ultra renews on Jan 3, 2027"},
+		{current: ComputePeriod{Tier: "pro", EndMs: end}, tier: ComputeTierUltra, want: ""},
+		{current: ComputePeriod{}, tier: ComputeTierMini, want: ""},
 	} {
 		review := &ComputeTierReview{Current: c.current, Tier: c.tier}
 		if got := review.RenewalLine(); got != c.want {

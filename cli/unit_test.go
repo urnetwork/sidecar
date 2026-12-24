@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/docopt/docopt-go"
 )
 
 // Rewrites testdata/unit's golden files from the code, for a reviewed change to a unit.
@@ -266,6 +268,33 @@ func TestUnitNamesAreChecked(t *testing.T) {
 		text := string(plan.content) + strings.Join(plan.install[0], " ")
 		if !strings.Contains(text, "--unit") || !strings.Contains(text, "work") {
 			t.Errorf("%s: the unit does not run ur daemon --instance work --unit", env.goos)
+		}
+	}
+}
+
+// Only the daemon a unit runs says of itself that it is always on, which lets its device keep an enclave (DESIGN-COMPUTE
+// §11.7): not one a ur spawned or a person started, nor an ephemeral one, whose device is reaped when it goes away.
+func TestOnlyAUnitsDaemonIsAlwaysOn(t *testing.T) {
+	for _, step := range []struct {
+		args     []string
+		alwaysOn bool
+	}{
+		{args: unitDaemonArguments(testUnitExecutable("linux"), "work")[1:], alwaysOn: true},
+		{args: []string{"daemon", "--instance", "work", "--auto-spawned"}},
+		{args: []string{"daemon", "--instance", "work"}},
+		{args: []string{"daemon", "--instance", "work", "--unit", "--ephemeral"}},
+	} {
+		args, _, err := takeInstanceFlag(step.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
+		options, err := parseUrCommandUsage(parser, urCommands["daemon"].usage, args)
+		if err != nil {
+			t.Fatalf("ur daemon's usage refuses %q: %v", step.args, err)
+		}
+		if alwaysOn := urDaemonAlwaysOn(options); alwaysOn != step.alwaysOn {
+			t.Errorf("%q is always on: %t", step.args, alwaysOn)
 		}
 	}
 }
