@@ -473,6 +473,9 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		row := &ProgramListSchedule{ProgramId: id, ScheduleId: &scheduleId, Trigger: body.GetTrigger(), Zone: body.GetZone(),
 			Runner: recordIdOf(body.GetRunnerSidecarId()).String(), LastOutcome: body.GetLastOutcome(),
 			CatchUpMinutes: body.GetCatchUpMinutes(), PauseLimitMinutes: body.GetPauseLimitMinutes()}
+		if 0 < body.GetLastTimeMillis() {
+			row.LastTime = time.UnixMilli(body.GetLastTimeMillis()).UTC()
+		}
 		switch body.GetState() {
 		case programScheduleStateOff:
 			row.State = "off"
