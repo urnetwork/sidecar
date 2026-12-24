@@ -293,6 +293,19 @@ var testUnlockKinds = map[SidecarActionKind]bool{
 	SidecarActionDeliveryReview:         true,
 	// one plan alone: TestUnlockTakesOneFinishAndNoStandingOne
 	SidecarActionThreadsFinish: false,
+	// a repository's use lasts, and each push to it is asked for by itself
+	SidecarActionGitRepositoryUse: false,
+	SidecarActionGitPush:          true,
+}
+
+// A push of updates to one repository, as its request carries it.
+func testUnlockPush(t *testing.T, updates ...GitHostRefUpdate) *protocol.CanonicalAction {
+	t.Helper()
+	stored, err := NewGitPushAction(&GitHostPush{Repository: "github.com/acme/site", Updates: updates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored.Action
 }
 
 // Every kind that has a row, and every kind this build names, is judged one way or the other.
@@ -307,7 +320,11 @@ func TestUnlockJudgesEveryKindOfAction(t *testing.T) {
 		if takes != (err == nil) || err != nil && !errors.Is(err, ErrApprovalUnlockLasting) {
 			t.Errorf("kind %d: %v, want taken %t", kind, err, takes)
 		}
-		if act := approvalUnlockAct(&protocol.CanonicalAction{Kind: uint32(kind), Recipients: []string{"dana@example.com"}}); takes && act == "" {
+		action := &protocol.CanonicalAction{Kind: uint32(kind), Recipients: []string{"dana@example.com"}}
+		if kind == SidecarActionGitPush {
+			action = testUnlockPush(t, GitHostRefUpdate{Ref: "refs/heads/main", New: strings.Repeat("2", 40)})
+		}
+		if act := approvalUnlockAct(action); takes && act == "" {
 			t.Errorf("kind %d has no words for a prompt", kind)
 		}
 		if err := approvalUnlockTakes(&StoredCanonicalAction{Action: &protocol.CanonicalAction{Kind: uint32(kind), Scope: true}}, NewId()); !errors.Is(err, ErrApprovalUnlockLasting) {
@@ -588,6 +605,28 @@ func TestUnlockActSaysWhatIsDone(t *testing.T) {
 		if act := approvalUnlockAct(send); act != want {
 			t.Errorf("%q, want %q", act, want)
 		}
+	}
+	// a push says the worst it does first, whichever of its refs does it
+	first, second := strings.Repeat("1", 40), strings.Repeat("2", 40)
+	tag := func(name string, from string, to string) GitHostRefUpdate {
+		return GitHostRefUpdate{Ref: "refs/tags/" + name, Old: from, New: to}
+	}
+	for want, action := range map[string]*protocol.CanonicalAction{
+		"push the branch fix/login at github.com/acme/site":           testUnlockPush(t, GitHostRefUpdate{Ref: "refs/heads/fix/login", New: second}),
+		"push to the branch main at github.com/acme/site":             testUnlockPush(t, GitHostRefUpdate{Ref: "refs/heads/main", Old: first, New: second}),
+		"replace commits on the branch main at github.com/acme/site":  testUnlockPush(t, GitHostRefUpdate{Ref: "refs/heads/main", Old: first, New: second, ReplacedCount: 2}),
+		"delete the branch main at github.com/acme/site":              testUnlockPush(t, GitHostRefUpdate{Ref: "refs/heads/main", Old: first}),
+		"push the tag v1 and change 1 more at github.com/acme/site":   testUnlockPush(t, tag("v1", "", second), tag("v2", "", second)),
+		"move the tag v2 and change 1 more at github.com/acme/site":   testUnlockPush(t, tag("v1", "", second), tag("v2", first, second)),
+		"delete the tag v3 and change 2 more at github.com/acme/site": testUnlockPush(t, tag("v1", "", second), tag("v2", first, second), tag("v3", first, "")),
+		`push the branch "main,now" at github.com/acme/site`:          testUnlockPush(t, GitHostRefUpdate{Ref: "refs/heads/main,now", New: second}),
+	} {
+		if act := approvalUnlockAct(action); act != want {
+			t.Errorf("%q, want %q", act, want)
+		}
+	}
+	if act := approvalUnlockAct(&protocol.CanonicalAction{Kind: uint32(SidecarActionGitPush)}); act != "" {
+		t.Errorf("a push that doesn't read: %q", act)
 	}
 	if act := approvalUnlockAct(mail()); act != "" {
 		t.Errorf("mail to nobody: %q", act)

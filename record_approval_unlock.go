@@ -389,8 +389,42 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 		return "send what an agent made, though its review failed"
 	case SidecarActionThreadsFinish:
 		return "finish the open work that one plan shows"
+	case SidecarActionGitPush:
+		push, err := parseGitPush(action.GetDeviceAction())
+		if err != nil {
+			return ""
+		}
+		return approvalUnlockPush(push)
 	}
 	return ""
+}
+
+// What a push does at its worst, to which branch or tag of which repository on which host, and how many more refs it
+// changes there: a deletion before a replaced commit, that before a moved tag, and what only adds last.
+func approvalUnlockPush(push *GitHostPush) string {
+	var worst *GitHostRefUpdate
+	act := ""
+	for _, does := range []struct{ change, act string }{
+		{ApprovalWordRefDeletes, "delete"}, {ApprovalWordRefReplaces, "replace commits on"}, {ApprovalWordRefMoves, "move"},
+		{ApprovalWordRefAdds, "push to"}, {ApprovalWordRefNew, "push"},
+	} {
+		if i := slices.IndexFunc(push.Updates, func(update GitHostRefUpdate) bool { return update.change() == does.change }); worst == nil && 0 <= i {
+			worst, act = &push.Updates[i], does.act
+		}
+	}
+	if worst == nil {
+		return ""
+	}
+	ref := ""
+	if tag, ok := strings.CutPrefix(worst.Ref, gitHostTagPrefix); ok {
+		ref = "the tag " + approvalUnlockName(tag)
+	} else {
+		ref = "the branch " + approvalUnlockName(strings.TrimPrefix(worst.Ref, gitHostBranchPrefix))
+	}
+	if more := len(push.Updates) - 1; 0 < more {
+		ref += " and change " + strconv.Itoa(more) + " more"
+	}
+	return act + " " + ref + " at " + approvalUnlockName(push.Repository)
 }
 
 // approvalUnlockAct of a send that a tainted run asks for.

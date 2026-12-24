@@ -20349,8 +20349,9 @@ refused      before any prompt: a caller that is an agent, a container, below a 
              same limits as a login's password has
 one act      alias_create without a group, alias_delete, dns_set, dns_delete, mail_send, restore, enclave_create,
              enclave_delete, fetch_unlisted_url, tainted_send, calendar_write, service_write, support_send,
-             mail_unsubscribe, delivery_review, and threads_finish for one Finish. A template, a schedule, a
-             standing Finish, reach, a share, an invite, a publish, an egress change, an agent's configuration
+             mail_unsubscribe, delivery_review, git_push, and threads_finish for one Finish. A push says the
+             worst it does: deletes, replaces commits, moves a tag, else pushes. A template, a schedule, a
+             standing Finish, an agent's use of a git repository, reach, a share, an invite, a publish, an egress change, an agent's configuration
              and a budget are refused: an unlock never gives a lasting permission. A new kind is refused until
              this list names it
 exception    the listen for this device's own mail, smtp/25/mx or a scope's beneath it (owner decisions 1151,

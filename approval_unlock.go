@@ -44,7 +44,8 @@ var ErrApprovalUnlockLasting = errors.New("the computer's own unlock approves on
 // The acts an unlock approves, each over once it ran. A kind that is not here is refused, a new one too until somebody
 // judged it. Not here, for what they leave standing: publish, forward, expose, a change to what this device lets out,
 // an invite, a share, a write to what agents are configured by, an access request, mail to a server nobody can
-// authenticate, an enclave's direct egress, a raised budget, a shared program and a schedule. Nor a payment, which no
+// authenticate, an enclave's direct egress, a raised budget, a shared program, a schedule and an agent's use of a git
+// repository, which each push to it is asked for besides. Nor a payment, which no
 // request carries yet, so that nothing says what a prompt for one would name.
 var approvalUnlockKinds = []SidecarActionKind{
 	SidecarActionAliasCreate,
@@ -62,6 +63,7 @@ var approvalUnlockKinds = []SidecarActionKind{
 	SidecarActionSupportSend,
 	SidecarActionMailUnsubscribe,
 	SidecarActionDeliveryReview,
+	SidecarActionGitPush,
 }
 
 // Whether a person decided on channel for one action: on another device, with a presence key or by the asking computer's
