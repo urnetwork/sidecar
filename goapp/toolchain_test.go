@@ -93,7 +93,7 @@ func (self *nodeToolRunner) RunTool(ctx context.Context, call *ToolCall) (*ToolR
 			return nil, err
 		}
 	}
-	command := exec.CommandContext(ctx, "node", slices.Concat([]string{"testdata/tool.mjs", filepath.Join(self.directory, filepath.FromSlash(self.toolchain.Manifest.WasmTool.File)), callDirectory}, call.Arguments)...)
+	command := exec.CommandContext(ctx, "node", slices.Concat([]string{"--disable-warning=ExperimentalWarning", "testdata/tool.mjs", filepath.Join(self.directory, filepath.FromSlash(self.toolchain.Manifest.WasmTool.File)), callDirectory}, call.Arguments)...)
 	stdout, stderr := bytes.Buffer{}, bytes.Buffer{}
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil && !errors.As(err, new(*exec.ExitError)) {
@@ -123,7 +123,7 @@ func runFile(t *testing.T, file []byte, directory string) (string, string, int) 
 	if err := os.WriteFile(path, file, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "node", "testdata/host.mjs", path, directory)
+	command := exec.CommandContext(t.Context(), "node", "--disable-warning=ExperimentalWarning", "testdata/host.mjs", path, directory)
 	stdout, stderr := bytes.Buffer{}, bytes.Buffer{}
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil && !errors.As(err, new(*exec.ExitError)) {
@@ -231,6 +231,42 @@ func TestGoAppsWait(t *testing.T) {
 	stdout, stderr, code := runFile(t, result.File, t.TempDir())
 	if code != 0 || !strings.HasSuffix(stdout, "ok all\nok deferred\n") || strings.Contains(stdout, "FAIL") {
 		t.Errorf("it ended with %d\n%s%s", code, stdout, stderr)
+	}
+}
+
+// The ur package that the library carries, from a built file: calls at once and in turn, one given up, and http.Serve on a
+// published name (WASM-10; §58.5). testdata/bridge says which.
+func TestGoAppsUseTheBridge(t *testing.T) {
+	main, err := os.ReadFile("testdata/bridge/main.go.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := buildWith(t, nativeRunner(t), fstest.MapFS{"main.go": {Data: main}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := runFile(t, result.File, t.TempDir())
+	want := `bridge desk true 1
+no file: true true
+written: 1 <nil>
+on an old version: true
+given up: true
+at once: 200 200 <nil>
+published: https://notes.home.example members
+HTTP/1.1 200 OK
+Content-Length: 13
+Content-Type: text/plain; charset=utf-8
+Connection: close
+
+GET /all: one
+stopped: true
+`
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("it ended with %d\n%s%swant\n%s", code, stdout, stderr, want)
+	}
+	// what it never calls, mail, isn't in the file
+	if areas, err := AppAreas(result.File); err != nil || !slices.Equal(areas, []string{"ur.app", "ur.evs", "ur.tls"}) {
+		t.Errorf("areas %v, %v", areas, err)
 	}
 }
 

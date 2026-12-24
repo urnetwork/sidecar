@@ -48,6 +48,6 @@ engine:
 
 go-apps:
 	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain build \
-		-native "$(subst $(space),$(comma),$(strip $(TARGETS)))" -bridge "$(if $(wildcard $(GO_APPS_ROOT)/ur/ur.go),ur)" -out "$(abspath $(OUT))/go-apps"
+		-native "$(subst $(space),$(comma),$(strip $(TARGETS)))" -bridge ur -out "$(abspath $(OUT))/go-apps"
 	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain pack \
 		-toolchain "$(abspath $(OUT))/go-apps" -out "$(abspath $(OUT))"

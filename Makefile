@@ -75,14 +75,12 @@ index-vectors:
 
 # What apps build Go apps with (DESIGN-COMPUTE §58.3, §58.10): Go's compiler and linker as one program, natively for
 # GO_APPS_NATIVE's desktops and as wasm, with the standard library, in the new folder GO_APPS_TOOLCHAIN. gotoolchain
-# holds what it made to cmd/gotoolchain/toolchain.sum. GO_APPS_BRIDGE names the folder of the ur package that Go apps
-# call sidecar with.
+# holds what it made to cmd/gotoolchain/toolchain.sum. The library has ur/, the package that Go apps call sidecar with.
 GO_APPS_TOOLCHAIN ?= $(CURDIR)/build/go-apps
 GO_APPS_NATIVE ?= $(shell $(GO) env GOHOSTOS)/$(shell $(GO) env GOHOSTARCH)
-GO_APPS_BRIDGE ?=
 
 go-apps-toolchain:
-	$(GO) run ./cmd/gotoolchain build -native "$(GO_APPS_NATIVE)" -bridge "$(GO_APPS_BRIDGE)" -out "$(GO_APPS_TOOLCHAIN)"
+	$(GO) run ./cmd/gotoolchain build -native "$(GO_APPS_NATIVE)" -bridge ur -out "$(GO_APPS_TOOLCHAIN)"
 
 # goapp's tests with that toolchain: the native and the wasm compiler give the same file (WASM-3), and Go apps run,
 # wait and end as in Go (WASM-10). They need node 22, whose wasi module stands in for a web view's host, and minutes of
