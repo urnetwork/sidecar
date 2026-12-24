@@ -44,13 +44,17 @@ type testSearchRemoteTransport struct {
 	foregroundNow chan struct{}
 	asks          func(indexerId Id) bool
 	seen          map[Id]time.Time
+	// whether an indexer's standing Hello shows bit 0; none stands for one not in it
+	shows map[Id]bool
+	// the next call's own Hello lacks bit 0, and stands
+	lacks map[Id]bool
 }
 
 func newTestSearchRemoteTransport(requester testConfigDevice) *testSearchRemoteTransport {
 	return &testSearchRemoteTransport{
 		requester: requester, servers: map[Id]*testSearchRemoteServer{}, dead: map[Id]bool{}, gates: map[Id]chan struct{}{},
 		dropFirst: map[Id]int{}, called: make(chan struct{}), namedNow: make(chan struct{}), foregroundNow: make(chan struct{}),
-		seen: map[Id]time.Time{},
+		seen: map[Id]time.Time{}, shows: map[Id]bool{}, lacks: map[Id]bool{},
 	}
 }
 
@@ -68,12 +72,19 @@ func (self *testSearchRemoteTransport) Call(ctx context.Context, indexerId Id, b
 		self.calls = append(self.calls, testSearchRemoteCall{indexerId: indexerId, request: request})
 		close(self.called)
 		self.called = make(chan struct{})
+		if self.lacks[indexerId] {
+			delete(self.lacks, indexerId)
+			self.shows[indexerId] = false
+		}
 		drop := 0 < self.dropFirst[indexerId] && 0 < request.GetPage()
 		if drop {
 			self.dropFirst[indexerId] -= 1
 		}
 		return self.servers[indexerId], self.dead[indexerId], self.gates[indexerId], drop
 	}()
+	if serves, standing := self.Peer(indexerId); standing && !serves {
+		return nil, errSearchRemoteNotServed
+	}
 	if dead || server == nil || drop {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -91,7 +102,27 @@ func (self *testSearchRemoteTransport) Call(ctx context.Context, indexerId Id, b
 }
 
 func (self *testSearchRemoteTransport) Peer(indexerId Id) (bool, bool) {
-	return false, false
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	serves, standing := self.shows[indexerId]
+	return serves, standing
+}
+
+// Makes the Hello that indexerId's next call runs lack bit 0.
+func (self *testSearchRemoteTransport) lacksNext(indexerId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lacks[indexerId] = true
+}
+
+// Makes indexerId's standing Hello show bit 0 or lack it; standing false ends it.
+func (self *testSearchRemoteTransport) show(indexerId Id, serves bool, standing bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.shows, indexerId)
+	if standing {
+		self.shows[indexerId] = serves
+	}
 }
 
 func (self *testSearchRemoteTransport) SeenSince(indexerId Id, at time.Time) bool {

@@ -8,7 +8,8 @@
 //
 // Before the first request to an indexer its Hello stands (Subprotocol.EnsureHello, which checks §6.4's identity binding
 // and admission), and the HelloResult must name the indexer's sidecar_id and set bit 0; a failure of either is
-// errSearchRemoteAuth, which alarms and drops the indexer until its row or designation changes (§11.14's auth row). The
+// errSearchRemoteAuth, which alarms and drops the indexer until its admission changes (§11.14's auth row; one
+// that lacks bit 0, errSearchRemoteNotServed, only while its Hello stands). The
 // SEARCH itself rides Subprotocol.Call, which keeps SEARCH's one size and timeout and never sends a Cancel. The pair's
 // contracts are accounted like any peer's: nothing here marks the pair or keeps it warm (owner decision 609).
 
@@ -126,8 +127,11 @@ func (self *searchRemoteSubprotocolTransport) Call(ctx context.Context, indexerI
 		return nil, fmt.Errorf("%w: %w", errSearchRemoteAuth, err)
 	}
 	peer, ok := self.subprotocol.PeerIdentity(Id(clientId))
-	if !ok || peer.SidecarId != indexerId || peer.Features&SubprotocolFeatureServesSearch == 0 {
+	if !ok || peer.SidecarId != indexerId {
 		return nil, errSearchRemoteAuth
+	}
+	if peer.Features&SubprotocolFeatureServesSearch == 0 {
+		return nil, errSearchRemoteNotServed
 	}
 	// Resolving a binding and authenticating a new Hello can span a revocation or a changed notice.
 	if !allowed() {

@@ -16578,7 +16578,8 @@ eligible  eligible(d, R, p), which each side evaluates in its own newest verifie
           SERVED_TEXT (DESIGN-DETAILS.md section 7, 7.2.2)
 auth      the phone checks d's IndexerSet, admission and consent evidence in its own config (owner decision 6) and,
           before the first request, §6.4's identity binding with HelloResult's bit 0, a failure alarming and
-          dropping d until its admission changes; each reply's coverage carries the (v, C_v) its cursor pinned,
+          dropping d until its admission changes, or, where only bit 0 was missing, until that Hello ends, so an
+          updated d is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
           matched at the phone's own version (else §6.4's FORK alarm) or at its next sync, never prompting a read
 order     the first two own search indexers asked at once, for the repos each may answer (first the one that
           answered last within 10 min, then by rendezvous hash of the two sidecar_ids, the first 8 bytes of
@@ -25110,6 +25111,11 @@ type SidecarSearchProgress struct { // json in the C ABI and js
 	Remote                           string          // "" | notice | asking | answered | partial | fallback | off
 	RemoteBy                         *SidecarIndexer // the indexer asked, or the one a notice names
 	FallbackReason                   string          // "" | none | offline | busy | refused | unreachable | off | notice
+	Excluded                         *SidecarSearchExclusionList // the repos and refs left out; nil for none
+}
+type SidecarSearchExclusion struct { // json in the C ABI and js
+	RepoId, RefId *Id    // RefId nil: the whole repo
+	Reason        string // no_index | deposit_only | consent_pending | index_off | unbuilt | receipt | update
 }
 type SidecarSearchStatus struct { // json in the C ABI and js
 	IndexOn, FormatSupported                 bool

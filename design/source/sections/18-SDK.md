@@ -958,6 +958,11 @@ type SidecarSearchProgress struct { // json in the C ABI and js
 	Remote                           string          // "" | notice | asking | answered | partial | fallback | off
 	RemoteBy                         *SidecarIndexer // the indexer asked, or the one a notice names
 	FallbackReason                   string          // "" | none | offline | busy | refused | unreachable | off | notice
+	Excluded                         *SidecarSearchExclusionList // the repos and refs left out; nil for none
+}
+type SidecarSearchExclusion struct { // json in the C ABI and js
+	RepoId, RefId *Id    // RefId nil: the whole repo
+	Reason        string // no_index | deposit_only | consent_pending | index_off | unbuilt | receipt | update
 }
 type SidecarSearchStatus struct { // json in the C ABI and js
 	IndexOn, FormatSupported                 bool
