@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // The first key of a repo on a device that was given the repo a moment ago (§10's KF2, §11.11's first key row): another
 // device delivers it seconds after the log names this one, so what a person starts in those seconds, a mount, a git
 // session, a chat (harness_instructions.go) or a file they open or save in an app, waits for the key rather than fail.

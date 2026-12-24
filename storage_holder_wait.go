@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Whether somebody waits for what a call asks of the device that holds the store (§9.9, §11.11's offline row). A
 // link to a holder that is away tries it again on a long schedule, which after a night's sleep stands at ten minutes; a
 // call marked here that finds it away has the link try soon and often instead (StorageHolderLink.Await), since the
