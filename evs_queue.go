@@ -65,13 +65,11 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"weak"
 )
 
 // The kinds of change the queue keeps (see the file header).
@@ -475,27 +473,15 @@ func (self *evsQueue) noteSent(record *evsQueueRecord) error {
 	return self.killed("sent")
 }
 
-// Each client's queue, kept beside it for its life: the client's struct is on the ios_extension legs, which link none.
-var evsQueues = struct {
-	lock   sync.Mutex
-	queues map[weak.Pointer[EvsClient]]*evsQueue
-}{queues: map[weak.Pointer[EvsClient]]*evsQueue{}}
-
-// This client's queue.
+// This client's queue, made at first use.
 func (self *EvsClient) writeQueue() *evsQueue {
-	key := weak.Make(self)
-	evsQueues.lock.Lock()
-	defer evsQueues.lock.Unlock()
-	if queue := evsQueues.queues[key]; queue != nil {
-		return queue
+	self.partsLock.Lock()
+	defer self.partsLock.Unlock()
+	queue, ok := self.queue.(*evsQueue)
+	if !ok {
+		queue = &evsQueue{client: self, wake: make(chan struct{}, 1)}
+		self.queue = queue
 	}
-	queue := &evsQueue{client: self, wake: make(chan struct{}, 1)}
-	evsQueues.queues[key] = queue
-	runtime.AddCleanup(self, func(key weak.Pointer[EvsClient]) {
-		evsQueues.lock.Lock()
-		defer evsQueues.lock.Unlock()
-		delete(evsQueues.queues, key)
-	}, key)
 	return queue
 }
 
