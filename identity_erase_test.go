@@ -189,6 +189,8 @@ func TestErasingOneOfTwoNetworksLeavesTheOtherRunning(t *testing.T) {
 	if _, err := second.AddComponent(store); err != nil {
 		t.Fatal(err)
 	}
+	// a Sidecar reads as locked until its first pass
+	awaitSidecarStatus(t, second, atStatus(SidecarStateUnenrolled, 0))
 	if err := second.Enroll(t.Context(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}); err != nil {
 		t.Fatal(err)
 	}
