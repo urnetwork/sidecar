@@ -15,7 +15,19 @@ TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windo
 # windows, beside that target's ur.
 ENGINE_TARGETS ?= darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 
-.PHONY: build engine
+# What apps build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain in
+# <directory>/go-apps, a folder that isn't there yet, which the phones' apps and ur.io take go-tool.wasm and the library
+# from. Then it lands the compiler at <directory>/<os>/<arch>/ur-go-tool, .exe on windows, beside that target's ur, and
+# the library at <directory>/ur-go-library.zip, the same file for every target: a release has both beside ur, the tool
+# signed as ur-engine is. The folder also has go-build.wasm, the driver as a program for ur.io (cmd/goappbuild). All of it
+# comes from the pinned Go release, ur/ and goapp/, and what is Go's own is held to toolchain.sum. The root module is
+# above this one in development and in v2026/ beside it on a release branch (§4.9).
+GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
+comma := ,
+empty :=
+space := $(empty) $(empty)
+
+.PHONY: build engine go-apps
 
 build:
 	@set -e; for target in $(TARGETS); do \
@@ -34,3 +46,10 @@ engine:
 		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOEXPERIMENT=greenteagc \
 			$(GO) build -trimpath -tags ur_engine -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-engine$$suffix" ./ur-engine ; \
 	done
+
+go-apps:
+	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain build \
+		-native "$(subst $(space),$(comma),$(strip $(TARGETS)))" -bridge ur -driver cmd/goappbuild \
+		-out "$(abspath $(OUT))/go-apps"
+	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain pack \
+		-toolchain "$(abspath $(OUT))/go-apps" -out "$(abspath $(OUT))"

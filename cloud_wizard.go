@@ -31,12 +31,14 @@
 // person's cloud bills the stack. Delete refuses CLOUD_HOLDS_STORE while the VM's sidecar holds the network's store,
 // unless the person confirmed deleting it, and CLOUD_REVOKE_FIRST while the VM's sidecar is still admitted: the
 // device's revocation, which ends what the sidecar could reach, runs before the VM and its disk are deleted. Share
-// refuses CLOUD_NOT_SHARED: v1 shares no credential between devices (QD-1670), each device signs in itself.
+// refuses CLOUD_NOT_SHARED: v1 shares no credential between devices (QD-1670), each device signs in itself. A server
+// that only a removed device's record names is cloud_claim.go's.
 
 package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -110,6 +112,8 @@ type CloudWizard struct {
 	creates map[Id]cloudCreateProgress
 	// the setup sign-ins open, by id
 	signIns map[Id]*CloudSignInStart
+	// the claimed servers whose confirmed delete hasn't ended, by stack (cloud_claim.go)
+	begunDeletes map[Id]*CloudStackFacts
 	// the enclave creates' verified passes, admissions and sealed settings, by stack (cloud_enclave_create.go)
 	enclaveRuns map[Id]*cloudEnclaveRun
 	// The current personal disclosure at approval and provisioning.
@@ -148,7 +152,7 @@ func newCloudWizard(args *CloudWizardArgs, network cloudWizardNetwork) (*CloudWi
 	}
 	return &CloudWizard{
 		args: &copied, settings: settings, network: network, createGate: make(chan struct{}, 1),
-		creates: map[Id]cloudCreateProgress{}, signIns: map[Id]*CloudSignInStart{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
+		creates: map[Id]cloudCreateProgress{}, signIns: map[Id]*CloudSignInStart{}, begunDeletes: map[Id]*CloudStackFacts{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
 		enclaveDisclosure: func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
 			check, err := copied.Sidecar.ComputeDisclosureCheck()
 			if err != nil {
@@ -370,8 +374,8 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		if read, err = self.args.Stacks.Read(ctx, *params.StackId); err != nil {
 			return nil, err
 		}
-		if read.Record == nil {
-			return nil, cloudRefusal(CloudCodeUnknownStack, "no such stack")
+		if err := read.absent(); err != nil {
+			return nil, err
 		}
 		// an enclave's provisioning is retried from the start, never resumed on another device (QD-1669)
 		if read.Record.CreatorSidecarId != selfId {
@@ -447,37 +451,6 @@ func (self *CloudWizard) keepPartial(ctx context.Context, read *CloudStackRead, 
 		return read, nil
 	}
 	return self.args.Stacks.Write(ctx, read, record)
-}
-
-// A copy of record that shares nothing with it.
-func cloneCloudStackRecord(record *CloudStackRecord) *CloudStackRecord {
-	copied := *record
-	copied.Services = slices.Clone(record.Services)
-	copied.Devices = slices.Clone(record.Devices)
-	if record.Resources != nil {
-		resources := *record.Resources
-		resources.Names = map[string]string{}
-		for role, name := range record.Resources.Names {
-			resources.Names[role] = name
-		}
-		copied.Resources = &resources
-	}
-	if record.SidecarId != nil {
-		id := *record.SidecarId
-		copied.SidecarId = &id
-	}
-	if record.ApprovalId != nil {
-		id := *record.ApprovalId
-		copied.ApprovalId = &id
-	}
-	if record.EnclaveId != nil {
-		id := *record.EnclaveId
-		copied.EnclaveId = &id
-	}
-	copied.Bootstrap = bytes.Clone(record.Bootstrap)
-	copied.Nonce = bytes.Clone(record.Nonce)
-	copied.EnclaveAction = bytes.Clone(record.EnclaveAction)
-	return &copied
 }
 
 // Whether two records encode to the same bytes.
@@ -773,6 +746,8 @@ type CloudStackStatus struct {
 	Deleted bool              `json:"deleted,omitempty"`
 	Code    string            `json:"code,omitempty"`
 	Message string            `json:"message,omitempty"`
+	// In place of a record, with CLOUD_UNCHECKED: what a device wrote that counts no longer (cloud_claim.go).
+	Claim *CloudStackClaim `json:"claim,omitempty"`
 }
 
 // The stack's record and the VM's state.
@@ -790,8 +765,8 @@ func (self *CloudWizard) readStack(ctx context.Context, stackId Id) (*CloudStack
 	if err != nil {
 		return nil, nil, err
 	}
-	if read.Record == nil {
-		return nil, nil, cloudRefusal(CloudCodeUnknownStack, "no such stack")
+	if err := read.absent(); err != nil {
+		return nil, nil, err
 	}
 	adapter, _, err := self.adapter(read.Record.Cloud)
 	if err != nil {
@@ -893,17 +868,25 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 			return err
 		}
 	}
-	if err := self.args.Keyring.Delete(stackId); err != nil {
+	return self.dropStack(ctx, read)
+}
+
+// Takes away this device's key, CA and credential for the stack read names, then its record.
+func (self *CloudWizard) dropStack(ctx context.Context, read *CloudStackRead) error {
+	if err := self.args.Keyring.Delete(read.StackId); err != nil {
 		return err
 	}
-	if err := self.args.Credentials.Delete(stackId); err != nil {
+	if err := self.args.Credentials.Delete(read.StackId); err != nil {
 		return err
 	}
-	if _, err = self.args.Stacks.Write(ctx, read, nil); err != nil {
-		return err
+	// a file that a device already took away isn't there to remove
+	if !read.isRemoved {
+		if _, err := self.args.Stacks.Write(ctx, read, nil); err != nil {
+			return err
+		}
 	}
-	self.dropEnclaveRun(stackId)
-	self.setCreateProgress(stackId, cloudCreateProgress{})
+	self.dropEnclaveRun(read.StackId)
+	self.setCreateProgress(read.StackId, cloudCreateProgress{})
 	return nil
 }
 
@@ -922,6 +905,15 @@ func (self *CloudWizard) signInScope(ctx context.Context, stackId Id) (*cloudSig
 	read, err := self.args.Stacks.Read(ctx, stackId)
 	if err != nil {
 		return nil, err
+	}
+	if read != nil && read.Record == nil && read.Claim != nil {
+		record := read.Claim.Record
+		scope := &cloudSignInScope{sidecarId: sidecarId, vaultId: read.vaultId, memberId: read.memberId, cloud: record.Cloud,
+			region: record.Region, claimed: true}
+		if record.Resources != nil {
+			scope.claimedAccount = record.Resources.Account
+		}
+		return scope, nil
 	}
 	if read == nil || read.Record == nil {
 		return nil, cloudRefusal(CloudCodeUnknownStack, "no such stack")
@@ -965,7 +957,13 @@ func (self *CloudWizard) SignInBegin(ctx context.Context, args *CloudSignInBegin
 		if scope, err = self.signInScope(ctx, args.StackId); err != nil {
 			return nil, err
 		}
-		if scope.account == "" && (args.Cloud == "" || args.Region == "") {
+		if scope.claimed {
+			// a claim only suggests where to look
+			scope.cloud, scope.region = cmp.Or(args.Cloud, scope.cloud), cmp.Or(args.Region, scope.region)
+			if err := self.checkClaimSignIn(scope.cloud, args.StackId); err != nil {
+				return nil, err
+			}
+		} else if scope.account == "" && (args.Cloud == "" || args.Region == "") {
 			return nil, cloudRefusal(CloudCodeInvalid, "a stopped create needs an explicit cloud and region")
 		}
 		if args.Cloud != "" && args.Cloud != scope.cloud || args.Region != "" && args.Region != scope.region {
@@ -1009,7 +1007,7 @@ func (self *CloudWizard) openSignIn(start *CloudSignInStart, cloud string, stack
 			if err != nil {
 				return err
 			}
-			if *current != *scope || !self.args.Now().Before(lapse) {
+			if !scope.stands(current) || !self.args.Now().Before(lapse) {
 				return cloudRefusal(CloudCodeSignIn, "the sign-in lapsed or the device or stack changed")
 			}
 			return ctx.Err()
@@ -1068,6 +1066,10 @@ func (self *CloudWizard) SignInEnd(ctx context.Context, signInId Id, answer stri
 	// a new stack's sign-in keeps nothing here: the adapter holds its setup until CreateStack keeps the device's
 	// credential for the stack it made (question cloud-gcp-setup-sign-in-new-stack, QD-1857)
 	if credential.StackId == (Id{}) {
+		return credential, nil
+	}
+	if start.scope != nil && start.scope.claimed && len(credential.Identifiers) == 0 {
+		// the adapter holds the person's sign-in, and this device keeps none of its own
 		return credential, nil
 	}
 	if err := start.checkScope(ctx); err != nil {

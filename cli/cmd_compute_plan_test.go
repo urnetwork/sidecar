@@ -92,7 +92,11 @@ func TestUrComputePlanPriceAndSeatsAreTheAnswers(t *testing.T) {
 	has(rows[0], "Community", "Free")
 	has(rows[1], "Pro", "Price not available")
 	has(rows[2], "Team", "$11.00 a month", "4 seats, roles and a shared balance, $7.00 a month for each further seat")
-	tiers.Plans[2].IncludedSeats, tiers.Plans[2].SeatMonthNanoUsd = 0, 0
+	tiers.Plans[2].YearNanoUsd, tiers.Plans[2].SeatYearNanoUsd = 88_000_000_000, 56_000_000_000
+	has(lines()[2], "Team", "$11.00 a month or $88.00 a year", "$7.00 a month or $56.00 a year for each further seat")
+	tiers.Plans[2].SeatMonthNanoUsd = 0
+	has(lines()[2], "4 seats, roles and a shared balance, $56.00 a year for each further seat")
+	tiers.Plans[2].IncludedSeats, tiers.Plans[2].SeatYearNanoUsd = 0, 0
 	if row := lines()[2]; strings.Contains(strings.ToLower(row), "seat") {
 		t.Errorf("seats the answer lacks: %q", row)
 	}

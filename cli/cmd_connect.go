@@ -51,7 +51,7 @@ func runUrConnect(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	replace, _ := options.Bool("--replace")
 	network, _ := options.String("--network")
 	// no client declares provider egress until `ur proxy` or a public exit exists to set it (§20.8)
-	err = enrollThroughDaemon(ctx, cli, &urEnrollParams{
+	_, err = enrollThroughDaemon(ctx, cli, &urEnrollParams{
 		AuthKey:   authKey,
 		Ephemeral: ephemeral,
 		Replace:   replace,
@@ -65,14 +65,14 @@ func runUrConnect(ctx context.Context, cli *urCli, options docopt.Opts) error {
 }
 
 // Hands an auth key to the daemon to enroll with, spawning an ephemeral daemon for an ephemeral enrollment.
-func enrollThroughDaemon(ctx context.Context, cli *urCli, params *urEnrollParams) error {
+func enrollThroughDaemon(ctx context.Context, cli *urCli, params *urEnrollParams) (*urEnrollReply, error) {
 	spawnArgs := []string{}
 	if params.Ephemeral {
 		spawnArgs = append(spawnArgs, "--ephemeral")
 	}
 	reply := &urEnrollReply{}
 	if err := cli.callDaemon(ctx, urMethodEnroll, params, true, reply, spawnArgs...); err != nil {
-		return err
+		return nil, err
 	}
 	switch {
 	case reply.NetworkId == nil:
@@ -82,5 +82,5 @@ func enrollThroughDaemon(ctx context.Context, cli *urCli, params *urEnrollParams
 	default:
 		cli.printf("enrolled in network %q (%s): generation %d\n", reply.Network, reply.NetworkId, reply.Generation)
 	}
-	return nil
+	return reply, nil
 }

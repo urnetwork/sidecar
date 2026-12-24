@@ -77,6 +77,37 @@ func (self *Sidecar) awaitWorkItem(ctx context.Context) (func(), error) {
 	return func() {}, ctx.Err()
 }
 
+// ctx, ended too once the app no longer admits work: for an admitted item that can stop anywhere and go on in a later
+// one, which then never keeps a paused app's generation. stop ends it and what follows the app for it, and is called in
+// every case. A host with no app policy gives ctx its own cancel alone.
+func (self *Sidecar) untilWorkPauses(ctx context.Context) (context.Context, context.CancelFunc) {
+	itemCtx, cancel := context.WithCancel(ctx)
+	boundary := self.workBoundaryOf()
+	if boundary == nil {
+		return itemCtx, cancel
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			_, wake := self.wakes.Get()
+			if !boundary.allowsItem() {
+				cancel()
+				return
+			}
+			select {
+			case <-itemCtx.Done():
+				return
+			case <-wake:
+			}
+		}
+	}()
+	return itemCtx, func() {
+		cancel()
+		<-done
+	}
+}
+
 // Starts the run loop on what the leg's NewSidecar built, until ctx ends or cancel. networkId is the host store's, nil
 // before enrollment. The compute components construct first, after the host's components and before the loop, so the
 // loop's end cannot race them (compute_sidecar.go; none on the legs without compute).

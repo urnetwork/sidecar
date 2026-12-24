@@ -167,7 +167,7 @@ func (self *urUpdater) updatePackage(ctx context.Context, install *urUpdateInsta
 		return fmt.Errorf("refused: ur %s's signed SHA256SUMS lists no %s", version, name)
 	}
 	if !sized {
-		return fmt.Errorf("refused: ur %s's latest.json lists no size for %s", version, name)
+		return fmt.Errorf("refused: ur %s's ur-release.json lists no size for %s", version, name)
 	}
 	cacheDirectory, err := self.host.cacheDirectory(self.cli)
 	if err != nil {
@@ -198,7 +198,7 @@ func (self *urUpdater) updatePackage(ctx context.Context, install *urUpdateInsta
 		return nil
 	}
 
-	address := fmt.Sprintf("%s/v%s/%s", self.settings.ArtifactBaseUrl, version, name)
+	address := self.settings.releaseFileUrl(result.version, name)
 	if err := self.download(ctx, address, name, cached, size); err != nil {
 		return err
 	}

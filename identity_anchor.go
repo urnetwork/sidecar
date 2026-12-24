@@ -212,14 +212,33 @@ func (self *Sidecar) TrustFirstUse(genesisSha256 []byte) error {
 
 // Checks and records a first-use anchor within a single keychain namespace.
 func trustFirstUseInSecrets(secrets sidecarAnchorSecrets, genesisSha256 []byte) error {
+	return anchorOnceInSecrets(secrets, &SidecarAnchor{GenesisSha256: bytes.Clone(genesisSha256), Source: SidecarAnchorFirstUse})
+}
+
+// Records anchor where none is, and else holds its genesis to the recorded one, which stays.
+func anchorOnceInSecrets(secrets sidecarAnchorSecrets, anchor *SidecarAnchor) error {
 	existing, err := readSidecarAnchor(secrets)
 	switch {
 	case err == nil:
-		return existing.Check(genesisSha256, existing.Head)
+		return existing.Check(anchor.GenesisSha256, existing.Head)
 	case !errors.Is(err, ErrSidecarStoreAbsent):
 		return err
 	}
-	return persistSidecarAnchor(secrets, &SidecarAnchor{GenesisSha256: bytes.Clone(genesisSha256), Source: SidecarAnchorFirstUse})
+	return persistSidecarAnchor(secrets, anchor)
+}
+
+// Records what an invite's link vouches for, the genesis and the log's position when it was made, as this sidecar's
+// anchor: a log that ends below that position, from before a removal, is then refused. As TrustFirstUse, it replaces none.
+func (self *Sidecar) anchorToInvite(fragment *MemberInviteFragment) error {
+	anchor, err := sidecarAnchorOfCredential(&SidecarEnrollCredential{Anchor: fragment.EnrollAnchor()}, nil)
+	if err != nil {
+		return err
+	}
+	secrets, err := self.anchorSecrets()
+	if err != nil {
+		return err
+	}
+	return anchorOnceInSecrets(secrets, anchor)
 }
 
 // Check the replacement receipt and open the corresponding keychain under the same lock as

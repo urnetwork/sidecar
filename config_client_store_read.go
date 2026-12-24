@@ -157,7 +157,7 @@ func (self *configClientStoredLog) readHead(wire *bridge.ConfigLogJSONReader, he
 	}
 	return readConfigClientFields(wire, []string{
 		"config_head_sha256", "config_version", "settings", "versioning_rules", "recovery_known", "recovery",
-		"settings_record_sha256", "versioning_rules_record_sha256", "records_known", "bridge_block_record_sha256",
+		"settings_record_sha256", "versioning_rules_record_sha256", "records_known", "bridge_block_record_sha256", "base_chain",
 	}, func(name string) error {
 		switch name {
 		case "config_head_sha256":
@@ -180,6 +180,8 @@ func (self *configClientStoredLog) readHead(wire *bridge.ConfigLogJSONReader, he
 			return readConfigClientScalar(wire, &head.RecordsKnown)
 		case "bridge_block_record_sha256":
 			return readBytes(&head.BridgeBlockRecordSha256)
+		case "base_chain":
+			return readBytes(&head.BaseChain)
 		default:
 			return wire.SkipValue()
 		}
@@ -195,7 +197,7 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 	var pin *bridge.AuthPin
 	err := readConfigClientFields(wire, []string{
 		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "verified_heads", "auth_features", "left_out",
-		"refused_base",
+		"refused_base", "decided",
 	}, func(name string) error {
 		var err error
 		switch name {
@@ -231,6 +233,34 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 						return readConfigClientScalar(wire, &record.SignerId)
 					case "member_id":
 						return readConfigClientScalar(wire, &record.MemberId)
+					default:
+						return wire.SkipValue()
+					}
+				})
+			})
+		case "decided":
+			return readConfigClientRecords(wire, &document.Decided, func(decided *ConfigBaseDecided) error {
+				return readConfigClientFields(wire, []string{"statement_id", "signed_type", "n", "signer_id", "sidecar_id", "member_id", "took", "base_n", "base_signer_id"}, func(name string) error {
+					switch name {
+					case "statement_id":
+						decided.StatementId, err = wire.ReadBytes(sha256.Size)
+						return err
+					case "signed_type":
+						return readConfigClientScalar(wire, &decided.SignedType)
+					case "n":
+						return readConfigClientScalar(wire, &decided.N)
+					case "signer_id":
+						return readConfigClientScalar(wire, &decided.SignerId)
+					case "sidecar_id":
+						return readConfigClientScalar(wire, &decided.SidecarId)
+					case "member_id":
+						return readConfigClientScalar(wire, &decided.MemberId)
+					case "took":
+						return readConfigClientScalar(wire, &decided.Took)
+					case "base_n":
+						return readConfigClientScalar(wire, &decided.BaseN)
+					case "base_signer_id":
+						return readConfigClientScalar(wire, &decided.BaseSignerId)
 					default:
 						return wire.SkipValue()
 					}

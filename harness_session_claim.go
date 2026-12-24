@@ -398,17 +398,40 @@ func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSiz
 	}
 }
 
+// Whether a run's session is free, and whether writerId, another device that wrote it, may have done more than the record says, or do
+// more: harnessSessionClaims.available. Nil where no claim is read.
+type harnessSessionAvailable func(ctx context.Context, runId Id, writerId Id) (free bool, isAway bool, err error)
+
+// The second alone, true too where it can't be found out.
+func (self harnessSessionAvailable) mayAct(ctx context.Context, runId Id, writerId Id) bool {
+	if self == nil || writerId == (Id{}) {
+		return false
+	}
+	_, isAway, _ := self(ctx, runId, writerId)
+	return isAway
+}
+
+// See harnessSessionAvailable.
+func (self *Harness) sessionAvailable() harnessSessionAvailable {
+	if self.sessionClaims == nil {
+		return self.available
+	}
+	return self.sessionClaims.available
+}
+
 // A continue's Switch is unavailable when the source is still held or
 // cannot be checked. Fork and clone keep their independent rules. isAway:
-// see sessionWriterAway.
+// see sessionWriterAway. It counts for a fork as well, and for one of a session that is held or can't be checked.
 func (self *harnessSessionClaims) available(ctx context.Context, runId Id, writerId Id) (free bool, isAway bool, err error) {
 	vault, err := self.openCurrent()
 	if err != nil {
-		return false, false, err
+		// nor is it known which device this one is
+		return false, writerId != (Id{}), err
 	}
 	holder, claim, _, err := self.observeClaim(ctx, vault, runId)
 	if err != nil || holder != (Id{}) {
-		return false, false, err
+		// it isn't known to have given the session up, or it still has it
+		return false, writerId != (Id{}) && writerId != vault.device, err
 	}
 	return true, sessionWriterAway(claim, writerId, vault.device), nil
 }

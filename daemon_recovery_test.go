@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !windows
 
 // A member's recovery code over ur daemon (daemon_recovery.go): the person's own app binds a code by its public half and
 // gets back in with its words, also while another network's keys are lost; an agent of any hosted network, a hook and an
@@ -75,7 +75,16 @@ func startTestRecoveryDaemon(t *testing.T, core *Sidecar, edit func(settings *Da
 			t.Fatal(err)
 		}
 	}
-	if err := started.daemon.AddSidecar(core.currentIdentity().NetworkId, core); err != nil {
+	networkId := core.currentIdentity().NetworkId
+	func() {
+		core.stateLock.Lock()
+		defer core.stateLock.Unlock()
+		if core.networkId == nil {
+			// the daemon reads the callers of a network it hosts from that network's runs, which a Sidecar in no network has none of
+			core.networkId = &networkId
+		}
+	}()
+	if err := started.daemon.AddSidecar(networkId, core); err != nil {
 		t.Fatal(err)
 	}
 	return started

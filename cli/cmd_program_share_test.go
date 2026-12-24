@@ -286,14 +286,20 @@ func TestUrProgramShareWho(t *testing.T) {
 	for _, c := range []struct {
 		audience string
 		now      string
+		device   string
 		want     string
 	}{
 		{audience: team, now: team, want: "your network's members"},
 		{audience: anyone, now: anyone, want: "any URnetwork account"},
 		{audience: anyone, now: team, want: "any URnetwork account, held to your network's members by its setting"},
 		{audience: team, want: "your network's members, closed to everyone while your network's sharing is off or unread"},
+		{audience: team, device: "d1", want: "your network's members, closed to everyone since d1 changed it, which was removed. Share the program again for a new link"},
 	} {
-		if got := urProgramShareWho(&sidecar.ProgramListShare{Audience: c.audience, AudienceNow: c.now}); got != c.want {
+		share := &sidecar.ProgramListShare{Audience: c.audience, AudienceNow: c.now, UncheckedDevice: c.device}
+		if c.device != "" {
+			share.State = sidecar.ProgramStateOffUnchecked
+		}
+		if got := urProgramShareWho(share); got != c.want {
 			t.Errorf("%q now %q reads %q", c.audience, c.now, got)
 		}
 	}

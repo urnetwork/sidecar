@@ -406,7 +406,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	var failure *InferError
 	var usage *InferUsage
 	started := false
-	err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), func(event *InferEvent) {
+	receive := func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
@@ -426,7 +426,36 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		case InferEventError:
 			failure = event.Error
 		}
-	}, nil)
+	}
+	// a run at a seller it chose keeps its cache there, so its summary goes there too
+	picked, seller := selection, self.keptSeller(ctx, rendered, selection)
+	if seller != nil {
+		var held bool
+		if hold, held = self.holdAtSeller(seller, hold); !held {
+			seller.leave()
+			seller = nil
+			if hold, refused = self.admitRunBudget(picked); refused != nil {
+				return "", refused
+			}
+		}
+	}
+	if seller != nil {
+		selection, model = seller.selection, seller.selection.Name
+		rendered.alternate = seller.alternate()
+	}
+	err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), receive, nil)
+	// an error in place of a stream is the router's own refusal, before anything was sent
+	if seller != nil && ctx.Err() == nil && !started && usage == nil {
+		switch {
+		case err != nil || harnessSellerCannot(failure):
+			seller.leave()
+			selection, model, failure = picked, picked.Name, nil
+			rendered.alternate = nil
+			err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), receive, nil)
+		case harnessSellerLost(failure):
+			seller.leave()
+		}
+	}
 	if err != nil {
 		hold.release()
 	} else {

@@ -21,7 +21,8 @@
 // Pro's removal refuses a renewal credited during it (ErrComputeCloseStoresChanged). Once closed, the account takes no
 // store grant or plan, so none can be added after.
 //
-// A closed account is never reopened; ENC's removal stops a network's enclaves beside this step.
+// A closed account is never reopened. The compute block's upkeep then removes the network's enclaves, their rooms with
+// them (computeservice's enclave_upkeep.go).
 
 package controller
 

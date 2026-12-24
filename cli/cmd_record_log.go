@@ -85,6 +85,38 @@ type urRecordLogWitnessStatus struct {
 	CosignedBatch uint64 `json:"cosigned_batch,omitempty"`
 }
 
+// What one device wrote that this one leaves out of the log, in record.log.status's reply.
+type urRecordLogUnshown struct {
+	SidecarId sidecar.Id `json:"sidecar_id"`
+	// failed a check, with an alarm each
+	RefusedCount int `json:"refused_count,omitempty"`
+	// not checked, and a later entry of the device's that was checked goes on from it: shown, and starts nothing
+	VouchedCount int `json:"vouched_count,omitempty"`
+	// not checked: shown and named so, and starts nothing
+	UncheckedCount int `json:"unchecked_count,omitempty"`
+}
+
+// What one device erased and this one can't check, in record.log.status's reply: hidden here, and not deleted.
+type urRecordLogHidden struct {
+	EraserSidecarId sidecar.Id `json:"eraser_sidecar_id"`
+	EntryCount      int        `json:"entry_count"`
+	// what it erased too and is shown all the same, since something acts on it
+	ShownCount int `json:"shown_count,omitempty"`
+}
+
+// One device's deposits that stand in the log, since this device can't judge them, in record.log.status's reply.
+type urRecordLogStanding struct {
+	DepositorSidecarId sidecar.Id `json:"depositor_sidecar_id"`
+	DepositCount       int        `json:"deposit_count"`
+}
+
+// One device's entries that this device's ingest refused and keeps here, in record.log.status's reply.
+type urRecordLogRefused struct {
+	DepositorSidecarId sidecar.Id `json:"depositor_sidecar_id"`
+	EntryCount         int        `json:"entry_count"`
+	NewestTimeMillis   int64      `json:"newest_time_ms"`
+}
+
 // record.log.status's reply: ids, sizes and public keys, never the log key.
 type urRecordLogStatusReply struct {
 	LogId             sidecar.Id                  `json:"log_id"`
@@ -103,6 +135,10 @@ type urRecordLogStatusReply struct {
 	UnbackedLeafCount uint64                      `json:"unbacked_leaf_count,omitempty"`
 	Stopped           string                      `json:"stopped,omitempty"`
 	Findings          []string                    `json:"findings,omitempty"`
+	Unshown           []*urRecordLogUnshown       `json:"unshown,omitempty"`
+	Hidden            []*urRecordLogHidden        `json:"hidden,omitempty"`
+	Standing          []*urRecordLogStanding      `json:"standing,omitempty"`
+	Refused           []*urRecordLogRefused       `json:"refused,omitempty"`
 }
 
 // What the log methods act on: a daemon target that runs a Sidecar's record.
@@ -187,6 +223,26 @@ func (self *urDaemonNetwork) recordLogStatus(ctx context.Context, log string) (*
 	for _, witness := range status.Witnesses {
 		reply.Witnesses = append(reply.Witnesses, &urRecordLogWitnessStatus{
 			Name: witness.Name, Url: witness.Url, Size: witness.Size, MissCount: witness.MissCount, Refusal: witness.Refusal, CosignedBatch: witness.CosignedBatch,
+		})
+	}
+	for _, count := range record.Reader().UnshownCounts(logId) {
+		reply.Unshown = append(reply.Unshown, &urRecordLogUnshown{
+			SidecarId: count.SidecarId, RefusedCount: count.RefusedCount, VouchedCount: count.VouchedCount, UncheckedCount: count.UncheckedCount,
+		})
+	}
+	for _, count := range record.Reader().HiddenCounts(logId) {
+		reply.Hidden = append(reply.Hidden, &urRecordLogHidden{EraserSidecarId: count.EraserSidecarId, EntryCount: len(count.EntryIds), ShownCount: len(count.ShownEntryIds)})
+	}
+	for _, standing := range record.Ingester().StandingDeposits(logId) {
+		reply.Standing = append(reply.Standing, &urRecordLogStanding{DepositorSidecarId: standing.DepositorSidecarId, DepositCount: standing.DepositCount})
+	}
+	refused, err := record.Ingester().RefusedCounts(logId)
+	if err != nil {
+		return nil, err
+	}
+	for _, count := range refused {
+		reply.Refused = append(reply.Refused, &urRecordLogRefused{
+			DepositorSidecarId: count.DepositorSidecarId, EntryCount: count.EntryCount, NewestTimeMillis: count.NewestTimeMillis,
 		})
 	}
 	return reply, nil
@@ -375,5 +431,30 @@ func printUrRecordLogStatus(cli *urCli, reply *urRecordLogStatusReply) {
 	}
 	for _, finding := range reply.Findings {
 		cli.printf("finding: %s\n", finding)
+	}
+	for _, unshown := range reply.Unshown {
+		if 0 < unshown.UncheckedCount {
+			cli.printf("%d entries from %s were not checked on this device: it was removed before this one read them\n", unshown.UncheckedCount, unshown.SidecarId)
+		}
+		if 0 < unshown.VouchedCount {
+			cli.printf("%d entries from %s are vouched for by a later entry: shown, and nothing starts on them\n", unshown.VouchedCount, unshown.SidecarId)
+		}
+		if 0 < unshown.RefusedCount {
+			cli.printf("%d entries in the stream of %s failed a check and are not shown\n", unshown.RefusedCount, unshown.SidecarId)
+		}
+	}
+	for _, hidden := range reply.Hidden {
+		if 0 < hidden.EntryCount {
+			cli.printf("%d entries were erased by %s, which this device could not check: they are hidden, not deleted\n", hidden.EntryCount, hidden.EraserSidecarId)
+		}
+		if 0 < hidden.ShownCount {
+			cli.printf("%d entries were erased by %s, which this device could not check: something acts on them, so they stay shown\n", hidden.ShownCount, hidden.EraserSidecarId)
+		}
+	}
+	for _, standing := range reply.Standing {
+		cli.printf("%d batches from %s wait to be added: this device could not check them, and nothing is lost\n", standing.DepositCount, standing.DepositorSidecarId)
+	}
+	for _, refused := range reply.Refused {
+		cli.printf("%d entries from %s were refused and are not in the record: this device keeps them for 30 days\n", refused.EntryCount, refused.DepositorSidecarId)
 	}
 }

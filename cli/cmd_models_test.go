@@ -8,6 +8,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -190,10 +191,10 @@ func TestUrModelsListsLabelsAndLines(t *testing.T) {
 		args []string
 		want sidecar.InferModelsFilter
 	}{
-		{args: []string{"--local"}, want: sidecar.InferModelsFilter{Local: true}},
-		{args: []string{"--harness"}, want: sidecar.InferModelsFilter{Harness: true}},
-		{args: []string{"--tee"}, want: sidecar.InferModelsFilter{Tee: true}},
-		{args: []string{"--provider=chutes"}, want: sidecar.InferModelsFilter{Provider: "chutes"}},
+		{args: []string{"--local"}, want: sidecar.InferModelsFilter{Local: true, Tuned: true}},
+		{args: []string{"--harness"}, want: sidecar.InferModelsFilter{Harness: true, Tuned: true}},
+		{args: []string{"--tee"}, want: sidecar.InferModelsFilter{Tee: true, Tuned: true}},
+		{args: []string{"--provider=chutes"}, want: sidecar.InferModelsFilter{Provider: "chutes", Tuned: true}},
 	} {
 		if code := cli.main(context.Background(), append([]string{"ur", "models"}, c.args...)); code != urExitOk {
 			t.Fatalf("ur models %v: %d", c.args, code)
@@ -511,5 +512,57 @@ func TestUrModelsAttachedFlagAndTier(t *testing.T) {
 	cli, out, _ := testUrModelsCli(t, &testUrModelsStand{})
 	if code := cli.main(t.Context(), []string{"ur", "models", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), " | --harness]") || !strings.Contains(out.stdout.String(), "--harness=<h>") {
 		t.Fatalf("missing public form %s", out.stdout)
+	}
+}
+
+// The models of a person's own provider key are offered to a program that was turned on for the key on this computer, and
+// to no other: neither to be chosen nor by a name the models key already has. The keys are read only where there are any.
+func TestUrGatewayOffersKeyModels(t *testing.T) {
+	const name = "anthropickey-claude-opus-5-5-high"
+	app := func(change func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView)) []*sidecar.ProviderKeyView {
+		view, app := testUrProviderKeyView(), &sidecar.ProviderKeyAppView{Harness: "codex", Allowed: true, Here: true}
+		view.Apps = []*sidecar.ProviderKeyAppView{app}
+		if change != nil {
+			change(view, app)
+		}
+		return []*sidecar.ProviderKeyView{view}
+	}
+	for what, test := range map[string]struct {
+		views   []*sidecar.ProviderKeyView
+		offered bool
+	}{
+		"on here":             {app(nil), true},
+		"off here":            {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { app.Allowed = false }), false},
+		"on another computer": {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { app.Here = false }), false},
+		"another program":     {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { app.Harness = "claude" }), false},
+		"another key":         {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { view.Slug = "openaikey" }), false},
+		"no limit any more":   {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { view.NoLimit = true }), false},
+		"no key":              {nil, false},
+	} {
+		local := &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindLocal, Name: "local", Names: []string{"local"}, Tools: true}
+		row := &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindKey, Provider: "anthropickey", Alias: "anthropickey-claude-opus-5-5",
+			Name: name, Names: []string{name}, DefaultEffort: "high", Tools: true, ContextWindow: 1_000_000, MaxOutput: 32_000}
+		listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{local, row}}
+		if err := urGatewayKeyRows("codex", listing, func() ([]*sidecar.ProviderKeyView, error) { return test.views, nil }); err != nil {
+			t.Fatal(err)
+		}
+		choices := urGatewayTierChoices(listing, &sidecar.InferModelsSettings{})
+		tiers, _, _, err := urGatewayModels("codex", &sidecar.InferModelsSettings{Harness: map[string]map[string]string{"codex": {"model": name}}}, listing)
+		if slices.Contains(choices, name) != test.offered || (err == nil) != test.offered || !slices.Contains(choices, "local") || test.offered && tiers["model"] != name {
+			t.Errorf("%s: offered %q, %v", what, choices, err)
+		}
+		if !test.offered && (err == nil || !strings.Contains(err.Error(), "ur provider-key gateway anthropickey --harness=codex on")) {
+			t.Errorf("%s: it doesn't say how: %v", what, err)
+		}
+	}
+	unread := func() ([]*sidecar.ProviderKeyView, error) { return nil, errors.New("no store") }
+	if err := urGatewayKeyRows("codex", &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{{Kind: sidecar.InferCatalogKindLocal}}}, unread); err != nil {
+		t.Errorf("the keys were read for a list without them: %v", err)
+	}
+	if err := urGatewayKeyRows("codex", &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{{Kind: sidecar.InferCatalogKindKey}}}, unread); err == nil {
+		t.Error("offered with keys that don't read")
+	}
+	if hint := urGatewayKeyHint("opencode", name); !strings.Contains(hint, "opencode can't use your own provider keys.") || urGatewayKeyHint("codex", "grok-plain-high") != "" {
+		t.Errorf("the hints: %q", hint)
 	}
 }

@@ -46,7 +46,9 @@ import (
 // The newest generation's drop key, under §10.5's depositor rule. See the file header.
 func (self *GkmGroupClient) DropKey(ctx context.Context, repoId Id) (*GkmDropKey, error) {
 	manager := self.manager(repoId)
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	state, err := self.currentState()
 	if err != nil {

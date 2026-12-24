@@ -3,8 +3,8 @@
 // What a device's mail is tuned by (MAIL-M7-17): MailSettings, one object for every part of §15 on a device, the
 // mailcfg table, ingest, the mailbox view and its writers, the component's own waits, and on the legs a receiver
 // builds on its receiver, sessions and checks (MailReceiveSettings, mail_settings_receive.go). DefaultMailSettings is
-// the one default, the leg's: a daemon's, and on the phone legs their app's, which ApplyMobileMailSettings makes of it
-// rather than keeping a second copy of a number (owner decision 815).
+// the one default, the leg's: a daemon's, and on the phone legs their app's and on a Worker ur.io's page's, which
+// ApplyMobileMailSettings makes of it rather than keeping a second copy of a number (owner decisions 815, 1150).
 
 package sidecar
 
@@ -80,6 +80,10 @@ type MailSettings struct {
 	CheckInterval time.Duration
 	// Desktop DNS checks on held keys. A nonpositive interval suppresses the daily timer.
 	RecordsCheckInterval time.Duration
+	// How often the component erases what has stood its days in a repo's trash (mail_component_trash.go), and the
+	// shortest wait after a shred that failed or was cut off.
+	TrashShredInterval time.Duration
+	TrashRetryInterval time.Duration
 	// Local report and approval bounds. Nil disables guided suggestions.
 	Guided *MailGuidedSettings
 	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
@@ -126,6 +130,8 @@ func DefaultMailSettings() *MailSettings {
 		ApprovalPendingMaxCount:     8,
 		CheckInterval:               5 * time.Minute,
 		RecordsCheckInterval:        24 * time.Hour,
+		TrashShredInterval:          24 * time.Hour,
+		TrashRetryInterval:          10 * time.Minute,
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
 		GroupWatchMaxCount:          64,
@@ -136,6 +142,8 @@ func DefaultMailSettings() *MailSettings {
 		ApplyMobileMailSettings(settings, MailHostProfileIos)
 	case sidecarLegAndroid:
 		ApplyMobileMailSettings(settings, MailHostProfileAndroid)
+	case sidecarLegWorker:
+		ApplyMobileMailSettings(settings, MailHostProfilePage)
 	}
 	return settings
 }
@@ -148,14 +156,14 @@ func (self *MailSettings) valid() bool {
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
-		0 < self.IndexerKeyTimeout
+		0 < self.IndexerKeyTimeout && 0 < self.TrashShredInterval && 0 < self.TrashRetryInterval
 }
 
 // §18.4's values for an app host of profile (MAIL-M8-04): the profile, which listens only while the app is open and
 // is never a mail indexer, and on the legs a receiver builds on its phone values: max_streams' 16 sessions and the 4
 // check slots as §15.5 fixes them, and 2 deposits at once, the spool keeping every message off the heap
 // (applyMobileMailSettings). The phone legs' DefaultMailSettings applies it with their app's profile (owner decision
-// 815); exported so a host keeps no second copy of a number.
+// 815), a Worker's with ur.io's page's; exported so a host keeps no second copy of a number.
 func ApplyMobileMailSettings(settings *MailSettings, profile MailHostProfile) {
 	if settings == nil {
 		return

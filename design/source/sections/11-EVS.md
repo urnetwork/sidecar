@@ -2122,9 +2122,11 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
-          any file, so it needs no §2.8 row; N is 30 when it is absent or window_days is 0, 1 to 6 read as 7, and 7
-          or more as written; a version counts only if its push's signer held repo admin (§8.8) at its auth pin,
-          else devices alarm and use the newest version such a signer wrote; a prune reads it at its start s, and
+          any file, so it needs no §2.8 row; N is 30 when it was never written, an admin removed it or window_days
+          is 0, 1 to 6 read as 7, and 7 or more as written; a version, a removal among them, counts only if its
+          push's signer held repo admin (§8.8) at its auth pin, else devices alarm and use the newest version such a
+          signer wrote; where versions stand and none of them is found or read, a prune removes nothing, since the
+          window an admin set may be longer than 30 days; a prune reads it at its start s, and
           `ur evs lfs window <days>` writes it, 7 to 365
 ```
 
@@ -2214,9 +2216,12 @@ DESIGN-COMPUTE.md's three kinds (owner decisions 744, 747, 770; DESIGN-COMPUTE.m
 ```text
 push      POST .../slots/delete (admin) commits an ERASE push on the repo's `erasure` ref (shared, file mode, creates
           only, admin writers): its statement binds erased_sha256 over [(slot id, key index)], its payload lists them,
-          and its sealed metadata's erasure_note says what they covered: the erasure's id (16 B) | complete (1 B, 1
-          when this push ends the erasure) | the caller's bytes, a record's SealedNote or mail's documents, naming
-          each document whose last key it destroys (reconcile, below); it changes nothing on the ref, a creates-only
+          and its sealed metadata's erasure_note says what they covered: the erasure's id (16 B) | flags (1 B, 1
+          when this push ends the erasure, 2 where a stretch follows) | the stretch, a path and the versions of it
+          whose every key is gone (closure, below) | the caller's bytes, a record's SealedNote or mail's documents,
+          naming each document whose last key it destroys (reconcile, below); a reader that doesn't know a flag
+          refuses the note as a missing feature, with the repo and "update ur", and never as damage
+          (EVS-FORMAT.md's erasure notes); it changes nothing on the ref, a creates-only
           push of no change (owner decision 384); evs reads the named slots in step 4, refuses one naming no key they
           still hold (409 NOTHING_TO_ERASE, once recorded, 11.8), commits it (steps 4-7), then rewrites each named
           slot object without those keys (If-Match, its origin kept) before answering 200, under a preservation
@@ -2227,15 +2232,24 @@ push      POST .../slots/delete (admin) commits an ERASE push on the repo's `era
           ref named each of its keys, looking back from the head over at most
           EvsSettings.CompletionLookbackCount ERASEs (1,024), and the newest such ERASE of each key carries
           no COMPLETION, else 409 NOTHING_TO_ERASE, recorded; an unflagged ERASE keeps the rule above;
-          readers refuse an ERASE whose flag and note's complete byte disagree, take a completion as
+          readers refuse an ERASE whose flag and note's complete flag disagree, take a completion as
           completing its erasure only where an earlier ERASE of its erasure id named each key it names, and
           read it as destroying nothing (owner decision 658); a network's ERASE, CUT and CLOSURE pushes past
           60 a minute queue as P1, their slot rewrites staying P0 (11.13)
 closure   the erasing device names every key of the entry's representations: each retained version's slot keys,
-          from a walk of the path's history taken as whole only where its last version is 1 or a creation below
-          which evs answered nothing, the walk neither ending at BelowUnknown nor cut at
-          EvsSettings.HistoryVersionCount, since a path first created by a ref's Nth push starts at version N
-          (11.7), any other walk refusing the list, so the erasure fails closed (owner decision 642);
+          from a walk of the path's history, a page at a time however many versions it has, taken as whole only
+          where its last version is 1 or a creation below which evs answered nothing, and never where it ends at
+          BelowUnknown, since a path first created by a ref's Nth push starts at version N (11.7), so nothing
+          says complete on less (owner decision 642); the keys go newest first, in portions of at most
+          EvsSettings.ErasePortionKeyCount an ERASE (256), older versions' before a CLOSURE or a removal, each
+          portion's note naming the stretch of versions whose keys are gone, below which any device goes on, once
+          the path's history shows both its ends, and only the last saying complete; a call takes the versions that
+          stood when its walk of a path began and at most one portion of those written since, the next call taking
+          the rest, so a writer who never stops neither holds a call up nor keeps a version; where evs doesn't show
+          the oldest versions, an erasure that has begun destroys what evs shows, nothing says complete and each
+          later try reads again, a message's or a login's holding up no other erasure, while a message's or a
+          login's that hasn't begun, with no ERASE committed, is refused with nothing destroyed if its history
+          ends short within the first portion;
           each derived-field chain (§15.7's i/ segment holding the message's IndexEntry, and each search-index file
           holding the entry's postings, 11.14), which it first re-checkpoints without the entry under a fresh
           object key by a CLOSURE push, then lists the old chain's keys; and an unconsumed deposit's slot (the
@@ -2346,8 +2360,8 @@ reconcile an erasure resumes from evs's state, not one device's memory: its CUTs
           CLOSURE's payload lists it), then the remaining pairs; a duplicate CLOSURE gets 409 and a duplicate ERASE
           NOTHING_TO_ERASE, both counted done; an erasure that committed nothing, or whose ERASEs all found their
           keys already gone, as the erasure ref confirms, never began and lists nothing, and its device's journal
-          retries it; `ur status` and §5.4's erasure event show each one's state, what is left and its next turn
-          (11.13's wait)
+          retries it; `ur status` and §5.4's erasure event show each one's state, what is left, its next turn
+          (11.13's wait) and, where a part couldn't be reached, when that was last tried
 retention a record-class BASE or retention expiry erases keys as above; export renders an erased or expired entry
           as a stub {token path, entry hash, erased}, the blob `ur-erased <token path hex> <entry hash hex>\n`
           under its entry version's mode, a git-mode ref's erased blob included, whose commits from the first
@@ -2748,7 +2762,9 @@ gc        folds keep up to four folded versions a path, and markers go in 11.7's
           below), and record-class repos follow §16's retention through an admin BASE that re-lists the live set and
           keeps every push statement (11.8's refs table), their expired ciphertext staying, keyless, until a later
           GC, which would delete, 7 d after a BASE, only segments that no entry of its live set and no later version
-          names, by a mark and verify like the drop job's, under holds (owner decision 246); a deposit's version is
+          names, by a mark and verify like the drop job's, under holds (owner decision 246), and that no BASE's word
+          alone may free while a key of theirs stands: a reader takes nothing from a BASE that a removed device signed
+          at a pin no longer retained and reads the files on (evs_base.go); a deposit's version is
           retained until a committed CONSUME removes it, and its segments go 7 d after that once no other version
           names them; no GC takes a segment a retained push introduced, history records included (11.7; owner
           decision 237); taskworker works from the log, the hourly
@@ -3110,7 +3126,11 @@ status    `ur status` reports each repo's coverage: full when every ref is mirro
           dropped content the mirror never held isn't full and names the version its re-seed stops at; an
           unmirrored record-class repo is named, as is a network no indexer mirrors, and each indexer is listed
           with its services and the newest sign of it this device holds (§3.6)
-erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
+erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12), but one
+          that nothing says a standing admin signed (its signer removed, and its auth pin older than the states the
+          config retains): the server dropped its keys, so the mirror may hold the last copy. It keeps it, judges
+          the ERASE again at each sync, and asks the person, whose answer stays on this device, as evs takes no
+          second ERASE of a key it dropped; a storage move's copy of its source keeps the same
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
           current head in version order, as reseed records, and last, after every ref's history, the slots; the
@@ -3590,6 +3610,7 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 - *Before the person confirms,* the page shows the export's date, the devices in it and when the device will be able to read and write. The restore refuses an export of a network with other members, and one older than the words.
 - *Mail in between may be lost.* Nothing receives it during the wait, and senders give up after 14 hours to 5 days.
 - *Without an export the data is gone,* and the app says so before it can happen.
+- *Where.* Every app and `ur` can bring an export back with the words, not ur.io alone (owner decision 1271; a condition of the first release, not joined yet).
 - *The clock.* The 72 hours end at a tick that the store's holder makes (D-TEAM-34). No code makes these ticks yet.
 
 **When somebody deletes their account (owner decision 1167; built in the server, not joined yet, 2026-12-24).** Before that every app says what is lost. With hosted storage it is the mail, saved logins, sessions and files on URnetwork, deleted for good. With local storage it says what goes and what stays on the person's own devices.
@@ -3716,7 +3737,7 @@ settings  <root>/settings, a versioned IndexSettings (files and format, below); 
           settings; a read goes at most EvsSettings.HistoryVersionCount versions down (1,000), the next going on
           below them, and until one reaches an admin's version or the path's first the index is off and
           `ur evs index status` says settings_unread, a device never taking the defaults for it; an admin's
-          version that doesn't read as settings is passed over with index_malformed; absent,
+          version that doesn't read as settings is passed over, with index_malformed at each read; absent,
           the index is on, with 30-day windows; `ur evs index on|off|window <days>` writes every root's settings in
           a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
@@ -4611,6 +4632,12 @@ erase     at a head at or after its CUT the eraser, which reads the erasure's pr
           was folded again, and each device that held the stream's entries when it applied the ERASE folds the card
           again 10 min after the CUT, a backfill's wait, unless the index already holds it above the list (owner
           decision 461)
+unchecked an ERASE or CUT of a removed device that no reader can vouch for (§16.8) must not become real through an
+          index: until a person has answered for that device, the buckets holding a document it names are neither
+          merged nor rolled up while every other goes on; that document's text is found by no search and handed to
+          no agent; and a run card with such a source waits by itself, the stream's pin going on past it. In
+          a mailbox such an ERASE hides nothing (§15), so its index goes on as if there were none. The record's
+          index isn't connected yet, and whoever connects it builds this first
 bound     an erasure's cost is the index file versions erase lists, not its document count: one message or entry with
           one version is one document per 1 MiB chunk of its text, each chunk in a writer's slot or a large entry,
           then a bucket shard, then all, and a backfill, a late companion push, an absorbed slot or a hold adds

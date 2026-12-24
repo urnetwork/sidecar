@@ -47,9 +47,9 @@ var (
 	ErrSidecarStartOverNothingLost = errNothingLost
 	// The backend cannot move and durably isolate one network's tree.
 	ErrSidecarStartOverStore = errors.New("the state store does not support retaining a lost network")
-	// A deleted account's network is not all gone from this device yet: it does not open again, and the next start of
-	// the instance goes on erasing it.
-	ErrSidecarErasePending = errors.New("the deleted network's data is not all erased yet; the next start goes on with it")
+	// The network of a deleted account, or one this device signed out of, is not all gone from it yet: the network does
+	// not open again, and the next start of the instance goes on erasing it.
+	ErrSidecarErasePending = errors.New("the network's data is not all erased from this device yet; the next start goes on with it")
 	// The network waits for its new device after a confirmed loss. The text says what helps: a logout is refused with it too.
 	ErrSidecarStartOverPending = errors.New("this network waits for its new device after starting over: set this device up again in it, or take the start over back")
 	// Nothing of a start over of this network is kept: there was none, or it stands since the new device's admission.
@@ -148,6 +148,8 @@ type SidecarInstance struct {
 	generationUnlockKeys map[uint64][]byte
 	unlockGeneration     uint64
 	networkIdKeychains   map[Id]*keychain
+	// The networks that ended here with a session's folder still standing (identity_erase.go).
+	leftFolderNetworkIds map[Id]bool
 	// The wrap files, unlock.wrap and each keychain.wrap, that this process wrote whole, so a power cut
 	// cannot take back what they hold. A failed write leaves its path out, since its rename may have gone
 	// through with its directory sync failing, and so does a file a killed process left, which this one
@@ -212,6 +214,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 	}
 	// before a return is finished: a network being erased comes back in no way
 	self.resumeNetworkErases()
+	self.resumeLeftStores(nil)
 	// it moves files alone, so it waits for no unlock. A failure is met again where the network is read
 	self.operationLock.Lock()
 	if err := self.finishStartOverReturnsWithLock(); err != nil {
@@ -452,6 +455,8 @@ func (self *SidecarInstance) commitCheckedNetworkRecord(record SidecarNetworkRec
 				return other.NetworkId == record.NetworkId
 			})
 			document.NetworkRecords = append(document.NetworkRecords, record)
+			// storage a sign-out left here for this network is this device's again
+			document.dropLeftStores(record.NetworkId)
 			return nil
 		}
 		if !self.startOverPending(record.NetworkId) {

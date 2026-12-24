@@ -28,7 +28,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -341,7 +340,7 @@ func RecordCoverageGapParse(gap string) (string, int, bool) {
 }
 
 // ContextBody.agent_label and §16.11's AnnounceWho.
-var recordAgentLabelPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+var recordAgentLabelPattern = &lazyRegexp{expression: `^[a-z0-9-]{1,64}$`}
 
 // One rule check: a refusal naming the field, nil when it holds.
 func recordBodyRule(holds bool, format string, args ...any) error {
@@ -782,10 +781,22 @@ const (
 	RecordModelCallRouteTee    = "tee"
 	RecordModelCallRouteDirect = "direct"
 	RecordModelCallRoutePlan   = "plan"
+	// The person's own provider key (DESIGN-THIRD-PASS §56).
+	RecordModelCallRouteKey = "key"
 )
 
+// What every slug of a person's own provider key ends in, and no other provider's or plan's may (DESIGN-THIRD-PASS
+// §56.5).
+const providerKeySlugSuffix = "key"
+
+// Whether slug is one only a person's own provider key may have. It stands here because every leg reads bodies, and not
+// every leg has the keys' own files.
+func ProviderKeySlug(slug string) bool {
+	return strings.HasSuffix(slug, providerKeySlugSuffix)
+}
+
 // model_call (RECORD.md section 12, DESIGN-COMPUTE §6.8, D-INFER-4): model, provider and request id within their bytes;
-// a route, where there is one, of local, tee, direct or plan; an attestation only on the TEE route; and the platform field at
+// a route, where there is one, of local, tee, direct, plan or key; an attestation only on the TEE route; and the platform field at
 // evidence 4, attested, only on the TEE route with the attestation set and naming the profile it verified, else at
 // declared or reported. No other field of the body carries evidence, so nothing claims more than what is behind it:
 // weaker evidence is never presented as attested (D-RECORD-11). A writer holds a body to it before it seals, and a
@@ -797,10 +808,12 @@ func recordModelCallValidate(body *protocol.ModelCallBody) error {
 		recordBodyRule(len(body.GetModel()) <= settings.ModelCallFieldByteCount, "model of %d bytes", len(body.GetModel())),
 		recordBodyRule(len(body.GetProvider()) <= settings.ModelCallFieldByteCount, "provider of %d bytes", len(body.GetProvider())),
 		recordBodyRule(len(body.GetRequestId()) <= settings.ModelCallFieldByteCount, "request_id of %d bytes", len(body.GetRequestId())),
-		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan,
+		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan || route == RecordModelCallRouteKey,
 			"unknown model route of %d bytes", len(route)),
 		recordBodyRule(route != RecordModelCallRoutePlan || ((body.GetProvider() == "chatgpt" || body.GetProvider() == "grok") && body.GetReportedMicroUsd() == 0 && body.GetCatalogVersion() == 0), "a plan call names a non-plan provider, broker catalog or charge"),
-		recordBodyRule(body.GetExit() == "" || ((route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan) && len(body.GetExit()) <= settings.ModelCallFieldByteCount && modelExitSyntax(body.GetExit())), "an invalid model exit or one on another route"),
+		recordBodyRule((route == RecordModelCallRouteKey) == ProviderKeySlug(body.GetProvider()) || route == "", "a key's call names another provider, or another call a key"),
+		recordBodyRule(route != RecordModelCallRouteKey || body.GetCatalogVersion() == 0, "a key's call names the broker's catalog"),
+		recordBodyRule(body.GetExit() == "" || ((route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan || route == RecordModelCallRouteKey) && len(body.GetExit()) <= settings.ModelCallFieldByteCount && modelExitSyntax(body.GetExit())), "an invalid model exit or one on another route"),
 		recordBodyRule(body.GetAttestation() == nil || route == RecordModelCallRouteTee, "an attestation off the tee route"),
 	}
 	if context := body.GetContext(); context != nil {
@@ -1087,6 +1100,11 @@ func recordMembershipValidate(body *protocol.MembershipBody) error {
 		recordBodyRule(recordBodyLength(body.GetStatementSha256(), recordHashByteCount, true), "statement_sha256 of %d bytes", len(body.GetStatementSha256())),
 		recordBodyRule(body.GetEvidence() <= 2, "evidence %d", body.GetEvidence()),
 		recordBodyRule((body.GetEvidence() == 1) == (len(body.GetAssertion()) != 0), "an assertion with evidence %d", body.GetEvidence()),
+		recordBodyRule(len(body.GetJudgedHeads()) == 0 || body.GetEvent() == 2, "judged_heads at event %d", body.GetEvent()),
+		recordBodyRule(len(body.GetJudgedHeads()) <= recordJudgedHeadCount, "%d judged_heads", len(body.GetJudgedHeads())),
+		recordBodyRule(!slices.ContainsFunc(body.GetJudgedHeads(), func(head *protocol.RecordJudgedHead) bool {
+			return len(head.GetWriterSidecarId()) != recordIdByteCount || head.GetSeq() == 0 || len(head.GetLeaf()) != recordHashByteCount
+		}), "a judged head without its writer, seq and leaf"),
 	)
 }
 

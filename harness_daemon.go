@@ -112,6 +112,8 @@ type HarnessAgentParams struct {
 type HarnessAgentReply struct {
 	Task            string                `json:"task,omitempty"`
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Which of them are the person's own (§55.6).
+	HarnessPersonal *HarnessTunedSettings `json:"harness_personal,omitempty"`
 	Agent           string                `json:"agent"`
 	Name            string                `json:"name"`
 	Run             string                `json:"run"`
@@ -368,6 +370,7 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		Model:            model,
 		Strength:         HarnessAgentStrength(agent),
 		HarnessSettings:  HarnessAgentSettings(agent),
+		HarnessPersonal:  HarnessAgentPersonalSettings(agent),
 		Created:          created,
 		Running:          agent.Running(),
 		RunBudgetNanoUsd: harnessAgentRunBudget(agent),
@@ -953,6 +956,30 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					agent.Close()
 				}
 				return nil, nil
+			},
+		},
+		{
+			// the person's "stop asking in this session" (harness_act_mark.go)
+			Name:    HarnessDaemonMethodStopAskingAway,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessStopAskingAwayParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
+					return nil, err
+				}
+				return nil, harness.StopAskingAwayActs(ctx, agent.Id())
 			},
 		},
 	}

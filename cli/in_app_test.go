@@ -20,7 +20,7 @@ func TestNothingTakesTheAppForUr(t *testing.T) {
 		t.Fatalf("cli's files: %d, %v", len(names), err)
 	}
 	// where the running program lies, whichever it is, is what these ask
-	allowed := map[string]bool{"in_app.go": true, "tun_windows.go": true}
+	allowed := map[string]bool{"in_app.go": true, "tun_windows.go": true, "cmd_go.go": true}
 	for _, name := range names {
 		if allowed[name] || strings.HasSuffix(name, "_test.go") {
 			continue

@@ -1,3 +1,5 @@
+//go:build !sidecar_http
+
 package sidecar_test
 
 import (

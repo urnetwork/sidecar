@@ -158,6 +158,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "program show", owner: "PROG-M13-04"},
 	{form: "program run --input --enclave", owner: "PROG-M13-05"},
 	{form: "program stop", owner: "PROG-M13-04"},
+	{form: "program keep --model", owner: "PROG-M13-04"},
 	{form: "program export --history -o", owner: "PROG-M13-08"},
 	{form: "program export --goal", owner: "PROG-M13-09"},
 	{form: "program import", owner: "PROG-M13-10"},

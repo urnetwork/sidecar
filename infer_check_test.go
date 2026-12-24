@@ -238,6 +238,8 @@ type testInferCheckWorld struct {
 	marks   *testInferMarks
 	asker   *testInferAsker
 	sources *InferCheckSources
+	// see testInferRouterWorld.ownKey
+	keyPath InferRemotePath
 }
 
 // The check world, with change made to its fakes and sources before the router is built.
@@ -276,6 +278,7 @@ func newTestInferCheckWorld(t *testing.T, change func(world *testInferCheckWorld
 			testInferRemoteEntry("chutes", "kimi-k3-tee", ComputeLabelAp, InferEffortHigh),
 		}
 		routerWorld.checker = newInferSourceChecker(routerWorld.settings, world.sources, nil)
+		routerWorld.ownKey = world.keyPath
 	})
 	return world
 }

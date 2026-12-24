@@ -46,11 +46,13 @@ const mailLocalPartMaxByteCount = 64
 // here, which a parsed recipient never passes.
 const MailAddressMaxByteCount = mailLocalPartMaxByteCount + 1 + dnsDomainMaxByteCount
 
-// The local parts §15.8 reserves from creation, beside every r-* name.
-var mailReservedLocalParts = []string{"admin", "postmaster", "abuse", "mailer-daemon", "bounces"}
+// §15.8's local parts that reach admin's mailbox, admin first: RFC 5321 §4.5.1 and RFC 2142 name postmaster, abuse,
+// hostmaster and webmaster, and a certificate authority sends a domain's approval to admin, administrator, webmaster,
+// hostmaster and postmaster, so whoever holds one of them can get a certificate for the domain (owner decision 1223).
+var mailAdminLocalParts = []string{"admin", "postmaster", "abuse", "administrator", "webmaster", "hostmaster"}
 
-// §15.8's local parts that reach admin's mailbox (RFC 5321 §4.5.1, RFC 2142).
-var mailAdminLocalParts = []string{"admin", "postmaster", "abuse"}
+// The local parts §15.8 reserves from creation, beside every r-* name.
+var mailReservedLocalParts = append(slices.Clone(mailAdminLocalParts), "mailer-daemon", "bounces")
 
 // The prefixes of the two token forms, and the label of the bounce zone (§14.6).
 const (
@@ -78,7 +80,7 @@ var (
 type MailAddressKind string
 
 const (
-	// admin@, postmaster@ or abuse@ a network's or a scope's zone.
+	// admin@ or another of mailAdminLocalParts @ a network's or a scope's zone.
 	MailAddressKindAdmin MailAddressKind = "admin"
 	// <name>@ a network's or a scope's zone: an id, a group or an agent.
 	MailAddressKindName MailAddressKind = "name"
@@ -180,8 +182,8 @@ func ValidMailLocalPart(localPart string) bool {
 	return isDnsLowerBytes(localPart, "._-")
 }
 
-// Whether §15.8 reserves localPart from creation: admin, postmaster, abuse, mailer-daemon, bounces and every r-*
-// name, the last since r-<token> is a burner's reverse alias (§15.10).
+// Whether §15.8 reserves localPart from creation: admin's names, mailer-daemon, bounces and every r-* name, the last
+// since r-<token> is a burner's reverse alias (§15.10).
 func IsReservedMailLocalPart(localPart string) bool {
 	return slices.Contains(mailReservedLocalParts, localPart) || strings.HasPrefix(localPart, mailReverseAliasPrefix)
 }
