@@ -92,16 +92,7 @@ func (self *SidecarInstance) eraseWorkspacesWithLock(networkId Id) error {
 	if document == nil {
 		return ErrSidecarStoreFailed
 	}
-	devices := []string{}
-	for _, retained := range document.RetainedNetworks {
-		if retained.NetworkId == networkId {
-			devices = append(devices, workspaceOwnerName(document.InstanceId, retained.OldSidecarId))
-		}
-	}
-	if device := document.workspaceDevice(networkId); device != "" {
-		devices = append(devices, device)
-	}
-	for _, device := range devices {
+	for _, device := range document.workspaceDevices(networkId) {
 		if err := self.nameWorkspacesWithLock(device, func(document *sidecarWorkspacesDocument) *[]string { return &document.Erased }); err != nil {
 			return err
 		}
@@ -123,6 +114,21 @@ func (self *sidecarStateDocument) workspaceDevice(networkId Id) string {
 		}
 	}
 	return ""
+}
+
+// Every device whose folders go with networkId, as folders name them: the old ones that its start overs keep, and last the
+// one this installation is in it.
+func (self *sidecarStateDocument) workspaceDevices(networkId Id) []string {
+	devices := []string{}
+	for _, retained := range self.RetainedNetworks {
+		if retained.NetworkId == networkId {
+			devices = append(devices, workspaceOwnerName(self.InstanceId, retained.OldSidecarId))
+		}
+	}
+	if device := self.workspaceDevice(networkId); device != "" {
+		devices = append(devices, device)
+	}
+	return devices
 }
 
 // Whether the person had everything of this device in networkId erased here, which a kill may have cut short.

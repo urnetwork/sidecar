@@ -183,6 +183,10 @@ func TestHarnessGoneNetworkTakesTheOldDevicesFolders(t *testing.T) {
 			}
 			enrollTestNetwork(t, reopened, testNetworkId)
 			current := starts.unsaved((&Sidecar{instance: reopened, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners().owner)
+			// the page and ur erase say both before the person confirms
+			if work, err := (&harnessUnsavedReading{parent: starts.parent}).read(t.Context(), reopened, testNetworkId); err != nil || *work != (SidecarUnsavedWork{SessionCount: 2}) {
+				t.Errorf("unsaved before it goes: %+v, %v", work, err)
+			}
 			if err := forget(reopened); err != nil {
 				t.Fatal(err)
 			}

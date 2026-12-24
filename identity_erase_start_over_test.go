@@ -30,7 +30,8 @@ func TestErasingWhatAStartOverKeptSurvivesAKillAtEveryStep(t *testing.T) {
 		name  string
 		login bool
 	}{{name: "while it waits for its new device"}, {name: "with the new device in place", login: true}} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			machine := newCrashWorld(t)
 			first := machine.open(machine.keyStore())
 			if err := first.Unlock(nil); err != nil {
@@ -133,7 +134,7 @@ func TestErasingWhatAStartOverKeptSurvivesAKillAtEveryStep(t *testing.T) {
 			if !seen["whole"] || !seen["gone"] || seen["between the folders"] != c.login {
 				t.Fatalf("the stops left %v", seen)
 			}
-		})
+		}()
 	}
 }
 
