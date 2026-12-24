@@ -33,6 +33,19 @@ type tlsReachTestWriter struct {
 
 var _ RecordWriter = (*tlsReachTestWriter)(nil)
 
+// The same, asking for what is held before its device stops as the record's writer does.
+type tlsReachTestAskingWriter struct {
+	*tlsReachTestWriter
+	record recordWriter
+}
+
+var _ recordHeldWriter = (*tlsReachTestAskingWriter)(nil)
+
+// See recordHeldWriter.
+func (self *tlsReachTestAskingWriter) addHeld(write func()) func() {
+	return self.record.addHeld(write)
+}
+
 // A writer with room for every draft a test makes.
 func newTlsReachTestWriter(t *testing.T) *tlsReachTestWriter {
 	return &tlsReachTestWriter{t: t, drafts: make(chan *RecordDraft, 1024)}
@@ -117,6 +130,33 @@ func tlsReachTestByPeer(t *testing.T, writer *tlsReachTestWriter, count int) map
 		receipts[string(receipt.GetPeers()[0])] = receipt
 	}
 	return receipts
+}
+
+// A record asks a front for the receipts it holds before its device stops, in the middle of a window, and no more once the
+// front closed.
+func TestTlsReachReceiptsWrittenBeforeAStop(t *testing.T) {
+	written := newTlsReachTestWriter(t)
+	writer := &tlsReachTestAskingWriter{tlsReachTestWriter: written}
+	receipts := newTlsReachTestReceipts(t, newTestConfigClock(), writer, newTlsFrontTestSecrets(), NewId(), nil)
+	grant := &TlsPublishGrant{GrantIds: [][]byte{bytes.Repeat([]byte{1}, 32)}}
+	ask := func() {
+		for _, write := range writer.record.heldCallbacks.Get() {
+			write()
+		}
+	}
+	receipts.note(grant, tlsReachTestIp("192.0.2.1"), "app.example", 1, 100)
+	ask()
+	if _, receipt := written.next(t); receipt.GetStreamCount() != 1 || receipt.GetByteCount() != 100 {
+		t.Errorf("the stop wrote %v", receipt)
+	}
+	receipts.note(grant, tlsReachTestIp("192.0.2.1"), "app.example", 0, 7)
+	receipts.close()
+	if _, receipt := written.next(t); receipt.GetStreamCount() != 0 || receipt.GetByteCount() != 7 {
+		t.Errorf("the close wrote %v", receipt)
+	}
+	if count := len(writer.record.heldCallbacks.Get()); count != 0 {
+		t.Errorf("%d closed fronts are still asked", count)
+	}
 }
 
 // §13.7: one receipt per grant, visitor and 5 min, on a fake clock. Two addresses of one /64 are one visitor, whose

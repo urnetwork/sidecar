@@ -302,6 +302,19 @@ func (self *SidecarRecord) Writer() RecordWriter {
 	return self.writer
 }
 
+// A RecordWriter whose device asks for what is held in memory before it stops (recordWriter.addHeld).
+type recordHeldWriter interface {
+	addHeld(write func()) func()
+}
+
+// Has write called before the record sends what waits as its device stops or its app leaves the foreground
+// (record_index_flush.go): it appends what its caller holds in memory and else writes at its own time, as a front its
+// visitors' receipts. The answer ends it.
+func (self *recordWriter) addHeld(write func()) func() {
+	callbackId := self.heldCallbacks.Add(write)
+	return func() { self.heldCallbacks.Remove(callbackId) }
+}
+
 // The record's reader (RECORD-M3-03).
 func (self *SidecarRecord) Reader() *RecordReader {
 	return self.reader
@@ -598,7 +611,9 @@ type recordCapturePosition struct {
 
 // The writer: routing, sealing, spooling, and the queues the push loop empties.
 type recordWriter struct {
-	support           vaultSupport
+	support vaultSupport
+	// what addHeld's callers hold, asked for before a stop
+	heldCallbacks     CallbackList[func()]
 	sidecarId         Id
 	identityPublicKey []byte
 	store             SidecarStore
