@@ -118,6 +118,11 @@ func (self *ConfigForkError) Held() bool {
 	return self != nil && (self.UpgradeRequired != 0 || self.Rederiving)
 }
 
+// Whether the stop is a hold at a base that turns on features this release lacks, not a re-derivation's wait or a fork.
+func (self *ConfigForkError) lacksFeatures() bool {
+	return self != nil && self.UpgradeRequired != 0 && !self.Rederiving
+}
+
 // What one entry came to at its position.
 type ConfigVerdict struct {
 	// The entry's (n, A_n).

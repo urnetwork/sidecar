@@ -491,6 +491,9 @@ func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (result *M
 			}
 		}()
 	}
+	if err := self.awaitSeat(ctx, mailSeatBound); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err

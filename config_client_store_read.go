@@ -194,7 +194,7 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 	document := &configClientDocument{}
 	var pin *bridge.AuthPin
 	err := readConfigClientFields(wire, []string{
-		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "verified_heads", "auth_features",
+		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "verified_heads", "auth_features", "hold_at", "hold_lacks",
 	}, func(name string) error {
 		var err error
 		switch name {
@@ -216,6 +216,10 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 			})
 		case "auth_features":
 			return readConfigClientScalar(wire, &document.AuthFeatures)
+		case "hold_at":
+			return readConfigClientScalar(wire, &document.HoldAt)
+		case "hold_lacks":
+			return readConfigClientScalar(wire, &document.HoldLacks)
 		default:
 			return wire.SkipValue()
 		}
