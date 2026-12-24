@@ -133,6 +133,73 @@ func TestTemplateGateHoldsLostAndSkippedTests(t *testing.T) {
 	}
 }
 
+// A package that doesn't build on the base has no tests there. The change that repairs it loses none and may skip what it
+// always skipped, and one that breaks a package fails as ever (§41.15).
+func TestTemplateGateTakesTheRepairOfABrokenBase(t *testing.T) {
+	const warned = "::warning title=ur-gate::acme/broken does not run on the branch this goes to, so its lost and skipped tests were not compared\n"
+	tool := `if [ ! -f broken.txt ] && [ -f repaired.txt ]; then
+  while read -r state test; do echo "{\"Action\":\"$state\",\"Package\":\"acme/broken\",\"Test\":\"$test\"}"; done < repaired.txt
+fi
+` + templateTestGoTool
+	base := map[string]string{"results.txt": "pass TestAdd\npass TestDrop\n", "broken.txt": "x", "repaired.txt": "pass TestLoad\nskip TestSlow\n"}
+	run := func(base, change map[string]string, removed ...string) (string, bool) {
+		gate := newTemplateTestGate(t, base, change)
+		if len(removed) != 0 {
+			gate.git(t, append([]string{"rm", "-q"}, removed...)...)
+			gate.git(t, "commit", "-q", "-m", "repair")
+		}
+		return gate.run(t, templateTestGoCheck(), "go", tool, "GITHUB_BASE_REF=main")
+	}
+	if output, passed := run(base, nil, "broken.txt"); !passed || !strings.Contains(output, warned) || strings.Contains(output, "lost: ") || strings.Contains(output, "skipped: ") {
+		t.Fatalf("the repair: passed %v with %s", passed, output)
+	}
+	// a package that ran there is held as ever beside it
+	output, passed := run(base, map[string]string{"results.txt": "pass TestAdd\n"}, "broken.txt")
+	if passed || !strings.Contains(output, "1 test lost, 0 more skipped") || !strings.Contains(output, "lost: acme/store.TestDrop\n") {
+		t.Fatalf("a repair that loses a test: passed %v with %s", passed, output)
+	}
+	if output, passed := run(map[string]string{"results.txt": "pass TestAdd\n"}, map[string]string{"broken.txt": "x"}); passed || !strings.Contains(output, "failed: acme/broken") {
+		t.Fatalf("a change that breaks a package: passed %v with %s", passed, output)
+	}
+}
+
+// The same for a module pytest can't import and a class JUnit can't make, which their reports hold as a test case.
+func TestTemplateGateTakesTheRepairOfABrokenModule(t *testing.T) {
+	report := func(cases ...string) string {
+		return `<?xml version="1.0"?><testsuites><testsuite name="suite">` + strings.Join(cases, "") + "</testsuite></testsuites>\n"
+	}
+	tool := `case "$*" in
+*randomly*) exit 0 ;;
+esac
+cp report.xml tests.xml
+grep -qE '<(failure|error)' tests.xml && exit 1
+exit 0`
+	check := ProgramTemplateCheck{Tool: "pytest", Reader: "junit", Command: []string{"uv", "run", "--locked", "pytest", "--junitxml=tests.xml"}, Whole: true, Holds: true}
+	for name, c := range map[string]struct{ broken, repaired, id string }{
+		"pytest": {
+			broken: `<testcase classname="" name="tests.test_store" time="0.000"><error message="collection failure">ImportError</error></testcase>`,
+			repaired: `<testcase classname="tests.test_store" name="test_add" time="0.1" />` +
+				`<testcase classname="tests.test_store" name="test_slow" time="0.1"><skipped type="pytest.skip" message="later">later</skipped></testcase>`,
+			id: "tests.test_store",
+		},
+		"JUnit": {
+			broken:   `<testcase name="initializationError" classname="acme.StoreTest" time="0.0"><failure message="no fixture">none</failure></testcase>`,
+			repaired: `<testcase name="adds()" classname="acme.StoreTest" time="0.1"/>`,
+			id:       "acme.StoreTest",
+		},
+	} {
+		base, repair := map[string]string{"report.xml": report(c.broken), ".gitignore": "tests.xml\n"}, map[string]string{"report.xml": report(c.repaired)}
+		output, passed := newTemplateTestGate(t, base, repair).run(t, check, "uv", tool, "GITHUB_BASE_REF=main")
+		if !passed || !strings.Contains(output, "::warning title=ur-gate::"+c.id+" does not run on the branch this goes to") {
+			t.Errorf("%s repaired: passed %v with %s", name, passed, output)
+		}
+		output, passed = newTemplateTestGate(t, map[string]string{"report.xml": report(c.repaired), ".gitignore": "tests.xml\n"}, map[string]string{"report.xml": report(c.broken)}).run(t, check, "uv", tool, "GITHUB_BASE_REF=main")
+		if passed || !strings.Contains(output, "failed: "+c.id+"\n") {
+			t.Errorf("%s broken: passed %v with %s", name, passed, output)
+		}
+	}
+}
+
 func TestTemplateGateReadsTheQuarantine(t *testing.T) {
 	row := func(expires string) string {
 		return "[\n" + `  {"test": "acme/store.TestTimer", "owner": "dana", "reason": "waits on a timer", "expires": "` + expires + `"}` + "\n]\n"

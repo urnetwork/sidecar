@@ -4,7 +4,8 @@
 // holds the change to the branch it goes to:
 //
 //	lost      a test id the base has and the change does not, and a test the base runs and the change skips, fail the
-//	          gate, "1 test lost, 1 more skipped", each by its name
+//	          gate, "1 test lost, 1 more skipped", each by its name. A package or a file that doesn't build on the base
+//	          has no ids there: it is no lost test, and a warning says that its tests weren't compared
 //	approved  a row of .ur/ci-gate/approved.json for exactly that test and change, with a reason, lets it through. It
 //	          is read from the base commit, so no pull request approves itself
 //	quiet     a failing test that quarantine.json there names, with an owner, a reason and a day that hasn't passed,
@@ -33,7 +34,8 @@ const (
 // How the title of a pull request that changes a check begins (§41.11).
 const templateChangesTitle = "Changes checks:"
 
-// The job's shared part: what each suite's report says, one "state<tab>id" a line, and the verdict on it.
+// The job's shared part: what each suite's report says, one "state<tab>id" a line, and the verdict on it. The state of a
+// package, a module or a file that failed before any test of its own ran is "broken", and its id is no test's.
 const templateGateScript = `failed=0
 base="$HOME/ur.base"
 : > "$HOME/ur.quarantine"; : > "$HOME/ur.approved"
@@ -69,7 +71,7 @@ ur_tests() {
       { state = field("Action"); test = field("Test"); package = field("Package") }
       test != "" && (state == "pass" || state == "fail" || state == "skip") { print state "\t" package "." test; if (state == "fail") told[package] = 1 }
       test == "" && state == "fail" { failed[package] = 1 }
-      END { for (package in failed) if (!(package in told)) print "fail\t" package }' "$HOME/ur.out" ;;
+      END { for (package in failed) if (!(package in told)) print "broken\t" package }' "$HOME/ur.out" ;;
   vitest)
     node -e 'const states = { passed: "pass", failed: "fail" };
       for (const file of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults)
@@ -93,6 +95,9 @@ ur_tests() {
           state = "pass"
           if ($0 ~ /<(failure|error|flakyFailure|flakyError|rerunFailure|rerunError)[ >\/]/) state = "fail"
           else if ($0 ~ /<skipped[ >\/]/) state = "skip"
+          # pytest names a module it could not import so, and JUnit a class it could not make
+          if (state == "fail" && $0 ~ /<error [^>]*message="collection failure"/) { print "broken\t" field("name"); next }
+          if (state == "fail" && field("name") == "initializationError") { print "broken\t" field("classname"); next }
           print state "\t" field("classname") "." field("name")
         }'
     done ;;
@@ -119,15 +124,25 @@ ur_suite() {
       return substr(text, 1, RLENGTH)
     }
     function say(text) { print "::error title=ur-gate::" text; bad = 1 }
+    # whether the base has no word on a test, since what holds the test never ran there
+    function unread(id,  name) {
+      for (name in broken) if (index(id, name ".") == 1) return 1
+      return 0
+    }
     BEGIN {
       while ((getline line < (home "/ur.quarantine")) > 0)
         if (field(line, "owner") != "" && field(line, "reason") != "" && field(line, "expires") >= today) quiet[field(line, "test")] = 1
       while ((getline line < (home "/ur.approved")) > 0)
         if (field(line, "reason") != "") approved[field(line, "change") "\t" field(line, "test")] = 1
-      while ((getline line < (home "/ur.before")) > 0) { split(line, part, "\t"); if (before[part[2]] != "pass") before[part[2]] = part[1] }
+      while ((getline line < (home "/ur.before")) > 0) {
+        split(line, part, "\t")
+        if (part[1] == "broken") broken[part[2]] = 1
+        else if (before[part[2]] != "pass") before[part[2]] = part[1]
+      }
       while ((getline line < (home "/ur.head")) > 0) {
         split(line, part, "\t")
         id = part[2]
+        if (part[1] == "broken") part[1] = "fail"
         count++
         if (part[1] == "fail") {
           if (id in quiet) { print "::notice title=ur-gate::quarantined: " id; held++ }
@@ -147,8 +162,9 @@ ur_suite() {
       for (id in after) {
         if (id in before) continue
         if (after[id] != "skip") print id > (home "/ur.new")
-        else if (!(("skipped\t" id) in approved)) quieted[++skipped] = id
+        else if (!(("skipped\t" id) in approved) && !unread(id)) quieted[++skipped] = id
       }
+      for (id in broken) print "::warning title=ur-gate::" id " does not run on the branch this goes to, so its lost and skipped tests were not compared"
       if (lost || skipped) say(lost (lost == 1 ? " test" : " tests") " lost, " skipped " more skipped")
       for (i = 1; i <= lost; i++) print "::error title=ur-gate::lost: " gone[i]
       for (i = 1; i <= skipped; i++) print "::error title=ur-gate::skipped: " quieted[i]
