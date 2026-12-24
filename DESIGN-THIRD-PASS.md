@@ -675,7 +675,7 @@ tuned.<model>   model      the exact model measured: its name without the effort
   - *The provider:* one of the companies the app knows, such as `anthropickey`. For any other address the file says `own_address`, never the label the person wrote. The pin stays out, since its hash is over that label too.
   - *The model:* our list's name where the signed list has the model, with or without its maker's name before it. Any other name may be the person's own word, such as a model trained for them. The preview then shows it by itself: "This name goes with the result: acme-llama", **Send with the name** or **Leave the name out**. Until they choose, it is out, and the file says `unlisted`. A name that is an address is never offered.
   - *The promise* on the page: "The file holds no label, address or key, and only a model name you have seen."
-- **Size:** about 150 KB for 300 runs, 270 KB for 528. More than 1 MB is refused.
+- **Size:** 82 KB for 288 runs in a scripted tuning, so about 150 KB for 528. More than 1 MB is refused.
 - **The preview** is the file: the result in words, then "Everything that is sent", which opens all of it. What is sent is byte for byte what was shown.
 - **The way out** is the Support conversation, as the person's own message with this file. Every check that message has applies: the secret scan, the network's support setting, the notice, the confirmation. Nothing in tuning sends by itself, and an agent can't send one.
 - **Transcripts** aren't kept, so there is none to add. A person who wants to tell us something writes it in the message.
