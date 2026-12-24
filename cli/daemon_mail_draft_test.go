@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -63,6 +65,46 @@ func TestUrMailDraftsAreTheApps(t *testing.T) {
 	for _, params := range []map[string]any{{"network": "acme"}, {"id": "no id"}, {"id": draft.Id, "all": true}} {
 		if err := control.Call(ctx, urMethodMailDropDraft, params, false, &json.RawMessage{}); err == nil {
 			t.Errorf("a drop of %v answered", params)
+		}
+	}
+}
+
+// Long drafts come in parts, the one kept last first: each draft once, none hidden by a long one, and one that is longer
+// than a part still alone in its own.
+func TestUrMailDraftsComeInParts(t *testing.T) {
+	client := &testUrMailInboxClient{}
+	target := &testUrMailInboxTarget{client: client, flagCalls: make(chan testUrMailFlagCall, 16)}
+	control := dialTestUrMailDaemon(t, startTestControlDaemon(t, target, nil), sidecar.DaemonModeControl)
+	want := []string{}
+	for index := range 9 {
+		// two kept in the same millisecond are told apart by their ids
+		draft := &sidecar.MailDraft{Id: sidecar.Id{15: byte(index)}, UpdatedMillis: int64(100 - index/2), Text: strings.Repeat("t", 4_000_000)}
+		client.drafts = append(client.drafts, draft)
+		want = append(want, draft.Id.String())
+	}
+	got, parts := []string{}, []int{}
+	for params := map[string]any{"network": "acme"}; ; {
+		reply := &urMailDraftsReply{}
+		if err := control.Call(t.Context(), urMethodMailDrafts, params, false, reply); err != nil {
+			t.Fatal(err)
+		}
+		for _, draft := range reply.Drafts {
+			got = append(got, draft.Id.String())
+		}
+		if parts = append(parts, len(reply.Drafts)); reply.Next == nil || len(reply.Drafts) == 0 {
+			break
+		}
+		params["after"] = reply.Next
+	}
+	if !slices.Equal(got, want) || !slices.Equal(parts, []int{4, 4, 1}) {
+		t.Errorf("%d drafts came in parts of %d", len(got), parts)
+	}
+	for _, c := range []struct {
+		maxByteCount int
+		count        int
+	}{{1, 1}, {1 << 40, 9}} {
+		if reply, err := urMailDraftsPart(client.drafts, nil, c.maxByteCount); err != nil || len(reply.Drafts) != c.count || (reply.Next == nil) != (c.count == 9) {
+			t.Errorf("within %d bytes: %+v, %v", c.maxByteCount, reply, err)
 		}
 	}
 }
