@@ -3,6 +3,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
