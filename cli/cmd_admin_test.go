@@ -10,6 +10,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -353,6 +355,62 @@ func TestAdminMembersRemoveIsHeldForAnInboxsKeys(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), remove); code != urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
 		t.Fatalf("a removal with nothing to hold it: exit %d, signed with %v", code, target.loses)
+	}
+}
+
+// A device that can't read the team's log to its end, its store away or gone for good, can't say what a removal takes
+// along: ur says why, that nothing changed and what goes on all the same. --lose-inboxes then asks, has the server deny the
+// member, and says that a MemberRevoke may be owed while the log stays away (DESIGN 7).
+func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
+	away := fmt.Errorf("%w: %w", sidecar.ErrMemberPlanBehind, errors.New("the store does not answer"))
+	target := &testUrAdminMembersTarget{
+		planErr: away,
+		plan:    &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1},
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
+		return `{"member_id":"x","signature_owed":true,"deactivated_client_count":1}`
+	})
+	remove := []string{"ur", "admin", "members", "remove", sidecar.NewId().String()}
+	says := func(line string) *testTty {
+		tty := &testTty{lines: []string{line}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		return tty
+	}
+
+	says("yes")
+	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 {
+		t.Fatalf("a log not read: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
+	}
+	for _, words := range []string{"nothing changed", "--lose-inboxes", away.Error()} {
+		if !strings.Contains(stderr.String(), words) {
+			t.Errorf("the refusal lacks %q: %s", words, stderr.String())
+		}
+	}
+
+	remove = append(remove, "--lose-inboxes")
+	says("n")
+	if code := cli.main(t.Context(), remove); code != urExitOk || len(*runs) != 0 {
+		t.Errorf("a no: exit %d, %d runs: %s", code, len(*runs), stderr.String())
+	}
+	stderr.Reset()
+	tty := says("yes")
+	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 1 || !slices.Equal(target.loses, []bool{true}) {
+		t.Errorf("a removal all the same: exit %d, %d runs, signed with %v: %s", code, len(*runs), target.loses, stderr.String())
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, away.Error()) || !strings.Contains(shown, "lose") {
+		t.Errorf("the question does not name what may be lost, and why: %s", shown)
+	}
+	if !strings.Contains(stdout.String(), "1 client(s) deactivated") || !strings.Contains(stderr.String(), "may be owed") {
+		t.Errorf("the removal reads:\n%s\n%s", stdout.String(), stderr.String())
+	}
+
+	// the log is there again once the server was asked, and holds the member: the MemberRevoke is signed
+	target.planErred, target.planned = 1, 0
+	says("yes")
+	if code := cli.main(t.Context(), remove); code != urExitOk || len(*runs) != 2 || !strings.Contains(stdout.String(), "landed at 42") {
+		t.Errorf("a log read since: exit %d, %d runs: %s", code, len(*runs), stderr.String())
 	}
 }
 

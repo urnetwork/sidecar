@@ -60,6 +60,14 @@ func TestEvsCallWithFirstKeyWaitsForTheKey(t *testing.T) {
 		t.Errorf("a call that fails with the key held: %v, made %d times", err, calls)
 	}
 
+	// no key can come from a store that is away: the person is told of the store at once, with no wait for a key
+	client, _, repoId = keyless("a phone whose store is away")
+	calls = 0
+	away := fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, &EvsHolderOfflineError{Holder: "nas", Err: ErrStorageHolderOffline})
+	if err := client.CallWithFirstKey(ctx, repoId, func() error { calls += 1; return away }); err != away || calls != 1 {
+		t.Errorf("a call with the store away: %v, made %d times", err, calls)
+	}
+
 	client, _, repoId = keyless("a slow phone")
 	client.clock = clockOrReal(nil)
 	client.settings.FirstKeyTimeout = time.Millisecond

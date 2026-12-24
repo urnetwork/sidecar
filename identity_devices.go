@@ -155,7 +155,7 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 
 // SidecarRevokeAuthority over ConfigState: §16.6's approval-capable device, ACL's predicate.
 func (self *ConfigAuthority) ApprovalCapable(sidecarId Id) bool {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return false
 	}
@@ -165,14 +165,14 @@ func (self *ConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 
 // SidecarRevokeAuthority over ConfigState: whether an active Suspend names the sidecar.
 func (self *ConfigAuthority) Suspended(sidecarId Id) bool {
-	state := self.client.State()
+	state := self.state()
 	return state != nil && state.Suspended(sidecarId)
 }
 
 // SidecarRevokeAuthority over ConfigState: k for a device of an AdminSet member, whose revocation needs authority
 // (ConfigState.revokeSigners), else 1.
 func (self *ConfigAuthority) RevokeSignatures(targetId Id) int {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return 1
 	}
@@ -187,7 +187,7 @@ func (self *ConfigAuthority) RevokeSignatures(targetId Id) int {
 // SidecarRevokeAuthority over ConfigState: the registered keys whose KeyRow names the sidecar as signer, by key_id.
 func (self *ConfigAuthority) RegisteredKeys(sidecarId Id) []*bridge.KeyRow {
 	keys := []*bridge.KeyRow{}
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return keys
 	}

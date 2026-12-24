@@ -468,4 +468,8 @@ func TestEvsMirrorHostKeepsWhatASeededStoreLostWithoutAnAlarm(t *testing.T) {
 	if alarms := reader.raised(); len(alarms) != 0 {
 		t.Errorf("the mirror's device raised %v", alarms)
 	}
+	// the question hides nothing: the device's own pin still tells of the lost history wherever it reads the ref
+	if _, _, err := reader.read("ledger/after-0"); err == nil || len(reader.raised()) == 0 {
+		t.Errorf("a read past a history that is gone: %v, alarms %v", err, reader.raised())
+	}
 }
