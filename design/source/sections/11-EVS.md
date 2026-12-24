@@ -3712,8 +3712,10 @@ keys      the migration's clients of a source this device holds start from the g
           own keychain, one way, never its MLS state, and only for the same group; nothing the person cannot already
           read becomes readable. Where the destination is the store this device uses, its clients start so from the
           config repo's keys, since after a recovery by the words no other device may live to deliver them
-fence     a merge reads its source's ladder with the source's GKM writes stopped, so no generation is added between
-          the read and the cut. A store another device holds cannot be stopped so, and a merge from it is refused
+fence     a merge reads its source's ladder with the source's GKM writes stopped, and reads it again in each copy
+          round and after the cut, from which on that GKM turns no key of the repo, so every generation the source
+          turned to meanwhile goes over before the pushes sealed to it (§10.5's merge row). A store another device
+          holds cannot be stopped so, and a merge from it is refused
 create    before it places a repo, a merge files the repo's RepoCreate in the destination's log under the same id, by
           the mover's own device, an owner-bound repo only for that device's own member. A creation the log refuses,
           or a repo of that id with another kind or owner, is a clash of its own, answered by a retry or a skip, and

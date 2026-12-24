@@ -8,6 +8,9 @@
 //	         re-form does: before the repo's other objects, a GroupForm at the destination's pin naming the old group
 //	         and its newest generation g, and the old GenRotates byte for byte by the ladder route (Form, which the
 //	         engine's Groups hook runs: StorageMigrateKeys.Groups)
+//	follow   the source still takes writes while its history is copied, and turns the repo's key where one is due. Each
+//	         round forms the destination's group again over the longer ladder before it sends what was sealed under it,
+//	         and so does the last one after the cut, from which on the source's gkm turns no key (follow)
 //	deliver  then RK_g to each destination holder lacking it, a LATE delivery each judged at the destination's state
 //	         when it is made, so a sidecar revoked between the move and its delivery gets none; a RecoveryWrap of RK_g
 //	         to each reading member's current binding. A verified moved form author can wrap to those bindings
@@ -68,7 +71,8 @@ type StorageMigrateKeysApi interface {
 
 // The verified GKM provider binds its form and final source proof to the recorded migration.
 type storageMigrateVerifiedForms interface {
-	formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error
+	// Safe to run again: formed is false where the standing form covers the source as it is now.
+	formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) (formed bool, err error)
 	checkMovedCutover(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error
 }
 
@@ -212,7 +216,7 @@ func (self *StorageMigrateKeys) Form(ctx context.Context, migrationId Id, repoId
 					return err
 				}
 			}
-			err = carry.formMoved(ctx, migrationId, repoId, GkmCause(record.Cause))
+			_, err = carry.formMoved(ctx, migrationId, repoId, GkmCause(record.Cause))
 		} else {
 			err = self.api.Form(ctx, repoId)
 		}
@@ -228,6 +232,47 @@ func (self *StorageMigrateKeys) Form(ctx context.Context, migrationId Id, repoId
 		return err
 	}
 	return self.stop(StorageMigrateBarrierKeysForm, migrationId, repoId)
+}
+
+// Carries what the source's group took on since the form this move made: each generation its devices turned the key to
+// while the copy went on, and a REMOVE where it lost a holder. The engine calls it with each round, after the source's
+// history is read and before the destination takes it, since the destination refuses a push of a generation its group
+// lacks; and once more before the activation. So a move that failed on one goes on from here when it is run again.
+func (self *StorageMigrateKeys) follow(ctx context.Context, migrationId Id, repoId Id) error {
+	carry, ok := self.api.(storageMigrateFollowedKeys)
+	if !ok {
+		return nil
+	}
+	record, err := self.load(migrationId, repoId)
+	if err != nil {
+		return err
+	}
+	if !record.Formed {
+		return fmt.Errorf("%w: repo %s's group is not formed at the destination", ErrStorageMigrationState, repoId)
+	}
+	plan, err := self.planKeys(ctx, repoId)
+	if err != nil {
+		return err
+	}
+	if plan.Cause == GkmCauseRemove && GkmCause(record.Cause) != GkmCauseRemove {
+		// recorded before the form that says so, and nothing lowers it
+		record.Cause, record.Marked = uint32(plan.Cause), false
+		if err := self.save(record); err != nil {
+			return err
+		}
+	}
+	formed, err := carry.FollowMigrationSource(ctx, migrationId, repoId, GkmCause(record.Cause))
+	if err != nil {
+		return err
+	}
+	if formed && record.Planned {
+		// planned at an earlier cut, and nothing is delivered before the activation
+		record.Planned, record.Deliver, record.Recovery, record.Behind = false, nil, nil, nil
+		if err := self.save(record); err != nil {
+			return err
+		}
+	}
+	return self.mark(ctx, record)
 }
 
 // The first write's rotation's mark, kept once: the record's cause, or, before any plan, one planned now from the two

@@ -498,6 +498,8 @@ type GkmReformArgs struct {
 	Resume bool
 	// Set only by a migration with independently authenticated, frozen source keys.
 	moved *GkmMovedLadder
+	// The group this device pins is the one an earlier form of the same migration made, and is formed again over moved.
+	again bool
 }
 
 // A re-form under way, as the keychain holds it.
@@ -627,7 +629,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 			return Id{}, fmt.Errorf("%w: another GroupForm draft stands for the repo", ErrGkmReformRefused)
 		}
 	}
-	if record == nil && (args.Reseed || args.Resume) {
+	if record == nil && !args.again && (args.Reseed || args.Resume) {
 		// a group this device pins whose form stands at gkm was re-formed by an earlier call, or finished by a sync
 		// (QD-1143): the groups step run again, or its second call after such a sync, drafts no second re-form
 		if pins, err := client.repoPins(self.repoId); err == nil {
