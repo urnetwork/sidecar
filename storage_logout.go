@@ -8,7 +8,8 @@
 //
 //	own      no other device and no other person stands in that log
 //	shared   another does, however long it has been offline
-//	unknown  the store doesn't open, its log doesn't read, or a move's second store stands beside it
+//	unknown  the stores here can't be listed, the store doesn't open, its log doesn't read, or a move's second store
+//	         stands beside it
 //	none     no directory, a log not begun, or a store whose every repo a finished move freed: what is left there is
 //	         nobody's any more, and it goes unasked
 //
@@ -74,7 +75,9 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 	}
 	names, err := self.heldStoreNames(networkId)
 	if err != nil {
-		return nil, err
+		// a store may be there all the same, so the person can still leave it here
+		self.sidecar.log.Warningf("[storage]a sign-out can't list the stores here: %s", err)
+		return unknown, nil
 	}
 	if len(names) == 0 {
 		return none, nil

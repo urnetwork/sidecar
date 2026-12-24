@@ -104,13 +104,16 @@ func TestASignOutCantTakeAStoreItCantRead(t *testing.T) {
 		engines bool
 		// made under store/, by the current directory's name
 		directories []string
-		want        SidecarLogoutStorageState
+		// store/ is there and doesn't list
+		unlisted bool
+		want     SidecarLogoutStorageState
 	}{
 		{name: "no store", engines: true, want: SidecarLogoutStorageNone},
 		{name: "a store not begun", engines: true, directories: []string{""}, want: SidecarLogoutStorageNone},
 		{name: "a move's second store", engines: true, directories: []string{"", "-0011223344556677"}, want: SidecarLogoutStorageUnknown},
 		{name: "a second store alone", engines: true, directories: []string{"-0011223344556677"}, want: SidecarLogoutStorageUnknown},
 		{name: "no engines to read it", directories: []string{""}, want: SidecarLogoutStorageUnknown},
+		{name: "stores that don't list", engines: true, unlisted: true, want: SidecarLogoutStorageUnknown},
 	} {
 		backend, directory := newTestOsBackend(t)
 		instance := newInstanceOn(t, backend, newFakeKeyStore())
@@ -128,6 +131,12 @@ func TestASignOutCantTakeAStoreItCantRead(t *testing.T) {
 		}
 		for _, suffix := range c.directories {
 			if err := os.MkdirAll(filepath.Join(directory, storeTreeName, StorageStoreDirectoryName(testNetworkId, nil)+suffix), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.unlisted {
+			// a file in the directory's place
+			if err := os.WriteFile(filepath.Join(directory, storeTreeName), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
