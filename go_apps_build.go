@@ -105,8 +105,7 @@ func (self *goAppRecord) fileName() string {
 	return self.Name + ".wasm"
 }
 
-// Reads a source folder whole: every file but what earlier builds wrote and what git keeps. ErrGoAppUnknown where it has
-// no go.mod.
+// Reads a Go app's source and nothing else of its folder (go_app_source.go). ErrGoAppUnknown where it has no go.mod.
 func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*goAppSource, error) {
 	network := self.network()
 	if !goAppSourceKind(network.design().RepoKind(repoId)) {
@@ -125,6 +124,25 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 	}
 	source := &goAppSource{files: []*GoAppSourceFile{}, bytes: goAppFiles{}}
 	byteCount := 0
+	embeds, otherNames := []goAppEmbed{}, []string{}
+	readFile := func(name string) error {
+		if self.parts.settings.SourceFileCount <= len(source.files) {
+			return goAppRefusal(GoAppRefusedFailed, "the folder has too many files for a Go app", nil)
+		}
+		content, info, err := readGoAppEvsFile(ctx, repo, strings.Trim(folder+"/"+name, "/"), max(0, self.parts.settings.SourceByteCount-byteCount))
+		if errors.Is(err, ErrEvsReadTooLarge) {
+			return goAppRefusal(GoAppRefusedFailed, "the folder is too large for a Go app's source", err)
+		}
+		if err != nil {
+			return err
+		}
+		byteCount += len(content)
+		source.bytes[name] = content
+		source.untrusted = source.untrusted || harnessEvsTrust(info, deviceId) == harnessDesignTrustUntrusted
+		source.files = append(source.files, &GoAppSourceFile{Path: name, Version: goAppEvsVersion(info), Sha256: goAppSha256(content), ByteCount: int64(len(content))})
+		embeds = append(embeds, goAppEmbeds(name, content)...)
+		return nil
+	}
 	var read func(within string) error
 	read = func(within string) error {
 		listing, err := repo.List(ctx, &EvsReadArgs{Path: strings.Trim(folder+"/"+within, "/"), NoWait: true})
@@ -141,23 +159,17 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 				}
 				continue
 			}
+			// what earlier builds wrote
 			if strings.HasSuffix(name, ".wasm") || name == harnessEvsIndexName {
 				continue
 			}
-			if self.parts.settings.SourceFileCount <= len(source.files) {
-				return goAppRefusal(GoAppRefusedFailed, "the folder has too many files for a Go app", nil)
+			if !goAppSourceName(name) {
+				otherNames = append(otherNames, name)
+				continue
 			}
-			content, info, err := readGoAppEvsFile(ctx, repo, strings.Trim(folder+"/"+name, "/"), max(0, self.parts.settings.SourceByteCount-byteCount))
-			if errors.Is(err, ErrEvsReadTooLarge) {
-				return goAppRefusal(GoAppRefusedFailed, "the folder is too large for a Go app's source", err)
-			}
-			if err != nil {
+			if err := readFile(name); err != nil {
 				return err
 			}
-			byteCount += len(content)
-			source.bytes[name] = content
-			source.untrusted = source.untrusted || harnessEvsTrust(info, deviceId) == harnessDesignTrustUntrusted
-			source.files = append(source.files, &GoAppSourceFile{Path: name, Version: goAppEvsVersion(info), Sha256: goAppSha256(content), ByteCount: int64(len(content))})
 		}
 		return nil
 	}
@@ -169,6 +181,13 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 	}
 	if source.bytes["go.mod"] == nil {
 		return nil, ErrGoAppUnknown
+	}
+	for _, name := range otherNames {
+		if slices.ContainsFunc(embeds, func(embed goAppEmbed) bool { return embed.names(name) }) {
+			if err := readFile(name); err != nil {
+				return nil, err
+			}
+		}
 	}
 	slices.SortFunc(source.files, func(a *GoAppSourceFile, b *GoAppSourceFile) int { return strings.Compare(a.Path, b.Path) })
 	return source, nil

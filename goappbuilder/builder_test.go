@@ -154,7 +154,7 @@ func TestBuilderPreparesItsCompiler(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(steps) < 3 || steps[0] != (sidecar.GoAppBuildProgress{Phase: GoAppPhasePrepare, DoneCount: 500, TotalCount: 1000}) || prepareCount != 2 {
+	if len(steps) < 3 || steps[0] != (sidecar.GoAppBuildProgress{Phase: sidecar.GoAppPhasePrepare, DoneCount: 500, TotalCount: 1000}) || prepareCount != 2 {
 		t.Errorf("steps %+v after %d times", steps, prepareCount)
 	}
 	// a builder with nothing to prepare

@@ -64,7 +64,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"enclave.provider",
 		"enclave.resolve", "events", "evs.holds", "evs.index.status", "evs.log", "evs.ls", "evs.rekey.status",
 		"evs.rules.show", "evs.rules.subjects", "evs.status", "gateway.fronts", "gateway.grants", "gateway.status",
-		"git.status", "git_hosts.show", "git_repositories.list", "goapps.list", "goapps.log", "goapps.module",
+		"git.status", "git_hosts.show", "git_repositories.list", "goapps.list", "goapps.log",
 		"goapps.page", "goapps.resolve", "goapps.watch", "harness.agents", "harness.continue_plan",
 		"harness.events", "harness.instructions.show", "harness.list", "harness.runs", "harness.show",
 		"harness.work.earlier", "harness.work.items", "harness.work.state", "history.drops", "history.preview",
