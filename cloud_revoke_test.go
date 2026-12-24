@@ -53,6 +53,9 @@ func cloudRevokeTestEnroll(t *testing.T, sidecar *Sidecar, identity *SidecarIden
 	}
 	sidecar.stateLock.Lock()
 	defer sidecar.stateLock.Unlock()
+	if sidecar.ctx == nil {
+		sidecar.ctx = t.Context()
+	}
 	networkId := identity.NetworkId
 	sidecar.networkId = &networkId
 	sidecar.identity = identity

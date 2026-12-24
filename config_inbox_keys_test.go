@@ -185,6 +185,9 @@ func TestLogoutInboxesNamesTheKeysNobodyElseHolds(t *testing.T) {
 	adminInbox := net.inbox(admin, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
 	alone := net.inbox(admin, "a group of one", protocol.RepoInbox_REPO_INBOX_GROUP)
 	sidecar, _, _, _ := newTestMemberRemoveSidecar(t, net)
+	if sidecar.ctx == nil {
+		sidecar.ctx = t.Context()
+	}
 	handedOn := []Id{}
 	taken := false
 	sidecar.revokePlans.inboxKeyHandOn = func(ctx context.Context, repoId Id) (bool, error) {
