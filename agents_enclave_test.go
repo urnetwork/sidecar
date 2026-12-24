@@ -490,8 +490,8 @@ func TestOwnEnclaveUntaintedRunTrusted(t *testing.T) {
 		To: &AgentAddress{MemberId: world.member, Name: "fix"}, Body: "hi", Created: world.now()}
 	judge := env.laptop.threadJudge(ctx, place, env.laptop.cardReader(ctx, place))
 	provenance := &EvsPushProvenance{State: EvsProvenanceVerified, AgentId: &agentId}
-	if trust := env.laptop.judgeWithEnclaves(place, judge, message, other, provenance); trust.Trusted() {
-		t.Fatalf("another member's enclave reads %s", trust.Class)
+	if trust, err := env.laptop.judgeWithEnclaves(place, judge, message, other, provenance); err != nil || trust.Trusted() {
+		t.Fatalf("another member's enclave reads %+v, %v", trust, err)
 	}
 }
 
