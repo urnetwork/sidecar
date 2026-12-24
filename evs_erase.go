@@ -257,16 +257,29 @@ func (self *EvsRepo) postErase(ctx context.Context, attempt *evsPushAttempt) (*p
 	return reply, nil
 }
 
-// The repo's committed ERASEs after afterVersion of its erasure ref, oldest first, each with its erased keys and its
-// note opened: see the file header's read row.
-func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
-	refId := EvsErasureRefId(self.repoId)
-	head, err := self.readHeadAlone(ctx, refId, true)
+// The erasure ref's head and its statements from the first, with the versions of the ERASEs that don't count in full
+// (evs_erase_judged.go); no statements where the head is at afterVersion or below.
+func (self *EvsRepo) walkErasures(ctx context.Context, afterVersion uint64) (*EvsVerifiedHead, []*EvsVerifiedStatement, map[uint64]bool, error) {
+	head, err := self.readHeadAlone(ctx, EvsErasureRefId(self.repoId), true)
 	if err != nil || head.Version <= afterVersion {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	walked, err := self.client.verifier.walkToHead(ctx, head)
 	if err != nil {
+		return nil, nil, nil, err
+	}
+	unchecked, err := self.uncheckedErasures(walked)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return head, walked, unchecked, nil
+}
+
+// The repo's committed ERASEs after afterVersion of its erasure ref, oldest first, each with its erased keys and its
+// note opened: see the file header's read row.
+func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
+	head, walked, unchecked, err := self.walkErasures(ctx, afterVersion)
+	if err != nil || walked == nil {
 		return nil, err
 	}
 	// each ERASE read, by its index in walked, an earlier one read only where a completion needs it
@@ -282,16 +295,9 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 		read[index] = erasure
 		return erasure, nil
 	}
-	isErase := func(statement *EvsVerifiedStatement) bool {
-		return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0
-	}
-	unchecked, err := self.uncheckedErasures(refId, walked, isErase)
-	if err != nil {
-		return nil, err
-	}
 	erasures := []*EvsErasure{}
 	for index, statement := range walked {
-		if statement.Version <= afterVersion || !isErase(statement) {
+		if statement.Version <= afterVersion || !evsIsErase(statement) {
 			continue
 		}
 		erasure, err := readAt(index)
@@ -307,7 +313,7 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 				unnamed[*key] = true
 			}
 			for earlier := index - 1; 0 <= earlier && 0 < len(unnamed); earlier -= 1 {
-				if !isErase(walked[earlier]) {
+				if !evsIsErase(walked[earlier]) {
 					continue
 				}
 				named, err := readAt(earlier)

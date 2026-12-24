@@ -29,6 +29,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -45,6 +46,10 @@ type evsErasureJudgedRecord struct {
 	Through   uint64   `json:"through"`
 	Chain     string   `json:"chain"`
 	Unchecked []uint64 `json:"unchecked,omitempty"`
+}
+
+func evsIsErase(statement *EvsVerifiedStatement) bool {
+	return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0
 }
 
 // The first position a compromise revocation of the row's device reaches back to, false for a device without one.
@@ -138,40 +143,66 @@ func (self *EvsClient) erasureJudgesOf() *evsErasureJudges {
 	return judges
 }
 
-// The versions of the erasure ref's ERASEs among walked, the ref's statements from the first, that don't count in
-// full; and keeps what this device judged of them. A device that can't keep it judges them again at the next start.
-func (self *EvsRepo) uncheckedErasures(refId Id, walked []*EvsVerifiedStatement, isErase func(statement *EvsVerifiedStatement) bool) (map[uint64]bool, error) {
-	if len(walked) == 0 {
-		return nil, nil
-	}
+// Judges the ERASEs of one history: the state of now, what this device judged of that history before, and the version
+// through which it came with a merge.
+type evsErasureRule struct {
+	repoId        Id
+	newest        GkmAuthView
+	held          *evsErasureJudgedRecord
+	heldUnchecked map[uint64]bool
+	movedThrough  uint64
+}
+
+// held is of the history to be judged (heldErasureJudged), empty where the device judged nothing of it.
+func (self *EvsRepo) newErasureRule(held *evsErasureJudgedRecord) (*evsErasureRule, error) {
 	newest, err := self.client.verifier.config()
 	if err != nil {
 		return nil, err
+	}
+	judge := &evsErasureRule{repoId: self.repoId, newest: newest, held: held, heldUnchecked: map[uint64]bool{}}
+	for _, version := range held.Unchecked {
+		judge.heldUnchecked[version] = true
+	}
+	if boundary := self.client.MovedBoundary(self.repoId, EvsErasureRefId(self.repoId)); boundary != nil {
+		judge.movedThrough = boundary.Version
+	}
+	return judge, nil
+}
+
+// Whether the ERASE of statement counts in full.
+func (self *evsErasureRule) judged(statement *EvsVerifiedStatement) (bool, error) {
+	if statement.Version <= self.movedThrough {
+		return true, nil
+	}
+	signerId, err := IdFromBytes(statement.Statement.Push.GetSignerSidecarId())
+	if err != nil {
+		return false, err
+	}
+	earlier := statement.Version <= self.held.Through && !self.heldUnchecked[statement.Version]
+	return evsAdminJudged(self.newest, self.repoId, signerId, statement.Statement.Push.GetAuth(), earlier)
+}
+
+// The versions of the erasure ref's ERASEs among walked, the ref's statements from the first, that don't count in
+// full; and keeps what this device judged of them. A device that can't keep it judges them again at the next start.
+func (self *EvsRepo) uncheckedErasures(walked []*EvsVerifiedStatement) (map[uint64]bool, error) {
+	if len(walked) == 0 {
+		return nil, nil
 	}
 	judges := self.client.erasureJudgesOf()
 	judges.judgeLock.Lock()
 	defer judges.judgeLock.Unlock()
 	held, behind := self.heldErasureJudged(judges.repos[self.repoId], walked)
-	heldUnchecked := map[uint64]bool{}
-	for _, version := range held.Unchecked {
-		heldUnchecked[version] = true
-	}
-	movedThrough := uint64(0)
-	if boundary := self.client.MovedBoundary(self.repoId, refId); boundary != nil {
-		movedThrough = boundary.Version
+	judge, err := self.newErasureRule(held)
+	if err != nil {
+		return nil, err
 	}
 	unchecked := map[uint64]bool{}
 	kept := []uint64{}
 	for _, statement := range walked {
-		if !isErase(statement) || statement.Version <= movedThrough {
+		if !evsIsErase(statement) {
 			continue
 		}
-		signerId, err := IdFromBytes(statement.Statement.Push.GetSignerSidecarId())
-		if err != nil {
-			return nil, err
-		}
-		earlier := statement.Version <= held.Through && !heldUnchecked[statement.Version]
-		judged, err := evsAdminJudged(newest, self.repoId, signerId, statement.Statement.Push.GetAuth(), earlier)
+		judged, err := judge.judged(statement)
 		if err != nil {
 			return nil, err
 		}
