@@ -13737,7 +13737,8 @@ judged    (owner decisions 706, 707) each statement's authority is judged at its
           722); a merged repo's history at or below its ref's verified EvsMoved (11.13.1's boundary row) is
           taken as a statement pinned before the window is, its pin, which lies in another store's log, never
           judged, its signature checked where this store's rows admit its signer and otherwise vouched for by
-          the EvsMoved's signer, a repo admin judged at the EvsMoved's own pin (owner decision 816)
+          the EvsMoved's signer, a repo admin judged at the EvsMoved's own pin (owner decision 816), or at the
+          reader's newest state once the reader no longer retains that pin
 collected from T, the end of the UTC minute in the replacing record's EvsPlace plus 60 s, every read of a replaced
           versionless version answers `collected` by evs's checked clock, whether or not its bytes remain (staged in
           a batch, purge: observe, or kept by a hold), evs serving it before T and never using time_ms, which may
