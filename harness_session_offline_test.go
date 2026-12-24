@@ -119,7 +119,7 @@ func testAwaitLease(t *testing.T, what string, clock *harnessTestClock, lease *h
 		if done() {
 			return true
 		}
-		if clock.isArmedAt(testAsksAgainAt(lease)) {
+		if clock.isAwaitedAt(testAsksAgainAt(lease)) {
 			clock.Advance(time.Second)
 		}
 		return false
