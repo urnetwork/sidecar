@@ -41,6 +41,10 @@ func (self *urDaemonNetwork) reopen(networkId sidecar.Id) (*sidecar.Sidecar, err
 	}
 	if removed := self.daemon.RemoveSidecar(networkId); removed != nil && self.stop != nil {
 		self.stop(removed)
+		if self.bridges != nil {
+			// the device that closed serves nothing on
+			self.bridges.endStale(networkId)
+		}
 	}
 	running, err := self.start(&networkId)
 	if err != nil {
@@ -52,6 +56,5 @@ func (self *urDaemonNetwork) reopen(networkId sidecar.Id) (*sidecar.Sidecar, err
 		}
 		return nil, err
 	}
-	startUrHostedMail(running)
 	return running, nil
 }
