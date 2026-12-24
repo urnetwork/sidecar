@@ -5265,7 +5265,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 
 ### 5.6 Login, enrollment, admission, refresh, revocation
 
-**Enrollment and sign-out (QD-1764, QD-1767).** When a single network loses its keychain, follow §5.9’s single-network recovery before enrollment. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation. A vault its own store lists no object of is no loss and is not named; where the store does not say so, it is.
+**Enrollment and sign-out (QD-1764, QD-1767).** When a single network loses its keychain, follow §5.9’s single-network recovery before enrollment. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation. A vault its own store lists no object of is no loss and is not named; where the store does not say so, it is. A repo that moved away and came back, or that a move under way or an import has brought here, is named again: the last move decides.
 
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|
