@@ -7,7 +7,7 @@
 // in a container or a WSL2 distribution without systemd, or the bus refuses the match, nothing watches; and a bus
 // that goes away ends the watch. The bridges' capped waits cover the host then.
 
-package main
+package cli
 
 import (
 	"context"

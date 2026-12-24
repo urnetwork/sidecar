@@ -33,8 +33,8 @@ func threadRunBranch(runId Id) string {
 	return "ur/" + hex.EncodeToString(runId[:]) + "/open"
 }
 
-// Saves the current worktree, leaving the original branch tip untouched. A save that stopped anywhere, as in its push or
-// in its filing, can be tried again on the same branch without another commit or a force push.
+// Saves the current worktree, leaving the original branch tip untouched. A save that stopped anywhere, as in its push, in
+// the fetch that follows it or in its filing, can be tried again on the same branch without another commit or a force push.
 func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *ThreadWorkspaceArgs) (*ThreadFiling, error) {
 	if args == nil || args.Store == nil || args.Source.RunId == nil || args.Source.AgentId == nil || args.Committer == nil {
 		return nil, ErrThreadInvalid
@@ -84,7 +84,15 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 			return nil, err
 		}
 	}
-	pushed, err := self.Push(ctx, &GitPushArgs{Branch: branch, RemoteBranch: branch, RunTainted: args.RunTainted, AgentId: args.Source.AgentId})
+	push := &GitPushArgs{Branch: branch, RemoteBranch: branch, RunTainted: args.RunTainted, AgentId: args.Source.AgentId}
+	pushed, err := self.Push(ctx, push)
+	if errors.Is(err, ErrGitPushRejected) {
+		// the server has the branch and this worktree didn't know: an earlier try's push arrived, and the fetch after it didn't
+		if _, err := self.Fetch(ctx, []string{branch}); err != nil {
+			return nil, err
+		}
+		pushed, err = self.Push(ctx, push)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +102,15 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 	thread := &Thread{
 		Kind: ThreadKindWork, What: ThreadWhatWorkspace, Source: args.Source, Title: threadTextCut("Work saved on "+branch, args.Store.Settings().TitleMaxCharCount),
 		Next: "review the saved work", Where: ThreadWhere{Repository: self.Remote(), Branch: branch, Oid: pushed.NewTip}, Found: true,
+	}
+	// a thread of this commit that is finished stays so: the save goes on for what else the folder holds
+	if versions, _ := args.Store.List(ctx); versions != nil {
+		key := thread.Key()
+		for _, version := range versions {
+			if held := version.Thread; held.State == ThreadStateFinished && gitOidEqual(held.Where.Oid, pushed.NewTip) && held.Key() == key {
+				return &ThreadFiling{Version: version}, nil
+			}
+		}
 	}
 	return args.Store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
 }

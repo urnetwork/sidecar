@@ -5,7 +5,7 @@
 // ur command sends them yet, and ur native-host relays none of them. Beside them, the send and the address a desktop
 // app has finish on approval (mail_on_approval_daemon.go): their starts are Confirm methods, for the app alone.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

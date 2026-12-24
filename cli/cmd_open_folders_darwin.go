@@ -1,6 +1,6 @@
 //go:build darwin && !ios && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
-package main
+package cli
 
 import "github.com/urnetwork/sidecar"
 

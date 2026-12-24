@@ -7921,7 +7921,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1221. **Do the forms of the page Git and sign-ins stand?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: Yes. The eight forms, D-UI-115 to D-UI-122 of DESIGN-UI.md, stand as they were proposed. The owner can change each by itself.
-    - Not built yet (2026-12-24).
+    - Written for Android, where the pages compile. None of their tests has run, and no released app has them (2026-12-24).
 
 1222. **Does the page on `ur` say “36×”?**
     - Statement: told that the number is calculated and that nobody has measured it, the owner chose “Show it as projected” (2026-12-24).
@@ -7996,7 +7996,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: While the service isn't installed, the Linux app shows a banner that says so, and tapping it opens the install wizard. An act that needs the service brings the banner to the front as a dialog, from which the person installs it.
     - It changes how 1230 says why.
     - The lead's reading: without the service nothing asks for a password. The administrator's password is asked once, in the wizard, after the person presses Install. Every other password prompt follows directly on the person's own press, never on an agent's request or on a page that opens.
-    - Not built yet (2026-12-24).
+    - DESIGN-UI.md's D-UI-152 says how. Written, not built and not tested yet (2026-12-24).
 
 1234. **May four finished changes go to the main branch of the Android app?**
     - Statement: the owner chose “Yes, push to main (Recommended)” (2026-12-24). It was for that one push alone.
@@ -8065,9 +8065,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1246. **Is a model call that may already have been paid repeated by itself?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
-    - Answer: Never: not at the same seller, at no other, and not with the person’s own key. The person presses Retry. A run that nobody attends pauses and says why. Calls that surely cost nothing are repeated as before.
-    - It changes the Retry row of DESIGN-COMPUTE.md §7.4.
-    - Not joined yet (2026-12-24).
+    - Answer: Never: not at the same seller, at no other, and not with the person’s own key. The person presses Retry, and is told first that the call may have been paid. Calls that surely cost nothing are repeated as before, and so is a call on a subscription, which isn’t paid by the call. A summary that was lost counts as one that may have been paid.
+    - A run that nobody attends doesn’t end. It keeps its place and its work, gives its work slot back, and holds the question for 7 days: one day in an enclave, or a schedule’s pause limit if that ends sooner. Then it ends as stopped, with its work kept.
+    - It changes the rows Retry and Model failure of DESIGN-COMPUTE.md §7.4, and K-17.
+    - Written, not tested and not joined yet (2026-12-24).
 
 1247. **What does a device do with a word in the policy that it doesn’t know?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -8084,7 +8085,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: The ones that run on the device. The list of these models is filled for this release, for phones and desktops, Gemma 4 first. The engine in the browser comes in a later version.
     - Reason: otherwise that person would have had no model on any plan.
-    - Our store has to hold the files before the release, which is a step of the owner’s. Chutes is charged by the token counts in its answer (1243).
+    - Our api has to serve the files before the release, from config (1278). Chutes is charged by the token counts in its answer (1243).
     - Not finished (2026-12-24).
 
 1250. **Does every way of signing out ask the same question?**
@@ -8145,7 +8146,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1260. **Does a desktop app ask before Quit while an agent works?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: No, on no desktop. Only the answer being written is lost. At the next start the session says that it stopped when the app closed, with Go on.
-    - One exception: while a cloud enclave is being made, the Windows and Linux apps ask first, because it can’t be finished afterwards and may go on costing money in the person’s cloud account. At the next start an unfinished enclave is shown, with Delete.
+    - One exception: while a cloud enclave is being made, the desktop apps ask first, because it can’t be finished afterwards and may go on costing money in the person’s cloud account. The Mac asks only from the moment the enclave has proved itself until it is let in. At the next start an unfinished enclave is shown, with Delete, on phones too.
     - Not joined yet (2026-12-24).
 
 1261. **How long is hosted storage charged after the credits ran out?**
@@ -8162,3 +8163,102 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Until merging two storages is built, it refuses every such statement that it didn’t make itself. Once the merge is wired, 1259 takes the place of this.
     - Not joined yet (2026-12-24).
+
+1264. **What does an app say when the network needs a newer version?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Every app and `ur` show a line that stays, with the way to update. What still works stays usable.
+    - Reason: a version that goes out without the line can never say it later.
+    - It is a condition of the first release. Not joined yet (2026-12-24).
+
+1265. **Can the F-Droid build of the Android app build Go apps?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Not at first. It runs, shows and edits them, and says that it can’t build them, so that F-Droid’s build still matches ours byte for byte. The APK on our own release page is the same build. The compiler may come later as a checked download.
+    - The description and the release notes say so. They also say that Google Play’s version can’t take its place without removing the app, since it is signed with another key.
+    - Not joined yet (2026-12-24).
+
+1266. **How much of a day’s limit may one network’s open calls to private models hold?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and told the owner, who can change it.
+    - Answer: At most 5 percent of the day’s limit in dollars, and always at least one call.
+    - Not joined yet (2026-12-24).
+
+1267. **Does the first release wait for private vaults whose making was cut off?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes. Where the first device is lost between making the private vault and making its key, the storage must not stay shut for good.
+    - Not joined yet (2026-12-24).
+
+1268. **How do Chutes’ answers reach the device?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Streamed, since only then does Chutes tell the token counts that we are billed for. The device refuses broken, doubled and unfinished answers, and runs a tool call only after a complete one. The signed provider list names the form in use.
+    - A piece left out in the middle can’t be noticed for certain. So no text claims that nobody can change an answer.
+    - Not joined yet (2026-12-24).
+
+1269. **Who asks for the computer’s own unlock where there is no `ur`?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: The desktop app itself, on Windows, Linux and the Mac (1151). What the unlock can’t approve by the rules is said before the person tries.
+    - It is a condition of the first release. Not joined yet (2026-12-24).
+
+1270. **How does ur.io’s page program get smaller still?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: The packing step (1206) also shortens Go’s line tables, and one shared sort takes the place of many: about 9.6 MB together. Function names are left out, 4 MB more, only if the measured total needs it. No feature goes.
+    - Each release keeps the unpacked file, so that errors can be read.
+    - Not joined yet (2026-12-24).
+
+1271. **Where can a person bring an export back with the 12 words?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: In every app and with `ur`, not on ur.io alone. It extends 1158.
+    - It is a condition of the first release. Not joined yet (2026-12-24).
+
+1272. **May a desktop app approve this computer’s own lasting requests?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes: this computer’s lasting requests, shares and templates, with a key held on it, as `ur`’s terminal does. The system asks each time, and an agent’s program must not be able to ask or to answer.
+    - On Windows and Linux it asks twice: the unlock with our words and the short code, then the key. On a Mac it asks once, since its prompt can show our words. On Linux without our helper only Deny, another device and the install wizard are offered.
+    - Approval keys of the kind RS256 are accepted from the first release on, since many Windows computers can make no other.
+    - What remains: a person who confirms both without reading.
+    - Not joined yet (2026-12-24).
+
+1273. **When does the Bot say “Nothing left behind”?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Only when it is true of the folders on this device too. While the device keeps a folder with unsaved work, the indicator says “Unsaved work”. Where the folders can’t be read, it says so.
+    - It is a condition of the first release. Not joined yet (2026-12-24).
+
+1274. **Do the forms of Git and sign-ins and of Unsaved work stand as built?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes, D-UI-115 to D-UI-122 of DESIGN-UI.md are accepted as built. Nobody has shown them to the owner one by one.
+    - It confirms 1221.
+
+1275. **Does an app that was killed get its own session back in the first release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes. An app that was killed while it held a session goes on with that session when it is opened again (DESIGN-COMPUTE.md §7.10). It joins together with the change that closes an agent whole.
+    - Written, not joined yet (2026-12-24).
+
+1276. **What does signing out on a computer do to it?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Where the app runs the services itself, on Windows, on Linux and in both Mac apps, Sign out asks the same question as on a phone (1250). The computer then leaves the network, and nothing of the person goes on running there.
+    - Where the person's own installed `ur` runs them, the computer stays in the network. The question says that everything stays here, and how to take the computer out.
+    - It is a condition of the first release, as part of 1250. Not joined yet (2026-12-24).
+
+1277. **Where does a person see and take back what they allowed for good?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and told the owner, who can change it.
+    - Answer: In one list, in every app under Settings, Approvals, and in `ur`. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. No app has such a list today.
+    - “Always finish work in this repository” ends by itself, as its text promises. The core has to hold it to that.
+    - Until the list is there, a key held on this computer (1272) approves only what already has a place to take it back: shared links, schedules and repositories.
+    - It is a condition of the first release. Not built yet (2026-12-24).
+
+1278. **Where do the models that run on a device come from?**
+    - Statement: the owner’s own, 2026-12-24. Asked whether an app may take a model’s file from Hugging Face while our storage lacks it: “the models will be served from our api, and will be versioned in config/all”. Then: “Go ahead and download the models into config now”.
+    - Answer: From our api alone. No app and no `ur` asks Hugging Face for a model’s file.
+    - The files stand in config as a dated version, `all/models/<version>/`, with `manifest.json` and `LICENSE` beside them, and the api serves them from there. That form is the lead’s reading of the owner’s words.
+    - It changes D-INFER-12 and QD-1409 of DESIGN-COMPUTE.md, and where 1249’s files are held.
+    - The code still has the earlier way (2026-12-24).
+
+1279. **What happens when storage moves back to our servers while a legal hold keeps its old copy there?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: The way back waits, with the ordinary answer that the store is busy. It never says why, as 184 asks.
+    - Minutes of the write batches that wait only for a hold don’t count toward the 1,440 waiting minutes that a run of the hourly evacuation passes over, so a hold on one network holds up no other’s.
+    - Moving storage home is switched off today, so nobody meets this yet. Not joined yet (2026-12-24).
+
+1280. **How do large files in config reach the hosts?**
+    - Statement: the owner’s own, 2026-12-24. Asked whether warp may change for the model files (1278): “Yes, change warp (Recommended)”. Then: “warp can simply hard link between conifg versions of hte sam file”.
+    - Answer: warp’s config updater copies a large file in small pieces, and a file that didn’t change between two versions of config is a hard link to the one the host has. So an unchanged model reaches each host only once.
+    - It is written and tested on a branch of its own. Nothing of it is pushed or deployed before the owner says so.
+    - Being built (2026-12-24).

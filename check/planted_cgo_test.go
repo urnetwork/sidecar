@@ -20,7 +20,7 @@ func TestCgoFailsOnACgoFileInTheRoot(t *testing.T) {
 // Under CGO_ENABLED=0 every CLI target drops this file, so only the syntax reading sees it.
 func TestCgoFailsOnACgoFileNoLegCompiles(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.write("cli/planted.go", "//go:build freebsd\n\npackage main\n\nimport \"C\"\n")
+	fixture.write("cli/planted.go", "//go:build freebsd\n\npackage cli\n\nimport \"C\"\n")
 	wantFindings(t, fixture.open().cgoSourceFindings(t), "cli/planted.go:5: imports C")
 }
 
@@ -53,7 +53,7 @@ func TestCgoFailsOnAKeychainFileInAnotherPackageOnTheFallbackLeg(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("cli darwin/arm64 keychain fallback")
 	fixture.write("testdata/planted/keychain_darwin.go", "package planted\n\nimport \"C\"\n")
-	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/testdata/planted\"\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport _ \"@module@/testdata/planted\"\n")
 	wantFindings(t, fixture.open().cgoLegFindings(t),
 		"cli darwin/arm64 keychain fallback compiles the cgo file keychain_darwin.go in @module@/testdata/planted")
 }
@@ -61,7 +61,7 @@ func TestCgoFailsOnAKeychainFileInAnotherPackageOnTheFallbackLeg(t *testing.T) {
 func TestCgoAllowsTheKeychainFileOnTheFallbackLeg(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("cli darwin/arm64 keychain fallback", "cli darwin/arm64", "cgo linux/amd64", "gomobile macos/arm64 compile")
-	fixture.write("cli/keychain_darwin.go", "//go:build darwin && !ios && !sdk_mobile_bind\n\npackage main\n\nimport \"C\"\n")
+	fixture.write("cli/keychain_darwin.go", "//go:build darwin && !ios && !sdk_mobile_bind\n\npackage cli\n\nimport \"C\"\n")
 	repository := fixture.open()
 	wantFindings(t, repository.cgoSourceFindings(t))
 	wantFindings(t, repository.cgoLegFindings(t))

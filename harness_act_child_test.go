@@ -29,10 +29,7 @@ const (
 func (self *testActWorld) wantSettledBy(request *StoredApprovalRequest, agent HarnessAgent) {
 	self.t.Helper()
 	sent, filed := self.sent(), len(self.requests())
-	self.script(harnessTextCall("It went out."))
-	self.approve(request)
-	evsTestAwait(self.t, "the approved mail goes out", func() bool { return self.sent() == sent+1 })
-	self.idleOf(agent)
+	self.letGo(request, agent)
 	self.restart()
 	self.ask("carol@example.test")
 	self.wantSent(sent+2, "after the person decided")
@@ -106,13 +103,13 @@ func TestHarnessRestartAsksAboutEachActOfAChild(t *testing.T) {
 	world.askOf(child, testActTo)
 	world.setGate(nil)
 	world.clock.Advance(1)
-	world.script(harnessToolsCall([3]string{"other", world.tool.Name(), `{"to":"bob@example.test"}`}), harnessTextCall("Here."))
+	world.scriptOf(child, harnessToolsCall([3]string{"other", world.tool.Name(), `{"to":"bob@example.test"}`}), harnessTextCall("Here."))
 	world.dieAfterAct()
 	harnessPromptIdle(t, child, "And to Bob")
 	world.idleOf(child)
 	world.approve(world.wantAsked(testActNoResult, false))
 	evsTestAwait(t, "Bob's mail goes out", func() bool { return world.sent() == 2 })
-	world.idleOf(child)
+	world.idleAfter(child)
 	if err := world.registry.Remove(child.Run().Id()); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +178,7 @@ func (self *testActWorld) setChildAway(childRunId Id, deviceId Id, isAway bool) 
 // The person lets the mail of the newest request go, which must tell of evidence on deviceId.
 func (self *testActWorld) wantAnswered(deviceId Id, evidence protocol.ApprovalEarlierEvidence, isSame bool) {
 	self.t.Helper()
-	requests, sent := self.requests(), self.sent()
+	requests := self.requests()
 	if len(requests) == 0 || self.approval.status(requests[len(requests)-1].ApprovalId()) != ApprovalStatusPending {
 		self.t.Fatalf("no request waits for the person, of %d", len(requests))
 	}
@@ -189,10 +186,7 @@ func (self *testActWorld) wantAnswered(deviceId Id, evidence protocol.ApprovalEa
 	if earlier := approvalEarlierActOf(request.Request); earlier == nil || earlier.SidecarId != deviceId || earlier.Evidence != evidence || earlier.Same != isSame {
 		self.t.Fatalf("the person is told %+v, want evidence %s of the other device, the same act %t", earlier, evidence, isSame)
 	}
-	self.script(harnessTextCall("It went out."))
-	self.approve(request)
-	evsTestAwait(self.t, "the approved mail goes out", func() bool { return self.sent() == sent+1 })
-	self.idle()
+	self.letGo(request, self.keeper)
 }
 
 // The session went on here, and a child of its agent works on, on the other device. Each act in the child's record is asked about by itself.
@@ -334,10 +328,7 @@ func TestHarnessChildWhoseRecordIsntAllSentIsAskedAbout(t *testing.T) {
 		world.ask(recipient)
 		world.wantSent(sent+1, "nobody has decided")
 		request := world.wantAsked(testActNoResult, isSame)
-		world.script(harnessTextCall("It went out."))
-		world.approve(request)
-		evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == sent+2 })
-		world.idle()
+		world.letGo(request, world.keeper)
 	}
 
 	journal.setErr(nil)
@@ -392,10 +383,7 @@ func TestHarnessChildWhoseRecordCantBeReadNowIsAskedLater(t *testing.T) {
 	world.ask("bob@example.test")
 	world.wantSent(1, "nobody has decided")
 	request := world.wantAsked(testActNoResult, false)
-	world.script(harnessTextCall("It went out."))
-	world.approve(request)
-	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 2 })
-	world.idle()
+	world.letGo(request, world.keeper)
 
 	reader.setErr(nil)
 	world.ask(testActTo)
@@ -533,7 +521,6 @@ func (self *testActWorld) goOn(name string, child HarnessAgent) HarnessAgent {
 // it heard so and sends the next one by itself; the fork heard nothing, and its person is asked, once.
 func TestHarnessForkIsAskedAboutAChildThatClosed(t *testing.T) {
 	world := newTestActWorld(t)
-	world.harness.runReader = &harnessTestRunReader{journal: world.journal}
 	child := world.launch("helper")
 	fork := world.goOn("fork", child)
 	world.askOf(child, testActTo)
@@ -544,10 +531,7 @@ func TestHarnessForkIsAskedAboutAChildThatClosed(t *testing.T) {
 	world.wantNobodyAsked("the child told the agent that launched it")
 	world.askOf(fork, testActTo)
 	world.wantSent(2, "nobody told the fork of the mail that the child sent")
-	world.script(harnessTextCall("It went out."))
-	world.approve(world.wantAsked(testActDone, true))
-	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 3 })
-	world.idleOf(fork)
+	world.letGo(world.wantAsked(testActDone, true), fork)
 	world.askOf(fork, testActTo)
 	world.wantSent(4, "the person has decided")
 }
@@ -556,6 +540,8 @@ func TestHarnessForkIsAskedAboutAChildThatClosed(t *testing.T) {
 func TestHarnessChildHereIsAskedAboutWhatItDoesNow(t *testing.T) {
 	world := newTestActWorld(t)
 	child := world.launch("helper")
+	// its first act is asked about where the agent that launched it can't name it any more, so it has done one
+	world.askOf(child, "bob@example.test")
 	world.succeed(child)
 	sha256 := world.approval.mailAction(testActTo).PayloadSha256()
 	looked := 0
@@ -572,6 +558,27 @@ func TestHarnessChildHereIsAskedAboutWhatItDoesNow(t *testing.T) {
 	world.askOf(child, testActTo)
 	if looked != 1 {
 		t.Fatalf("looked %d times, want once", looked)
+	}
+}
+
+// Nothing here can read a child's record. Whatever the child did is asked about, and no answer of the person settles all of it.
+func TestHarnessChildHereWithoutAReaderIsAskedAbout(t *testing.T) {
+	world := newTestActWorld(t)
+	child := world.launch("helper")
+	world.askOf(child, testActTo)
+	world.succeed(child)
+	world.harness.runReader = nil
+	for sent, recipient := range []string{testActTo, "bob@example.test"} {
+		world.ask(recipient)
+		world.wantSent(sent+1, "nobody has decided")
+		requests := world.requests()
+		if len(requests) != sent+1 {
+			t.Fatalf("%d requests, want %d", len(requests), sent+1)
+		}
+		if earlier := approvalEarlierActOf(requests[sent].Request); earlier == nil || earlier.Evidence != testActNoResult || earlier.Same {
+			t.Fatalf("the person is told %+v, want that something may have been done", earlier)
+		}
+		world.letGo(requests[sent], world.keeper)
 	}
 }
 
@@ -604,10 +611,7 @@ func TestHarnessChildHereIsAskedByTheAgentThatWentOn(t *testing.T) {
 			world.ask("bob@example.test")
 			world.wantSent(1, "nobody told the successor of the mail that the child sent")
 			request := world.wantAsked(testActDone, false)
-			world.script(harnessTextCall("It went out."))
-			world.approve(request)
-			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 2 })
-			world.idle()
+			world.letGo(request, world.keeper)
 
 			first, second := child, world.keeper
 			if !childFirst {
@@ -714,10 +718,7 @@ func TestHarnessChildOfAClosedAgentAsksOnce(t *testing.T) {
 	if len(requests) != 1 || requests[0].Request.GetEarlier() != nil {
 		t.Fatalf("%d requests, want one that names no earlier act", len(requests))
 	}
-	world.script(harnessTextCall("It went out."))
-	world.approve(requests[0])
-	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
-	world.idleOf(child)
+	world.letGo(requests[0], child)
 	world.askOf(child, "bob@example.test")
 	world.wantSent(2, "after the person was asked once")
 	if count := len(world.requests()); count != 1 {

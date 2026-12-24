@@ -6,7 +6,7 @@
 // codec's canonical form and its refusals; and ur keys add-presence, rm and ls, each signing only on a yes on the
 // terminal through a Confirm method, with ur login's offer.
 
-package main
+package cli
 
 import (
 	"bytes"

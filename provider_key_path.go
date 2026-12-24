@@ -93,7 +93,11 @@ func (self *providerKeyPath) Infer(ctx context.Context, call *InferCall, emit In
 		return nil
 	}
 	failed := providerKeyInferError(err, checked.Name, checked.Entry.Key.Name, self.clock.Now())
-	failed.unspent = unspent
+	failed.unspent, failed.taken = unspent, !unspent
+	if answered := (*ProviderKeyError)(nil); errors.As(err, &answered) && inferStatusFailedInside(answered.Status) {
+		// the key's month counts nothing for it, but no provider's answer of this kind says that it wasn't charged
+		failed.taken = true
+	}
 	return failed
 }
 

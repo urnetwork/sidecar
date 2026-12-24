@@ -1,5 +1,5 @@
 // Keep both member disclosures and the projection label visible in narrow terminals.
-package main
+package cli
 
 import (
 	"strings"

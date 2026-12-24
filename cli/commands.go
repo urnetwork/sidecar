@@ -18,7 +18,7 @@
 // 336). A link only redeems a get and approves nothing, so taking it from stdin, which an agent driving ur could
 // fill, gives no one an authority a person's terminal gives.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -89,6 +89,8 @@ type urSettings struct {
 	SpawnWaitTimeout time.Duration
 	// How often it dials again while it waits: 50 ms.
 	SpawnRetryInterval time.Duration
+	// How often a daemon that its unit runs looks whether the one that ran before it has ended: 2 s.
+	UnitRetryInterval time.Duration
 	// How long a starting daemon waits, before it answers, for its sidecars to take up the opened keychain.
 	DaemonSettleTimeout time.Duration
 	// How long ur login waits, once the device is enrolled, for the daemon to read whether the network's log names it: 15
@@ -172,6 +174,7 @@ func defaultUrSettings() *urSettings {
 	return &urSettings{
 		SpawnWaitTimeout:     20 * time.Second,
 		SpawnRetryInterval:   50 * time.Millisecond,
+		UnitRetryInterval:    2 * time.Second,
 		DaemonSettleTimeout:  10 * time.Second,
 		LoginStandingTimeout: 15 * time.Second,
 		CallTimeout:          35 * time.Second,
@@ -274,6 +277,8 @@ type urCli struct {
 	pid int
 	// the person's jj, from their PATH, which ur jj setup and ur mount add --jj run
 	lookJj func() (string, error)
+	// The desktop app whose process runs this daemon, nil in ur itself (in_app.go).
+	inApp *urInAppDaemon
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
 	updateHost         *urUpdateHost
 	installSettings    *urInstallSettings
@@ -566,6 +571,22 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 			return false, fmt.Errorf("the last daemon of instance %s still has what it opened: it neither answers nor ends, and ur starts none beside it, "+
 				"since both would write the same files (lock %s): %w", self.instance, filepath.Join(stateDirectory, "lock"), waitCtx.Err())
 		case <-time.After(self.settings.SpawnRetryInterval):
+		}
+	}
+}
+
+// Waits for as long as the daemon that answers now runs.
+func (self *urCli) awaitOtherDaemon(ctx context.Context, stateDirectory string, log sidecar.Logger) error {
+	log.Infof("[ur]another daemon of instance %s runs: this one starts once that has ended", self.instance)
+	for {
+		held, err := sidecar.DaemonLockHeld(stateDirectory)
+		if err != nil || !held {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(self.settings.UnitRetryInterval):
 		}
 	}
 }

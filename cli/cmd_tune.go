@@ -15,7 +15,7 @@
 //
 // Whatever spends, changes settings, sends or removes asks on /dev/tty, and the daemon refuses it under a harness.
 
-package main
+package cli
 
 import (
 	"context"

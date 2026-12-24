@@ -1,7 +1,7 @@
 // A computer that waits to be let in, at the terminal: its safety number stands in ur status and after ur login, with
 // who can let it in, until the network's log names it.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -47,6 +47,9 @@ type GoAppEngineRun struct {
 	Started func(modules []string)
 	// what it printed, and how much more it printed than the engine passes on
 	Output func(isErr bool, content []byte, droppedByteCount int64)
+	// once, from any goroutine: this device interprets the file, and that has made the person wait. An engine that compiles
+	// never calls it. nil where nobody asks
+	Slow func()
 	// a call; answer is called once, later, from any goroutine
 	Call func(module string, name string, request []byte, answer func(code int32, response []byte))
 }
@@ -71,6 +74,8 @@ type GoAppEngine interface {
 const (
 	// the compiler and the library come first, by bytes
 	GoAppPhaseTools = "tools"
+	// the compiler is made ready for this device, once after an update of the app, in thousandths (GoAppBuilderPreparer)
+	GoAppPhasePrepare = "prepare"
 	// the modules, by count
 	GoAppPhaseModules = "modules"
 	// the packages, by count, and the link after them

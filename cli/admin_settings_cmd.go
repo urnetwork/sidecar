@@ -28,7 +28,7 @@
 // under that signer, as every reader holds it, until an Owner or Admin, or for VersioningRules a Network admin, files a
 // fresh one; a device that could not read the head's records now says so.
 
-package main
+package cli
 
 import (
 	"context"

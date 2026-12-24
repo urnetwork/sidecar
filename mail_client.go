@@ -322,6 +322,9 @@ type MailClientStatus struct {
 	// What another device began of turning mail on here and never finished, which a person may have this device start
 	// again (EnableOver); nil for nothing, and where that can't be told.
 	Unfinished *MailUnfinished
+	// Where the trash isn't emptied as promised, on the device whose mail this is; nil where it is
+	// (mail_trash_status.go).
+	Trash *MailTrashStatus
 }
 
 // What NewMailClient builds on.
@@ -446,6 +449,8 @@ type MailClient struct {
 	remoteLookupRemoves []func()
 	// one-click unsubscribe's effect keys and Lookup registration, on the legs that send one (mail_unsubscribe.go)
 	unsubscribe any
+	// what the trash's looks left, by repo, nil before the first look, under stateLock (mail_trash_status.go)
+	trashNotes map[Id]*mailTrashNote
 	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
 	// closed with the client (mail_remote_wake.go)
 	pairedWake any
@@ -1398,6 +1403,7 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 	if unfinished, err := self.Unfinished(ctx); err == nil {
 		status.Unfinished = unfinished
 	}
+	status.Trash = self.trashStatus()
 	return status, nil
 }
 

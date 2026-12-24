@@ -8,10 +8,14 @@
 //     always on the same model (R-INFER-3), with Pi's auto_retry_start and auto_retry_end.
 //   - context_length compacts the context (compaction_start's reason overflow) and calls again, once.
 //   - insufficient_quota with reason held waits for the broker's time and calls again, HeldRetryCount times, offering
-//     nothing, then reports.
+//     nothing, then reports. Where the network's own open calls hold it (InferHeldNetworkCalls), nothing was sent or
+//     paid, so it calls again at each such time until one of them has ended, HeldCallsWait in all.
 //   - disclosure_required: an attached run raises the disclosure request (§6.4's "the run the person is attached to
 //     raises the request"), waits for the person's acknowledgment and calls again, a "Not now" taking it to the failure
 //     choice; an unattached run stops, its stop reason naming the disclosure (§2.8).
+//   - a call that may have been paid (InferError.MaybeCharged) is never made again by itself, whatever its code: it goes
+//     straight to the failure choice, where Retry is the person's yes. A lost summary counts as such a call. An answer
+//     that the context is too long says that nothing ran, and what follows it is another, shorter call.
 //   - anything else, and a retry or a held wait that ran out, goes to the failure choice (harness_failure.go).
 
 package sidecar
@@ -44,13 +48,18 @@ func (self *harnessAgent) retryTime(now time.Time, attempt int, failure *InferEr
 // Waits on the Harness's clock until at, which a wait sets for that time itself (QD-1425), false where ctx ended
 // first.
 func (self *harnessAgent) waitUntil(ctx context.Context, at time.Time, row string) bool {
+	return self.waitUntilOn(ctx, at, row, harnessWaitRegister[row].wait)
+}
+
+// waitUntil, naming what it waits on where the row's own words are too wide.
+func (self *harnessAgent) waitUntilOn(ctx context.Context, at time.Time, row string, on string) bool {
 	if !self.harness.clock.Now().Before(at) {
 		return ctx.Err() == nil
 	}
 	operation := self.beginWorkOperation("waiting to retry", true)
 	defer operation.finish()
 	wait := &HarnessWait{Row: row, Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent,
-		On: harnessWaitRegister[row].wait, RunId: self.run.Id(), AgentId: self.id, Deadline: at}
+		On: on, RunId: self.run.Id(), AgentId: self.id, Deadline: at}
 	return self.harness.Wait(ctx, wait, nil, func() error { return nil }) == nil
 }
 
@@ -58,6 +67,8 @@ func (self *harnessAgent) waitUntil(ctx context.Context, at time.Time, row strin
 func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessage, *harnessRunEnd) {
 	retries := 0
 	heldRetries := 0
+	// when the network's own calls first held this one; zero while they don't
+	var heldCallsSince time.Time
 	compacted := false
 	// one rebuild where the selection changed before admission, on the same model (harness_strength_dispatch.go)
 	reselected := false
@@ -69,10 +80,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 		message, failure, fatal := self.call(ctx, !keepModel)
 		keepModel = false
 		if fatal != nil {
-			if ctx.Err() != nil {
-				return nil, self.aborted()
-			}
-			return nil, &harnessRunEnd{stopReason: harnessSessionStop(fatal), errorMessage: fatal.Error()}
+			return nil, self.fatalEnd(ctx, fatal)
 		}
 		if failure == nil {
 			if 0 < retries {
@@ -95,6 +103,10 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			reselected = true
 			keepModel = true
 			continue
+		case failure.taken && failure.Code != InferErrorContextLength:
+			if 0 < retries {
+				self.emit(NewHarnessAutoRetryEndEvent(false, retries, failure.Error()))
+			}
 		case harnessRetryable(failure.Code) && retries < self.harness.settings.RetryCount:
 			retries += 1
 			now := self.harness.clock.Now()
@@ -112,7 +124,23 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 				continue
 			} else if ctx.Err() != nil {
 				return nil, self.aborted()
+			} else if lost := inferMaybeChargedOf(err); lost != nil {
+				failure = lost
 			}
+		case failure.Code == InferErrorInsufficientQuota && failure.Reason == InferQuotaReasonHeld && failure.HeldBy == InferHeldNetworkCalls:
+			now := self.harness.clock.Now()
+			if heldCallsSince.IsZero() {
+				heldCallsSince = now
+			}
+			retryTime := self.retryTime(now, 1, failure)
+			if heldCallsSince.Add(self.harness.settings.HeldCallsWait).Before(retryTime) {
+				// a call whose end nobody saw may hold for a day: reported, nothing offered
+				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+			}
+			if !self.waitUntilOn(ctx, retryTime, "K-8", "another call to end") {
+				return nil, self.aborted()
+			}
+			continue
 		case failure.Code == InferErrorInsufficientQuota && failure.Reason == InferQuotaReasonHeld:
 			if heldRetries < self.harness.settings.HeldRetryCount {
 				heldRetries += 1
@@ -145,8 +173,10 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			return nil, end
 		}
 		if again {
+			self.lostSummary = nil
 			retries = 0
 			heldRetries = 0
+			heldCallsSince = time.Time{}
 			compacted = false
 			reselected = false
 			continue

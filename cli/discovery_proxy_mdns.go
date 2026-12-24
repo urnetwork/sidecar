@@ -33,7 +33,7 @@
 // The tun's read loop hands a packet over without waiting: the queue takes it or drops it, counted (CODESTYLE's
 // receive callbacks). Names, TXT and addresses reach no log (I-13).
 
-package main
+package cli
 
 import (
 	"context"

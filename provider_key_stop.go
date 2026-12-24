@@ -26,6 +26,12 @@ func providerKeyStopped(failure *InferError) bool {
 // Asks the person how to go on: see the file header. True to call again, else the run's end.
 func (self *harnessAgent) providerKeyChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+	message := failure.Message
+	if failure.taken {
+		// the provider's word came inside an answer that it had begun
+		message += " " + harnessFailureMaybeCharged
+		stop.errorMessage += ". " + harnessFailureMaybeCharged
+	}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
 	}
@@ -33,11 +39,11 @@ func (self *harnessAgent) providerKeyChoice(ctx context.Context, failure *InferE
 		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-17",
 			Method:  HarnessUiSelect,
 			Title:   "Provider key",
-			Message: failure.Message,
+			Message: message,
 			Options: []string{HarnessFailureRetry, HarnessFailureLocal, PlanLimitPaid},
 			Purpose: HarnessUiPurposeProviderKey,
 			Facts: &HarnessUiFacts{Model: failure.Model, Code: failure.Code, Reason: failure.Reason, ResetAtMs: failure.RetryAtMs,
-				ProviderText: failure.ProviderText},
+				ProviderText: failure.ProviderText, MaybeCharged: failure.taken},
 		})
 		if ctx.Err() != nil {
 			return false, self.aborted()

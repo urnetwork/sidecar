@@ -13,7 +13,7 @@
 // The cache (discovery_mdns_cache.go) and the wire (discovery_mdns_wire.go) are pure and tested apart; the sockets
 // around them are thin. Names and TXT are the LAN's words, kept as they came and logged nowhere (I-13).
 
-package main
+package cli
 
 import (
 	"context"

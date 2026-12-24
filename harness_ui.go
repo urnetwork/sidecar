@@ -63,6 +63,8 @@ type HarnessUiRequest struct {
 	waitRow      string
 	waitCall     string
 	waitDeadline time.Time
+	// The question waits for a person to open the run where nobody watches it, until waitDeadline (Pending has it).
+	unwatched bool
 	// A continuation can only be confirmed by this device's native view.
 	// The digest is local. It is never serialized or supplied by a model.
 	continuationReview string
@@ -405,7 +407,7 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	if asked.Id == "" {
 		asked.Id = NewId().String()
 	}
-	if !self.Attached(runId) {
+	if !asked.unwatched && !self.Attached(runId) {
 		if asked.Method == HarnessUiDisclosure {
 			return nil, harnessDisclosureRequired(&asked, InferDisclosureReasonUnacknowledged,
 				"no person is attached to the run to acknowledge the disclosure")
@@ -463,6 +465,9 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 		}
 	} else if 0 < asked.TimeoutMs {
 		wait.Deadline = self.clock.Now().Add(time.Duration(asked.TimeoutMs) * time.Millisecond)
+	}
+	if request.unwatched {
+		wait.Deadline = request.waitDeadline
 	}
 	if request.waitRow != "" {
 		wait.Row = request.waitRow

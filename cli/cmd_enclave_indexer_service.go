@@ -2,7 +2,7 @@
 
 // The measured command binds its own enrolled network. It never borrows
 // the general daemon's sockets or enables a receiver by changing config.
-package main
+package cli
 
 import (
 	"context"

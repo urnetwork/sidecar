@@ -1,6 +1,6 @@
 // ur login and ur connect on a computer set up for another person of the same network (sidecar's identity_member.go):
 // refused with the command that signs that one out, and the enrolled sidecar goes on.
-package main
+package cli
 
 import (
 	"context"

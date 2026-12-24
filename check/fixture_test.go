@@ -263,7 +263,8 @@ func testHookBarrier(name string, key string) {
 
 	"sidecar/cli/go.mod": "module @module@/cli\n\ngo 1.27.5\n\nrequire (\n\t@module@ v0.0.0\n\t@module@/smtpproof v0.0.0\n)\n\nrequire @connect@ v0.0.0 // indirect\n" + fixtureIndirectRequires +
 		"\nreplace @module@ => ..\n\nreplace @module@/smtpproof => ../smtpproof\n" + fixtureNestedReplaces,
-	"sidecar/cli/main.go": "package main\n\nimport (\n\t_ \"@module@\"\n\t_ \"@module@/smtpproof\"\n)\n\nfunc main() {}\n",
+	"sidecar/cli/program.go": "package cli\n\nimport (\n\t_ \"@module@\"\n\t_ \"@module@/smtpproof\"\n)\n",
+	"sidecar/cli/ur/main.go": "package main\n\nimport _ \"@module@/cli\"\n\nfunc main() {}\n",
 
 	"sidecar/smtpproof/go.mod": "module @module@/smtpproof\n\ngo 1.27.5\n\nreplace @module@ => ..\n" + fixtureNestedReplaces,
 	"sidecar/smtpproof/doc.go": "package smtpproof\n",
