@@ -10,23 +10,23 @@ The owner also asked for minimal messages and pages (UI-43): a headline, the few
 
 ## The CLI page (ur.io/cli)
 
-Not built yet. The spec is DESIGN-UI.md's **CLI page**, and the mock is `w-cli` in [design/mocks/ui-site.html](design/mocks/ui-site.html).
+Built on a local branch since 2026-12-23, not published. The spec is DESIGN-UI.md's **CLI page** with D-UI-105, which says what waits and what releases it, and the mock is `w-cli` in [design/mocks/ui-site.html](design/mocks/ui-site.html).
 
 1. **The headline:** "Get more from your AI".
 2. **Nine points:**
-   - "36× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16)
+   - "36× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16), and off the page until the owner has approved its record
    - "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number
    - "Zero lock-in: mix and match any model and coordinate across machines, including private inference in verified hardware"
    - "Zero extra charge for privacy: end-to-end encryption tools built in: file storage, email, private models"
    - "Instant results: continuously deploy and support users"
-   - "Full audit trail: every action is logged in your encrypted storage for review and compliance"
-   - "Zero waits: maximum parallel scheduler keeps deliveries on time" (UI-44; DESIGN-COMPUTE §34's scheduler, so it goes live with the second pass)
-   - "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (UI-46; DESIGN-COMPUTE §36's open threads, so it goes live with the second pass)
-   - "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (UI-47; DESIGN-COMPUTE §37's human-only input and redaction, so it goes live with the second pass)
+   - "Full audit trail: runs, changes and approvals are logged in your encrypted storage for review and compliance", narrower than the owner's "every action", since the hooks of an attached harness can miss one
+   - "Zero waits: maximum parallel scheduler keeps deliveries on time" (UI-44; DESIGN-COMPUTE §34's scheduler; it shows once tests on the joined code prove it)
+   - "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (UI-46; DESIGN-COMPUTE §36's open threads; it shows once tests on the joined code prove it)
+   - "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (UI-47; DESIGN-COMPUTE §37's human-only input and redaction; it shows once tests on the joined code prove it)
 3. **Works with:**
    - Models: OpenAI, Grok, Claude\* and Antigravity\*, with the footnote "\* API plans only".
    - Enclaves: AWS and GCP.
-   - Private decentralized infrastructure: Cathedral, "confidential enclaves", and engy, "decentralized inference".
+   - Private decentralized infrastructure: Cathedral, "enclaves", with "URnetwork and Cathedral can run commands inside.", and engy, "decentralized inference".
 4. **The install box**, then the technical features as boxes linking to their docs, as README.md's Services boxes do.
 
 ## The landing page and /install

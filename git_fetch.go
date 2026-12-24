@@ -212,7 +212,11 @@ func (self *GitRepository) connected() (*GitEvsArgs, *EvsRepo, error) {
 	if self.evs == nil {
 		return nil, nil, ErrGitNotConnected
 	}
-	return self.evs, self.evs.Evs.Repo(remote.RepoId), nil
+	repo := self.evs.Evs.Repo(remote.RepoId)
+	if err := repo.checkMailboxGit(); err != nil {
+		return nil, nil, err
+	}
+	return self.evs, repo, nil
 }
 
 // The branches a bare fetch follows: each upstream's, then each remote-tracking ref's, by name.

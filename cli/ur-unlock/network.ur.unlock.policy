@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!--
+  What ur-unlock asks polkit for before ur shows one secret of one saved login, uses its passkey or links the app to
+  another device of the person (main_linux.go; owner decision 1102).
+  Installed to /usr/share/polkit-1/actions/network.ur.unlock.policy, 0644 root:root.
+
+  auth_self and never auth_self_keep, whatever the session: each one asks the person for their own password again.
+  A site that answers yes here without asking gets no secret shown: ur-unlock takes such a yes for nobody's.
+
+  $(login) is the site and the account, and $(device) a device's name in quotes, with its short id where two have it.
+  ur-unlock cleans both. The rest of the message is this file's.
+-->
+<policyconfig>
+  <vendor>URnetwork</vendor>
+  <vendor_url>https://ur.io</vendor_url>
+  <icon_name>urnetwork</icon_name>
+
+  <action id="network.ur.unlock.password">
+    <description>Show a saved password</description>
+    <message>URnetwork was asked to show the password for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.code">
+    <description>Show a one-time code</description>
+    <message>URnetwork was asked to show the one-time code for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.notes">
+    <description>Show a login's notes</description>
+    <message>URnetwork was asked to show the notes, which hold old passwords, for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.passkey">
+    <description>Sign in with a passkey</description>
+    <message>URnetwork was asked to sign in with the passkey for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.passkey-new">
+    <description>Make a passkey</description>
+    <message>URnetwork was asked to make a passkey for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.device-link">
+    <description>Open agent sessions on another device</description>
+    <message>ur was asked to open and control agent sessions on $(device). This lasts until the app closes, 12 hours at most. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>
