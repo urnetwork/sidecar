@@ -209,6 +209,13 @@ func (self *testMemberVaultWorld) awaitVault(devices ...*sidecar.Sidecar) sideca
 	return vaultId
 }
 
+// The vault of the first network's owner on devices of theirs, which make it and become its admins by themselves. A test
+// that made one of its own would have a second, whose writer files to the other.
+func (self *testUrFollowWorld) memberVault(engines *enginenet.Engines) *testMemberVaultWorld {
+	network := self.networks[0]
+	return &testMemberVaultWorld{t: self.t, ctx: self.ctx, net: self.net, engines: engines, networkId: network.NetworkId(), memberId: network.Owner().MemberId}
+}
+
 // How many refs the vault has, through clients of the store opened for this alone.
 func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultId sidecar.Id) int {
 	self.t.Helper()
