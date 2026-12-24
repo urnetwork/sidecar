@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -307,5 +308,52 @@ func TestCreateGroupWrapsToWrappedMembersAndCarriesADropKey(t *testing.T) {
 	encoded, _ := proto.Marshal(mailbox.store.repoForms[mailbox.repoId][0])
 	if len(encoded) == 0 {
 		t.Errorf("no form filed")
+	}
+}
+
+// The device filed the repo's RepoCreate a moment ago, and gkm has not read so far in the network's log, or has yet to load it: it answers 403
+// or 503 and takes nothing. The creation goes again by itself, with the same bytes and as long as an entry may take to reach gkm, and then ends
+// with that answer.
+func TestACreationGoesAgainWhileGkmCantSayYet(t *testing.T) {
+	for _, c := range []struct {
+		status       int
+		refusedCount int
+		callCount    int
+		waits        time.Duration
+		isRefused    bool
+	}{
+		{status: http.StatusServiceUnavailable, refusedCount: 2, callCount: 3, waits: 2 * time.Second},
+		{status: http.StatusForbidden, refusedCount: 2, callCount: 3, waits: 2 * time.Second},
+		{status: http.StatusServiceUnavailable, refusedCount: 100, callCount: 6, waits: 5 * time.Second, isRefused: true},
+		{status: http.StatusForbidden, refusedCount: 100, callCount: 6, waits: 5 * time.Second, isRefused: true},
+	} {
+		world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+		a := world.flows[world.a]
+		world.store.refuseTimes("CreateGroup", c.status, c.refusedCount)
+		start := world.clock.Now()
+		done := make(chan error, 1)
+		go func() {
+			_, err := a.client.CreateGroup(world.ctx, world.createArgs())
+			done <- err
+		}()
+		err, isDone := error(nil), false
+		for !isDone {
+			pending, added := world.clock.WatchTimers()
+			if 0 < len(pending) && !pending[0].After(world.clock.Now().Add(time.Second)) {
+				world.clock.AdvanceTo(pending[0])
+				continue
+			}
+			select {
+			case err = <-done:
+				isDone = true
+			case <-added:
+			}
+		}
+		if c.isRefused != sidecar.IsGkmStatus(err, c.status) || !c.isRefused && err != nil {
+			t.Fatalf("refused %d times with %d: the creation ended with %v", c.refusedCount, c.status, err)
+		}
+		if count, waited := world.store.callCount("CreateGroup"), world.clock.Now().Sub(start); count != c.callCount || waited != c.waits {
+			t.Errorf("refused %d times with %d: sent %d times in %s, want %d in %s", c.refusedCount, c.status, count, waited, c.callCount, c.waits)
+		}
 	}
 }
