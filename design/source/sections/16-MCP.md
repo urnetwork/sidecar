@@ -829,7 +829,7 @@ A tainted run's restore also needs a decision, and it appends a `restore` entry.
 
 **Standing channel (CA-119, QD-1520).** At `ApprovalDecision` version 4, channel 5 carries `StandingBasis` at 17. Verify the approval id and the stored kind-29 action’s SHA-256 as §16.6 requires.
 
-**Review and Finish (QD-1675, QD-1923).** Reserve the same version-5 `CanonicalAction.device_action` field 90 for the previews of kinds 31 and 32 (§5.4). Each has its own builder and effect lookup. The requesting daemon builds the preview and the approver renders all of it as untrusted text. The reservation grants no authority to a reader that cannot verify the kind or version.
+**Review and Finish (QD-1675, QD-1923).** Reserve the same version-5 `CanonicalAction.device_action` field 90 for the previews of kinds 31 and 32 (§5.4), and of 33 and 34, a git repository's use and a push at an outside host (DESIGN-COMPUTE.md §57). Each has its own builder and effect lookup. The requesting daemon builds the preview and the approver renders all of it as untrusted text. The reservation grants no authority to a reader that cannot verify the kind or version.
 
 **Program actions (CA-109, CA-110, QD-1675).** Use version 5, kinds 28 and 29 (§5.4). §16.3’s review binds the full effect and SHA-256. `DeviceActionFields` occupies 90. Reserve 91–119.
 
@@ -986,7 +986,7 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   SupportFields support = 80;               // 27: the whole message, rendered as untrusted text, which field 3's
                                             // SHA-256 of the SupportBody posted binds (owner decision 783)
   reserved 81 to 89;                        // kind 27's
-  DeviceActionFields device_action = 90;    // 28 and 29 (QD-1675)
+  DeviceActionFields device_action = 90;    // 28, 29, 31 to 34 (QD-1675, QD-1923; DESIGN-COMPUTE.md §57)
   reserved 91 to 119;
   bool open_routes = 120;                   // tls_publish
   uint32 visitor_pays = 121;                // AclVisitorPays number

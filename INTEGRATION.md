@@ -1067,6 +1067,8 @@ LONG-1 to LONG-4. Unlike the rest of this section they are the module's own Go t
 `stack` runner, so 10.7's leg-runs and hours do not count them. Each entry names the functions that hold it. MANY-13
 (200 agents for 10 minutes) has no test, so it has no entry here.
 
+Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
+
 Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-14, which gate this release. They need the real apps, so 10.7's
 leg-runs and hours don't count them either.
 
@@ -2109,6 +2111,26 @@ parentheses.
 | [LONG-2](#long-2) | Text costs its own size | P1 | third pass, on M11 | package tests |
 | [LONG-3](#long-3) | Older text comes a page at a time | P0 | third pass, on M11 | package tests |
 | [LONG-4](#long-4) | Erased text leaves every copy | P0 | third pass, on M11 | package tests |
+| [GITH-1](#gith-1) | One repository | P0 | third pass, on M13a | package tests |
+| [GITH-2](#gith-2) | The second one asks | P0 | third pass, on M13a | package tests |
+| [GITH-3](#gith-3) | Nothing before the yes | P0 | third pass, on M13a | package tests |
+| [GITH-4](#gith-4) | One program | P0 | third pass, on M13a | package tests |
+| [GITH-5](#gith-5) | Only what was listed | P0 | third pass, on M13a | package tests |
+| [GITH-6](#gith-6) | The approved push | P0 | third pass, on M13a | package tests |
+| [GITH-7](#gith-7) | One answer, one push | P0 | third pass, on M13a | package tests |
+| [GITH-8](#gith-8) | The person alone | P0 | third pass, on M13a | package tests |
+| [GITH-9](#gith-9) | The key is seen by nobody | P0 | third pass, on M13a | package tests |
+| [GITH-10](#gith-10) | One key, all devices | P0 | third pass, on M13a | package tests |
+| [GITH-11](#gith-11) | A removed device | P0 | third pass, on M13a | package tests |
+| [GITH-12](#gith-12) | The way out | P0 | third pass, on M13a | package tests |
+| [GITH-13](#gith-13) | The host's words | P0 | third pass, on M13a | package tests |
+| [GITH-14](#gith-14) | Out of an agent's reach | P0 | third pass, on M13a | package tests |
+| [GITH-15](#gith-15) | The app ends anywhere | P1 | third pass, on M13a | package tests |
+| [GITH-16](#gith-16) | Too big | P1 | third pass, on M13a | package tests |
+| [GITH-17](#gith-17) | On a phone | P0 | third pass, on M13a | the phone apps |
+| [GITH-18](#gith-18) | Port 22 | P0 | third pass, on M13a | package tests |
+| [GITH-19](#gith-19) | What the host will run | P0 | third pass, on M13a | package tests |
+| [GITH-20](#gith-20) | It leaves | P0 | third pass, on M13a | package tests |
 | [WASM-1](#wasm-1) | The API on a phone | P0 | this release, on M13a | the phone apps, a desktop and a visitor's browser |
 | [WASM-2](#wasm-2) | Every app builds, every app runs | P0 | this release, on M13a | every app |
 | [WASM-3](#wasm-3) | One source, one file | P0 | this release, on M13a | every app |
@@ -2358,6 +2380,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
 | CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-191 | Agents use GitHub and other git hosts with the person's own SSH key, on a phone too | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-8](#gith-8), [GITH-9](#gith-9), [GITH-10](#gith-10), [GITH-17](#gith-17) |
 | CO-192 | `ur`'s releases on the sidecar repository, signed by the keys that sign the apps' releases | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-13](#upd-13) |
 | CO-193 | Go's compiler in every app, and a runtime for what it builds | [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-13](#wasm-13) |
 | CO-194 | Go apps built and run on every app, none of it in the VPN | [WASM-2](#wasm-2), [WASM-8](#wasm-8), [WASM-11](#wasm-11), [WASM-12](#wasm-12) |
@@ -3238,6 +3261,7 @@ itself (10.1).
 | Git history and jj on a device | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-5](#jj-5), [JJ-8](#jj-8), [JJ-11](#jj-11) |
 | Many agents at once | [MANY-3](#many-3), [MANY-4](#many-4), [MANY-7](#many-7), [MANY-10](#many-10), [MANY-14](#many-14) |
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
+| Git on outside hosts | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-9](#gith-9), [GITH-17](#gith-17), [GITH-18](#gith-18) |
 | Go apps | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-4](#wasm-4), [WASM-6](#wasm-6), [WASM-8](#wasm-8), [WASM-14](#wasm-14) |
 
 ### 10.7 Order, cadence and gates
@@ -3295,6 +3319,7 @@ and fewer once the first runs measure real times.
   version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it builds
   on, and wave 8 orders them.
 - JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
+- GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
 - WASM-1 to WASM-14 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. None of them is written yet (2026-12-24).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
@@ -22996,6 +23021,210 @@ model that caches by itself.
 **It holds when** — An erased entry keeps its place in the page with no text, and the device's own copy of it goes. The copy stays within its bound, the runs used longest ago going first.
 
 *In* session_page_test.go: `TestSessionPageErasedTextLeavesEveryCopy`, `TestSessionCopyKeepsWithinItsBound`.
+
+#### GITH. Git on outside hosts, with the person's own SSH key
+
+*From DESIGN-COMPUTE.md §57. The host is our own: an SSH server in Go in front of stock git's `upload-pack` and `receive-pack`. No real host and no real person's key is used. The P0 entries also gate the first build that shows the feature. The functions named are package `sidecar`'s own Go tests, joined on 2026-12-24.*
+
+<a id="gith-1"></a>
+
+##### GITH-1. One repository
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — With two repositories on the key and one on the list, each spelling of the other one's address asks the person, their no opens nothing, and the host is never dialed for it. A remote written into a worktree by hand is asked about too.
+
+*In* `TestGitHostOpen`, `TestGitHostOpenRefusesUndialed`, `TestGitToolOutsideHostOtherRepository`, `TestGitToolOutsideHostRemoteChanged`.
+
+<a id="gith-2"></a>
+
+##### GITH-2. The second one asks
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — A run that has cloned one repository asks before it opens a second one of the list, and so do its child agents and a session continued from it.
+
+*In* `TestGitHostOpenSecondRepositoryAsks`.
+
+<a id="gith-3"></a>
+
+##### GITH-3. Nothing before the yes
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — A refused address, a team's switch, a list that can't be read and a missing approval each end before the host is dialed. A wrong or changed host key ends before the person's key is opened.
+
+*In* `TestGitHostOpenRefusesUndialed`, `TestGitHostOpenChangedHostKey`, `TestGitHostOpenUnknownHost`.
+
+<a id="gith-4"></a>
+
+##### GITH-4. One program
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — The host hears `git-upload-pack` or `git-receive-pack` with the listed path in quotes, and nothing else, whatever it asks for.
+
+*In* `TestGitHostOpenNoProgram`, `TestGitHostOpenServesNothing`.
+
+<a id="gith-5"></a>
+
+##### GITH-5. Only what was listed
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — An id the host didn't list for this repository is never asked for.
+
+*In* `TestGitHostFetchUnlisted`.
+
+<a id="gith-6"></a>
+
+##### GITH-6. The approved push
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — What arrives is what the card showed. After a branch that moved here or there, or a commit that isn't counted, nothing is sent.
+
+*In* `TestGitHostPrepareHoldsTheApproval`, `TestGitHostSendPushMovedRef`, `TestGitToolOutsideHostChangedAfterTheApproval`.
+
+<a id="gith-7"></a>
+
+##### GITH-7. One answer, one push
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — A push cut before, in and after the pack is found done or not by asking the host, and never goes out again without a new card. The same push after a finished one asks again.
+
+*In* `TestGitHostSendPushCut`, `TestGitToolOutsideHostEachPushAsks`.
+
+<a id="gith-8"></a>
+
+##### GITH-8. The person alone
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — A harness's prompt, a classifier's verdict, a standing answer and a decision for several uses are refused for kinds 33 and 34.
+
+*In* `TestGitHostApprovalPersonAlone`.
+
+<a id="gith-9"></a>
+
+##### GITH-9. The key is seen by nobody
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A canary key is in no log, error, record, listing, stored file or tool result after a save, a use, a failed store, a refused key and a removal.
+
+*In* `TestGitHostKeyInNoWords`, `TestGitHostInNoSupportBundle`, `TestDaemonGitHostKeySaveClears`.
+
+<a id="gith-10"></a>
+
+##### GITH-10. One key, all devices
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A key made on one device signs on the person's others, and never on another member's, a tagged sidecar, a cloud computer or a page, even where one asks for a copy.
+
+*In* `TestGitHostKeyOnOwnDevicesOnly`, `TestGitHostSetupOnAPage`.
+
+<a id="gith-11"></a>
+
+##### GITH-11. A removed device
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A repository, a host's key and a name it wrote don't count any more. The page names it beside the key until a new key stands there.
+
+*In* `TestGitHostSetupOfARemovedDevice`.
+
+<a id="gith-12"></a>
+
+##### GITH-12. The way out
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.5*
+
+**It holds when** — A name that answers a loopback, private or link-local address, alone or beside a public one, is never dialed. A way that fails is not replaced by another.
+
+*In* `TestGitHostDial`, `TestGitHostDialAddresses`.
+
+<a id="gith-13"></a>
+
+##### GITH-13. The host's words
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — What a host says of a refused push reaches the agent between the marks of untrusted text and cut to length, also where it holds the marks itself.
+
+*In* `TestGitToolOutsideHostWords`, `TestGitToolOutsideHostPushRefused`.
+
+<a id="gith-14"></a>
+
+##### GITH-14. Out of an agent's reach
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — On every leg, no tool writes the list, a run's repositories or an answer.
+
+*In* `TestGitHostSetupOutOfAnAgentsReach`.
+
+<a id="gith-15"></a>
+
+##### GITH-15. The app ends anywhere
+
+*P1 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — Killed at each step of a clone, a fetch and a push, the same command run again makes everything whole, and a directory with a person's file in it is never cleared.
+
+*In* `TestGitHostKilledAtEveryStep`, `TestGitHostCloneClearsOnlyItsOwn`.
+
+<a id="gith-16"></a>
+
+##### GITH-16. Too big
+
+*P1 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — A repository over the limit stops as it arrives, and nothing of it is left.
+
+*In* `TestGitHostFetchBounds`.
+
+<a id="gith-17"></a>
+
+##### GITH-17. On a phone
+
+*P0 · third pass, on M13a · the phone apps · from CO-191; §57.1*
+
+**It holds when** — On an Android device and an iPhone, the app's own harness clones, commits and pushes at our own host.
+
+*Not written yet:* it needs a real Android device and an iPhone.
+
+<a id="gith-18"></a>
+
+##### GITH-18. Port 22
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.5*
+
+**It holds when** — This device's own connection opens only the host and port the person said yes to, and only for git's SSH. Without the yes, with another port, after the host is removed, on a cloud computer, and in a team whose git goes by its exits, nothing is dialed. No other caller in the core can reach it.
+
+*In* `TestGitHostOwnConnection`, `TestGitHostOwnConnectionOfATeam`, `TestGitHostOwnConnectionRefuses`, `TestGitHostOwnConnectionCallers`, `TestServiceEgressDirectGitHost`.
+
+<a id="gith-19"></a>
+
+##### GITH-19. What the host will run
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — The card lists a changed workflow file for a new tag, a moved tag, a new branch on somebody's unmerged branch, and a merge of two histories whichever of them has it, also where the default branch's commit isn't on the device. After the default branch moved between the card and the send, nothing goes out and the agent is told to push again.
+
+*In* `TestGitHostMakePushTagRuns`, `TestGitHostMakePushRunsOnAnUnmergedBranch`, `TestGitHostMakePushRunsOfAMerge`, `TestGitToolOutsideHostDefaultMovedAfterTheApproval`.
+
+<a id="gith-20"></a>
+
+##### GITH-20. It leaves
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — With the last worktree gone, nothing of the repository's objects or refs is left in the store, half-made files included. It stays whole while one worktree stands or a command holds it.
+
+*In* `TestGitHostStoreLeavesWithItsLastWorktree`, `TestGitHostStoreStaysWithAMovedWorktree`.
 
 #### WASM. Go apps: built and run on every app (this release)
 

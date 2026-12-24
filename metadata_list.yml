@@ -414,6 +414,7 @@
 # v92, updated 2026-12-24 for an application's end, a team's charges and deleted accounts (owner decisions 1131, 1145,
 # 1167). api-11 gains the mark of an application's end, api-2 a team's switch for charges at other people's sites. evs-*,
 # gkm-* and api-7's rows of a deleted account go from 20 minutes after the deletion. Built in the server, not joined yet.
+# ext-18 is new: a git host outside URnetwork that a person listed (owner decision 1146). In the core, in no app yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1170,6 +1171,13 @@ ext-17:
   why: a release's artifacts are assets of its GitHub release, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45)
   ttl: GitHub's
   owner: §4.10
+ext-18:
+  service: a git host outside URnetwork that a person listed, such as GitHub, GitLab or Bitbucket
+  store: external
+  sees: over SSH, when it was reached and how much went each way; the public half of the person's SSH key, so whose account it is; the repository's path and whether it was read or pushed; what is pushed, with the name and mail address the person set in each commit; the address the connection comes from, which is the way out's, and the device's own for a host where the person allowed another port such as 22 (owner decision 1157); before the person confirms a host's key, a connection alone, without theirs; never another repository's name, the agent, the prompt or that an agent made the commit
+  why: the person listed that host and repository, and their agents clone and push there (owner decision 1146; DESIGN-COMPUTE.md §57)
+  ttl: the host's own; a key or repository removed here ends nothing there
+  owner: DESIGN-COMPUTE.md §57
 compute-1:
   service: compute (the broker, computeservice on server/cli/compute) and taskworker (compute_settle, compute_op_recover, compute_direct_settle, compute_rollup_day)
   store: compute_op, compute_charge (daily partitions), compute_charge_day and compute_direct_mismatch (MG-C1); compute_direct_usd_request and compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>} (the holds and unsettled charges, each under its operation key), {cmpd_<k_p>} (direct calls in flight, nonce to hash and hold, and the nonces used in the last 15 seconds) and {cmpp_<k_p>} (direct calls pending while their provider's lookup fails, nonce to hold, no hash; and each UTC day's counts of the provider's settled calls and failed receipts, the failures by network)
