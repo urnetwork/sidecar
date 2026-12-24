@@ -9,9 +9,10 @@
 //	        batch's record has no key, and gets record/<its place>. Where other bytes stand under a name, the copy takes
 //	        the name with .<the first 16 digits of its SHA-256>, and both stay
 //	write   create-only, before the original goes: evs.shred for a moved repo's families (shred.go), and hourly
-//	        evacuation for a record of a held repo whose history a removal has taken or may have, since its batch holds
-//	        other repos' records too and waits for no hold (evacuate_resolve.go). Keys, slots and gkm's objects are
-//	        never copied: they go under a hold as well (owner decision 133)
+//	        evacuation for a record of a held repo that moved away, once the removal has begun on its history, since its
+//	        batch holds other repos' records too and waits for no hold (evacuate_resolve.go). A repo deleted for good
+//	        has nothing here until EvacuatorSettings.SetAsideDeletedRepos is on. Keys, slots and gkm's objects are never
+//	        copied: they go under a hold as well (owner decision 133)
 //	read    no route and no job reads it, and no answer tells of it. Whoever hands out what a hold keeps looks here
 //	        beside the repo's own families
 //	count   no count takes it: the nightly count and the quota list each repo's own families

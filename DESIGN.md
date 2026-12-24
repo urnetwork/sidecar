@@ -14685,9 +14685,10 @@ skip      every P2 write for a repo (folds, moves, packing, copies) rereads repo
           its minutes waiting until then, and no write re-creates its objects after its shred; a deleted, restorable
           repo keeps them; a held network's records, a shredding repo's included, are moved as usual and nothing
           deletes them while the hold stands; phases 5-6 remove a shredding repo's once it ends (11.12). Where a
-          held repo's removal has taken its history or may have, a moved one's begun, a shredded one's, or a
-          shredding one's whose record's ref has no head any more, nothing tells what committed: the record goes to
-          held/ as it stands (11.8), and its batch waits for no hold
+          held repo's removal has taken its history or may have, nothing tells what committed: a moved one's record,
+          its removal begun, goes to held/ as it stands (11.8), and its batch waits for no hold; a shredded one's,
+          or a shredding one's whose ref has no head any more, stays in its batch as long as the hold stands, and
+          minutes that wait for a hold alone end no run, so those after them are still taken
 index     pidx/<repo>/<ref>/<v_first>-<id> (v_first zero-padded to 20 digits, <id> the container's pack_id or
           parcel_id, the first 16 B of SHA-256 over its bytes; nothing extends it, and containers never share a
           key): {container kind, versions v_first..v_last with each record's kind, offset and length and the 20 B
