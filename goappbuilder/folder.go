@@ -53,7 +53,21 @@ func OpenDesktopToolchainFolder(folder string, stateDirectory string) (*DesktopT
 	}
 	compiler := openCompilers.open(filepath.Join(folder, filepath.FromSlash(toolFile)), filepath.Join(stateDirectory, stateTreeName, "compiler"))
 	runner := &programToolRunner{program: compiler.program, files: files, outputMaxByteCount: goapp.DefaultBuildSettings().ToolOutputMaxByteCount}
-	return &DesktopToolchain{Toolchain: toolchain, Manifest: manifest, Runner: runner, library: &compilerUse{compiler: compiler}}, nil
+	prepared := &PreparedCompiler{
+		Prepare: func(ctx context.Context, progress func(thousandths int64)) error {
+			return programFault(compiler.program.Load(ctx, progress))
+		},
+		KeptByteCount: compiler.program.KeptByteCount, RemoveKept: compiler.program.RemoveKept,
+	}
+	return &DesktopToolchain{Toolchain: toolchain, Manifest: manifest, Runner: runner, Prepared: prepared, library: &compilerUse{compiler: compiler}}, nil
+}
+
+// The fault in the words that a person reads, where there are any.
+func programFault(err error) error {
+	if errors.Is(err, goappengine.ErrProgramMemory) {
+		return ErrTooLittleMemory
+	}
+	return err
 }
 
 // The compilers that this process has open, by their two paths: an app can host several networks, and each has a builder
@@ -140,6 +154,9 @@ func (self *programToolRunner) RunTool(ctx context.Context, call *goapp.ToolCall
 	})
 	if ctx.Err() != nil {
 		return nil, context.Cause(ctx)
+	}
+	if fault := programFault(err); errors.Is(fault, ErrTooLittleMemory) {
+		return nil, fault
 	}
 	if err != nil {
 		return nil, fmt.Errorf("Go's %s: %w", call.Arguments[0], err)
