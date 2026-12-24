@@ -18,6 +18,8 @@
 //	         migration is the migration engine's, which places it arriving and deletes it again by its own row
 //	moved    field 8 carries one repo admin's Signed EvsMoved (11.13.1's boundary row), filed over the arriving copy's
 //	         current head for that migration
+//	vouch    the one call an active repo takes: field 8 alone, another repo admin's Signed EvsMoved of the boundary
+//	         reseed/<repo>/<ref> holds already (migrate_moved_again.go)
 //
 // The re-seed mode's structural checks, record and slot rules still apply (reseed.go). An ordinary arrival
 // judges authorization in this log. A hidden cross-log arrival instead carries the source's statements
@@ -80,6 +82,10 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	body := &protocol.EvsMigrateRequest{}
 	// every call carries at most one part, as a re-seed's does (QD-836)
 	if !request.ReadMessage(body, self.settings.ReseedBodyMaxByteCount) {
+		return
+	}
+	if len(body.GetMoved()) != 0 && len(request.Http.URL.RawQuery) == 0 && proto.Size(migrateReseedRequest(body)) == 0 &&
+		self.serveMovedAgain(request, body.GetMoved()) {
 		return
 	}
 	repo := self.migrateArriving(request)
