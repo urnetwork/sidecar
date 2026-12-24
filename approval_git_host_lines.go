@@ -64,7 +64,8 @@ func (self *GitHostRefUpdate) pageLines(said *approvalBodyLines, name string) {
 		said.text(ApprovalLineTag, name+".tag", branch)
 	}
 	if quoted := strconv.QuoteToASCII(branch); quoted != `"`+branch+`"` {
-		said.text(ApprovalLinePlainLetters, name+".plain_letters", quoted)
+		// plain letters already, so nothing is escaped a second time
+		said.add(ApprovalLinePlainLetters, name+".plain_letters", approvalContent(ApprovalLinePlainLetters, quoted))
 	}
 	change := self.change()
 	said.word(ApprovalLineRefChange, name+".change", change, strings.ReplaceAll(change, "_", " "))

@@ -108,8 +108,9 @@ type mailSentBuilder struct {
 	// the block being written, nil between blocks, and its text's bytes
 	block          *MailSentBlock
 	blockByteCount int
-	// a space or a cell's end stands before the next word
-	space string
+	// a space or a cell's end stands before the next word, and how the words are drawn where it stands
+	space     string
+	spaceSpan MailSentSpan
 	// the block's last line is empty so far
 	lineStart bool
 	// an item's mark waits for its first block
@@ -356,7 +357,7 @@ func (self *mailSentBuilder) closeFrom(index int) {
 // Between two cells: a plain one's words go on in the next, a wide space between.
 func (self *mailSentBuilder) cell() {
 	if self.block != nil {
-		self.space = mailSentCellSpace
+		self.space, self.spaceSpan = mailSentCellSpace, self.span()
 	}
 }
 
@@ -591,7 +592,7 @@ func (self *mailSentBuilder) words(data []byte) {
 		start := strings.IndexFunc(text, func(character rune) bool { return !mailSentSpace(character) })
 		if start != 0 {
 			if self.block != nil && self.space == "" && !self.lineStart {
-				self.space = " "
+				self.space, self.spaceSpan = " ", self.span()
 			}
 			if start < 0 {
 				return
@@ -633,37 +634,67 @@ func (self *mailSentBuilder) write(text string) {
 			return
 		}
 	}
-	if space := self.space; space != "" && 0 < len(self.block.Spans) {
-		// it belongs to the words before it, so no link or bold word begins with one
-		self.block.Spans[len(self.block.Spans)-1].Text += space
-		self.textByteCount += len(space)
-		self.blockByteCount += len(space)
+	span := self.span()
+	if last := len(self.block.Spans) - 1; self.space != "" && 0 <= last {
+		before := *self.block.Spans[last]
+		before.Text = ""
+		if !self.put(self.space, mailSentSpaceSpan(before, self.spaceSpan, span)) {
+			return
+		}
 	}
 	if self.state.link != 0 && self.linkWords.Len()+len(self.space)+len(text) <= mailSentLinkWordsMaxByteCount {
 		self.linkWords.WriteString(self.space)
 		self.linkWords.WriteString(text)
 	}
 	self.space, self.lineStart = "", false
-	self.textByteCount += len(text)
-	self.blockByteCount += len(text)
-	span := MailSentSpan{
+	self.put(text, span)
+}
+
+// How words are drawn at the place it is at, without any.
+func (self *mailSentBuilder) span() MailSentSpan {
+	return MailSentSpan{
 		Bold: self.state.bold, Italic: self.state.italic, Strike: self.state.strike, Code: self.state.code, Link: self.state.link,
 	}
+}
+
+// Adds text drawn as span to the block open; false where the counts are full.
+func (self *mailSentBuilder) put(text string, span MailSentSpan) bool {
 	if last := len(self.block.Spans) - 1; 0 <= last {
 		same := *self.block.Spans[last]
 		same.Text = ""
 		if same == span {
 			self.block.Spans[last].Text += text
-			return
+			self.textByteCount += len(text)
+			self.blockByteCount += len(text)
+			return true
 		}
 	}
 	if self.settings.SpanMaxCount <= self.spanCount {
 		self.stopFull()
-		return
+		return false
 	}
 	self.spanCount += 1
+	self.textByteCount += len(text)
+	self.blockByteCount += len(text)
 	span.Text = text
 	self.block.Spans = append(self.block.Spans, &span)
+	return true
+}
+
+// How the space between two words is drawn, which stands at a place drawn as at: as both words are where they are
+// alike, and plain where one of them is, so no bold word begins or ends with one; between two links it is in neither.
+func mailSentSpaceSpan(before MailSentSpan, at MailSentSpan, after MailSentSpan) MailSentSpan {
+	plain := MailSentSpan{}
+	if before == after {
+		return before
+	}
+	if before == plain || after == plain {
+		return plain
+	}
+	if before.Link != after.Link {
+		at.Link = 0
+	}
+	return at
 }
 
 // The counts are full: what is written stays, and the rest is left out.
