@@ -56,13 +56,14 @@ var (
 	// their own devices that signs for them, neither read_only nor an enclave, runs.
 	ErrRecordVaultOtherDevice = errors.New("your private storage is set up by another of your devices")
 	// The person's vault is there and its key hasn't been given to this device yet, while another device of theirs that
-	// held it stands (GkmGroupClient.vaultKeyWaiting). The state lasts until one of those runs.
+	// held it stands (GkmGroupClient.vaultKeyWaiting). The state lasts until one of those runs, or until the person's
+	// recovery code opens the vault here (Sidecar.OpenVaultWithCode).
 	ErrRecordVaultKeyWaiting = errors.New("this device waits for the key to your private storage")
 	// The person's vault is there, its key hasn't been given to this device, and no other device of theirs that stands is
-	// known to have held it: a hint for the recovery code and never a reason to erase or start over, since a device that
-	// held the key and stopped before it filed itself as the vault's admin isn't known. For the first 30 s, in which a new
-	// vault's maker files itself, it reads ErrRecordVaultKeyWaiting (GkmSettings.VaultKeyNoDeviceWait), so a page shows
-	// each as it comes. The state lasts until a key comes.
+	// known to have held it: a hint for the recovery code (OpenVaultWithCode) and never a reason to erase or start over,
+	// since a device that held the key and stopped before it filed itself as the vault's admin isn't known. For the first
+	// 30 s, in which a new vault's maker files itself, it reads ErrRecordVaultKeyWaiting
+	// (GkmSettings.VaultKeyNoDeviceWait), so a page shows each as it comes. The state lasts until a key comes.
 	ErrRecordVaultKeyNoDevice = errors.New("no other device of yours is known to hold the key to your private storage")
 )
 
