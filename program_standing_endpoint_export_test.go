@@ -88,7 +88,7 @@ func standingHostFromIdentity(t *testing.T, instance *SidecarInstance, identity 
 	}
 	for _, registration := range sidecarComputeRegistrations {
 		switch registration.name {
-		case computeDisclosureComponentName, programStandingComponentName:
+		case computeDisclosureComponentName, programStandingComponentName, programSharesComponentName:
 			registrations = append(registrations, registration)
 		}
 	}
