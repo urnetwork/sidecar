@@ -995,7 +995,7 @@ A person's agents can work with repositories at GitHub and other git hosts, with
 
 A1 gains six rows: Leaderboard, Compute balance, Team, Bridge, Connected apps (A5) and Storage (ST3).
 
-**The person's own provider keys (A7 to A9).** The owner decided on 2026-12-23 that people may connect their own keys from model providers, for their agents too, and that other programs may use them, off at first; [entry 5 of DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#5-your-own-provider-keys-co-190) has the exact words. The three screens are written in the sdk and for Android, not compiled and not tested (2026-12-24). Their look and words are the builders', not the owner's.
+**The person's own provider keys (A7 to A9).** The owner decided on 2026-12-23 that people may connect their own keys from model providers, for their agents too, and that other programs may use them, off at first; [DESIGN-COMPUTE.md §56](DESIGN-COMPUTE.md#56-a-persons-own-provider-keys) has the exact words. The three screens are written in the sdk and for Android, not compiled and not tested (2026-12-24). Their look and words are the builders', not the owner's.
 
 - **The name.** The interface says "provider key", never "API key", since Account has URnetwork's own API keys (A1).
 - **A key is never shown again,** and isn't in a log, a saved state or a picture. Amounts are "about", and never added to the compute balance.

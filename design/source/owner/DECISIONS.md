@@ -7353,15 +7353,15 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes. Tuning runs may use such a key, and so may the person's own agents. Another agent program may use it through the gateway once the person turns that on, with one switch for each program and computer. That the key must have a monthly limit for it is the design's rule, not the owner's words.
     - It changes Q-GW-4 (DESIGN-COMPUTE.md §8.12), which kept a person's own API keys out,. A Google AI plan still never goes through the gateway: this answer is about API keys.
     - Cost: a run on such a key doesn't go through the compute balance, so URnetwork earns nothing on it.
-    - Not built (2026-12-23). Its design is entry 5 of DESIGN-THIRD-PASS.md (CO-190), to become DESIGN-COMPUTE.md §56. Limits, Teams, enclaves and which other providers count are that entry's proposals, not the owner's words.
+    - In the core and in `ur provider-key`, in no released app (2026-12-24). Its design is DESIGN-COMPUTE.md §56 (CO-190). Limits, Teams, enclaves and which other providers count are that section's proposals, not the owner's words.
 
 1137. **Where do the bench's tasks live?**
     - Statement: the owner first chose “New private GitHub repo”, then asked “won't the bench need to be bundled into the sdk tho to run on user devices?” and decided: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench” (2026-12-23). The same day: “if they are bundled into the app they have to be public since the app requires reprodicible open source”.
     - Answer: In this repository under `bench/`, in the open: every task that measures a model, a setting or a skill, with its fixtures, keys and checkers. The held-out tasks and the requests of the skills' opening check are among them. There is no private repository for them.
     - It changes: DESIGN-COMPUTE.md §18.1, which kept them private so that no model trains on them, with §31.4, §31.14.1, §31.15, §40.6 and §40.12; and DESIGN-THIRD-PASS.md's 54.4.
     - What stays: nothing is tuned on the held-out tasks, in `bench/check/`. Whoever rewrites a skill's description doesn't read `bench/openings/judge/`, a model included.
-    - Cost: tasks in the open can be trained on, so a good result on them alone proves little. A report names its tasks' version and date. A tuned setting is also tried on tasks written after it was made, and those then join `bench/check/`. How many comes from a simulation on made-up runs, not from the owner: 12 new tasks at first, one of each kind, together with the 36 of `bench/check/`, in 3 rounds. If that can't tell, 24 more at a time, up to 84 new ones (DESIGN-THIRD-PASS.md 55.8).
-    - In the repository so far (2026-12-23): the opening requests. The tasks to tune on and the held-out ones are still to be written.
+    - Cost: tasks in the open can be trained on, so a good result on them alone proves little. A report names its tasks' version and date. A tuned setting is also tried on tasks written after it was made, and those then join `bench/check/`. How many comes from a simulation on made-up runs, not from the owner: 12 new tasks at first, one of each kind, together with the 36 of `bench/check/`, in 3 rounds. If that can't tell, 24 more at a time, up to 84 new ones (DESIGN-COMPUTE.md §55.8).
+    - In the repository so far (2026-12-24): the opening requests and the 48 tasks to tune on. The held-out ones are still to be written.
 
 1138. **Does the web app send a person on a computer to the desktop app?**
     - Statement: “when on mac, the user can still use the web app. the app should suggest to install the desktop app, but allow the user to use the web app if they don't want the desktop. there should be a "remember my choice" to stop asking about using the desktop app and accep tthe previous choice” (2026-12-23). Asked whether Windows and Linux do the same, the owner chose “Yes, all three”.
@@ -7800,8 +7800,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1207. **Where can a tuning run?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
-    - Answer: On a computer, as the entry had it (DESIGN-THIRD-PASS.md's entry 4, 55.9), and also on a phone, as long as its app is open. ur.io shows the settings in use and runs none.
-    - Not built yet (2026-12-24).
+    - Answer: On a computer, as the entry on tuning had it, and also on a phone, as long as its app is open. ur.io shows the settings in use, takes them back, and runs none. DESIGN-COMPUTE.md §55.9 has it.
+    - In the core, in no released app (2026-12-24).
 
 1208. **How does a person start a new Go app?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
