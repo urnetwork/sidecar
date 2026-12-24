@@ -74,13 +74,14 @@ func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		defer clear(pass)
-		return cli.callDaemon(ctx, urMethodKeychainRotate, &urPassParams{Pass: pass}, false, nil)
+		return cli.callDaemon(ctx, urMethodKeychainRotate, &urPassParams{Pass: pass}, true, nil)
 	}
 	oldPass, err := readPassFromTty(cli, "current pass: ")
 	if err != nil {
 		return err
 	}
 	defer clear(oldPass)
+	cli.printf("The new pass opens all of ur's keys on this device. Keep it to yourself.\n")
 	newPass, err := readPassFromTty(cli, "new pass: ")
 	if err != nil {
 		return err
@@ -94,5 +95,5 @@ func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if string(again) != string(newPass) {
 		return errors.New("the new passes differ")
 	}
-	return cli.callDaemon(ctx, urMethodKeychainPass, &urPassChangeParams{OldPass: oldPass, NewPass: newPass}, false, nil)
+	return cli.callDaemon(ctx, urMethodKeychainPass, &urPassChangeParams{OldPass: oldPass, NewPass: newPass}, true, nil)
 }

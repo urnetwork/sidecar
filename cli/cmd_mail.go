@@ -164,7 +164,8 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{
 		{
-			Name: urMethodMailEnable,
+			Name:    urMethodMailEnable,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urNetworkParams{}
 				if err := decodeUrParams(call, params); err != nil {
@@ -209,7 +210,7 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrMailRecords(ctx, cli, options)
 	case options["enable"] == true:
 		reply := &urMailEnableReply{}
-		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, true, reply); err != nil {
 			return err
 		}
 		cli.printf("mail is on for the network; the daemon stays up while it is\n")
