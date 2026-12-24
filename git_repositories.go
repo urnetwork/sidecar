@@ -7,7 +7,8 @@
 //
 //	make    an act of the person, on any device of theirs that writes. The name and a new repo id are written down before
 //	        anything is filed, so a try that was cut short is finished by the next one with that name on that device, and
-//	        never made twice. Another device takes over a name that was left unfinished for RepositoryMakeWindow
+//	        never made twice. Another device takes over a name that was left unfinished for RepositoryMakeWindow. One
+//	        that nothing was made for leaves the list with the next new name after RepositoryGiveUpWindow
 //	list    the names, and beside them every other git repository this device can open, by its title in the team's
 //	        directory, or by its id alone. A deleted one leaves its name free
 //	team    in a team the directory shows a repository only where the person said so. Otherwise it holds the private
@@ -51,8 +52,6 @@ var (
 	ErrGitRepositoryNetwork = errors.New("git: the network can't be reached")
 	// Something of it is made, and the same name finishes it.
 	ErrGitRepositoryUnfinished = errors.New("git: the repository isn't finished")
-
-	errGitHostUnchanged = errors.New("git hosts: nothing to change")
 )
 
 // One repository as every list and answer has it.
@@ -87,6 +86,35 @@ type GitRepositoriesView struct {
 	HasTeam bool `json:"has_team,omitempty"`
 	// By name, those without one last.
 	Repositories []*GitRepositoryView `json:"repositories"`
+}
+
+// The daemon's repository methods (git_repository_daemon_methods.go), which the apps over ur daemon call.
+const (
+	DaemonMethodGitRepositoriesList   = "git_repositories.list"
+	DaemonMethodGitRepositoriesCreate = "git_repositories.create"
+)
+
+// git_repositories.list's params.
+type DaemonGitRepositoriesParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+// git_repositories.create's params.
+type DaemonGitRepositoriesCreateParams struct {
+	Network string `json:"network,omitempty"`
+	Name    string `json:"name"`
+	// Whether the team's directory shows it.
+	Team bool `json:"team,omitempty"`
+}
+
+// What either answers.
+type DaemonGitRepositoriesReply struct {
+	// Why nothing was made or listed; the other fields then hold what stands in the way, if anything.
+	Refusal *GitHostRefusal `json:"refusal,omitempty"`
+	// create's: the one that was made, or the one that has the name.
+	Repository *GitRepositoryView `json:"repository,omitempty"`
+	// list's.
+	View *GitRepositoriesView `json:"view,omitempty"`
 }
 
 // The refusals' codes beside git hosts' (git_host_view.go): identifiers.
@@ -325,6 +353,11 @@ func (self *GitHostSetup) reserveRepository(ctx context.Context, memberId Id, na
 				// the state is the newest, so it's gone, and its name with it
 				continue
 			}
+			again := row.SidecarId == me.SidecarId && gitRepositoryKey(row.Name) == gitRepositoryKey(name)
+			if standing == gitRepositoryAbsent && !again && row.AskedMs+self.settings.RepositoryGiveUpWindow.Milliseconds() < now.UnixMilli() {
+				// given up. Should its creation still arrive, the repository is listed by its id
+				continue
+			}
 			kept = append(kept, row)
 		}
 		names.Repositories = kept
@@ -334,8 +367,10 @@ func (self *GitHostSetup) reserveRepository(ctx context.Context, memberId Id, na
 				return ErrGitRepositoryTaken
 			}
 			if row.SidecarId == me.SidecarId {
+				// asked for again now, so no other device takes the name while this one goes on
+				row.AskedMs = now.UnixMilli()
 				reserved, resumed = row, true
-				return errGitHostUnchanged
+				return nil
 			}
 			began, err := self.sealer.host.consented(row.SidecarId, memberId)
 			if err != nil {

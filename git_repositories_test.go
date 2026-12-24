@@ -277,11 +277,64 @@ func TestGitRepositoryNameLeftUnfinished(t *testing.T) {
 		t.Errorf("%+v", held)
 	}
 
+	// a device that asks for its own name again keeps it for as long again
+	network.refuse = errors.New("the connection went")
+	phone.refusedAt(t, "drafts", GitRepositoryCodeUnfinished)
+	world.clock.Advance(DefaultGitHostSettings().RepositoryMakeWindow + time.Second)
+	network.refuse = errors.New("the connection went")
+	phone.refusedAt(t, "drafts", GitRepositoryCodeUnfinished)
+	laptop.refusedAt(t, "drafts", GitRepositoryCodeElsewhere)
+
 	// a device that is the person's no more holds no name back
 	network.cut = errors.New("the connection went")
 	phone.refusedAt(t, "plans", GitRepositoryCodeUnfinished)
 	world.withdraw(member, phone.id)
 	laptop.makes(t, "plans")
+}
+
+// A name that nothing was made for in a day gives its place back with the next new one. The device that began it still
+// goes on with it under the same id, one that has its repository stays, and a creation that arrives late is listed by
+// its id.
+func TestGitRepositoryNameGivenUp(t *testing.T) {
+	world, _, network, phone, laptop := newTestGitRepositories(t)
+	for _, device := range []*testGitHostSetupDevice{phone, laptop} {
+		device.setup.settings.RepositoryCount = 3
+	}
+	cut := errors.New("the connection went")
+	for _, name := range []string{"notes", "plans"} {
+		network.refuse = cut
+		phone.refusedAt(t, name, GitRepositoryCodeUnfinished)
+	}
+	network.cut = cut
+	phone.refusedAt(t, "drafts", GitRepositoryCodeUnfinished)
+	notesId, plansId := *network.asked[0].proposedRepoId, *network.asked[1].proposedRepoId
+
+	world.clock.Advance(DefaultGitHostSettings().RepositoryGiveUpWindow - time.Minute)
+	laptop.refusedAt(t, "letters", GitHostCodeMaxCount)
+	world.clock.Advance(2 * time.Minute)
+	if made := phone.makes(t, "notes"); made.RepoId != notesId || !made.Resumed {
+		t.Errorf("%+v, want %s", made, notesId)
+	}
+	laptop.makes(t, "letters")
+	names := func() []string {
+		names := []string{}
+		for _, row := range laptop.lists(t) {
+			names = append(names, row.Name)
+		}
+		return names
+	}
+	if listed := names(); !slices.Equal(listed, []string{"drafts", "letters", "notes"}) {
+		t.Errorf("listed %q", listed)
+	}
+	network.standings[plansId] = gitRepositoryLive
+	network.opens = []*gitRepositoryOpen{{repoId: plansId, write: true}}
+	listed := laptop.lists(t)
+	if last := listed[len(listed)-1]; len(listed) != 4 || last.RepoId != plansId || last.Name != "" || last.Own {
+		t.Errorf("the late one: %+v", last)
+	}
+	if made := phone.makes(t, "drafts"); !made.Resumed || made.RepoId != network.filed[0] {
+		t.Errorf("%+v of %v", made, network.filed)
+	}
 }
 
 // Two devices take one name at the same moment: one of them has it, and the other makes nothing.

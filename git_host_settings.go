@@ -39,8 +39,10 @@ type GitHostSettings struct {
 	// The longest name of a repository in URnetwork, and the most bytes a person's names take together.
 	RepositoryNameByteCount  int
 	RepositoryNamesByteCount int
-	// How long a name one device began a repository with is that device's alone.
-	RepositoryMakeWindow time.Duration
+	// How long a name one device began a repository with is that device's alone, and when one that nothing was made for
+	// is given up.
+	RepositoryMakeWindow   time.Duration
+	RepositoryGiveUpWindow time.Duration
 
 	// Whether a run that has read anything untrusted asks the person before it opens a repository it hasn't opened yet,
 	// although the repository is on their list (Q-GITH-1).
@@ -90,6 +92,7 @@ func DefaultGitHostSettings() *GitHostSettings {
 		RepositoryNameByteCount:  100,
 		RepositoryNamesByteCount: 512 * 1024,
 		RepositoryMakeWindow:     10 * time.Minute,
+		RepositoryGiveUpWindow:   24 * time.Hour,
 		AskAgainInTaintedRun:     true,
 		ConnectTimeout:           30 * time.Second,
 		IdleTimeout:              2 * time.Minute,

@@ -568,7 +568,7 @@ func (self *GitHostSetup) changeRow(ctx context.Context, path string, change fun
 	return self.changeFile(ctx, gitHostActChange, path, self.readRow, change)
 }
 
-// See changeRow; read gives what counts of the file, and errGitHostUnchanged of change's leaves it as it is.
+// See changeRow; read gives what counts of the file.
 func (self *GitHostSetup) changeFile(ctx context.Context, act gitHostAct, path string,
 	read func(ctx context.Context, repoId Id, memberId Id, path string) ([]byte, uint64, error), change func(memberId Id, content []byte) (any, error),
 ) error {
@@ -588,9 +588,6 @@ func (self *GitHostSetup) changeFile(ctx context.Context, act gitHostAct, path s
 			return err
 		}
 		value, err := change(memberId, content)
-		if errors.Is(err, errGitHostUnchanged) {
-			return nil
-		}
 		if err != nil {
 			return err
 		}

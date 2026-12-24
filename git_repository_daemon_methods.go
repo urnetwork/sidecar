@@ -7,6 +7,8 @@
 //	git_repositories.create  makes one. The same name again finishes one that was cut short. A Confirm method, a
 //	                         person's act from control
 //
+// Their names, params and reply are in git_repositories.go, for the apps that call them and link no daemon.
+//
 // ur daemon refuses create to a caller with a harness process among its ancestors (cli/cmd_git_host_methods.go).
 
 package sidecar
@@ -15,35 +17,6 @@ import (
 	"context"
 	"fmt"
 )
-
-// The daemon's repository methods.
-const (
-	DaemonMethodGitRepositoriesList   = "git_repositories.list"
-	DaemonMethodGitRepositoriesCreate = "git_repositories.create"
-)
-
-// git_repositories.list's params.
-type DaemonGitRepositoriesParams struct {
-	Network string `json:"network,omitempty"`
-}
-
-// git_repositories.create's params.
-type DaemonGitRepositoriesCreateParams struct {
-	Network string `json:"network,omitempty"`
-	Name    string `json:"name"`
-	// Whether the team's directory shows it.
-	Team bool `json:"team,omitempty"`
-}
-
-// What either answers.
-type DaemonGitRepositoriesReply struct {
-	// Why nothing was made or listed; the other fields then hold what stands in the way, if anything.
-	Refusal *GitHostRefusal `json:"refusal,omitempty"`
-	// create's: the one that was made, or the one that has the name.
-	Repository *GitRepositoryView `json:"repository,omitempty"`
-	// list's.
-	View *GitRepositoriesView `json:"view,omitempty"`
-}
 
 // The daemon's repository methods, unguarded: ur daemon's guard refuses create under a harness before it runs.
 func DaemonGitRepositoryMethods() []*DaemonMethod {
