@@ -81,6 +81,7 @@ type testApprovalsUnlockWorld struct {
 	instance *SidecarInstance
 	agentId  Id
 	method   *DaemonMethod
+	desk     *personUnlockDesk
 
 	stateLock sync.Mutex
 	replaced  bool
@@ -98,7 +99,9 @@ func newTestApprovalsUnlockWorld(t *testing.T) *testApprovalsUnlockWorld {
 	world.approver = &testUnlockApprover{asked: ApprovalUnlockAsk{
 		ApprovalId: NewId(), Review: "the review of a synthetic request", Code: "7F3KQM", Act: "send mail to dana@example.com", AgentId: world.agentId,
 	}}
+	world.desk = newPersonUnlockDesk(func() PersonUnlock { return world.unlock }, world.clock, world.log, nil)
 	methods := DaemonApprovalsUnlockMethods(&DaemonApprovalsUnlockArgs{
+		desk: world.desk,
 		// pid 200 is a harness's
 		UnderHarness: func(ctx context.Context, call *DaemonCall) bool {
 			world.stateLock.Lock()
@@ -168,6 +171,27 @@ func (self *testApprovalsUnlockWorld) ask(session chan struct{}, params any, edi
 		answers <- testApprovalsUnlockAnswer{reply: reply, err: err}
 	}()
 	return answers
+}
+
+// Closed once the prompt that stands now has left the screen.
+func (self *testApprovalsUnlockWorld) standing() chan struct{} {
+	self.t.Helper()
+	self.desk.stateLock.Lock()
+	defer self.desk.stateLock.Unlock()
+	if self.desk.asking == nil {
+		self.t.Fatal("no prompt stands")
+	}
+	return self.desk.asking.gone
+}
+
+// Waits for gone: a prompt leaves the screen on a goroutine of its own.
+func testUnlockPromptGone(t *testing.T, gone chan struct{}) {
+	t.Helper()
+	select {
+	case <-gone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the prompt never left the screen")
+	}
 }
 
 // The prompt that opens now.
@@ -473,25 +497,19 @@ func TestApprovalsUnlockSharesTheDaemonsPrompts(t *testing.T) {
 	settings := DefaultPersonUnlockSettings()
 	first := world.ask(make(chan struct{}), world.params(), nil)
 	world.prompt()
+	gone := world.standing()
 	world.refused("the second", world.ask(make(chan struct{}), world.params(), nil), PersonUnlockOtherAsked)
 	world.refused("the first", first, PersonUnlockOtherAsked)
+	testUnlockPromptGone(t, gone)
 	world.clock.Advance(settings.PromptWindow)
-	for asked := 0; asked < settings.PromptMaxCount; {
+	for range settings.PromptMaxCount {
 		answers := world.ask(make(chan struct{}), world.params(), nil)
-		select {
-		case shown := <-world.unlock.prompts:
-			shown.answer <- nil
-			if answer := world.answer("within the limit", answers); !answer.reply.Approved {
-				t.Fatalf("within the limit: %+v", answer.reply)
-			}
-			asked += 1
-		case answer := <-answers:
-			// the first prompt leaves the screen on a goroutine of its own
-			if answer.reply == nil || answer.reply.Refused != PersonUnlockStillOpen {
-				t.Fatalf("within the limit: %+v, %v", answer.reply, answer.err)
-			}
-			time.Sleep(time.Millisecond)
+		shown, gone := world.prompt(), world.standing()
+		shown.answer <- nil
+		if answer := world.answer("within the limit", answers); !answer.reply.Approved {
+			t.Fatalf("within the limit: %+v", answer.reply)
 		}
+		testUnlockPromptGone(t, gone)
 	}
 	world.refused("past the limit", world.ask(make(chan struct{}), world.params(), nil), PersonUnlockTooMany)
 	daemon := newDispatchTestDaemon(t)

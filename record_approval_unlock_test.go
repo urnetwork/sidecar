@@ -225,21 +225,19 @@ func TestUnlockSignsNothingThatChanged(t *testing.T) {
 		"another policy":              {change: func(t *testing.T, world *testUnlockWorld) { world.states.documentRefuses = true }, err: ErrApprovalUnlockPolicy},
 		"a policy that can't be read": {change: func(t *testing.T, world *testUnlockWorld) { world.statesErr = ErrApprovalNoState }, err: ErrApprovalNoState},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestUnlockWorld(t)
-			own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
-			asked, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId())
-			if err != nil {
-				t.Fatal(err)
-			}
-			changed.change(t, world)
-			if err := world.remote.ApproveUnlocked(t.Context(), asked, nil); !errors.Is(err, changed.err) {
-				t.Errorf("answered %v, want %v", err, changed.err)
-			}
-			if world.decisionCount() != 0 {
-				t.Errorf("%d decisions", world.decisionCount())
-			}
-		})
+		world := newTestUnlockWorld(t)
+		own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
+		asked, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		changed.change(t, world)
+		if err := world.remote.ApproveUnlocked(t.Context(), asked, nil); !errors.Is(err, changed.err) {
+			t.Errorf("%s: answered %v, want %v", name, err, changed.err)
+		}
+		if world.decisionCount() != 0 {
+			t.Errorf("%s: %d decisions", name, world.decisionCount())
+		}
 	}
 }
 
@@ -352,23 +350,13 @@ func TestUnlockTakesNothingThatLasts(t *testing.T) {
 			// the example's address is a group's, whose members then read its mail
 			refused = true
 		}
-		t.Run(name, func(t *testing.T) {
-			world := newTestUnlockWorld(t)
-			world.checkUnlock(buildTestAction(t, action), nil, refused)
-		})
+		world := newTestUnlockWorld(t)
+		world.checkUnlock(buildTestAction(t, action), nil, refused)
 	}
-	t.Run("an address of the person's own", func(t *testing.T) {
-		world := newTestUnlockWorld(t)
-		world.checkUnlock(buildTestAction(t, &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: "billing"}), nil, false)
-	})
-	t.Run("a template", func(t *testing.T) {
-		world := newTestUnlockWorld(t)
-		world.checkUnlock(buildTestAction(t, template), nil, true)
-	})
-	t.Run("a template for three", func(t *testing.T) {
-		world := newTestUnlockWorld(t)
-		world.checkUnlock(buildTestAction(t, template), func(request *protocol.ApprovalRequest) { request.Version, request.Uses = 2, 3 }, true)
-	})
+	// an address of the person's own
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: "billing"}), nil, false)
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), nil, true)
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), func(request *protocol.ApprovalRequest) { request.Version, request.Uses = 2, 3 }, true)
 }
 
 // Puts action as this computer's own request and fails unless an unlock is refused for it, or taken.
@@ -478,21 +466,19 @@ func TestUnlockFollowsTheNetworksPolicy(t *testing.T) {
 		"no state":           {edit: func(world *testUnlockWorld) { world.statesErr = ErrApprovalNoState }, err: ErrApprovalNoState},
 		"no reader of it":    {edit: func(world *testUnlockWorld) { world.remote.unlockStates = nil }, err: ErrApprovalNoState},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestUnlockWorld(t)
-			own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
-			policy.edit(world)
-			if _, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId()); !errors.Is(err, policy.err) {
-				t.Errorf("answered %v, want %v", err, policy.err)
-			}
-			want := protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED
-			if policy.err == nil {
-				want = ApprovalChannelUnlock
-			}
-			if item := world.listed(world.remote, own.ApprovalId()); item.Channel != want {
-				t.Errorf("listed on channel %s, want %s", item.Channel, want)
-			}
-		})
+		world := newTestUnlockWorld(t)
+		own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
+		policy.edit(world)
+		if _, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId()); !errors.Is(err, policy.err) {
+			t.Errorf("%s: answered %v, want %v", name, err, policy.err)
+		}
+		want := protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED
+		if policy.err == nil {
+			want = ApprovalChannelUnlock
+		}
+		if item := world.listed(world.remote, own.ApprovalId()); item.Channel != want {
+			t.Errorf("%s: listed on channel %s, want %s", name, item.Channel, want)
+		}
 	}
 	// a request that asks somebody else
 	world := newTestUnlockWorld(t)
