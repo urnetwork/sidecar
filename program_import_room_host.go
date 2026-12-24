@@ -204,6 +204,16 @@ type programImportConn struct {
 	once  sync.Once
 }
 
+// Ends this side's sending alone, so what the host still answers arrives. A connection that cannot refuses, and whoever
+// asked closes it.
+func (self *programImportConn) CloseWrite() error {
+	half, ok := self.Conn.(interface{ CloseWrite() error })
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return half.CloseWrite()
+}
+
 // Closes the connection, and ends its use of the session once.
 func (self *programImportConn) Close() error {
 	err := self.Conn.Close()
