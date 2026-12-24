@@ -165,7 +165,7 @@ func runUrEvsName(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodEvsName, params, true, &struct{}{}); err != nil {
+	if err := cli.awaitDaemon(ctx, urMethodEvsName, params, true, &struct{}{}); err != nil {
 		return err
 	}
 	if takeBack {
