@@ -950,7 +950,8 @@ func computePolicyCheckLabelMoves(policy *ComputePolicy, previous *ComputePolicy
 // Puts one disclosure's text, its version and revision held to what changed (§2.8): a fact change raises the version
 // by one, starts at revision 0 and takes the signing as the instant its grace runs from (QD-1242); a change of words
 // raises the revision by one and keeps the version, its grace and its instant, and must change some word. A new id is
-// a fact, at version 1. Answers what it did.
+// a fact, at the version its draft carries, 1 or later: a draft may have moved on before any policy was signed, and
+// nobody can have acknowledged a version no policy carried. Answers what it did.
 func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previous *ComputePolicy, change *ComputePolicyDisclosureChange, signedAt time.Time) (string, error) {
 	if change == nil || change.Disclosure == nil || change.Disclosure.Id == "" {
 		return "", computePolicyBuildError(errComputePolicyBuildChange, "a disclosure change names no disclosure")
@@ -976,15 +977,13 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 	applied := ""
 	switch change.Change {
 	case ComputePolicyDisclosureFact:
-		want := uint32(1)
-		if before != nil {
-			want = before.Version + 1
-		}
 		switch {
+		case before == nil && disclosure.Version < 1:
+			return "", refuse("a new disclosure has no version")
 		case before != nil && disclosure.Version <= before.Version:
-			return "", refuse("a fact changed and its version stayed at %d, where it must rise to %d", disclosure.Version, want)
-		case disclosure.Version != want:
-			return "", refuse("a fact change takes version %d, not %d", want, disclosure.Version)
+			return "", refuse("a fact changed and its version stayed at %d, where it must rise to %d", disclosure.Version, before.Version+1)
+		case before != nil && disclosure.Version != before.Version+1:
+			return "", refuse("a fact change takes version %d, not %d", before.Version+1, disclosure.Version)
 		case disclosure.Revision != 0:
 			return "", refuse("a new version starts at revision 0, not %d", disclosure.Revision)
 		}
@@ -994,7 +993,7 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 	case ComputePolicyDisclosureWords:
 		switch {
 		case before == nil:
-			return "", refuse("a new disclosure is a fact: change fact, at version 1")
+			return "", refuse("a new disclosure is a fact: change fact")
 		case disclosure.Version != before.Version:
 			return "", refuse("its words alone changed and its version moved from %d to %d: a version rises only when a fact changes", before.Version, disclosure.Version)
 		case disclosure.GraceDays != before.GraceDays:
