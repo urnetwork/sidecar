@@ -1,22 +1,12 @@
-### smtp-hash-proofs: Mail proofs built on hashes
-Stage: Later
-- **Deferred:** Replacing the BN254 proofs of TLS delivery (§14.5) with proofs whose soundness rests on hashes alone (§14.15's risk rows; §14.16; owner decision 821's answer 8).
-- **Why:** The owner kept the BN254 proofs for version 0: only abuse control rests on them, and hash-based proofs are far larger and slower, with months of new work before anyone could send mail.
-- **Launch instead:** The proofs as designed (D-SMTP-16, D-SMTP-22). The security page says that they may be forged if 256-bit curves are weak, and that mail's contents stay hidden either way.
-- **Lost:** If the curve is weak, someone could forge a proof and hide where spam comes from, until §14.8's report joins and halts stop the sender.
-- **Dark in code:** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
-- **Held:** Nothing: no task or track waits on it.
-- **To bring back:** A hash-based proof system whose prover meets D-SMTP-16's times on its hardware, a soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`.
-
 ### smtp-designated-verifier-prover: A designated-verifier prover
 Stage: Later
-- **Deferred:** A designated-verifier (VOLE) prover for the proofs of TLS delivery, so that phones can prove and DATA mode carries megabytes a message (§14.15's risk rows; §14.16; §23.4).
-- **Why:** DESIGN.md gives no reason beyond the Later rows. M9's gate is the proofs as designed: sound BDAT and DATA circuits, working and fast enough (owner decisions 35, 99, 125).
-- **Launch instead:** M9's prover runs on a member's prover hosts, never on a phone: a phone writes its mailbox outbox and a prover host sends it (D-SMTP-18). A message goes in one-record parts, each proving within 2 minutes. DATA mode proves minutes per 100 KiB, so a message above `smtp_data_proof_bytes`, about 3 MiB on an M1, to an MX without CHUNKING gets a DSN, and `Check` and the `too_large` outcome name the size, the cap and the domain.
-- **Lost:** A member with only phones sends no internet mail; an MX without a covered TLS version or suite gets none; and DATA-mode mail to an MX without CHUNKING is slow and capped (§14.15's risk rows).
+- **Deferred:** A prover that proves to the edge alone, in a conversation with it, in place of the proof anybody could check that a sender uploads in one piece (§14.5; §14.16; §23.4), so that DATA mode carries megabytes a message.
+- **Why:** The proof of owner decision 1214 already runs on phones, in browsers and on computers, and an edge checks it with no state of its own. A conversation needs state at the edge for each part, and round trips on a phone's network.
+- **Launch instead:** VOLE in the head with QuickSilver over F2 on every device (owner decision 1214): about 2 octets of upload for each bit of the witness, 3 to 5 MB for a mail to an MX with CHUNKING. A message above `smtp_data_proof_bytes`, at most 100 KiB, to an MX without CHUNKING is `too_large`, and `Check` and the outcome name the size, the cap and the domain.
+- **Lost:** An MX without a covered TLS version or suite gets no mail, and DATA-mode mail to an MX without CHUNKING is capped and uploads about 25 MB at the cap (§14.15's risk rows).
 - **Dark in code:** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
 - **Held:** Nothing: no task or track waits on it.
-- **To bring back:** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`. Owner decision 1197 (2026-12-24) has phones and browsers make the proof themselves in this release. Whether they use this scheme isn't decided yet, so the entry stands as written until it is.
+- **To bring back:** A design for the scheme and for what the edge then holds as verifier, what §2.8 publishes, its soundness review, which runs alongside (owner decision 1196), and a second implementation behind `SmtpProver`.
 
 ### smtp-dkim2: DKIM2
 Stage: Later

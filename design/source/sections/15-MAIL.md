@@ -317,7 +317,8 @@ group:<group>       a general repo on a file-mode ref, whose readers are the gro
                         sidecar_id, set) wins; label sent marks a sent copy (15.10), and label archive
                         an archived message, which Inbox leaves out and Archive lists, trash and spam
                         keeping their precedence over it (owner decision 905)
-  o/<h>/<effect_key>    outbox: internet mail queued for a desktop sender, created only if absent
+  o/<h>/<effect_key>    outbox: internet mail until it is sent, by the device that wrote it or by
+                        another prover host of the member's (§14, D-SMTP-18), created only if absent
                         (15.10; §16 D-MCP-11), a forward's key derived from its message id; removed
                         once sent and past its approval's retry window; it carries a phone's approved
                         TL4 domains, tl4_domains, with the approval's id (§14.4); its bytes u32be(length)
@@ -329,9 +330,11 @@ group:<group>       a general repo on a file-mode ref, whose readers are the gro
                         update_time_ms, tls_level} per recipient domain (§14.5), and its send_id, the
                         o/ entry's Message-ID's 16 bytes, empty from a writer before it (owner decision
                         651),
-                        written by the sending device, the prover host its effect_key's rendezvous hash
-                        picks writing queued as it starts and again each 5 min while it sends; kept 30
-                        days; mailboxes only
+                        written by the sending device: the one that wrote the message, or the prover host
+                        its effect_key's rendezvous hash picks. It writes queued as it starts and again
+                        each 5 min while it sends, and says so just before the message's last record goes;
+                        a record with that note and no answer becomes unconfirmed, never a second send
+                        (§14.5); kept 30 days; mailboxes only
   rcpt/<h>/<name>       MailRecipientApproval{alias = 1, recipient = 2, decision = 3, action = 4}, strings
                         and then bytes: an approved recipient (15.10; owner decision 280), in the mailbox or
                         group repo that holds that alias's mail, never in mailcfg; <name> is the lowercase
