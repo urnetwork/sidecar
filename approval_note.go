@@ -12,7 +12,10 @@
 //	ours      a time or an amount is ours only where our code measured it or our server signed it; one that a page, a
 //	          mail or an agent claims is content. An amount carries its currency.
 //	device    the person's own device, by its sidecar id: the app puts its name there, on one line, cut, with nothing in it
-//	          that turns the sentence's direction. Another member's device is content: somebody else chose its name.
+//	          that turns the sentence's direction. One it has no name for is said by the first characters of its id, never by
+//	          an empty line. Another member's device is content: somebody else chose its name.
+//	member    a member of the network, by id, on a line and never in a sentence: the member chose the name an app has for
+//	          it. The app shows that name beside the id cut short, and the id alone where it has none.
 //	count     at most one a note, since the words of a language bend to it (the store's plurals)
 //	one thing a note says one thing. What needs two pieces of content has two lines under it.
 //	unknown   a note is never left out: an app without words for its id shows Text, and a reason it does not know still
@@ -144,6 +147,8 @@ const (
 	ApprovalValueAmount = "amount"
 	// Text, the sidecar id of a device of the person's own, which an app shows by its name.
 	ApprovalValueDevice = "device"
+	// Text, a member's id.
+	ApprovalValueMember = "member"
 )
 
 // One value of a note.

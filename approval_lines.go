@@ -10,7 +10,11 @@
 // without an id, under the name the terminal prints, so that nothing stands in the text alone.
 //
 // A line for support only holds what tells a person nothing: a hash, an entry's id. The page draws those together, last,
-// one without an id under the field's name, which is the same in every language.
+// one without an id under the field's name, which is the same in every language. What a person needs to decide never
+// stands there alone, which a test holds: a field this build has no form for stands in the open.
+//
+// A device and a member are values by their ids (approval_note.go says what an app shows of each, and for one it has no
+// name for).
 //
 // Values nothing changes. Safe for concurrent use. On every leg but the ios_extension legs.
 
@@ -308,7 +312,7 @@ var approvalLineForms = map[string]approvalLineForm{
 
 	"SendFields.target_agent":     {id: ApprovalLineTo},
 	"SendFields.target_agent_id":  {support: true},
-	"SendFields.target_member_id": {id: ApprovalLineMember, kind: ApprovalValueCode},
+	"SendFields.target_member_id": {id: ApprovalLineMember, kind: ApprovalValueMember},
 	"SendFields.mode": {id: ApprovalLineMode, words: map[uint64]string{1: ApprovalWordNewTask, 2: ApprovalWordIntoRunning,
 		uint64(approvalComputeSendModeFollowUp): ApprovalWordAfterwards}},
 	"SendFields.text":   {id: ApprovalLineContent},
@@ -392,13 +396,19 @@ var approvalLineForms = map[string]approvalLineForm{
 
 	// a device's own action, whose body's values take the place of its lines where it reads (deviceLines)
 	"DeviceActionFields.tool":              {id: ApprovalLineTool, support: true},
-	"DeviceActionFields.target":            {support: true},
 	"DeviceActionFields.title":             {id: ApprovalFieldTitle},
 	"DeviceActionFields.lines":             {id: ApprovalLineDetails},
 	"DeviceActionFields.body":              {id: ApprovalLineDetails},
 	"tainted_send:DeviceActionFields.body": {id: ApprovalLineContent},
 	"DeviceActionFields.body_sha256":       {id: ApprovalLineContentHash, support: true},
 	"DeviceActionFields.taint_reasons":     {id: ApprovalLineWhy, texts: approvalLineReasons},
+	// an id or a hash for each of these, or what the body's lines say; a kind whose target is what a person decides on
+	// says so with a form of its own
+	"tainted_send:DeviceActionFields.target":     {support: true},
+	"delivery_review:DeviceActionFields.target":  {support: true},
+	"program_share:DeviceActionFields.target":    {support: true},
+	"program_schedule:DeviceActionFields.target": {support: true},
+	"threads_finish:DeviceActionFields.target":   {support: true},
 }
 
 // The form of a field of an action of kind, false for none.
@@ -446,8 +456,8 @@ func approvalLineValue(form approvalLineForm, field protoreflect.FieldDescriptor
 		}
 		return &ApprovalNoteValue{Id: word, Kind: ApprovalValueWord, Text: text}
 	case protoreflect.BytesKind:
-		if form.kind == ApprovalValueDevice {
-			return &ApprovalNoteValue{Id: form.id, Kind: ApprovalValueDevice, Text: recordIdOf(value.Bytes()).String()}
+		if form.kind == ApprovalValueDevice || form.kind == ApprovalValueMember {
+			return &ApprovalNoteValue{Id: form.id, Kind: form.kind, Text: recordIdOf(value.Bytes()).String()}
 		}
 		return &ApprovalNoteValue{Id: form.id, Kind: ApprovalValueCode, Text: text}
 	case protoreflect.Uint32Kind, protoreflect.Uint64Kind, protoreflect.Fixed32Kind, protoreflect.Fixed64Kind:

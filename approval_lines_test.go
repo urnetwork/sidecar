@@ -14,6 +14,8 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
+	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -441,7 +443,7 @@ func TestApprovalLinesOutward(t *testing.T) {
 		"v5_23_fetch_unlisted_url": {"host | content xn--bcher-kva.example", "url | content https://xn--bcher-kva.example/a?b=1", "why | content web_fetch",
 			"(auto.basis) support | code 1 (taint)"},
 		"two files": {hash("two files"), "device | device " + Id(testComputeId(0x56)).String(), "tool | content agent_send", "to | content planner",
-			"(send.target_agent_id) support | code " + id(0x61), "member | code " + id(0x62),
+			"(send.target_agent_id) support | code " + id(0x61), "member | member " + id(0x62),
 			"content outside | content Subject: the build\nIt passed; see the plan.", "repository_id 1 support | code " + id(0x53),
 			"file 1 | content notes/plan.md", "version 1 support | count 7", "repository_id 2 support | code " + id(0x54), "file 2 | content notes/next.md",
 			"version 2 support | count 1", "why | content mail", "(auto.basis) support | code 1 (taint)", "(auto.rules) support | code 1 | code 9"},
@@ -741,6 +743,63 @@ func TestApprovalMeanings(t *testing.T) {
 	}
 	if len(ids) == 0 || len(ids) != len(approvalMeaningSentences) {
 		t.Errorf("%d ids with %d sentences", len(ids), len(approvalMeaningSentences))
+	}
+}
+
+// The lines for support alone that hold text, neither an id nor a hash, each with where the page says it in the open.
+var testApprovalSupportTexts = map[string]string{
+	"alias_delete:CanonicalAction.path":          "the address",
+	"ServiceCallFields.content_type":             "the content",
+	"ServiceCallFields.feature":                  "the service",
+	"DeviceActionFields.tool":                    "the request's name",
+	"tainted_send:DeviceActionFields.target":     "the device and its session",
+	"delivery_review:DeviceActionFields.target":  "what would be sent, and the tool",
+	"program_share:DeviceActionFields.target":    "the program",
+	"program_schedule:DeviceActionFields.target": "the program",
+	"threads_finish:DeviceActionFields.target":   "each step",
+}
+
+// No text a person needs to decide stands for support alone, over every field of every kind and every line a body gives:
+// such a line is an id, a hash, a number or one of the few above; and what this build has no form for is in the open.
+func TestApprovalLinesForSupport(t *testing.T) {
+	used := map[string]bool{}
+	for _, row := range canonicalActionKindRows {
+		for _, field := range testApprovalLineFields(row) {
+			form, ok := approvalLineFormOf(row.Kind, field)
+			if !ok || !form.support || field.Kind() != protoreflect.StringKind {
+				continue
+			}
+			key := string(field.ContainingMessage().Name()) + "." + string(field.Name())
+			if own := approvalKindName(row.Kind) + ":" + key; testApprovalSupportTexts[own] != "" {
+				key = own
+			}
+			if used[key] = true; testApprovalSupportTexts[key] == "" {
+				t.Errorf("%s: the text %s stands for support alone", approvalKindName(row.Kind), key)
+			}
+		}
+	}
+	for key := range testApprovalSupportTexts {
+		if !used[key] {
+			t.Errorf("%s is no text for support alone", key)
+		}
+	}
+	// what a body gives beside its fields
+	number := regexp.MustCompile(`^[0-9a-f-]{16,}$|^[0-9]+$|^\d{4}-\d\d-\d\dT[0-9:]+Z$`)
+	for name, render := range testApprovalLineRenders(t) {
+		for _, line := range render.Page().Lines {
+			for _, value := range line.Values {
+				if line.Support && value.Kind == ApprovalValueCode && !number.MatchString(value.Text) && line.Name != "task.route_review" &&
+					!strings.HasPrefix(line.Name, "auto.") {
+					t.Errorf("%s: %s says %q to support alone", name, line.Name, value.Text)
+				}
+			}
+		}
+	}
+	target := (&protocol.DeviceActionFields{}).ProtoReflect().Descriptor().Fields().ByName("target")
+	render := &ApprovalRender{Kind: SidecarActionKind(math.MaxInt32)}
+	if line := render.addLine("device_action.target", target, []protoreflect.Value{protoreflect.ValueOfString("git.example/one/two")}, []string{"git.example/one/two"}); line.Support ||
+		line.Id != "" || len(render.Lines) != 1 {
+		t.Errorf("the target of a later kind: %+v", line)
 	}
 }
 
