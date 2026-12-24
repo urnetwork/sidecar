@@ -285,6 +285,9 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 			return err
 		}
 	}
+	if err := self.startRecordsLog(state); err != nil {
+		return err
+	}
 	held, err := self.holdGenerationInFlow(ctx, state, groupId, generation, parentGeneration, false, client.clock.Now())
 	if err != nil {
 		return err

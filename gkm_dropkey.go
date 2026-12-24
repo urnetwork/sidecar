@@ -205,6 +205,11 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 	if err != nil {
 		return nil, err
 	}
+	if pins.generation == 0 {
+		if err := self.startRecordsLog(state); err != nil {
+			return nil, err
+		}
+	}
 	held := &gkmHeldGeneration{generation: newest, poisoned: verdict.Refused}
 	if err := client.putHeldGeneration(self.repoId, held); err != nil {
 		return nil, err

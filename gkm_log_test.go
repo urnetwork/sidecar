@@ -7,10 +7,14 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -135,6 +139,14 @@ func TestRepoKeysLeaveOnlyInTheirOwnLog(t *testing.T) {
 			if count := len(world.store.groupGenerations[world.groupId]); count != 2 {
 				t.Errorf("gkm holds %d generations", count)
 			}
+			// it says so once, unless the state may only lag the records' own log
+			wantAlarms := 1
+			if !c.named && uint64(c.versionCount) < 3 {
+				wantAlarms = 0
+			}
+			if count := otherLogAlarms(a); count != wantAlarms {
+				t.Errorf("%d alarms for records of another log: %+v", count, a.alarms)
+			}
 			for index, commitment := range commitments {
 				key, err := a.client.RepoKey(world.ctx, world.repoId, uint64(index+1))
 				if err != nil || !bytes.Equal(key.Commitment(), commitment) {
@@ -142,6 +154,243 @@ func TestRepoKeysLeaveOnlyInTheirOwnLog(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The alarms a device raised for records of another log than its state's.
+func otherLogAlarms(device *gkmFlowDevice) int {
+	count := 0
+	for _, alarm := range device.alarms {
+		if alarm.Kind == sidecar.GkmAlarmRefused && alarm.Reason == sidecar.GkmRefusalLog {
+			count += 1
+		}
+	}
+	return count
+}
+
+// Moves the world's log so far on that it retains no pin up to now, and gives every client its tip.
+func (self *gkmFlowWorld) retainNoEarlierPin() *sidecartest.FakeGkmAuthView {
+	self.t.Helper()
+	self.stateFor()
+	view := self.stateFor()
+	self.log.Retain(view.Pin().GetVersion())
+	for _, flow := range self.flows {
+		flow.client.AuthAdvanced(view)
+	}
+	return view
+}
+
+// A device that enrolled in another store follows the repos it takes in this one, its config repo among them, also
+// where their newest generation was made before what its state retains.
+func TestAJoinedStoresReposAreFollowed(t *testing.T) {
+	enrolled := sha256.Sum256([]byte("the genesis of the log it enrolled in"))
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_CONFIG} {
+		t.Run(kind.String(), func(t *testing.T) {
+			world := newGkmEngineWorld(t, kind)
+			a := world.flows[world.a]
+			joined := world.flow(world.admit("joined"))
+			later := world.flow(world.admit("later"))
+			world.grant(true, joined.gkmWorldDevice)
+			world.grant(false, later.gkmWorldDevice)
+			joined.mls, later.mls = nil, nil
+			joined.enrolledLog = enrolled[:]
+			joined.restart()
+			later.restart()
+			view := world.retainNoEarlierPin()
+			newest := func() uint64 { return uint64(len(world.store.groupGenerations[world.groupId])) }
+
+			// the first key
+			if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(joined.gkmWorldDevice)); err != nil {
+				t.Fatal(err)
+			}
+			if key, err := joined.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+				t.Fatalf("the first key: %v %v", key, err)
+			}
+			if log, err := joined.client.TestRecordsLog(world.repoId); err != nil || !bytes.Equal(log, world.log.GenesisSha256()) {
+				t.Errorf("the log of the records: %x %v", log, err)
+			}
+
+			// it hands it on, writes under it, takes the next one and makes the one after
+			if err := joined.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(later.gkmWorldDevice)); err != nil {
+				t.Errorf("a late delivery: %v", err)
+			}
+			if deliveries := world.deliveriesTo(view, 1, later.gkmWorldDevice); len(deliveries) != 1 {
+				t.Errorf("%d late deliveries", len(deliveries))
+			}
+			if key, err := joined.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != newest() {
+				t.Errorf("a write: %v %v", key, err)
+			}
+			world.advance(time.Minute)
+			if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
+				t.Fatal(err)
+			}
+			world.retainNoEarlierPin()
+			if err := joined.client.SyncRepo(world.ctx, world.repoId); err != nil {
+				t.Errorf("the refresh: %v", err)
+			}
+			if key, err := joined.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != newest() {
+				t.Errorf("a write after the next key: %v %v", key, err)
+			}
+			if kind == protocol.RepoKind_REPO_KIND_MAILBOX {
+				if dropKey, err := joined.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != newest() {
+					t.Errorf("a deposit: %v", err)
+				}
+			}
+			world.advance(time.Minute)
+			before := newest()
+			if key, err := joined.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != before+1 {
+				t.Errorf("a rotation: %v %v", key, err)
+			}
+			if len(joined.alarms) != 0 {
+				t.Errorf("it alarmed: %+v", joined.alarms[0])
+			}
+		})
+	}
+}
+
+// Each way to a repo's first generation names the log before the generation is kept: no cut leaves one without it.
+func TestTheFirstGenerationOfARepoNamesItsLog(t *testing.T) {
+	enrolled := sha256.Sum256([]byte("the genesis of the log it enrolled in"))
+	for _, c := range []struct {
+		name string
+		// a world and the device that is to take its first generation, by take
+		world func(t *testing.T) (*gkmFlowWorld, *gkmFlowDevice)
+		take  func(world *gkmFlowWorld, device *gkmFlowDevice) error
+	}{
+		{
+			name: "a group it forms",
+			world: func(t *testing.T) (*gkmFlowWorld, *gkmFlowDevice) {
+				world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+				return world, world.flows[world.a]
+			},
+			take: func(world *gkmFlowWorld, device *gkmFlowDevice) error {
+				_, err := device.client.CreateGroup(world.ctx, world.createArgs())
+				return err
+			},
+		},
+		{
+			name: "a drop key",
+			world: func(t *testing.T) (*gkmFlowWorld, *gkmFlowDevice) {
+				return newGkmDropWorld(t)
+			},
+			take: func(world *gkmFlowWorld, device *gkmFlowDevice) error {
+				_, err := device.client.DropKey(world.ctx, world.repoId)
+				return err
+			},
+		},
+		{
+			name: "a Welcome",
+			world: func(t *testing.T) (*gkmFlowWorld, *gkmFlowDevice) {
+				world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+				joiner := world.admitReader("joiner", 1)
+				world.stateFor()
+				if err := world.flows[world.a].client.RunPending(world.ctx, world.repoId); err != nil {
+					t.Fatal(err)
+				}
+				return world, world.flows[joiner]
+			},
+			take: func(world *gkmFlowWorld, device *gkmFlowDevice) error {
+				repoIds, err := device.client.JoinWelcomes(world.ctx)
+				if err == nil && len(repoIds) != 1 {
+					err = fmt.Errorf("it joined %d repos", len(repoIds))
+				}
+				return err
+			},
+		},
+		{
+			name: "a recovery wrap",
+			world: func(t *testing.T) (*gkmFlowWorld, *gkmFlowDevice) {
+				world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+				world.stateFor()
+				return world.gkmFlowWorld, world.r
+			},
+			take: func(world *gkmFlowWorld, device *gkmFlowDevice) error {
+				binding := &sidecar.GkmRecoveryBinding{MemberId: sidecar.Id(device.row.MemberId)}
+				var keySha256 []byte
+				binding.PrivateKey, keySha256 = gkmTestRecoveryKey(world.t, "n")
+				binding.KeySha256 = keySha256
+				if _, err := device.client.FetchRecoveryWraps(world.ctx, binding, false); err != nil {
+					return err
+				}
+				return device.client.AnchorRecovery(world.ctx, &sidecar.GkmRecoverArgs{
+					Binding: binding, ConfigRepoId: world.repoId,
+					Anchor: func(ctx context.Context, key *sidecar.EvsRepoKey) error { return nil },
+				})
+			},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			world, device := c.world(t)
+			device.enrolledLog = enrolled[:]
+			device.restart()
+			repo := hex.EncodeToString(world.repoId.Bytes())
+			kept := false
+			device.secrets.beforePut = func(name string) error {
+				if !strings.HasPrefix(name, repo+"/gen/") || kept {
+					return nil
+				}
+				kept = true
+				// beforePut runs under the fake's own lock
+				if log := device.secrets.nameValues[repo+"/log"]; len(log) == 0 || !bytes.Equal(log[1:], world.log.GenesisSha256()) {
+					t.Errorf("the log named as the first generation is kept: %x", log)
+				}
+				return nil
+			}
+			if err := c.take(world, device); err != nil {
+				t.Fatal(err)
+			}
+			if !kept {
+				t.Error("no generation was kept")
+			}
+			if otherLogAlarms(device) != 0 {
+				t.Errorf("it alarmed: %+v", device.alarms)
+			}
+		})
+	}
+}
+
+// A first generation that failed its checks leaves its key and pins nothing: it tells the log of records that name none
+// as a pinned one does, so no rotation at another log is made past it.
+func TestAPoisonedFirstGenerationTellsItsLog(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a := world.flows[world.a]
+	a.enrolledLog = world.log.GenesisSha256()
+	if err := a.client.TestHoldPoisonedFirst(world.repoId, world.groupId, world.gen1.generation, world.gen1.key); err != nil {
+		t.Fatal(err)
+	}
+	world.followOtherLog(6, 5)
+	if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+		t.Errorf("a rotation: %v", err)
+	}
+	if count := len(world.store.groupGenerations[world.groupId]); count != 1 {
+		t.Errorf("gkm holds %d generations", count)
+	}
+	if log, err := a.client.TestRecordsLog(world.repoId); err != nil || log != nil {
+		t.Errorf("the log of the records: %x %v", log, err)
+	}
+	if otherLogAlarms(a) != 1 {
+		t.Errorf("the alarms: %+v", a.alarms)
+	}
+}
+
+// An enrolment that can't be read says nothing of a log: the flow ends with its error and names none.
+func TestAnUnreadEnrolmentNamesNoLog(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a := world.flows[world.a]
+	world.retainNoEarlierPin()
+	a.enrolledLogErr = errors.New("the keychain is closed")
+	if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, a.enrolledLogErr) {
+		t.Errorf("a rotation: %v", err)
+	}
+	if log, err := a.client.TestRecordsLog(world.repoId); err != nil || log != nil {
+		t.Errorf("the log of the records: %x %v", log, err)
+	}
+	a.enrolledLogErr = nil
+	if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Errorf("a rotation once it can be read: %v", err)
+	}
+	if log, err := a.client.TestRecordsLog(world.repoId); err != nil || !bytes.Equal(log, world.log.GenesisSha256()) {
+		t.Errorf("the log of the records then: %x %v", log, err)
 	}
 }
 
@@ -179,7 +428,7 @@ func TestAGenerationsKeyStaysWithItsStatement(t *testing.T) {
 // A form that carries a ladder takes this device's records along only where it names the log they are of; from then on
 // they are of the log the form is in.
 func TestACarriedFormTakesTheRecordsOfTheLogItNames(t *testing.T) {
-	source := sha256.Sum256([]byte("first writer's source Genesis"))
+	source := sha256.Sum256([]byte(gkmMovedSourceGenesis))
 	third := sha256.Sum256([]byte("a third log's Genesis"))
 	for _, c := range []struct {
 		name  string
@@ -193,17 +442,10 @@ func TestACarriedFormTakesTheRecordsOfTheLogItNames(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 			driver, writer := world.flows[world.a], world.flows[world.b]
-			writer.mls = nil
-			writer.restart()
-			carried, _ := stageMovedGkmGroup(t, world, world.stateFor(), driver, false, writer)
-			form := &protocol.GroupForm{}
-			if err := proto.Unmarshal(world.store.repoForms[world.repoId][0].GetBody(), form); err != nil {
-				t.Fatal(err)
-			}
-			previousGroupId := sidecar.Id(form.GetPreviousGroupId())
-			if err := writer.client.TestHoldGeneration(world.repoId, previousGroupId, carried.generation, carried.key); err != nil {
-				t.Fatal(err)
-			}
+			source := newGkmMovedSource(t, world)
+			source.admitAlso(driver.gkmWorldDevice)
+			previousGroupId := world.holdCarried(source, driver, writer)
+			writer.sourceAuth = func([]byte) sidecar.GkmAuthView { return source.log.Tip() }
 			if c.log != nil {
 				if err := writer.client.TestNameRecordsLog(world.repoId, c.log); err != nil {
 					t.Fatal(err)
@@ -231,4 +473,190 @@ func TestACarriedFormTakesTheRecordsOfTheLogItNames(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Admits another world's device here too, under the same id and key, a device of this world's first member.
+func (self *gkmWorld) admitAlso(device *gkmWorldDevice) *gkmWorldDevice {
+	self.t.Helper()
+	also := self.admit(device.label)
+	also.id, also.signer = device.id, device.signer
+	also.row.SidecarId = device.id.Bytes()
+	also.row.IdentityKeySha256 = testRowKeyHash(device.signer.PublicKey())
+	return also
+}
+
+// Stages driver's carry of the repo from source's log, where writer, a key client, holds the source's generation 1 as
+// it did there. The answer is the source's group.
+func (self *gkmFlowWorld) holdCarried(source *gkmWorld, driver *gkmFlowDevice, writer *gkmFlowDevice) sidecar.Id {
+	self.t.Helper()
+	writer.mls = nil
+	writer.restart()
+	previousGroupId := source.groupId
+	carried, _ := stageMovedGkmGroupFrom(self.t, source, self, self.stateFor(), driver, false, writer)
+	if err := writer.client.TestHoldGeneration(self.repoId, previousGroupId, carried.generation, carried.key); err != nil {
+		self.t.Fatal(err)
+	}
+	return previousGroupId
+}
+
+// Owner decision 1259: a carried form moves this device's keys on the word of a device that may form the repo's group
+// in the log they come from too, as this device knows that log now, or on its own word. The new log's word isn't
+// enough, and neither is an earlier statement of a device removed since. Owner decision 1263: from a log this device
+// keeps no state of it takes its own word alone.
+func TestKeysFollowAFormOnlyOnTheirOwnLogsWord(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// the form's signer is this device itself
+		own bool
+		// the new log names another key as this device's, and that key signed the form
+		forged bool
+		// the source log doesn't hold it
+		notAdmitted bool
+		// changes the source log before the carry; signer is the form's signer there
+		before func(source *gkmWorld, signer *gkmWorldDevice)
+		// changes it after the form was signed
+		after func(source *gkmWorld, signer *gkmWorldDevice)
+		// what this device knows of the source log: its tip, its first state, or nothing
+		knowsFirst   bool
+		knowsNothing bool
+		want         error
+	}{
+		{name: "a device that may form the group there"},
+		{name: "a device that log never admitted", notAdmitted: true, want: sidecar.ErrGkmReformRefused},
+		{name: "a device admitted there under another key", want: sidecar.ErrGkmReformRefused, before: func(source *gkmWorld, signer *gkmWorldDevice) {
+			signer.signer = sidecartest.NewFakeGkmSigner()
+			signer.row.IdentityKeySha256 = testRowKeyHash(signer.signer.PublicKey())
+		}},
+		{name: "a device that may not form the group there", want: sidecar.ErrGkmReformRefused, before: demoteGkmMovedSigner},
+		{name: "a device removed there after it signed", want: sidecar.ErrGkmReformRefused, after: func(source *gkmWorld, signer *gkmWorldDevice) {
+			source.revoke(signer)
+			source.state()
+		}},
+		{name: "a log this device holds no state of", knowsNothing: true, want: sidecar.ErrGkmReformRefused},
+		{name: "a log this device holds no state of, by this device itself", own: true, knowsNothing: true},
+		{name: "a log this device holds no state of, in this device's name", own: true, forged: true, notAdmitted: true, knowsNothing: true, want: sidecar.ErrGkmReformRefused},
+		{name: "in this device's name", own: true, forged: true, notAdmitted: true, want: sidecar.ErrGkmReformRefused},
+		{name: "a log this device knows only from before the ladder's end", knowsFirst: true, want: sidecar.ErrGkmAuthAhead},
+		{name: "this device itself", own: true, before: demoteGkmMovedSigner},
+		{name: "this device itself, removed there", own: true, want: sidecar.ErrGkmReformRefused, after: func(source *gkmWorld, signer *gkmWorldDevice) {
+			source.revoke(signer)
+			source.state()
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+			driver, writer := world.flows[world.a], world.flows[world.b]
+			if c.own {
+				driver = writer
+			}
+			source := newGkmMovedSource(t, world)
+			if c.forged {
+				source.admitAlso(driver.gkmWorldDevice)
+				driver.identityPublicKey = driver.signer.PublicKey()
+				driver.signer = sidecartest.NewFakeGkmSigner()
+				driver.signer.SidecarId = driver.id
+				driver.row.IdentityKeySha256 = testRowKeyHash(driver.signer.PublicKey())
+			}
+			var signer *gkmWorldDevice
+			if !c.notAdmitted {
+				signer = source.admitAlso(driver.gkmWorldDevice)
+			}
+			if c.before != nil {
+				c.before(source, signer)
+			}
+			first := source.state()
+			previousGroupId := world.holdCarried(source, driver, writer)
+			if c.after != nil {
+				c.after(source, signer)
+			}
+			writer.sourceAuth = func(genesisSha256 []byte) sidecar.GkmAuthView {
+				switch {
+				case c.knowsNothing || !bytes.Equal(genesisSha256, source.log.GenesisSha256()):
+					return nil
+				case c.knowsFirst:
+					return first
+				}
+				return source.log.Tip()
+			}
+
+			adopted, err := writer.client.AdoptReform(world.ctx, world.repoId)
+			if adopted != (c.want == nil) || !errors.Is(err, c.want) {
+				t.Fatalf("adopted %t: %v", adopted, err)
+			}
+			groupId, _, _, err := writer.client.TestPins(world.repoId)
+			if err != nil || (groupId == world.groupId) != (c.want == nil) || (groupId == previousGroupId) == (c.want == nil) {
+				t.Errorf("the pinned group after the form: %v", err)
+			}
+			if c.want == nil {
+				return
+			}
+			if errors.Is(c.want, sidecar.ErrGkmReformRefused) && len(writer.alarms) == 0 {
+				t.Error("a refusal raised no alarm")
+			}
+			// and nobody of the new log gets the key
+			agent := world.admit("agent", sidecar.NewId())
+			world.grant(false, agent)
+			world.flow(agent)
+			view := world.stateFor()
+			if err := writer.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(agent)); err != nil && !errors.Is(err, sidecar.ErrGkmAuthAhead) {
+				t.Errorf("the late delivery: %v", err)
+			}
+			if deliveries := world.deliveriesTo(view, 1, agent); len(deliveries) != 0 {
+				t.Errorf("%d late deliveries", len(deliveries))
+			}
+		})
+	}
+}
+
+// A carried form is kept for a repo whose keys this device holds only as one that moves them is taken, however it meets
+// it. A device that holds none of them learns the repo from the form.
+func TestAServedCarriedFormIsKeptOnlyWhereItMayMoveTheKeys(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		holds bool
+		keeps bool
+	}{
+		{name: "a device that holds the ladder's keys", holds: true},
+		{name: "a device that holds none", keeps: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+			driver, writer := world.flows[world.a], world.flows[world.b]
+			carried, _ := stageMovedGkmGroup(t, world, world.stateFor(), driver, false)
+			signed := world.store.repoForms[world.repoId][0]
+			hold := func() {
+				if err := writer.client.TestHoldGeneration(world.repoId, world.groupId, carried.generation, carried.key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.holds {
+				hold()
+			}
+			err := writer.client.TestVerifyServedForm(world.repoId, signed)
+			if c.keeps != (err == nil) || !c.keeps && !errors.Is(err, sidecar.ErrGkmReformRefused) {
+				t.Errorf("the served form: %v", err)
+			}
+			if _, kept, err := writer.client.TestAdoptedForm(world.repoId); err != nil || kept != c.keeps {
+				t.Errorf("the form is kept %t: %v", kept, err)
+			}
+			if (len(writer.alarms) == 0) != c.keeps {
+				t.Errorf("the alarms: %+v", writer.alarms)
+			}
+			if !c.keeps {
+				return
+			}
+			// the form it kept stays its own once it holds the keys
+			hold()
+			if err := writer.client.TestVerifyServedForm(world.repoId, signed); err != nil {
+				t.Errorf("the kept form again: %v", err)
+			}
+		})
+	}
+}
+
+// Leaves signer a device of a member with no say over the repo, with an owner beside it.
+func demoteGkmMovedSigner(source *gkmWorld, signer *gkmWorldDevice) {
+	memberId := sidecar.NewId()
+	source.members = append(source.members, &bridge.MemberRow{MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER})
+	signer.row.MemberId = memberId.Bytes()
 }

@@ -430,6 +430,9 @@ func (self *GkmGroupClient) verifyServedForm(state GkmAuthView, repoId Id, signe
 	if verdict.Refused {
 		return nil, self.refuseForm(repoId, form, verdict)
 	}
+	if err := self.checkServedCarrier(repoId, form); err != nil {
+		return nil, err
+	}
 	if err := self.args.Secrets.Put(gkmFormRecordName(repoId), form.signedBytes); err != nil {
 		return nil, err
 	}
@@ -1236,8 +1239,10 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 
 	// the forms from this device's group to the newest, each verified and its signer held to §10.6's rule
 	var newest *gkmVerifiedForm
-	// the form nearest this device's group that carries another log's ladder
-	var carried *gkmVerifiedForm
+	// the forms that carry another log's ladder, the nearest to this device's group last, and each one's state there,
+	// nil for a form this device signed whose log it keeps no state of
+	var carried []*gkmVerifiedForm
+	var sources []GkmAuthView
 	wantGroupId := newestGroupId
 	// Brent's cycle check needs one checkpoint even across a long chain of re-forms.
 	checkpoint, interval, walked := newestGroupId, uint64(1), uint64(0)
@@ -1264,7 +1269,14 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 			newest = form
 		}
 		if form.moved != nil {
-			carried = form
+			source, err := client.checkCarrier(self.repoId, form)
+			if errors.Is(err, ErrGkmNotWriter) || errors.Is(err, ErrGkmNoRepo) {
+				return refuse(GkmRefusalSigner, form.generation, form.signerId, gkmCarrierRefusal)
+			}
+			if err != nil {
+				return false, err
+			}
+			carried, sources = append(carried, form), append(sources, source)
 		}
 		wantGroupId = form.previousGroupId
 		if wantGroupId == pins.groupId || wantGroupId == checkpoint {
@@ -1327,6 +1339,19 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 				return refuse(GkmRefusalChain, since, newest.signerId, "a ladder statement that does not chain from the one below it")
 			}
 			belowCommitment = rotate.GetCommitment()
+			for index, form := range carried {
+				if form.generation != since || sources[index] == nil {
+					continue
+				}
+				// the carried ladder ends in the log it comes from, no further than this device knows that log
+				standing := gkmPinStanding(sources[index], rotate.GetAuth())
+				if errors.Is(standing, ErrGkmAuthOffChain) {
+					return refuse(GkmRefusalChain, since, form.signerId, "a carried ladder that ends off the log it comes from")
+				}
+				if errors.Is(standing, ErrGkmAuthAhead) {
+					return false, fmt.Errorf("%w: gen/%d of a carried ladder", standing, since)
+				}
+			}
 			if newest.moved != nil {
 				raw, err := gkmSignedBytes(signed)
 				if err != nil {
@@ -1388,7 +1413,7 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 	if client.args.Mls == nil {
 		floorHeader = nil
 	}
-	if err := self.takeForm(state, newest, carried != nil, nil, floorHeader); err != nil {
+	if err := self.takeForm(state, newest, 0 < len(carried), nil, floorHeader); err != nil {
 		return false, err
 	}
 	if client.args.Mls != nil {

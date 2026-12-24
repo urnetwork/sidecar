@@ -7,6 +7,8 @@ package sidecar
 
 import (
 	"errors"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Keeps generation with key as this client holds one it opened and judged, and moves the repo's pins to it.
@@ -21,6 +23,33 @@ func (self *GkmGroupClient) TestHoldGeneration(repoId Id, groupId Id, generation
 			pins.commitment = generation.Rotate.GetCommitment()
 		}
 	})
+}
+
+// Keeps generation with key as a first wrap leaves one that failed its checks: poisoned, and no generation pinned.
+func (self *GkmGroupClient) TestHoldPoisonedFirst(repoId Id, groupId Id, generation *GkmGeneration, key *EvsRepoKey) error {
+	if err := self.putHeldGeneration(repoId, &gkmHeldGeneration{generation: generation, key: key, poisoned: true}); err != nil {
+		return err
+	}
+	return self.advancePins(repoId, func(pins *gkmRepoPins) { pins.groupId = groupId })
+}
+
+// Verifies a form gkm serves and keeps it, as a device that meets its group does.
+func (self *GkmGroupClient) TestVerifyServedForm(repoId Id, signed *bridge.Signed) error {
+	state, err := self.currentState()
+	if err != nil {
+		return err
+	}
+	_, err = self.verifyServedForm(state, repoId, signed)
+	return err
+}
+
+// The group of the re-form's form this client keeps for the repo, false for none.
+func (self *GkmGroupClient) TestAdoptedForm(repoId Id) (Id, bool, error) {
+	form, err := self.adoptedForm(repoId)
+	if err != nil || form == nil {
+		return Id{}, false, err
+	}
+	return form.groupId, true, nil
 }
 
 // Moves the repo's epoch pin to an epoch this client's engine adopted, with its header.
