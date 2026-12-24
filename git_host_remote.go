@@ -140,18 +140,18 @@ func (self *GitRepository) holdHostStore(ctx context.Context) (func(), error) {
 	return release, nil
 }
 
-// The commits this worktree has from its remote, for the host to send what is new.
+// The commits this worktree has from its remote, for the host to send what is new. Of a ref whose history the store lost,
+// everything is asked for again.
 func (self *GitRepository) hostHave(ctx context.Context) ([]EvsGitOid, error) {
-	if self.borrow.refill {
-		// the store lost what this worktree had: everything is asked for again
-		return nil, nil
-	}
 	tracked, err := self.refs.List(GitRemotePrefix)
 	if err != nil {
 		return nil, err
 	}
 	have := []EvsGitOid{}
 	for _, ref := range tracked {
+		if slices.Contains(self.borrow.state.Refill, ref.Name) {
+			continue
+		}
 		if held, err := self.objects.lent.has(ref.Oid); err != nil {
 			return nil, err
 		} else if held && !slices.Contains(have, ref.Oid) {
@@ -245,10 +245,14 @@ func (self *GitRepository) fetchHost(ctx context.Context, branches []string) (*G
 	if err := self.registerPushed(ctx, tips); err != nil {
 		return nil, err
 	}
-	self.borrow.refill = false
 	testHookBarrier("git.host_fetch_registered", "")
+	refilled := []string{}
 	for _, moved := range result.Refs {
-		if moved.Tip == nil || gitOidEqual(moved.Tip, moved.OldTip) {
+		if moved.Tip == nil {
+			continue
+		}
+		refilled = append(refilled, GitRemotePrefix+moved.Branch)
+		if gitOidEqual(moved.Tip, moved.OldTip) {
 			continue
 		}
 		self.objects.admission.add(*moved.Tip)
@@ -256,7 +260,7 @@ func (self *GitRepository) fetchHost(ctx context.Context, branches []string) (*G
 			return nil, err
 		}
 	}
-	return result, nil
+	return result, self.refilled(refilled)
 }
 
 // What marks a file an outside host is to be asked for, where an evs push's version stands: the ids name everything.

@@ -132,12 +132,13 @@ func (self *Sidecar) StartNetwork(ctx context.Context, origin SidecarActOrigin, 
 }
 
 // Where this device would start the network, "" while the network's plan isn't known, and whether that store takes its log
-// now. A store of the device's own (StorageModeIsland) opens a while after the enrollment.
+// now. A store of the device's own (StorageModeIsland) opens a while after the enrollment. One that was restored from an
+// export has its log.
 func (self *Sidecar) NetworkStartStore() (mode StorageMode, open bool) {
 	mode, _, _ = self.knownStorageModeAndHolder()
 	if mode == StorageModeIsland {
 		storage := self.StorageStatus()
-		return mode, storage.HolderThis && storage.HolderReachable
+		return mode, storage.HolderThis && storage.HolderReachable && !storage.HolderRestored
 	}
 	return mode, mode == StorageModeHosted
 }

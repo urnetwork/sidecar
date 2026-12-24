@@ -137,6 +137,23 @@ func gitTestStockGit(t *testing.T) string {
 	return gitPath
 }
 
+// Skips, naming both versions, where the stock git at gitPath is older than major.minor, the first that has what the
+// test asks of it.
+func gitTestNeedsGit(t *testing.T, gitPath string, major int, minor int, what string) {
+	t.Helper()
+	out, err := gitTestRunGit(t, gitPath, t.TempDir(), nil, "--version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostMajor, hostMinor := 0, 0
+	if _, err := fmt.Sscanf(out, "git version %d.%d", &hostMajor, &hostMinor); err != nil {
+		t.Fatalf("%q names no version: %v", out, err)
+	}
+	if hostMajor < major || hostMajor == major && hostMinor < minor {
+		t.Skipf("%s needs git %d.%d or later, and this host's is %d.%d", what, major, minor, hostMajor, hostMinor)
+	}
+}
+
 // Runs stock git in dir with no system or global config, answering its combined output.
 func gitTestRunGit(t *testing.T, gitPath string, dir string, stdin []byte, args ...string) (string, error) {
 	t.Helper()

@@ -223,7 +223,9 @@ type harnessAgent struct {
 	// the strength the context was built for (harness_strength_dispatch.go)
 	strength HarnessStrength
 	// Immutable for the lifetime of this run.
-	controls         HarnessModelSettings
+	controls HarnessModelSettings
+	// The fields of controls that are the person's own, nil for none (harness_tuned_settings.go). Immutable too.
+	personal         *HarnessTunedSettings
 	deadlineDefaults HarnessDeadlineDefaults
 	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
@@ -298,6 +300,8 @@ type harnessAgent struct {
 	cacheMiss harnessCacheMissState
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
+	// the root agent of the chain, which keeps its place after a parent closed; the zero Id for a root agent (harness_act_mark.go)
+	rootId Id
 	step   *harnessStepReceipt
 	depth  int
 	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
@@ -453,7 +457,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if start.parent != nil {
 		personal = start.parent.programPlans
 	}
-	if ProgramPlanModel(spec.Model) && (personal != nil || start.parent != nil || spec.Program != nil) && personal[spec.Name] != spec.Model {
+	if ProgramPlanModel(spec.Model) && (personal != nil || start.parent != nil || spec.Program != nil) && personal[spec.Name] != spec.Model &&
+		!self.childMayUseKey(ctx, start.parent, spec.Model) {
 		return nil, ErrProgramPlanChoice
 	}
 	if list := self.liveCheck.activeList(); list != nil && list.settings.Environment != nil {
@@ -516,7 +521,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	spec = self.mentorForStart(ctx, spec, resolution, snapshot.mentors)
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
-	controls := self.selectedSettings(resolution)
+	controls, personalFields := self.personalSettings(resolution, self.selectedSettings(resolution), snapshot.tuned)
 	skillText = self.withThreadGuidance(strength, controls, skillText)
 	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
@@ -624,6 +629,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		model:            resolution.Name,
 		strength:         strength,
 		controls:         controls,
+		personal:         personalFields,
 		deadlineDefaults: deadlineDefaults,
 		idle:             make(chan struct{}),
 		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
@@ -634,6 +640,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		if _, _, held := toolSet.tool(name); !held {
 			agent.headExtra = append(agent.headExtra, name)
 		}
+	}
+	if start.parent != nil {
+		agent.rootId = start.parent.treeId()
 	}
 	if newPromptProgram {
 		agent.ordinaryPrompt = true
@@ -761,6 +770,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	change.object.set("harnessSource", source)
 	if self.controls.MeasuredOn != "" {
 		if err := change.object.set("harnessSettings", self.controls); err != nil {
+			return err
+		}
+	}
+	if self.personal != nil {
+		if err := change.object.set(harnessPersonalMember, self.personal); err != nil {
 			return err
 		}
 	}
@@ -931,6 +945,9 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 	}
 	if err := self.appendNode(ctx, node); err != nil {
 		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
+	}
+	if message := entry.Message(); message != nil && self.run != nil {
+		self.run.openActs.recorded(message)
 	}
 	return nil
 }
@@ -1597,7 +1614,10 @@ func (self *harnessAgent) SetModel(model string) error {
 
 // SetModel, naming who changed the model.
 func (self *harnessAgent) setModel(model string, changedBy string) error {
-	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model {
+	// a child outside a program takes a key's model where its person picks it
+	picked := programKeyModel(model) && self.programPlans == nil && self.spec.Program == nil &&
+		(changedBy == HarnessModelChangedByPerson || changedBy == HarnessModelChangedByFailureChoice)
+	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model && !picked {
 		return ErrProgramPlanChoice
 	}
 	if self.run != nil && self.run.schedule != nil && self.run.schedule.models[self.spec.Name] != model {
@@ -1730,6 +1750,7 @@ func (self *harnessAgent) closeAgent() bool {
 	self.harness.childClosed(self)
 	// a run that is over is not reopened (harness_reopen.go)
 	if outcome != harnessRunStays {
+		self.harness.actsClosed(self)
 		self.harness.openRunClosed(self)
 	}
 	// before the lease, so a reopen elsewhere in this process never meets it half freed

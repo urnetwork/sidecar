@@ -1,8 +1,11 @@
 // A suspended network's hosted storage, its deletion's clock and warnings (DESIGN-SECOND-PASS.md §48.11's "When the
 // balance runs out", D-TIER-25, Q-TIER-22, CO-129: "Read-only, delete after 30 days"; tier-storage-suspend-warnings).
 // At §9.9's suspension a network's hosted store goes read-only (server's over-limit list, tier-storage-charge), and its
-// deletion is counted from the suspension, compute_account's state_time:
+// deletion is counted from the suspension, compute_account's state_time, or from when a person could first bring the
+// store home, StorageMoveHomeTime, where that is later:
 //
+//	stays        while nobody can bring a hosted store home (StorageMoveHomeTime zero, the default; owner decisions 1188
+//	             and 1203), it stays read-only for as long as the suspension lasts: no day, no warning, no deletion
 //	the day      the suspension plus StorageSuspendDeleteAfter (30 days), and never before the shortest warning has
 //	             had its whole lead: StorageSuspendWarningLeadDays' shortest (1 day) after it went out, or after now
 //	             while it has not (ComputeStorageDeleteTime). A top-up at any point moves the account out of suspension,
@@ -66,23 +69,41 @@ func computeStorageLeadTime(lead int) time.Duration {
 	return time.Duration(lead) * 24 * time.Hour
 }
 
-// Whether suspended's warnings have covered lead: the shortest sent is lead or shorter.
-func computeStorageLeadSent(suspended *model.ComputeStorageSuspended, lead int) bool {
-	return suspended.WarnedLeadDays != nil && *suspended.WarnedLeadDays <= lead
+// When the days to suspended's deletion begin: its suspension, or StorageMoveHomeTime where that is later; false while
+// nobody can bring a hosted store home, so none is deleted (the file header's stays row).
+func computeStorageDeleteStart(settings *model.ComputeLedgerSettings, suspended *model.ComputeStorageSuspended) (time.Time, bool) {
+	if settings.StorageMoveHomeTime.IsZero() {
+		return time.Time{}, false
+	}
+	if suspended.StateTime.Before(settings.StorageMoveHomeTime) {
+		return settings.StorageMoveHomeTime, true
+	}
+	return suspended.StateTime, true
 }
 
-// The earliest a suspended network's hosted storage may be deleted at now (see the file header): its suspension plus
+// Whether suspended's warnings since start, computeStorageDeleteStart's, have covered lead: the shortest sent is lead or
+// shorter.
+func computeStorageLeadSent(suspended *model.ComputeStorageSuspended, start time.Time, lead int) bool {
+	return suspended.WarnedLeadDays != nil && *suspended.WarnedLeadDays <= lead &&
+		(suspended.WarnedTime == nil || !suspended.WarnedTime.Before(start))
+}
+
+// The earliest a suspended network's hosted storage may be deleted at now (see the file header): its start plus
 // StorageSuspendDeleteAfter, and never before the shortest lead's warning has had its whole lead, from when it went out
-// or, while it has not, from now.
+// or, while it has not, from now. Zero for a store that stays.
 func ComputeStorageDeleteTime(settings *model.ComputeLedgerSettings, suspended *model.ComputeStorageSuspended, now time.Time) time.Time {
-	deleteTime := suspended.StateTime.Add(settings.StorageSuspendDeleteAfter)
+	start, ok := computeStorageDeleteStart(settings, suspended)
+	if !ok {
+		return time.Time{}
+	}
+	deleteTime := start.Add(settings.StorageSuspendDeleteAfter)
 	leads := computeStorageWarningLeads(settings)
 	if len(leads) == 0 {
 		return deleteTime
 	}
 	shortest := leads[len(leads)-1]
 	warned := now
-	if computeStorageLeadSent(suspended, shortest) && suspended.WarnedTime != nil {
+	if computeStorageLeadSent(suspended, start, shortest) && suspended.WarnedTime != nil {
 		warned = *suspended.WarnedTime
 	}
 	if earliest := warned.Add(computeStorageLeadTime(shortest)); deleteTime.Before(earliest) {
@@ -92,11 +113,15 @@ func ComputeStorageDeleteTime(settings *model.ComputeLedgerSettings, suspended *
 }
 
 // Check both the suspension deadline and the receipt for the final warning.
-// A predicted date shown before the notice went out never proves deletion is due.
+// A predicted date shown before the notice went out never proves deletion is due. False for a store that stays.
 func ComputeStorageDeleteDue(settings *model.ComputeLedgerSettings, suspended *model.ComputeStorageSuspended, now time.Time) bool {
 	if settings == nil || settings.StorageSuspendDeleteAfter <= 0 || suspended == nil || suspended.StateTime.IsZero() ||
 		suspended.WarnedLeadDays == nil || suspended.WarnedTime == nil || suspended.WarnedTime.Before(suspended.StateTime) ||
 		now.Before(*suspended.WarnedTime) {
+		return false
+	}
+	start, ok := computeStorageDeleteStart(settings, suspended)
+	if !ok {
 		return false
 	}
 	leads := computeStorageWarningLeads(settings)
@@ -105,19 +130,23 @@ func ComputeStorageDeleteDue(settings *model.ComputeLedgerSettings, suspended *m
 	}
 	shortest := leads[len(leads)-1]
 	if shortest <= 0 || shortest != *suspended.WarnedLeadDays || computeStorageLeadTime(shortest) <= 0 ||
-		suspended.WarnedTime.Before(suspended.StateTime.Add(settings.StorageSuspendDeleteAfter).Add(-computeStorageLeadTime(shortest))) {
+		suspended.WarnedTime.Before(start.Add(settings.StorageSuspendDeleteAfter).Add(-computeStorageLeadTime(shortest))) {
 		return false
 	}
 	return !now.Before(ComputeStorageDeleteTime(settings, suspended, now))
 }
 
 // The lead owed at now: the shortest whose time before the suspension's day has come, that no warning of the
-// suspension has covered; false where none is.
+// suspension has covered; false where none is, and for a store that stays.
 func computeStorageDueLead(settings *model.ComputeLedgerSettings, suspended *model.ComputeStorageSuspended, now time.Time) (int, bool) {
-	day := suspended.StateTime.Add(settings.StorageSuspendDeleteAfter)
+	start, ok := computeStorageDeleteStart(settings, suspended)
+	if !ok {
+		return 0, false
+	}
+	day := start.Add(settings.StorageSuspendDeleteAfter)
 	due, ok := 0, false
 	for _, lead := range computeStorageWarningLeads(settings) {
-		if computeStorageLeadSent(suspended, lead) || now.Before(day.Add(-computeStorageLeadTime(lead))) {
+		if computeStorageLeadSent(suspended, start, lead) || now.Before(day.Add(-computeStorageLeadTime(lead))) {
 			continue
 		}
 		due, ok = lead, true
@@ -179,6 +208,8 @@ func ComputeStorageSuspendWarn(env operator.Env, ctx context.Context, settings *
 		if err := model.ComputeStorageWarnedSetInTx(env, ctx, tx, networkId, suspended.StateTime, lead, now); err != nil {
 			return err
 		}
+		// a lead was due, so the store has its start
+		start, _ := computeStorageDeleteStart(settings, suspended)
 		warned := *suspended
 		warned.WarnedLeadDays, warned.WarnedTime = &lead, &now
 		deleteTime := ComputeStorageDeleteTime(settings, &warned, now)
@@ -187,7 +218,7 @@ func ComputeStorageSuspendWarn(env operator.Env, ctx context.Context, settings *
 			DaysLeft: computeStorageDaysLeft(deleteTime, now), DeleteTime: deleteTime, StoredByteCount: storedByteCount,
 		}
 		return computeNoticeInTx(env, ctx, tx, &ComputeNotice{
-			NetworkId: networkId, Kind: ComputeNoticeStorageDelete, Key: computeStorageWarningKey(networkId, suspended.StateTime, lead),
+			NetworkId: networkId, Kind: ComputeNoticeStorageDelete, Key: computeStorageWarningKey(networkId, start, lead),
 			LeadDays: warning.DaysLeft, DeleteTime: &warning.DeleteTime, StoredByteCount: storedByteCount,
 		})
 	}, operator.DbIsolationReadCommitted)
@@ -200,9 +231,9 @@ func ComputeStorageSuspendWarn(env operator.Env, ctx context.Context, settings *
 	return warning, nil
 }
 
-// A warning's notice key: the network, its suspension and the lead, so a rerun owes it once.
-func computeStorageWarningKey(networkId operator.Id, stateTime time.Time, lead int) string {
-	return "storage_delete/" + networkId.String() + "/" + strconv.FormatInt(stateTime.UnixMilli(), 10) + "/" + strconv.Itoa(lead)
+// A warning's notice key: the network, when its suspension's days began and the lead, so a rerun owes it once.
+func computeStorageWarningKey(networkId operator.Id, start time.Time, lead int) string {
+	return "storage_delete/" + networkId.String() + "/" + strconv.FormatInt(start.UnixMilli(), 10) + "/" + strconv.Itoa(lead)
 }
 
 // What one run of the warnings did.

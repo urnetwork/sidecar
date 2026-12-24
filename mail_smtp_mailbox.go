@@ -431,6 +431,10 @@ func (self *mailSmtpMailbox) WriteOutcomes(ctx context.Context, effectKey []byte
 				// Preserve the existing recovery behavior for an unreadable older record.
 				previous.Reset()
 			}
+			if mailOutcomeRecordCancelled(previous) {
+				// a person took the send back (mail_send_cancel.go): a host that read the entry before starts nothing
+				return ErrSmtpMailboxNotTaken
+			}
 		}
 		record, err := SmtpMailboxOutcomeRecord(outcomes, previous)
 		if err != nil {
@@ -547,7 +551,7 @@ func (self *mailSmtpMailbox) WriteOutcomesAtHolder(ctx context.Context, effectKe
 			standingOutcomes = nil
 		}
 	}
-	if take != nil && !take(standingOutcomes) {
+	if mailOutcomeRecordCancelled(previous) || take != nil && !take(standingOutcomes) {
 		return ErrSmtpMailboxNotTaken
 	}
 	record, err := SmtpMailboxOutcomeRecord(outcomes, previous)

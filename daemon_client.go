@@ -157,6 +157,8 @@ func (self *DaemonRpcError) Error() string {
 type DaemonHelloRefusal struct {
 	Code    string
 	Version string
+	// It runs in the URnetwork app, which is what to update or quit.
+	InApp bool
 }
 
 // The refusal's code, which holds nothing of the hello.
@@ -246,7 +248,7 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 		return nil, errors.New("daemon hello: not an answer")
 	}
 	if answer.Error != "" {
-		return nil, &DaemonHelloRefusal{Code: answer.Error, Version: answer.Version}
+		return nil, &DaemonHelloRefusal{Code: answer.Error, Version: answer.Version, InApp: answer.InApp}
 	}
 	return &DaemonClient{settings: settings, conn: conn, reader: reader}, nil
 }

@@ -177,13 +177,11 @@ type SessionContinueArgs struct {
 
 // Continues and forks runs on this device. See the file header.
 type SessionContinue struct {
-	reader   *SessionReader
-	harness  *Harness
-	live     SessionRunLiveness
-	settings *SessionSettings
-	// whether a run's session is free, and whether writerId, another device that wrote it, never gave it up
-	// (harnessSessionClaims.available); nil where no claim is read
-	available func(ctx context.Context, runId Id, writerId Id) (free bool, isAway bool, err error)
+	reader    *SessionReader
+	harness   *Harness
+	live      SessionRunLiveness
+	settings  *SessionSettings
+	available harnessSessionAvailable
 }
 
 // A continuer over args.
@@ -196,8 +194,8 @@ func NewSessionContinue(args *SessionContinueArgs) (*SessionContinue, error) {
 		settings = DefaultSessionSettings()
 	}
 	continues := &SessionContinue{reader: args.Reader, harness: args.Harness, live: args.Live, settings: settings}
-	if args.Harness != nil && args.Harness.sessionClaims != nil {
-		continues.available = args.Harness.sessionClaims.available
+	if args.Harness != nil {
+		continues.available = args.Harness.sessionAvailable()
 	}
 	return continues, nil
 }
@@ -647,6 +645,30 @@ func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinue
 	return state, isAway, err
 }
 
+// What a child of the run left open. One that is open here says so itself, and nothing says what it did to a run that goes on.
+func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAct, isSent func(runId Id) bool,
+	open func(runId Id) (*SessionRunView, error)) *harnessChildActs {
+	if self.harness != nil && self.harness.hasRun(child.id) {
+		return &harnessChildActs{isHere: true, mayDoMore: true}
+	}
+	// the claim first: a device that gave the session up has written all of it
+	known := &harnessChildActs{mayDoMore: self.available.mayAct(ctx, child.id, child.deviceId)}
+	known.isUnread = !isSent(child.id)
+	view, err := open(child.id)
+	if err != nil {
+		known.isUnread = known.isUnread || !harnessRecordGone(err)
+		return known
+	}
+	openActs, left, isHeld := sessionOpenActs(view, child)
+	switch {
+	case isHeld && openActs.isMarked:
+		known.acts, known.isRead = left, true
+	case !isHeld && !sessionRunPartGone(view):
+		known.isUnread = true
+	}
+	return known
+}
+
 // Plans spec: see the file header. Nothing is started.
 func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec) (*sessionContinueWork, error) {
 	if spec == nil || spec.RunId == (Id{}) {
@@ -774,7 +796,16 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 			plan.PreviousModelHere = err == nil
 		}
 	}
-	work.acts = sessionOpenActs(view)
+	isSent := func(runId Id) bool { return true }
+	if self.harness != nil {
+		isSent = self.harness.sending(ctx)
+	}
+	work.acts = sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return self.childActs(ctx, child, isSent, open) })
+	if act != SessionContinueActContinue && self.available.mayAct(ctx, plan.RunId, plan.WriterSidecarId) {
+		// the agent of a fork, or of a clone, knows as little of what that device did since
+		work.acts = append(work.acts, &harnessOpenAct{id: NewId(), deviceId: plan.WriterSidecarId,
+			evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY})
+	}
 	if act == SessionContinueActContinue {
 		state, isAway, err := self.liveness(ctx, plan)
 		if isAway {
