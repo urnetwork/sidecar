@@ -74,7 +74,7 @@ func TestStoreIndexerLeavesMemberDevices(t *testing.T) {
 	owns(laptop, true)
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{
 		Header: net.header(), SidecarId: phone.sidecarId.Bytes(),
-	}, ErrConfigAuthority)
+	}, ErrConfigRule)
 	net.mustRefuse(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, stale, ErrConfigRule)
 	net.fold(laptop, net.n, 1)
 	net.everyVerifierAgrees()
@@ -112,8 +112,11 @@ func TestStoreIndexerLeftDeviceComesBackWithoutConsent(t *testing.T) {
 	net := newTestConfigNet(t)
 	laptop, desk := net.device("laptop", net.ownerMemberId), net.device("desk", testConfigId("desk member"))
 	net.admitDevice(net.owner, laptop, 0)
-	net.admitMember(net.owner, desk.memberId, bridge.MemberRole_MEMBER_ROLE_ADMIN)
-	net.admitDevice(net.owner, desk, 0)
+	net.admitMember(net.owner, desk.memberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	net.admitDevice(net.owner, desk, configCapabilityFormer)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{desk.memberId.Bytes()},
+	})
 	phone := net.device("phone", testConfigId("phone member"))
 	net.admitMember(net.owner, phone.memberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	net.admitDevice(net.owner, phone, configCapabilityFormer)
