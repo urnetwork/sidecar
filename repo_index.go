@@ -672,10 +672,13 @@ func (self *repoIndexHost) upkeep(ctx context.Context, repoId Id) error {
 
 // The content refs that one index of the repo covers, and whether they are git refs, whose one index is ur/index: a
 // file-mode ref alone, the one named or main for nil, or else every branch, no tag, overlay or inbox among them. None
-// where the repo lists no such ref.
+// where the repo lists no such ref, and none for ur/index or ur/lfs by name, which are refs of files that hold no text.
 func (self *EvsRepo) indexedRefs(ctx context.Context, refName []byte) ([]Id, bool, error) {
 	if len(refName) == 0 {
 		refName = EvsMainRefName
+	}
+	if EvsReservedRefOf(refName) != EvsReservedRefNone {
+		return nil, false, nil
 	}
 	listing, err := self.ListRefs(ctx, nil)
 	if err != nil {
