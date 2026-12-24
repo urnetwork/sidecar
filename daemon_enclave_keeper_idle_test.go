@@ -122,3 +122,46 @@ func TestEnclaveKeeperDaemonEndsWithItsStanding(t *testing.T) {
 		t.Fatal("a suspended device goes on keeping")
 	}
 }
+
+// A computer that starts again with no network, as after a power cut,
+// goes on keeping by what its last pass read, which stands in its
+// keychain. One that kept nothing then keeps nothing.
+func TestEnclaveKeeperDaemonRemembersItsKeeping(t *testing.T) {
+	started := startTestDaemon(t, nil)
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.Enclave = DefaultEnclaveSettings()
+	settings.Enclave.Client.Provision = func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) {
+		return nil, nil, ErrEnclaveNoProvider
+	}
+	instance, enrollment := newTestEnrolledInstance(t)
+	device := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	awaitSidecarStatus(t, device, func(status SidecarStatus) bool { return status.State != SidecarStateLocked })
+	// the keeper of a daemon that starts, its generation begun and no
+	// pass of it able to read anything
+	restart := func() *daemonEnclaveKeeper {
+		t.Helper()
+		started.daemon.RemoveSidecar(enrollment.networkId)
+		if err := started.daemon.AddSidecar(enrollment.networkId, device); err != nil {
+			t.Fatal(err)
+		}
+		keeper, _ := started.daemon.enclaveKeepers[enrollment.networkId].(*daemonEnclaveKeeper)
+		if keeper == nil {
+			t.Fatal("the daemon keeps no enclave")
+		}
+		if err := keeper.Attach(&SidecarEnv{
+			Ctx: t.Context(), Identity: device.currentIdentity(), Secrets: instance.secrets(enrollment.networkId, keeper.Name()),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return keeper
+	}
+	if restart().Active() {
+		t.Fatal("a device no pass ever ran on keeps an enclave")
+	}
+	for _, keeps := range []bool{true, false, true, true, false} {
+		restart().setKeeps(keeps)
+		if keeper := restart(); keeper.Active() != keeps {
+			t.Fatalf("started again after a pass that read %v, the keeper is active: %v", keeps, !keeps)
+		}
+	}
+}

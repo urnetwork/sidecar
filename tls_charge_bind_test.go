@@ -1140,9 +1140,9 @@ func TestTlsChargeBindGrantChangesWhileARequestWaits(t *testing.T) {
 		audience protocol.AclAudience
 		status   int
 	}{
-		{"ask to off", protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, http.StatusOK},
-		{"required to off", protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, http.StatusOK},
-		{"to the members alone", protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, protocol.AclAudience_ACL_AUDIENCE_MEMBERS, http.StatusUnauthorized},
+		{name: "ask to off", from: protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, status: http.StatusOK},
+		{name: "required to off", from: protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED, audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, status: http.StatusOK},
+		{name: "to the members alone", from: protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, status: http.StatusUnauthorized},
 	} {
 		edge := newTlsChargeTestEdge(t, protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND)
 		fixture := newTlsChargeTestFixture(t, test.from, edge)

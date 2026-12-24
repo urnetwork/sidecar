@@ -121,6 +121,23 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 		t.Fatalf("the store in use %+v", inUse)
 	}
 	quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}})
+
+	// while the log does not answer the designation is signed and waits, and the command says so
+	if _, err := net.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHttp, KeyPrefix: "/network/config/delta", Result: sidecartest.ApplyThenDrop}); err != nil {
+		t.Fatal(err)
+	}
+	if code, shown := command("add", "--store"); code != urExitOk || !strings.Contains(shown, "sends it again by itself") ||
+		strings.Contains(shown, "each other device joins") {
+		t.Fatalf("a store designation the log does not take yet: %d %s", code, shown)
+	}
+	asked()
+	if err := running.PostPendingStatements(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if indexer, ok := catchUp().StoreIndexer(); !ok || indexer.SidecarId != thisId {
+		t.Fatalf("the store indexer once the log took its designation: %+v, %v", indexer, ok)
+	}
+
 	code, shown := command("add", "--store")
 	if code != urExitOk || !strings.Contains(shown, "store indexer") {
 		t.Fatalf("the store designation: %d %s", code, shown)

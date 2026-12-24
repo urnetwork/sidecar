@@ -908,10 +908,12 @@ type DirectoryRequestDecidedError struct {
 	State     DirectoryRequestState
 }
 
+// Names the request and the state its directory reads.
 func (self *DirectoryRequestDecidedError) Error() string {
 	return fmt.Sprintf("%s: the request %s filed under this endorsement reads %s", ErrDirectoryRequestDecided, self.RequestId, self.State)
 }
 
+// Lets errors.Is find ErrDirectoryRequestDecided.
 func (self *DirectoryRequestDecidedError) Unwrap() error {
 	return ErrDirectoryRequestDecided
 }

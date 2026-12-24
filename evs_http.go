@@ -16,7 +16,8 @@
 // 503 that refuses nothing, after retry_after_ms, and hosted evs's answer lost with its connection (storeAnswerLost),
 // before its first byte or in its middle (sendRead), after ReadRetryWait, so a clone or a fetch goes on over a network
 // that drops, a read of long ranges from where its answer was cut (evs_read_resume.go); a store it never reached it
-// reports at once, and what a holder's link lost is the link's to tell (storage_current_remote.go).
+// reports at once, and what a holder's link lost is the link's to tell (storage_current_remote.go), a read on a stream
+// from before the holder restarted going once more on a new one (askStoreAgain).
 // Nothing else retries here, since a push's retries are the push sender's, under its one push id, and the uploads',
 // each with its same bytes (§11.8's retry id row).
 //
@@ -173,6 +174,14 @@ func (self storeTransportFailure) Unwrap() []error {
 		return []error{self.error}
 	}
 	return []error{self.error, self.cause}
+}
+
+// Has net/http send a request that changes nothing once more, on a new stream, where the one it went on ended unanswered
+// and was open since before: a holder that restarted holds none of those, and it may be back before this device knows.
+// net/http does so for a GET by itself, and for another method by this header, which it does not send while it holds
+// no value.
+func askStoreAgain(request *http.Request) {
+	request.Header["Idempotency-Key"] = []string{}
 }
 
 // Whether err is an answer lost with a connection that stood: it ended, or its read or write failed. A store the dial
@@ -942,6 +951,8 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	}
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
+	} else if call.retry {
+		askStoreAgain(request)
 	}
 	if call.beforeSend != nil {
 		err = call.beforeSend()

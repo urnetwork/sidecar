@@ -116,7 +116,8 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       decision 815; keychain wraps, keychain.wrap re-sealed at every change to the member's current binding, a
       cascade's void included, with no HPKE copy while none is current; states) other uids refused; replies hold
       no secret; git,
-      IMAP and submission plaintext only on loopback, else TLS (git also ssh; owner decision 130); forwards labeled
+      IMAP and submission plaintext only on loopback, else TLS (git also ssh; owner decision 130), IMAP's and
+      submission's 1.3 alone, X25519 taken only from an app with no ML-KEM and told in ur mail status; forwards labeled
       LAN-exposed; macOS keychain from the signed bundle, else §5.11; fail closed without admin_refused; §5.8's
       pairing and parent loss; one membership's recovery code, with a copy of the whole state directory, opens no
       other network's keychain; a member's revocation of its own other devices (5.6's rules and codes): FS-98; from M8
