@@ -78,6 +78,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ApprovalRequestTimeout:  24 * time.Hour,
 				ApprovalCompleteTimeout: 10 * time.Minute,
 				ApprovalPollInterval:    30 * time.Second,
+				ApprovalHintInterval:    1 * time.Second,
 				// §11.10's renew row, for a phone's approval leases (MCP-M8-01)
 				ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 				ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,

@@ -115,7 +115,7 @@ var newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
 	}
 	env := &urcliEnv{
 		settings:    defaultUrcliSettings(),
-		httpClient:  &http.Client{},
+		httpClient:  sidecar.HttpClientWithoutRedirects(&http.Client{}),
 		openBrowser: openUrcliBrowser,
 		random:      rand.Reader,
 		now:         time.Now,

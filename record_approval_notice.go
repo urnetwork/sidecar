@@ -576,11 +576,14 @@ func (self *ApprovalNotices) noteAnswer(ref *RecordEntryRef, approvalId Id, kind
 
 // The record loop's pass (a tend hook), logging what fails.
 func (self *ApprovalNotices) Tick(ctx context.Context) {
-	if _, err := self.Pass(ctx); err != nil && !errors.Is(err, ErrApprovalNoticeUnbound) {
-		log := self.approvals.writer.log
-		if log.V(1).Enabled() {
-			log.Infof("[record]an approval notice pass stopped: %s", err)
-		}
+	_, err := self.Pass(ctx)
+	if errors.Is(err, ErrApprovalNoticeUnbound) {
+		return
+	}
+	writer := self.approvals.writer
+	writer.noteStep(ctx, RecordHoldNotice, Id{}, err)
+	if err != nil && writer.log.V(1).Enabled() {
+		writer.log.Infof("[record]an approval notice pass stopped: %s", err)
 	}
 }
 

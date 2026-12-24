@@ -804,6 +804,8 @@ func (self *searchRemoteSearch) handle(event *searchRemoteLegEvent) []searchRemo
 		health := client.healthWithLock(leg.indexerId)
 		health.answeredAt = now
 		health.onlineUntil = now.Add(client.settings.RemoteOnlineTimeout)
+		// it serves: a Hello without bit 0 from here on is news, and alarms
+		health.droppedNotServing = false
 	}()
 	touched := []searchRemoteMergeKey{}
 	if event.page == 0 {

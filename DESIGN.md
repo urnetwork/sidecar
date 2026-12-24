@@ -5934,7 +5934,7 @@ Missing: peer RPC, streams, flow control, application acks, sidecar push (reside
 
   - **Stream epochs (QD-1864).** Bind each stream to the session role and companion slot on which it opened. A frame on another slot never enters it. At a new epoch of the same slot, trigger a fresh Hello immediately and hold frames within the stream's credit. Deliver them in order only after a proof for that epoch, on that slot. Refuse failed or stale proofs, discard held frames on failure or close, and never charge the hold beyond the available credit. Rekey must pass FS-150 before this stream protection can be claimed.
   - A mismatch answers `Error{UNAUTHENTICATED}`, rejects opens with `StreamReject{INVALID}`, resets streams with IDENTITY and alarms.
-  - **Local stores ([owner decision 816](#od-816); D-PROTO-25, D-PROTO-26).** On Community the pin is the peer's `SidecarAdmit` in the device's current store (§7.9's Local stores), so devices of two stores, an island's and another's, compare no pins and witness nothing of each other (§8's D-ACL-27), unless the person paired them: each of two paired devices' islands admits the other device by its own signature, for reach alone (bit 5), once the person has compared their pairing number on both (§7.9's pair row), so each pins the other by that admission, and they hold an ordinary session in which each answers what the other asks by its own island's policy for reach alone (§8's D-ACL-29), with HeadCheck's auth rows left out between them (HeadCheck, below); neither pins the other island's other sidecars, which stay unadmitted to it (§8's D-ACL-27). Two restricted sessions alone cross stores otherwise, each with a peer whose binding verifies on a Network contract of the same network, the platform's word, from api's client list, that it is the network's client, its identity key pinned on first use as M1's are (§2.8 EX6), and never its client JWT, which a peer could replay at api: a store's holder answering, on its plain `evs/store` (§9.4), a client its store does not admit the log's routes and its own member's recovery wraps (a device joining the network store it found in §9.6's listeners list, a recovering one, an agent filing its own admission; §7.9's routes, discover and join rows), an island's holder answering another member device only the pairing route, while its person has pairing open, whose pairing number then binds the first-use pins of both devices (§7.9's pair row; §8's D-ACL-28); and between islands of one network that no pairing joins, DESIGN-COMPUTE.md's listeners live ask, `LISTENERS`, which a host answers with the `file` view and `asker_view`, never own-view or hidden entries, with the dials to its listed entries that its policy gives every client of the network (DESIGN-COMPUTE.md §26.7; §8's D-ACL-28), any device of the network asking ([owner decision 816](#od-816)'s answer 24). Every other call from such a peer answers PERMISSION_DENIED and every other open INVALID, a remote Harness's attach included (DESIGN-COMPUTE.md §7.10), nothing touching storage, keys, policy or deposits crossing, until its admission in the device's store verifies, by a join or a pairing, and the ordinary pin replaces the first-use one; a revoked device, which the revoking device removes at api (§7.10), loses even these with its client, and an unpaired one its admission in the island that revoked it.
+  - **Local stores ([owner decision 816](#od-816); D-PROTO-25, D-PROTO-26).** On Community the pin is the peer's `SidecarAdmit` in the device's current store (§7.9's Local stores), so devices of two stores, an island's and another's, compare no pins and witness nothing of each other (§8's D-ACL-27), unless the person paired them: each of two paired devices' islands admits the other device by its own signature, for reach alone (bit 5), once the person has compared their pairing number on both (§7.9's pair row), so each pins the other by that admission, and they hold an ordinary session in which each answers what the other asks by its own island's policy for reach alone (§8's D-ACL-29), with HeadCheck's auth rows left out between them (HeadCheck, below); neither pins the other island's other sidecars, which stay unadmitted to it (§8's D-ACL-27). Two restricted sessions alone cross stores otherwise, each with a peer whose binding verifies on a Network contract of the same network, the platform's word, from api's client list, that it is the network's client, its identity key pinned on first use as M1's are (§2.8 EX6), and never its client JWT, which a peer could replay at api: a store's holder answering, on its plain `evs/store` (§9.4), a client its store does not admit the log's routes and its own member's recovery wraps (a device joining the network store it found in §9.6's listeners list, a recovering one, an agent filing its own admission; §7.9's routes, discover and join rows), an island's holder answering another member device only the pairing route, while its person has pairing open, whose pairing number then binds the first-use pins of both devices (§7.9's pair row; §8's D-ACL-28); and between islands of one network that no pairing joins, DESIGN-COMPUTE.md's listeners live ask, `LISTENERS`, which a host answers with the `file` view and `asker_view`, never own-view or hidden entries, with the dials to its listed entries that its policy gives every client of the network (DESIGN-COMPUTE.md §26.7; §8's D-ACL-28), any device of the network asking ([owner decision 816](#od-816)'s answer 24). Every other call from such a peer answers PERMISSION_DENIED and every other open INVALID, a remote Harness's attach included (DESIGN-COMPUTE.md §7.10), nothing touching storage, keys, policy or deposits crossing, until its admission in the device's store verifies, by a join or a pairing, and the ordinary pin replaces the first-use one; a revoked device, which the revoking device removes at api (§7.10), loses even these with its client, and an unpaired one its admission in the island that revoked it. A device that its store lets go while their session stands (§11.13.1's removal) is told nothing: the holder's gate closes, and the device's next `evs/store` open there, answered INVALID, ends its own Hello and goes once more under a fresh one, which takes the restricted session that reads it why.
   - **Hello endings (owner decisions [692](#od-692), [693](#od-693)).** A side's Hello with a peer ends at `HelloCacheTimeout`, at a change of C15's session key or of the session's epoch (C25), checked per frame, on a send's ack error, and when connect reports that the peer lost its session with this client (C22's `EncryptionEventPeerSessionLost`), as a peer restarted under its kept identity does (§6.9). A gate that holds no Hello with the sender refuses its call `UNAUTHENTICATED` and its open `StreamReject{INVALID}`, and refuses an answer to a call whose Hello ended while the call was in flight. A call meets either refusal once with a fresh Hello and the same request, under its request_id and deadline, so a handler that ran answers from what it kept (§6.6). An open meets an INVALID that way only when the Hello it went under ended while it was in flight; an INVALID under a Hello that still stands is the listener's own answer, §9.6's admission among its reasons, and is returned as it is, so no admission runs twice. A dispatcher that receives a HelloResult no Hello of its own awaits, from a sidecar it holds no Hello with, runs a fresh Hello toward that peer at once, at most one in flight per peer: it is the peer's word that its gate opened to this side under a Hello this side no longer holds, as when connect replays a Hello from before a restart (C21). An edge's dispatcher, and a peer it knows as an edge, run none.
   - Edges carry no binding; their tickets' `dialer_network_id` (`urnetwork-edge`) identifies them (§9, §13.5), so their opens need no Hello. A sidecar's calls and NO_REPLY sends to an edge need none either ([owner decision 624](#od-624)): a call marked for an edge (`CallOptions.Edge`, as `StreamOpenRequest.Edge` marks an open) runs no Hello and no HeadCheck, is refused for a peer the dispatcher knows as a sidecar, and has its answer admitted from a Service-mode source, as the inline guard already admits an edge's answers to calls a sidecar made of it; `Subprotocol.SendEdge(clientId, messageType, body)` sends a NO_REPLY envelope under the same rule; and the edge role registers NO_REPLY handlers, which hand such an envelope to its engine. The edge's identity is the signed `ur/` ticket the dialer verified, the basis its stream already rests on, and the wire is unchanged. Cross-network peers reach sidecars only by IP (§6.10.1).
 - **Security floor.** Required mode, the `Signed` rules, the identity check and the chunk limits are never feature-gated. Releases carry `MinSecureVersion`, which the `core` topic can raise; a lower `secure_version` gets VERSION. The raise is unsigned, so it is a live denial and never stored state ([owner decision 295](#od-295)): a device applies the lesser of the floor `GET /sidecar/sync/core` currently reports and its own compiled `secure_version`, never below its compiled `MinSecureVersion`, and persists nothing, so a forged floor never refuses a peer at this device's version or newer and ends when the operator stops asserting it; a value above the device's own version prompts an upgrade through `ur status`, and §2.8's connect-4 discloses the raise under I-4 as a denial.
@@ -5998,7 +5998,7 @@ alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's
            withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id, each standing one once:
            a head evs or a holder serves off a ref's pin is refused at every read and alarmed at the first, and
            another such head is another fork, at most 16 while the pin stands
-           (EvsSettings.HeadForkAlarmCount), the count anew once the pin rises; Status() shows
+           (EvsSettings.HeadForkAlarmCount), the count anew once the pin moves; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
            event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree;
            so does a log rolled back: api or the store's holder names, on a page with no entry past my pin, a
@@ -13999,10 +13999,11 @@ touch     for each object git-lfs asks it to upload, the agent writes the object
           version citing the stored content (no re-upload); a creation's 409 means another writer stored it
 requires  R(c), the objects a commit or tag c requires: each blob of c's tree (a tag peeled to it) at a path whose
           filter attribute, under that tree's own .gitattributes files (gitattributes(5)), is lfs and whose bytes are
-          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md); a commit
-          of git stash's shape (its second parent's one parent is its first, a third parent a root commit), which
-          reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked files
-          judged under the stash's own .gitattributes, since `git stash apply` checks both out
+          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md), read as
+          leniently as git-lfs reads one, with no line end at its last line, say, since it checks that object out; a
+          commit of git stash's shape (its second parent's one parent is its first, a third parent a root commit),
+          which reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked
+          files judged under the stash's own .gitattributes, since `git stash apply` checks both out
 tip check git-lfs uploads only objects of commits the remote's old tip does not reach, so a force push to an
           ancestor, a new ref or tag at old history, an import, or a push that skips the pre-push hook (--no-verify,
           GIT_LFS_SKIP_PUSH) uploads nothing; so for every git-mode update from old to new, through any listener or
@@ -14033,8 +14034,10 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           its next wake that UTC day; it reads every ref's head from evs at its start s (syncing a tip it lacks,
           else refusing) and removes, in one push (parts as needed), each object that no tip of that read and no
           commit of the last N days requires (R), a commit counting when its committer date or the time_ms of the
-          first push that introduced it falls in [s - N days, s], and whose newest version, its last upload or
-          touch, is older than N days at s; N comes from the settings file (below); each removal names the
+          first push that introduced it falls in [s - N days, s], or when it was a ref's tip at s - N days, so a
+          file taken out, or a branch deleted or forced back, within the window comes back whole however old it is;
+          and whose newest version, its last upload or touch, is older than N days at s; N comes from the settings
+          file (below); each removal names the
           object's version, so a
           concurrent touch wins at path-level CAS and the prune reruns; the purge deletes the content a minute after
           the prune commits (11.13)
@@ -14049,9 +14052,11 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
           (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
           not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
-          again after a minute, doubling to 4 hours, that day staying open
+          again after a minute, doubling to 4 hours, that day staying open; the mount's git reads commits as evs
+          holds them, whatever git-replace(1) keeps there
   told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
-          reason, and `ur status` when the next is due: never a path
+          reason, and `ur status` when the next is due: never a path; `ur status` also names each repo with a git-lfs
+          store that the device may write and has no mount of, since a repo mounted on no device is never pruned
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
@@ -14449,8 +14454,8 @@ place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): 
 take      POST /evs/v1/repos/<id>/migrate (admin, destination) EvsMigrateRequest: one push, part, seal, slot or
           EvsMoved a call, as /reseed takes EvsReseedRequest (11.13's re-seed row), only while repo/ is arriving
           under that migration; 11.13.1's copy row gives the order and the mode; its body is EvsReseedRequest's
-          seven fields and moved (8), a Signed EvsReseed riding alone in statement as /reseed takes one, and the
-          migration riding ?migration= as the place row's does (QD-1714)
+          seven fields, moved (8) and drops (9, /reseed's 8), a Signed EvsReseed riding alone in statement as
+          /reseed takes one, and the migration riding ?migration= as the place row's does (QD-1714)
 list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of up to 1,000 of the repo's objects
           by logical key in the mirror layout's names (stmt, rec, seg, slot, pmap, reseed), each with its size and
           its SHA-256 as served, so stores of either kind compare (QD-1558), which 11.13.1's verify row compares,
@@ -14825,8 +14830,8 @@ who       the evs process that commits u: once its step-7 PUT answers 200, or a 
           cluster (204: done, MinIO answering 204 for a missing object, cmd/object-handlers.go:2678-2691); a staged
           candidate whose version's time_ms is under 23 h old is left to its batch's evacuation, an older one
           deleted at seg/; at most 200 deletes a second and 1M queued a process (§22.8 tunes both); a stopping
-          process drains its queue for up to 70 s; what it cannot delete within 10 min, or while its clock is unsure
-          (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
+          process drains its queue for up to 70 s, and under observe, which deletes nothing, counts it at once and
+          ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
           segment at seg/ that it deletes or that only a hold now keeps, at its stored size, a staged one only once
           its batch was evacuated, leaving batch-resident ones to evacuation's report; slots, outside §20.7's stored
           count, report nothing
@@ -15113,7 +15118,8 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
           current head in version order, as reseed records, and last, after every ref's history, the slots; the
           route takes one EvsReseedRequest a call, {statement 1, payload 2, parts 3, slot_id 4, slot 5, part_number
-          6, part_places 7}: a one-part push, one part of a push in parts (answered with its reseed record's place),
+          6, part_places 7, drops 8}: a one-part push, one part of a push in parts (answered with its reseed
+          record's place),
           that push's seal naming the places, one slot, or one Signed EvsReseed, so every request stays within the
           lb's 16 MiB and evs holds one part at a time; evs runs steps 4 to 8 in a reseed mode that writes an
           EVS_BATCH_RESEED record per push and per part, a seal an EVS_BATCH_SEAL record naming its parts' reseed
@@ -15146,7 +15152,14 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           whose access log ends in RepoDelete past 7 d or with now is refused; one whose log ends in an unrestored
           RepoDelete without now, under 7 d old, is placed with repo/ deleted{deletion_id, its entry's time} first,
           then takes its history, group and slots (11.12's re-seed exception), so access stays refused and restore
-          and the timer resume); where every surviving copy ends below a reader's pin, a repo admin's
+          and the timer resume); a version that a verified DROP later in the ref lists, its window passed and no
+          cancel after it, never comes back: the device sends its entry version as zeros of its length where it
+          holds inline content, also where its mirror still holds it whole, leaves out the segments and slots no
+          kept version names, and names each such DROP in drops {statement 1, body 2} on every call of the push,
+          and evs verifies the DROP's signature and its admin, that its base is at or past the version, and that
+          it lists each change it lets pass, refusing zeros or a missing segment no DROP covers; what stands for
+          the version from then on says only its hash and that it is gone;
+          where every surviving copy ends below a reader's pin, a repo admin's
           EvsReseed{repo, ref, version, C_v, incident} (11.6) lets that reader accept the shorter history, shown as
           a loss, the reader dropping each of that ref's read records whose entry was committed above the re-seeded
           head, a record holding no commit version dropped if its pin is above it, and lowering every other
@@ -15479,7 +15492,10 @@ copy      per repo, the source's committed history in version order through the 
           a call, create-once while the repo is arriving, the per-sidecar kp, rk and welcome objects re-published
           by each device's upkeep (QD-1547),
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
-          last; every byte moves once, as stored, so a keep-both or unclashed move reads no plaintext; a whole move
+          last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
+          DROPs that took it (the re-seed row), a round that finds content gone under no DROP it listed listing the
+          ref again before it fails; every byte moves once, as stored, so a keep-both or unclashed move reads no
+          plaintext; a whole move
           hands the log over first, the source's holder sequencing until the destination holds every entry, then
           stopping at its tip, and the destination, api by adoption for the hosted store, verifying it and
           sequencing on (§7.9's handoff and upgrade rows), the source judging the pushes it still takes against the
@@ -15766,7 +15782,7 @@ review    `ur storage migrate` and the wizard say it in the same words (StoreRem
 start     signs the keeper as the network's store indexer, unless it is that already, and moves the store to it as any
           whole move to another device does. At every moment before the last step the log names a well-formed network
           store, so a stop or a give-up leaves every device a store that it reads and writes
-last      once the store is in use at the keeper and the old one is freed, the keeper signs the leave of every other
+last      once the store is in use at the keeper and the old one has given its repos up, the keeper signs the leave of every other
           member device, a SidecarRevoke of reason unpaired, then the retire of its own designation, and then uses the
           store as its island. A stop between any two goes on from the log alone. A keeper that holds the store
           already moves nothing and does this step alone
@@ -15775,6 +15791,8 @@ left      each other device begins a new island, with a directory, a Genesis and
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
           it finds the island that lists the store's Genesis and believes only a log that continues its own pin
+frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
+          start: they free what the keeper took, which takes longer than the move (11.12's shred phases)
 back      by the ordinary pairing alone. An admission by an Admin gives a left device no consent of its member's
           (§7.9's consent row): the member consents again
 ```
@@ -17209,7 +17227,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-40 (proposed).** Directory removals and ref DELETEs list each versionless file below them, and the removal fold carries an omitted file's content ids into its marker, whose collection deletes them. *Why:* evs computes candidates at the commit; an omission costs at most a marker's life of storage.
 
-**D-EVS-41 (proposed).** From v1, git-lfs pointers are backed by the repo's versionless `ur/lfs` store through a standalone transfer agent that touches each object it uploads; before a git-mode tip commits, the local tier's tip check touches each object the tip requires that the old tip did not and whose newest version is 5 days old or more, and refuses the update, naming the objects and `git lfs push --object-id`, when one is gone; an indexer or a device holding every ref prunes daily, from one read of every ref's head, what no tip of that read and no commit, upload or touch of the last N days references, N being 30 or a repo setting of at least 7 days (11.11). *Why:* owner decisions [141](#od-141) and [162](#od-162); reachability is a client computation; git-lfs uploads only what the remote's old tip does not reach, so a force push to an ancestor, a new ref at old history or a skipped hook uploads nothing; touches settle a prune's race at path-level CAS, and a version under 5 days old outlasts every prune start that could miss the tip.
+**D-EVS-41 (proposed).** From v1, git-lfs pointers are backed by the repo's versionless `ur/lfs` store through a standalone transfer agent that touches each object it uploads; before a git-mode tip commits, the local tier's tip check touches each object the tip requires that the old tip did not and whose newest version is 5 days old or more, and refuses the update, naming the objects and `git lfs push --object-id`, when one is gone; an indexer or a device holding every ref prunes daily, from one read of every ref's head, what no tip of that read and no tip, commit, upload or touch of the last N days references, N being 30 or a repo setting of at least 7 days (11.11). *Why:* owner decisions [141](#od-141) and [162](#od-162); reachability is a client computation; git-lfs uploads only what the remote's old tip does not reach, so a force push to an ancestor, a new ref at old history or a skipped hook uploads nothing; touches settle a prune's race at path-level CAS, and a version under 5 days old outlasts every prune start that could miss the tip.
 
 **D-EVS-42 (proposed).** Writers set a new path's versioning from the rules in force at its creation: the repo's, else its network's, else versionless above 64 MiB, a present rule set replacing the next entirely; it persists until a writer changes it. *Why:* [owner decision 164](#od-164); no rule edit flips existing paths ([owner decision 167](#od-167)).
 
@@ -19503,7 +19521,7 @@ Apply §11.14’s masking before indexing mail for local and served searches. Ke
 
 **Private settings (QD-1727).** §15.7’s sealed `s/inboxes` holds the name and both switches for each address.
 
-**Format.** Burners sit in the network's own zone ([owner decision 32](#od-32)): `<name>@<blabel>.<net>.<root>`, with `<blabel>` a generated word-number label such as `otter-4821` (`^[a-z]+-[0-9]{4}$`), of at most 10 characters so that its selectors answer in 512 bytes (§15.9.1), and `<name>` any local part (D-MAIL-7). They are linkable through `<net>`, and an alias, which shared receiver keys in TLSA and CT tie to the label, names the network (Q-MAIL-10). The sidecar picks unused labels, none with a word that `ScreenName` (§21.6) refuses, since the sending edge screens a burner's word and would end every reply from it (§14.5), and §12.7 and §7.7 refuse word-number DNS owners and client names, so nothing shadows the wildcard; labels live only in `mailcfg`.
+**Format.** Burners sit in the network's own zone ([owner decision 32](#od-32)): `<name>@<blabel>.<net>.<root>`, with `<blabel>` a generated word-number label such as `otter-4821` (`^[a-z]+-[0-9]{4}$`), of at most 10 characters so that its selectors answer in 512 bytes (§15.9.1), and `<name>` any local part (D-MAIL-7). They are linkable through `<net>`, and an alias, which shared receiver keys in TLSA and CT tie to the label, names the network (Q-MAIL-10). The sidecar picks unused labels, none with a word that `ScreenName` (§21.6) refuses, since the sending edge screens a burner's word and would end every reply from it (§14.5): a burner that drew one before keeps its label and receives, and the account of a refused reply names the way out, a new address by Rotation (`ur burner rotate`); and §12.7 and §7.7 refuse word-number DNS owners and client names, so nothing shadows the wildcard; labels live only in `mailcfg`.
 
 **Records** are §12.7's rows marked §15, outside the user's quota: the wildcard MX `*.<net>.<root>` → `mx.<net>.<root>` covers every burner label, with 15.5's TLSA and the wildcard's SPF `-all`, and alias zones and Team scopes repeat them with their own `mx` host; 15.9.1 gives each kind of domain's whole set and its check. Until the PSL listing, a replying burner's selector (§14's `POST /smtp/dkim-keys`) gives its label its own records, guessable but not walkable under §12.6's compact denial ([owner decision 79](#od-79); §2.8 dns-1). Since a child name makes `<blabel>` an empty non-terminal the wildcard no longer answers (RFC 4592 §2.2.1), dns writes `<blabel>` MX and A/AAAA equal to the wildcard's in the journal write of its first `_domainkey` child and deletes them with its last selector, at §14.6's cut-over or a burn (D-DNS-11).
 

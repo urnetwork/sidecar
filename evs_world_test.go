@@ -226,6 +226,11 @@ type evsTestWorld struct {
 	// the next push's flags, and the new objects it introduces beside its entries' segments
 	nextFlags      uint32
 	nextNewObjects []*EvsNewObject
+	// the next push's DROP body and lists, and by version the token paths whose entry version the world serves as zeros
+	// in the push's record, as evs does past a DROP (evs_push_dropped_test.go)
+	nextDropBody  []byte
+	nextDropLists []byte
+	zeroed        map[uint64][]EvsTokenPath
 	// other refs of the repo, each a world of its own sharing the repo, keys, signer, config and segments, served by
 	// the ref id a request names (otherRef)
 	others map[Id]*evsTestWorld
@@ -686,6 +691,8 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 		plan.Auth.Chain = bytes.Clone(self.authChain)
 	}
 	plan.IndexEpoch, self.nextIndexEpoch = self.nextIndexEpoch, 0
+	plan.DropBody, plan.DropLists = self.nextDropBody, self.nextDropLists
+	self.nextDropBody, self.nextDropLists = nil, nil
 	format2 := plan.IndexEpoch != 0 || plan.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP|protocol.EvsPushFlag_EVS_PUSH_CUT) != 0
 	type pending struct {
 		key     string
@@ -1308,7 +1315,7 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 	record := &EvsBatchRecord{
 		Type: cmp.Or(self.pushRecordType, protocol.EvsBatchRecordType_EVS_BATCH_PUSH), RepoId: self.repoId, RefId: self.refId, PushId: Id(pushId),
 		SignerSidecarId: Id(commit.parsed.Push.GetSignerSidecarId()), TimeMs: commit.parsed.Push.GetTimeMs(),
-		Body: evsJoinItems([][]byte{commit.statement, commit.built.Payload}),
+		Body: evsJoinItems([][]byte{commit.statement, evsTestZeroed(self.t, commit.parsed, commit.built.Payload, self.zeroed[version])}),
 	}
 	if part != 0 {
 		if len(commit.built.Parts) < int(part) {

@@ -1,8 +1,9 @@
 // What keeps this device's record entries from evs, said where a person or an operator looks (RECORD.md section 5.3).
 //
-// A push that fails goes again by itself, and so does a drain of the spool, a read of this writer's own stream and the
-// filing of an author's vault. Each of them can go on failing, or the loop can stand at one step, and whoever waits for
-// an entry, a person for the card of a request above all, sees nothing. So the writer notes here what fails and since
+// A push that fails goes again by itself, and so does a drain of the spool, a read of this writer's own stream, the
+// filing of an author's vault, the taking in of other devices' deposits, the notice of a request and the read of its
+// answer. Each of them can go on failing, or the loop can stand at one step, and whoever waits for an entry, a person
+// for the card of a request above all, sees nothing. So the writer notes here what fails and since
 // when: once something has held entries for HoldNoticeAfter the log says it with its reason, again each
 // HoldNoticeInterval while it lasts, and once more as it ends; `ur status` shows what holds them now.
 //
@@ -16,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +36,12 @@ const (
 	RecordHoldVault RecordHoldStep = "vault"
 	// sealed entries wait for a push or a deposit that commits, or for this writer's own stream to be read first
 	RecordHoldPush RecordHoldStep = "push"
+	// other devices' deposits wait to be taken into this writer's own stream of the log
+	RecordHoldIngest RecordHoldStep = "ingest"
+	// requests wait for the notices that tell their approvers of them
+	RecordHoldNotice RecordHoldStep = "notice"
+	// requests wait for a read of the log that finds their answers
+	RecordHoldAnswer RecordHoldStep = "answer"
 	// the push loop stands at one step and comes to nothing else
 	RecordHoldLoop RecordHoldStep = "loop"
 )
@@ -47,6 +55,12 @@ func (self RecordHoldStep) words() string {
 		return "entries wait for their author's vault"
 	case RecordHoldPush:
 		return "entries wait to be sent"
+	case RecordHoldIngest:
+		return "deposits wait to be taken in"
+	case RecordHoldNotice:
+		return "requests wait for the notices of them"
+	case RecordHoldAnswer:
+		return "requests wait for a read of their answers"
 	}
 	return "entries wait for the push loop"
 }
@@ -143,6 +157,15 @@ func (self *recordHolds) clear(step RecordHoldStep, logId Id, now time.Time) str
 	return fmt.Sprintf("what held entries for %s has ended: %s", now.Sub(held.hold.Since).Round(time.Second), held.hold.Reason)
 }
 
+// Drops step's holds of every log but logIds, which this device has nothing to do with any more.
+func (self *recordHolds) keepLogs(step RecordHoldStep, logIds []Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	maps.DeleteFunc(self.holds, func(key recordHoldKey, _ *recordHeld) bool {
+		return key.step == step && !slices.Contains(logIds, key.logId)
+	})
+}
+
 // Begins a pass of the push loop.
 func (self *recordHolds) beginPass(now time.Time) {
 	self.stateLock.Lock()
@@ -234,6 +257,15 @@ func (self *recordWriter) clearHold(step RecordHoldStep, logId Id) {
 	if line := self.holds.clear(step, logId, self.clock.Now()); line != "" {
 		self.log.Infof("[record]%s", line)
 	}
+}
+
+// Notes how a try of step ended.
+func (self *recordWriter) noteStep(ctx context.Context, step RecordHoldStep, logId Id, err error) {
+	if err == nil {
+		self.clearHold(step, logId)
+		return
+	}
+	self.noteHold(ctx, step, logId, err)
 }
 
 // Begins a pass of the loop, which the log names where it stands HoldNoticeAfter long, and answers what ends it.

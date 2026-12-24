@@ -375,7 +375,7 @@ func (self *evsFixture) plantRepoObjects(repoId sidecar.Id) {
 			self.t.Fatal(err)
 		}
 	}
-	for _, key := range []string{PushSequenceKey(repoId), LeaseVersionKey(repoId), HeadCacheKey(repoId)} {
+	for _, key := range []string{PushSequenceKey(repoId), LeaseVersionKey(repoId), HeadCacheKey(repoId), DropHintKey(repoId)} {
 		if err := self.host.Redis.Set(self.ctx, key, []byte("1"), time.Hour); err != nil {
 			self.t.Fatal(err)
 		}
@@ -460,7 +460,7 @@ func TestRepoShredRunsItsPhasesAndLeavesATombstone(t *testing.T) {
 	if families := fixture.repoFamilies(repoId); len(families) != 0 || !slices.Equal(probe.groupCalls, []bool{false}) {
 		t.Fatalf("after the first pass: %v, gkm %v", families, probe.groupCalls)
 	}
-	for _, key := range []string{PushSequenceKey(repoId), LeaseVersionKey(repoId), HeadCacheKey(repoId)} {
+	for _, key := range []string{PushSequenceKey(repoId), LeaseVersionKey(repoId), HeadCacheKey(repoId), DropHintKey(repoId)} {
 		if _, found, _ := fixture.host.Redis.Get(fixture.ctx, key); found {
 			t.Errorf("%s stands", key)
 		}

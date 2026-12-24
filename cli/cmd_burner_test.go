@@ -138,6 +138,37 @@ func TestUrBurnerBurnIsConfirmedOnTheTerminal(t *testing.T) {
 	}
 }
 
+// rotate prints the new address and what becomes of the old one, stops the old one now only where asked, and prints
+// ur approve and exits 1 while a person's decision is awaited.
+func TestUrBurnerRotate(t *testing.T) {
+	target := &testUrBurnerTarget{client: &testUrBurnerClient{paused: map[string]bool{}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	const address = "example@otter-4821.acme.root.example"
+	for _, c := range []struct {
+		args    []string
+		stopNow bool
+		said    string
+	}{
+		{args: []string{"ur", "burner", "rotate", address}, said: address + " receives until 2026-11-10, then is burned"},
+		{args: []string{"ur", "burner", "rotate", address, "--now"}, stopNow: true, said: address + " is burned: its mail is refused from now on"},
+	} {
+		stdout.Reset()
+		target.client.rotations = nil
+		if code := cli.main(t.Context(), c.args); code != urExitOk || stdout.String() != "example@kite-0042.acme.root.example\n"+c.said+"\n" {
+			t.Errorf("%v: exit %d: %q", c.args, code, stdout.String())
+		}
+		if len(target.client.rotations) != 1 || target.client.rotations[0].Address != address || target.client.rotations[0].StopNow != c.stopNow {
+			t.Errorf("%v rotated %+v", c.args, target.client.rotations)
+		}
+	}
+	target.client.burnerWait = &sidecar.Id{0x62}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "burner", "rotate", address}); code != urExitFailed || !strings.Contains(stdout.String(), "run ur approve "+target.client.burnerWait.String()) {
+		t.Errorf("a held rotation: exit %d: %q", code, stdout.String())
+	}
+}
+
 // burner.rotate is plain, as burner.create is, since the daemon's gate holds it (I-8): it answers the new address, the
 // old one and its end, or the approval it waits on; burner.ls carries each burner's chain.
 func TestUrBurnerRotateAnswersTheRotationOrItsHold(t *testing.T) {

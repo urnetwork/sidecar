@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The block answered something other than what the route promises.
@@ -40,7 +42,7 @@ func NewDnsFeedHttp(baseUrl string, credential string, client *http.Client, sett
 	if credential == "" {
 		return nil, fmt.Errorf("%w: no credential", ErrDnsFeedRefused)
 	}
-	return &dnsFeedHttp{baseUrl: strings.TrimSuffix(baseUrl, "/"), credential: credential, client: client, settings: settings}, nil
+	return &dnsFeedHttp{baseUrl: strings.TrimSuffix(baseUrl, "/"), credential: credential, client: sidecar.HttpClientWithoutRedirects(client), settings: settings}, nil
 }
 
 // Sends a request with the bearer, and fails on any status but want, reading at most a small body

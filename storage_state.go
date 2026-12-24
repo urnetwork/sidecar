@@ -96,6 +96,8 @@ type storageStateOwnStore struct {
 	GenesisSha256 []byte `json:"genesis_sha256,omitempty"`
 	// The Genesis digest of the network store that left this device, whose unfinished merges come here instead.
 	LeftSha256 []byte `json:"left_sha256,omitempty"`
+	// This device held that store before it went to another: it opens as a source, whose jobs free what went.
+	LeftHeld bool `json:"left_held,omitempty"`
 }
 
 // The island of this device's own whose Genesis is still to be made, nil for none.
@@ -203,6 +205,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	for _, own := range self.StoresOwn {
 		record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{
 			Directory: bytes.Clone(own.Directory), GenesisSha256: bytes.Clone(own.GenesisSha256), LeftSha256: bytes.Clone(own.LeftSha256),
+			LeftHeld: own.LeftHeld,
 		})
 	}
 	if self.Format2 != nil {

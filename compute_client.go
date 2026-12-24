@@ -1198,8 +1198,8 @@ func (self *ComputeClient) observe(balance *ComputeBalance) {
 	}
 }
 
-// One read for the loop, bounded by RequestTimeout: nothing while this sidecar holds no identity, since api would
-// refuse it unsent.
+// One read for the loop, of the balance and then of the providers' questions, each bounded by RequestTimeout: nothing
+// while this sidecar holds no identity, since api would refuse it unsent.
 func (self *ComputeClient) readBalance(ctx context.Context) error {
 	if self.host.currentIdentity() == nil {
 		return nil
@@ -1207,8 +1207,10 @@ func (self *ComputeClient) readBalance(ctx context.Context) error {
 	balance, err := self.Balance(ctx)
 	if err == nil {
 		self.raiseMonthsDue(ctx, balance)
-		if _, ok := self.host.(*Sidecar); ok {
-			_, _ = self.Overruns(ctx, "")
+		if _, ok := self.host.(computeNoticeHost); ok {
+			if _, overrunErr := self.Overruns(ctx, ""); computeOverrunReadRepeats(overrunErr) {
+				return fmt.Errorf("the providers' questions: %w", overrunErr)
+			}
 		}
 	}
 	return err
@@ -1289,7 +1291,7 @@ func (self *ComputeClient) run() {
 			continue
 		}
 		if self.log.V(1).Enabled() {
-			self.log.Infof("[compute]the balance did not read: %s", err)
+			self.log.Infof("[compute]the balance or the providers' questions did not read: %s", err)
 		}
 		if retryCount < self.settings.BalanceRetryMaxCount {
 			retry = self.clock.After(self.retryWait(retryCount))

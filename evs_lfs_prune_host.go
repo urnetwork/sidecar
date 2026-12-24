@@ -16,7 +16,7 @@
 //	         prune's own refusals are evs_lfs_prune.go's. A refused or failed run is tried again after RetryMinWait,
 //	         doubling to RetryMaxWait, and its day stays open
 //	report   each run's end is logged and kept in the record for `ur status`: ids, counts, bytes and reasons, never a
-//	         path (I-13)
+//	         path (I-13). `ur status` also names each repo that keeps git-lfs objects and has no mount here (Unmounted)
 //
 // One goroutine prunes, a repo at a time, off the daemon's foreground work. Safe for concurrent use.
 
@@ -50,6 +50,8 @@ type EvsLfsPruneHostPlan struct {
 	Indexer bool
 	// Whether this device may write the repo, and so prunes it.
 	Writes func(repoId Id) bool
+	// The repos this device may write that can keep git-lfs objects, mounted here or not.
+	RepoIds []Id
 }
 
 // What a host runs on.
@@ -150,6 +152,14 @@ type EvsLfsPruneHost struct {
 	client *EvsClient
 	// The repos mounted here that this device prunes.
 	repoIdPruned map[Id]*evsLfsPrunedRepo
+	// What Unmounted last read of each repo with no mount here.
+	repoIdLook map[Id]evsLfsPruneLook
+}
+
+// Whether a repo with no mount here kept git-lfs objects when it was read.
+type evsLfsPruneLook struct {
+	at   time.Time
+	kept bool
 }
 
 // A host, which Start runs until ctx ends or Close.
@@ -162,7 +172,7 @@ func NewEvsLfsPruneHost(ctx context.Context, args *EvsLfsPruneHostArgs) (*EvsLfs
 	switch {
 	case args.Client == nil || args.Plan == nil || args.Refuse == nil || args.Clock == nil:
 		return nil, fmt.Errorf("%w: a git-lfs prune host needs its client, plan, refusals and clock", errInvalidSettings)
-	case settings.PlanInterval <= 0 || settings.Period < time.Second || settings.StartSpan < time.Second:
+	case settings.PlanInterval <= 0 || settings.LookMaxWait <= 0 || settings.Period < time.Second || settings.StartSpan < time.Second:
 		return nil, fmt.Errorf("%w: a git-lfs prune host's intervals", errInvalidSettings)
 	case !inPeriod(settings.IndexerStart) || !inPeriod(settings.DeviceStart):
 		return nil, fmt.Errorf("%w: a git-lfs prune starts within its period", errInvalidSettings)
@@ -172,7 +182,7 @@ func NewEvsLfsPruneHost(ctx context.Context, args *EvsLfsPruneHostArgs) (*EvsLfs
 	hostCtx, cancel := context.WithCancel(ctx)
 	return &EvsLfsPruneHost{
 		args: args, settings: settings, ctx: hostCtx, cancel: cancel, done: make(chan struct{}),
-		rounds: NewMonitorValue(0), repoIdPruned: map[Id]*evsLfsPrunedRepo{},
+		rounds: NewMonitorValue(0), repoIdPruned: map[Id]*evsLfsPrunedRepo{}, repoIdLook: map[Id]evsLfsPruneLook{},
 	}, nil
 }
 
@@ -219,6 +229,61 @@ func (self *EvsLfsPruneHost) Status() []*EvsLfsPruneStatus {
 	}
 	slices.SortFunc(statuses, func(a *EvsLfsPruneStatus, b *EvsLfsPruneStatus) int { return a.RepoId.Cmp(b.RepoId) })
 	return statuses
+}
+
+// The repos this device may write that keep git-lfs objects and have no mount here, so that this device never prunes them,
+// by repo id: a person whose repo is mounted nowhere hears of it only from here. They are read when asked and not in the
+// rounds, so a device nobody asks sends evs nothing for them: a repo that keeps some once, one that keeps none again
+// after PlanInterval. What LookMaxWait leaves unread, or a read that fails, is left out.
+func (self *EvsLfsPruneHost) Unmounted(ctx context.Context) []Id {
+	plan := self.args.Plan()
+	if plan == nil {
+		return nil
+	}
+	client, err := self.args.Client()
+	if err != nil {
+		return nil
+	}
+	mounts, err := client.Mounts()
+	if err != nil {
+		return nil
+	}
+	lookCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.args.Clock.AfterFunc(self.settings.LookMaxWait, cancel)
+	defer stop()
+	repoIds := []Id{}
+	for _, repoId := range plan.RepoIds {
+		if _, mounted := mounts.Get(repoId); mounted {
+			continue
+		}
+		look, looked := func() (evsLfsPruneLook, bool) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			look, looked := self.repoIdLook[repoId]
+			return look, looked
+		}()
+		if !looked || !look.kept && self.settings.PlanInterval <= self.args.Clock.Now().Sub(look.at).Abs() {
+			kept, err := NewEvsLfsStore(client.Repo(repoId)).Exists(lookCtx)
+			if err != nil {
+				if lookCtx.Err() != nil {
+					break
+				}
+				continue
+			}
+			look = evsLfsPruneLook{at: self.args.Clock.Now(), kept: kept}
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				self.repoIdLook[repoId] = look
+			}()
+		}
+		if look.kept {
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	slices.SortFunc(repoIds, Id.Cmp)
+	return repoIds
 }
 
 // Rounds until ctx ends, each at the next due time or after PlanInterval.
@@ -296,6 +361,7 @@ func (self *EvsLfsPruneHost) prunedRepo(client *EvsClient, repoId Id) (*evsLfsPr
 		if self.client != client {
 			self.client = client
 			clear(self.repoIdPruned)
+			clear(self.repoIdLook)
 		}
 		return self.repoIdPruned[repoId]
 	}()
@@ -366,7 +432,8 @@ func (self *EvsLfsPruneHost) dueAt(plan *EvsLfsPruneHostPlan, repoId Id, pruned 
 	if today-1 <= ended {
 		at = time.UnixMilli((ended + 1) * self.settings.Period.Milliseconds()).Add(start)
 	}
-	if at.Before(pruned.retryAt) {
+	// a wait longer than any was begun while this device's clock was ahead, and ends as the clock is set right
+	if at.Before(pruned.retryAt) && pruned.retryAt.Sub(now) <= self.settings.RetryMaxWait {
 		at = pruned.retryAt
 	}
 	return at

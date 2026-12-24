@@ -104,9 +104,11 @@ func (self *evsTestMountPrune) head() EvsGitOid {
 func (self *evsTestMountPrune) push(args ...string) {
 	self.t.Helper()
 	for _, arg := range args {
+		// the stand-in serves a ref once its world is made
 		if _, name, found := strings.Cut(arg, ":refs/heads/"); found {
-			// the stand-in serves a ref once its world is made
 			self.publisher.ref(name)
+		} else if _, name, found := strings.Cut(arg, ":refs/tags/"); found {
+			self.publisher.ref(evsGitTagPrefix + name)
 		}
 	}
 	if out, ok := self.receiver.push(self.dir, append([]string{"origin"}, args...)...); !ok {
@@ -165,7 +167,7 @@ const evsTestLfsAttributes = "*.bin filter=lfs\n"
 
 // The commits of the window are those its pushes introduced, whatever their dates: an old commit pushed late, one on a
 // branch deleted since and one forced away since are, a branch made anew at old history adds none, and what was pushed
-// before the window is none. A mark changes no answer: not one that stands, nor one of a longer window or another log.
+// before the window is none but the tip that stood as it began and was moved since. A mark changes no answer: not one that stands, nor one of a longer window or another log.
 func TestEvsLfsMountPushedSince(t *testing.T) {
 	prune := newEvsTestMountPrune(t)
 	clock := prune.clock()
@@ -200,12 +202,12 @@ func TestEvsLfsMountPushedSince(t *testing.T) {
 		marks map[Id]EvsLfsPruneMark
 		want  []EvsGitOid
 	}{
-		{what: "no marks", since: since, want: want(gone, forced, stands)},
-		{what: "marks made", since: since, marks: marks, want: want(gone, forced, stands)},
-		{what: "marks used", since: since, marks: marks, want: want(gone, forced, stands)},
+		{what: "no marks", since: since, want: want(aged, gone, forced, stands)},
+		{what: "marks made", since: since, marks: marks, want: want(aged, gone, forced, stands)},
+		{what: "marks used", since: since, marks: marks, want: want(aged, gone, forced, stands)},
 		{what: "a longer window than the marks'", since: longSince, marks: marks, want: want(aged, gone, forced, stands)},
 		{what: "a window past every push", since: clock.Now().Add(time.Hour), marks: marks, want: want()},
-		{what: "back to the window", since: since, marks: marks, want: want(gone, forced, stands)},
+		{what: "back to the window", since: since, marks: marks, want: want(aged, gone, forced, stands)},
 	} {
 		if got, err := prune.pushedSince(c.since, c.marks); err != nil || !slices.Equal(got, c.want) {
 			t.Fatalf("%s: %v, %v, want %v", c.what, got, err, c.want)
@@ -218,7 +220,7 @@ func TestEvsLfsMountPushedSince(t *testing.T) {
 	}
 	mark.Chain[0] ^= 1
 	marks[mainId] = mark
-	if got, err := prune.pushedSince(since, marks); err != nil || !slices.Equal(got, want(gone, forced, stands)) {
+	if got, err := prune.pushedSince(since, marks); err != nil || !slices.Equal(got, want(aged, gone, forced, stands)) {
 		t.Fatalf("a mark of another log: %v, %v", got, err)
 	}
 	if marks[mainId].Chain == mark.Chain {
@@ -288,6 +290,93 @@ func TestEvsLfsPruneRacedByAWrite(t *testing.T) {
 				t.Fatalf("%s, at the start %t: the raced object stands %t, the unneeded one %t", race.what, atStart, prune.present(raced), prune.present(unneeded))
 			}
 		}
+	}
+}
+
+// What a ref's tip needed as the window began stays for the window after the ref let go of it, however old its commit
+// and its object are: a file a push takes out, one of a branch deleted or forced back to an ancestor, and one of an
+// annotated tag deleted. The branch or tag put back within the window finds it, and past the window it goes.
+func TestEvsLfsPruneKeepsWhatStoodInTheWindow(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		what string
+		// where the commit that needs the object is pushed, and what lets go of it and puts it back
+		ref     string
+		letGo   func(prune *evsTestMountPrune, ancestor EvsGitOid)
+		putBack string
+	}{
+		{what: "a file taken out", ref: "refs/heads/main", putBack: "refs/heads/again", letGo: func(prune *evsTestMountPrune, _ EvsGitOid) {
+			prune.commit(prune.clock().Now(), "without it", map[string]*string{"o.bin": nil})
+			prune.push("HEAD:refs/heads/main")
+		}},
+		{what: "a branch forced back", ref: "refs/heads/main", putBack: "refs/heads/main", letGo: func(prune *evsTestMountPrune, ancestor EvsGitOid) {
+			prune.push("--force", ancestor.String()+":refs/heads/main")
+		}},
+		{what: "a branch deleted", ref: "refs/heads/side", putBack: "refs/heads/side", letGo: func(prune *evsTestMountPrune, _ EvsGitOid) {
+			prune.push(":refs/heads/side")
+		}},
+		{what: "a tag deleted", ref: "refs/tags/v1", putBack: "refs/tags/v1", letGo: func(prune *evsTestMountPrune, _ EvsGitOid) {
+			prune.push(":refs/tags/v1")
+		}},
+	} {
+		for _, back := range []bool{false, true} {
+			prune := newEvsTestMountPrune(t)
+			pointer, needed := prune.put("a needed object")
+			_, unneeded := prune.put("an unneeded object")
+			ancestor := prune.commit(prune.clock().Now(), "before it", map[string]*string{".gitattributes": evsTestText(evsTestLfsAttributes)})
+			prune.push("HEAD:refs/heads/main")
+			prune.commit(prune.clock().Now(), "with it", map[string]*string{"o.bin": pointer})
+			tip := "HEAD"
+			if strings.HasPrefix(c.ref, evsGitTagPrefix) {
+				tip = "refs/tags/local"
+				prune.git(prune.clock().Now(), "tag", "-a", "-m", "a release", "local")
+			}
+			prune.push(tip + ":" + c.ref)
+			tip = prune.git(prune.clock().Now(), "rev-parse", tip)
+			prune.clock().advance(60 * day)
+			run := func(what string, want ...EvsLfsOid) {
+				t.Helper()
+				result, err := EvsLfsPrune(context.Background(), prune.args())
+				if err != nil || !slices.Equal(result.Removed, want) {
+					t.Fatalf("%s, %s: %+v, %v, want %v removed", c.what, what, result, err, want)
+				}
+			}
+			run("while it stands", unneeded)
+			c.letGo(prune, ancestor)
+			prune.clock().advance(1 * day)
+			run("a day later")
+			prune.clock().advance(28 * day)
+			run("late in the window")
+			if back {
+				prune.push("--force", tip+":"+c.putBack)
+				prune.clock().advance(60 * day)
+				run("put back")
+				if !prune.present(needed) {
+					t.Fatalf("%s: what was put back lacks its object", c.what)
+				}
+				continue
+			}
+			prune.clock().advance(2 * day)
+			run("past the window", needed)
+		}
+	}
+}
+
+// A replacement a person keeps in the mount's repository (git-replace(1)) hides no requirement: every other device
+// checks out the commit as it is.
+func TestEvsLfsPrunePassesOverAReplacement(t *testing.T) {
+	prune := newEvsTestMountPrune(t)
+	ctx := context.Background()
+	pointer, needed := prune.put("a needed object")
+	without := prune.commit(prune.clock().Now(), "without it", map[string]*string{".gitattributes": evsTestText(evsTestLfsAttributes)})
+	with := prune.commit(prune.clock().Now(), "with it", map[string]*string{"o.bin": pointer})
+	prune.push("HEAD:refs/heads/main")
+	if _, err := prune.receiver.mount.Git(ctx, "update-ref", "refs/replace/"+with.String(), without.String()); err != nil {
+		t.Fatal(err)
+	}
+	prune.clock().advance(60 * 24 * time.Hour)
+	if result, err := EvsLfsPrune(ctx, prune.args()); err != nil || len(result.Removed) != 0 || result.RequiredCount != 1 || !prune.present(needed) {
+		t.Fatalf("a tip with a replacement: %+v, %v", result, err)
 	}
 }
 

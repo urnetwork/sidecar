@@ -356,7 +356,8 @@ type EvsCheckedChange struct {
 	EntryVersion []byte
 	SourcePaths  [][]byte
 	// Its entry version came as zeros, as the store sends one a drop took (evsPayloadCheck.elided): EntryVersion is
-	// nil, and only a DROP on the ref makes that no alarm (evs_push_dropped.go).
+	// nil, and only a DROP on the ref makes that no alarm (evs_push_dropped.go). In a record a store reads back of its
+	// own, EntryVersion is what stands in for it (evs_elided_entry.go).
 	Elided bool
 }
 
@@ -578,7 +579,8 @@ func attachEvsEntryVersionsOf(push *protocol.EvsPush, changes []*EvsCheckedChang
 		next += 1
 		digest := sha256.Sum256(entryBytes)
 		if !bytes.Equal(digest[:], change.Change.GetEntrySha256()) {
-			if elided && 0 < len(entryBytes) && len(bytes.Trim(entryBytes, "\x00")) == 0 {
+			// a directory's delta holds no inline content, so the root is never elided
+			if elided && 0 < len(change.TokenPath) && 0 < len(entryBytes) && len(bytes.Trim(entryBytes, "\x00")) == 0 {
 				createsPath = createsPath || change.Change.GetBaseEntryVersion() == 0
 				change.EntryVersion, change.Elided = nil, true
 				continue
@@ -916,9 +918,18 @@ func EvsCheckPayloadFormat2(statement *EvsStatement, payloadBytes []byte, staged
 // checks without the staged bytes, which ride outside every hash and outside a format-1 record. What evs reads back
 // to serve: format-1 data is valid format 2, and an instance serves a format-2 push's stored entries as they are,
 // judging none of format 2's values (§11.6's format row, FS-72). Its section 7 is taken absent, as
-// EvsCheckRecordPayload takes it (QD-806).
+// EvsCheckRecordPayload takes it (QD-806). An entry version stored as zeros, as a re-seed or a move brings one a DROP
+// took, is Elided with an entry standing in for it (evs_elided_entry.go): a push that is not evs's own record yet must
+// have each held to a DROP.
 func EvsCheckStoredPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, &evsPayloadCheck{format2: true, stored: true})
+	checked, err := evsCheckPayloadOf(statement, payloadBytes, &evsPayloadCheck{format2: true, stored: true, elided: true})
+	if err != nil {
+		return nil, err
+	}
+	if err := evsStandInElided(statement, checked.Changes); err != nil {
+		return nil, err
+	}
+	return checked, nil
 }
 
 // Which bytes a one-part push's checks are over.
@@ -1090,9 +1101,17 @@ func EvsCheckPartFormat2(statement *EvsStatement, partBytes []byte, stagedBytes 
 }
 
 // A committed push's part as its batch record stores it, of either format, as EvsCheckStoredPayload reads a one-part
-// push's: a part holding a slot body is INVALID here too, since no part carries one (QD-819).
+// push's, its zeroed entry versions too: a part holding a slot body is INVALID here too, since no part carries one
+// (QD-819).
 func EvsCheckStoredPart(statement *EvsStatement, partBytes []byte) (*EvsCheckedPart, error) {
-	return evsCheckPartOf(statement, partBytes, true, false)
+	checked, err := evsCheckPartOf(statement, partBytes, true, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := evsStandInElided(statement, checked.Changes); err != nil {
+		return nil, err
+	}
+	return checked, nil
 }
 
 // A part's checks, of either format; elided as evsPayloadCheck.elided says.
@@ -1218,9 +1237,18 @@ func EvsCheckRecordSeal(statement *EvsStatement, parts [][]byte) (*EvsCheckedPay
 // reads a one-part push's: EvsCheckSealFormat2's checks without the staged bytes, which ride outside every hash and
 // outside packs and parcels, so a fold or a reader takes back what step 7 committed and judges none of format 2's
 // values (§11.6's format row). Section 7 is taken absent and SlotBodies nil: the seal request carried the bodies, no
-// part does and no record keeps them (QD-806, QD-819), so a reader takes each key from a slot read alone.
+// part does and no record keeps them (QD-806, QD-819), so a reader takes each key from a slot read alone. Its zeroed
+// entry versions are as EvsCheckStoredPayload's, and parts_sha256, which covers what was sent, is then not checked.
 func EvsCheckStoredSeal(statement *EvsStatement, parts [][]byte) (*EvsCheckedPayload, []*EvsCheckedPart, error) {
-	return evsCheckSealOf(statement, parts, nil, nil, true, true)
+	checked, checkedParts, err := evsCheckSealOf(statement, parts, nil, nil, true, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	// the payload's changes are the parts' own
+	if err := evsStandInElided(statement, checked.Changes); err != nil {
+		return nil, nil, err
+	}
+	return checked, checkedParts, nil
 }
 
 // A seal's checks, of either format; format 2 with no staged bytes is a stored seal's (EvsCheckStoredSeal), which
@@ -1231,6 +1259,7 @@ func evsCheckSealOf(statement *EvsStatement, parts [][]byte, partStaged [][]byte
 	if err != nil {
 		return nil, nil, err
 	}
+	check.elided = format2 && record
 	for i, partBytes := range parts {
 		var stagedBytes []byte
 		if partStaged != nil {

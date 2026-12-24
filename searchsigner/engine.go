@@ -78,13 +78,17 @@ const (
 	SearchSignerAlarmNonceUnknown = "search_nonce_unknown"
 	// Base's sources disagreeing.
 	SearchSignerAlarmBaseDisagree = "search_base_disagree"
-	// The signer's own database or Redis did not answer where a count depended on it.
+	// The signer's own database did not take a stop, which holds in memory alone until the next pass writes it.
 	SearchSignerAlarmStore = "search_signer_store"
+	// The signer's own Redis did not drop the map of a ticket that was refused or answered, which ends at its ttl.
+	SearchSignerAlarmTicket = "search_signer_ticket"
 	// A policy whose search line names another payer or signer key than the signer holds.
 	SearchSignerAlarmPolicy = "search_signer_policy"
-	// An answer the broker gave that its authorization's outcome does not allow, or an out-of-band settlement whose
-	// ticket was lost, so no sanctions record can name its network.
+	// An answer the broker gave that its authorization's outcome does not allow.
 	SearchSignerAlarmReport = "search_signer_report"
+	// An out-of-band settlement whose ticket the signer lost, so no sanctions record can name its network: the broker's
+	// kind for one whose ticket it lost itself, since the signer cannot report such a settlement to it.
+	SearchSignerAlarmOutOfBandUnknown = "search_out_of_band_unknown"
 )
 
 // The signer's Redis's persistence, as its host reads it (CONFIG GET save and appendonly).

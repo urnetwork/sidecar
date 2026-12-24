@@ -363,6 +363,46 @@ func TestRemoteWorkRefreshesAtMostOncePerInterval(t *testing.T) {
 	<-gate.refreshSlot
 }
 
+// A device that holds no current policy fetches one for work the policy alone judges, once per interval, and one that
+// holds it asks for nothing.
+func TestComputePolicyGateFetchesTheCurrentPolicyItLacks(t *testing.T) {
+	world := &testAttestGateWorld{testAttestStoreWorld: newTestAttestStoreWorld(t)}
+	world.verifier = world.keys.verifier(false)
+	world.clock.Set(testAttestSitting)
+	world.reopen(t)
+	refreshes := atomic.Int32{}
+	answer := errors.New("no route to the service")
+	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{Store: world.policyStore, Verifier: world.verifier, Settings: DefaultAttestSettings(),
+		Refresh: func(context.Context) error {
+			refreshes.Add(1)
+			if answer != nil {
+				return answer
+			}
+			_, err := world.policyStore.Offer(world.policy(t, 3))
+			return err
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if policy, err := gate.FetchCurrent(t.Context()); policy != nil || !errors.Is(err, ErrComputePolicyNotCurrent) || refreshes.Load() != 1 {
+			t.Fatalf("a policy no fetch brought: %+v, %v, %d fetches", policy, err, refreshes.Load())
+		}
+	}
+	select {
+	case <-gate.Wanted():
+	default:
+		t.Error("the fetcher's schedule did not start")
+	}
+	answer = nil
+	world.clock.Set(testAttestSitting.Add(DefaultAttestSettings().FetchMinInterval))
+	for range 2 {
+		if policy, err := gate.FetchCurrent(t.Context()); err != nil || policy == nil || policy.Version != 3 || refreshes.Load() != 2 {
+			t.Fatalf("the policy a fetch brought: %+v, %v, %d fetches", policy, err, refreshes.Load())
+		}
+	}
+}
+
 // On a Sidecar the gate is built with the store, and in a build from this tree, which pins no release key, every
 // remote operation is refused for want of a policy, no policy is current and no staging banner shows; with no serving
 // path set, the refresh it asks fetches nothing.

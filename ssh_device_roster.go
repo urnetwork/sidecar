@@ -133,6 +133,24 @@ func (self *sshDeviceProbes) observe(ctx context.Context, target RemoteHarnessTa
 	}
 }
 
+// A link that opened is an answer. A probe the host met before it was ready, refused or in vain, no longer stands for
+// the rest of its interval, or a person would read "not answering" of the harness she just opened, and none of its agents.
+func (self *sshDeviceProbes) opened(target RemoteHarnessTarget, state *ConfigState, now time.Time, interval time.Duration) {
+	if interval <= 0 || state == nil || target.writer == (Id{}) {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.entries == nil {
+		self.entries = map[Id]*sshDeviceProbe{}
+	}
+	entry := &sshDeviceProbe{caller: target.CallerId, enclave: target.EnclaveId, incarnation: target.Incarnation, state: state,
+		until: now.Add(interval), done: make(chan struct{}), answered: true}
+	close(entry.done)
+	self.entries[target.writer] = entry
+	delete(self.causes, target.writer)
+}
+
 // Bind to the selected device and the original caller's signed state.
 // Recheck after the dial and before handing the link to SSH.
 func (self *Sidecar) dialDeviceRoster(ctx context.Context, target RemoteHarnessTarget, dial SshDeviceDial) (*sshDeviceIdentity, net.Conn, error) {
@@ -194,6 +212,9 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 	settings := self.settings.Ssh
 	probes := &sshDeviceProbes{}
 	host := RemoteHarnessHost{Watch: watch}
+	host.opened = func(target RemoteHarnessTarget) {
+		probes.opened(target, target.scope.standing(), clockOrReal(self.clock).Now(), settings.RemoteHarnessProbeInterval)
+	}
 	host.scheduler = func(ctx context.Context, target RemoteHarnessTarget) (*HarnessHostSample, error) {
 		return self.schedulerHost(ctx, target, dial, dialEnclave)
 	}

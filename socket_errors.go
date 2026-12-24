@@ -13,6 +13,7 @@
 package sidecar
 
 import (
+	"errors"
 	"fmt"
 	"syscall"
 	"time"
@@ -76,6 +77,21 @@ type SocketCodeError struct {
 	RetryAfter time.Duration
 	// With ErrSocketReset, the StreamReset's code (§6.7). RST_UNSPECIFIED otherwise.
 	ResetCode protocol.StreamResetCode
+	// With ErrSocketNoListener, what the first ticket that reached none ended with, nil where the dial had none to try. For this
+	// device's log alone (SocketDialCause): the text leaves it out.
+	Cause error
+}
+
+// Why a dial that found no listener found none, for this device's log: "" where err says so itself.
+func SocketDialCause(err error) string {
+	var codeErr *SocketCodeError
+	if !errors.As(err, &codeErr) || !errors.Is(codeErr.Err, ErrSocketNoListener) {
+		return ""
+	}
+	if codeErr.Cause == nil {
+		return "no ticket was found"
+	}
+	return codeErr.Cause.Error()
 }
 
 // The value's text, with the wait or the reset code when there is one.

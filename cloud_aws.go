@@ -279,7 +279,7 @@ func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
 		wait = cloudAwsWait
 	}
 	return &cloudAwsAdapter{
-		args: args, config: config, client: client, now: now, wait: wait, signInLifetime: settings.SignInLifetime,
+		args: args, config: config, client: HttpClientWithoutRedirects(client), now: now, wait: wait, signInLifetime: settings.SignInLifetime,
 		sessions: map[Id]*cloudAwsCredentials{}, consoleCreates: map[Id]time.Time{},
 	}, nil
 }

@@ -80,29 +80,26 @@ func TestEvsForkOfAMovedRefIsAlarmedOnceAndAtOnce(t *testing.T) {
 	expect("the older disk again", 2, 3, 2)
 }
 
-// A store that answers another head at each read raises no more than the count at one pin, and as many again once the
-// pin has been raised.
+// A store that answers another head at each read raises no more than the count at one pin, and as many again at a pin the
+// ref stands at later, raised or reseeded lower.
 func TestEvsForkAlarmsAreBoundedAtAPin(t *testing.T) {
 	forks := newEvsForkAlarms()
 	repoId, refId, other := evsTestId("repo"), evsTestId("ref"), evsTestId("another ref")
-	raised := func(refId Id, pinVersion uint64) int {
-		count := 0
-		for version := range uint64(50) {
-			for range 2 {
-				if forks.raises(repoId, refId, evsForkPair{pinVersion: pinVersion, servedVersion: version}, 16) {
-					count++
-				}
-			}
-		}
-		return count
-	}
 	for _, check := range []struct {
 		refId      Id
 		pinVersion uint64
 		count      int
 	}{{refId: refId, pinVersion: 100, count: 16}, {refId: other, pinVersion: 100, count: 16}, {refId: refId, pinVersion: 100, count: 0},
-		{refId: refId, pinVersion: 101, count: 16}} {
-		if count := raised(check.refId, check.pinVersion); count != check.count {
+		{refId: refId, pinVersion: 101, count: 16}, {refId: refId, pinVersion: 99, count: 16}} {
+		count := 0
+		for version := range uint64(50) {
+			for range 2 {
+				if forks.raises(evsForkPin{repoId: repoId, refId: check.refId, head: evsForkHead{version: check.pinVersion}}, evsForkHead{version: version}, 16) {
+					count++
+				}
+			}
+		}
+		if count != check.count {
 			t.Errorf("%d alarms at pin %d, want %d", count, check.pinVersion, check.count)
 		}
 	}

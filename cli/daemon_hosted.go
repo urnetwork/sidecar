@@ -14,6 +14,8 @@ type urDaemonHosted struct {
 	stop context.CancelFunc
 	// Seals the coverage of every run still open. Nil until the daemon has an ingest.
 	sealRuns func()
+	// Sends what each Sidecar's record still holds, for a short bounded time. Nil until the daemon hosts Sidecars.
+	flushRecords func()
 	// the daemon's own context, which a signal cancels
 	signalled context.Context
 }
@@ -24,14 +26,18 @@ func newUrDaemonHosted(ctx context.Context) *urDaemonHosted {
 	return &urDaemonHosted{ctx: hostedCtx, stop: stop, signalled: ctx}
 }
 
-// Seals the open runs, once, and then, after a signal, stops the Sidecars, which have no time left to release what they
-// claimed. With no signal they stop as each is closed. On the daemon's own goroutine only.
+// Seals the open runs, once, and then, after a signal, sends what the records still hold (RECORD.md 5.3) and stops the
+// Sidecars, which have no time left to release what they claimed. With no signal they do both as each is closed. On the daemon's own goroutine only.
 func (self *urDaemonHosted) end() {
 	if sealRuns := self.sealRuns; sealRuns != nil {
 		self.sealRuns = nil
 		sealRuns()
 	}
 	if self.signalled.Err() != nil {
+		if flushRecords := self.flushRecords; flushRecords != nil {
+			self.flushRecords = nil
+			flushRecords()
+		}
 		self.stop()
 	}
 }

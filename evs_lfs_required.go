@@ -8,11 +8,14 @@
 //	             are the repository's by an alternate, its own index read from the tree, with no info/attributes,
 //	             core.attributesFile an empty file and GIT_ATTR_NOSYSTEM set, asked with `check-attr --cached`.
 //	             `git check-attr --source` is not used, since it needs git 2.40 and §22.9's matrix starts at 2.34
-//	pointers     parsed by git-lfs's spec (docs/spec.md): `version`, any `ext-<digit>-<name>` lines, `oid
-//	             sha256:<64 lowercase hex>` and `size <decimal>`, each `key value\n`, nothing else. Anything else is no
-//	             pointer, a plain blob and never an error: a filter=lfs blob that is no pointer requires nothing, and
-//	             neither does a stored pointer under no filter=lfs. Only regular files count, since git runs no
-//	             filter on a symlink or a gitlink
+//	pointers     whatever stock git-lfs reads as one, which is more than its spec (docs/spec.md) has a writer make:
+//	             `version`, `oid sha256:<64 lowercase hex>` and `size <decimal>` in that order, with
+//	             `ext-<digit>-<name>` lines before the last of them, blank lines, a carriage return before a line's
+//	             end and blanks around the whole passed over. git-lfs uploads and checks out the object of a pointer
+//	             an editor or a script wrote so, and a stricter reading would have the prune take it from a tip.
+//	             Anything else is no pointer, a plain blob and never an error: a filter=lfs blob that is no pointer
+//	             requires nothing, and neither does a stored pointer under no filter=lfs. Only regular files count,
+//	             since git runs no filter on a symlink or a gitlink
 //	the diff     R(new) less R(old) walks only the paths whose entries differ, descending only where tree oids
 //	             differ, unless a .gitattributes file differs between old and new, which can bring an unchanged
 //	             pointer under filter=lfs (FS-73), and then takes both trees whole. On the changed paths it is the
@@ -52,10 +55,11 @@ import (
 	"strings"
 )
 
-// git-lfs's pointer versions (docs/spec.md): the public one, and the pre-release one git-lfs still reads.
+// git-lfs's pointer versions (docs/spec.md): the public one, and the pre-release and alpha ones git-lfs still reads.
 var evsLfsPointerVersions = []string{
 	"https://git-lfs.github.com/spec/v1",
 	"https://hawser.github.com/spec/v1",
+	"http://git-media.io/v/2",
 }
 
 // A blob that is not a git-lfs pointer by the spec, or an oid that is no SHA-256.
@@ -87,88 +91,69 @@ type EvsLfsPointer struct {
 	Size int64
 }
 
-// The pointer data holds, by git-lfs's spec, false for anything else: see the file header. maxByteCount is the
-// spec's bound, which data must be under.
+// The pointer data holds as git-lfs reads it, false for anything else: see the file header. maxByteCount is the spec's
+// bound, which data must be under.
 func EvsLfsParsePointer(data []byte, maxByteCount int64) (EvsLfsPointer, bool) {
-	if len(data) == 0 || maxByteCount <= int64(len(data)) || data[len(data)-1] != '\n' {
+	if maxByteCount <= int64(len(data)) {
 		return EvsLfsPointer{}, false
 	}
-	lines := strings.Split(string(data[:len(data)-1]), "\n")
-	if len(lines) < 3 {
-		return EvsLfsPointer{}, false
-	}
-	keyValue := func(line string) (string, string, bool) {
+	keys := []string{"version", "oid", "size"}
+	values := []string{}
+	extensionPriorities := map[byte]bool{}
+	for line := range strings.Lines(string(bytes.TrimSpace(data))) {
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if line == "" {
+			continue
+		}
 		key, value, found := strings.Cut(line, " ")
-		if !found || key == "" || value == "" || strings.ContainsRune(value, '\r') {
-			return "", "", false
-		}
-		for _, c := range key {
-			if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '.' || c == '-') {
-				return "", "", false
-			}
-		}
-		return key, value, true
-	}
-	key, version, ok := keyValue(lines[0])
-	if !ok || key != "version" || !slices.Contains(evsLfsPointerVersions, version) {
-		return EvsLfsPointer{}, false
-	}
-	// ext-<priority>-<name> sha256:<hex>, ascending, before oid and size: the keys after version are sorted
-	previous := ""
-	for _, line := range lines[1 : len(lines)-2] {
-		key, value, ok := keyValue(line)
-		if !ok || !evsLfsExtensionKey(key) || key <= previous {
+		if !found || len(values) == len(keys) {
 			return EvsLfsPointer{}, false
 		}
-		hash, found := strings.CutPrefix(value, "sha256:")
-		if !found {
+		if key == keys[len(values)] {
+			values = append(values, value)
+			continue
+		}
+		// ext-<priority>-<name> sha256:<hex>, one of each priority
+		if !evsLfsExtensionKey(key) || extensionPriorities[key[len("ext-")]] {
 			return EvsLfsPointer{}, false
 		}
-		if _, err := EvsLfsOidDecodeHex(hash); err != nil {
+		if _, ok := evsLfsPointerOid(value); !ok {
 			return EvsLfsPointer{}, false
 		}
-		previous = key
+		extensionPriorities[key[len("ext-")]] = true
 	}
-	key, oidValue, ok := keyValue(lines[len(lines)-2])
-	if !ok || key != "oid" {
+	if len(values) != len(keys) || !slices.Contains(evsLfsPointerVersions, values[0]) {
 		return EvsLfsPointer{}, false
 	}
-	hash, found := strings.CutPrefix(oidValue, "sha256:")
-	if !found {
+	oid, ok := evsLfsPointerOid(values[1])
+	if !ok {
 		return EvsLfsPointer{}, false
 	}
-	oid, err := EvsLfsOidDecodeHex(hash)
-	if err != nil {
-		return EvsLfsPointer{}, false
-	}
-	key, sizeValue, ok := keyValue(lines[len(lines)-1])
-	if !ok || key != "size" {
-		return EvsLfsPointer{}, false
-	}
-	for _, c := range sizeValue {
-		if c < '0' || '9' < c {
-			return EvsLfsPointer{}, false
-		}
-	}
-	size, err := strconv.ParseInt(sizeValue, 10, 64)
-	if err != nil {
+	size, err := strconv.ParseInt(values[2], 10, 64)
+	if err != nil || size < 0 {
 		return EvsLfsPointer{}, false
 	}
 	return EvsLfsPointer{Oid: oid, Size: size}, true
 }
 
-// Whether key is a pointer extension's: ext-<one digit>-<word characters>.
+// The oid of a pointer line's value, sha256:<64 lowercase hex>.
+func evsLfsPointerOid(value string) (EvsLfsOid, bool) {
+	hash, found := strings.CutPrefix(value, "sha256:")
+	if !found {
+		return EvsLfsOid{}, false
+	}
+	oid, err := EvsLfsOidDecodeHex(hash)
+	return oid, err == nil
+}
+
+// Whether key begins as a pointer extension's does, ext-<one digit>-<a word character>, which is all git-lfs asks of it.
 func evsLfsExtensionKey(key string) bool {
 	rest, found := strings.CutPrefix(key, "ext-")
 	if !found || len(rest) < 3 || rest[0] < '0' || '9' < rest[0] || rest[1] != '-' {
 		return false
 	}
-	for _, c := range rest[2:] {
-		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9') {
-			return false
-		}
-	}
-	return true
+	c := rest[2]
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
 }
 
 // One object a commit requires, and one path of its tree that needs it.

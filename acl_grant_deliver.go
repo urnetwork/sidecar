@@ -144,6 +144,12 @@ type ApprovalActivations interface {
 	ActivationApprovals(ctx context.Context, approvalId Id, action *StoredCanonicalAction) [][]byte
 }
 
+// What an ApprovalActivations may also do: say when to look for an activation again.
+type approvalActivationWake interface {
+	// Closes as the network's log next moves this device's installed state, nil where nothing will say.
+	nextActivation() <-chan struct{}
+}
+
 // The activations of one network as its device reads them: a grant counts once the engine that enforces it holds it, and
 // its approvals come from the log client beside it.
 type AclGrantActivations struct {
@@ -156,6 +162,15 @@ var _ ApprovalActivations = (*AclGrantActivations)(nil)
 // The activations client's log holds, as engine enforces them.
 func NewAclGrantActivations(engine *AclEngine, client *ConfigClient) *AclGrantActivations {
 	return &AclGrantActivations{engine: engine, client: client}
+}
+
+// See approvalActivationWake.
+func (self *AclGrantActivations) nextActivation() <-chan struct{} {
+	if self == nil || self.engine == nil {
+		return nil
+	}
+	_, installed := self.engine.installWake.Get()
+	return installed
 }
 
 // See ApprovalActivations.

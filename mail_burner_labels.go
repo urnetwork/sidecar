@@ -18,6 +18,9 @@
 //	         burner would end refused. A burned or removed label is passed over by mailcfg itself, which creates a burner only where its path never stood
 //	         (MailConfig.CreateBurnerRecord), so a label is never reissued
 //
+// A burner made before keeps the label it drew: it receives as any does, and the account of a reply the edge refused
+// names the word and RotateBurner, whose new label is drawn here (mailBurnerLabelRefused; smtp_sender.go).
+//
 // The word list is embedded: changing it changes what a key draws, so it is appended to, never reordered. Nothing here
 // logs a label (I-13). Package-level functions are safe for concurrent use, and so is MailBurnerLabels.
 
@@ -160,8 +163,7 @@ func NewMailBurnerLabels(args *MailBurnerLabelsArgs) (*MailBurnerLabels, error) 
 		if !mailBurnerWordValid(word) {
 			return nil, fmt.Errorf("%w: a word that is no lowercase ASCII word", ErrMailBurnerLabelsInvalid)
 		}
-		// as the edge screens it for a network that verified no domain, on probation or not
-		if ScreenName(word, &ScreenFacts{Probation: true}) != ScreenVerdictAllow {
+		if mailBurnerWordRefused(word) {
 			refusedWords[word] = true
 		}
 	}
@@ -279,4 +281,17 @@ func (self *MailClient) burnerLabels() MailBurnerLabelsFunction {
 		return nil
 	}
 	return labels.Draw
+}
+
+// Whether the sending edge refuses mail from a burner whose label starts with word, as it screens a network that
+// verified no domain, on probation or not.
+func mailBurnerWordRefused(word string) bool {
+	return ScreenName(word, &ScreenFacts{Probation: true}) != ScreenVerdictAllow
+}
+
+// Whether label is a burner's whose word the sending edge refuses, as one drawn before such words were passed over may
+// be: no reply leaves it until the burner is rotated.
+func mailBurnerLabelRefused(label string) bool {
+	dash := strings.LastIndexByte(label, '-')
+	return 0 < dash && mailBurnerWordValid(label[:dash]) && mailBurnerWordRefused(label[:dash])
 }

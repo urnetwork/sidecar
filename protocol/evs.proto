@@ -694,6 +694,12 @@ message EvsReseedRequest {              // POST .../reseed (11.13's re-seed row,
   uint32 part_number = 6;               // a part call: its part's k, from 1, as its EvsPushPart numbers it (QD-836)
   repeated EvsPlace part_places = 7;    // a seal call: each part's reseed record, as its part call answered, in part
                                         // order, one per part the statement counts (QD-836)
+  repeated EvsReseedDrop drops = 8;     // the DROPs of the push's ref that took versions this call's push wrote, where an
+                                        // entry version comes as zeros or a segment is gone (11.13's re-seed row)
+}
+message EvsReseedDrop {                 // a DROP later in the ref's history, which proves what it took of an earlier push
+  bytes statement = 1;                  // its Signed EvsPush as stored, never re-signed
+  bytes body = 2;                       // its EvsDropHistory bytes, which drop_sha256 covers
 }
 // The migration routes, which the hosted services and a holder's storage service answer alike (11.12's Migration;
 // D-EVS-77; owner decision 816), and a local store's own object route. Their numbers and names are the storage plan's
@@ -713,6 +719,7 @@ message EvsMigrateRequest {             // POST .../migrate (11.12's take row): 
   repeated EvsPlace part_places = 7;
   bytes moved = 8;                      // alone: a merge's Signed EvsMoved for one ref, by a repo admin in this store, which
                                         // evs keeps at reseed/<repo>/<ref> and serves with the head (11.13.1's boundary row)
+  repeated EvsReseedDrop drops = 9;     // as EvsReseedRequest's
 }
 message EvsObjectsReply {               // GET .../objects?after=<key> (11.12's list row; admin, source): a page of the
                                         // repo's objects by logical key in the mirror layout's names (stmt, rec, seg, slot,

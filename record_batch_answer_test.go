@@ -9,7 +9,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -224,5 +226,57 @@ func TestRecordAReadStreamForgetsTheFailedAttempts(t *testing.T) {
 	wakeAt, ok := session.writer.nextWake()
 	if wait := wakeAt.Sub(session.clock.now); !ok || wait < 0 || session.args.Settings.PushCoalesce < wait {
 		t.Fatalf("the entry waits %s", wait)
+	}
+}
+
+// evs as a writer pushes to it while its log's key waits for a rotation, until this device takes the new key.
+type testRotationStreams struct {
+	*testSessionPushStreams
+
+	taken chan struct{}
+}
+
+func (self *testRotationStreams) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
+	select {
+	case <-self.taken:
+		return self.testSessionPushStreams.Append(ctx, repoId, push)
+	default:
+		return nil, fmt.Errorf("%w: the drop key does not cover a removal", ErrGkmWait)
+	}
+}
+
+func (self *testRotationStreams) keyTaken(repoId Id) <-chan struct{} {
+	return self.taken
+}
+
+// A log's key waits for a rotation after a removal until its attempts are five minutes apart. Its key is turned and this
+// device takes the new one: what waited goes with no wait left, the clock standing still.
+func TestRecordAPushGoesOnceItsKeyIsTurned(t *testing.T) {
+	session := newTestSessionWriter(t)
+	streams := &testRotationStreams{testSessionPushStreams: session.streams, taken: make(chan struct{})}
+	session.writer.bind(streams, nil)
+	session.pump()
+	session.append(RecordKindModelCall, &protocol.ModelCallBody{Model: "local-gemma-3n-e4b-low"})
+	session.clock.now = session.clock.now.Add(session.args.Settings.PushCoalesce)
+	session.failToTheLongestWait()
+
+	went := make(chan struct{}, 1)
+	streams.appended = func() { went <- struct{}{} }
+	session.writer.clock = &testHoldClock{now: session.clock.now}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		session.writer.run(ctx, nil)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	close(streams.taken)
+	select {
+	case <-went:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the entry waits on after its key was turned")
 	}
 }

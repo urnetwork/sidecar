@@ -71,7 +71,7 @@ func TestUrStatusShowsTheDaemonsMirrorsCoverage(t *testing.T) {
 	}
 
 	// the daily git-lfs prunes are bound beside the mirrors, and a network with no mount has no line of them
-	if lines, err := running.LfsPruneStatusLines(); err != nil || len(lines) != 0 {
+	if lines, err := running.LfsPruneStatusLines(ctx); err != nil || len(lines) != 0 {
 		t.Fatalf("the git-lfs prunes of a network with no mount: %q, %v", lines, err)
 	}
 

@@ -39,10 +39,12 @@ type SidecarMcpSettings struct {
 	// How long past not_after a local use reserved before it may still complete its effect under its effect_key:
 	// 10 min (§16.6's expiry row). Past it a retry only reconciles, by the kind's Lookup.
 	ApprovalCompleteTimeout time.Duration
-	// How often the requester's inbox asks the approval log for the decisions of its pending requests, the poll
-	// behind ur://approval/{id} until the record's hints reach the inbox: 30 s, a reading, since §16.8 names
-	// hints and no poll.
+	// How often the requester's inbox asks the approval log for the decisions of its pending requests with no hint that
+	// one came, the fallback behind ur://approval/{id}: 30 s, a reading, since §16.8 names hints and no poll.
 	ApprovalPollInterval time.Duration
+	// How soon after one ask a hint of the approval log has the inbox ask again, so that a busy log is read once an
+	// interval while a request waits: 1 s, a reading.
+	ApprovalHintInterval time.Duration
 	// How old a phone's lease of an approval log is when its next resync renews it: 24 h, evs's renewal age (§11.10's
 	// renew row), renewed at once rather than within the hour since a phone may not run an hour
 	// (record_approval_app.go).
@@ -433,6 +435,7 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		ApprovalRequestTimeout:      24 * time.Hour,
 		ApprovalCompleteTimeout:     10 * time.Minute,
 		ApprovalPollInterval:        30 * time.Second,
+		ApprovalHintInterval:        1 * time.Second,
 		ApprovalPhoneLeaseRenewAge:  24 * time.Hour,
 		ApprovalPhoneLeaseExpiry:    7 * 24 * time.Hour,
 		ApprovalPhoneResyncInterval: time.Hour,

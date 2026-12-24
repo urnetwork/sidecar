@@ -6,7 +6,8 @@ package sidecar
 // question out, a zero idle wait or idle test count keeps idle cores out of a first pass (§35.18), and a zero situation
 // note token count turns the note off, a zero label, commit or program byte count leaving those out of it
 // (harness_settings.go). A template's run with a zero result size keeps no result, with a zero fuzz time fuzzes
-// nothing, with zero proposals asks for no property and with zero history commits reads no history; its evaluation reads
+// nothing, with zero proposals asks for no property, with zero seeds puts no fault into the code to prove a property by
+// (§41.17) and with zero history commits reads no history; its evaluation reads
 // back without a limit of age at a zero history age, and proves its approval at every step at a zero proof age. A zero
 // .agentx working set spills every payload (QD-641), DESIGN-COMPUTE §29.10 allows a zero catch-up window, and §11.13
 // allows zero GPU enclaves per tier. An agent asks once for a repo whose group is not formed yet at a zero wait count
@@ -24,6 +25,7 @@ var testComputeZeroSettingNames = []string{
 	"settings.Program.TemplateFuzzTargetTimeout",
 	"settings.Program.TemplateFuzzRunTimeout",
 	"settings.Program.TemplateProposalMaxCount",
+	"settings.Program.TemplateSeedMaxCount",
 	"settings.Program.TemplateHistoryCommitMaxCount",
 	"settings.Program.TemplateEval.HistoryMaxAge",
 	"settings.Program.TemplateEval.ProofMaxAge",

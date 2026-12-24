@@ -518,6 +518,30 @@ func TestPurgerDrainsDueItems(t *testing.T) {
 	}
 }
 
+// Under observe a stopping process waits for no allowance: it counts what it holds and ends, on a clock nobody moves.
+// What it took early is never deleted, though the mode turns on before it is reached.
+func TestPurgerDrainUnderObserveWaitsForNothing(t *testing.T) {
+	fixture := newPurgeFixture(t, nil)
+	fixture.gate.set(sidecar.Format2Observe)
+	purger, err := NewPurger(fixture.ctx, fixture.host.ServiceHost(), &PurgerDeps{Format2: fixture.gate, Newest: fixture.newest, Usage: fixture.usage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := checkTestPath("x")
+	id := fixture.segment("kept", 10)
+	purger.Certain(fixture.commit(path, fixture.clock.Now().Add(-time.Hour), [][]byte{id}, nil, nil))
+	purger.Drain()
+	if stats := purger.Stats(); !fixture.segmentStored(id) || stats.ObservedCount != 1 || stats.SweepCount != 0 || purger.QueuedIdCount() != 0 {
+		t.Fatalf("a drain under observe did %+v with %d ids queued", stats, purger.QueuedIdCount())
+	}
+
+	fixture.gate.set(sidecar.Format2On)
+	item := &purgeItem{commit: fixture.commit(path, fixture.clock.Now().Add(-time.Hour), [][]byte{id}, nil, nil), certainTime: fixture.clock.Now(), idCount: 1, observeOnly: true}
+	if left := fixture.purger.purgeItem(item); left != 0 || !fixture.segmentStored(id) || fixture.purger.Stats().DeletedCount != 0 {
+		t.Fatalf("an item taken before its allowance left %d ids to the sweep, and %d were deleted", left, fixture.purger.Stats().DeletedCount)
+	}
+}
+
 // The engine's reader names X's newest version's slots and segments at the cluster's head, follows a replacement,
 // names nothing for a removed path, and judges nothing in another path epoch.
 func TestPurgeNewestReaderReadsThePathsNewestVersion(t *testing.T) {

@@ -71,6 +71,8 @@ func DefaultEvsMirrorHostSettings() *EvsMirrorHostSettings {
 type EvsLfsPruneHostSettings struct {
 	// How often the mounts and the plan are read again. 1 min. Positive.
 	PlanInterval time.Duration
+	// The longest `ur status` waits to read which repos with no mount here keep git-lfs objects. 2 s. Positive.
+	LookMaxWait time.Duration
 	// The day a prune runs once in, counted from the Unix epoch, so a UTC day. 24 h. Positive.
 	Period time.Duration
 	// When in the day a device's prunes begin: an indexer's at its start and any other device's 12 h in, so an indexer
@@ -92,6 +94,7 @@ type EvsLfsPruneHostSettings struct {
 func DefaultEvsLfsPruneHostSettings() *EvsLfsPruneHostSettings {
 	return &EvsLfsPruneHostSettings{
 		PlanInterval:     1 * time.Minute,
+		LookMaxWait:      2 * time.Second,
 		Period:           24 * time.Hour,
 		IndexerStart:     0,
 		DeviceStart:      12 * time.Hour,

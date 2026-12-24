@@ -22,7 +22,8 @@
 //	byte_count      what those streams carried either way, TLS records included, in the window each ended in
 //
 // Receipts are held in memory by grant, peer, server name and window, and written when their window ends, when their
-// grant's expiry passes, and at the front's close; when one more would pass ReachReceiptMaxCount, all held are
+// grant's expiry passes, at the front's close, and before its device stops or its app leaves the foreground, so that
+// the record still sends them (RECORD.md 5.3's deposits row); when one more would pass ReachReceiptMaxCount, all held are
 // written at once, off the visitor's path, so an overflow writes early and never drops. A connection that ends after
 // the close writes its own receipt at once.
 //
@@ -117,6 +118,8 @@ type tlsReachReceipts struct {
 	done chan struct{}
 	// overflow writes in flight, which close waits for
 	writes sync.WaitGroup
+	// ends the record's asking for what is held before its device stops, nil with a writer that never asks
+	removeHeld func()
 
 	stateLock sync.Mutex
 	counts    map[tlsReachKey]*tlsReachCount
@@ -165,6 +168,9 @@ func newTlsReachReceipts(ctx context.Context, args *tlsReachReceiptsArgs) (*tlsR
 		wake:       make(chan struct{}, 1),
 		done:       make(chan struct{}),
 		counts:     map[tlsReachKey]*tlsReachCount{},
+	}
+	if writer, ok := args.Writer.(recordHeldWriter); ok {
+		self.removeHeld = writer.addHeld(self.flush)
 	}
 	go self.run()
 	return self, nil
@@ -347,6 +353,18 @@ func (self *tlsReachReceipts) run() {
 	}
 }
 
+// Writes every receipt held and goes on counting: before a device stops or its app leaves the foreground, while the
+// record can still send them.
+func (self *tlsReachReceipts) flush() {
+	self.write(self.drainAll())
+}
+
+func (self *tlsReachReceipts) drainAll() []*tlsReachDrained {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.drainWithLock(func(tlsReachKey, *tlsReachCount) bool { return true })
+}
+
 // Stops the loop and writes every receipt held, once the overflow writes in flight are done. A second close does
 // nothing.
 func (self *tlsReachReceipts) close() {
@@ -367,11 +385,9 @@ func (self *tlsReachReceipts) close() {
 	}
 	self.cancel()
 	<-self.done
+	if self.removeHeld != nil {
+		self.removeHeld()
+	}
 	self.writes.Wait()
-	drained := func() []*tlsReachDrained {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.drainWithLock(func(tlsReachKey, *tlsReachCount) bool { return true })
-	}()
-	self.write(drained)
+	self.write(self.drainAll())
 }
