@@ -31,11 +31,12 @@
 //	          refused, a deny remaining; a selection of any other kind, or on a deny, is refused (ErrApprovalSelected)
 //
 // An approver that predates CanonicalAction version 5 refuses the action whole by its request's parse (D-MCP-17,
-// CACL's check). Indexes are the call's as made, from 0, as the tool's answers, the receipts and ur calendar reconcile
-// number them. The cards are values nothing changes. Package-level functions are safe for concurrent use. On every leg
-// but the ios_extension legs, as the approval render is, so the file is named in the approval family, not the
-// calendar's, which the extension's Worker (sidecar_http) does not compile (DESIGN-COMPUTE §15.4): a leg that keeps no
-// calendar links reads none, so kind 25 lists deny alone there.
+// CACL's check). An event's index is its place in the call as made, from 0, as the decision, the tool's answers and the
+// receipts hold it. A person reads and types its number, one more: the first event is event 1 in every sentence here, in
+// ur approve --events and in ur calendar reconcile (calendarEventNumber, §15.1). The cards are values nothing changes.
+// Package-level functions are safe for concurrent use. On every leg but the ios_extension legs, as the approval render
+// is, so the file is named in the approval family, not the calendar's, which the extension's Worker (sidecar_http) does
+// not compile (DESIGN-COMPUTE §15.4): a leg that keeps no calendar links reads none, so kind 25 lists deny alone there.
 
 package sidecar
 
@@ -113,6 +114,11 @@ const (
 	// field 52 empty (§23.9)
 	calendarApproveAnyone = "anyone who can see this calendar will see this text"
 )
+
+// The number a person reads and types for the event at index of a calendar write: they count from 1.
+func calendarEventNumber(index uint32) uint64 {
+	return uint64(index) + 1
+}
 
 // The names of field 53's operations on a card.
 var calendarApproveOperations = map[uint32]string{
@@ -336,7 +342,7 @@ func NewCalendarActionCards(action *StoredCanonicalAction) *CalendarActionCards 
 		cards.Audience = ApprovalUntrustedText(audience)
 	}
 	for i, event := range fields.GetCalendarEvents() {
-		what := "event " + strconv.Itoa(i)
+		what := fmt.Sprintf("event %d", calendarEventNumber(uint32(i)))
 		card := &CalendarActionCard{Index: uint32(i), On: true, Operation: calendarApproveOperations[event.GetOperation()]}
 		flags := &card.Flags
 		if card.Operation == "" {
@@ -451,7 +457,7 @@ func (self *CalendarActionCards) cite(ctx context.Context, sources ApprovalCalen
 			timedOut = errors.Is(err, ErrApprovalCalendarSourceTimeout)
 			read[messageId] = source
 		}
-		card, what := self.Events[i], "event "+strconv.Itoa(i)
+		card, what := self.Events[i], fmt.Sprintf("event %d", calendarEventNumber(uint32(i)))
 		if source == nil {
 			calendarApproveFlag(&card.Flags, "%s cites a message this device could not read", what)
 			continue
@@ -493,10 +499,10 @@ func (self *CalendarActionCards) showsSources() bool {
 	})
 }
 
-// One card as one line of text: its index and switch, then the event as it will stand.
+// One card as one line of text: its number and switch, then the event as it will stand.
 func (self *CalendarActionCard) line() string {
 	// the title is escaped already, so it is quoted as it stands
-	parts := []string{fmt.Sprintf("event %d, its switch on: %s \"%s\"", self.Index, self.Operation, self.Title)}
+	parts := []string{fmt.Sprintf("event %d, its switch on: %s \"%s\"", calendarEventNumber(self.Index), self.Operation, self.Title)}
 	when := self.Start
 	if self.End != "" {
 		when += " to " + self.End
@@ -556,7 +562,7 @@ func (self *CalendarActionCards) into(render *ApprovalRender) {
 	)
 	flags := slices.Clone(self.Flags)
 	for _, card := range self.Events {
-		render.Fields = append(render.Fields, &ApprovalRenderField{Name: fmt.Sprintf("calendar_events[%d].card", card.Index), Value: card.line()})
+		render.Fields = append(render.Fields, &ApprovalRenderField{Name: fmt.Sprintf("calendar_events[%d].card", calendarEventNumber(card.Index)), Value: card.line()})
 		flags = append(flags, card.Flags...)
 	}
 	for _, flag := range flags {
@@ -612,7 +618,8 @@ func approvalDecisionSelected(request *StoredApprovalRequest, decision *SidecarR
 		return nil, fmt.Errorf("%w: it selects no event", ErrApprovalSelected)
 	}
 	if eventCount <= int(selected[len(selected)-1]) {
-		return nil, fmt.Errorf("%w: event %d of an action holding %d", ErrApprovalSelected, selected[len(selected)-1], eventCount)
+		return nil, fmt.Errorf("%w: event %d of an action holding %d", ErrApprovalSelected,
+			calendarEventNumber(selected[len(selected)-1]), eventCount)
 	}
 	return selected, nil
 }
