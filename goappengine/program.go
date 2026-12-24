@@ -69,7 +69,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		MaxFileByteCount:       512 * 1024 * 1024,
 		RunTimeout:             10 * time.Minute,
 		CompileWorkerCount:     2,
-		CompileMemoryByteCount: 500 * 1024 * 1024,
+		CompileMemoryByteCount: 700 * 1024 * 1024,
 		CompileFreeByteCount:   1000 * 1024 * 1024,
 		LoadFreeByteCount:      450 * 1024 * 1024,
 		RunFreeByteCount:       300 * 1024 * 1024,

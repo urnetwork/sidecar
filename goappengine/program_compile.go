@@ -13,7 +13,7 @@ import (
 
 // How many bytes the engine allocates for each byte of a file that it compiles, by a measurement of Go's compiler. It
 // tells nobody how far it is, so the allocations of this process since the start do, as an estimate.
-const compileAllocationFactor = 40
+const compileAllocationFactor = 24
 
 // The heap's own limit is the whole process's, so what sets it while a file is compiled takes turns.
 var heapLimitLock sync.Mutex
