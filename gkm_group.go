@@ -1827,21 +1827,21 @@ const (
 	gkmBarrierLateAskFollowEnd = "gkm.late-ask.follow.end"
 )
 
-// After a late ask (askLate), the repo is synced again each LateAskInterval while its newest generation is still held
-// without its key, which asks again, so the next ask goes as soon as the interval lets it (DESIGN-DETAILS 6.2.4's
-// asker row: with since its first ask, at most once a LateAskInterval, which gkm reads to widen its hint to other
-// holders after its LateAskWidenAge) and not at whatever next syncs the repo, which may be the hourly resync. An ask's
-// wrap-pending hint is lossy: a holder's push batch keeps the bytes of each distinct hint of its per-client gkm topic
-// only up to the topic's TopicHintBodyCount (pushservice's publisher), a reset carries no hint's bytes, and gkm, its
-// host's client lookup or Redis may lose one, each leaving the ask a resync at that holder, and a resync delivers to
-// the holders that joined since a claim (answerLateInFlow), not to one the claim held whose rotator passed it for want
-// of a ReaderKey, as a re-former's rotation passes a device that published its key late: that holder's asks alone
-// bring its delivery. One follow-up runs a repo at a time, an ask made meanwhile
-// following on in it. The follow-ups of an ask end once its first is a ResyncInterval old, from when the resyncs ask,
-// or a LateAskInterval old where that is longer, so a lost hint is asked again once at least: neither the follow-up
-// nor an ask its last sync makes starts another past that age. An ask is judged at now, when it was made, the time
-// the late asks hold it by (GkmLateAsks.Ask), and not by the clock once its answer is back: a slow answer would carry
-// an ask made within the hour past that age, and it would start no follow-up. None runs without hints attached,
+// After a late ask (askLate), the repo is synced again as soon as the next ask may go, while its newest generation is
+// still held without its key, which asks again (DESIGN-DETAILS 6.2.4's asker row: with since its first ask, at most
+// once a LateAskInterval, which gkm reads to widen its hint to other holders after its LateAskWidenAge) and not at
+// whatever next syncs the repo, which may be the hourly resync. An ask's wrap-pending hint is lossy: a holder's push
+// batch keeps the bytes of each distinct hint of its per-client gkm topic only up to the topic's TopicHintBodyCount
+// (pushservice's publisher), a reset carries no hint's bytes, gkm at a state that cannot answer yet hints nobody, and
+// gkm, its host's client lookup or Redis may lose one, each leaving the ask a resync at that holder, and a resync
+// delivers to the holders that joined since a claim (answerLateInFlow), not to one the claim held whose rotator passed
+// it for want of a ReaderKey, as a re-former's rotation passes a device that published its key late: that holder's asks
+// alone bring its delivery. One follow-up runs a repo at a time, an ask made meanwhile following on in it at that ask's
+// own time (lateAskWake). The follow-ups of an ask end once its first is a ResyncInterval old, from when the resyncs
+// ask, or a LateAskInterval old where that is longer, so a lost hint is asked again once at least: neither the
+// follow-up nor an ask its last sync makes starts another past that age. An ask is judged at now, when it was made, the
+// time the late asks hold it by (GkmLateAsks.Ask), and not by the clock once its answer is back: a slow answer would
+// carry an ask made within the hour past that age, and it would start no follow-up. None runs without hints attached,
 // where the caller's syncs ask.
 func (self *GkmGroupClient) followLateAsk(repoId Id, since time.Time, now time.Time) {
 	ctx := func() context.Context {
@@ -1849,32 +1849,51 @@ func (self *GkmGroupClient) followLateAsk(repoId Id, since time.Time, now time.T
 		defer self.stateLock.Unlock()
 		return self.hintsCtx
 	}()
-	followAge := max(self.settings.ResyncInterval, self.settings.LateAskInterval)
-	if ctx == nil || self.settings.LateAskInterval <= 0 || followAge <= now.Sub(since) {
+	if ctx == nil || self.settings.LateAskInterval <= 0 || self.lateAskFollowAge() <= now.Sub(since) {
 		return
 	}
 	testHookBarrier(gkmBarrierLateAskFollow, gkmPathId(repoId))
 	self.hintTask(ctx, "late-ask", repoId, func() {
 		defer testHookBarrier(gkmBarrierLateAskFollowEnd, gkmPathId(repoId))
-		for {
-			if self.wait(ctx, self.settings.LateAskInterval) != nil {
+		for at := now.Add(self.settings.LateAskInterval); !at.IsZero(); {
+			if self.waitUntil(ctx, at) != nil {
 				return
 			}
-			var pending bool
-			if !self.runHintItem(ctx, func() {
-				if followAge < self.clock.Now().Sub(since) {
-					return
-				}
-				top, err := self.newestHeldGeneration(repoId)
-				pending = err == nil && top.key == nil && !top.poisoned
-				if pending {
-					self.hintWork(ctx, "sync", repoId, func() { self.logFlowError("late ask", self.SyncRepo(ctx, repoId)) })
-				}
-			}) || !pending {
-				return
-			}
+			at = time.Time{}
+			self.runHintItem(ctx, func() { at = self.lateAskWake(ctx, repoId, since) })
 		}
 	})
+}
+
+// How old a first ask grows before its follow-ups end.
+func (self *GkmGroupClient) lateAskFollowAge() time.Duration {
+	return max(self.settings.ResyncInterval, self.settings.LateAskInterval)
+}
+
+// One wake of a repo's late-ask follow-up: syncs the repo, which asks again, and answers when to look next, or the zero
+// time once its newest generation has its key or the first ask of it is too old. The follow-up may have started for an
+// earlier generation, or for the group a site loss took, whose key came or is no longer newest: where the newest was
+// asked for later than that, its own next ask is waited for, since a sync before it would ask nothing and leave the
+// recipient waiting almost two intervals. since is the first ask of the generation the follow-up started for.
+func (self *GkmGroupClient) lateAskWake(ctx context.Context, repoId Id, since time.Time) time.Time {
+	now := self.clock.Now()
+	top, err := self.newestHeldGeneration(repoId)
+	if err != nil || top.key != nil || top.poisoned {
+		return time.Time{}
+	}
+	if pins, err := self.repoPins(repoId); err == nil {
+		if first, next, ok := self.lateAsks.next(pins.groupId, top.generation.Rotate.GetGeneration()); ok {
+			since = first
+			if now.Before(next) {
+				return next
+			}
+		}
+	}
+	if self.lateAskFollowAge() < now.Sub(since) {
+		return time.Time{}
+	}
+	self.hintWork(ctx, "sync", repoId, func() { self.logFlowError("late ask", self.SyncRepo(ctx, repoId)) })
+	return now.Add(self.settings.LateAskInterval)
 }
 
 // After gkm answered that it has no placement of a repo the verified state holds, the repo is synced again, as

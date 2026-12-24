@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -247,6 +248,100 @@ func TestLateAskWhoseHintIsLostIsAskedAgainAfterTheLateAskInterval(t *testing.T)
 	}
 	if signer := deliverySignerAt(t, world, reader, key.Generation()); signer == nil || *signer != pending.granter.SidecarId() {
 		t.Error("the reader's delivery is not the granter's")
+	}
+}
+
+// A reader that waits for one generation's key meets a newer one, as a site loss's new group follows the group it took:
+// the ask of the newer, 53 seconds after the first and lost like it, goes again a LateAskInterval after itself. The
+// follow-up that runs since the first ask waits for that time. LIFE-5's phone asked at its first ask's minute instead,
+// which asks nothing so soon after the second, and so it read nothing of the restored repo for two minutes.
+func TestLateAskOfANewerGenerationIsAskedAgainAfterItsOwnInterval(t *testing.T) {
+	pending := newPendingDeliveryWorld(t, false, false)
+	world := pending.world
+	probeStoresOnce(t, world)
+	reader := pending.reader
+	stopRefusing, asks := refuseReaderKeyUploads(reader)
+	stopRefusing()
+	// neither rotation finds the reader's key, though it stands since before the second
+	pending.granter.Transport.Respond = func(request *http.Request) *http.Response {
+		if request.URL.Path != "/gkm/reader-keys" {
+			return nil
+		}
+		recorder := httptest.NewRecorder()
+		world.Engine.Handler().ServeHTTP(recorder, request)
+		reply := &protocol.GkmReaderKeysReply{}
+		if err := proto.Unmarshal(recorder.Body.Bytes(), reply); err != nil {
+			t.Errorf("the reader keys: %v", err)
+		}
+		for index, signed := range reply.GetReaderKeys() {
+			if bytes.Equal(signed.GetSignerId(), reader.SidecarId().Bytes()) {
+				reply.ReaderKeys[index] = &bridge.Signed{}
+			}
+		}
+		body, err := proto.Marshal(reply)
+		if err != nil {
+			t.Error(err)
+		}
+		return &http.Response{StatusCode: recorder.Code, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body)), Request: request}
+	}
+	rotate := func() *sidecar.EvsRepoKey {
+		t.Helper()
+		key, err := pending.granter.Client.RotateRepo(world.Ctx, world.RepoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if world.WrapRecipients(key.Generation())[reader.SidecarId()] {
+			t.Fatalf("the rotation to generation %d staged a delivery to the reader", key.Generation())
+		}
+		return key
+	}
+	// asks for the newest generation, and hears no answer
+	ask := func(after uint64) *FsKeysHint {
+		t.Helper()
+		if err := reader.Client.SyncRepo(world.Ctx, world.RepoId); err == nil {
+			t.Fatal("the reader synced a key before any delivery")
+		}
+		return world.AwaitHint(pending.granter, wrapPendingFor(world, reader, after))
+	}
+	interval := sidecar.DefaultGkmSettings().LateAskInterval
+	const between = 53 * time.Second
+
+	rotate()
+	reader.PublishReaderKey()
+	granterHints := attachPendingHints(t, world, pending.granter)
+	readerHints := attachPendingHints(t, world, reader)
+	firstAt := world.Clock.Now()
+	first := ask(0)
+	awaitTimerAt(t, world, firstAt.Add(interval))
+	world.Clock.Advance(between)
+	key := rotate()
+	second := ask(first.Version)
+	world.Clock.Advance(interval - between)
+	awaitTimerAt(t, world, firstAt.Add(between+interval))
+	world.Clock.Advance(between - time.Millisecond)
+	if count := asks(); count != 2 {
+		t.Fatalf("%d asks before a LateAskInterval passed since the second", count)
+	}
+	world.Clock.Advance(time.Millisecond)
+	again := world.AwaitHint(pending.granter, wrapPendingFor(world, reader, second.Version))
+	if count := asks(); count != 3 {
+		t.Errorf("%d asks a LateAskInterval after the second", count)
+	}
+	relayLateDeliveryHint(t, granterHints, again)
+	relayLateDeliveryHint(t, readerHints, world.AwaitHint(reader, world.pendingHint))
+	for {
+		held, changed := reader.Client.RepoKeyHeld(world.RepoId)
+		if held {
+			break
+		}
+		select {
+		case <-changed:
+		case <-world.Ctx.Done():
+			t.Fatal("the reader never held the newer generation")
+		}
+	}
+	if held, err := reader.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || held.Generation() != key.Generation() {
+		t.Fatalf("the reader's key of generation %d: %v", key.Generation(), err)
 	}
 }
 

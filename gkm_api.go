@@ -1623,6 +1623,23 @@ func (self *GkmLateAsks) Ask(groupId Id, generation uint64, recipient string, no
 	return ask.since, true
 }
 
+// The first ask of a generation that still waits for its delivery, and when the next may go; false where none waits. A
+// device asks for itself or for the Delegation that covers it: where it asked for both, the later ask counts.
+func (self *GkmLateAsks) next(groupId Id, generation uint64) (since time.Time, at time.Time, ok bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var latest *gkmLateAsk
+	for key, ask := range self.keyAsks {
+		if strings.HasPrefix(key, gkmLateAskKey(groupId, generation, "")) && (latest == nil || latest.last.Before(ask.last)) {
+			latest = ask
+		}
+	}
+	if latest == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	return latest.since, latest.last.Add(self.settings.LateAskInterval), true
+}
+
 // The delivery came, or the generation is no longer newest: the next ask of it starts afresh.
 func (self *GkmLateAsks) Done(groupId Id, generation uint64, recipient string) {
 	self.stateLock.Lock()
