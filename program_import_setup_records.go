@@ -288,8 +288,6 @@ func importSetupFailure(step string, err error) (string, string) {
 	switch {
 	case code == "source" && errors.Is(err, ErrProgramImportChanged):
 		return code, ErrProgramImportChanged.Error()
-	case code == "setup" && errors.Is(err, context.DeadlineExceeded):
-		return code, fmt.Sprintf("It ran past its %d minutes.", int(DefaultProgramImportSettings().SetupTimeout.Minutes()))
 	case errors.Is(err, ErrProgramImportSnapshotSize):
 		return code, "The installed import is too large to keep."
 	case errors.Is(err, ErrProgramImportLink):
@@ -298,6 +296,9 @@ func importSetupFailure(step string, err error) (string, string) {
 		return code, "This enclave's release cannot run an import's harness."
 	case errors.Is(err, ErrProgramImportBudget):
 		return code, "The import has reached its monthly budget."
+	case harnessWaitUnanswered(err):
+		// the wait around the four phases ended the one it was in, whose own error says only that it was stopped
+		return code, fmt.Sprintf("It ran past its %d minutes.", int(DefaultProgramImportSettings().SetupTimeout.Minutes()))
 	case errors.Is(err, context.Canceled):
 		return code, "This device ended it."
 	}

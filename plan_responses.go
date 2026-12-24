@@ -44,11 +44,15 @@ func (self *planReasoning) appendTo(input []any, provider string) []any {
 // developer message, never instructions, which newer models bill uncached on
 // every request (D-CACHE-26). The effort a run starts with stays the request's
 // own, and a change of it is an item where it happened, so neither breaks the
-// prefix (D-CACHE-27).
+// prefix (D-CACHE-27). A plan whose provider isn't known to take that item gets
+// the change as the request's own effort.
 func planResponseBody(call *InferCall) ([]byte, error) {
 	request := call.Request
 	input := []any{}
 	effort, changes := call.Effort, request.cacheEfforts
+	if !InferApiResponses.changesEffortInBand(call.Entry) {
+		changes = nil
+	}
 	if count := len(changes); count > 0 {
 		if changes[count-1].next == call.Effort {
 			effort = changes[0].previous
