@@ -94,11 +94,8 @@ func (self *testOldRunWorld) end() {
 func (self *testOldRunWorld) follow() {
 	self.t.Helper()
 	count := self.reader.followCount.Load()
-	evsTestAwait(self.t, "another look at the old run", func() bool {
-		self.clock.Advance(self.harness.settings.SessionClaimRenewAfter)
-		time.Sleep(5 * time.Millisecond)
-		return count < self.reader.followCount.Load()
-	})
+	testAwaitSteps(self.t, "another look at the old run", self.clock, self.harness.settings.SessionClaimRenewAfter,
+		func() bool { return count < self.reader.followCount.Load() })
 }
 
 func (self *testOldRunWorld) wantRequests(want int) {
@@ -181,7 +178,8 @@ func TestSessionOldRunEndsWhileARequestWaits(t *testing.T) {
 			world.mark(&harnessActMark{Act: NewId(), State: "a later version's"})
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
+			t.Log(c.name)
 			world := newTestOldRunWorld(t)
 			world.takeOver()
 			world.ask(testActTo)
@@ -216,7 +214,7 @@ func TestSessionOldRunEndsWhileARequestWaits(t *testing.T) {
 			world.ask("carol@example.test")
 			world.wantSent(2, "nothing is unknown any more")
 			world.wantRequests(requestCount)
-		})
+		}()
 	}
 }
 
@@ -272,7 +270,8 @@ func TestSessionOldRunEndsBeforeARestart(t *testing.T) {
 func TestSessionOldRunEndsAfterThePersonDecided(t *testing.T) {
 	const hasNoResult = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
 	for _, hasDecided := range []bool{true, false} {
-		t.Run(map[bool]string{true: "decided", false: "not asked yet"}[hasDecided], func(t *testing.T) {
+		func() {
+			t.Log(map[bool]string{true: "decided", false: "not asked yet"}[hasDecided])
 			world := newTestOldRunWorld(t)
 			action := world.approval.mailAction(testActTo)
 			sha256 := action.PayloadSha256()
@@ -299,7 +298,7 @@ func TestSessionOldRunEndsAfterThePersonDecided(t *testing.T) {
 				world.wantSent(sent, "the old run did it")
 			}
 			world.wantRequests(requestCount)
-		})
+		}()
 	}
 }
 
@@ -317,11 +316,8 @@ func TestSessionOldRunOfARevokedDevice(t *testing.T) {
 	world.wantSent(0, "nobody has decided")
 	isRevoked.Store(true)
 	world.router.script(harnessTextCall("It went out."))
-	evsTestAwait(t, "the standing grant counts again", func() bool {
-		world.clock.Advance(world.harness.settings.SessionClaimRenewAfter)
-		time.Sleep(5 * time.Millisecond)
-		return world.sent() == 1
-	})
+	testAwaitSteps(t, "the standing grant counts again", world.clock, world.harness.settings.SessionClaimRenewAfter,
+		func() bool { return world.sent() == 1 })
 	world.awaitResolved(first.ApprovalId(), HarnessApprovalOutdated)
 	world.wantRequests(1)
 }

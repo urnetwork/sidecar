@@ -33,7 +33,8 @@ func newTestSessionSwitch(t *testing.T) (*testSessionHarnessHost, sidecar.Harnes
 // The new run doesn't start: the session is free again at once, for a second try and for the device that had it.
 func TestSessionSwitchTriesAgain(t *testing.T) {
 	for _, isLeft := range []bool{true, false} {
-		t.Run(map[bool]string{true: "the person leaves", false: "the run can't start"}[isLeft], func(t *testing.T) {
+		func() {
+			t.Log(map[bool]string{true: "the person leaves", false: "the run can't start"}[isLeft])
 			_, agent, phone, session := newTestSessionSwitch(t)
 			spec := &sidecar.SessionContinueSpec{RunId: agent.Run().Id()}
 			ctx, leave := context.WithCancel(t.Context())
@@ -67,7 +68,7 @@ func TestSessionSwitchTriesAgain(t *testing.T) {
 				t.Fatal("no agent")
 			}
 			phone.prompt(taken, "Where were we?")
-		})
+		}()
 	}
 }
 

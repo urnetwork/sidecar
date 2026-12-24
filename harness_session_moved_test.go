@@ -150,7 +150,8 @@ func TestSessionKilledThenSwitched(t *testing.T) {
 // Started again while the other device still starts its run. It goes on there, or that device gives the session back.
 func TestSessionKilledWhileSwitching(t *testing.T) {
 	for _, stands := range []bool{true, false} {
-		t.Run(map[bool]string{true: "it goes on there", false: "it is given back"}[stands], func(t *testing.T) {
+		func() {
+			t.Log(map[bool]string{true: "it goes on there", false: "it is given back"}[stands])
 			app := newTestKilledApp(t)
 			taken := app.take(t)
 			harness, opened, err := app.start(t)
@@ -159,13 +160,13 @@ func TestSessionKilledWhileSwitching(t *testing.T) {
 			}
 			if stands {
 				taken.release()
-				app.await(t, "the end of the run", func() bool { return !app.isRegistered() })
+				testAwaitSteps(t, "the end of the run", app.clock, app.first.settings.SessionClaimAskAgainAfter, func() bool { return !app.isRegistered() })
 				app.wantEnded(t, harness, taken.claim.Holder)
 				return
 			}
 			taken.passOn(false)
 			var agent *harnessAgent
-			app.await(t, "the agent", func() bool {
+			testAwaitSteps(t, "the agent", app.clock, app.first.settings.SessionClaimAskAgainAfter, func() bool {
 				agent, _ = harness.agentOf(app.agentId)
 				return agent != nil
 			})
@@ -175,7 +176,7 @@ func TestSessionKilledWhileSwitching(t *testing.T) {
 			if !agent.lease.live() || len(app.world.router.made()) != 2 || len(app.movedTo(t)) != 0 {
 				t.Fatal("the session didn't go on here")
 			}
-		})
+		}()
 	}
 }
 
@@ -217,7 +218,8 @@ func TestSessionKilledAndLeftAsleep(t *testing.T) {
 		{name: "another device takes it just now", isTaken: true, want: ErrSessionClaimHeld},
 		{name: "offline", isOffline: true, want: ErrSessionClaimUnavailable},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
+			t.Log(c.name)
 			app := newTestKilledApp(t)
 			var taken *harnessSessionLease
 			if c.isTaken {
@@ -256,14 +258,15 @@ func TestSessionKilledAndLeftAsleep(t *testing.T) {
 			if sessionWriterAway(lease.prior, app.writer.world.signer.sidecarId, lease.claim.Holder) {
 				t.Fatal("this device counts as away")
 			}
-		})
+		}()
 	}
 }
 
 // Started again without a network, the app can't know who has the session: it opens the run and does nothing in it.
 func TestSessionKilledAndStartedOffline(t *testing.T) {
 	for _, isTaken := range []bool{false, true} {
-		t.Run(map[bool]string{false: "nobody took it", true: "it went on elsewhere"}[isTaken], func(t *testing.T) {
+		func() {
+			t.Log(map[bool]string{false: "nobody took it", true: "it went on elsewhere"}[isTaken])
 			app := newTestKilledApp(t)
 			holderId := Id{}
 			if isTaken {
@@ -290,18 +293,18 @@ func TestSessionKilledAndStartedOffline(t *testing.T) {
 
 			app.link.set(nil)
 			if isTaken {
-				app.await(t, "the end of the run", func() bool { return !app.isRegistered() })
+				app.await(t, "the end of the run", agent.lease, func() bool { return !app.isRegistered() })
 				agent.waitWorkClosed()
 				app.wantEnded(t, harness, holderId)
 				return
 			}
-			app.await(t, "the claim", agent.lease.live)
+			app.await(t, "the claim", agent.lease, agent.lease.live)
 			app.world.router.script(harnessTextCall("Here."))
 			harnessPromptIdle(t, agent, "And now?")
 			if len(app.world.router.made()) != 2 {
 				t.Fatal("no answer")
 			}
-		})
+		}()
 	}
 }
 
@@ -316,7 +319,7 @@ func TestSessionSwitchedFromAnOpenApp(t *testing.T) {
 	taken := app.take(t)
 	taken.release()
 	app.link.set(nil)
-	app.await(t, "the end of the run", func() bool { return !app.isRegistered() })
+	app.await(t, "the end of the run", opened[0].(*harnessAgent).lease, func() bool { return !app.isRegistered() })
 	opened[0].(*harnessAgent).waitWorkClosed()
 	app.wantEnded(t, harness, taken.claim.Holder)
 }
@@ -340,7 +343,7 @@ func TestSessionKilledStartsNothingUnasked(t *testing.T) {
 		t.Fatal("the agent's messages were taken before the device could ask")
 	}
 	app.link.set(nil)
-	app.await(t, "the messages", func() bool { return len(taken) != 0 })
+	app.await(t, "the messages", agent.lease, func() bool { return len(taken) != 0 })
 	if agent.lease.isUnasked() || len(taken) != 1 {
 		t.Fatalf("taken %d times", len(taken))
 	}

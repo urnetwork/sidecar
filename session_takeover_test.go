@@ -7,6 +7,7 @@ package sidecar_test
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -168,14 +169,16 @@ func (self *testSessionActHost) ask(agent sidecar.HarnessAgent, text string) {
 // The agent's model has been told text, and the agent is idle again.
 func (self *testSessionActHost) awaitHeard(agent sidecar.HarnessAgent, text string) {
 	self.t.Helper()
-	deadline := time.Now().Add(sidecar.ScaledForTest(20 * time.Second))
+	late := time.After(sidecar.ScaledForTest(20 * time.Second))
 	for !slices.ContainsFunc(self.router.made(), func(request *sidecar.InferRequest) bool {
 		return slices.ContainsFunc(testSessionContinueTexts(request), func(said string) bool { return strings.Contains(said, text) })
 	}) {
-		if deadline.Before(time.Now()) {
+		select {
+		case <-late:
 			self.t.Fatalf("the agent never hears: %s", text)
+		default:
+			runtime.Gosched()
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	if err := agent.WaitForIdle(self.t.Context()); err != nil {
 		self.t.Fatal(err)

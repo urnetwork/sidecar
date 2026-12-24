@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 )
 
 // Switch on one device over a real claim, for the external tests of it (session_switch_test.go).
@@ -52,22 +51,21 @@ func NewSwitchForTest(t *testing.T, continues *SessionContinue, runId Id) *Switc
 // Whether the session went on on the new device, as the old one reads it. It is free where it didn't.
 func (self *SwitchForTest) WentOn() bool {
 	self.t.Helper()
-	deadline := time.Now().Add(ScaledForTest(20 * time.Second))
-	for {
+	wentOn := false
+	// the new device passes it on beside its new run
+	evsTestAwait(self.t, "whether the session went on", func() bool {
 		lease, err := self.oldOne.resume(self.t.Context(), self.runId, false)
 		if err == nil {
 			lease.release()
-			return false
-		}
-		if errors.Is(err, ErrSessionMoved) {
 			return true
 		}
-		// the new device passes it on beside its new run
-		if !errors.Is(err, ErrSessionClaimHeld) || deadline.Before(time.Now()) {
+		wentOn = errors.Is(err, ErrSessionMoved)
+		if !wentOn && !errors.Is(err, ErrSessionClaimHeld) {
 			self.t.Fatal(err)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return wentOn
+	})
+	return wentOn
 }
 
 // No run starts on harness until restore.

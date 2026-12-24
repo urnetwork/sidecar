@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func newTestRestingAgent(t *testing.T, tools map[string]*HarnessToolSpec) (*test
 func (self *testOfflineSession) rests(t *testing.T, agent *harnessAgent) time.Duration {
 	t.Helper()
 	from := self.clock.Now()
-	self.await(t, "the session is given up", agent.lease.isResting)
+	self.await(t, "the session is given up", agent.lease, agent.lease.isResting)
 	return self.clock.Now().Sub(from)
 }
 
@@ -86,7 +87,8 @@ func TestSessionAtRestIsFree(t *testing.T) {
 // Another device went on with the session meanwhile: the prompt isn't taken, its end names that device, and nothing of it is in the record.
 func TestSessionAtRestIsTaken(t *testing.T) {
 	for _, stands := range []bool{true, false} {
-		t.Run(map[bool]string{true: "it went on there", false: "it is given back"}[stands], func(t *testing.T) {
+		func() {
+			t.Log(map[bool]string{true: "it went on there", false: "it is given back"}[stands])
 			session, world, agent := newTestRestingAgent(t, nil)
 			session.rests(t, agent)
 			taken, err := session.second.acquire(t.Context(), session.runId)
@@ -124,7 +126,7 @@ func TestSessionAtRestIsTaken(t *testing.T) {
 			}
 			taken.passOn(false)
 			var again *harnessAgent
-			session.await(t, "the agent", func() bool {
+			testAwaitSteps(t, "the agent", session.clock, session.first.settings.SessionClaimAskAgainAfter, func() bool {
 				again, _ = agent.harness.agentOf(agent.id)
 				return again != nil && again != agent
 			})
@@ -132,7 +134,7 @@ func TestSessionAtRestIsTaken(t *testing.T) {
 			if reason, _ := testPromptEnd(t, again, "What I typed."); reason != HarnessStopEnded {
 				t.Fatalf("the second try ended with %q", reason)
 			}
-		})
+		}()
 	}
 }
 
@@ -151,13 +153,13 @@ func TestSessionAtWorkKeepsItsClaim(t *testing.T) {
 	session, world, agent := newTestRestingAgent(t, map[string]*HarnessToolSpec{spec.Name: spec})
 	keeps := func(when string) {
 		t.Helper()
-		for range 300 {
-			session.clock.Advance(time.Second)
+		end := session.clock.Now().Add(5 * time.Minute)
+		session.await(t, "five minutes: "+when, agent.lease, func() bool {
 			if agent.lease.isResting() {
 				t.Fatalf("given up: %s", when)
 			}
-			time.Sleep(time.Millisecond)
-		}
+			return !session.clock.Now().Before(end)
+		})
 		if !agent.lease.live() {
 			t.Fatalf("not renewed: %s", when)
 		}
@@ -212,7 +214,8 @@ func (self *testScreen) Foreground() bool { return false }
 // The answer to the giving up is lost, before the vault had it or after. The session is this device's still, or its own to take again.
 func TestSessionGivenUpWithoutAnAnswer(t *testing.T) {
 	for _, isWritten := range []bool{true, false} {
-		t.Run(map[bool]string{true: "written", false: "not written"}[isWritten], func(t *testing.T) {
+		func() {
+			t.Log(map[bool]string{true: "written", false: "not written"}[isWritten])
 			session, world, agent := newTestRestingAgent(t, nil)
 			session.link.set(func(request *http.Request) (*http.Response, error) {
 				if request.Method == http.MethodGet || !isWritten {
@@ -232,11 +235,11 @@ func TestSessionGivenUpWithoutAnAnswer(t *testing.T) {
 				t.Fatalf("offline the prompt ended with %q", reason)
 			}
 			session.link.set(nil)
-			session.await(t, "the claim", agent.lease.live)
+			session.await(t, "the claim", agent.lease, agent.lease.live)
 			if reason, _ := testPromptEnd(t, agent, "And now?"); reason != HarnessStopEnded {
 				t.Fatalf("online the prompt ended with %q", reason)
 			}
-		})
+		}()
 	}
 }
 
@@ -273,7 +276,9 @@ func TestSessionGivenUpAsAPromptBegins(t *testing.T) {
 		rested := make(chan struct{})
 		go func() {
 			defer close(rested)
-			time.Sleep(time.Duration(i%8) * 100 * time.Microsecond)
+			for range i % 8 * 200 {
+				runtime.Gosched()
+			}
 			agent.lease.rest(context.WithoutCancel(t.Context()))
 		}()
 		if reason, _ := testPromptEnd(t, agent, "Hello again."); reason != HarnessStopEnded {
@@ -296,6 +301,6 @@ func TestSessionAtRestGoesOnOffline(t *testing.T) {
 		t.Fatalf("the prompt ended with %q", reason)
 	}
 	session.link.set(nil)
-	session.await(t, "the claim", agent.lease.live)
+	session.await(t, "the claim", agent.lease, agent.lease.live)
 	session.rests(t, agent)
 }
