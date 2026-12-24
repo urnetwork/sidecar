@@ -96,7 +96,7 @@ func newGkmReformResumeTest(t *testing.T) *gkmReformResumeTest {
 	test := &gkmReformResumeTest{
 		t:          t,
 		world:      world,
-		evsClock:   &evsReseedReformClock{FakeClock: world.clock},
+		evsClock:   newEvsReseedReformClock(world.clock),
 		deletionId: sidecar.NewId().Bytes(),
 	}
 	// the owner's RepoDelete, inside its restore window, in every device's state; then the site is lost
