@@ -1877,6 +1877,39 @@ func (self *GkmGroupClient) followLateAsk(repoId Id, since time.Time, now time.T
 	})
 }
 
+// After gkm answered that it has no placement of a repo the verified state holds, the repo is synced again, as
+// UnplacedRetryInterval says. The creator's delivery hints this device once, and a gkm that still keeps its 404 then has
+// nothing for it, so without this the device would hold no key of the repo until the hourly resync. One follow-up runs a
+// repo at a time, and none without hints attached, where the caller's syncs ask.
+func (self *GkmGroupClient) followUnplaced(repoId Id) {
+	ctx := func() context.Context {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.hintsCtx
+	}()
+	if ctx == nil || self.settings.UnplacedRetryInterval <= 0 {
+		return
+	}
+	self.hintTask(ctx, "unplaced", repoId, func() {
+		for delay := self.settings.UnplacedRetryInterval; delay < self.settings.ResyncInterval; delay *= 2 {
+			if self.wait(ctx, delay) != nil {
+				return
+			}
+			var unplaced bool
+			if !self.runHintItem(ctx, func() {
+				if _, err := self.repoPins(repoId); !errors.Is(err, ErrGkmKeyMissing) {
+					return
+				}
+				err := self.SyncRepo(ctx, repoId)
+				self.logFlowError("unplaced repo", err)
+				unplaced = IsGkmStatus(err, http.StatusNotFound)
+			}) || !unplaced {
+				return
+			}
+		}
+	})
+}
+
 // Logs what a hint's flow ended with. A wait is the expected end of a flow whose turn has not come.
 func (self *GkmGroupClient) logFlowError(flow string, err error) {
 	if err != nil && self.log.V(1).Enabled() {

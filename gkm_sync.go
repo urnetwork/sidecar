@@ -166,7 +166,8 @@ func (self *GkmGroupClient) SyncRepo(ctx context.Context, repoId Id) error {
 		}
 		return manager.answerLateInFlow(ctx)
 	}
-	if err := manager.takeGenerationsInFlow(ctx, state); err != nil && !errors.Is(err, ErrGkmKeyMissing) {
+	// a repo gkm has no placement of has no epochs to follow either
+	if err := manager.takeGenerationsInFlow(ctx, state); err != nil && (!errors.Is(err, ErrGkmKeyMissing) || IsGkmStatus(err, http.StatusNotFound)) {
 		return err
 	}
 	if err := manager.syncEpochsInFlow(ctx, state); err != nil {
