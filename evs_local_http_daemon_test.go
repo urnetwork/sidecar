@@ -132,6 +132,46 @@ func TestDaemonGitHttpCertificateIsTheDevicesForTheAddress(t *testing.T) {
 	}
 }
 
+// Off loopback a handshake ends on TLS 1.3 and X25519MLKEM768 or not at all, whatever else a client offers.
+func TestDaemonGitHttpTakesPostQuantumTlsAlone(t *testing.T) {
+	started := startTestDaemon(t, nil)
+	front := started.daemon.GitHttp()
+	running, _ := newTlsTestSidecar(t, newTlsTestClock())
+	receiver := newEvsTestReceiver(t, newEvsTestPublisher(t))
+	front.keep(running, receiver.mounts)
+	for _, c := range []struct {
+		name   string
+		client *tls.Config
+		served bool
+	}{
+		{name: "a client with ML-KEM", client: &tls.Config{}, served: true},
+		{name: "a client whose TLS has X25519 and the P curves", client: &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}}},
+		{name: "a client of TLS 1.2", client: &tls.Config{MaxVersion: tls.VersionTLS12}},
+	} {
+		func() {
+			near, far := net.Pipe()
+			defer near.Close()
+			defer far.Close()
+			served := make(chan error, 1)
+			go func() {
+				defer far.Close()
+				served <- tls.Server(&testGitHttpConn{Conn: far, local: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 10), Port: 17000}}, front.tlsConfig()).HandshakeContext(t.Context())
+			}()
+			// the certificate is the device's own, which a pin stands for
+			c.client.InsecureSkipVerify = true
+			client := tls.Client(near, c.client)
+			err := client.HandshakeContext(t.Context())
+			near.Close()
+			if serverErr := <-served; (err == nil) != c.served || c.served && serverErr != nil {
+				t.Errorf("%s: %v, and the front %v", c.name, err, serverErr)
+			}
+			if state := client.ConnectionState(); c.served && (state.Version != tls.VersionTLS13 || state.CurveID != tls.X25519MLKEM768) {
+				t.Errorf("%s: TLS %x on %v", c.name, state.Version, state.CurveID)
+			}
+		}()
+	}
+}
+
 // A connection that arrived at local.
 type testGitHttpConn struct {
 	net.Conn
