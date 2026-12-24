@@ -92,7 +92,7 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, stri
 		status.LatestFrom = time.UnixMilli(fromMs).UTC()
 	}
 	if self.args.Uncovered != nil && !searchRootCompanion(snapshot.manifest.Root) {
-		status.Uncovered = self.args.Uncovered(repoId, refId, snapshot.Pin().Version)
+		status.Uncovered = self.args.Uncovered(repoId, refId, snapshot.Pin().Version) + snapshot.Unindexed(refId)
 	}
 	for _, file := range snapshot.manifest.Files {
 		if file.Partition.All && file.State == SearchManifestHeld {

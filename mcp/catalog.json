@@ -7837,6 +7837,9 @@
               "text": {
                 "type": "string"
               },
+              "errors": {
+                "type": "string"
+              },
               "exit_code": {
                 "type": "integer"
               },

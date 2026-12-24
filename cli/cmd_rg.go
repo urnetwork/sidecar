@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -45,16 +46,21 @@ func runUrRg(ctx context.Context, cli *urCli, args []string) int {
 		fmt.Fprintln(cli.stderr, err)
 		return 2
 	}
-	if cli.stdoutIsTerminal != nil && cli.stdoutIsTerminal() {
-		for line := range strings.SplitAfterSeq(result.Text, "\n") {
+	print := func(out io.Writer, printed string, terminal bool) {
+		if !terminal {
+			fmt.Fprint(out, printed)
+			return
+		}
+		for line := range strings.SplitAfterSeq(printed, "\n") {
 			text, newline := strings.CutSuffix(line, "\n")
-			fmt.Fprint(cli.stdout, urSearchSafe(text))
+			fmt.Fprint(out, urSearchSafe(text))
 			if newline {
-				fmt.Fprintln(cli.stdout)
+				fmt.Fprintln(out)
 			}
 		}
-	} else {
-		fmt.Fprint(cli.stdout, result.Text)
 	}
+	print(cli.stdout, result.Text, cli.stdoutIsTerminal != nil && cli.stdoutIsTerminal())
+	// names in a diagnostic are a repo's own bytes, and stderr is a terminal more often than not
+	print(cli.stderr, result.Errors, true)
 	return result.ExitCode
 }

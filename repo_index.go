@@ -11,7 +11,9 @@
 //	upkeep     a desktop's and the daemon's: the schedule's merges, roll-ups and backfills (indexer_search.go) of every
 //	           general repo it writes, a git repo's ur/index or a file-mode repo's own index, soon after a hint that the
 //	           repo moved, once BackfillAge has passed, and every LookInterval. A phone runs merges and roll-ups while it
-//	           charges on Wi-Fi, and no backfill
+//	           charges on Wi-Fi, and no backfill but, where no indexer serves the repo, the drops'
+//	drops      a DROP of a file-mode ref has what the index still holds of its versions taken out (evs_index_drop.go):
+//	           in the DROP's own push by a signer that holds the index (BindSearchWrites), else by the upkeep, 10 min on
 //	not        outside §19.11's format2 gate; with the index off; an inbox; a repo with prefix rules, whose finds read no
 //	           partition; a tag, whose names nobody asks for; and a branch laid over another's tip, which holds its own
 //	           changes alone, so no index of it could give all its names
@@ -112,6 +114,8 @@ type repoIndexRepo struct {
 	// When the repo is looked at next, and the versions its refs' hints named as it was last.
 	lookAt time.Time
 	hinted uint64
+	// The drops of the repo's file ref whose rewrite this process has seen done.
+	drops *indexDropBackfill
 }
 
 // The index host of a device. See the file header.
@@ -175,7 +179,7 @@ func (self *repoIndexHost) repoWithLock(repoId Id) (*repoIndexRepo, error) {
 	if err != nil {
 		return nil, err
 	}
-	repo := &repoIndexRepo{journal: journal, lookAt: self.startedAt.Add(max(0, self.settings.StartWait))}
+	repo := &repoIndexRepo{journal: journal, drops: indexNewDropBackfill(nil), lookAt: self.startedAt.Add(max(0, self.settings.StartWait))}
 	self.repos[repoId] = repo
 	return repo, nil
 }
@@ -640,10 +644,23 @@ func (self *repoIndexHost) upkeep(ctx context.Context, repoId Id) error {
 	for _, refId := range refIds {
 		contents = append(contents, build.content(refId))
 	}
+	drops, err := func() (*indexDropBackfill, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		repo, err := self.repoWithLock(repoId)
+		if err != nil {
+			return nil, err
+		}
+		return repo.drops, nil
+	}()
+	if err != nil {
+		return err
+	}
 	backfiller, err := indexNewBackfiller(&indexBackfillArgs{
 		store: build.store, repoId: repoId, refId: build.indexRefId, repoKind: protocol.RepoKind_REPO_KIND_GENERAL, companion: git,
 		isAdmin: build.isAdmin, format: build.format, settings: self.backfillSettings(), tables: indexLinkedTables(), clock: self.args.clock,
 		writer: build.writer, refKey: build.refKey, contents: contents, mayMerge: self.args.mayMerge(), padKey: build.padKey,
+		drops: drops,
 	})
 	if err != nil {
 		return err
@@ -666,6 +683,12 @@ func (self *repoIndexHost) upkeep(ctx context.Context, repoId Id) error {
 	errs := []error{}
 	for _, tick := range schedule.tick(ctx) {
 		errs = append(errs, tick.errs...)
+	}
+	if device == indexSearchDevicePhone && !self.args.indexerServes(repoId) {
+		// the network may have no other writer that would take an erased file's postings out (§11.14's drop row)
+		if _, err := backfiller.backfillDrops(ctx); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -773,6 +796,14 @@ func (self *repoIndexBuild) close() {
 	}
 }
 
+// The index at its head.
+func (self *repoIndexBuild) view(ctx context.Context) (*indexView, error) {
+	return indexLoadView(ctx, &indexViewArgs{
+		store: self.store, repoId: self.repo.repoId, refId: self.indexRefId, repoKind: protocol.RepoKind_REPO_KIND_GENERAL,
+		companion: self.store.companion, isAdmin: self.isAdmin, settings: self.format,
+	})
+}
+
 // The content of a ref of the repo, which knows a removed path by the names the index holds.
 func (self *repoIndexBuild) content(refId Id) *indexEvsContent {
 	for _, content := range self.contents {
@@ -781,10 +812,7 @@ func (self *repoIndexBuild) content(refId Id) *indexEvsContent {
 		}
 	}
 	content := newIndexEvsContent(self.repo, refId, func(ctx context.Context) ([]string, error) {
-		view, err := indexLoadView(ctx, &indexViewArgs{
-			store: self.store, repoId: self.repo.repoId, refId: self.indexRefId, repoKind: protocol.RepoKind_REPO_KIND_GENERAL,
-			companion: self.store.companion, isAdmin: self.isAdmin, settings: self.format,
-		})
+		view, err := self.view(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -801,6 +829,15 @@ func (self *repoIndexBuild) content(refId Id) *indexEvsContent {
 		slices.SortFunc(names, strings.Compare)
 		return names, nil
 	})
+	if !self.store.companion {
+		content.indexed = func(ctx context.Context) ([]string, error) {
+			view, err := self.view(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return indexViewPaths(ctx, view)
+		}
+	}
 	self.contents = append(self.contents, content)
 	return content
 }
@@ -858,22 +895,14 @@ func (self *Sidecar) bindRepoIndex(ctx context.Context, client *EvsClient) (func
 		repos: self.writtenGeneralRepos, admits: func() bool { return self.searchOf().writes.Load() },
 		committed: self.searchOf().local.commit,
 		mayMerge:  self.mayMergeIndexes,
-		desktop: func() bool {
-			conditions, _ := self.SearchConditions()
-			foreground, _ := self.SearchForeground()
-			return searchConditionsOf(conditions, foreground, self.settings.Search.RemoteServe).DaemonHost
-		},
+		desktop:   self.searchDaemonHost,
 		indexer: func() bool {
 			state, err := self.configState()
 			identity := self.currentIdentity()
 			return err == nil && identity != nil && repoIndexServesSearch != nil && repoIndexServesSearch(state, identity.SidecarId, services)
 		},
-		indexerServes: func(repoId Id) bool {
-			state, err := self.configState()
-			identity := self.currentIdentity()
-			return err == nil && identity != nil && len(state.SearchIndexersFor(identity.SidecarId, repoId, services)) != 0
-		},
-		search: self.settings.Search, settings: self.settings.RepoIndex, clock: self.clock, log: self.log,
+		indexerServes: func(repoId Id) bool { return self.searchIndexerServes(ctx, client, repoId) },
+		search:        self.settings.Search, settings: self.settings.RepoIndex, clock: self.clock, log: self.log,
 	})
 	if err != nil {
 		return nil, err
@@ -889,6 +918,33 @@ func (self *Sidecar) bindRepoIndex(ctx context.Context, client *EvsClient) (func
 		cancel()
 		<-host.done
 	}, nil
+}
+
+// Whether this device is a desktop's or a daemon's host.
+func (self *Sidecar) searchDaemonHost() bool {
+	conditions, _ := self.SearchConditions()
+	foreground, _ := self.SearchForeground()
+	return searchConditionsOf(conditions, foreground, self.settings.Search.RemoteServe).DaemonHost
+}
+
+// Whether an indexer serves the repo for search and writes it, so keeps its index (§11.14's runner row), by the
+// network's verified state. One that only reads the repo writes no index file.
+func (self *Sidecar) searchIndexerServes(ctx context.Context, client *EvsClient, repoId Id) bool {
+	state, err := self.configState()
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return false
+	}
+	writerIds := state.RepoWriters(repoId)
+	return slices.ContainsFunc(state.SearchIndexersFor(identity.SidecarId, repoId, ConfigIndexerServicesOpener(self.configRepoKeyAt(ctx, client))), func(indexerId Id) bool {
+		return slices.Contains(writerIds, indexerId)
+	})
+}
+
+// Whether this device holds the repo's index whole, so its DROP rewrites it (evs_index_drop.go): a daemon's host does,
+// and so does a device that no indexer serves the repo for, whose own searches download the index (§11.14).
+func (self *Sidecar) holdsSearchIndex(ctx context.Context, client *EvsClient, repoId Id) bool {
+	return self.searchDaemonHost() || !self.searchIndexerServes(ctx, client, repoId)
 }
 
 // The general repos this device's verified state lets it write, and whether there is such a state.

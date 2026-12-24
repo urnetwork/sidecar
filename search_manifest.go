@@ -132,6 +132,15 @@ type SearchManifestContent struct {
 	// is not known (no reader given), which claims nothing.
 	IndexedThrough uint64
 	Rows           []*SearchManifestCoverage
+	// The pushes at or below the pin whose statements wrote no index file and that no row reaches: not yet searchable,
+	// ascending (search_unindexed.go).
+	Unindexed []*SearchManifestUnindexed
+}
+
+// One push of a content ref its writer left unindexed.
+type SearchManifestUnindexed struct {
+	Version uint64
+	Signer  Id
 }
 
 // A (version, chain) pair a round replayed: 7.2.6's pin check matches a coverage's pin against these.
@@ -283,9 +292,16 @@ type searchManifestRolledWire struct {
 
 // A content ref's coverage as stored.
 type searchManifestContentWire struct {
-	RefId          string                       `json:"ref_id"`
-	IndexedThrough uint64                       `json:"indexed_through,omitempty"`
-	Rows           []searchManifestCoverageWire `json:"rows,omitempty"`
+	RefId          string                        `json:"ref_id"`
+	IndexedThrough uint64                        `json:"indexed_through,omitempty"`
+	Rows           []searchManifestCoverageWire  `json:"rows,omitempty"`
+	Unindexed      []searchManifestUnindexedWire `json:"unindexed,omitempty"`
+}
+
+// One unindexed push, as stored.
+type searchManifestUnindexedWire struct {
+	Version uint64 `json:"version"`
+	Signer  string `json:"signer"`
 }
 
 // One writer's coverage row for a content ref, as stored.
@@ -474,6 +490,9 @@ func (self *SearchManifest) encode() ([]byte, error) {
 				Writer: hex.EncodeToString(row.Writer[:]), Version: row.Version, Horizon: row.Horizon,
 			})
 		}
+		for _, push := range content.Unindexed {
+			contentWire.Unindexed = append(contentWire.Unindexed, searchManifestUnindexedWire{Version: push.Version, Signer: hex.EncodeToString(push.Signer[:])})
+		}
 		wire.Content = append(wire.Content, contentWire)
 	}
 	for _, pair := range self.Pins {
@@ -536,6 +555,13 @@ func searchDecodeManifest(content []byte) (*SearchManifest, error) {
 				return nil, err
 			}
 			content.Rows = append(content.Rows, &SearchManifestCoverage{Writer: writer, Version: rowWire.Version, Horizon: rowWire.Horizon})
+		}
+		for _, pushWire := range contentWire.Unindexed {
+			signer, err := searchIdOfWire(pushWire.Signer)
+			if err != nil {
+				return nil, err
+			}
+			content.Unindexed = append(content.Unindexed, &SearchManifestUnindexed{Version: pushWire.Version, Signer: signer})
 		}
 		manifest.Content = append(manifest.Content, content)
 	}

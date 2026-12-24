@@ -672,7 +672,7 @@ func (self *DirectoryEvsCards) readStreamLogOnce(ctx context.Context, repo *EvsR
 		return nil, err
 	}
 	head := &EvsVerifiedHead{RepoId: repoId, RefId: refId, Head: &protocol.EvsHeadSummary{RefId: refId.Bytes()}, Version: through}
-	contents, err := self.pushPayloads(ctx, repo, head, walked)
+	contents, err := self.pushPayloads(ctx, repo, head, walked, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -915,8 +915,9 @@ func (self *DirectoryEvsCards) prefetchVersions(ctx context.Context, readResult 
 
 // Each walked statement's checked payload, in order: a one-part push's record read by push id ReadObjectCount to a
 // read, each held to its statement as a replaying reader holds it (§11.6's checks row), and a sealed push's parts as
-// EvsRepo.pushContentWalked reads them, its changes on disk (owner decision 815). The caller closes them.
-func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, head *EvsVerifiedHead, walked []*EvsVerifiedStatement) (read []*evsPushContent, err error) {
+// EvsRepo.pushContentWalked reads them, its changes on disk (owner decision 815). The caller closes them. With drops,
+// an entry version sent as zeros is Elided and held to one of them; with nil, on a ref that takes no DROP, refused.
+func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, head *EvsVerifiedHead, walked []*EvsVerifiedStatement, drops *evsRefDrops) (read []*evsPushContent, err error) {
 	payloads := make([]*evsPushContent, len(walked))
 	defer func() {
 		if err != nil {
@@ -926,7 +927,7 @@ func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, 
 	onePart := []int{}
 	for i, statement := range walked {
 		if 0 < statement.Statement.Push.GetPartCount() {
-			content, err := repo.pushContentWalked(ctx, head, statement)
+			content, err := repo.readPushContentWalked(ctx, head, statement, drops != nil)
 			if err != nil {
 				return nil, recordEvsRefusal(err)
 			}
@@ -936,7 +937,6 @@ func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, 
 		onePart = append(onePart, i)
 	}
 	count := max(1, self.settings.ReadObjectCount)
-	format2 := self.client.format2Reader() != nil
 	for start := 0; start < len(onePart); start += count {
 		batch := onePart[start:min(len(onePart), start+count)]
 		request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version}
@@ -968,37 +968,12 @@ func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, 
 				}
 				// the batch record as its place holds it, a re-seeded push's under the reseed type (QD-725); a format-2
 				// reader takes a format-2 record, its staged tail beside it, as EvsRepo.pushPayload reads one
-				var batchRecord *EvsBatchRecord
-				var tail *EvsBatchRecordTail
-				var err error
-				if format2 {
-					batchRecord, tail, err = ParseEvsBatchRecordFormat2(record)
-				} else {
-					batchRecord, err = ParseEvsBatchRecord(record)
-				}
-				if err != nil || (batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED) {
+				batchRecord, tail, err := repo.parseReadBatchRecord(record)
+				if err != nil {
 					return fmt.Errorf("%w: a push record that is not one push's", ErrEvsEntryRefused)
 				}
-				statementBytes, payloadBytes, err := ParseEvsPushRecordBody(batchRecord.Body)
-				if err != nil || !bytes.Equal(statementBytes, statement.Statement.Bytes) {
-					return fmt.Errorf("%w: a push record of another statement", ErrEvsEntryRefused)
-				}
-				var payload *EvsCheckedPayload
-				if format2 {
-					if payload, err = EvsCheckStoredPayload(statement.Statement, payloadBytes); err != nil {
-						return err
-					}
-					if tail != nil && len(tail.Staged) != 0 {
-						segments, err := tail.StagedSegments()
-						if err != nil {
-							return err
-						}
-						if payload.Staged, err = evsMatchStaged(statement.Statement.Push, payload.NewObjects, segments); err != nil {
-							return err
-						}
-					}
-				} else if payload, err = EvsCheckRecordPayload(statement.Statement, payloadBytes); err != nil {
-					// as evs keeps it, with no slot body: keys come from slot reads alone (QD-806)
+				payload, err := repo.checkReadPushPayload(statement.Statement, batchRecord, tail, drops != nil)
+				if err != nil {
 					return err
 				}
 				payloads[i] = &evsPushContent{Payload: payload}
@@ -1007,6 +982,13 @@ func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, 
 		}()
 		if err != nil {
 			return nil, err
+		}
+	}
+	if drops != nil {
+		for i, statement := range walked {
+			if err := drops.hold(ctx, statement, payloads[i].EachChange); err != nil {
+				return nil, recordEvsRefusal(err)
+			}
 		}
 	}
 	return payloads, nil
@@ -1430,7 +1412,7 @@ func (self *DirectoryEvsCards) readCardsOnce(ctx context.Context, repo *EvsRepo,
 		return nil, err
 	}
 	head := &EvsVerifiedHead{RepoId: repoId, RefId: refId, Head: reply.head, Version: headVersion, Chain: headChain}
-	contents, err := self.pushPayloads(ctx, repo, head, walked)
+	contents, err := self.pushPayloads(ctx, repo, head, walked, newEvsRefDrops(repo, head))
 	if err != nil {
 		return nil, err
 	}
@@ -1493,6 +1475,10 @@ func (self *DirectoryEvsCards) cardFiles(ctx context.Context, read *directoryEvs
 		// decision 815)
 		deltas := newEvsChangeDepthSorter(self.client.args.Store, read.readResult.objects.blobBudget())
 		err := contents[i].EachChange(func(change *EvsCheckedChange) error {
+			if change.Elided {
+				// a drop took this version of a card
+				return nil
+			}
 			_, delta, err := cardChangeOf(change)
 			if err != nil || !delta {
 				return err
@@ -1513,6 +1499,9 @@ func (self *DirectoryEvsCards) cardFiles(ctx context.Context, read *directoryEvs
 			return nil, err
 		}
 		err = contents[i].EachChange(func(change *EvsCheckedChange) error {
+			if change.Elided {
+				return nil
+			}
 			fileChange, delta, err := cardChangeOf(change)
 			if err != nil || delta {
 				return err

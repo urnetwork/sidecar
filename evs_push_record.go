@@ -48,7 +48,7 @@ func (self *EvsRepo) pushContent(ctx context.Context, head *EvsVerifiedHead, sta
 	if statement.Statement.Push.GetPartCount() == 0 {
 		return self.pushPayload(ctx, head, statement)
 	}
-	return self.pushParts(ctx, head, statement, nil)
+	return self.pushParts(ctx, head, statement, nil, false)
 }
 
 // A push's checked payload as a replaying reader walks it (owner decision 815's answer on a push's decoded changes:
@@ -100,8 +100,13 @@ func evsChangesWalk(changes []*EvsCheckedChange) evsChangeWalk {
 
 // pushContent's record and checks, its changes walked rather than held (evsPushContent), which the caller closes.
 func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
+	return self.readPushContentWalked(ctx, head, statement, false)
+}
+
+// pushContentWalked, its entry versions as evsPayloadCheck.elided says.
+func (self *EvsRepo) readPushContentWalked(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, elided bool) (*evsPushContent, error) {
 	if statement.Statement.Push.GetPartCount() == 0 {
-		payload, err := self.pushPayload(ctx, head, statement)
+		payload, err := self.readPushPayload(ctx, head, statement, elided)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +115,7 @@ func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHea
 	// the read's blobs and the changes' share one budget (owner decision 815)
 	budget := self.client.newBlobBudget()
 	spool := newEvsChangeSpool(self.client.args.Store, budget)
-	payload, err := self.pushPartsWithin(ctx, head, statement, spool, budget)
+	payload, err := self.pushPartsWithin(ctx, head, statement, spool, budget, elided)
 	if err != nil {
 		spool.close()
 		return nil, err
@@ -121,14 +126,7 @@ func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHea
 // pushContentWalked for a caller that takes no entry version of the push, only its paths or its sealed metadata: an
 // entry version the store withholds, dropped since, does not fail it (evsPayloadCheck.elided).
 func (self *EvsRepo) pushContentElided(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
-	if statement.Statement.Push.GetPartCount() != 0 {
-		return self.pushContentWalked(ctx, head, statement)
-	}
-	payload, err := self.readPushPayload(ctx, head, statement, true)
-	if err != nil {
-		return nil, err
-	}
-	return &evsPushContent{Payload: payload}, nil
+	return self.readPushContentWalked(ctx, head, statement, true)
 }
 
 // A sealed push's parts read in rounds and checked a part at a time, its changes to spool, nil for the payload's
@@ -136,14 +134,17 @@ func (self *EvsRepo) pushContentElided(ctx context.Context, head *EvsVerifiedHea
 // the push as it comes, a part evs did not serve answers missing once every round is read, and only then what the
 // seal found. A part is taken from the round that asked for it; one a reply carries unasked is held to the statement
 // and not used.
-func (self *EvsRepo) pushParts(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool) (*EvsCheckedPayload, error) {
-	return self.pushPartsWithin(ctx, head, statement, spool, self.client.newBlobBudget())
+func (self *EvsRepo) pushParts(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, elided bool) (*EvsCheckedPayload, error) {
+	return self.pushPartsWithin(ctx, head, statement, spool, self.client.newBlobBudget(), elided)
 }
 
 // pushParts, the rounds' replies in budget.
-func (self *EvsRepo) pushPartsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget) (*EvsCheckedPayload, error) {
+func (self *EvsRepo) pushPartsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget, elided bool) (*EvsCheckedPayload, error) {
 	push := statement.Statement.Push
 	check, checkErr := self.readSealChecker(statement.Statement, spool)
+	if checkErr == nil {
+		check.elided = elided
+	}
 	// a count the settings leave non-positive reads a part a round
 	partCount := uint64(push.GetPartCount())
 	readCount := min(uint64(max(1, self.client.settings.PushPartReadCount)), partCount)

@@ -5198,7 +5198,7 @@ A request from a p that fails E3 outright (not an admitted, untagged, non-epheme
 
 App hosts only. A remote-mode Sidecar and a browser Worker never ask (§18.7). A search with filters past 768 B encoded stays on the device (QD-215). The mode is §18.4's: on, own, off, per device and network, in §5.9's non-derived search state with the notice answers.
 
-**State the asker keeps.** Per indexer d, in memory: `online_until` (set to now + RemoteOnlineTimeout by a HelloResult or Pong that arrives within 3 s of its request, and by every valid page); `answered_at` (the last valid page); `skip_until`; `dropped` (auth failed: until d's row or designation changes in the config, §11.14's auth row); the times of its mismatches in the last RemoteMismatchInterval; per (d, R) `refused_until`. Per indexer in `search.state` (§5.9, non-derived, kept through eviction): `served[d][R]`, the last time d served R, kept RemoteServedTimeout; `distrust_until`. Per network there: the mode and `ack[member]`. None of it names a query.
+**State the asker keeps.** Per indexer d, in memory: `online_until` (set to now + RemoteOnlineTimeout by a HelloResult or Pong that arrives within 3 s of its request, and by every valid page); `answered_at` (the last valid page); `skip_until`; `dropped` (auth failed: until d's admission changes in the config, or, where only bit 0 was missing, until that Hello ends, §11.14's auth row); the times of its mismatches in the last RemoteMismatchInterval; per (d, R) `refused_until`. Per indexer in `search.state` (§5.9, non-derived, kept through eviction): `served[d][R]`, the last time d served R, kept RemoteServedTimeout; `distrust_until`. Per network there: the mode and `ack[member]`. None of it names a query.
 
 **A repo's states in a search.**
 
@@ -5307,8 +5307,10 @@ the leg fails when
   an envelope Error                 RESOURCE_EXHAUSTED: skip_until = now + max(retry_after_ms,
                                     RemoteSkipTimeout). Any other: the skip below
   the Hello before it               d's identity binding does not verify, or its HelloResult lacks bit 0:
-                                    §11.14's auth row: an alarm for the first, and d is dropped until its
-                                    admission or designation changes
+                                    §11.14's auth row: an alarm for either, and d is dropped until its
+                                    admission changes or, where only bit 0 was missing, until the Hello that
+                                    lacked it stands no more: an updated d is asked again, and one that still
+                                    lacks it is dropped again with no second alarm
   status INVALID or UNSUPPORTED_VERSION, a reply that is no reply, a coverage that breaks the rule above
   status CURSOR_EXPIRED             once a search: the leg is reopened (below); the second time it fails
   what failing does                 skip_until[d] = now + RemoteSkipTimeout unless set later above; the leg
@@ -8803,6 +8805,14 @@ records    in any range of a push's or part's record that evs serves, by path, b
            bytes of each such entry version are sent as zeros of the same length. Offsets, lengths and frames
            stay valid, every other entry version keeps its hash, and a reader that finds an entry version all
            zero under a path it holds as dropped raises no alarm (EVS2-M10-22's replay over an elided part)
+           A reader of whole records (an export, a mirror and its check, a storage status, a cards read) goes on
+           past such an entry version only where a DROP of the ref, after the push and not cancelled, lists the
+           change by its epoch, token path and version, found in the walk or in the ref's log from the push on,
+           never in evs's table, which forgets an ended drop. The version is the change's base plus one; a
+           creation names no base, so the head its push read plus one stands for it. Of a push in parts the part
+           holding zeros no longer hashes to parts_sha256, which alone is then not checked: the change list, every
+           other entry version and every section still hash to the statement's own fields. An export writes the
+           drop's stub, 100644 where the replay holds no mode for the path. Zeros no DROP covers refuse the record
 ```
 
 evs applies `records` to each entry version of the record it serves that holds a kind-2 locator, by `DropOf`; a record with no inline record costs nothing. evs's `refused` report stays unsigned and only lets a reader show content still stored.

@@ -66,13 +66,14 @@ func (self *EvsRepo) StorageStatus(ctx context.Context, refName []byte) (*EvsSto
 		versioning uint32
 	}
 	paths := map[string]*pathBytes{}
+	drops := newEvsRefDrops(self, head)
 	for _, statement := range head.Statements {
 		push := statement.Statement.Push
 		if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE) != 0 {
 			paths = map[string]*pathBytes{}
 			continue
 		}
-		payload, err := self.pushContent(ctx, head, statement)
+		payload, err := self.pushContentDropped(ctx, head, statement, drops)
 		if err != nil {
 			return nil, err
 		}
@@ -80,6 +81,10 @@ func (self *EvsRepo) StorageStatus(ctx context.Context, refName []byte) (*EvsSto
 			key := fmt.Sprint(max(1, push.GetPathEpoch()), "/", string(change.TokenPath.Bytes()))
 			if !change.WritesEntry() {
 				delete(paths, key)
+				continue
+			}
+			if change.Elided {
+				// a drop took it: its bytes are gone, and count for nothing
 				continue
 			}
 			entry := &protocol.EvsEntryVersion{}

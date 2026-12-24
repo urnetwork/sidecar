@@ -29,7 +29,8 @@
 //	           evs takes them beside the written lineages, each a rewrite of a standing index file within Padmé of the
 //	           length it replaces, naming the head's index_epoch (QD-1078; evsservice/check_drop.go), but an evs from
 //	           before that answer takes no change a written lineage does not name, so a push whose rewrites evs
-//	           refuses 409 DROP_BOUNDARY goes again without them too; no hook is set until SEARCH's composition sets one
+//	           refuses 409 DROP_BOUNDARY goes again without them too. SEARCH's composition sets the hook
+//	           (BindSearchWrites)
 //	quota      a DROP carrying index rewrites that evs refuses for an upload, with a QuotaRefusal at the storage limit
 //	           or while spent (QD-1088) or with 507 CLUSTER_FULL on a metadata cluster at §19.9's cohort limit, which
 //	           takes only what the storage limit accepts (D-OPS-22; QD-1099), at the upload or at the push, goes again
