@@ -3711,7 +3711,12 @@ companion git-mode refs hold no versionless file (11.7) and record-class streams
           repo's are indexed on one shared file-mode ref, ur/index (<root> = i1), by companion pushes (commit path,
           below); a document's key names its ref, so one root serves every branch and stream of the repo
 settings  <root>/settings, a versioned IndexSettings (files and format, below); a version counts only if one of
-          the repo's admins (§8.8) signed it, else devices alarm and use the newest version an admin signed; absent,
+          the repo's admins (§8.8) signed it, else devices alarm and use the newest version an admin signed,
+          however many versions or removals other writers wrote over it, only an admin's removal ending the
+          settings; a read goes at most EvsSettings.HistoryVersionCount versions down (1,000), the next going on
+          below them, and until one reaches an admin's version or the path's first the index is off and
+          `ur evs index status` says settings_unread, a device never taking the defaults for it; an admin's
+          version that doesn't read as settings is passed over with index_malformed; absent,
           the index is on, with 30-day windows; `ur evs index on|off|window <days>` writes every root's settings in
           a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
