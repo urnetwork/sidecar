@@ -63,6 +63,13 @@ func bindTestUrRecoveryCode(t *testing.T, ctx context.Context, engines *enginene
 // Regression test for ur unlock, which answered done and never took the pass once the first network was back, since ur was
 // open again then.
 func TestEachNetworkOfALostKeyComesBackByItsOwnWay(t *testing.T) {
+	t.Run("the pass after a wrong one", func(t *testing.T) { testNetworksOfALostKey(t, false) })
+	t.Run("no pass is taken for a while", func(t *testing.T) { testNetworksOfALostKey(t, true) })
+}
+
+// Networks whose key is lost: one comes back by its code, one by the pass that the key had, or not, where wrong passes used
+// up the tries, and nothing brings the third back.
+func testNetworksOfALostKey(t *testing.T, limited bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*urTestTimeout)
 	defer cancel()
 	net := sidecartest.NewNet(ctx, nil)
@@ -170,20 +177,28 @@ func TestEachNetworkOfALostKeyComesBackByItsOwnWay(t *testing.T) {
 	}
 
 	// ur unlock names the one it can open, and only that one. Wrong passes are on the count of every unlock.
-	for range 2 {
+	wrongCount := 1
+	if limited {
+		wrongCount = 2
+	}
+	for range wrongCount {
 		if said := unlock(urExitFailed, "another pass"); !strings.Contains(said, byPass.String()) || strings.Contains(said, gone.String()) ||
 			strings.Contains(said, byCode.String()) || !strings.Contains(said, sidecar.ErrSidecarPassRefused.Error()) {
 			t.Errorf("ur unlock said %q", said)
 		}
 	}
-	if said := unlock(urExitFailed, pass); !strings.Contains(said, sidecar.ErrSidecarPassLimited.Error()) {
-		t.Errorf("after two wrong passes ur unlock said %q", said)
+	if limited {
+		if said := unlock(urExitFailed, pass); !strings.Contains(said, sidecar.ErrSidecarPassLimited.Error()) {
+			t.Errorf("after two wrong passes ur unlock said %q", said)
+		}
+		if waitMs := requireLost("wrong passes", []sidecar.Id{byPass}, byPass, gone); waitMs <= 0 {
+			t.Error("the status says nothing of the wait")
+		}
+		return
 	}
-	waitMs := requireLost("wrong passes", []sidecar.Id{byPass}, byPass, gone)
-	if waitMs <= 0 {
-		t.Fatal("the status says nothing of the wait")
+	if waitMs := requireLost("one wrong pass", []sidecar.Id{byPass}, byPass, gone); waitMs != 0 {
+		t.Errorf("the status says to wait %d ms after one wrong pass", waitMs)
 	}
-	net.Clock().Advance(time.Duration(waitMs+1) * time.Millisecond)
 	unlock(urExitOk, pass)
 	requireBack(byPass)
 	requireBack(byCode)
