@@ -196,3 +196,19 @@ func TestHarnessRestartKeepsTheOriginalCheckout(t *testing.T) {
 		t.Fatalf("the end of a run without its original checkout came to %+v, %+v", agent.amplifier.checks, end)
 	}
 }
+
+// A run that a message starts, with no prompt of its person before it, is held to the tests that stood then.
+func TestHarnessRunStartedByAMessagePinsItsTests(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	if _, err := agent.workspace.WriteFile("base_test.go", []byte("package p")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		testPinsWake(t, world, agent)
+		testPinsWrite(t, agent, "base_test.go", "package q")
+		if checks := agent.deliveryChecks(t.Context(), "Wrote base_test.go."); checks.status != "failed" || !strings.Contains(checks.detail, "An original test changed") {
+			t.Fatalf("the changed test came to %+v", checks)
+		}
+	}
+}
