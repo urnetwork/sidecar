@@ -132,7 +132,7 @@ func TestLoginStandsWithoutTheUnlockForACode(t *testing.T) {
 	target.unlockRefused = sidecar.PersonUnlockNotSetUp
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {}, nil
 	}
 	words, _, _ := testRecoveryBindCode(t)

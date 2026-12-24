@@ -312,7 +312,14 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 		switch {
 		case network.Reason == string(sidecar.SidecarReasonNetworkDeleted):
 			findings = append(findings, urDoctorFailure("This network's account was deleted. Run ur erase to erase what this computer keeps of it."))
-		case network.Reason == "keystore_lost" || network.Reason == "parent_lost" || network.State == "unenrolled":
+		case network.LostPassOpens:
+			findings = append(findings, urDoctorFailure("This computer lost its keys to a network. Run ur unlock: the pass you had then opens it."))
+		case network.Reason == string(sidecar.SidecarReasonKeystoreLost):
+			findings = append(findings, urDoctorFailure("This computer lost its keys to a network. Run ur keychain recover with your recovery code, or ur keychain start-over without it."))
+		case network.State == "unenrolled" && 0 < len(network.KeptDevices):
+			findings = append(findings, urDoctorFailure("This computer started over in network "+network.NetworkId.String()+" and isn't in it yet. Run ur login --network="+
+				network.NetworkId.String()+", or ur keychain start-over --undo to bring the old device back."))
+		case network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This network needs enrollment. Run ur setup."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
 			line := osKeyStoreWaitLine(osKeyStoreKind(status.KeyStore), osKeyStoreWait(status.KeyStoreWait), status.PassOpens)
