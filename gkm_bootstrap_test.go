@@ -9,6 +9,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/hpke"
 	"errors"
 	"net/http"
@@ -132,6 +133,89 @@ func TestDraftGroupResumesWithTheSameIdAndKeyAfterAKill(t *testing.T) {
 	if held, err := a.client.DraftGroup(world.ctx, world.createArgs()); err != nil || held.GroupId() != drafted.GroupId() ||
 		!bytes.Equal(held.Commitment(), drafted.Commitment()) || held.Auth().GetVersion() != tip.Pin().GetVersion() {
 		t.Errorf("a draft once the group stands: %v", err)
+	}
+}
+
+// The device that makes a repo's key wraps it to nobody, itself included. A client of its own beside the first, whose
+// records are apart as a migration's are, opens that generation by the key the first one's hold, and by no other key.
+func TestAClientWithRecordsOfItsOwnOpensTheKeyItsDeviceMade(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	a := world.flows[world.a]
+	formed, err := a.client.CreateGroup(world.ctx, world.createArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherWorld := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	other, err := otherWorld.flows[otherWorld.a].client.CreateGroup(otherWorld.ctx, otherWorld.createArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		heldKey func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey
+		opens   bool
+	}{
+		{name: "no key elsewhere"},
+		{name: "none of this repo's", heldKey: func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey { return nil }},
+		{name: "another repo's key", heldKey: func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey { return other }},
+		{name: "the key it made", opens: true, heldKey: func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey {
+			if repoId != world.repoId || generation != 1 {
+				t.Errorf("asked for generation %d of %s", generation, repoId)
+			}
+			return formed
+		}},
+	} {
+		client, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+			SidecarId: a.id, Api: a.api, Sign: a.signer.Sign, Secrets: newGkmFakeSecrets(), HeldKey: c.heldKey, Clock: world.clock,
+			ReaderPrivateKey: func(keySha256 []byte) (hpke.PrivateKey, error) { return nil, sidecar.ErrGkmKeyMissing },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.AuthAdvanced(world.log.Tip())
+		key, err := client.CurrentRepoKey(world.ctx, world.repoId)
+		switch {
+		case !c.opens && !errors.Is(err, sidecar.ErrGkmKeyMissing):
+			t.Errorf("%s: %v", c.name, err)
+		case c.opens && (err != nil || !bytes.Equal(key.TestCommitmentOfKey(), formed.TestCommitmentOfKey())):
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// A key's reader or writer behind a flow that waits on gkm ends with its own context, as a record's loop must when its
+// device closes while the lease of the same repo still asks for the first key.
+func TestAKeyWaitsForAnotherFlowOnlyWhileItsContextLasts(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	client := world.flows[world.a].client
+	defer client.TestHoldFlow(world.repoId)()
+	for _, c := range []struct {
+		name string
+		take func(ctx context.Context) (*sidecar.EvsRepoKey, error)
+	}{
+		{name: "the newest key", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) {
+			return client.CurrentRepoKey(ctx, world.repoId)
+		}},
+		{name: "a generation's key", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) { return client.RepoKey(ctx, world.repoId, 1) }},
+		{name: "a key to seal to", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) {
+			return client.EnsureWritable(ctx, world.repoId)
+		}},
+	} {
+		ctx, cancel := context.WithCancel(world.ctx)
+		ended := make(chan error, 1)
+		go func() {
+			_, err := c.take(ctx)
+			ended <- err
+		}()
+		cancel()
+		select {
+		case err := <-ended:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: %v", c.name, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: still waiting after its context ended", c.name)
+		}
 	}
 }
 

@@ -113,7 +113,7 @@ func TestMailSentPictureCountsAtLeastWhatAJpegTakes(t *testing.T) {
 			testMailSentScans(false, width, height, "\x01\x02\x03\x04")), true},
 		{"for a press in passes", join(testMailSentAdobe(2), testMailSentFrame(0xc2, width, height, "\x01\x02\x03\x04", 0x22, 0x11, 0x11, 0x22),
 			testMailSentScans(true, width, height, "\x01\x02\x03\x04")), true},
-		{"narrow and tall", join(testMailSentFrame(0xc2, 33, 20000, "\x01\x02\x03", 0x44, 0x44, 0x44), testMailSentScans(true, 33, 20000, "\x01\x02\x03")), true},
+		{"narrow and tall", join(testMailSentFrame(0xc2, 33, 20000, "\x01\x02\x03", 0x42, 0x42, 0x42), testMailSentScans(true, 33, 20000, "\x01\x02\x03")), true},
 		{"after a stray byte", join([]byte{0}, inPasses, passes), false},
 		{"after a filling byte", join([]byte{0xff}, inPasses, passes), true},
 		{"behind a marker of nothing", hidden(0x00), false},

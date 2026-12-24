@@ -66,7 +66,7 @@ func TestHarnessMemoryVaultVersions(t *testing.T) {
 			return clean, len(matches), nil
 		},
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
 	}
 	text, start, end := expandRedactTestText(t, "use «ghp_{alnum:36}»", 3)

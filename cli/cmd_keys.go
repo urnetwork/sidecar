@@ -14,8 +14,9 @@
 // with cause request, or with cause remove when a key holder left or lapsed since the generation before and none
 // covers it yet, which is the rotation the next write would have made anyway (DESIGN-DETAILS 6.2.5). The command
 // never chooses a cause. It prints the generation and its cause, never a key. A rotation is a writer's ordinary act,
-// as the one every 30 days is, so it takes no confirmation on the terminal; a device that may not rotate is refused
-// by the client. Files keep the keys they were written under until their next write after a remove generation, or
+// as the one every 30 days is, so nothing asks again on the terminal: the typed command is the person's yes, which a
+// process below an agent's harness can't give (owner decision 1171). A device that may not rotate is refused by the
+// client. Files keep the keys they were written under until their next write after a remove generation, or
 // until `ur evs rekey`.
 
 package main
@@ -137,7 +138,8 @@ func urKeysMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{
 		{
-			Name: urMethodKeysRotate,
+			Name:    urMethodKeysRotate,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urKeysRotateParams{}
 				if err := decodeUrParams(call, params); err != nil || params.RepoId == (sidecar.Id{}) {
@@ -161,7 +163,7 @@ func runUrKeysRotate(ctx context.Context, cli *urCli, options docopt.Opts) error
 		return fmt.Errorf("%q is no repo id", repoIdText)
 	}
 	reply := &urKeysRotateReply{}
-	if err := cli.callDaemon(ctx, urMethodKeysRotate, &urKeysRotateParams{RepoId: repoId}, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodKeysRotate, &urKeysRotateParams{RepoId: repoId}, true, reply); err != nil {
 		return err
 	}
 	cli.printf("repo %s: generation %d, cause %s\n", repoId, reply.Generation, reply.Cause)

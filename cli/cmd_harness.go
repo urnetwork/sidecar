@@ -208,7 +208,21 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if !view.person {
 		view.notice("no terminal: lines are read from stdin, as an unknown run's, which taints the run")
 	}
+	defer view.tellNotesNotStored()
 	return view.run(ctx, client)
+}
+
+// Says on stderr, as the view ends, that notes of the run aren't in the person's memory (decision 1189), where no terminal
+// showed the renderer's note of it. The exit code says nothing of it.
+func (self *urHarnessView) tellNotesNotStored() {
+	if self.renderer != nil && self.cli.stdoutIsTerminal() {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.notesNotStored != nil {
+		fmt.Fprintln(self.cli.stderr, "ur: "+self.notesNotStored.Text())
+	}
 }
 
 // One view of an agent: its input, its renderer or raw output, and what it tracks of the run.
@@ -240,6 +254,8 @@ type urHarnessView struct {
 	mailSummary *sidecar.HarnessMailSummary
 	// the model whose switch this view showed the cost of, which /model of it again takes
 	pendingModel string
+	// what the last prompt's end left out of the person's memory, nil for nothing
+	notesNotStored *sidecar.HarnessNotesNotStored
 }
 
 // /model's switch (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29): the first /model of a name shows what the switch
@@ -487,6 +503,11 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 		return
 	case sidecar.HarnessEventAgentEnd:
 		self.showQuestionDecisions(event)
+		if event.Enclave == "" {
+			self.stateLock.Lock()
+			self.notesNotStored = event.NotesNotStored()
+			self.stateLock.Unlock()
+		}
 	case sidecar.HarnessEventAgentStart:
 		self.stateLock.Lock()
 		self.running = true

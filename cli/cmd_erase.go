@@ -8,6 +8,9 @@
 // network.erase_unenrolled is the app's too, for a network this computer is not in: a login that was cut off may have
 // left its keys. It ends no network this computer is in.
 //
+// What isn't saved of the network's sessions goes with it, so network.unsaved_work counts them, and ur erase and an app's
+// page say it before the person confirms (owner decisions 1177, 1181). A count that couldn't be made is said too.
+//
 // ur logout is the act for an account that stands. The folders a person opened from the network's repos are theirs and
 // stay in either case.
 
@@ -17,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/docopt/docopt-go"
@@ -27,6 +32,7 @@ import (
 const (
 	urMethodErase           = "network.erase"
 	urMethodEraseUnenrolled = "network.erase_unenrolled"
+	urMethodUnsavedWork     = "network.unsaved_work"
 )
 
 // How long an erase waits for the network's Sidecar to end, after the daemon's own CloseTimeout for it.
@@ -51,6 +57,10 @@ type urEraseParams struct {
 	DeletedNetworkId *sidecar.Id `json:"deleted_network_id,omitempty"`
 }
 
+type urUnsavedWorkParams struct {
+	Network string `json:"network,omitempty"`
+}
+
 type urEraseUnenrolledParams struct {
 	DeletedNetworkId sidecar.Id `json:"deleted_network_id"`
 }
@@ -63,6 +73,8 @@ type urEraseTarget interface {
 	erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, peerPid int) error
 	// Erases what a login that was cut off left of a network this computer is not in.
 	eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, peerPid int) error
+	// The sessions whose unsaved work would go with networkId.
+	unsavedWork(ctx context.Context, networkId sidecar.Id) (*sidecar.SidecarUnsavedWork, error)
 }
 
 func urEraseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
@@ -96,6 +108,15 @@ func urEraseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return nil, errors.New("network.erase_unenrolled takes the id the account's deletion named")
 			}
 			return nil, networks.eraseUnenrolled(ctx, params.DeletedNetworkId, int(call.Hello.PeerPid))
+		},
+	}, {
+		Name:    urMethodUnsavedWork,
+		Network: true,
+		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if err := decodeUrParams(call, &urUnsavedWorkParams{}); err != nil {
+				return nil, errors.New("network.unsaved_work takes a network")
+			}
+			return networks.unsavedWork(ctx, call.NetworkId)
 		},
 	}}
 }
@@ -143,11 +164,59 @@ func (self *urDaemonNetwork) eraseUnenrolled(ctx context.Context, deletedNetwork
 	if err != nil {
 		return err
 	}
-	return waiting.EraseDeletedNetwork(ctx, deletedNetworkId, sidecar.SidecarActConfirmed, waiting.HarnessAncestor(ctx, peerPid))
+	return waiting.EraseDeletedNetwork(ctx, deletedNetworkId, sidecar.SidecarActConfirmed, self.eraseUnderHarness(ctx, peerPid))
+}
+
+// Whether peerPid runs under a harness of any hosted network's runs. The Sidecar that waits for a login has no runs, and
+// would call every caller one. True too for a caller the daemon can't name.
+func (self *urDaemonNetwork) eraseUnderHarness(ctx context.Context, peerPid int) bool {
+	return peerPid <= 0 || slices.ContainsFunc(self.hosted(), func(hosted sidecar.DaemonNetwork) bool {
+		return hosted.Sidecar.HarnessAncestor(ctx, peerPid)
+	})
+}
+
+// See urEraseTarget.
+func (self *urDaemonNetwork) unsavedWork(ctx context.Context, networkId sidecar.Id) (*sidecar.SidecarUnsavedWork, error) {
+	running, ok := self.daemon.SidecarForNetwork(networkId)
+	if !ok {
+		return nil, fmt.Errorf("no sidecar runs for network %s", networkId)
+	}
+	work, err := running.UnsavedWork(ctx)
+	if err != nil {
+		// a path may be in the error
+		return nil, errors.New("whether sessions here have unsaved work couldn't be read")
+	}
+	return work, nil
+}
+
+// What a person reads before they confirm, "" where every session's work is saved.
+func urUnsavedWorkWords(work *sidecar.SidecarUnsavedWork, err error) string {
+	if err != nil {
+		return "Your agents' sessions here couldn't be checked for unsaved work. If they have any, it goes too."
+	}
+	words := []string{}
+	add := func(count int, one string, more string) {
+		switch {
+		case count == 1:
+			words = append(words, one)
+		case 1 < count:
+			words = append(words, fmt.Sprintf(more, count))
+		}
+	}
+	add(work.SessionCount, "1 session here has work that isn't saved anywhere else. It goes too.",
+		"%d sessions here have work that isn't saved anywhere else. It goes too.")
+	add(work.UnreadCount, "1 session here couldn't be checked for unsaved work. If it has any, it goes too.",
+		"%d sessions here couldn't be checked for unsaved work. If they have any, it goes too.")
+	return strings.Join(words, " ")
 }
 
 func runUrErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network, _ := options.String("--network")
+	work := &sidecar.SidecarUnsavedWork{}
+	err := cli.callDaemon(ctx, urMethodUnsavedWork, &urUnsavedWorkParams{Network: network}, false, work)
+	if words := urUnsavedWorkWords(work, err); words != "" {
+		cli.printf("%s\n", words)
+	}
 	confirmed, err := confirmOnTty(cli, "erase everything this computer keeps of the deleted account's network, for good? An exported copy can't be opened afterwards.")
 	if err != nil {
 		return err

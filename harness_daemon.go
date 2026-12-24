@@ -950,7 +950,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		},
 	}
 	methods = append(methods, HarnessWorkDaemonMethods(&HarnessWorkDaemonArgs{Harness: source.harness, Person: person})...)
-	return append(methods, threadDaemonMethods(source)...)
+	return append(append(methods, threadDaemonMethods(source)...), keptDaemonMethods(source)...)
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

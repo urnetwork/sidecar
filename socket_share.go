@@ -67,7 +67,8 @@ import (
 	"time"
 )
 
-// The control methods ur share calls (§5.8), each a reading: §9.9 names the commands and not the methods.
+// The control methods ur share calls (§5.8), each a reading: §9.9 names the commands and not the methods. A share hands
+// a file out, so adding one needs the person's own yes (owner decision 1171).
 const (
 	// ur share add
 	DaemonMethodShareAdd = "share.add"
@@ -1270,6 +1271,7 @@ func (self *DaemonSockets) shareMethods() []*DaemonMethod {
 		{
 			Name:    DaemonMethodShareAdd,
 			Network: true,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonShareAddParams{}
 				if err := decodeDaemonSocketParams(call, params); err != nil {

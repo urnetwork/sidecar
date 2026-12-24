@@ -27,6 +27,11 @@ type EnclaveDeploymentCheck func(context.Context, *ComputeCaller, EnclaveBrokerC
 // All inputs must come from the installation, never an HTTP caller.
 // The immutable charge source is independent of admission evidence.
 type ComputeEnclaveInstallation struct {
+	// The newest verified policy. Given with no Authority, the engine fills the four below with its own
+	// (enclave_authority.go): what a deployment gives, which opens nothing until the provider is enabled and gated, its
+	// credentials stand and the policy pins its host, chip and images.
+	Policy func() *sidecar.ComputePolicy
+
 	Authority   EnclaveBrokerAuthority
 	Attribution EnclaveFirstIntervalAttribution
 	// A blank deployment or missing check cannot authorize a new room.
@@ -47,7 +52,8 @@ type enclaveBrokerInstallation struct {
 // The C3 group never gates unrelated services. Independent link checks
 // protect both the adapter inputs and the routes that use that adapter.
 func (engine *ComputeEngine) enclaveHostReady(installation *ComputeEnclaveInstallation) bool {
-	return installation != nil && installation.Authority != nil && installation.Attribution != nil && engine.deps.AuthState != nil &&
+	return installation != nil && (installation.Policy != nil && installation.Authority == nil || installation.Authority != nil && installation.Attribution != nil) &&
+		engine.deps.AuthState != nil &&
 		engine.GroupLinked(ComputeMigrationGroupC1) && engine.GroupLinked(ComputeMigrationGroupC2) && engine.GroupLinked(ComputeMigrationGroupC3) &&
 		engine.host.Redis != nil
 }
@@ -73,6 +79,30 @@ func enclaveDeploymentCopy(settings *CathedralEnclaveProviderSettings) *Cathedra
 		clone.Formats = &formats
 	}
 	return &clone
+}
+
+// The installation with the engine's own authority over the policy where it gives only that. Reads nothing.
+func (engine *ComputeEngine) completedEnclaveInstallation(installation *ComputeEnclaveInstallation) *ComputeEnclaveInstallation {
+	if installation == nil || installation.Policy == nil || installation.Authority != nil || !engine.enclaveHostReady(installation) {
+		return installation
+	}
+	settings := engine.settings.Broker
+	if settings == nil {
+		settings = DefaultComputeBrokerSettings()
+	}
+	store := NewEnclaveStore(engine.Env())
+	authority := &enclavePolicyAuthority{engine: engine, policy: installation.Policy, settings: settings,
+		records: &enclaveAuthorityDbRecords{engine: engine, settings: settings, store: store}, spend: computeBudgetRaiseConfigState}
+	completed := *installation
+	completed.Authority = authority
+	completed.Attribution = store.Attribution
+	completed.AuthorizeDeployment = authority.authorizeDeployment
+	completed.Cathedral = enclaveDeploymentCopy(installation.Cathedral)
+	if completed.Cathedral == nil {
+		completed.Cathedral = DefaultCathedralEnclaveProviderSettings()
+	}
+	completed.Cathedral.Placement = authority.placement
+	return &completed
 }
 
 // A missing installation disables only the C3 handlers. Construction
@@ -136,7 +166,11 @@ func (self *enclaveBrokerInstallation) accepts(ctx context.Context, request *Enc
 		return false
 	}
 	provider, err := engine.providers.Enabled(ctx, ComputeProviderIdCathedral)
-	if err != nil || provider != self.provider || !enclaveImageConfigured(self.provider.settings, request.Spec) {
+	if err != nil || provider != self.provider {
+		return false
+	}
+	deployment, err := self.provider.deployment()
+	if err != nil || !enclaveImageConfigured(deployment, request.Spec) {
 		return false
 	}
 	catalog, err := provider.Catalog(ctx)
@@ -275,7 +309,10 @@ func (self *enclaveBrokerInstallation) permits(ctx context.Context, caller *Comp
 	if launch == nil {
 		return true
 	}
-	deployment := self.provider.settings
+	deployment, err := self.provider.deployment()
+	if err != nil {
+		return false
+	}
 	b, err := sidecar.ParseEnclaveBootstrap(launch.Bootstrap, self.formats)
 	hash := sidecar.EnclaveBootstrapSha256(launch.Bootstrap)
 	if err != nil || b.GetRole() != launch.Role || !bytes.Equal(hash[:], launch.BootstrapSha256) ||

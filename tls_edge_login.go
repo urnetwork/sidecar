@@ -9,7 +9,9 @@
 //	          __Host-ur-pre (HttpOnly, Secure, SameSite=Lax, PreLoginLifetime) and bound to the audience it began
 //	          under where that is accounts or invited, the state kept pending here; 302 to <issuer>/oauth/authorize
 //	          with client_id and redirect_uri the origin's, scope openid, the nonce, the state and the S256
-//	          challenge, which is all the issuer accepts for an origin (TEAM-M5-01); under invited each of the
+//	          challenge, which is all the issuer accepts for an origin (TEAM-M5-01); at an endpoint whose paths have
+//	          audiences of their own, a program share host, the path's as ur_audience, members or accounts, which only
+//	          asks: the issuer gives the narrower of it and the network's setting; under invited each of the
 //	          endpoint's invites as a ur_invite, TlsInviteHash's of the origin and the email, sorted, at most
 //	          InviteMaxCount, an endpoint holding more signing no one in (503); where the endpoint's visitors pay,
 //	          its mode as ur_visitor_pays, ask or required (QD-1712); and prompt=consent where the front asks for
@@ -24,6 +26,8 @@
 //	                    member's required user id (QD-2171), network_name where the issuer names one
 //	          accounts, invited  network_id the visitor's own network, whichever it is, sub the visitor's user,
 //	                    network_name that network's, and ur_client_id the client that signed in where it names one
+//	          paths with audiences of their own  the token's signed ur_audience is the one the path the visitor began
+//	                    at takes now, whatever was asked, or the login is refused
 //	          the token response's charge_grant, where it carries one, is kept in the session for the charge binds
 //	          (tls_charge_bind.go) within ChargeGrantMaxByteCount, and a longer or malformed one is dropped and
 //	          counted (chargeGrantDropCount); then __Host-ur-session (HttpOnly, Secure, SameSite=Lax, 12 h), in parts
@@ -85,6 +89,11 @@ const (
 	// The authorize request's statement of the endpoint's visitors-pay mode, ask or required, left out for off
 	// (QD-1712, which the issuer's track T55 reads by the same name).
 	tlsEdgeLoginVisitorPaysParameter = "ur_visitor_pays"
+	// The authorize request's audience of the path the visitor began at, where the endpoint's paths have their own, and
+	// the ID token's claim of the audience it was made for. The words are the issuer's.
+	tlsEdgeLoginAudienceParameter = "ur_audience"
+	tlsEdgeLoginAudienceMembers   = "members"
+	tlsEdgeLoginAudienceAccounts  = "accounts"
 	// OpenID Connect's prompt, whose consent has the issuer ask again though a remembered sign-in covers the request.
 	tlsEdgeLoginPromptParameter = "prompt"
 	tlsEdgeLoginPromptConsent   = "consent"
@@ -139,6 +148,14 @@ func tlsEdgeLoginPreBinding(audience protocol.AclAudience, inviteDigest [tlsInvi
 	return ""
 }
 
+// The word ur_audience says for a path's audience, members or accounts.
+func tlsEdgeLoginPathAudience(audience protocol.AclAudience) string {
+	if audience == protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS {
+		return tlsEdgeLoginAudienceAccounts
+	}
+	return tlsEdgeLoginAudienceMembers
+}
+
 // A login against issuerUrl, through client or a client of its own.
 func newTlsEdgeLogin(front *TlsFront, issuerUrl string, client *http.Client) *tlsEdgeLogin {
 	if client == nil {
@@ -185,6 +202,15 @@ func tlsEdgeLoginReturnPath(r *http.Request, maxByteCount int) string {
 	return returnPath
 }
 
+// The decoded path of a return path, "/" for one that does not parse.
+func tlsEdgeLoginPathOf(returnPath string) string {
+	parsed, err := url.ParseRequestURI(returnPath)
+	if err != nil {
+		return "/"
+	}
+	return parsed.Path
+}
+
 // Sends a navigation of grant's endpoint to the issuer (see the file header): one with no counted session on a
 // required route, or a signed-in visitor's whose charge grant needs another sign-in, askConsent where the issuer must
 // ask for accept_charge again (prompt=consent).
@@ -195,6 +221,9 @@ func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *Tl
 	}
 	now := self.front.clock.Now()
 	origin := tlsEdgeLoginOrigin(conn)
+	returnPath := tlsEdgeLoginReturnPath(r, self.front.settings.ReturnPathMaxByteCount)
+	// the path the callback will read the audience of again
+	grant, paths := self.front.pathGrant(grant, tlsEdgeLoginPathOf(returnPath))
 	inviteHashes := []string{}
 	inviteDigest := [tlsInviteDigestByteCount]byte{}
 	if grant.Audience == protocol.AclAudience_ACL_AUDIENCE_INVITED {
@@ -212,7 +241,7 @@ func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *Tl
 	}
 	preLogin := &tlsPreLogin{
 		expireTime: now.Add(self.front.settings.PreLoginLifetime),
-		returnPath: tlsEdgeLoginReturnPath(r, self.front.settings.ReturnPathMaxByteCount),
+		returnPath: returnPath,
 	}
 	for _, random := range [][]byte{preLogin.state[:], preLogin.nonce[:], preLogin.verifier[:]} {
 		if _, err := cryptorand.Read(random); err != nil {
@@ -243,6 +272,9 @@ func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *Tl
 	}
 	if 0 < len(inviteHashes) {
 		query[tlsEdgeLoginInviteParameter] = inviteHashes
+	}
+	if paths {
+		query.Set(tlsEdgeLoginAudienceParameter, tlsEdgeLoginPathAudience(grant.Audience))
 	}
 	if visitorPays := tlsEdgeLoginVisitorPays(grant.VisitorPays); visitorPays != "" {
 		query.Set(tlsEdgeLoginVisitorPaysParameter, visitorPays)
@@ -331,6 +363,10 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 		inviteDigest = tlsInviteListDigest(origin, self.front.endpointRules().Invites)
 	}
 	preLogin := self.front.sessions.openPreLogin(view.preLogin, origin, tlsEdgeLoginPreBinding(grant.Audience, inviteDigest), now)
+	if _, paths := self.front.pathGrant(grant, ""); paths && preLogin == nil {
+		// it began under either of the endpoint's audiences, and says which path at
+		preLogin = self.front.sessions.openPreLogin(view.preLogin, origin, tlsEdgeLoginPreBinding(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, inviteDigest), now)
+	}
 	query := r.URL.Query()
 	state := query.Get("state")
 	if preLogin == nil || subtle.ConstantTimeCompare([]byte(state), []byte(base64.RawURLEncoding.EncodeToString(preLogin.state[:]))) != 1 ||
@@ -356,6 +392,12 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 	}
 	claims, err := self.verify(r.Context(), answer.idToken, origin, base64.RawURLEncoding.EncodeToString(preLogin.nonce[:]), now)
 	if err != nil {
+		tlsHttpAnswer(w, http.StatusForbidden)
+		return
+	}
+	// the audience the path takes now, which the token must have been made for: never the one asked for or begun under
+	grant, paths := self.front.pathGrant(grant, tlsEdgeLoginPathOf(preLogin.returnPath))
+	if paths && claims.UrAudience != tlsEdgeLoginPathAudience(grant.Audience) {
 		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}
@@ -619,6 +661,8 @@ type tlsEdgeIdTokenClaims struct {
 	UrUserId string `json:"ur_user_id"`
 	// accounts and invited: the client that signed in, absent for none
 	UrClientId string `json:"ur_client_id"`
+	// an endpoint whose paths have audiences of their own: the audience the token was made for, members or accounts
+	UrAudience string `json:"ur_audience"`
 }
 
 // The ID token's claims, once its signature and every claim but those the audience reads check out for origin and

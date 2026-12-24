@@ -10,8 +10,8 @@
 //
 //	forked     P is a projection the spender knows forked (AD3), checked first
 //	signer     d's signer resolves to the identity key P holds for signer_id on every channel, a sidecar's and never a
-//	           presence key's (D-MCP-43): device, a sidecar other than s; harness and auto, s's own; presence, any
-//	           sidecar, s included
+//	           presence key's (D-MCP-43): device, a sidecar other than s; harness, auto and unlock, s's own; presence,
+//	           any sidecar, s included
 //	signature  d verifies over its bytes as received, never a re-marshal (§6.9, SIGNED_APPROVAL_DECISION, purpose
 //	           approval), the identity key's double signature first; for presence, then the countersignature beside it
 //	           of the presence key its evidence's key_id names, registered to d.approver_member_id and live at P, over
@@ -29,6 +29,8 @@
 //	auto       channel 4's own rules (approval_compute_auto.go): d at version 3; a at version 5 of kinds 23 to 27,
 //	           field 70 saying basis taint and naming no rule, no requests rule naming it. That its request was filed
 //	           tainted (TS1) is spend step 3's, where the daemon holds the request (AD4 keeps it out of this input)
+//	unlock     channel 6's own rules (approval_unlock.go): d at version 5 of one use; a an act that does not last; s an
+//	           approval-capable device of the approver; never one of several decisions nor under a k above 1
 //	requester  d.requester_sidecar_id = s (AD1)
 //	payload    d.payload_sha256 = SHA-256(a as stored), and d's selection one a's events take
 //	           (CheckApprovalDecisionSelection: DESIGN-COMPUTE §23.9's kind 25)
@@ -126,6 +128,9 @@ const (
 	// version 5 of kinds 23 to 27 with field 70's basis taint and no rule, or one a requests rule names; no request it
 	// binds that was filed tainted; at a server gate; or one of several decisions or of a k above 1.
 	SpendRefusalAuto SpendRefusalCode = "auto"
+	// A channel-6 decision outside channel unlock's rules (approval_unlock.go): not at version 5 or of more than one
+	// use, on an action that lasts, or one of several decisions or of a k above 1.
+	SpendRefusalUnlock SpendRefusalCode = "unlock"
 )
 
 // One refusal: its code and what did not hold, ids and positions only (I-13).
@@ -215,6 +220,9 @@ func Spendable(decision *StoredApprovalDecision, input *SpendInput, state SpendS
 	if refusal := spendAutoAlone([]*StoredApprovalDecision{decision}, rule); refusal != nil {
 		return refusal
 	}
+	if refusal := spendUnlockAlone([]*StoredApprovalDecision{decision}, rule); refusal != nil {
+		return refusal
+	}
 	if refusal := spendUnderRuleAt(decision, rule, input.Action, state); refusal != nil {
 		return refusal
 	}
@@ -297,6 +305,9 @@ func spendableLocalSet(decisions []*StoredApprovalDecision, input *SpendInput, s
 	}
 	// an automatic decision is never one of a k: it spends alone, under a k of 1 (DESIGN-COMPUTE §16.6)
 	if refusal := spendAutoAlone(decisions, rule); refusal != nil {
+		return nil, refusal
+	}
+	if refusal := spendUnlockAlone(decisions, rule); refusal != nil {
 		return nil, refusal
 	}
 	for _, decision := range decisions {
@@ -406,6 +417,13 @@ func spendDecisionAt(decision *StoredApprovalDecision, input *SpendInput, state 
 		if refusal := spendAutoRules(decision, input.Action); refusal != nil {
 			return refusal
 		}
+	case ApprovalChannelUnlock:
+		if !state.ApprovalCapable(signerId, approver) {
+			return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s is no approval-capable device of member %s", signerId, approver))
+		}
+		if refusal := spendUnlockRules(decision, signerId, input.Action, input.Spender); refusal != nil {
+			return refusal
+		}
 	}
 
 	if recordIdOf(body.GetRequesterSidecarId()) != input.Spender {
@@ -470,6 +488,12 @@ func spendUnderRuleWithBasis(decision *StoredApprovalDecision, rule SpendRule, a
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO {
 		if !spendAutoEvidence(state, action) {
 			return spendRefuse(SpendRefusalEvidence, errors.New("the governing evidence list does not admit auto"))
+		}
+		return nil
+	}
+	if channel == ApprovalChannelUnlock {
+		if !spendUnlockEvidence(state, action, rule) {
+			return spendRefuse(SpendRefusalEvidence, errors.New("the governing evidence list does not admit unlock"))
 		}
 		return nil
 	}
@@ -551,7 +575,7 @@ func spendDecisionSignerAt(decision *StoredApprovalDecision, state SpendState, s
 	channel := protocol.ApprovalChannel(decision.Decision.GetChannel())
 	switch channel {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
-		protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, ApprovalChannelUnlock:
 	case ApprovalChannelStanding:
 		if standing == nil || !bytes.Equal(signed.GetSignerId(), standing.runner[:]) {
 			return Id{}, spendRefuse(SpendRefusalSigner, nil)

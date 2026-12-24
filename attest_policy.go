@@ -21,9 +21,10 @@
 // instants are integer unix milliseconds in _ms members, as compute-plan-disclosure-grace-start's since_ms (QD-1242)
 // names them; hashes and measurements are lowercase hex; a line §5.4 keys "per" something is an array of objects
 // carrying that key, so every member name is one this file declares. limited_use sits under direct, as §5.4 places it,
-// and lists every provider's models, TEE providers' with direct ones' (the plan's reading). Nothing here is
-// unknown-tolerant: a policy with a member this build does not know is refused whole, so a format change is a new
-// build before it is a new policy.
+// and lists every provider's models, TEE providers' with direct ones' (the plan's reading). A policy
+// with a member this build does not know is refused whole, so a format change is a new build before it is a new policy.
+// The one exception is a line under optional, which may only offer something and which a build from before it ignores
+// (attest_policy_optional.go).
 //
 // Devices render only text from the newest verified policy, never an event's, a tool's or a server's (D-ATTEST-7), so
 // the disclosure texts here are the only source CTRUST's registry reads.
@@ -161,7 +162,13 @@ type ComputePolicy struct {
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.
 	Revoked ComputePolicyRevoked `json:"revoked"`
+	// The lines a build from before them may ignore, each of which only offers something (attest_policy_optional.go).
+	Optional ComputePolicyOptionalLines `json:"optional,omitempty"`
 
+	// The enclaves line's pins by provider, as readEnclavePolicyLine read them.
+	enclaves map[string]*EnclavePolicyProvider
+	// The optional lines this build doesn't know or can't read.
+	ignoredOptional []string
 	// The bytes the signature covers, exactly as verified.
 	document []byte
 	// The armored SSHSIG over them.
@@ -659,6 +666,7 @@ func parseComputePolicy(document []byte, settings *AttestSettings) (*ComputePoli
 	if err := policy.check(settings); err != nil {
 		return nil, err
 	}
+	policy.readOptional(settings)
 	policy.document = bytes.Clone(document)
 	return policy, nil
 }
@@ -715,6 +723,12 @@ func (self *computePolicyJsonWalk) value(target reflect.Type, path string, depth
 	token, err := self.decoder.Token()
 	if err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
+	}
+	if target == computePolicyOptionalType {
+		if token != json.Delim('{') {
+			return computePolicyFormatError("%s is not an object", computePolicyPathName(path))
+		}
+		return self.optional(path, depth)
 	}
 	switch target.Kind() {
 	case reflect.Struct:

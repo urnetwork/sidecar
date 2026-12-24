@@ -267,12 +267,16 @@ type harnessParkedCall struct {
 	tier        string
 	dialog      *HarnessUiRequest
 	answer      *harnessDialogAnswer
-	view        HarnessParkedCall
-	agent       *harnessAgent
-	spec        *HarnessToolSpec
-	tool        HarnessTool
-	toolCall    *HarnessPiToolCall
-	human       *harnessHumanPrompt
+	// It waits for a yes to an outside repository, which the person may put on their list instead: a request that was
+	// withdrawn has the call made again, and the list says whether it runs (git_host_tool.go).
+	repositoryUse bool
+	withdrawn     bool
+	view          HarnessParkedCall
+	agent         *harnessAgent
+	spec          *HarnessToolSpec
+	tool          HarnessTool
+	toolCall      *HarnessPiToolCall
+	human         *harnessHumanPrompt
 }
 
 // Every agent's parked calls.
@@ -400,6 +404,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		enclaveLaunch: call.enclaveLaunch,
 		file:          parked.File,
 		background:    call.job != nil && call.job.background,
+		repositoryUse: parked.Kind == SidecarActionGitRepositoryUse,
 		pending:       pending, cancel: cancel,
 		view: HarnessParkedCall{Later: call.timer != nil, Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn, Need: need, NeedOf: needOf,
@@ -529,6 +534,13 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			if status.State == ApprovalStatusCancelled && self.droppedElsewhere(entry) {
 				return
 			}
+			if status.State == ApprovalStatusCancelled && entry.repositoryUse {
+				entry.repositoryUse, entry.withdrawn = false, true
+				if self.remake(ctx, entry) {
+					return
+				}
+				continue
+			}
 			self.settle(ctx, entry, HarnessParkedDenied, fmt.Sprintf("the person %s it, so it did not run", status.State))
 			return
 		case ApprovalStatusExpired:
@@ -590,6 +602,12 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		refused = "the editor released the file, but the write was refused: "
 		succeeded = "the editor released the file and the checked write ran: "
 	}
+	withdrawn := entry.withdrawn
+	entry.withdrawn = false
+	if withdrawn {
+		refused = "its request was withdrawn, and the call was refused at its check: "
+		succeeded = "its request was withdrawn, and the call was made again: "
+	}
 
 	claim := entry.agent.workspaceRef.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
 	release := func() { entry.agent.workspaceRef.keyQueue.release(claim) }
@@ -642,7 +660,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	previousAnswer := entry.answer
 	call.dialogAnswer = previousAnswer
 	entry.answer = nil
-	if entry.view.ApprovalId != (Id{}) {
+	if entry.view.ApprovalId != (Id{}) && !withdrawn {
 		call.announcedApprovals = []Id{entry.view.ApprovalId}
 	}
 	// Fresh authority and version checks still precede job admission. Keep a
@@ -734,6 +752,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		// its action is not what the person approved: a new request, showing what changed
 		waitingOn := harnessParkedWaitingOn(self.harness, parked.ApprovalId, entry.toolCall.Name)
 		self.stateLock.Lock()
+		entry.repositoryUse = parked.Kind == SidecarActionGitRepositoryUse
 		was := entry.view.ApprovalId
 		entry.dialog = nil
 		entry.view.Row = harnessParkedRowOf(parked.Kind)

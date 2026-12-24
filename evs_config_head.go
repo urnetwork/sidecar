@@ -883,6 +883,8 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 			file, err := func() (*configHeadFile, error) {
 				result := &evsReadResult{refId: head.RefId, head: head, keys: keys, objects: newEvsReadObjects(repo.client), receiptExempt: atAnchor}
 				defer result.objects.close()
+				// the config head is ur's own to read: no call gives its files to a caller
+				ctx := withoutEvsContentGuard(ctx)
 				verified := &EvsVerifiedPath{
 					TokenPath: path.tokenPath, EntryBytes: path.entryBytes, Entry: path.entry,
 					Statement: &EvsStatement{Push: path.push}, CommitVersion: path.commitVersion,

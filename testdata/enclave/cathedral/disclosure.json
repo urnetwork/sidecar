@@ -7,13 +7,13 @@
   "locales": [
     {
       "locale": "en",
-      "summary": "A container on a machine Cathedral runs for URnetwork, shared with other members' enclaves. URnetwork's account key and Cathedral can run commands inside it and read everything it holds.",
+      "summary": "A container on a machine Cathedral runs for URnetwork, shared with other members' enclaves. URnetwork's account key and Cathedral can run commands inside it and read everything it holds. It can stop without warning. Whatever wasn't saved to your storage by then is lost.",
       "exposed": [
         "Everything your devices hold, while it runs: your vault and the record of every run, your mail, your calendar links and your connected accounts' tokens, and every repo you read. For now your enclave is one of your devices, with their access; a later version may narrow it.",
         "URnetwork and Cathedral: the account key with which URnetwork makes enclaves on Cathedral, and Cathedral's own API and broker, can run commands inside it while it runs, and so read all of the above and act as this device until it stops. Nothing checks what runs inside it: it has no attestation of its own, so it carries no TEE label.",
         "Other members' enclaves on the machine run in the same virtual machine and share its software: a flaw there, or an escape from one of them, could reach yours.",
         "The machine's holder, by a physical attack on its memory, or anyone who breaks the machine's TEE: all of the above.",
-        "When Cathedral restarts the machine, for an update or a fault, every enclave on it stops at once and starts again with new keys.",
+        "When Cathedral restarts the machine, for an update or a fault, every enclave on it stops at once and loses the files its agents hadn't pushed yet, the programs they installed and any command still running. What was pushed is kept, and so is the conversation up to its last save. It starts again, with new keys and an empty disk, only when you start it, or when a device you chose for that does.",
         "Agents you run in it act as root on the internet through its egress: the sites they reach see what they send, and the exit that carries it sees where it goes and anything not encrypted.",
         "Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run's writes after it read mail, a page or another outside source wait until you release them before its root tools see them.",
         "Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH's port 22; an exit of your own network carries the rest.",
@@ -22,6 +22,7 @@
         "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
         "Under direct egress, which you approve, its traffic leaves from the machine's own address, which every enclave on it shares, and Cathedral sees where it goes and anything not encrypted.",
         "Cathedral sees URnetwork's account and each enclave's size, image, times and usage, and the enclave's own opaque id its launch carries, never your name, your network's or your devices'.",
+        "The external audit of the code on your device that sets up the enclave and lets it in is still pending.",
         "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
       ],
       "private": [

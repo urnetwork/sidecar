@@ -54,6 +54,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				PassAttemptInterval:   10 * time.Minute,
 				AutoLockTimeout:       settings.KeychainSettings.AutoLockTimeout,
 				AutoLockIgnoresReads:  sidecarPhoneLeg,
+				// how long an export or a move without progress keeps the keys: a reading too
+				HoldProgressTimeout: 10 * time.Minute,
 				// §53.2 names the log and no size, so this is a reading
 				LogCheckpointByteCount:  16 * 1024 * 1024,
 				LogAppendRounds:         8,

@@ -14,7 +14,7 @@ import (
 )
 
 // The line the core's inventory carries for the area.
-const testSkillConnectionsInventoryLine = "- Read `sidecar-connections` for connected service accounts, features, and approvals.\n"
+const testSkillConnectionsInventoryLine = "- Read `sidecar-connections` to use or link the person's other online accounts.\n"
 
 // The release carries the area by default (QD-1869) and wherever the settings name it, and a network's tiers can
 // withhold it.

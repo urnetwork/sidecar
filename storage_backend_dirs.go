@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The directories above a store's files. A file is only as durable as the directories above it. So before a write renames
 // its file into place, each directory on its path is made if it is missing, and that directory's parent is synced.

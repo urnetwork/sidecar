@@ -187,6 +187,9 @@ type MailSendArgs struct {
 	Text    string
 	// The Message-ID replied to, without its brackets, which In-Reply-To and References name; empty for none.
 	InReplyTo string
+	// The subject of the message it answers, one line, for the person who approves it: no part of the message, and
+	// empty where the caller has none, for which the approver sees InReplyTo.
+	ReplySubject string
 	// A reply's thread before InReplyTo, oldest first, each a Message-ID without its brackets, at most
 	// MailSendSettings.ReferenceMaxCount: References names them and then InReplyTo, so a reader that finds a thread by
 	// its first id finds this one. A caller with more keeps the first and the last (RFC 5322 section 3.6.4).
@@ -355,7 +358,8 @@ func (self *MailClient) planSendDraft(ctx context.Context, args *MailSendArgs, b
 		settings.TextMaxByteCount < len(args.Text) || !utf8.ValidString(args.Text) {
 		return nil, fmt.Errorf("%w: a subject or text out of shape", ErrMailSendInvalid)
 	}
-	if args.InReplyTo != "" && !settings.messageIdValid(args.InReplyTo) || args.InReplyTo == "" && 0 < len(args.References) ||
+	if args.InReplyTo != "" && !settings.messageIdValid(args.InReplyTo) || args.InReplyTo == "" && (0 < len(args.References) || args.ReplySubject != "") ||
+		strings.ContainsAny(args.ReplySubject, "\r\n") || settings.SubjectMaxByteCount < len(args.ReplySubject) || !utf8.ValidString(args.ReplySubject) ||
 		settings.ReferenceMaxCount < len(args.References) ||
 		slices.ContainsFunc(args.References, func(messageId string) bool { return !settings.messageIdValid(messageId) }) {
 		return nil, fmt.Errorf("%w: a reply's id out of shape", ErrMailSendInvalid)
@@ -978,9 +982,7 @@ func (self *mailSendContent) message(client *MailClient, plan *mailSendPlan, mes
 		return nil, nil
 	}
 	return writeBlob(client.store, budget, func(writer *BlobWriter) error {
-		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now, func(file *MailDraftFile) (io.ReadCloser, error) {
-			return client.store.Open(mailDraftFileName(self.draft.DraftId, file.Id))
-		})
+		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now, client.draftFileOpener(self.draft.DraftId))
 	})
 }
 

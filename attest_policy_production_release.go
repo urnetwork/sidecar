@@ -8,14 +8,17 @@
 //   - no JSON string holds an entry of the operator's registry of staging-only identifiers
 //     (attest_policy_production_deny.go);
 //   - every display identity it names is one this build approves for production: each TEE provider's id, each direct
-//     provider's slug, each custody line's provider, and the slug of each inference, enclave and search disclosure but
-//     inference:local, which is a person's own device. A provider is named only once its written agreement lets
-//     URnetwork name it in the catalog and its disclosure (Q-TEEP-3, K-109), and this build records no such agreement,
-//     so its list is empty and the signer refuses every policy that names a provider: the fail-closed answer until an
-//     approval is recorded here;
+//     provider's slug, each custody line's provider, each provider the enclaves line pins, and the slug of each
+//     inference, enclave and search disclosure but inference:local, which is a person's own device. A provider is named
+//     only once its written agreement lets URnetwork name it in the catalog and its disclosure (Q-TEEP-3, K-109), and
+//     this build records no such agreement, so its list is empty and the signer refuses every policy that names a
+//     provider: the fail-closed answer until an approval is recorded here;
 //   - each TEE provider that serves a catalog model carries its inference:<id> disclosure, and while the external audit
 //     of the code that checks the TEE is pending (K-111) the English text of each TEE provider's inference disclosure
-//     says so, ComputePolicyExternalAuditLine among what could be exposed; once the audit passes, none does.
+//     says so, ComputePolicyExternalAuditLine among what could be exposed; once the audit passes, none does;
+//   - each direct provider's inference disclosure says the same of the code that makes its calls
+//     (ComputePolicyDirectAuditLine), which that audit covers too, and each enclave disclosure of the code that sets an
+//     enclave up (ComputePolicyEnclaveAuditLine), whose audit is its own (§19.2; owner decision 1196).
 //
 // The builder (attest_policy_build.go) holds the audit's line and the labels to versions as §2.8 holds a fact: putting
 // the line in or taking it out is a new version, never a revision of words, and so is a TEE provider's label moving
@@ -29,6 +32,7 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -38,13 +42,27 @@ var (
 	// A display identity the policy names is not on the approved list (K-109).
 	errComputePolicyProductionIdentity = errors.New("the production policy names a display identity not approved for production")
 	// A TEE provider's disclosure is missing, or does not state the external audit as it stands (K-111).
-	errComputePolicyProductionAudit = errors.New("the production policy's TEE disclosures do not state the external audit as it stands")
+	errComputePolicyProductionAudit = errors.New("the production policy's disclosures do not state the external audits as they stand")
 )
 
 // The line each TEE provider's inference disclosure carries among what could be exposed until the external audit of
 // the code on a device that checks the TEE passes, its findings fixed (DESIGN-SECOND-PASS entry 10: Q-TEEP-1, Q-TEEP-5,
 // D-TEEP-6; K-111). English, the reference locale; each translation carries its own words for it.
 const ComputePolicyExternalAuditLine = "The external audit of the code on your device that checks the TEE is still pending."
+
+// The line each direct provider's inference disclosure carries until that audit, which covers the direct path too
+// (§19.2), passes.
+const ComputePolicyDirectAuditLine = "The external audit of the code on your device that makes these calls is still pending."
+
+// The line each enclave disclosure carries until the external audit of enclave provisioning (§19.2) passes. A text for an
+// enclave whose TEE the device checks carries ComputePolicyExternalAuditLine beside it.
+const ComputePolicyEnclaveAuditLine = "The external audit of the code on your device that sets up the enclave and lets it in is still pending."
+
+// Every audit's line: one of them coming or going is a fact, so a new version.
+var computePolicyAuditLines = []string{ComputePolicyExternalAuditLine, ComputePolicyDirectAuditLine, ComputePolicyEnclaveAuditLine}
+
+// Whether the external audit of enclave provisioning has passed, its findings fixed: not yet.
+const ComputePolicyEnclaveAuditPassed = false
 
 // Whether the external audit of §5 and §6.6 has passed, its findings fixed (K-111): not yet, so every TEE provider's
 // disclosure carries ComputePolicyExternalAuditLine. Its record turns this, and the next policy drops the line in a
@@ -70,6 +88,8 @@ type ComputePolicyProductionRelease struct {
 	ApprovedIdentities []string
 	// Whether the external audit has passed: false while it is pending, as ComputePolicyExternalAuditPassed has it.
 	ExternalAuditPassed bool
+	// Whether the external audit of enclave provisioning has passed, as ComputePolicyEnclaveAuditPassed has it.
+	EnclaveAuditPassed bool
 }
 
 // A production release as a builder holds it, copied when the builder is made.
@@ -78,8 +98,9 @@ type computePolicyProductionCheck struct {
 	deny    *ComputePolicyProductionDenyList
 	denyErr error
 	// sorted
-	approved    []string
-	auditPassed bool
+	approved           []string
+	auditPassed        bool
+	enclaveAuditPassed bool
 }
 
 // release as a builder holds it; nil for nil.
@@ -87,7 +108,7 @@ func newComputePolicyProductionCheck(release *ComputePolicyProductionRelease) *c
 	if release == nil {
 		return nil
 	}
-	check := &computePolicyProductionCheck{auditPassed: release.ExternalAuditPassed}
+	check := &computePolicyProductionCheck{auditPassed: release.ExternalAuditPassed, enclaveAuditPassed: release.EnclaveAuditPassed}
 	check.deny, check.denyErr = NewComputePolicyProductionDenyList(release.DenyIdentifiers)
 	approved := release.ApprovedIdentities
 	if approved == nil {
@@ -142,6 +163,9 @@ func computePolicyDisplayIdentities(policy *ComputePolicy) []computePolicyDispla
 	for _, custody := range policy.Custody {
 		identities = append(identities, computePolicyDisplayIdentity{identity: custody.Provider, where: "the custody line of " + custody.Provider})
 	}
+	for _, provider := range slices.Sorted(maps.Keys(policy.enclaves)) {
+		identities = append(identities, computePolicyDisplayIdentity{identity: provider, where: "the enclaves line of " + provider})
+	}
 	for _, disclosure := range policy.Disclosures {
 		family, slug, _ := strings.Cut(disclosure.Id, ":")
 		switch ComputeDisclosureFamily(family) {
@@ -169,17 +193,25 @@ func (self *computePolicyProductionCheck) checkIdentities(policy *ComputePolicy)
 	return nil
 }
 
-// Whether disclosure's English text carries the external audit's pending line among what could be exposed.
-func computePolicyCarriesAuditLine(disclosure *ComputePolicyDisclosure) bool {
+// The audits' lines disclosure's English text carries among what could be exposed, in computePolicyAuditLines' order.
+func computePolicyCarriedAuditLines(disclosure *ComputePolicyDisclosure) []string {
+	carried := []string{}
 	if disclosure == nil {
-		return false
+		return carried
 	}
-	english := disclosure.English()
-	return english != nil && slices.Contains(english.Exposed, ComputePolicyExternalAuditLine)
+	if english := disclosure.English(); english != nil {
+		for _, line := range computePolicyAuditLines {
+			if slices.Contains(english.Exposed, line) {
+				carried = append(carried, line)
+			}
+		}
+	}
+	return carried
 }
 
 // Refuses a TEE provider serving models without its inference disclosure, and a TEE provider's inference disclosure
-// that does not state the external audit as it stands: its line while pending, none once passed.
+// that does not state the external audit as it stands: its line while pending, none once passed. A direct provider's
+// disclosure and an enclave's are held to their own lines the same way.
 func (self *computePolicyProductionCheck) checkAudit(policy *ComputePolicy) error {
 	for _, provider := range policy.Providers {
 		id := string(ComputeDisclosureFamilyInference) + ":" + provider.Id
@@ -191,7 +223,7 @@ func (self *computePolicyProductionCheck) checkAudit(policy *ComputePolicy) erro
 			}
 			continue
 		}
-		carries := computePolicyCarriesAuditLine(disclosure)
+		carries := slices.Contains(computePolicyCarriedAuditLines(disclosure), ComputePolicyExternalAuditLine)
 		switch {
 		case !self.auditPassed && !carries:
 			return computePolicyBuildError(errComputePolicyProductionAudit,
@@ -199,6 +231,25 @@ func (self *computePolicyProductionCheck) checkAudit(policy *ComputePolicy) erro
 		case self.auditPassed && carries:
 			return computePolicyBuildError(errComputePolicyProductionAudit,
 				"%s's English text still says the external audit is pending, and it has passed: a new version drops the line", id)
+		}
+	}
+	for _, disclosure := range policy.Disclosures {
+		family, slug, _ := strings.Cut(disclosure.Id, ":")
+		line, passed := "", false
+		switch ComputeDisclosureFamily(family) {
+		case ComputeDisclosureFamilyInference:
+			if policy.DirectProvider(slug) == nil {
+				continue
+			}
+			line, passed = ComputePolicyDirectAuditLine, self.auditPassed
+		case ComputeDisclosureFamilyEnclave:
+			line, passed = ComputePolicyEnclaveAuditLine, self.enclaveAuditPassed
+		default:
+			continue
+		}
+		if slices.Contains(computePolicyCarriedAuditLines(disclosure), line) == passed {
+			return computePolicyBuildError(errComputePolicyProductionAudit,
+				"%s's English text does not state its external audit as it stands (passed: %t)", disclosure.Id, passed)
 		}
 	}
 	return nil

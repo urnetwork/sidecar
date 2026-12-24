@@ -22,6 +22,9 @@ type EnclaveOrchestratorSettings struct {
 	SweepMaxCount    int
 	// Poll the private primary for due stop intents, also following a broker restart.
 	BalanceStopInterval time.Duration
+	// Between two passes over every room under way, running or not yet gone: its timeout, the provider's own word on it,
+	// and a destruction left unfinished. Each pass takes at most SweepMaxCount and goes on from there.
+	UpkeepInterval time.Duration
 }
 
 // Defaults for the broker, with the device settings' state and quota bounds.
@@ -34,5 +37,6 @@ func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
 		RemovedRetention:    90 * 24 * time.Hour,
 		SweepMaxCount:       128,
 		BalanceStopInterval: time.Second,
+		UpkeepInterval:      30 * time.Second,
 	}
 }

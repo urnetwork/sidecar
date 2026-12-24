@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The Sidecar's remote mail binding on the legs that dial evs/store (§15.4's paired mail; D-MAIL-19, D-MAIL-22;
 // STORAGE-814.md T60): where a device's mail is, and one call's way to the receiver.
@@ -34,6 +34,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -236,6 +237,15 @@ type mailRemoteSidecarCaller struct {
 
 // The offline error for the receiver, cause its dial's.
 func (self *mailRemoteSidecarCaller) offline(cause error) error {
+	return self.offlineAfter(cause, false)
+}
+
+// As offline. dialed is whether a stream to the receiver opened: it may then have done what the call asked, and the
+// cause says so.
+func (self *mailRemoteSidecarCaller) offlineAfter(cause error, dialed bool) error {
+	if dialed {
+		cause = fmt.Errorf("the call %w: %w", errAnswerLost, cause)
+	}
 	self.binding.relist()
 	return &EvsHolderOfflineError{HolderId: self.receiver.SidecarId, Holder: self.receiver.Name, Err: cause}
 }
@@ -259,6 +269,7 @@ func (self *mailRemoteSidecarCaller) Call(ctx context.Context, call string, requ
 	target := *candidate
 	target.expectedKeySha256 = admitted.IdentityKeySha256
 	holder := &StorageHolder{SidecarId: target.SidecarId, Mark: SocketStoreAppModeIsland, StoreGenesis: target.StoreGenesis}
+	dialed := atomic.Bool{}
 	transport, err := NewStorageTransport(&StorageTransportArgs{
 		Dial: func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 			conn, err := sidecar.DialStoreHolder(ctx, holder, kind)
@@ -269,6 +280,7 @@ func (self *mailRemoteSidecarCaller) Call(ctx context.Context, call string, requ
 				conn.Close()
 				return nil, err
 			}
+			dialed.Store(true)
 			return conn, nil
 		},
 		Settings: sidecar.storageSettings(),
@@ -294,7 +306,7 @@ func (self *mailRemoteSidecarCaller) Call(ctx context.Context, call string, requ
 			// another key answered than the one this island admits: no receiver of this pairing
 			return nil, fmt.Errorf("%w: %w", ErrMailRemoteRefused, err)
 		}
-		return nil, self.offline(err)
+		return nil, self.offlineAfter(err, dialed.Load())
 	}
 	settings := self.binding.client.remoteSettings()
 	return mailRemoteReplyOf(response, settings, closeIdle)
