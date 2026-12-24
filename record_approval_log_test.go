@@ -3,7 +3,7 @@
 // record_approval_log.go on sidecartest's streams: a personal network's request, a decision by the member's other
 // device, and the requester reading it back; a stored action tampered after its payload_sha256 and an action version
 // this build does not know, each refused by the approver's device; §22.7's dns_set whose agent text claims other rdata
-// shown by its daemon-built dns_value; a request for an approver who is not the author refused; and a tagged
+// shown by its daemon-built dns_value; a request that asks another than the author refused where no team record stands; and a tagged
 // requester's non-grant action staying pending, since it reads no vault. External, as record_writer_test.go.
 
 package sidecar_test
@@ -77,6 +77,10 @@ func (self *testRecordDevice) decide(request *sidecar.StoredApprovalRequest) []b
 // Signs a decision on the given channel and optionally countersigns the act with a presence key.
 func (self *testRecordDevice) decideOn(request *sidecar.StoredApprovalRequest, channel protocol.ApprovalChannel, presenceKey *sidecartest.FixturePresenceKey) []byte {
 	self.t.Helper()
+	approverId, ok := self.world.fixture.Members[self.sidecarId]
+	if !ok {
+		approverId = self.world.memberId
+	}
 	requestSha256 := request.Sha256()
 	payloadSha256 := request.Action.PayloadSha256()
 	decision := &protocol.ApprovalDecision{
@@ -86,7 +90,7 @@ func (self *testRecordDevice) decideOn(request *sidecar.StoredApprovalRequest, c
 		Decision:           uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE),
 		Uses:               1,
 		NotAfterMillis:     request.Request.GetNotAfterMillis(),
-		ApproverMemberId:   self.world.memberId.Bytes(),
+		ApproverMemberId:   approverId.Bytes(),
 		Channel:            uint32(channel),
 		RequesterSidecarId: request.Request.GetRequesterSidecarId(),
 		AuthPin:            self.world.auth.Tip().Pin(),

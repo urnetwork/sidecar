@@ -12,8 +12,8 @@
 //	same       the approval family copied to T with the same stored bytes (§16.8), and route, publish, reach, model and
 //	           inventory to T alone, their bodies holding no run text
 //	T alone    a tagged sidecar with no sponsor has no author and so no vault (§7.10): its kinds bound for T go there
-//	           alone, a projection carrying no ContentRef; an approval whose approver reads only the team record, an
-//	           admin's, goes there alone too (RecordDraft.TeamOnly)
+//	           alone, a projection carrying no ContentRef; an approval whose approvers read only the team record,
+//	           admins, goes there alone too (RecordDraft.TeamOnly)
 //	copy       each entry this sidecar deposits to T also lands in its author's vault in a copy entry holding its
 //	           Opening (§16.8's "authors keep copies"), which a team-record erasure does not reach (section 8); a
 //	           sidecar writing T's stream itself, a log admin's device, deposits nothing there and copies nothing
