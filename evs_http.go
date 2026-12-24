@@ -15,8 +15,8 @@
 // upstream died so, since it cannot send a body it has begun streaming to another block. A read retries a 429 or a
 // 503 that refuses nothing, after retry_after_ms, and hosted evs's answer lost with its connection (storeAnswerLost),
 // before its first byte or in its middle (sendRead), after ReadRetryWait, so a clone or a fetch goes on over a network
-// that drops; a store it never reached it reports at once, and what a holder's link lost is the link's to tell
-// (storage_current_remote.go).
+// that drops, a read of long ranges from where its answer was cut (evs_read_resume.go); a store it never reached it
+// reports at once, and what a holder's link lost is the link's to tell (storage_current_remote.go).
 // Nothing else retries here, since a push's retries are the push sender's, under its one push id, and the uploads',
 // each with its same bytes (§11.8's retry id row).
 //
@@ -357,6 +357,8 @@ type evsCall struct {
 	rawBody *evsRawBody
 	// Whether a 429 or a 503 that refuses nothing goes again (reads only).
 	retry bool
+	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
+	cutOnce bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
 	// A route with a smaller refusal envelope can enforce its bound before the shared protobuf decoder.
@@ -776,8 +778,14 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 // counted against the one ReadRetryCount. read begins anew with each answer and drops what it took of one that was cut,
 // so nothing half read is ever taken as whole.
 func (self *evsHttp) sendRead(ctx context.Context, call *evsCall, read func(response *evsHttpResponse) error) error {
-	for attempt := 0; ; attempt += 1 {
-		response, err := self.sendCounted(ctx, call, &attempt)
+	attempt := 0
+	return self.sendReadCounted(ctx, call, &attempt, read)
+}
+
+// sendRead, counting on from the attempts its caller made before.
+func (self *evsHttp) sendReadCounted(ctx context.Context, call *evsCall, attempts *int, read func(response *evsHttpResponse) error) error {
+	for ; ; *attempts += 1 {
+		response, err := self.sendCounted(ctx, call, attempts)
 		if err != nil {
 			return err
 		}
@@ -789,7 +797,7 @@ func (self *evsHttp) sendRead(ctx context.Context, call *evsCall, read func(resp
 			// the caller's own end cut it
 			return ctx.Err()
 		}
-		if err == nil || !self.asksAgain(call, err, attempt) {
+		if err == nil || call.cutOnce || !self.asksAgain(call, err, *attempts) {
 			return err
 		}
 		if err := self.awaitRetry(ctx, self.settings.ReadRetryWait); err != nil {
