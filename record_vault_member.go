@@ -60,7 +60,7 @@ func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsC
 		sidecarId: writer.sidecarId,
 		config:    config,
 		evs:       evs,
-		admin:     &repoAdminFiled{store: writer.store, name: recordVaultAdminName},
+		admin:     &repoAdminFiled{store: writer.store, name: recordVaultAdminName, sidecarId: writer.sidecarId},
 		settings:  DefaultRecordVaultSettings(),
 		clock:     writer.clock,
 		log:       writer.log,

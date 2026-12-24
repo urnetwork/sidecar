@@ -136,7 +136,7 @@ func newMailRepos(evs mailReposEvs, args *MailReposArgs) *MailRepos {
 	}
 	var admin *repoAdminFiled
 	if args.Store != nil {
-		admin = &repoAdminFiled{store: args.Store, name: mailboxAdminFileName}
+		admin = &repoAdminFiled{store: args.Store, name: mailboxAdminFileName, sidecarId: args.SidecarId}
 	}
 	return &MailRepos{
 		evs:                   evs,

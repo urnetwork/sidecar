@@ -61,12 +61,13 @@ func TestRecordVaultWaitingNamesWhoMakesIt(t *testing.T) {
 	check("with the vault", map[Id]string{first.sidecarId: "", second.sidecarId: "", readOnly.sidecarId: "", agent.sidecarId: ""})
 }
 
-// The program page answers each of the three as unavailable, by its own reason.
+// The program page answers each of the four as unavailable, by its own reason.
 func TestProgramPageNamesAVaultThatIsNotMadeYet(t *testing.T) {
 	for err, reason := range map[error]string{
 		ErrRecordVaultNotReady:    RecordVaultWaitingNotReady,
 		ErrRecordVaultOtherDevice: RecordVaultWaitingOtherDevice,
 		ErrRecordVaultKeyWaiting:  RecordVaultWaitingKey,
+		ErrRecordVaultKeyNoDevice: RecordVaultWaitingKeyNoDevice,
 	} {
 		reply := programPageRefusal(errors.Join(err, ErrProgramVaultUnavailable))
 		if reply.Code != programPageCodeUnavailable || reply.Reason != reason {

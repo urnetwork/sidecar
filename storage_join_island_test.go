@@ -121,8 +121,8 @@ func (self *storageRetireTestTransport) RoundTrip(request *http.Request) (*http.
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: request}, nil
 }
 
-// A retired client's write that was under way is answered before the retirement returns, and none follows it. A read
-// under way holds nothing up.
+// A retired client's write that was under way is answered before the join goes on, which its status says meanwhile, and
+// none follows it. A read under way holds nothing up.
 func TestStorageRetiredClientsWritesAreAnsweredFirst(t *testing.T) {
 	newHttp := func(transport http.RoundTripper) *evsHttp {
 		self := &evsHttp{settings: DefaultEvsSettings(), clock: RealClock{}}
@@ -132,6 +132,7 @@ func TestStorageRetiredClientsWritesAreAnsweredFirst(t *testing.T) {
 	for _, role := range []string{evsScopeWrite, evsScopeAdmin, evsScopeDeposit, evsScopeRead} {
 		transport := &storageRetireTestTransport{entered: make(chan struct{}), released: make(chan struct{})}
 		client := &EvsClient{http: newHttp(transport)}
+		sidecar := newTestSidecar(t)
 		call := &evsCall{route: "a push", method: http.MethodPost, path: "/", repoId: NewId(), role: role}
 		answered := make(chan error, 1)
 		go func() {
@@ -141,8 +142,8 @@ func TestStorageRetiredClientsWritesAreAnsweredFirst(t *testing.T) {
 		<-transport.entered
 		retired := make(chan struct{})
 		go func() {
-			RetireStorageClientEndpoints(client, nil)
-			close(retired)
+			defer close(retired)
+			sidecar.AwaitRetiredStorageWrites(RetireStorageClientEndpoints(client, nil))
 		}()
 		if role == evsScopeRead {
 			<-retired
@@ -161,11 +162,17 @@ func TestStorageRetiredClientsWritesAreAnsweredFirst(t *testing.T) {
 				t.Fatalf("%s: the client was retired with a write under way", role)
 			default:
 			}
+			if _, err := sidecar.WaitStoreJoin(t.Context(), func(status *StorageJoinStatus) bool { return status.FinishingWrites }); err != nil {
+				t.Fatalf("%s: the join's status doesn't say what it waits for: %v", role, err)
+			}
 			close(transport.released)
 			if err := <-answered; err != nil {
 				t.Fatalf("%s: the write under way: %v", role, err)
 			}
 			<-retired
+		}
+		if sidecar.StoreJoinStatus().FinishingWrites {
+			t.Fatalf("%s: the join's status still waits", role)
 		}
 	}
 }

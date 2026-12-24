@@ -215,6 +215,9 @@ type StorageJoinStatus struct {
 	ListError string
 	// The join that verified, nil before.
 	Joined *StorageJoinCandidate
+	// This device is leaving the store it used and waits for that store's answer to a write it had sent, which a person
+	// sees as the last upload being finished: at most EvsSettings.RequestTimeout.
+	FinishingWrites bool
 }
 
 // The candidate named holderId, nil for none.
@@ -276,6 +279,8 @@ type storageJoin struct {
 	// a join completing: the holder source names its holder while InUse moves to it, and the status shows it joined
 	// only once InUse moved, so whoever reads a join's status reads InUse at the store joined (storageJoinComplete)
 	completing *StorageJoinCandidate
+	// a retired client's writes are being waited for (AwaitRetiredStorageWrites)
+	finishingWrites bool
 	// the mode and holder the last pass read, so a change reconciles once
 	observed     bool
 	observedMode StorageMode
@@ -406,6 +411,8 @@ func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
 		ListedAt:       join.listedAt,
 		Lists:          join.lists,
 		ListError:      join.listError,
+
+		FinishingWrites: join.finishingWrites,
 	}
 	if join.joined != nil {
 		status.Joined = join.joined.clone()

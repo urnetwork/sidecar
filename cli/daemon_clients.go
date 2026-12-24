@@ -313,8 +313,9 @@ func retireUrNetworkClientsForJoin(running *sidecar.Sidecar) {
 	clients.stateLock.Lock()
 	evs, api, removeEvs := clients.evs, clients.api, clients.removeEvs
 	clients.stateLock.Unlock()
-	sidecar.RetireStorageClientEndpoints(evs, api)
+	writes := sidecar.RetireStorageClientEndpoints(evs, api)
 	clients.storeLock.Unlock()
+	running.AwaitRetiredStorageWrites(writes)
 	if removeEvs != nil {
 		removeEvs()
 	}

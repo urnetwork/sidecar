@@ -100,7 +100,8 @@ type DaemonRpcError struct {
 
 // A failure's reason by its fixed id.
 type DaemonRpcErrorData struct {
-	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device or vault_key_waiting.
+	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting or
+	// vault_key_no_device.
 	Reason string `json:"reason"`
 }
 
@@ -116,6 +117,8 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrRecordVaultOtherDevice
 	case RecordVaultWaitingKey:
 		return ErrRecordVaultKeyWaiting
+	case RecordVaultWaitingKeyNoDevice:
+		return ErrRecordVaultKeyNoDevice
 	}
 	return nil
 }

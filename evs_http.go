@@ -556,29 +556,18 @@ func (self *evsHttp) beginWrite() func() {
 	}
 }
 
-// Waits until no request that may write is under way. After a setEndpoint, none that began before it is left: each is
-// answered, or has failed at its caller, which still holds what it sent.
-func (self *evsHttp) awaitWrites(ctx context.Context) error {
-	ended := func() <-chan struct{} {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.writeCount == 0 {
-			return nil
-		}
-		if self.writesEnded == nil {
-			self.writesEnded = make(chan struct{})
-		}
-		return self.writesEnded
-	}()
-	if ended == nil {
+// Closed once no request that may write is under way, nil where none is. After a setEndpoint, none that began before it
+// is left then: each is answered, or has failed at its caller, which still holds what it sent.
+func (self *evsHttp) writesUnderWay() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.writeCount == 0 {
 		return nil
 	}
-	select {
-	case <-ended:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	if self.writesEnded == nil {
+		self.writesEnded = make(chan struct{})
 	}
+	return self.writesEnded
 }
 
 // The endpoint an attempt takes now.
