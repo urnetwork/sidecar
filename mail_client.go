@@ -560,6 +560,7 @@ func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 			},
 			Gkm:       binding.Gkm,
 			SidecarId: self.sidecarId,
+			Store:     self.store,
 			Log:       self.log,
 		})
 	}
