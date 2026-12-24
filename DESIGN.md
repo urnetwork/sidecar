@@ -13848,7 +13848,11 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
-            that <dir>'s own git-lfs store holds, so the tip check refuses only what neither store holds
+            that <dir>'s own git-lfs store holds, so the tip check refuses only what neither store
+            holds; where they require any and the network is outside the format2 gate (§19.11), whose store
+            takes none, the import is refused before any evs write, saying why, unless the repo's versioning
+            is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import
+            that needs no such object asks for no gate
 ```
 
 **Binding (owner decisions [84](#od-84), [130](#od-130); D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does ([owner decision 47](#od-47)); no service token is involved, so I-7 takes no exception.

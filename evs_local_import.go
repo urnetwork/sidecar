@@ -60,7 +60,8 @@ import (
 
 var (
 	// An import refused before anything is fetched or sent: a sha256 repository, a caller that is no repo admin, a
-	// target it may not write, or a source that does not descend from the target without force.
+	// target it may not write, a source that does not descend from the target without force, or git-lfs objects on a
+	// network that has no store for them.
 	ErrEvsImportRefused = errors.New("evs: import refused")
 	// A first-parent step no helper can bring within a push's bounds (DESIGN-DETAILS 8.2.6's hard bounds): stopped
 	// before any evs write for the step, naming the commit and the bound. What the import brought stays.
@@ -248,7 +249,8 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if err := self.checkAdmin(); err != nil {
 		return nil, err
 	}
-	if self.record == nil {
+	fresh := self.record == nil
+	if fresh {
 		if err := self.begin(ctx, args, sourceRef, target); err != nil {
 			return nil, err
 		}
@@ -270,7 +272,11 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 		cuts = append(cuts, cut)
 	}
 	// the objects the imported tip requires that <dir>'s own git-lfs store holds go first (evs_lfs_tipcheck.go)
-	if err := self.uploadLfs(ctx, self.record.Dir, sourceTip); err != nil {
+	if err := self.uploadLfs(ctx, self.record.Dir, sourceTip, args.StoreExport); err != nil {
+		if fresh && errors.Is(err, ErrEvsImportRefused) {
+			// refused as begin refuses, so the next run takes the source as it stands then, its objects perhaps gone
+			return self.result, errors.Join(err, self.finish(ctx))
+		}
 		return self.result, err
 	}
 	if err := self.run(ctx, self.record.Target, sourceTip, cuts, 0, 0); err != nil {

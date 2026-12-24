@@ -23,7 +23,7 @@
 // The check and the git push are two commits ordered by the journal, never merged: git-mode refs commit only on TIP.
 // Ordinary pushes write no touch, since their objects were just uploaded and read as fresh. `ur evs import` first
 // uploads, through the store, each object the imported tip requires that <dir>'s own git-lfs store holds, and refuses to
-// go on where neither store holds one.
+// go on where neither store holds one, or where the network has no store for them.
 //
 // The check runs while the network is in §19.11's format2 gate (EvsClient.Format2Admitted), which git-lfs's store
 // rides: outside it a push is published as before M10. The plaintext paths it prints go to the pushing client's own
@@ -41,6 +41,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What git hears for an update the check refuses.
@@ -193,18 +195,35 @@ func (self *EvsGitReceiver) lfsTipCheck(ctx context.Context, old *EvsGitOid, new
 
 // An import's uploads (§11.11's import row): each object the imported tip requires that dir's own git-lfs store holds,
 // stored or touched before the first push. An object neither store holds refuses the import by its name, as the tip check
-// refuses a push. An import is run once and its source is then put away, so it waits to know the gate.
-func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOid) error {
-	admitted, err := self.repo.client.awaitFormat2Admitted(ctx, self.settings.ImportGateWaitTimeout)
-	if err != nil || !admitted {
-		return err
-	}
+// refuses a push. An import is run once and its source is then put away, so one that needs objects waits to know the
+// gate, and is refused outside it, where no store takes them: pushed without them it would read as whole, and the
+// person could delete the only copy. A locked repo's objects are versioned, so it takes them there too. A storage
+// merge's import (EvsImportArgs.StoreExport) goes on, since the merge carries the store's own objects by itself.
+func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOid, storeExport bool) error {
 	required, err := EvsLfsRequired(ctx, &EvsLfsGitRepo{Git: self.mount.git, Dir: self.mount.BareDir, Settings: self.settings}, tip)
 	if err != nil {
 		return err
 	}
 	if len(required) == 0 {
 		return nil
+	}
+	admitted, err := self.repo.client.awaitFormat2Admitted(ctx, self.settings.ImportGateWaitTimeout)
+	if err != nil {
+		return err
+	}
+	if !admitted {
+		if storeExport {
+			return nil
+		}
+		state, err := self.repo.client.verifier.config()
+		if err != nil {
+			return err
+		}
+		if state.Repo(self.repo.repoId).GetLock() != protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED {
+			return fmt.Errorf("%w: %w: the imported tip needs %d git-lfs object(s), and git-lfs files need storage format 2, "+
+				"which this network does not have yet; the import stops here, so keep the source", ErrEvsImportRefused,
+				ErrEvsFormatUnsupported, len(required))
+		}
 	}
 	objectsDirs := []string{filepath.Join(dir, ".git", "lfs", "objects"), filepath.Join(dir, "lfs", "objects")}
 	store := NewEvsLfsStore(self.repo)
