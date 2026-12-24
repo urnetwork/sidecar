@@ -538,6 +538,20 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 			return
 		}
 		self.deviceLines(review.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
+	case SidecarActionGitRepositoryUse:
+		use, err := parseGitRepositoryUse(action.GetDeviceAction())
+		if err != nil {
+			self.withhold(ApprovalNoteRequestMismatch, "the card doesn't say what its action does")
+			return
+		}
+		self.deviceLines(use.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
+	case SidecarActionGitPush:
+		push, err := parseGitPush(action.GetDeviceAction())
+		if err != nil {
+			self.withhold(ApprovalNoteRequestMismatch, "the card doesn't say what its push does")
+			return
+		}
+		self.deviceLines(push.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
 	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)
@@ -688,6 +702,10 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		return "Send this action despite the failed review, subject to its usual approvals"
 	case SidecarActionThreadsFinish:
 		return "Finish open work as shown in this plan"
+	case SidecarActionGitRepositoryUse:
+		return "Let an agent use the repository " + self.named("device_action.target", "")
+	case SidecarActionGitPush:
+		return "Make this push to " + self.named("device_action.target", "")
 	case SidecarActionProgramSchedule:
 		if meaning, ok := self.deviceActionMeaning(); ok {
 			return meaning

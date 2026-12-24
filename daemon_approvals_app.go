@@ -50,7 +50,9 @@ type DaemonApprovalsAppItem struct {
 	Delivery *DeliveryReviewCard `json:"delivery,omitempty"`
 	// Nil for a request shown refused, which takes no decision.
 	ApprovalId *Id `json:"approval_id,omitempty"`
-	EntryId    Id  `json:"entry_id"`
+	// The hash of the stored request this item shows, in hex, which the decision on it names; empty for one refused.
+	RequestSha256 string `json:"request_sha256,omitempty"`
+	EntryId       Id     `json:"entry_id"`
 	// When its requester filed it, in unix milliseconds by that device's clock; left out for none known.
 	RaisedMillis int64 `json:"raised_ms,omitempty"`
 	// The requesting sidecar; nil for a request shown refused.
@@ -92,6 +94,9 @@ type DaemonApprovalsAppDecideParams struct {
 	ReviewBinding string `json:"review_binding,omitempty"`
 	Network       string `json:"network,omitempty"`
 	ApprovalId    Id     `json:"approval_id"`
+	// The item's request_sha256. Required: a decision that names no request, or another than the one that waits, is
+	// refused (ErrApprovalNotShown), and the app lists again.
+	RequestSha256 string `json:"request_sha256"`
 	// approve or deny.
 	Decision string `json:"decision"`
 	// A calendar write's events the person left on, by index: absent approves every event as shown; a list naming
@@ -167,6 +172,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						approvalId := item.ApprovalId
 						requesterId := item.Render.RequesterSidecarId
 						replyItem.ApprovalId = &approvalId
+						replyItem.RequestSha256 = item.RequestSha256
 						replyItem.SidecarId = &requesterId
 						replyItem.RunId = daemonApprovalsAppId(item.Render.RunId)
 						replyItem.AgentId = daemonApprovalsAppId(item.Render.AgentId)
@@ -208,7 +214,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				decision := &SidecarRequestDecision{Decision: params.Decision, ReviewBinding: params.ReviewBinding}
+				decision := &SidecarRequestDecision{Decision: params.Decision, RequestSha256: params.RequestSha256, ReviewBinding: params.ReviewBinding}
 				if params.Selected != nil {
 					decision.Selected = append([]uint32{}, *params.Selected...)
 				}
