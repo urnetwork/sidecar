@@ -7,78 +7,124 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// A branch whose import a full disk or an ended git command cuts off is no branch the island refuses: its push stays on
-// the way, the pack git left half written takes no room, and the next pass brings it. What git itself refuses stays.
+// A device whose store left while a push of main waits, on its way onto the island of another test world.
+type evsTestLeftPush struct {
+	receiver *evsTestReceiver
+	writer   *evsQueueTestWriter
+	queue    *evsQueue
+	tip      EvsGitOid
+}
+
+func newEvsTestLeftPush(t *testing.T, files map[string]string, own *evsTestPublisher) *evsTestLeftPush {
+	t.Helper()
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	writer := &evsQueueTestWriter{evsTestWriter: publisher.writer, holder: &evsQueueTestHolder{
+		holderId: evsTestId("left holder"), genesis: [32]byte{1},
+	}}
+	writer.hold(t)
+	writer.holder.goAway()
+	dir := receiver.clone()
+	tip := receiver.commit(dir, files)
+	if output, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatal(output)
+	}
+	for path := range files {
+		own.writer.server.know(path)
+	}
+	client := writer.test.client
+	func() {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		client.localTier = &evsTestIslandMounts{EvsMounts: receiver.mounts, to: own.writer.repo}
+	}()
+	return &evsTestLeftPush{receiver: receiver, writer: writer, queue: client.writeQueue(), tip: tip}
+}
+
+// Notes what goes along, once it is all queued.
+func (self *evsTestLeftPush) leave(t *testing.T) {
+	t.Helper()
+	if err := self.queue.noteLeft(self.writer.holder.genesis, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One pass, and how many pushes stay for good after it.
+func (self *evsTestLeftPush) take(t *testing.T) (taken bool, stays int, err error) {
+	t.Helper()
+	taken, err = self.queue.takeLeft(t.Context(), [32]byte{3}, func(context.Context, *evsQueueLeftRepo) error { return nil })
+	records, _, leftErr := self.queue.leftBehind([32]byte{3})
+	if leftErr != nil {
+		t.Fatal(leftErr)
+	}
+	return taken, len(records), err
+}
+
+// A branch whose import a full disk, an ended git command or a failure of git's own work cuts off is no branch the
+// island refuses: its push stays on the way, the pack git left half written takes no room, and the next pass brings it.
+// One whose history this device no longer holds whole stays, and no pass tries it again.
 func TestEvsQueueOfALeftDeviceBringsABranchAnImportWasCutOffOf(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		fails string
-		comes bool
+		// an object of the branch is gone from the mount
+		damaged bool
 	}{
-		{name: "a full disk", fails: "echo 'fatal: write error: No space left on device' >&2; exit 128", comes: true},
-		{name: "an ended git command", fails: "kill -9 $$", comes: true},
-		{name: "git's own refusal", fails: "echo 'fatal: bad object' >&2; exit 128"},
+		{name: "a full disk", fails: "echo 'fatal: write error: No space left on device' >&2; exit 128"},
+		{name: "an ended git command", fails: "kill -9 $$"},
+		{name: "an ended index-pack below git fetch", fails: "echo 'fatal: fetch-pack: invalid index-pack output' >&2; exit 128"},
+		{name: "a history with an object gone", damaged: true},
 	} {
 		func() {
-			ctx := t.Context()
-			publisher := newEvsTestPublisher(t)
-			receiver := newEvsTestReceiver(t, publisher)
-			writer := &evsQueueTestWriter{evsTestWriter: publisher.writer, holder: &evsQueueTestHolder{
-				holderId: evsTestId("left holder"), genesis: [32]byte{1},
-			}}
-			writer.hold(t)
-			writer.holder.goAway()
-			dir := receiver.clone()
-			tip := receiver.commit(dir, map[string]string{"edit.txt": "waiting"})
-			if output, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
-				t.Fatal(output)
-			}
-
 			own, _ := newEvsTestImporter(t)
-			own.writer.server.know("edit.txt")
 			island := own.mount.repo
 			partial := filepath.Join(island.BareDir, "objects", "pack", "tmp_pack_cut")
-			island.git = evsTestGitFailingOnce(t, "fetch", "echo part > '"+partial+"'; "+c.fails)
-			client := writer.test.client
-			func() {
-				client.stateLock.Lock()
-				defer client.stateLock.Unlock()
-				client.localTier = &evsTestIslandMounts{EvsMounts: receiver.mounts, to: own.writer.repo}
-			}()
-			queue := client.writeQueue()
-			if err := queue.noteLeft(writer.holder.genesis, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
-				t.Fatal(err)
+			if c.fails != "" {
+				island.git = evsTestGitFailingOnce(t, "fetch", "echo part > '"+partial+"'; "+c.fails)
 			}
-			take := func() (bool, error) {
-				return queue.takeLeft(ctx, [32]byte{3}, func(context.Context, *evsQueueLeftRepo) error { return nil })
-			}
-
-			taken, err := take()
-			if _, statErr := os.Stat(partial); !os.IsNotExist(statErr) {
-				t.Errorf("%s: the pack left half written: %v", c.name, statErr)
-			}
-			if !c.comes {
-				if records, _, leftErr := queue.leftBehind([32]byte{3}); err != nil || !taken || leftErr != nil || len(records) != 1 {
-					t.Errorf("%s: taken %t, %v, and %d pushes stay, %v", c.name, taken, err, len(records), leftErr)
+			left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+			left.leave(t)
+			if c.damaged {
+				bareDir := left.receiver.mount.BareDir
+				blob := strings.TrimSpace(evsTestGit(t, bareDir, "rev-parse", "refs/heads/main:edit.txt"))
+				if err := os.Remove(filepath.Join(bareDir, "objects", blob[:2], blob[2:])); err != nil {
+					t.Fatal(err)
+				}
+				if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+					t.Errorf("%s: taken %t, %v, and %d pushes stay", c.name, taken, err, stays)
 				}
 				return
 			}
-			if err == nil || taken {
-				t.Errorf("%s: the queue is taken %t, %v", c.name, taken, err)
+
+			if taken, stays, err := left.take(t); err == nil || taken || stays != 0 {
+				t.Errorf("%s: the queue is taken %t, %v, and %d pushes stay for good", c.name, taken, err, stays)
 			}
-			if records, _, err := queue.leftBehind([32]byte{3}); err != nil || len(records) != 0 {
-				t.Errorf("%s: %d pushes stay for good, %v", c.name, len(records), err)
+			if _, err := os.Stat(partial); !os.IsNotExist(err) {
+				t.Errorf("%s: the pack left half written: %v", c.name, err)
 			}
-			if taken, err := take(); err != nil || !taken {
+			if taken, _, err := left.take(t); err != nil || !taken {
 				t.Fatalf("%s: the next pass has the queue taken %t, %v", c.name, taken, err)
 			}
-			if _, exported := own.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
-				t.Errorf("%s: main stands on the island at %+v, want %v", c.name, exported.Refs, tip)
+			if _, exported := own.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != left.tip {
+				t.Errorf("%s: main stands on the island at %+v, want %v", c.name, exported.Refs, left.tip)
 			}
 		}()
+	}
+}
+
+// A branch whose files need a git-lfs object that neither this device nor the island holds stays, as no later pass
+// would find it, and holds up nothing.
+func TestEvsQueueOfALeftDeviceKeepsABranchWhoseLfsObjectIsNowhere(t *testing.T) {
+	importing := newEvsTestLfsImport(t, 0)
+	pointer, _ := evsTestLfsPointerOf(importing.content)
+	left := newEvsTestLeftPush(t, map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer}, importing.publisher)
+	left.leave(t)
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
 	}
 }
 
