@@ -36,9 +36,11 @@
 // (storage_migrate_merge.go): a destination whose binding holds no merge refs; a driver that is no consented writer
 // and repo admin of the destination's vault, or no reader of the source's; a source or destination that is no vault,
 // the team record, the directory or a ledger, an R log keeping both or skipping as RepoKind_REPO_KIND_RECORD's clash
-// offers (no merge is registered for it); a source that does not read whole; a source deposit its state cannot judge
-// yet; a source entry of another log than the source's, as a vault that holds a merge of its own does; an entry the
-// destination's state does not verify, its writer unknown there or a compromise revocation reaching it; and past
+// offers (no merge is registered for it); a source that does not read whole, or that holds an entry whose right its
+// reader did not judge (record_unchecked.go), which would read as judged once merged, or one that an erasure hides
+// which nobody can vouch for (record_hidden.go); a source deposit its state cannot judge yet; a source entry of
+// another log than the source's, as a vault that holds a merge of its own does; an entry the destination's state
+// does not verify, its writer unknown there or a compromise revocation reaching it; and past
 // RecordMergeSettings.EntryCount. Once it has written, each failure goes back as it came, for the engine's rerun.
 //
 // Memory (§11.15; owner decision 815): a single transcript holds the carried entries in discovery order. Two
@@ -72,6 +74,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -401,6 +404,10 @@ type recordMergeSnapshot struct {
 	streamPushes   map[Id][]*RecordReadPush
 	leafEntries    map[[sha256.Size]byte]*RecordReadEntry
 	erasedEntryIds map[Id]bool
+	// the writers of the entries whose right was not judged, in id order (record_unchecked.go)
+	unjudgedWriterIds []Id
+	// how many entries an ERASE hides that nobody can vouch for (record_hidden.go)
+	hiddenCount int
 }
 
 // Collapse to exactly RecordReader.Holds and RecordReader.Erased. Keep every leaf key, even a lost leaf,
@@ -470,7 +477,7 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 	}
 	delete(self.logs, logId)
 	var first error
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.CommittedBlob != nil {
 			if err := entry.CommittedBlob.Close(); err != nil && first == nil {
 				first = err
@@ -482,12 +489,24 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 	if first != nil {
 		return nil, first
 	}
+	unjudgedWriterIds := map[Id]bool{}
+	for _, entry := range log.apart {
+		unjudgedWriterIds[recordIdOf(entry.Header.Header.GetWriterSidecarId())] = true
+	}
+	hiddenCount := 0
+	for _, entry := range log.shownWithLock() {
+		if entry.State == RecordEntryHidden {
+			hiddenCount += 1
+		}
+	}
 	return &recordMergeSnapshot{
-		complete:       log.complete,
-		ordered:        log.ordered,
-		streamPushes:   log.streamPushes,
-		leafEntries:    log.leafEntries,
-		erasedEntryIds: log.erasedEntryIds,
+		complete:          log.complete,
+		ordered:           log.ordered,
+		streamPushes:      log.streamPushes,
+		leafEntries:       log.leafEntries,
+		erasedEntryIds:    log.erasedEntryIds,
+		unjudgedWriterIds: slices.SortedFunc(maps.Keys(unjudgedWriterIds), Id.Cmp),
+		hiddenCount:       hiddenCount,
 	}, nil
 }
 
@@ -533,6 +552,14 @@ func (self *recordVaultMerge) carryStreams(ctx context.Context, log *recordMerge
 	args := self.args
 	if !log.complete {
 		return self.refuse("the source vault did not read whole")
+	}
+	if len(log.unjudgedWriterIds) != 0 {
+		// a merged entry reads as judged in its source's log (record_reader.go), which these were not
+		return self.refuse("the source vault holds entries of %v whose right is not judged", log.unjudgedWriterIds)
+	}
+	if log.hiddenCount != 0 {
+		// carried they would be shown again, and left without their text they would be erased for good
+		return self.refuse("the source vault holds %d entries an erasure hides that nobody can vouch for", log.hiddenCount)
 	}
 	heads, err := args.Source.Streams(ctx, args.SourceLogId)
 	if err != nil {

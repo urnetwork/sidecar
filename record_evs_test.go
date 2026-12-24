@@ -95,6 +95,10 @@ type recordEvsWorld struct {
 	streams    map[sidecar.Id]*sidecar.RecordEvsStreams
 	// the sidecars filed as not member devices, a tagged sidecar's place
 	tagged map[sidecar.Id]bool
+	// the devices removed, by the position that removed each, and those removed as compromised, by the first position
+	// it reaches (remove)
+	removedAt        map[sidecar.Id]uint64
+	compromisedSince map[sidecar.Id]uint64
 	// the device that holds each repo's group from its creation
 	ownerId sidecar.Id
 	// run before a filed statement lands, nil for none
@@ -189,6 +193,7 @@ func newRecordEvsWorld(t *testing.T, adjust ...func(settings *evsservice.EvsSett
 		clients:    map[sidecar.Id]*sidecar.EvsClient{},
 		streams:    map[sidecar.Id]*sidecar.RecordEvsStreams{},
 		tagged:     map[sidecar.Id]bool{},
+		removedAt:  map[sidecar.Id]uint64{}, compromisedSince: map[sidecar.Id]uint64{},
 	}
 	network := connect.Id(world.networkId).String()
 	if err := host.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n", network)); err != nil {
@@ -297,6 +302,13 @@ func (self *recordEvsWorld) publishWithLock(devices bool) {
 	}
 	slices.SortFunc(memberDevices, sidecar.Id.Cmp)
 	sidecarRows, member := sidecartest.FakeGkmAuthMemberDevices(self.memberId, memberDevices...)
+	for _, row := range sidecarRows {
+		sidecarId := sidecar.Id(row.GetSidecarId())
+		row.RevokedAt = self.removedAt[sidecarId]
+		if since := self.compromisedSince[sidecarId]; since != 0 {
+			row.Cascades = []*bridge.CascadeSpanRow{{From: since, Until: row.RevokedAt}}
+		}
+	}
 	rows.Sidecars = sidecarRows
 	rows.Members = []*bridge.MemberRow{member}
 	view := self.authLog.Append(&sidecartest.FakeGkmAuthFixture{Rows: rows, IdentityKeys: identityKeys, RepoReaders: readers, RepoWriters: writers})
@@ -370,6 +382,18 @@ func (self *recordEvsWorld) Grant(repoId sidecar.Id, sidecarId sidecar.Id, scope
 	}
 	self.publishWithLock(true)
 	return nil
+}
+
+// Removes sidecarId: its row stays, stamped with the removal's position, and every repo's rows are without it.
+func (self *recordEvsWorld) remove(sidecarId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.removedAt[sidecarId] = self.evsView.Pin().GetVersion() + 1
+	for _, repo := range self.repos {
+		delete(repo.grants, sidecarId)
+		repo.admins = slices.DeleteFunc(repo.admins, func(adminId sidecar.Id) bool { return adminId == sidecarId })
+	}
+	self.publishWithLock(true)
 }
 
 // Closes repoId's gate as a holder's removal does: the repo's holders shrink at a position the gate's view holds and

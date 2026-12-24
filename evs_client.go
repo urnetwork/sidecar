@@ -223,6 +223,9 @@ type EvsClient struct {
 	repoIdReservedRefs map[Id]*evsReservedRefIds
 	// where M10's index writer joins each write's plan (evs_plan.go), nil until then
 	writeHook EvsWritePlanHook
+	// what this device judged of each repo's ERASEs on the legs that read them, an *evsErasureJudges made on first use
+	// (evs_erase_judged.go)
+	erasureJudges any
 	// what reads do once and share (evs_read_shared.go), nil where each works alone
 	sharing evsReadSharing
 	// the cap the cache starts at when it is first used (evs_mirror_cache.go), set once by NewEvsClient

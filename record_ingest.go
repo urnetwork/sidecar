@@ -11,10 +11,12 @@
 //	          device consented while its deposit was on the way states a pin at which it writes; policy_version does
 //	          not pass that pin; no compromise revocation from a since_n at or before it; and no log entry after it
 //	          ended the right more than TimeSkewTimeout before the push's time_ms: else consumed unrecorded, bad_entry.
-//	          Only a judgement consumes: a pin off this chain is one; a pin ahead of this state waits, and one before
-//	          what this device retains, or any other failure to read a state, leaves the deposit standing with
-//	          deposit_unjudged, since a consumed deposit is gone for good, its depositor's own copy with it. Asked
-//	          before a deposit opens, so one that stands is never fetched
+//	          At a pin before what this device retains the state's rows answer (record_auth_past.go): where they say the
+//	          depositor could deposit there and it still may today, the deposit goes on through these steps.
+//	          Only a judgement consumes: a pin off this chain is one; a pin ahead of this state waits, and a pin the
+//	          rows leave open, or any other failure to read a state, leaves the deposit standing with
+//	          deposit_unjudged and in StandingDeposits, since a consumed deposit is gone for good, its depositor's own
+//	          copy with it. Asked before a deposit opens, so one that stands is never fetched
 //	4 body    opened with the deposit's key and its commitment recomputed, as it streams by (recordOpenCheck): else
 //	          consumed unrecorded, bad_entry
 //	5 class   a receipt-only depositor's entry is a read of source observed: else consumed unrecorded,
@@ -22,6 +24,8 @@
 //	6 erased  an entry an erasure names: consumed unrecorded, so a spool re-uploaded after a site loss or a late
 //	          deposit brings no erased body back
 //	7 chain   a gap or fork is kept, never dropped: readers alarm on it (section 5.5), and nothing here judges it
+//	refused   an entry steps 2 to 5 refuse is kept on this device first, for a person to read (record_refused.go), since
+//	          the CONSUME that covers it deletes it everywhere; one that could not be kept leaves its deposit standing
 //	8 write   a new slot row, then the entry in the ingester's next push, unless its stream holds the leaf already;
 //	          once each entry of a deposit is written or refused, one CONSUME covers it; a deposited session entry,
 //	          whole in its deposit, is filed apart as its writer would file it, its header at e/<n> and its body at
@@ -111,8 +115,19 @@ type RecordIngester struct {
 	log       Logger
 
 	ingestLock sync.Mutex
-	// under ingestLock: the depositors whose standing deposits deposit_unjudged named, each once until none stands so
-	unjudged map[recordDepositorKey]bool
+	// over the files of what it refused (record_refused.go), across their reads and writes
+	refusedLock sync.Mutex
+
+	stateLock sync.Mutex
+	// under stateLock: how many of a depositor's deposits stand unjudged, none for one with none. deposit_unjudged named
+	// each such depositor once
+	unjudged map[recordDepositorKey]int
+}
+
+// One depositor's deposits that stand in a log, since nothing here judged them.
+type RecordStandingDeposits struct {
+	DepositorSidecarId Id
+	DepositCount       int
 }
 
 // One depositor's ref of a log.
@@ -130,7 +145,7 @@ func newRecordIngester(writer *recordWriter, reader recordIngestReader) *RecordI
 		alarm:     writer.alarm,
 		settings:  writer.settings,
 		log:       writer.log,
-		unjudged:  map[recordDepositorKey]bool{},
+		unjudged:  map[recordDepositorKey]int{},
 	}
 }
 
@@ -154,6 +169,10 @@ func (self *RecordIngester) Ingest(ctx context.Context, logId Id) error {
 	if err := self.reader.Sync(ctx, logId); err != nil {
 		return err
 	}
+	if err := self.dropErasedRefused(logId); err != nil && self.log.V(1).Enabled() {
+		// the next pass tries again
+		self.log.Infof("[record]a refused entry an erasure names is not removed: %s", err)
+	}
 	streams := self.writer.boundStreams()
 	refs, err := streams.DepositRefs(ctx, logId)
 	if err != nil {
@@ -166,7 +185,7 @@ func (self *RecordIngester) Ingest(ctx context.Context, logId Id) error {
 		// unconsumed, so it stops below the first deposit that stays
 		consumedThrough := uint64(0)
 		anyLeft := false
-		anyUnjudged := false
+		unjudgedCount := 0
 		// the visited deposit's, asked before it opened
 		var right *recordDepositRight
 		opens := func(deposit *RecordStreamDepositVersion) bool {
@@ -177,7 +196,9 @@ func (self *RecordIngester) Ingest(ctx context.Context, logId Id) error {
 			}
 			// judged once this state reaches the deposit's pin, or stands: nothing here judged it
 			anyLeft = true
-			anyUnjudged = anyUnjudged || !errors.Is(err, ErrRecordAuthAhead)
+			if !errors.Is(err, ErrRecordAuthAhead) {
+				unjudgedCount += 1
+			}
 			return false
 		}
 		// one deposit's batch at a time (owner decision 815)
@@ -196,7 +217,7 @@ func (self *RecordIngester) Ingest(ctx context.Context, logId Id) error {
 		if err != nil {
 			return err
 		}
-		self.noteUnjudged(recordDepositorKey{logId: logId, depositorId: ref.SidecarId}, anyUnjudged)
+		self.noteUnjudged(recordDepositorKey{logId: logId, depositorId: ref.SidecarId}, unjudgedCount)
 		if len(settled) == 0 {
 			continue
 		}
@@ -219,17 +240,39 @@ func (self *RecordIngester) Ingest(ctx context.Context, logId Id) error {
 	return nil
 }
 
-// Names a depositor whose deposits stand unjudged: once, and again only after a read left none.
-func (self *RecordIngester) noteUnjudged(key recordDepositorKey, unjudged bool) {
-	if !unjudged {
-		delete(self.unjudged, key)
-		return
+// Keeps how many of a depositor's deposits stand unjudged, and names it: once, and again only after a read left none.
+func (self *RecordIngester) noteUnjudged(key recordDepositorKey, count int) {
+	named := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		named := 0 < self.unjudged[key]
+		if count == 0 {
+			delete(self.unjudged, key)
+		} else {
+			self.unjudged[key] = count
+		}
+		return named
+	}()
+	if 0 < count && !named {
+		self.raise(SidecarRecordAlarmDepositUnjudged, key.logId, key.depositorId)
 	}
-	if self.unjudged[key] {
-		return
+}
+
+// The deposits the last pass over logId left standing unjudged, by depositor in id order, none where none stands or this
+// device ingests nothing there.
+func (self *RecordIngester) StandingDeposits(logId Id) []*RecordStandingDeposits {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	standing := []*RecordStandingDeposits{}
+	for key, count := range self.unjudged {
+		if key.logId == logId {
+			standing = append(standing, &RecordStandingDeposits{DepositorSidecarId: key.depositorId, DepositCount: count})
+		}
 	}
-	self.unjudged[key] = true
-	self.raise(SidecarRecordAlarmDepositUnjudged, key.logId, key.depositorId)
+	slices.SortFunc(standing, func(a *RecordStandingDeposits, b *RecordStandingDeposits) int {
+		return a.DepositorSidecarId.Cmp(b.DepositorSidecarId)
+	})
+	return standing
 }
 
 // Steps 1 to 8 for one deposit: true once every entry is written or refused, so the deposit may be consumed.
@@ -245,6 +288,11 @@ func (self *RecordIngester) ingestDeposit(right *recordDepositRight, logId Id, d
 	}
 	if right.view == nil {
 		// off this chain
+		for _, entry := range entries {
+			if !self.refuse(logId, depositorId, entry, SidecarRecordAlarmBadEntry) {
+				return false
+			}
+		}
 		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
 		return true
 	}
@@ -254,6 +302,16 @@ func (self *RecordIngester) ingestDeposit(right *recordDepositRight, logId Id, d
 		done = done && outcome
 	}
 	return done
+}
+
+// Keeps an entry the steps refused on this device (record_refused.go): false where it could not be, and the deposit then
+// stands for a later pass.
+func (self *RecordIngester) refuse(logId Id, depositorId Id, entry *RecordDepositedEntry, reason SidecarRecordAlarm) bool {
+	err := self.keepRefused(logId, depositorId, entry, reason)
+	if err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[record]a refused entry of %s is not kept, and its deposit stands: %s", depositorId, err)
+	}
+	return err == nil
 }
 
 // What steps 2 to 5 made of one deposited entry.
@@ -270,8 +328,11 @@ const (
 
 // Step 3 of a deposit as its push alone gives it, with no entry of it read.
 type recordDepositRight struct {
-	// The state at the push's own pin, nil for a pin off this chain, whose deposit is refused.
+	// The state at the push's own pin, or the state now where its rows answered for a pin before what it retains; nil for
+	// a pin off this chain, whose deposit is refused.
 	view RecordAuthView
+	// Whether the depositor's deposits were read receipts alone at that pin.
+	receiptOnly bool
 	// Whether the depositor could deposit or write there, no compromise reaches the pin and the right had not ended too long
 	// before the push. An entry's own policy_version is asked beside it.
 	held bool
@@ -279,20 +340,28 @@ type recordDepositRight struct {
 
 // Judges depositorId's deposit at its push's own pin, its compromise and ended right in the state now (auth). An error
 // is no judgement, and the deposit stands: ErrRecordAuthAhead until this state reaches the pin; any other, a pin or a
-// later position this device no longer retains among them, is a state that did not read.
+// later position this device no longer retains and its rows leave open among them, is a state that did not read.
 func recordDepositRightOf(auth RecordAuthView, logId Id, depositorId Id, deposit *RecordStreamDepositVersion, settings *SidecarRecordSettings) (*recordDepositRight, error) {
 	view, err := auth.At(deposit.AuthPin)
 	if errors.Is(err, ErrRecordAuthOffChain) {
 		// a judgement: this chain, whole at that position, holds another value there, and no later state changes it
 		return &recordDepositRight{}, nil
 	}
+	pinVersion := deposit.AuthPin.GetVersion()
+	if errors.Is(err, ErrRecordAuthNotRetained) {
+		if right := recordPastDepositRightOf(auth, logId, depositorId, pinVersion); right != nil {
+			return right, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	pinVersion := deposit.AuthPin.GetVersion()
 	// one that writes there was consented while this deposit was on its way: planned before, or kept and deposited
 	// again after a site loss, it goes at its device's newest pin
-	right := &recordDepositRight{view: view, held: view.Deposits(logId, depositorId) || view.Writes(logId, depositorId)}
+	right := &recordDepositRight{
+		view: view, receiptOnly: view.ReceiptOnly(logId, depositorId),
+		held: view.Deposits(logId, depositorId) || view.Writes(logId, depositorId),
+	}
 	if since, compromised := auth.CompromisedSince(depositorId); compromised && since <= pinVersion {
 		right.held = false
 	}
@@ -307,6 +376,25 @@ func recordDepositRightOf(auth RecordAuthView, logId Id, depositorId Id, deposit
 		right.held = false
 	}
 	return right, nil
+}
+
+// The right the state's rows give a deposit at a position the state keeps no state for, nil where the deposit stands: the
+// depositor could deposit or write there, and may still file what it could file then. Its right not having ended, no push of
+// its came too late.
+func recordPastDepositRightOf(auth RecordAuthView, logId Id, depositorId Id, position uint64) *recordDepositRight {
+	rows, ok := auth.(recordPastRights)
+	if !ok || !auth.Deposits(logId, depositorId) && !auth.Writes(logId, depositorId) {
+		return nil
+	}
+	if _, compromised := auth.CompromisedSince(depositorId); compromised {
+		return nil
+	}
+	past := rows.vaultRightAt(logId, depositorId, position)
+	receiptOnly := past.receipts == recordPastYes
+	if !receiptOnly && (past.deposits != recordPastYes && past.writes != recordPastYes || auth.ReceiptOnly(logId, depositorId)) {
+		return nil
+	}
+	return &recordDepositRight{view: auth, receiptOnly: receiptOnly, held: true}
 }
 
 // Steps 2 to 5 for one entry of depositorId's deposit, whose own right is right (recordDepositRightOf): the entry's
@@ -340,7 +428,7 @@ func recordJudgeDeposited(right *recordDepositRight, logId Id, depositorId Id, d
 		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
 	}
 	// 5 class
-	if recordProgramKind(header.Kind()) || (right.view.ReceiptOnly(logId, writerId) &&
+	if recordProgramKind(header.Kind()) || (right.receiptOnly &&
 		(header.Kind() != RecordKindRead || RecordSource(header.Header.GetSource()) != RecordSourceObserved)) {
 		return header, recordDepositRefused, SidecarRecordAlarmDepositorKind
 	}
@@ -354,6 +442,11 @@ func (self *RecordIngester) ingestEntry(right *recordDepositRight, logId Id, dep
 	case recordDepositKept:
 		return false
 	case recordDepositRefused:
+		if header != nil && self.reader.Erased(logId, recordIdOf(header.Header.GetEntryId())) {
+			// nothing to keep: a person erased it
+		} else if !self.refuse(logId, depositorId, entry, alarm) {
+			return false
+		}
 		self.raise(alarm, logId, depositorId)
 		return true
 	}

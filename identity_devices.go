@@ -13,6 +13,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"time"
@@ -230,4 +231,15 @@ func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// SidecarAuthorityEntries over the client's retained entries and the state's replay ring.
+func (self *ConfigAuthority) EntryCarries(n uint64, statementId []byte) bool {
+	if len(statementId) != sha256.Size {
+		return false
+	}
+	self.client.followLock.Lock()
+	defer self.client.followLock.Unlock()
+	log := self.client.configLog.Load()
+	return log != nil && log.entryCarries(n, [sha256.Size]byte(statementId))
 }

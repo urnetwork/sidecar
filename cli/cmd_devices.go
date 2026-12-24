@@ -24,6 +24,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -124,6 +125,13 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			notes = append(notes, "last change "+time.UnixMilli(device.LastChangeMs).UTC().Format(time.RFC3339))
 		}
 		cli.printf("%s  %s  %s\n", device.SidecarId, urDeviceName(device.Name), strings.Join(notes, ", "))
+	}
+	for _, sidecarId := range reply.Saving {
+		cli.printf("what is kept of removed device %s is still being saved\n", sidecarId)
+	}
+	for _, sidecarId := range reply.NotKept {
+		cli.printf("the notes and settings of removed device %s were not kept: another removal of it came first. "+
+			"The settings ask again in ur settings, and the notes are in the history of your memory\n", sidecarId)
 	}
 	return nil
 }
@@ -334,6 +342,10 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintln(tty, "  the authenticator then asks for biometry, a passcode or a touch")
 	}
 	tty.Close()
+	keep, err := urAskRevokeKeep(ctx, cli, network, plan)
+	if err != nil {
+		return err
+	}
 	confirmed, err := confirmOnTty(cli, "Revoke it?")
 	if err != nil {
 		return err
@@ -344,7 +356,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	reply := &sidecar.DaemonDevicesRevokeReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesRevoke,
-		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds}, true, reply); err != nil {
+		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep}, true, reply); err != nil {
 		return err
 	}
 	for _, item := range reply.Joined {
@@ -353,9 +365,13 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	for _, keyId := range reply.RevokedKeyIds {
 		cli.printf("key %s revoked\n", keyId)
 	}
-	switch {
-	case reply.Refusal != nil:
+	if reply.Refusal != nil {
 		return urDeviceRefusalError(reply.Refusal)
+	}
+	if !reply.VaultRead {
+		cli.printf("your vault was not read before the removal: some of what the device wrote may show as not checked\n")
+	}
+	switch {
 	case reply.ProposalId != "":
 		cli.printf("authority_pending: device %s is suspended, and revoked once another admin's device runs\n  ur approve %s\n", plan.SidecarId, reply.ProposalId)
 	case reply.Pending:
@@ -363,5 +379,46 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	default:
 		cli.printf("device %s revoked at entry %d\n", plan.SidecarId, reply.Position)
 	}
+	if keep {
+		urPrintRevokeKept(cli, reply.Kept)
+	}
 	return nil
+}
+
+// Asks whether the person keeps the device's notes and settings, where the removal would leave any behind.
+func urAskRevokeKeep(ctx context.Context, cli *urCli, network string, plan *sidecar.DaemonDeviceRevokePlan) (bool, error) {
+	if plan.Reason == sidecar.DeviceRevokeCompromise {
+		return false, nil
+	}
+	reply := &sidecar.DaemonDevicesKeepReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesKeep, &sidecar.DaemonDevicesKeepParams{Network: network, PlanId: plan.PlanId}, false, reply); err != nil {
+		cli.printf("the device's notes and settings could not be read now: what it changed last goes with it\n")
+		return false, nil
+	}
+	last := max(reply.MemoryMs, reply.ConfigMs)
+	if last == 0 {
+		return false, nil
+	}
+	return askOnTty(cli, fmt.Sprintf("Keep the notes and settings from %s? It last changed them at %s.",
+		cmp.Or(plan.Name, plan.SidecarId.String()), time.UnixMilli(last).UTC().Format(time.RFC3339)))
+}
+
+// What came of keeping them.
+func urPrintRevokeKept(cli *urCli, kept *sidecar.DaemonDeviceRevokeKept) {
+	if kept == nil {
+		kept = &sidecar.DaemonDeviceRevokeKept{}
+	}
+	if kept.Saving {
+		cli.printf("the device's notes and settings are still being saved: ur devices says while they are\n")
+	} else {
+		if !kept.Memory {
+			cli.printf("the device's notes were not kept\n")
+		}
+		if !kept.Config {
+			cli.printf("the device's settings were not kept\n")
+		}
+	}
+	for _, name := range kept.SetAgain {
+		cli.printf("to set again: %s\n", name)
+	}
 }

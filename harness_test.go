@@ -35,6 +35,8 @@ type harnessScriptedCall struct {
 type harnessScriptedRouter struct {
 	catalog *InferCatalog
 	check   func(request *InferRequest) error
+	// the models key its calls are judged by, nil for none
+	key func() *HarnessModelsKeyRead
 	// told of each call as it is made, nil for none
 	inferring func(request *InferRequest)
 
@@ -69,6 +71,13 @@ func (self *harnessScriptedRouter) made() []*InferRequest {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.requests)
+}
+
+func (self *harnessScriptedRouter) modelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if self.key == nil {
+		return nil, nil
+	}
+	return self.key(), nil
 }
 
 // The catalog.
