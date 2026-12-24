@@ -3,6 +3,7 @@ package computeservice
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
