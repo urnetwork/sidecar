@@ -666,6 +666,14 @@ func TestProgramImportRoomsRestoreWithoutGrant(t *testing.T) {
 	}
 }
 
+// Every step of a setup has the minutes its values name, which its caller holds, and none a shorter bound of its own: what
+// a restore may take is StepTimeout's.
+func TestProgramImportRoomsSetupTime(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	world.rooms.settings.StepTimeout = time.Nanosecond
+	world.get()
+}
+
 // A room that never answers holds the message that woke its import no longer than the room and a step may take (K-123).
 func TestProgramImportRoomsRestoreEnds(t *testing.T) {
 	world := newImportRoomsTestWorld(t)

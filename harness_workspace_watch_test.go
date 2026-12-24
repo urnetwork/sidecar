@@ -6,10 +6,10 @@ package sidecar
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 // A workspace watched by the events the test sends, and what sends them.
@@ -35,15 +35,12 @@ func newHarnessTestWatchedWorkspace(t *testing.T) (*harnessWorkspace, func(strin
 // Waits until the index has name, or has it no more.
 func awaitHarnessTestName(t *testing.T, workspace *harnessWorkspace, name string, want bool) *fileCandidate {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; <-time.After(5 * time.Millisecond) {
-		row := workspace.names.row(name)
-		if (row != nil) == want {
-			return row
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s is in the index: %t, want %t", name, row != nil, want)
-		}
-	}
+	var row *fileCandidate
+	awaitTestState(t, fmt.Sprintf("%s in the index: %t", name, want), func() bool {
+		row = workspace.names.row(name)
+		return (row != nil) == want
+	})
+	return row
 }
 
 func TestHarnessWorkspaceFindsAnotherProgramsFiles(t *testing.T) {

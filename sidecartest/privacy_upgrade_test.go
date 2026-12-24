@@ -166,7 +166,9 @@ func TestPrivacyExchangeTakesEachFrameOnce(t *testing.T) {
 			}
 			// until the client has read both and gone
 			conn.ReadMessage()
-		})))
+		}), func(byJwt *connect.ByJwt) {
+			t.Errorf("%s: a client its request named signed in by message as %s", carrier.name, byJwt.ClientId)
+		}))
 		conn := dialTestUpgrade(t, server.URL, carrier.framed, carrier.delayed, http.Header{"Authorization": []string{"Bearer " + testClientToken(clientId)}})
 		for _, message := range sent {
 			if err := conn.WriteMessage(websocket.BinaryMessage, message); err != nil {
@@ -229,6 +231,7 @@ func TestPrivacyExchangeLearnsAClientFromItsFirstMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := make(chan struct{})
+	signedIn := []connect.Id{}
 	server := httptest.NewServer(capture.WrapExchange("exchange", testUpgradeHandler(t, func(conn connect.H1MessageConn) {
 		defer close(read)
 		for range 2 {
@@ -236,7 +239,7 @@ func TestPrivacyExchangeLearnsAClientFromItsFirstMessage(t *testing.T) {
 				t.Errorf("read a message: %v", err)
 			}
 		}
-	})))
+	}), func(byJwt *connect.ByJwt) { signedIn = append(signedIn, byJwt.ClientId) }))
 	defer server.Close()
 	conn := dialTestUpgrade(t, server.URL, false, false, http.Header{})
 	defer conn.Close()
@@ -248,6 +251,9 @@ func TestPrivacyExchangeLearnsAClientFromItsFirstMessage(t *testing.T) {
 	<-read
 	if sizes := capture.FrameSizes(clientId, peerId); len(sizes) != 1 {
 		t.Errorf("the client's frames: %v", sizes)
+	}
+	if !slices.Equal(signedIn, []connect.Id{clientId}) {
+		t.Errorf("signed in by message: %v, want %s once", signedIn, clientId)
 	}
 	findings := capture.Scan()
 	if len(findings) == 0 {
@@ -370,7 +376,7 @@ func TestPrivacyUpgradeItCannotReadIsAFinding(t *testing.T) {
 	capture := NewPrivacyCapture()
 	server := httptest.NewServer(capture.WrapExchange("exchange", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
-	})))
+	}), nil))
 	defer server.Close()
 	response, err := http.Get(server.URL)
 	if err != nil {

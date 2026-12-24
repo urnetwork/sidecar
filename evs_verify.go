@@ -1116,7 +1116,9 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 		pushId, _ := IdFromBytes(statement.Push.GetPushId())
 		chain = EvsChainNext(chain, pushId, statement.Sha256)
 		if err := evsMovedChainCheck(boundary, expected, chain); err != nil {
-			self.client.alarm(repoId, refId, SidecarEvsAlarmTamper, "", nil)
+			if !input.asks {
+				self.client.alarm(repoId, refId, SidecarEvsAlarmTamper, "", nil)
+			}
 			return nil, err
 		}
 		walked = append(walked, &EvsVerifiedStatement{Version: expected, Statement: statement, Chain: chain})
@@ -1130,12 +1132,20 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 	}
 	if boundary != nil && len(walked) != 0 && throughVersion < boundary.Version {
 		// Fold the remainder of the log to connect this partial walk to the signed boundary.
-		if err := self.vouchMovedChain(ctx, boundary, throughVersion, chain); err != nil {
+		if input.asks {
+			if holds, err := self.movedChainHolds(ctx, boundary, throughVersion, chain); err != nil {
+				return nil, err
+			} else if !holds {
+				return nil, fmt.Errorf("%w: another history than the moved one", ErrEvsChainBroken)
+			}
+		} else if err := self.vouchMovedChain(ctx, boundary, throughVersion, chain); err != nil {
 			return nil, err
 		}
 	}
 	if err := evsCheckWalkRulesMoved(walked, fromVersion, fromChain, boundary, input.before); err != nil {
-		self.client.alarm(repoId, refId, SidecarEvsAlarmVersionRule, "", nil)
+		if !input.asks {
+			self.client.alarm(repoId, refId, SidecarEvsAlarmVersionRule, "", nil)
+		}
 		return nil, err
 	}
 	return walked, nil

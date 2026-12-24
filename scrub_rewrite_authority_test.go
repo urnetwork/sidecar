@@ -7,6 +7,7 @@ package sidecar_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -289,11 +290,18 @@ func TestRedactionRewriteReadsARacingReplacement(t *testing.T) {
 			t.Fatalf("the desktop left %q", text)
 		}
 	})
-	laptop.step()
+	// not done yet: the desktop's replacement, which the laptop's took the place of, is the desktop's to erase
+	if err := laptop.attempt(1); !errors.Is(err, sidecar.ErrRedactionHistoryLeft) {
+		t.Fatalf("the laptop's pass beside the desktop's: %v", err)
+	}
 	if entry := desktop.shown(ref.EntryId); entry.Redacted == nil || entry.Redacted.WriterSidecarId != laptop.sidecarId || !strings.Contains(testShareNote(t, entry), "amber lock") {
 		t.Fatalf("the two did not meet: %q", testShareNote(t, entry))
 	}
-	testShareSettle(8, phone, laptop, desktop)
+	for range 8 {
+		for _, device := range []*testShareDevice{phone, laptop, desktop} {
+			device.attempt(1)
+		}
+	}
 	for _, device := range []*testShareDevice{phone, laptop, desktop} {
 		entry := device.shown(ref.EntryId)
 		if text := testShareNote(t, entry); entry.State != sidecar.RecordEntryRedacted || strings.Contains(text, "violet") || strings.Contains(text, "amber") {

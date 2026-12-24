@@ -41,6 +41,15 @@ type testCleanupApi struct {
 	limitsDown  bool
 	limitsReads int
 	posts       [][]byte
+	// how the next posts end instead of landing: "lost" or "refused"
+	answers []string
+}
+
+// Has the next posts end as answers say, none of them landing.
+func (self *testCleanupApi) answer(answers ...string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answers = answers
 }
 
 func (self *testCleanupApi) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -69,7 +78,17 @@ func (self *testCleanupApi) RoundTrip(request *http.Request) (*http.Response, er
 		}
 		self.stateLock.Lock()
 		self.posts = append(self.posts, wire.Signed)
+		answer := ""
+		if 0 < len(self.answers) {
+			answer, self.answers = self.answers[0], self.answers[1:]
+		}
 		self.stateLock.Unlock()
+		switch answer {
+		case "lost":
+			return nil, errors.New("the answer was lost")
+		case "refused":
+			return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
+		}
 		net := self.world.net
 		verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, wire.Signed))
 		self.world.publish()

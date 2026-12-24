@@ -374,7 +374,7 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 		// An interrupted older draft can still file its original signed form and generation.
 		request.GenWrap, request.SealedGroupInfo, request.CipherSuite = nil, nil, 0
 	}
-	for sendCount := 0; sendCount < max(1, client.settings.CommitSendCount); sendCount += 1 {
+	for sendCount, shedCount := 0, 0; sendCount < max(1, client.settings.CommitSendCount); {
 		err := client.args.Api.CreateGroup(ctx, self.repoId, request)
 		gkmError, refused := GkmErrorOf(err)
 		switch {
@@ -382,7 +382,8 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 			return false, nil
 		case refused && gkmError.Status == http.StatusConflict:
 			return true, nil
-		case refused && gkmError.Status == http.StatusTooManyRequests && sendCount+1 < client.settings.CommitSendCount:
+		case refused && gkmError.Status == http.StatusTooManyRequests && shedCount+1 < client.settings.CreateShedSendCount:
+			shedCount += 1
 			if err := client.waitShed(ctx, gkmError); err != nil {
 				return false, err
 			}
@@ -397,6 +398,7 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 			return false, err
 		}
 		// unknown: every write of the request is an If-None-Match create that equal bytes resume, so it goes again
+		sendCount += 1
 	}
 	return false, gkmUnanswered("the group's creation")
 }

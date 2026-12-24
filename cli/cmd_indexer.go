@@ -32,6 +32,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -78,6 +79,12 @@ type urIndexerParams struct {
 	Services []int32 `json:"services,omitempty"`
 	// indexer.designate: this device holds the network store (IndexerSet.store).
 	Store bool `json:"store,omitempty"`
+}
+
+// indexer.designate's reply.
+type urIndexerDesignateReply struct {
+	// signed, and sent again until the network's log takes it, as while its store is on its way to another device
+	Pending bool `json:"pending,omitempty"`
 }
 
 // One indexer as indexer.list answers it.
@@ -134,16 +141,22 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 				if follower == nil {
 					return nil, sidecar.ErrGkmUnavailable
 				}
+				var err error
 				if params.Store {
-					return nil, call.Sidecar.DesignateIndexerSidecar(ctx, &sidecar.IndexerDesignation{
+					err = call.Sidecar.DesignateIndexerSidecar(ctx, &sidecar.IndexerDesignation{
 						Scope:     protocol.IndexerScope(params.Scope),
 						Services:  services,
 						Store:     true,
 						ConfigKey: follower.CurrentConfigKey,
 					}, sidecar.SidecarActConfirmed, nil)
+				} else {
+					err = call.Sidecar.DesignateIndexer(ctx, protocol.IndexerScope(params.Scope), services, false,
+						follower.CurrentConfigKey, sidecar.SidecarActConfirmed, nil)
 				}
-				return nil, call.Sidecar.DesignateIndexer(ctx, protocol.IndexerScope(params.Scope), services, false,
-					follower.CurrentConfigKey, sidecar.SidecarActConfirmed, nil)
+				if err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
+					return nil, err
+				}
+				return &urIndexerDesignateReply{Pending: err != nil}, nil
 			},
 		},
 		{
@@ -298,12 +311,17 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodIndexerDesignate, params, true, nil); err != nil {
+	reply := &urIndexerDesignateReply{}
+	if err := cli.callDaemon(ctx, urMethodIndexerDesignate, params, true, reply); err != nil {
 		return err
 	}
 	// an indexer restarts at login: its unit, installed if absent (CORE-M2-09)
 	if _, err := installDaemonUnitIfAbsent(ctx, cli); err != nil {
 		return fmt.Errorf("designated, and the daemon's unit did not install: %w", err)
+	}
+	if reply.Pending {
+		cli.printf("signed: the network's storage does not take it yet, so this device sends it again by itself until it does\n")
+		return nil
 	}
 	if store {
 		cli.printf("this device is the network's store indexer: each other device joins its store once its person compares the safety number\n" +

@@ -19,7 +19,8 @@
 //	          naming the holder, its config device name and since when (EVS_HOLDER_OFFLINE; D-SDK-37, D-EVS-76),
 //	          whichever client asked: the evs, gkm and log clients hand a transport's error on as it came. Since is
 //	          the first failure after the holder's last answer. A caller's own cancellation is no failure of the
-//	          holder's. A request on a stream the holder fell silent on (RST_PEER_TIMEOUT) asks by one dial more
+//	          holder's. A request on a stream the holder fell silent on (RST_PEER_TIMEOUT) asks by one dial more, and
+//	          one that only reads goes once more itself (askStoreAgain, evs_http.go), as the holder may have restarted
 //	status    §5.4's HolderReachable reads true once the holder answered a dial and until one fails, each change
 //	          raising the storage event (StorageChanged)
 //	          and StoreBytes, CapBytes, DiskBytes, FreeBytes and Full read as the holder last reported them

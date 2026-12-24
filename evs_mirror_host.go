@@ -657,7 +657,8 @@ func (self *EvsMirror) superseded(ctx context.Context) (bool, error) {
 
 // Whether head, as evs lists it and nil for none, is the one ref holds or continues it: every statement evs has past
 // ref verified and chained from ref's chain to head's, as a sync takes them. A version evs does not serve, or a chain
-// that ends elsewhere, is no continuation; a read that failed is an error, and says neither.
+// that ends elsewhere, is no continuation, and no alarm, for a store seeded again from an older copy leaves one for as
+// long as the mirror stays; a read that failed is an error, and says neither.
 func (self *EvsMirror) continued(ctx context.Context, ref *EvsMirrorRef, head *protocol.EvsHeadSummary) (bool, error) {
 	version, chain := ref.Version, ref.Chain
 	if version < head.GetVersion() {
@@ -669,7 +670,7 @@ func (self *EvsMirror) continued(ctx context.Context, ref *EvsMirrorRef, head *p
 	// as many statements a walk as its bound holds, whatever their size
 	windowCount := max(1, uint64(self.client.settings.CatchUpByteCount/int64(DefaultEvsFormatSettings().StatementMaxByteCount)))
 	for version < head.GetVersion() {
-		walked, gap, err := self.client.subscriber.walkLog(ctx, key, version, chain, min(head.GetVersion(), version+windowCount))
+		walked, gap, err := self.client.subscriber.walkLogAs(ctx, key, version, chain, min(head.GetVersion(), version+windowCount), true)
 		if errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsVersionRule) {
 			return false, nil
 		}

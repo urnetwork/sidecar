@@ -3166,7 +3166,8 @@ states, per network, in the VPN component (C) and the sidecar role (S)
 setup (BRIDGE-M8-06 in S, SDK-M8-16 in C, SDK-M8-07 between them), each step idempotent
   C0  keys := generate(Ed25519 seed, X-Wing seed, ClientKey seed) into slot next under a fresh key_set_id;
       reply ForwardingKeys (a repeat while next is unpromoted returns the same set)
-  S1  write record forward/<network>/setup {key_set_id, public halves, step}; sign Delegation{pubkey,
+  S1  write record forward/<network>/setup {genesis_sha256, key_set_id, public halves, step}, a record of another
+      genesis counting as none (a device that joined another store, 4.2.2); sign Delegation{pubkey,
       reader_xwing_public_key, forward{S, D and D's key in D's network}}; delegation_id = SHA-256(Signed);
       record the Signed bytes
   S2  POST /network/config/delta; WaitFor its position n            (409 at the tip: re-sign at the new pin

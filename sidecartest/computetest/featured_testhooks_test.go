@@ -154,14 +154,14 @@ func TestFeaturedSkillTakesThePersonsShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	chosen, err := settings.DetectPack(t.Context(), &sidecar.ProgramPackRequest{Input: computetest.FakePackDocs, Options: sidecar.ProgramImportOptions{
-		Model: "larger-model", Size: "cpu-4", Egress: "hosts", RuntimeHosts: []string{"docs.example"}, IdleStop: 60, BudgetMonth: 10_000_000_000,
+		Model: "larger-model", Size: "cpu-4", Egress: "hosts", RuntimeHosts: []string{"docs.example"}, IdleStop: 60, SetupMinutes: 40, BudgetMonth: 10_000_000_000,
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := proto.Clone(plain.Reference.Fields).(*protocol.ImportFields)
 	want.Model, want.Size, want.Egress, want.RuntimeHosts = "larger-model", "cpu-4", "hosts", []string{"docs.example"}
-	want.IdleStop, want.BudgetMonth = 60, 10_000_000_000
+	want.IdleStop, want.SetupMinutes, want.BudgetMonth = 60, 40, 10_000_000_000
 	if !proto.Equal(chosen.Reference.Fields, want) {
 		t.Fatalf("the person's shape reads %v, want %v", chosen.Reference.Fields, want)
 	}
