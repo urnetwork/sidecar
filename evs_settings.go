@@ -139,8 +139,14 @@ type EvsSettings struct {
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
 	// The longest a local fetch, or the writing of a bundle, may go without a word of its progress: 1 h. A mount's fetch
-	// starts at GitCommandTimeout, which doubles each time one ends at it. One that moves has no other bound.
+	// starts at GitCommandTimeout, which doubles each time one ends at it.
 	GitFetchSilentMaxTimeout time.Duration
+	// The longest one that says that it moves may run: 7 days, more than any repository takes, so a disk or a program that
+	// gives a byte now and then holds none open for good.
+	GitMovingMaxTimeout time.Duration
+	// How long one pass of the store join waits for the branches of a store left to be fetched: 10 s. They go on coming
+	// beside it, and a later pass takes them.
+	GitLeftPassTimeout time.Duration
 	// What is kept of the end of a git command's error output: 64 KiB, its progress being as long as its work.
 	GitErrorByteCount int
 	// How long a per-ref daemon lock waits before it gives up: 3 min, the hook's own bound (§11.11's journal row).
@@ -599,6 +605,8 @@ func DefaultEvsSettings() *EvsSettings {
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
 		GitFetchSilentMaxTimeout: time.Hour,
+		GitMovingMaxTimeout:      7 * 24 * time.Hour,
+		GitLeftPassTimeout:       10 * time.Second,
 		GitErrorByteCount:        64 * 1024,
 		RefLockTimeout:           3 * time.Minute,
 		GitNamesWaitTimeout:      20 * time.Second,
