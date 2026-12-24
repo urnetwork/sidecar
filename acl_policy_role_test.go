@@ -98,11 +98,11 @@ func TestOnlyPolicyRolesSaveTheAccessPolicy(t *testing.T) {
 		}
 		err := sidecar.CheckAclPolicyWriter(state, sidecarId)
 		if (err == nil) != c.policy || (!c.policy && !errors.Is(err, sidecar.ErrConfigWriterNotWriter)) ||
-			errors.Is(err, sidecar.ErrAclPolicyRole) != (c.writer && !c.policy) {
+			errors.Is(err, sidecar.ErrAclPolicyRole) == c.policy {
 			t.Errorf("%s: %v", c.role, err)
 		}
 	}
-	if err := sidecar.CheckAclPolicyWriter(state, testWriterId("no such device")); !errors.Is(err, sidecar.ErrConfigWriterNotWriter) {
+	if err := sidecar.CheckAclPolicyWriter(state, testWriterId("no such device")); !errors.Is(err, sidecar.ErrConfigWriterNotWriter) || errors.Is(err, sidecar.ErrAclPolicyRole) {
 		t.Errorf("a device the state does not hold: %v", err)
 	}
 }
@@ -163,16 +163,22 @@ func TestAnItAdminsWriterSavesNoPolicy(t *testing.T) {
 	}
 }
 
-// An IT admin's hosted device: no plan, no save, no rule on a blocked endpoint and no sign-in rule, each leaving the
-// head, while it still runs a document's tests.
-func TestAnItAdminsHostedDeviceEditsNoPolicy(t *testing.T) {
-	world := newTestCarryFollowWorld(t)
+// The hosted device of a new member who holds role in the world's network, in ur daemon's shape, and its client.
+func testHostedRoleDevice(t *testing.T, world *configFollowWorld, role bridge.MemberRole) (*sidecar.Sidecar, *sidecar.ConfigClient) {
+	t.Helper()
 	network := world.networks[0]
-	memberId := network.AdmitMember(network.Owner(), "policy it admin", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	memberId := network.AdmitMember(network.Owner(), role.String(), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	adminSet := network.AdminSet([]sidecar.Id{network.Owner().MemberId}, nil, 0)
-	adminSet.ItAdmins = [][]byte{memberId.Bytes()}
+	switch role {
+	case bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
+		adminSet.NetworkAdmins = [][]byte{memberId.Bytes()}
+	case bridge.MemberRole_MEMBER_ROLE_IT_ADMIN:
+		adminSet.ItAdmins = [][]byte{memberId.Bytes()}
+	default:
+		t.Fatalf("no hosted device of %s", role)
+	}
 	network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_ADMIN_SET, adminSet))
-	instance, err := world.net.StartInstance("it admin daemon", &sidecartest.TestInstanceArgs{Start: world.follow})
+	instance, err := world.net.StartInstance(role.String()+" daemon", &sidecartest.TestInstanceArgs{Start: world.follow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +190,15 @@ func TestAnItAdminsHostedDeviceEditsNoPolicy(t *testing.T) {
 	network.AdmitSidecar(network.Owner(), running.Identity(), memberId, 0)
 	client := world.standing(running, network)
 	testCarryConfirmedOnly(t, client)
+	return running, client
+}
+
+// An IT admin's hosted device: no plan, no save, no rule on a blocked endpoint and no sign-in rule, each leaving the
+// head, while it still runs a document's tests.
+func TestAnItAdminsHostedDeviceEditsNoPolicy(t *testing.T) {
+	world := newTestCarryFollowWorld(t)
+	network := world.networks[0]
+	running, client := testHostedRoleDevice(t, world, bridge.MemberRole_MEMBER_ROLE_IT_ADMIN)
 	if !client.State().IsConfigWriter(running.Identity().SidecarId) {
 		t.Fatal("an IT admin's device writes no config head")
 	}
@@ -201,11 +216,11 @@ func TestAnItAdminsHostedDeviceEditsNoPolicy(t *testing.T) {
 	if sidecar.ListenersRulesMayEditForTest(running) {
 		t.Error("the device may add a rule on a blocked endpoint")
 	}
-	if state, err := running.TlsSignInState(); err != nil || state.MayEditRules {
+	if state, err := running.TlsSignInState(); err != nil || state.MayEditRules || !state.RoleRefused {
 		t.Errorf("the sign-in state: %+v, %v", state, err)
 	}
 	result, err := running.SetTlsRoutes(ctx, network.NetworkId(), testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed)
-	if err != nil || result.Rules != sidecar.TlsSignInRulesNotConfigWriter {
+	if err != nil || result.Rules != sidecar.TlsSignInRulesNotConfigWriter || !result.RoleRefused {
 		t.Errorf("the sign-in routes: %+v, %v", result, err)
 	}
 	if after := network.Heads().Version(); after != version {

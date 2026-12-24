@@ -40,12 +40,12 @@ func (self *approvalComputeRenderer) release(request *StoredApprovalRequest, lin
 	reader, ok := lines.(approvalReleaseReader)
 	refs := self.action.GetSend().GetRefs()
 	if !ok || self.action.GetTool() != harnessReleaseTool || len(refs) == 0 || len(refs) > self.settings.ListMaxCount {
-		self.withhold("a release's versions are shown with their writer, taint and whole text only where this device reads them")
+		self.withhold(ApprovalNoteRequestUnread, "a release's versions are shown with their writer, taint and whole text only where this device reads them")
 		return
 	}
 	versions, err := reader.approvalReleaseVersions(request)
 	if err != nil || len(versions) != len(refs) {
-		self.withhold("the sponsor's device could not verify every held version")
+		self.withhold(ApprovalNoteRequestUnread, "the sponsor's device could not verify every held version")
 		return
 	}
 	seen := map[approvalReleaseKey]bool{}
@@ -57,22 +57,28 @@ func (self *approvalComputeRenderer) release(request *StoredApprovalRequest, lin
 			!bytes.Equal(version.RunId.Bytes(), request.Request.GetRunId()) || !bytes.Equal(version.AgentId.Bytes(), request.Request.GetAgentId()) ||
 			index > 0 && version.WriterId != versions[0].WriterId || !utf8.ValidString(version.Text) ||
 			strings.IndexByte(version.Text, 0) >= 0 || len(version.Text) > self.settings.TextMaxByteCount {
-			self.withhold("a held version or its complete text does not match this release")
+			self.withhold(ApprovalNoteRequestMismatch, "a held version or its complete text does not match this release")
 			return
 		}
 		key := approvalReleaseKey{repo: version.RepoId, path: version.Path, version: version.Version}
 		if seen[key] {
-			self.withhold("a held version is named more than once")
+			self.withhold(ApprovalNoteRequestMismatch, "a held version is named more than once")
 			return
 		}
 		seen[key] = true
 	}
 	for index, version := range versions {
 		prefix := fmt.Sprintf("release[%d]", index)
-		self.field(prefix+".writer", version.WriterId.String())
-		self.field(prefix+".tainted", "true")
+		if 1 < len(versions) {
+			self.entry = index + 1
+		}
+		self.fieldSaying(ApprovalLineDevice, prefix+".writer", version.WriterId.String(),
+			&ApprovalNoteValue{Id: ApprovalLineDevice, Kind: ApprovalValueDevice, Text: version.WriterId.String()})
+		self.fieldSaying(ApprovalLineTainted, prefix+".tainted", "true", &ApprovalNoteValue{Id: ApprovalWordYes, Kind: ApprovalValueWord, Text: "true"})
 		self.section(prefix+".text", "Held version, untrusted text", version.Text)
+		self.sectionLine(ApprovalLineFileText)
 	}
+	self.entry = 0
 }
 
 // A path version within the repository named by field 46.

@@ -89,7 +89,8 @@ func testInferEngineSeccompData(nr uint32, arch uint32) []byte {
 // architecture's ABI or x32's ending the process, and everything else, reads, mmap, execve, ioctl, allowed.
 func TestEngineSeccompFilterRefusesSockets(t *testing.T) {
 	allow := int(inferEngineSeccompRetAllow)
-	kill := int(inferEngineSeccompRetKillProcess)
+	killAction := uint32(inferEngineSeccompRetKillProcess) // over an int on 32-bit, where the VM's answer wraps the same way
+	kill := int(killAction)
 	eacces := int(inferEngineSeccompRetErrno | inferEngineSeccompErrnoEacces)
 	enosys := int(inferEngineSeccompRetErrno | inferEngineSeccompErrnoEnosys)
 	// read, mmap, execve, ioctl and openat on each ABI

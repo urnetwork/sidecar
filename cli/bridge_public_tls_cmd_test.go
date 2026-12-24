@@ -385,15 +385,35 @@ func TestUrBridgePublicTlsOnANonWriterSaysAnAdminMustSetThem(t *testing.T) {
 	}
 }
 
+// Where the person's role is why, ur says whom to ask, never that the device is no config writer, and still publishes.
+func TestUrBridgePublicTlsUnderARoleThatSetsNoRulesSaysWhomToAsk(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	cli, out, _ := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodTlsPublish, false, func(callCount int) (any, error) {
+		return &sidecar.DaemonTlsPublishReply{Rules: sidecar.TlsSignInRulesNotConfigWriter, RoleRefused: true, Publish: &sidecar.DaemonTlsPublishStatus{
+			Name: "tls/443/blog", Url: "https://blog.abcdefghij.sidecar.example", Audience: "accounts", AppMode: "http",
+			OpenRoutes: true, VisitorPays: "off", Passthrough: sidecar.TlsPublishPassthrough, Serving: true,
+		}}, nil
+	}))
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "blog:8080", "--sign-in", "--route=/api=public"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	printed := out.String()
+	if !strings.Contains(printed, "warning: "+urAclPolicyRoleText+" The routes and invites were not saved") ||
+		strings.Contains(printed, "config writer") || !strings.Contains(printed, "published  https://blog.abcdefghij.sidecar.example") {
+		t.Errorf("printed %s", printed)
+	}
+}
+
 // --rules sets the routes and invites alone through the two Confirm methods, after the person's yes, and says when the
 // grant must ask for open routes; a non-writer exits 1 having saved nothing; nothing to set is a usage error.
 func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
 	daemon := &testUrBridgeDaemon{}
-	writer := true
+	writer, roleRefused := true, false
 	cli, out, stderr := startTestUrSocketCli(t,
 		daemon.method(sidecar.DaemonMethodTlsSetRoutes, true, func(callCount int) (any, error) {
 			if !writer {
-				return &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesNotConfigWriter}, nil
+				return &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesNotConfigWriter, RoleRefused: roleRefused}, nil
 			}
 			return &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesSaved, GrantNeeded: true}, nil
 		}),
@@ -426,6 +446,12 @@ func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--route=/docs=optional"}); code != urExitFailed ||
 		!strings.Contains(stderr.String(), "no config writer") {
 		t.Errorf("a non-writer: exit %d, %s", code, stderr.String())
+	}
+	roleRefused = true
+	stderr.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--route=/docs=optional"}); code != urExitFailed ||
+		!strings.Contains(stderr.String(), urAclPolicyRoleText+" Nothing was saved") || strings.Contains(stderr.String(), "config writer") {
+		t.Errorf("a role that sets none: exit %d, %s", code, stderr.String())
 	}
 	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog"}); code != urExitUsage {
 		t.Errorf("nothing to set: exit %d", code)

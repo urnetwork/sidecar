@@ -406,7 +406,7 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	default:
 	}
 	if host.ctx.Err() != nil || self.owner.ended() || instance.ctx.Err() != nil ||
-		self.follower.ctx.Err() != nil || client.ctx.Err() != nil || client.startFork.Load() != nil ||
+		self.follower.ctx.Err() != nil || client.ctx.Err() != nil || client.stoppedAtStart() ||
 		client.unconfirmed.Load() != nil || self.log.fork != nil || self.log.rederive != nil {
 		return ErrMemberTeamScopeRefused
 	}

@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -150,9 +151,17 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		t.Errorf("this device's network store: %q", this)
 	}
 	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
-	if len(hosted) != 2 || hosted[0] != "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
+	if len(hosted) != 2 || hosted[0] != "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
 		hosted[1] != "mode:       hosted" {
 		t.Errorf("hosted: %q", hosted)
+	}
+	// before api told the plan
+	unknown := urStorageStatusLines(&sidecar.DaemonStorageState{})
+	if !slices.Equal(unknown, []string{"Where your data lives is not known yet.", "mode:       not known yet"}) {
+		t.Errorf("no plan known: %q", unknown)
+	}
+	if line := urStatusStorageLine(&sidecar.DaemonStorageState{}); line != "storage:    not known yet" {
+		t.Errorf("no plan known, in ur status: %q", line)
 	}
 }
 

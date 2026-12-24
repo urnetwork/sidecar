@@ -178,19 +178,13 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if plan.Plan == current {
 			marker = "*"
 		}
-		price := sidecar.ComputeMoneyText(plan.MonthNanoUsd) + " a month"
-		if plan.MonthNanoUsd == 0 {
-			price = "Free"
-		}
-		if plan.YearNanoUsd > 0 {
-			price += " or " + sidecar.ComputeMoneyText(plan.YearNanoUsd) + " a year"
-		}
+		price := urComputePlanPrice(plan)
 		description := "Local models and local islands"
 		switch plan.Plan {
 		case "network_pro":
 			description = "Pro network features and local islands"
 		case "team":
-			description = "Three seats, roles and a shared balance"
+			description = urComputeTeamDescription(plan)
 		default:
 			if plan.Tier != "" {
 				description = fmt.Sprintf("Pro, mail enclave and %d compute credits a month", plan.ComputeCredits)
@@ -205,6 +199,39 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return printUrComputePrices(cli, plans.PriceList)
 	}
 	return nil
+}
+
+// The plan's price. A paid plan the server gave no price for says so.
+func urComputePlanPrice(plan *sidecar.ComputePlan) string {
+	if plan.Free() {
+		return "Free"
+	}
+	price := ""
+	if 0 < plan.MonthNanoUsd {
+		price = sidecar.ComputeMoneyText(plan.MonthNanoUsd) + " a month"
+	}
+	if 0 < plan.YearNanoUsd {
+		if price != "" {
+			price += " or "
+		}
+		price += sidecar.ComputeMoneyText(plan.YearNanoUsd) + " a year"
+	}
+	if price == "" {
+		return "Price not available"
+	}
+	return price
+}
+
+// What a Team has, with the seats its price covers where the server says them.
+func urComputeTeamDescription(plan *sidecar.ComputePlan) string {
+	description := "Roles and a shared balance"
+	if 0 < plan.IncludedSeats {
+		description = fmt.Sprintf("%d seats, roles and a shared balance", plan.IncludedSeats)
+	}
+	if 0 < plan.SeatMonthNanoUsd {
+		description += fmt.Sprintf(", %s a month for each further seat", sidecar.ComputeMoneyText(plan.SeatMonthNanoUsd))
+	}
+	return description
 }
 
 // The command cannot change a payment mandate.

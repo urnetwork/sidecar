@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -137,6 +138,43 @@ func TestTwoDaemonsOneLock(t *testing.T) {
 	}
 	second.Close()
 	second.shutdown()
+}
+
+// A daemon whose caller holds the lock past Run leaves it held until the caller gives it back.
+func TestDaemonHoldLockOutlastsRun(t *testing.T) {
+	directory := shortTestDirectory(t)
+	settings := func() *DaemonSettings {
+		return &DaemonSettings{
+			Instance:       "default",
+			StateDirectory: filepath.Join(directory, "state"),
+			SocketPath:     filepath.Join(directory, "run", "a.sock"),
+			Local:          DefaultSidecarSettings().LocalSettings,
+			Version:        testDaemonVersion,
+			HoldLock:       true,
+		}
+	}
+	first, err := NewDaemon(context.Background(), settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan error, 1)
+	go func() { ran <- first.Run() }()
+	first.Close()
+	if err := <-ran; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewDaemon(context.Background(), settings()); !errors.Is(err, ErrDaemonRunning) {
+		t.Fatalf("a second daemon while the first still closes: %v", err)
+	}
+	first.ReleaseLock()
+	first.ReleaseLock()
+	second, err := NewDaemon(context.Background(), settings())
+	if err != nil {
+		t.Fatalf("after the first gave the lock back: %v", err)
+	}
+	second.Close()
+	second.shutdown()
+	second.ReleaseLock()
 }
 
 // A ur of another version is refused with the daemon's version, so a just-upgraded ur restarts the daemon rather
@@ -379,5 +417,78 @@ func TestRequestTimeoutAnswers(t *testing.T) {
 	rpcErr := &DaemonRpcError{}
 	if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcTimeout {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A call that fails because its network's storage is moving says so beside its own message, and the same failure once the
+// storage has moved doesn't.
+func TestDaemonNamesStorageThatIsMoving(t *testing.T) {
+	started := startTestDaemon(t, nil)
+	sidecar := newTestSidecar(t)
+	if err := started.daemon.AddSidecar(NewId(), sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.save", Network: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		return nil, ErrThreadVaultUnavailable
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	sidecar.storageJoin().rebinding.Store(true)
+	sidecar.storageJoin().switchingSince = sidecar.clock.Now()
+	for _, want := range []string{StorageSwitching, ""} {
+		err := client.Call(t.Context(), "synthetic.save", nil, false, nil)
+		rpcErr := &DaemonRpcError{}
+		if !errors.As(err, &rpcErr) || rpcErr.Message != ErrThreadVaultUnavailable.Error() || RecordVaultWaitingReason(err) != want {
+			t.Fatalf("%v is named %q, not %q", err, RecordVaultWaitingReason(err), want)
+		}
+		sidecar.storageJoin().endSwitching()
+	}
+}
+
+// A call refused because the person's vault isn't made or isn't open to this device yet says so by a fixed reason beside
+// its message, which the caller finds as the daemon's own error; any other failure carries none.
+func TestDaemonNamesAVaultThatIsNotMadeYet(t *testing.T) {
+	holderId := NewId()
+	started := startTestDaemon(t, nil)
+	for name, failure := range map[string]error{
+		"synthetic.not_ready":    fmt.Errorf("%w: %w", ErrRecordVaultNotReady, ErrThreadVaultUnavailable),
+		"synthetic.other_device": fmt.Errorf("%w: %w", ErrRecordVaultOtherDevice, ErrThreadVaultUnavailable),
+		"synthetic.key_waiting":  fmt.Errorf("%w: %w: %w", ErrRecordVaultKeyWaiting, ErrGkmUnavailable, ErrGkmKeyMissing),
+		"synthetic.no_device":    fmt.Errorf("%w: %w: %w", ErrRecordVaultKeyNoDevice, ErrGkmUnavailable, ErrGkmKeyMissing),
+		"synthetic.switching":    fmt.Errorf("%w: %w", &StorageSwitchingError{}, ErrStorageStoreUnreachable),
+		"synthetic.waits":        fmt.Errorf("%w: %w", &StorageSwitchingError{Waits: true, HolderId: &holderId}, ErrStorageStoreUnreachable),
+		"synthetic.waits_for":    &StorageSwitchingError{Waits: true},
+		"synthetic.refused":      ErrThreadVaultUnavailable,
+	} {
+		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			return nil, failure
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	for name, want := range map[string]string{
+		"synthetic.not_ready":    RecordVaultWaitingNotReady,
+		"synthetic.other_device": RecordVaultWaitingOtherDevice,
+		"synthetic.key_waiting":  RecordVaultWaitingKey,
+		"synthetic.no_device":    RecordVaultWaitingKeyNoDevice,
+		"synthetic.switching":    StorageSwitching,
+		"synthetic.waits":        StorageSwitchingWaits,
+		"synthetic.waits_for":    StorageSwitchingWaits,
+		"synthetic.refused":      "",
+	} {
+		err := client.Call(context.Background(), name, nil, false, nil)
+		rpcErr := &DaemonRpcError{}
+		if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcFailed {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if reason := RecordVaultWaitingReason(err); reason != want || (rpcErr.Data != nil) != (want != "") {
+			t.Errorf("%s: %q, not %q (%+v)", name, reason, want, rpcErr.Data)
+		}
+		named := rpcErr.Data != nil && rpcErr.Data.HolderId != nil && *rpcErr.Data.HolderId == holderId
+		if named != (name == "synthetic.waits") {
+			t.Errorf("%s: the device it waits for: %+v", name, rpcErr.Data)
+		}
 	}
 }

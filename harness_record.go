@@ -246,7 +246,7 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 	if err != nil {
 		return err
 	}
-	journaled, err := store.Journal(ctx, run, sessionNode)
+	journaled, err := self.journalNode(ctx, store, run, node, sessionNode, record)
 	if err != nil {
 		return err
 	}
@@ -277,6 +277,21 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 		self.recorder.journaled(node, journaled[0], committedModelChange)
 	}
 	return nil
+}
+
+// Journals the node, a tool's result in one append with its tool_call where the recorder writes to the same record. The
+// entries the run queued before it go first, so the tool_call passes none of them.
+func (self *harnessSessionJournal) journalNode(ctx context.Context, store harnessSessionStore, run *SessionRun, node *HarnessJournalNode, sessionNode *SessionNode, record bool) ([]*SessionJournaled, error) {
+	native, ok := store.(*SessionJournal)
+	if ok && self.recorder != nil && record && self.recorder.writesTo(native) {
+		if toolCall := self.recorder.toolCallOf(node); toolCall != nil {
+			if err := self.recorder.wait(ctx, node.RunId); err != nil {
+				return nil, err
+			}
+			return native.JournalWith(ctx, run, toolCall, sessionNode)
+		}
+	}
+	return store.Journal(ctx, run, sessionNode)
 }
 
 // A model change takes effect at its entry, or at the named tail of its system patch chain for a strength transition.
@@ -823,12 +838,7 @@ func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessR
 // Writes through the supplied append path with the ordinary run metadata and coverage accounting.
 func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft,
 	appendDraft func(*RecordDraft) ([]*RecordEntryRef, error)) {
-	draft.Source = RecordSourceObserved
-	draft.RunId = &runId
-	if draft.AgentId == nil {
-		agentId := run.agentId
-		draft.AgentId = &agentId
-	}
+	harnessStampDraft(draft, runId, run.agentId)
 	refs, err := appendDraft(draft)
 	if err == nil {
 		for _, ref := range refs {
@@ -849,6 +859,15 @@ func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harn
 		}); ok {
 			runs.AddGap(ctx, runId, RecordCoverageGapMissedEvent)
 		}
+	}
+}
+
+// Names the run and, where the draft names none, its agent.
+func harnessStampDraft(draft *RecordDraft, runId Id, agentId Id) {
+	draft.Source = RecordSourceObserved
+	draft.RunId = &runId
+	if draft.AgentId == nil {
+		draft.AgentId = &agentId
 	}
 }
 
@@ -944,8 +963,43 @@ func (self *harnessRecorder) journaled(node *HarnessJournalNode, journaled *Sess
 		nodeId := journaled.NodeId
 		self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) { run.responseNodeId = &nodeId })
 	case HarnessPiRoleToolResult:
-		draft := self.toolCallDraft(node, message, journaled)
+		if journaled.hasCompanion {
+			// it went in with its node, and only counts here
+			self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) {
+				self.appendWith(ctx, runId, run, &RecordDraft{Kind: RecordKindToolCall}, func(*RecordDraft) ([]*RecordEntryRef, error) {
+					return journaled.companion, journaled.companionErr
+				})
+			})
+			return
+		}
+		draft := self.toolCallDraft(node, message)
+		if journaled.Entry != nil && !journaled.Entry.Spooled {
+			draft.Content = []*RecordContentRef{{LogId: journaled.Entry.LogId, EntryId: journaled.Entry.EntryId, Commitment: journaled.Entry.Commitment}}
+		}
 		self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) { self.append(ctx, runId, run, draft) })
+	}
+}
+
+// Whether the recorder writes through the journal's own writer, so one append can take both their entries.
+func (self *harnessRecorder) writesTo(journal *SessionJournal) bool {
+	native, ok := journal.record.Writer().(*recordWriter)
+	if !ok || self.args.Writer == nil {
+		return false
+	}
+	writer, err := self.args.Writer()
+	own, isNative := writer.(*recordWriter)
+	return err == nil && isNative && own == native
+}
+
+// What builds a tool result's tool_call as its node is journaled, nil for any other node.
+func (self *harnessRecorder) toolCallOf(node *HarnessJournalNode) func() *RecordDraft {
+	if node.Entry.Type() != HarnessPiEntryMessage || node.Entry.Message().Role() != HarnessPiRoleToolResult {
+		return nil
+	}
+	return func() *RecordDraft {
+		draft := self.toolCallDraft(node, node.Entry.Message())
+		harnessStampDraft(draft, node.RunId, node.AgentId)
+		return draft
 	}
 }
 
@@ -959,9 +1013,9 @@ func (self *harnessRecorder) takeToolStarted(runId Id, agentId Id, toolCallId st
 	return started, ok
 }
 
-// A tool call's tool_call entry: empty input and output, its content the session entry holding its result and
-// details, and the action id joining them.
-func (self *harnessRecorder) toolCallDraft(node *HarnessJournalNode, message *HarnessPiMessage, journaled *SessionJournaled) *RecordDraft {
+// A tool call's tool_call entry: empty input and output, its content, which the caller adds, the session entry holding
+// its result and details, and the action id joining them.
+func (self *harnessRecorder) toolCallDraft(node *HarnessJournalNode, message *HarnessPiMessage) *RecordDraft {
 	toolCallId := message.ToolCallId()
 	now := self.args.Clock.Now()
 	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: now.UnixMilli()}
@@ -976,9 +1030,6 @@ func (self *harnessRecorder) toolCallDraft(node *HarnessJournalNode, message *Ha
 	}
 	if actionId, err := RecordToolActionId(node.RunId, toolCallId); err == nil {
 		draft.ActionId = actionId[:]
-	}
-	if journaled.Entry != nil && !journaled.Entry.Spooled {
-		draft.Content = []*RecordContentRef{{LogId: journaled.Entry.LogId, EntryId: journaled.Entry.EntryId, Commitment: journaled.Entry.Commitment}}
 	}
 	return draft
 }
@@ -1387,6 +1438,9 @@ func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) 
 // next request's hash. A flagged run keeps its flag and its individual entries
 // keep their original payload provenance.
 func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*HarnessJournalNode, error) {
+	if 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() }) {
+		return nil, errHarnessRunErased
+	}
 	nodes := []*HarnessJournalNode{}
 	for _, read := range view.Nodes {
 		held, ok := view.itemOf(read)

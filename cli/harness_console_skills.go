@@ -47,7 +47,7 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	for _, row := range menu.rows {
 		skill := row.Skill
 		if seen[skill.Name] || skill.Name == "" || skill.Name != sidecar.HarnessSanitizeLine(skill.Name) ||
-			!slices.Contains(categories, skill.Category) || row.PricePerHour == 0 || len(skill.Commit) != 40 || len(skill.TreeSha256) != 64 {
+			!slices.Contains(categories, skill.Category) || len(skill.Commit) != 40 || len(skill.TreeSha256) != 64 {
 			return nil, sidecar.ErrProgramImportChanged
 		}
 		seen[skill.Name] = true
@@ -58,9 +58,18 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	return menu, nil
 }
 
+// What stands in place of a review while nobody provides the enclaves that a
+// template or an import runs in.
+const urNotYet = "This isn't available yet."
+
 // A card names the exact source, tree and hourly price. A changed release
 // or a new price must be read from the beginning.
 func (self *urSkillConsole) load(ctx context.Context, view *urHarnessView) error {
+	if self.rows[self.index].PricePerHour == 0 {
+		// nobody provides an enclave to get it in
+		self.message = urNotYet
+		return nil
+	}
 	review, err := urReviewSkill(ctx, view.cli, self.network, self.rows[self.index])
 	if err != nil {
 		return err
@@ -81,7 +90,7 @@ func urReviewSkill(ctx context.Context, cli *urCli, network string, card sidecar
 	if ref == nil || ref.Name != skill.Name || ref.Task != "build" || ref.Fields == nil || ref.Fields.GetFeatured().GetName() != skill.Name ||
 		ref.Fields.Source != "https://github.com/"+skill.Repo || ref.Fields.Commit != skill.Commit ||
 		hex.EncodeToString(ref.Fields.TreeSha256) != skill.TreeSha256 || ref.Fields.Harness != skill.Harness ||
-		review.Offer == nil || review.Offer.PricePerHour != card.PricePerHour || review.Offer.Provider == "" {
+		review.Offer == nil || card.PricePerHour == 0 || review.Offer.PricePerHour != card.PricePerHour || review.Offer.Provider == "" {
 		return nil, sidecar.ErrProgramImportChanged
 	}
 	return review, nil
@@ -262,7 +271,11 @@ func (self *urSkillConsole) layout(size urHarnessConsoleSize) urHarnessConsoleLa
 			if i == self.index {
 				marker = "› "
 			}
-			line := fmt.Sprintf("%s%s · %s · %s/hour · %s", marker, row.Skill.Name, row.Skill.Category, urProgramBudgetUsd(row.PricePerHour), row.Skill.Summary)
+			line := marker + row.Skill.Name + " · " + row.Skill.Category
+			if row.PricePerHour != 0 {
+				line += " · " + urProgramBudgetUsd(row.PricePerHour) + "/hour"
+			}
+			line += " · " + row.Skill.Summary
 			frame.rows[i-start+1] = urHarnessConsoleClip(sidecar.HarnessSanitizeLine(line), width)
 		}
 		hint = "↑ ↓ · Enter review · Esc back"
