@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -552,5 +553,112 @@ func TestPagePresenceBusyLeavesTheOtherCardFree(t *testing.T) {
 	if denial := world.lastDecision(); denial.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY) ||
 		!denial.Binds(second) {
 		t.Fatalf("the denial: %+v", denial.Decision)
+	}
+}
+
+// An act of one of the Worker's own screens takes the browser's key through one ceremony, and only while the page may
+// decide: no key, a cancel, the caller's end and another session give no evidence.
+func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
+	world := newTestApproverWorld(t)
+	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	channel := newTestPresencePageChannel(t, world)
+	if channel.PresenceHeld() || channel.PresenceCheck(t.Context(), func(step *PagePresenceStep) {}) != nil {
+		t.Fatal("a check without a key")
+	}
+	browser := newTestPageBrowser(t)
+	row := enrollTestPageKey(t, world, channel, browser)
+	if !channel.PresenceHeld() {
+		t.Fatal("the enrolled key is not held")
+	}
+
+	message := []byte("the act's countersigned bytes")
+	asked := make(chan *PagePresenceStep, 1)
+	type answer struct {
+		evidence *bridge.WebAuthnEvidence
+		err      error
+	}
+	check := func(ctx context.Context) <-chan answer {
+		answers := make(chan answer, 1)
+		check := channel.PresenceCheck(ctx, func(step *PagePresenceStep) { asked <- step })
+		go func() {
+			evidence, err := check(message)
+			answers <- answer{evidence: evidence, err: err}
+		}()
+		return answers
+	}
+
+	// the person confirms: the evidence is the held key's over the message
+	answers := check(t.Context())
+	step := <-asked
+	challenge := sha256.Sum256(message)
+	if step.Done || step.Ceremony == nil || step.Ceremony.Operation != PagePresenceDecide || !bytes.Equal(step.Ceremony.Challenge, challenge[:]) {
+		t.Fatalf("the first step: %+v", step)
+	}
+	// a second act waits for no turn: it is refused while the first one asks
+	busy := channel.PresenceCheck(t.Context(), func(step *PagePresenceStep) { t.Error("a second ceremony") })
+	if evidence, err := busy(message); evidence != nil || !errors.Is(err, ErrPagePresenceBusy) {
+		t.Fatalf("a second act: %v %v", evidence, err)
+	}
+	if end, err := browser.complete(channel, step); err != nil || !end.Done {
+		t.Fatalf("the page's answer: %+v %v", end, err)
+	}
+	if got := <-answers; got.err != nil || !bytes.Equal(got.evidence.GetKeyId(), row.GetKeyId()) || len(got.evidence.GetSignature()) == 0 {
+		t.Fatalf("the evidence: %+v", got)
+	}
+
+	// the person cancels
+	answers = check(t.Context())
+	if err := channel.CancelPresence(t.Context(), (<-asked).SessionId); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answers; got.err == nil || got.evidence != nil {
+		t.Fatalf("a cancelled check: %+v", got)
+	}
+
+	// the screen that asked is gone
+	ctx, cancel := context.WithCancel(t.Context())
+	answers = check(ctx)
+	step = <-asked
+	cancel()
+	if got := <-answers; got.err == nil || got.evidence != nil {
+		t.Fatalf("a check whose caller ended: %+v", got)
+	}
+	if _, err := channel.AnswerPresence(t.Context(), step.SessionId, browser.answer(step.Ceremony)); !errors.Is(err, ErrPagePresenceSession) {
+		t.Fatalf("an answer after the end: %v", err)
+	}
+}
+
+// The browser lost its standing while the prompt was open: the key's answer is not used.
+func TestPagePresenceCheckRefusesAPageThatLostItsStanding(t *testing.T) {
+	world := newTestApproverWorld(t)
+	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	var lost atomic.Bool
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error {
+		if lost.Load() {
+			return ErrSidecarActNoAuthority
+		}
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(channel.Close)
+	if err := channel.EnablePresence(newTestPagePresenceStore(t)); err != nil {
+		t.Fatal(err)
+	}
+	browser := newTestPageBrowser(t)
+	enrollTestPageKey(t, world, channel, browser)
+	evidence, err := channel.PresenceCheck(t.Context(), func(step *PagePresenceStep) {
+		answer := browser.answer(step.Ceremony)
+		session := channel.presenceSession(step.SessionId)
+		lost.Store(true)
+		if _, err := channel.AnswerPresence(t.Context(), step.SessionId, answer); !errors.Is(err, ErrSidecarActNoAuthority) {
+			t.Errorf("the page's answer: %v", err)
+		}
+		// an answer that was on its way already
+		session.answer(&answer)
+	})([]byte("the act's countersigned bytes"))
+	if evidence != nil || !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Fatalf("evidence for a page that lost its standing: %v %v", evidence, err)
 	}
 }
