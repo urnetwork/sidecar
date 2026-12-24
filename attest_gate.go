@@ -256,6 +256,17 @@ func (self *ComputePolicyGate) PolicyCurrent() (*ComputePolicy, error) {
 	return policy, nil
 }
 
+// PolicyCurrent for work the policy alone judges, with no ticket: the evidence of an enclave a device attaches to. With
+// none current it asks Refresh once first, within ctx, as a device that does no remote work of its own has fetched none.
+func (self *ComputePolicyGate) FetchCurrent(ctx context.Context) (*ComputePolicy, error) {
+	self.Want()
+	policy, err := self.PolicyCurrent()
+	if err == nil || self.refresh == nil || !self.refreshOnce(ctx) {
+		return policy, err
+	}
+	return self.PolicyCurrent()
+}
+
 // Whether the apps show the staging banner: a staging or CI build holding a staging policy still in force.
 func (self *ComputePolicyGate) Staging() bool {
 	if !self.verifier.Staging() {
