@@ -7,8 +7,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -73,6 +76,34 @@ func TestProgramImportApprovalModelPrice(t *testing.T) {
 		rendered := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: disclosures, ImportPrice: test.price})
 		if !rendered.Whole() || !strings.Contains(rendered.Text(), "The import has a monthly budget of $20.00. Nothing while stopped. "+test.words) {
 			t.Fatalf("the card with the price %q: %v\n%s", test.price, rendered.Compute.Withheld, rendered.Text())
+		}
+	}
+}
+
+// A setup's minutes are signed with the import's other values and shown on its card. An import signed before its values had
+// them has the same bytes as then, and is still an import an approver reads.
+func TestProgramImportApprovalSetupMinutes(t *testing.T) {
+	before, err := proto.MarshalOptions{Deterministic: true}.Marshal(testComputeImportDetail())
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := DefaultProgramImportSettings()
+	for minutes, valid := range map[uint32]bool{0: true, 1: false, limits.SetupMinMinutes - 1: false, limits.SetupMinMinutes: true, 45: true, limits.SetupMaxMinutes: true, limits.SetupMaxMinutes + 1: false} {
+		detail := testComputeImportDetail()
+		detail.Import.SetupMinutes = minutes
+		if err := CheckCanonicalActionDetail5(nil, detail); (err == nil) != valid {
+			t.Errorf("%d minutes: %v", minutes, err)
+		}
+		if !valid {
+			continue
+		}
+		data, err := proto.MarshalOptions{Deterministic: true}.Marshal(detail)
+		if err != nil || bytes.Equal(data, before) != (minutes == 0) {
+			t.Errorf("%d minutes are not signed as they are: %v", minutes, err)
+		}
+		card := testComputeRender(t, testComputeBuilt(t, testComputeActions(t)[SidecarActionEnclaveCreate], detail), testComputeDisclosures())
+		if line := fmt.Sprintf("  sealed_detail.import.setup_minutes: %d\n", minutes); !card.Whole() || strings.Contains(card.Text(), line) != (minutes != 0) {
+			t.Errorf("the card of %d minutes: whole %v\n%s", minutes, card.Whole(), card.Text())
 		}
 	}
 }

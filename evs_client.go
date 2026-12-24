@@ -95,6 +95,7 @@ type EvsClientArgs struct {
 	PeerAuthenticated bool
 	// The current store selection's typed refusal observer.
 	observeStoreMove func(error)
+	observeStoreStop func(repoId Id)
 	// Sidecar.Sign: the identity key, which signs every statement.
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
@@ -350,10 +351,11 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
 		teamRepoFiling: make(chan struct{}, 1),
 	}
-	if args.PeerAuthenticated || args.observeStoreMove != nil {
+	if args.PeerAuthenticated || args.observeStoreMove != nil || args.observeStoreStop != nil {
 		self.http.setEndpoint(StorageEndpoint{
 			Url: args.EvsUrl, Transport: args.Transport, Token: args.ServiceToken, ForgetToken: args.ForgetServiceToken,
 			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove,
+			observeStoreStop: args.observeStoreStop,
 		})
 	}
 	self.verifier = newEvsVerifier(self)

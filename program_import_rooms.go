@@ -487,8 +487,7 @@ func (self *programImportRoomClient) Install(ctx context.Context, request *Progr
 	start := &programImportRoomStart{
 		Name: self.record.Name, Harness: request.Command[2], Model: request.Model, Workspace: request.Workspace, Environment: request.Environment,
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.rooms.settings.StepTimeout)
-	defer cancel()
+	// the values' own setup time bounds it, which ctx has
 	err := self.rooms.call(ctx, self.target, programImportOpInstall, &programImportInstallArgs{
 		Start: start, Items: request.Items, Off: request.Off, Trust: request.Trust, Egress: request.Egress,
 	}, nil, nil, 0, &struct{}{})
@@ -515,8 +514,6 @@ func (self *programImportRoomClient) Snapshot(ctx context.Context, name string, 
 	if self.start == nil || record.Phase != "" || name != programImportSnapshotPath(record.EnclaveId) {
 		return ProgramSha256{}, ErrProgramImportChanged
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.rooms.settings.StepTimeout)
-	defer cancel()
 	store, err := self.rooms.records()
 	if err != nil {
 		return ProgramSha256{}, err

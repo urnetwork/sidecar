@@ -117,7 +117,7 @@ func (self *cloudCreateRun) enclaveSettings(ctx context.Context, record *CloudSt
 }
 
 // Marks the stack's incarnation running in the member's file, whatever else a device of the member's changed there since
-// the enclave took it.
+// the enclave took it, and records that it runs (cloud_enclave_record.go).
 func (self *cloudCreateRun) enclaveRunning(ctx context.Context, record *CloudStackRecord) error {
 	store := self.wizard.args.EnclaveFiles
 	if store == nil {
@@ -131,12 +131,14 @@ func (self *cloudCreateRun) enclaveRunning(ctx context.Context, record *CloudSta
 	if last == nil {
 		return ErrEnclaveSettingsUnavailable
 	}
-	if last.Step == EnclaveStepRunning {
-		return nil
+	marked := last.Step == EnclaveStepRunning
+	if !marked {
+		last.Step, last.StepMs = EnclaveStepRunning, self.wizard.args.Now().UnixMilli()
+		if _, err = store.Write(ctx, read, read.File); err != nil {
+			return err
+		}
 	}
-	last.Step, last.StepMs = EnclaveStepRunning, self.wizard.args.Now().UnixMilli()
-	_, err = store.Write(ctx, read, read.File)
-	return err
+	return self.wizard.recordEnclaveRuns(ctx, record.StackId, read.File, marked)
 }
 
 // The file's newest incarnation where it is the stack's admitted one, nil otherwise.

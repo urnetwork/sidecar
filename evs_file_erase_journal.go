@@ -17,10 +17,9 @@
 //	         record for good, listed stalled: the person looks again and erases the path again, or leaves it. Rights
 //	         given back resume nothing
 //	erased   once the erasure's ERASE committed, what is left follows from the record and that ERASE alone, and a file or
-//	         a directory at the path since holds back nothing. A try names the ERASE's keys to evs again, since evs
-//	         rewrites the slots after the commit and an ERASE whose answer never came may have left one; then it
-//	         clears the search index of the erased versions and says the erasure complete, which every device lists as
-//	         unfinished until then. It touches nothing of what stands at the path
+//	         a directory at the path since holds back nothing. A try clears the search index of the erased versions,
+//	         names the ERASE's keys to evs again and says the erasure complete (fileEraseCarryOn), which every device
+//	         lists as unfinished until then. It touches nothing of what stands at the path
 //	earlier  an erasure takes the path's earlier versions with it, so once it ends the records of their erasures go,
 //	         but one whose own ERASE committed, which its own try ends
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once
@@ -35,7 +34,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -439,51 +437,21 @@ func (self *EvsRepo) resumeFileEraseKeys(ctx context.Context, record *evsFileEra
 		return true
 	}
 	erasureId := record.erasureId()
-	erase, complete, err := self.fileEraseCommitted(ctx, erasureId)
+	committed, err := self.fileEraseCommitted(ctx, erasureId)
 	if err != nil {
 		return later(err)
 	}
-	if erase == nil {
+	if committed.erase == nil {
 		return false
 	}
-	if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: erase.Keys, Complete: complete, Note: erase.Note}); err != nil {
+	erased, err := self.fileEraseCarryOn(ctx, record.target(), erasureId, committed)
+	if err != nil {
 		return later(err)
-	}
-	erased := &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}
-	if !complete {
-		index, err := self.fileEraseIndex(ctx, record.target(), erasureId)
-		if err == nil && index == nil {
-			err = fmt.Errorf("%w: the search index it cut is not open to this device", ErrEvsFileEraseUnfinished)
-		}
-		if err != nil {
-			return later(err)
-		}
-		erased = self.fileEraseRewrite(ctx, index, erasureId, erase.Note)
 	}
 	if ctx.Err() == nil {
 		self.fileEraseSettle(ctx, record, erased)
 	}
 	return true
-}
-
-// The erasure's first committed ERASE, which names every key of its file, nil for none, and whether a later one or that
-// one says the erasure complete.
-func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*EvsErasure, bool, error) {
-	erasures, err := self.ReadErasures(ctx, 0)
-	if err != nil {
-		return nil, false, err
-	}
-	var first *EvsErasure
-	complete := false
-	for _, erasure := range erasures {
-		if id, ended, applies := erasure.completionState(); applies && id == erasureId {
-			complete = ended
-			if first == nil && !erasure.Completion {
-				first = erasure
-			}
-		}
-	}
-	return first, complete, nil
 }
 
 // Takes away the record of an erasure that ended, and those of the path's earlier ones whose versions went with it. One
@@ -504,7 +472,7 @@ func (self *EvsRepo) fileEraseFinish(ctx context.Context, record *evsFileEraseRe
 			continue
 		}
 		if earlier.route == EvsFileEraseKeys {
-			if erase, _, err := self.fileEraseCommitted(ctx, earlier.erasureId()); err != nil || erase != nil {
+			if committed, err := self.fileEraseCommitted(ctx, earlier.erasureId()); err != nil || committed.erase != nil {
 				continue
 			}
 		}

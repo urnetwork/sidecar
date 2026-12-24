@@ -3,6 +3,7 @@ package sidecar
 import (
 	"testing"
 
+	"golang.org/x/text/language"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -29,6 +30,32 @@ func TestComputeBlockResidency(t *testing.T) {
 	for _, invalid := range []string{`null`, `"EU"`, `{}`, `"world"`, `{"allow":[]}`, `{"allow":["DE"],"allow":["US"]}`, `{"allow":["DE"],"deny":["AT"]}`, `{"allow":["DE","DE"]}`, `{"deny":["ZZ"]}`, `{"allow":["eu/eea"]}`} {
 		if _, err := ParseAclPolicy([]byte(`{"compute":{"residency":` + invalid + `}}`)); err == nil {
 			t.Fatalf("accepted %s", invalid)
+		}
+	}
+}
+
+// The codes a restriction may name are the ones x/text calls countries, no more and no fewer, in capitals alone.
+func TestComputeResidencyCountries(t *testing.T) {
+	count := 0
+	for first := 'A'; first <= 'Z'; first += 1 {
+		for second := 'A'; second <= 'Z'; second += 1 {
+			text := string(first) + string(second)
+			parsed, err := language.ParseRegion(text)
+			want := err == nil && parsed.IsCountry() && parsed.String() == text
+			if computeResidencyCountry(text) != want {
+				t.Errorf("%s is a country here: %v, and to x/text: %v", text, !want, want)
+			}
+			if want {
+				count += 1
+			}
+		}
+	}
+	if count < 249 || 2*count != len(computeResidencyCountries) {
+		t.Errorf("%d countries, listed in %d letters", count, len(computeResidencyCountries))
+	}
+	for _, text := range []string{"", "D", "de", "De", "DEU", "ED EU", "276"} {
+		if computeResidencyCountry(text) {
+			t.Errorf("%q is a country", text)
 		}
 	}
 }
