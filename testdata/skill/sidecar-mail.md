@@ -1,6 +1,6 @@
 ---
 name: sidecar-mail
-description: Read for inbox summaries, choosing messages to open, and handling mail or an approved send.
+description: Read before you start when the person asks what came in by mail, who writes to them or what needs an answer, wants a message sent for them, or asks about their mail addresses, throwaway ones included. Not when they only want a text written, or for mail code in a project.
 ---
 
 Use `mail_list` to review snippets from the member's Inbox or one permitted address. Start with the messages the
@@ -18,6 +18,9 @@ person about a blocked read and stop there. They can check `ur mail status` for 
 
 If the person requests a calendar event from mail, keep the message id as its source. After reading mail,
 adding events goes through approval, one decision for the batch.
+
+For an address the person can throw away, `ur burner create <site>` makes a burner for that site once they approve,
+and `ur burner ls` lists theirs. Burning one is for good, so `ur burner burn <burner>` asks at their own terminal.
 
 For a send the person requested, use the permitted sending address, including a burner only when requested.
 Where MCP offers `mail_aliases`, it can list existing addresses. Where MCP offers `mail_send`, its gate checks
