@@ -23,7 +23,8 @@
 //	        credential that removes it. Its post goes with that token on every tier, and any refusal but a 408 or a 429
 //	        ends it, the reaper having a client whose token api takes no more. It holds no queued write, and none waits
 //	        for its post; its records have a prefix of their own, which a build that knows no kind 2 never reads and so
-//	        never stops at; and this device signs out only once api has answered it, since the wipe takes the token
+//	        never stops at; and this device's sign-out posts it once more and goes on whatever comes of it, though the
+//	        wipe takes the token, since api ends every client of a device whose removal the log holds
 //	own     this device's own sign-out (ur logout) is the one removal that waits for its statement: without its client
 //	        the device could not reach a store another device holds, and the sign-out would never be in the log
 //	retry   a record api has not answered goes again every PendingRemoveRetryInterval while the Sidecar runs, one loop
@@ -363,17 +364,23 @@ func (self *Sidecar) postRemoves(ctx context.Context, removes []*sidecarPendingR
 	return left, firstErr
 }
 
-// Posts every pending remove once, a replaced client's last. Answers how many stay, and the first error that left one.
+// Posts every pending remove once, a replaced client's last. Answers how many stay, and the first error that left one:
+// records of one sort that do not read hold up none of the other's.
 func (self *Sidecar) postPendingRemoves(ctx context.Context) (int, error) {
-	removes, err := self.pendingRemoves()
-	if err != nil {
-		return 0, err
+	left := 0
+	var firstErr error
+	for _, read := range []func() ([]*sidecarPendingRemove, error){self.pendingRemoves, self.pendingReplacedRemoves} {
+		removes, err := read()
+		if err == nil {
+			var count int
+			count, err = self.postRemoves(ctx, removes)
+			left += count
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
 	}
-	replaced, err := self.pendingReplacedRemoves()
-	if err != nil {
-		return 0, err
-	}
-	return self.postRemoves(ctx, append(removes, replaced...))
+	return left, firstErr
 }
 
 // Posts removes at once, the retry loop taking any api leaves unanswered.

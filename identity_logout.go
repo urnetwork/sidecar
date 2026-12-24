@@ -9,9 +9,11 @@
 // Each step waits for the one before. A sign-out api does not answer stays pending in keychain.ur and nothing is
 // removed or wiped, since a wipe first would strand the statement there: the person runs ur logout again, which posts
 // the same bytes. A failed removal wipes nothing, so a person can try again: wiping first would leave a live client
-// nobody holds the keys of. That goes for a client an enrollment here replaced too, whose removal api has not answered
-// yet (identity_remove_api.go's replaced row). A generation a confirmed rejection already ended has no client to remove, and no token to
-// post with, so its state is wiped at once, and its devices see it revoked only when another device revokes it as lost.
+// nobody holds the keys of. The removal of a client an enrollment here replaced (identity_remove_api.go's replaced row)
+// goes once more, and holds nothing up: the sign-out in the log ends every client the device was ever bound to, and a
+// device that waited for that one token's answer could keep its keys for as long as api has none for it. A generation a
+// confirmed rejection already ended has no client to remove, and no token to post with, so its state is wiped at once,
+// and its devices see it revoked only when another device revokes it as lost.
 // Nothing here names a connect type, so it builds on every leg.
 
 package sidecar
@@ -62,21 +64,13 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		return err
 	}
 	if record != nil && self.clientLive() {
-		// a client an enrollment here replaced goes first, while its token is still kept and nothing is signed
-		replaced, err := self.pendingReplacedRemoves()
-		if err != nil {
-			return err
-		}
-		if _, err := self.postRemoves(ctx, replaced); err != nil {
-			return err
-		}
 		// the sign-out lands before the client goes, and it needs that client's token to post
 		if err := self.signOut(ctx, record.identity); err != nil {
 			return err
 		}
-		// the removal of a sign-out an earlier logout signed, whose statement landed just now
+		// the removal of a sign-out an earlier logout signed, whose statement landed just now, and a replaced client's
 		if _, err := self.postPendingRemoves(ctx); err != nil {
-			self.log.Infof("[identity]a signed removal did not reach api: %s", err)
+			self.log.Infof("[identity]a kept removal did not reach api: %s", err)
 		}
 		byJwt, err := loadSidecarByJwt(secrets)
 		if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
