@@ -100,17 +100,20 @@ func (self *SidecarInstance) eraseWorkspaces(networkId Id) error {
 	return self.eraseWorkspacesWithLock(networkId)
 }
 
-// See eraseWorkspaces.
+// See eraseWorkspaces. The old devices that a start over keeps go with the network, and so do their folders, and those of
+// each earlier device that no record names any more. A later enrollment in the network is another device, so its folders
+// stay.
 func (self *SidecarInstance) eraseWorkspacesWithLock(networkId Id) error {
 	document := self.currentDocument()
 	if document == nil {
 		return ErrSidecarStoreFailed
 	}
-	device := document.workspaceDevice(networkId)
-	if device == "" {
-		return nil
+	for _, device := range slices.Concat(self.workspaceDevicesStanding(document, networkId), document.workspaceDevices(networkId)) {
+		if err := self.nameWorkspacesWithLock(device, func(document *sidecarWorkspacesDocument) *[]string { return &document.Erased }); err != nil {
+			return err
+		}
 	}
-	return self.nameWorkspacesWithLock(device, func(document *sidecarWorkspacesDocument) *[]string { return &document.Erased })
+	return nil
 }
 
 // How a folder names the device this installation is in networkId, "" where it is none. A network being erased has no
@@ -127,6 +130,21 @@ func (self *sidecarStateDocument) workspaceDevice(networkId Id) string {
 		}
 	}
 	return ""
+}
+
+// Every device whose folders go with networkId, as folders name them: the old ones that its start overs keep, and last the
+// one this installation is in it.
+func (self *sidecarStateDocument) workspaceDevices(networkId Id) []string {
+	devices := []string{}
+	for _, retained := range self.RetainedNetworks {
+		if retained.NetworkId == networkId {
+			devices = append(devices, workspaceOwnerName(self.InstanceId, retained.OldSidecarId))
+		}
+	}
+	if device := self.workspaceDevice(networkId); device != "" {
+		devices = append(devices, device)
+	}
+	return devices
 }
 
 // Whether the person had everything of this device in networkId erased here, which a kill may have cut short.

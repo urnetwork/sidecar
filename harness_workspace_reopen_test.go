@@ -136,6 +136,21 @@ func (self *testHarnessStarts) unsaved(owner harnessWorkspaceOwner) string {
 	return name
 }
 
+// Holds a folder as a process that works in it does, until what it answers is called.
+func (self *testHarnessStarts) hold(name string) func() {
+	self.t.Helper()
+	parent, err := os.OpenRoot(self.parent)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer parent.Close()
+	lock, err := lockHarnessFolder(parent, name)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return func() { lock.release() }
+}
+
 // The commit of an unsaved leftover is still there.
 func (self *testHarnessStarts) holdsItsCommit(name string) {
 	self.t.Helper()
