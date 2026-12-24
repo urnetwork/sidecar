@@ -472,9 +472,14 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err := harnessDaemonParams(call, params); err != nil {
 					return nil, err
 				}
+				if params.Below != 0 && params.Edit != nil {
+					return nil, ErrHarnessSpecInvalid
+				}
 				var memory *HarnessMemory
 				var err error
-				if params.Edit == nil {
+				if params.Below != 0 {
+					memory, err = call.Sidecar.HarnessMemoryBelow(ctx, params.Below)
+				} else if params.Edit == nil {
 					memory, err = call.Sidecar.HarnessMemory(ctx)
 				} else {
 					memory, err = call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)

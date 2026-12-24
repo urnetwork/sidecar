@@ -279,6 +279,7 @@ type harnessAgent struct {
 	enclaveDir      string
 	// Authenticated person messages, protected by stateLock.
 	memory            harnessMemoryPrompt
+	memoryWaiting     harnessMemoryWaiting
 	planning          harnessPlanning
 	personMessages    []harnessPersonMessage
 	personBytes       int

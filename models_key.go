@@ -29,6 +29,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -720,8 +721,10 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 // unreadable where the file or the key does not read.
 func readHarnessModelsKey(config *MemberHarnessConfigRead, settings *ModelsKeySettings, infer *InferSettings) *HarnessModelsKeyRead {
 	read := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}, Config: config, Warnings: []string{}}
-	if config.Source == MemberHarnessConfigSourceUnreadable {
-		read.Unreadable, read.Gap, read.Reason = true, config.Gap, config.Reason
+	if config.isUnanswered(harnessModelsKeyName) {
+		// a key nobody read may allow less than the defaults
+		read.Unreadable, read.Gap = true, cmp.Or(config.Gap, MemberHarnessConfigGapUnreadable)
+		read.Reason = cmp.Or(config.Reason, "the file was started over older versions nobody read, and holds no models key since")
 		return read
 	}
 	raw, held := config.Key(harnessModelsKeyName)

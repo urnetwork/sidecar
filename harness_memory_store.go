@@ -12,8 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Private member-vault path and the three supported kinds.
@@ -45,6 +47,11 @@ type HarnessMemory struct {
 	Version  uint64               `json:"version"`
 	Disabled bool                 `json:"disabled"`
 	Entries  []HarnessMemoryEntry `json:"entries"`
+	// The version below which nobody read the memory's history, 0 where it was read to its end: older notes may stand
+	// there, which the person reads with HarnessMemoryBelow. The file's own say, never the stored memory's.
+	OlderBelow uint64 `json:"older_below,omitempty"`
+	// no version that counts was found yet, so what is here says nothing about the notes
+	isNotRead bool
 }
 
 // The person may edit preference text, undo a note, clear all or switch
@@ -68,8 +75,13 @@ var ErrHarnessMemoryWaiting = errors.New("the member's vault waits for another o
 // A malformed memory entry never supplies text to an agent.
 var errHarnessMemoryInvalid = errors.New("invalid or stale harness memory")
 
+// A note nobody asked for never starts the memory again over versions that weren't read: the notes from before would be
+// out of sight. Nothing was written, and the next try goes on reading where this one stopped.
+var errHarnessMemoryNotRead = errors.New("the harness memory's older versions are not read yet: try again")
+
 // Vault and redactor are resolved for a single operation.
 type harnessMemoryStore struct {
+	current  func(context.Context, *harnessMemoryStore) (*MemberHarnessConfigRead, error)
 	write    func(context.Context, *harnessMemoryStore, MemberHarnessConfigChange) (*MemberHarnessConfigRead, error)
 	store    *MemberHarnessConfig
 	place    *memberHarnessConfigPlace
@@ -91,7 +103,7 @@ func (self *Sidecar) memoryStore() (*harnessMemoryStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &harnessMemoryStore{write: self.writeHarnessMemory, store: store, place: place, redactor: spool.Redactor()}, nil
+	return &harnessMemoryStore{current: self.readHarnessMemory, write: self.writeHarnessMemory, store: store, place: place, redactor: spool.Redactor()}, nil
 }
 
 func harnessMemoryPlace(store *MemberHarnessConfig) (*memberHarnessConfigPlace, error) {
@@ -122,7 +134,8 @@ func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 			return nil, errHarnessMemoryInvalid
 		}
 	}
-	memory.Vault, memory.Version = read.VaultId, read.Version
+	memory.Vault, memory.Version, memory.OlderBelow = read.VaultId, read.Version, read.OlderBelow
+	memory.isNotRead = read.Source == MemberHarnessConfigSourceNotReadToEnd
 	for _, entry := range memory.Entries {
 		if entry.Id == (Id{}) || entry.Run == (Id{}) || entry.Source == "" || strings.TrimSpace(entry.Text) == "" {
 			return nil, errHarnessMemoryInvalid
@@ -173,7 +186,30 @@ func (self *Sidecar) recallHarnessMemory(ctx context.Context) (*HarnessMemory, e
 	if err != nil {
 		return nil, err
 	}
-	read, err := self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath)
+	read, err := storage.current(ctx, storage)
+	if err != nil {
+		return nil, err
+	}
+	return storage.read(read)
+}
+
+// The memory's file as this member's device reads it now.
+func (self *Sidecar) readHarnessMemory(ctx context.Context, storage *harnessMemoryStore) (*MemberHarnessConfigRead, error) {
+	return self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath)
+}
+
+// The newest notes that count below a version HarnessMemory named (OlderBelow), for the person to read: nothing else
+// takes anything from them. OlderBelow of the answer names how far a read got that found none yet; asked with the same
+// version again, the next one goes on from there.
+func (self *Sidecar) HarnessMemoryBelow(ctx context.Context, below uint64) (*HarnessMemory, error) {
+	storage, err := self.memoryStore()
+	if err != nil {
+		return nil, err
+	}
+	if below == 0 {
+		return nil, errHarnessMemoryInvalid
+	}
+	read, err := self.readHarnessMemberFileBelow(ctx, storage.store, storage.place, harnessMemoryPath, below)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +311,7 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 				return nil, err
 			}
 		}
-		memory.Vault, memory.Version = Id{}, 0
+		memory.Vault, memory.Version, memory.OlderBelow = Id{}, 0, 0
 		encoded, err := json.Marshal(memory)
 		if err != nil {
 			return nil, err
@@ -341,7 +377,8 @@ func (self *harnessMemoryStore) edit(ctx context.Context, edit *HarnessMemoryEdi
 }
 
 // Redacts entries in place for the receipt. A checked run can append only to the vault it read. Disabling memory on
-// another device or changing networks while a prompt runs cancels admission.
+// another device or changing networks while a prompt runs cancels admission. A run's own write, so over versions that
+// weren't read it reads on for settings.MemoryReadTime, and answers errHarnessMemoryNotRead where that isn't enough.
 func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []HarnessMemoryEntry, settings *HarnessSettings) error {
 	if vault == (Id{}) || self.place.vaultId != vault || len(entries) == 0 || settings.MemoryRecordCount <= 0 {
 		return errHarnessMemoryInvalid
@@ -353,15 +390,52 @@ func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []
 		}
 		notes[i].boundRepair(settings.MemoryEvidenceByteCount)
 	}
-	_, err := self.update(ctx, func(memory *HarnessMemory) error {
-		if memory.Disabled || memory.Vault != vault {
-			return ErrHarnessConfigRefused
+	write := func() error {
+		_, err := self.update(ctx, func(memory *HarnessMemory) error {
+			if memory.isNotRead {
+				return errHarnessMemoryNotRead
+			}
+			if memory.Disabled || memory.Vault != vault {
+				return ErrHarnessConfigRefused
+			}
+			memory.Entries = slices.Concat(notes, memory.Entries)
+			memory.Entries = harnessJoinRepairs(memory.Entries, settings.MemoryRecordCount)
+			return nil
+		})
+		return err
+	}
+	if err := write(); !errors.Is(err, errHarnessMemoryNotRead) {
+		return err
+	}
+	if err := self.readOn(ctx, settings.MemoryReadTime); err != nil {
+		return err
+	}
+	return write()
+}
+
+// Reads the memory's versions on until one that counts is found or none stands, for at most readTime. What was read is
+// kept, so the next try goes on from there.
+func (self *harnessMemoryStore) readOn(ctx context.Context, readTime time.Duration) error {
+	readCtx, cancel := context.WithTimeout(ctx, readTime)
+	defer cancel()
+	for below := uint64(math.MaxUint64); readCtx.Err() == nil; {
+		read, err := self.current(readCtx, self)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case readCtx.Err() != nil:
+			return errHarnessMemoryNotRead
+		case err != nil:
+			return err
+		case read.Source != MemberHarnessConfigSourceNotReadToEnd:
+			return nil
+		case below <= read.OlderBelow:
+			// the server gives nothing more now
+			return errHarnessMemoryNotRead
 		}
-		memory.Entries = slices.Concat(notes, memory.Entries)
-		memory.Entries = harnessJoinRepairs(memory.Entries, settings.MemoryRecordCount)
-		return nil
-	})
-	return err
+		below = read.OlderBelow
+	}
+	return errors.Join(ctx.Err(), errHarnessMemoryNotRead)
 }
 
 // The member-only memory view and its version-checked edits share one
@@ -372,4 +446,6 @@ const HarnessDaemonMethodMemory = "harness.memory"
 type HarnessMemoryParams struct {
 	Network string             `json:"network,omitempty"`
 	Edit    *HarnessMemoryEdit `json:"edit,omitempty"`
+	// Reads the notes below this version instead: see HarnessMemoryBelow. Not beside Edit.
+	Below uint64 `json:"below,omitempty"`
 }
