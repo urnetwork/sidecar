@@ -47,8 +47,8 @@ type EvsSettings struct {
 	// The longest one call to evs takes, its body streamed: 55 s, the lb's 60 s idle bound less a margin, since a
 	// read reply streams up to 32 MiB of ranges (§11.9) and the push sender's own deadline is its caller's.
 	RequestTimeout time.Duration
-	// How many times a read retries a 429 or a 503 that refuses nothing, each after its retry_after_ms: 3. A push's
-	// retries are the push sender's (§11.8's retry id row), never this.
+	// How many times a read retries a 429 or a 503 that refuses nothing, evs's or the token exchange's, each after its
+	// retry_after_ms: 3. A push's retries are the push sender's (§11.8's retry id row), never this.
 	ReadRetryCount int
 	// The longest retry_after_ms a read waits out before giving up with the refusal: 30 s.
 	ReadRetryMaxWait time.Duration
