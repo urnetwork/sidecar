@@ -100,9 +100,9 @@ func TestEnclaveLaunchIsJudgedByTheHeadsPolicy(t *testing.T) {
 			fixture.compileACL()
 		}
 	}
-	// the synthetic network has no enclaves, so its policy refuses this one
+	// the synthetic network has no enclaves, so its policy refuses this one, and says so again once nothing is on its way
 	err := launch.settledCathedralPolicy(t.Context(), &EnclaveLaunchReview{Provider: EnclaveProviderCathedral, Incarnation: 1, Shape: "cpu-1"})
-	if !errors.Is(err, ErrSidecarGateDenied) || waits != 2 || !slices.Equal(installedAtRead, []bool{false, false, true}) {
+	if !errors.Is(err, ErrSidecarGateDenied) || waits != 2 || !slices.Equal(installedAtRead, []bool{false, false, true, true}) {
 		t.Fatalf("the launch was judged %v with the policy installed at %v, after %d waits", err, installedAtRead, waits)
 	}
 }
