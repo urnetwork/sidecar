@@ -168,8 +168,13 @@ func newTestUrMailTerminalClient() *testUrMailTerminalClient {
 // A daemon on client with extra methods, and a ur whose terminal answers lines.
 func startTestUrMailTerminal(t *testing.T, client *testUrMailTerminalClient, methods []*sidecar.DaemonMethod, lines ...string) (*urCli, *testUrMailTerminal) {
 	t.Helper()
+	return startTestUrMailTerminalOn(t, &testUrMailTerminalTarget{client: client}, methods, lines...)
+}
+
+// startTestUrMailTerminal on a target that answers more than mail.
+func startTestUrMailTerminalOn(t *testing.T, target urDaemonTarget, methods []*sidecar.DaemonMethod, lines ...string) (*urCli, *testUrMailTerminal) {
+	t.Helper()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		target := &testUrMailTerminalTarget{client: client}
 		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
 			t.Fatal(err)
 		}

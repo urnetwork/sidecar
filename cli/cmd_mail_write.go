@@ -345,8 +345,30 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 	if err != nil {
 		return urMailSendError(err)
 	}
+	// takes the message back on the session that holds it
+	takeBack := func(action *sidecar.DaemonMailOnApprovalActionParams) error {
+		withdrawCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), urMailWithdrawTimeout)
+		defer cancel()
+		withdrawn := &sidecar.DaemonMailOnApprovalWithdrawReply{}
+		params := &sidecar.DaemonMailOnApprovalActionParams{Network: action.Network, Action: action.Action}
+		if err := call(withdrawCtx, sidecar.DaemonMethodMailOnApprovalWithdraw, params, false, withdrawn); err == nil && withdrawn.Withdrawn {
+			cli.printf("taken back: nothing was sent\n")
+			return nil
+		}
+		return errors.New("it could not be taken back for certain: look in Sent before you send it again")
+	}
 	if !reply.Done && reply.Action != nil && reply.ApprovalId != nil {
-		cli.printf("waiting for approval: run ur approve %s on another approval-capable device, and it goes out. Ctrl-C takes it back.\n", reply.ApprovalId)
+		asked, err := urApproveInPlace(ctx, cli, *reply.ApprovalId)
+		if err != nil {
+			back := takeBack(&sidecar.DaemonMailOnApprovalActionParams{Network: scope.Network, Action: *reply.Action})
+			if back != nil || ctx.Err() != nil {
+				return back
+			}
+			return err
+		}
+		if !asked {
+			cli.printf("waiting for approval: run %s, and it goes out. Ctrl-C takes it back.\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
+		}
 	}
 	for !reply.Done {
 		if reply.Action == nil {
@@ -360,19 +382,11 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 			return urMailSendError(err)
 		}
 		if ctx.Err() != nil && (err != nil || !next.Done) {
-			withdrawCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), urMailWithdrawTimeout)
-			defer cancel()
-			action.WaitMs = 0
-			withdrawn := &sidecar.DaemonMailOnApprovalWithdrawReply{}
-			if err := call(withdrawCtx, sidecar.DaemonMethodMailOnApprovalWithdraw, action, false, withdrawn); err == nil && withdrawn.Withdrawn {
-				cli.printf("taken back: nothing was sent\n")
-				return nil
-			}
-			return errors.New("it could not be taken back for certain: look in Sent before you send it again")
+			return takeBack(action)
 		}
 		reply = next
 	}
-	err = printUrMailSent(cli, reply)
+	err = printUrMailSent(ctx, cli, reply)
 	refused := func(recipient *sidecar.DaemonMailOnApprovalRecipient) bool {
 		return recipient.Outcome == string(sidecar.MailSendInternetRefused)
 	}
@@ -411,10 +425,10 @@ var urMailOutcomeWords = map[string]string{
 }
 
 // Prints how a send ended, a line for each recipient, and fails where one of them got nothing.
-func printUrMailSent(cli *urCli, reply *sidecar.DaemonMailOnApprovalReply) error {
+func printUrMailSent(ctx context.Context, cli *urCli, reply *sidecar.DaemonMailOnApprovalReply) error {
 	if reply.Send == nil {
 		if reply.ApprovalId != nil {
-			cli.printf("approval pending: run ur approve %s on another approval-capable device, then send it again. ur keeps no copy of the text.\n", reply.ApprovalId)
+			cli.printf("approval pending: run %s, then send it again. ur keeps no copy of the text.\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
 			return &urExitError{code: urExitFailed, err: errors.New("the message waits for approval")}
 		}
 		return errors.New("the daemon answered no send: look in Sent before you send it again")

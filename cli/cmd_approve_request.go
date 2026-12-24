@@ -279,6 +279,18 @@ func urPrintRequests(cli *urCli, items []*urRequestItem) {
 // ur approve <id> on a request: its render on /dev/tty, then the person's yes, then the decision, signed by the
 // daemon. Without a terminal it refuses, never reading stdin.
 func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
+	err := decideUrRequest(ctx, cli, approvalId, options)
+	if errors.Is(err, errUrRequestLeft) {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	return err
+}
+
+// The person answered no, and the request waits on.
+var errUrRequestLeft = errors.New("nothing was approved")
+
+func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
 	items, err := urPendingRequests(ctx, cli)
 	if err != nil {
 		return err
@@ -373,8 +385,7 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		return err
 	}
 	if !confirmed {
-		cli.printf("nothing changed\n")
-		return nil
+		return errUrRequestLeft
 	}
 	params := &urRequestDecideParams{ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {

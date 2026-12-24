@@ -384,11 +384,11 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 // Prints the approval the action waits on and exits 1, or nothing for a reply that waits on none.
-func urIdWaiting(cli *urCli, reply *urIdReply) error {
+func urIdWaiting(ctx context.Context, cli *urCli, reply *urIdReply) error {
 	if reply.ApprovalId == nil {
 		return nil
 	}
-	cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this command again\n", reply.ApprovalId)
+	cli.printf("approval pending: run %s, then run this command again\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
 	return &urExitError{code: urExitFailed, err: errors.New("the action waits on that approval")}
 }
 
@@ -401,7 +401,7 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err := cli.callDaemon(ctx, urMethodIdCreate, params, false, reply); err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		if reply.Address != nil {
@@ -427,7 +427,7 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err := cli.callDaemon(ctx, urMethodIdGroupCreate, params, true, reply); err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		cli.printf("the group %s is created; ur id group-add adds its members\n", params.Name)
@@ -451,7 +451,7 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err := cli.callDaemon(ctx, urMethodIdGroupAdd, params, true, reply); err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		cli.printf("member %s is in the group %s\n", memberId, params.Name)
@@ -495,7 +495,7 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err := cli.callDaemon(ctx, urMethodIdRemove, params, true, reply); err != nil {
 			return err
 		}
-		if err := urIdWaiting(cli, reply); err != nil {
+		if err := urIdWaiting(ctx, cli, reply); err != nil {
 			return err
 		}
 		cli.printf("%s is removed\n", params.Name)

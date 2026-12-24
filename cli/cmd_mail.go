@@ -323,7 +323,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, reply); err != nil {
 			return err
 		}
-		for _, line := range formatUrMailStatus(reply) {
+		for _, line := range formatUrMailStatus(reply, urMailReceiverApproval(ctx, cli, reply)) {
 			cli.printf("%s\n", line)
 		}
 		return nil
@@ -339,8 +339,16 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, enable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
-// The status as a person reads it.
-func formatUrMailStatus(reply *urMailStatusReply) []string {
+// urApproveWhere's words for the approval that the receiver waits for, "" for none.
+func urMailReceiverApproval(ctx context.Context, cli *urCli, reply *urMailStatusReply) string {
+	if reply.ApprovalId == nil {
+		return ""
+	}
+	return urApproveWhere(ctx, cli, *reply.ApprovalId)
+}
+
+// The status as a person reads it. approveWhere is urMailReceiverApproval's.
+func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string {
 	lines := []string{}
 	state := "off"
 	if reply.Enabled {
@@ -367,7 +375,7 @@ func formatUrMailStatus(reply *urMailStatusReply) []string {
 	receiver := "not receiving"
 	switch {
 	case reply.ApprovalId != nil:
-		receiver = fmt.Sprintf("waiting for approval: run ur approve %s on another approval-capable device", reply.ApprovalId)
+		receiver = "waiting for approval: run " + approveWhere
 	case reply.Serving:
 		receiver = "receiving"
 	case reply.Receiving:
@@ -401,7 +409,7 @@ func printUrStatusMail(ctx context.Context, cli *urCli) {
 	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{}, false, reply); err != nil || !reply.Enabled {
 		return
 	}
-	for _, line := range formatUrMailStatus(reply) {
+	for _, line := range formatUrMailStatus(reply, urMailReceiverApproval(ctx, cli, reply)) {
 		cli.printf("%s\n", line)
 	}
 	records := &sidecar.MailRecords{}
