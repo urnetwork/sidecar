@@ -439,6 +439,12 @@ type EvsSettings struct {
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
 	PinChainCount int
+	// What evs may serve of a repo's import, its refs with it (evs_imported.go), in bytes: 1 MiB, some 18,000 refs, which
+	// is also the most a driver signs for.
+	ImportedMaxByteCount int64
+	// How long after a try that did not send every ERASE an import predates a read of the repo tries again
+	// (evs_erase_kept.go): 1 min.
+	ImportedAgainInterval time.Duration
 	// How long a reader waits for its authorization log to reach a statement's pin above the newest state it holds,
 	// before it withholds the statement as ErrConfigPinAhead (QD-1202, as §10.9's judged row has it for gkm: one above
 	// my tip waits until I reach it, one I cannot reach being withheld): one follow's bound,
@@ -718,6 +724,8 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadStaleRetryCount:            4,
 		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
+		ImportedMaxByteCount:           1024 * 1024,
+		ImportedAgainInterval:          time.Minute,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,
 		LfsObjectMaxByteCount:          2 * 1024 * 1024 * 1024,

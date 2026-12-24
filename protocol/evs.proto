@@ -131,7 +131,18 @@ message EvsImport {                     // purpose evs-import; carried in the pu
 message EvsReseed {                     // §6 Signed, purpose evs-reseed, by a repo admin (§8.8); §19.10
   bytes repo_id = 1; bytes ref_id = 2;
   uint64 version = 3; bytes chain = 4;  // the re-seeded head: v and C_v
-  bytes incident_id = 5;                // the recovery's identity (§19.10)
+  bytes incident_id = 5;                // the recovery's identity (§19.10); an import's, its migration's id
+  EvsReseedImport import = 6;           // an import's alone (11.13.1's older row), over the whole repo: ref_id, version
+                                        // and chain are then empty, and no ref's head is re-seeded by it
+}
+message EvsReseedImport {               // what an export brought into a store with a log of its own held of the repo,
+                                        // by the import's driver, a repo admin there: a reader whose pin lies past it
+                                        // takes the older history as a loss, once (11.13.1's older row)
+  bytes source_genesis_sha256 = 1;      // SHA-256 of the Signed Genesis of the store the export was taken from
+  int64 export_time_ms = 2;             // when the export read every ref's head
+  uint64 ref_count = 3;                 // the refs the export held a version of
+  bytes refs_sha256 = 4;                // SHA-256 over EvsImported.refs
+  AuthPin auth = 5;                     // the destination log pin at which the driver signs as a repo admin
 }
 message EvsMoved {                      // §6 Signed, purpose evs-moved, by a repo admin in the destination
                                         // (§8.8): a merged repo's boundary (11.13.1; owner decision 816)
@@ -500,6 +511,7 @@ enum EvsReadObjectKind {
   EVS_READ_OBJECT_BATCH_RECORD = 5;     // a push, part or seal record
   EVS_READ_OBJECT_RESEED = 6;           // the ref's Signed EvsReseed from reseed/<repo>/<ref>, after the head of a
                                         // read whose pin is above it (11.13; QD-725)
+  EVS_READ_OBJECT_IMPORTED = 7;         // the repo's EvsImported from reseed-import/<repo>/_, its id the repo's
 }
 
 message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of state one If-Match (11.12), and a
@@ -720,6 +732,13 @@ message EvsMigrateRequest {             // POST .../migrate (11.12's take row): 
   bytes moved = 8;                      // alone: a merge's Signed EvsMoved for one ref, by a repo admin in this store, which
                                         // evs keeps at reseed/<repo>/<ref> and serves with the head (11.13.1's boundary row)
   repeated EvsReseedDrop drops = 9;     // as EvsReseedRequest's
+  EvsImported imported = 10;            // alone: an import's EvsReseed over the whole repo and the refs it covers, by the
+                                        // device that moves it, which evs keeps at reseed-import/<repo>/_ (11.13.1's older row)
+}
+message EvsImported {                   // reseed-import/<repo>/_, and a read's object of kind EVS_READ_OBJECT_IMPORTED
+  bytes statement = 1;                  // the Signed EvsReseed whose import field names the refs
+  bytes refs = 2;                       // a row a ref the export held a version of, ascending by ref id: the ref id, 16 B,
+                                        // its version, u64 big-endian, and its C_v, 32 B
 }
 message EvsObjectsReply {               // GET .../objects?after=<key> (11.12's list row; admin, source): a page of the
                                         // repo's objects by logical key in the mirror layout's names (stmt, rec, seg, slot,
@@ -823,6 +842,7 @@ message EvsReadRequest {                // POST .../read (11.9)
   repeated uint64 held_drops = 11;      // format 2: DROP pushes of this ref, by ref version, whose body the reader
                                         // holds and has checked, so evs sends none of them again; at most 64
                                         // (DESIGN-DETAILS 10.2.3)
+  bool imported = 12;                   // the repo's EvsImported too, or the word that evs keeps none
 }
 message EvsReadPath {
   repeated EvsSourcePath token_paths = 1;  // the path in the head's current epoch, and in any other epoch the reader
