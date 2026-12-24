@@ -169,6 +169,8 @@ type StorageMigrateKeys struct {
 	store   SidecarStore
 	api     StorageMigrateKeysApi
 	barrier func(barrier StorageMigrateBarrier, migrationId Id, repoId Id) error
+	// the largest keys record, the engine's setting
+	recordMaxByteCount int64
 }
 
 // A carry over the mover's sealed store and api; barrier is a test's, nil in production.
@@ -176,7 +178,7 @@ func NewStorageMigrateKeys(store SidecarStore, api StorageMigrateKeysApi, barrie
 	if store == nil || api == nil {
 		return nil, fmt.Errorf("%w: a keys carry needs a store and its gkm", errInvalidSettings)
 	}
-	return &StorageMigrateKeys{store: store, api: api, barrier: barrier}, nil
+	return &StorageMigrateKeys{store: store, api: api, barrier: barrier, recordMaxByteCount: storageMigrateRecordMaxByteCount(nil)}, nil
 }
 
 // The engine's Groups hook for a merge: the form and the ladder, before the repo's other objects, recorded so a rerun
@@ -487,11 +489,11 @@ func (self *StorageMigrateKeys) load(migrationId Id, repoId Id) (*storageMigrate
 		return nil, err
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, storageMigrateRecordMaxByteCount+1))
+	data, err := io.ReadAll(io.LimitReader(reader, self.recordMaxByteCount+1))
 	if err != nil {
 		return nil, err
 	}
-	if storageMigrateRecordMaxByteCount < len(data) {
+	if self.recordMaxByteCount < int64(len(data)) {
 		return nil, fmt.Errorf("%w: a keys record is too large", ErrSidecarStoreFailed)
 	}
 	record := &storageMigrateKeysRecord{}
@@ -507,7 +509,7 @@ func (self *StorageMigrateKeys) save(record *storageMigrateKeysRecord) error {
 	if err != nil {
 		return err
 	}
-	if storageMigrateRecordMaxByteCount < len(data) {
+	if self.recordMaxByteCount < int64(len(data)) {
 		return fmt.Errorf("%w: a keys record past its bound", errInvalidSettings)
 	}
 	writer, err := self.store.Create(storageMigrateKeysRecordName(record.MigrationId, record.RepoId))
