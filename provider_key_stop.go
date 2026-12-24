@@ -89,9 +89,13 @@ func (self *Harness) childMayUseKey(ctx context.Context, parent *harnessAgent, m
 	if err != nil || read == nil || read.Unreadable || read.Key == nil {
 		return false
 	}
-	slug, _, _ := strings.Cut(asked.Name, "-")
-	return slices.ContainsFunc(read.Key.Allow, func(glob string) bool {
-		// a glob for every model says nothing of a key
-		return strings.HasPrefix(glob, slug+"-") && harnessModelsGlobMatch(glob, asked.Name)
+	return providerKeyModelListed(read.Key.Allow, asked.Name)
+}
+
+// Whether allow names the key that name is on, and lets name through. A glob for every model says nothing of a key.
+func providerKeyModelListed(allow []string, name string) bool {
+	slug, _, _ := strings.Cut(name, "-")
+	return slices.ContainsFunc(allow, func(glob string) bool {
+		return strings.HasPrefix(glob, slug+"-") && harnessModelsGlobMatch(glob, name)
 	})
 }

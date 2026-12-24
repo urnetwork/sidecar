@@ -1150,7 +1150,6 @@ func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run
 				cost.Route = RecordModelCallRoutePlan
 			} else if selected.entry.Kind == InferCatalogKindKey {
 				cost.Route = RecordModelCallRouteKey
-				cost.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 			} else if selected.entry.Kind != InferCatalogKindLocal {
 				cost.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 			}
