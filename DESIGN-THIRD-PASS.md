@@ -4,7 +4,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **Entries 1 and 2 are folded, and their text here no longer governs the build.** The owner asked on 2026-12-23: "Please update the design documents with all ammendemnts and changes". The design is DESIGN-COMPUTE.md §52 and §53, as it was built. What stays here is the evidence behind it: what was measured, what the reviews found, and the sources.
 
-**Entry 3 is new and not folded.** None of it governs the current build, with one exception: its opening check, with 54.2's detector, runs before launch (CO-186). The rest waits for the third pass, and §54 is reserved for it in DESIGN-COMPUTE.md. Of its questions, only Q-SKO-1 is decided. The opening check is built on the recommended answers to Q-SKO-5 and Q-SKO-6, as [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) says, and both stay open. Q-SKO-4 waits with the eval suite's part. Q-SKO-2 and Q-SKO-3 are the owner's to answer, and the standing answer (CO-188) doesn't cover them, since the same note says not to start those parts on the recommendation alone.
+**Entry 3 is folded in part.** Its opening check and the detector behind it (54.2 and 54.4) run before launch (CO-186). They are DESIGN-COMPUTE.md §54 as they were built, with Q-SKO-1, Q-SKO-5 and Q-SKO-6. The rest waits for the third pass here, and none of it governs the current build. Q-SKO-4 waits with the eval suite's part. Q-SKO-2 and Q-SKO-3 are the owner's to answer, and the standing answer (CO-188) doesn't cover them, since [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) says not to start those parts on the recommendation alone.
 
 **Entry 4 is new and not folded.** §55 is reserved for it in DESIGN-COMPUTE.md. It has been reviewed, and its core is being built on it. The questions in 55.13 are answered, none of them by the owner in person. “The lead” in this entry is the agent that coordinates the build. How a result that someone sends in is checked (55.8) stays a proposal: its numbers come from a simulation on made-up runs, and none of the new tasks is written yet.
 
@@ -24,7 +24,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 |---|---|---|---|---|---|
 | 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; DESIGN-DETAILS.md 8.2.11; the `sidecar-git` skill | folded |
 | 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §7.9, §12.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15, §42.11 and Appendix K; DESIGN.md §5.9 | folded |
-| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) | not folded; the opening check runs before launch (CO-186) |
+| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) | the opening check folded (54.2, 54.4); the rest not folded |
 | 4 | [Tuning in the app](#4-tuning-in-the-app-co-189) | CO-189, with owner decisions 1136 and 1137 | 2026-12-23 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4 (IC-44), §18.1, §28.6, §31.2, §31.4 and §31.14.1; DESIGN-UI.md T49 and a new screen | not folded |
 | 5 | [Your own provider keys](#5-your-own-provider-keys-co-190) | CO-190 (owner decision 1136) | 2026-12-23 | DESIGN-COMPUTE.md: a new §56, and edits to the non-goals, §2.8, §6.3, §6.4, §8.12 (Q-GW-4), §9.13, §15.1, §16.4, §30.8, §30.10, §40.13, §46, §47.5 and §47.6; DESIGN-UI.md A6, T4, T7 and T49; the security page and the Bot page of the site | not folded |
 | 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-192 as it numbers them (CO-193 to CO-198 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §58, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) | folded |
@@ -37,7 +37,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 - *Not built, or not in the code yet.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest are `ur jj` with its bench and the executed drop's applier.
 - *One edit not made.* Entry 2's "one fetch of a ref at a time on a device, its result shared", for §13.4, was not built, so §13.4 does not say it. DESIGN.md §16.7 says since 2026-12-24 when a hook answers.
 - *A test in part, and one with no entry in INTEGRATION.md.* MANY-1 (200 agents, one log) holds for the log alone. Its test of 200 agents recording tool calls comes with the record's code. MANY-13 (200 agents on one desktop for 10 minutes, no call failing for a device limit, shared waits under 100 ms at p95, text still streaming; on a machine of its own) has no test.
-- *The owner's decision list.* CO-180 to CO-183, CO-187 and CO-188 are not yet entered as numbered owner decisions in design/source/owner/DECISIONS.md. The next records fold does that, as it did for CO-133 to CO-140.
+- *The owner's decision list.* CO-180 to CO-184 and CO-186 to CO-188 are not yet entered as numbered owner decisions in design/source/owner/DECISIONS.md. The next records fold does that, as it did for CO-133 to CO-140.
 - *The recommended answers.* The owner accepted them together on 2026-12-23 (CO-188). They were not answered one by one, so DESIGN-COMPUTE.md marks each "taken under CO-188".
 - *One change of the design at the fold.* This file had an executed drop erase from the shared git store. A drop is made only on file-mode refs, which the store does not hold, so §52.2 and JJ-4 say that the store is left alone. A redaction leaves git history alone too (§37.10).
 
@@ -178,7 +178,7 @@ Four reviews read the code at d0761af59 (2026-12-16): git and the workspace, sea
 
 > CO-186: "agree" (2026-12-23), answering "should step 1, the opening check on our own skills, run before launch? I recommend yes."
 
-**Status.** Drafted 2026-12-23. No code is changed. CO-186 decides Q-SKO-1: part B, with 54.2's detector, is built and run before launch. The rest waits for the third pass. The other five questions are open, each with a recommended answer. The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
+**Status.** Drafted 2026-12-23. CO-186 decides Q-SKO-1: part B, with 54.2's detector, is built and run before launch. It was built on 2026-12-24 and is folded as [DESIGN-COMPUTE.md §54](DESIGN-COMPUTE.md#54-skills-opened-and-helping). Parts A, C and D wait here for the third pass. The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
 
 ### Summary
 
@@ -187,7 +187,7 @@ Four reviews read the code at d0761af59 (2026-12-16): git and the workspace, sea
 | Part | What | Recommended |
 |---|---|---|
 | A | **Count openings** wherever a skill is measured, and never judge the text of a skill nobody opened | Yes, first |
-| B | **An opening check on the skills we ship**, asked for in a person's words | **Decided:** before launch (Q-SKO-1, CO-186) |
+| B | **An opening check on the skills we ship**, asked for in a person's words | **Decided:** before launch (Q-SKO-1, CO-186). Built and folded |
 | C | **Drafts that learn from failed runs**, with their commands run before they are measured | Yes (Q-SKO-2) |
 | D | **A first skill for a library**, "Teach your agents this library", where none exists | Yes, after A and C (Q-SKO-3) |
 
@@ -233,19 +233,9 @@ acumen (arXiv 2612.27552v1) writes and tunes skills for one Python package, and 
 
 #### 54.2 What counts as an opening
 
-A skill is opened when its text reached the model in that run.
+Folded on 2026-12-24: [DESIGN-COMPUTE.md §54.2](DESIGN-COMPUTE.md#542-what-counts-as-an-opening), as built. Codex is judged by its own rollout file and not by "a command that completes", and the answer's text decides in every harness. `ur skills read` isn't built.
 
-| Where the run happens | It counts when |
-|---|---|
-| sidecar's Harness | `skill_read` with that name answers, or `ur skills read <name>` does in a weak harness |
-| Claude Code | a `Skill` call naming it completes, or a read of its SKILL.md does |
-| Codex and others that read skill files | a command or read that returns `<directory>/<name>/SKILL.md` completes |
-| Any harness on sidecar's MCP server | `skill_read` with that name answers |
-
-- **An attempt that fails is not an opening.** The model never saw the text.
-- **A run whose transcript is missing is "not known"**, shown as such and left out of the rate.
-- **Text that is always in the prompt has no rate:** AGENTS.md, CLAUDE.md, and the core skill in sidecar's Harness. The report says "always read".
-- **Another skill's opening doesn't count.** The harness's own skills are recorded apart.
+Rule files such as AGENTS.md and CLAUDE.md are always read and have no rate, which matters for part A.
 
 #### 54.3 Part A: openings in every measurement
 
@@ -265,30 +255,7 @@ A skill is opened when its text reached the model in that run.
 
 #### 54.4 Part B: the opening check on our own skills
 
-```text
-requests   for each of the 13 area skills, four things a person would ask for that need it, and two
-           near misses that sound close and don't. "Let my phone see the site I'm running" needs
-           sidecar-network or sidecar-publish; "explain what a VPN is" needs neither
-writers    someone who hasn't read the descriptions writes them; they are in this
-           repository, in `bench/openings/`, with their expected skills (amended, see below)
-setup      a fresh home, the release's own `ur install`, fakes behind the tools; nothing in the
-           request names a skill or a sidecar tool
-runs       3 for each request, on six pairs: Claude Code and Codex, each with a small and a large
-           model, and sidecar's Harness with two open-weight models
-stops      when the expected skill opens, when the task is over, or after 10 turns
-cost       234 short runs a pair, 1,404 in all. If each cost the paper's $0.126 for a whole task, that
-           is about $177. Ours stop sooner but carry sidecar's own tools, so the first pair measures it
-halves     half of each skill's requests may be used to rewrite its description; the other half judge it
-goal       on the judging half, opened in at least 80% of runs that need it and at most 20% of near
-           misses, over all pairs
-```
-
-- **Amended 2026-12-23 ([owner decision 1137](DESIGN.md#od-1137)).** This part first said that the requests stay in the bench's private repository. The owner keeps all of the bench's tasks in this repository instead, in the open: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench”. The rewriting half is in `bench/openings/rewrite/` and the judging half in `bench/openings/judge/`. Whoever rewrites a description, a model included, still doesn't read the judging half. If one did, new requests are written first.
-- **The goal is set from the paper:** its tuned skills averaged 85%, and its weakest model reached about 64%. A skill has 36 judging runs, enough to find one that is mostly ignored, not to rank two good ones.
-- **A miss is reported and fixed, and holds no release** (Q-SKO-5).
-- **Two texts make a model open a skill,** and both are checked and changed together: the front matter's `description`, and the "Read … for …" line the core skill gives for it.
-- **How a description is written:** the goals a person would state, in their words; the kind of goal, never the check's own examples; and no claim the text doesn't deliver. The 300-character cap stays.
-- **The core skill in attached harnesses** is checked the same way: how often it is opened in a session that needs any area. If it falls short of the goal, SessionStart's added context (DESIGN §16.7) carries one line, "Read the sidecar skill first", in the harnesses that take it.
+Folded on 2026-12-24: [DESIGN-COMPUTE.md §54.4](DESIGN-COMPUTE.md#544-the-opening-check-on-our-own-skills), as built. No pair has been run in full yet. By the check's own measure all six pairs would cost about $88, where this entry had guessed $177.
 
 #### 54.5 Part C: drafts that learn from failures
 
@@ -321,55 +288,52 @@ Today evals improve a skill that exists. This writes the first one, for a librar
 
 #### 54.7 Alternatives considered
 
+Those of the opening check are in DESIGN-COMPUTE.md §54.7.
+
 | Alternative | Why not |
 |---|---|
-| Put every skill in every prompt | Always read, but paid for on every call, and over the weak harness's 300 words (§42.8) |
-| The Harness opens an area's skill itself, at the first call of one of that area's tools | Promising in our own Harness, where we control the loop. The paper didn't test it. The bench tries it for any skill that better descriptions don't fix |
 | The paper's long-term notes | No measurable gain, for $11 to $32 more a tuning run (p. 14). WikiSkill (arXiv 2608.27454) reports the opposite on other tasks, so the bench's search record stays as it is and doesn't grow into one |
-| acumen's code | MIT, but built around Python packages and exact-match answers. Our checkers run tests. We take its way of detecting an opening |
+| acumen's code | MIT, but built around Python packages and exact-match answers. Our checkers run tests. Its way of detecting an opening was the start of ours, which reads the answer and not the command |
 | Ten rounds of tuning | Most of the gain came in the first, and 86% to 98% of the cost is measuring (p. 14) |
 
 #### 54.8 Decisions proposed
 
+D-SKO-1, D-SKO-2 and D-SKO-4 are folded. D-SKO-2 still has to be built for the eval suite.
+
 | ID | Decision |
 |---|---|
-| D-SKO-1 | An opening is counted when a skill's text reached the model, by 54.2's table; a missing transcript is "not known" |
-| D-SKO-2 | A skill under test is placed where its harness looks for it, never pasted into the prompt |
 | D-SKO-3 | The eval suite gains the verdict *rarely opened*, which judges no text and proposes no removal |
-| D-SKO-4 | Every release runs the opening check on the skills it ships, and reports it |
 | D-SKO-5 | A drafting model sees which practice runs failed and which opened the skill, never the tests (changes D-HIMP-5) |
 | D-SKO-6 | A draft's commands run before the draft is measured |
 | D-SKO-7 | The eval suite can write a first skill for a library the person names, from failed runs |
 
 #### 54.9 Questions
 
-- **Q-SKO-1. When does the opening check run on our own skills?** *Options:* (a) before launch, B alone; (b) in the third pass, with the rest. *Answer:* (a). These skills ship at launch, the check changes no product code, and a fix is a change of wording. Like entries 10 and 17, it is a named exception to the rule that later passes wait. *Decider:* owner, decided 2026-12-23 (CO-186).
+Q-SKO-1, Q-SKO-5 and Q-SKO-6 are folded.
+
 - **Q-SKO-2. May a drafting model see which practice runs failed?** *Options:* (a) yes: pass or fail, opened or not, and whether a limit was hit, never the tests; (b) no, as D-HIMP-5 has it. *Recommended:* (a). It is what the paper's gain rests on, and the measuring tasks stay unseen. *Decider:* owner, since it refines Q-HIMP-5.
 - **Q-SKO-3. Is "Teach your agents this library" built?** *Options:* (a) yes, after A and C work; (b) no. *Recommended:* (a). It is the part a person would notice, and small models gain most. *Decider:* owner.
 - **Q-SKO-4. Below what rate is a skill *rarely opened*?** *Options:* half; a third; three quarters. *Recommended:* half. Below it, most of the measurement is of runs the skill never touched. It is a setting, and the first runs may move it.
-- **Q-SKO-5. Does a missed goal hold a release?** *Options:* (a) no, it is reported and fixed; (b) yes. *Recommended:* (a), as §42.19's audits do. Models change between releases, and a held release helps no one.
-- **Q-SKO-6. Which harnesses and models does the check use?** *Recommended:* 54.4's six pairs. Gemini CLI, Grok Build, Copilot CLI and Antigravity join when a fake session of theirs can report openings.
 
 #### 54.10 Risks
 
+Those of the opening check are in DESIGN-COMPUTE.md §54.10.
+
 | Risk | Answer |
 |---|---|
-| Descriptions get tuned to the check's own requests | Half the requests judge and are never shown to the writer. New ones are written when a skill changes |
-| A wider description opens the skill when it isn't needed, and costs tokens | Near misses are measured beside it, with a goal of their own |
 | Pass or fail helps a draft guess the tests | One bit a run, no test names or output, and it is measured on other tasks |
-| A harness changes how it opens skills, and the rate falls to zero | A fixture for each harness release must show an opening. Otherwise the rate reads "not known", not zero |
 | A library's skill goes stale as the library changes | The eval suite measures it again when its text, the model or the CLI changes, and monthly |
 
 #### 54.11 Order
 
-1. **The opening check** (54.4), before launch (Q-SKO-1). It needs only 54.2's detection.
+1. **The opening check** (54.4), before launch (Q-SKO-1). Built and folded.
 2. **Openings in the eval suite and the bench** (54.3), with the worker that places a skill.
 3. **Drafts from failures** (54.5).
 4. **A first skill for a library** (54.6).
 
 ### Changes to the current text
 
-Written against the text as it stands on 2026-12-23, and checked again at the fold.
+Written against the text as it stands on 2026-12-23, and checked again at the fold. Items 5 and 6, §18.1's bullet in item 3 and DESIGN §16.7's part are made, with the opening check. The rest waits with its part.
 
 1. **§41.19.** The `runs` row gains "a skill is placed where its harness reads skills, never pasted (§54.3)". The `statistics` row gains the opening rate and the difference on opened runs. The `verdict` row gains *rarely opened*. The `drafts` row's "never their tests or results" becomes "with which of them passed and which opened the skill, never their tests (§54.5)". The `acts` row gains "a skill rarely opened gets no removal".
 2. **§31.14.1, "The eval suite's drafts".** The `from` row changes the same way, and a `checked` row gives 54.5's commands. In the table of what each party sees, the drafting model's provider "never sees" the tests, and no longer the results. **D-HIMP-5** follows. The bench's own search is unchanged: its tripwire still stops a checker's output (D-HIMP-11).
@@ -382,15 +346,12 @@ Written against the text as it stands on 2026-12-23, and checked again at the fo
 
 ### Tests
 
-SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The others gate the third pass.
+SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1), and are in INTEGRATION.md from [SKO-1](INTEGRATION.md#sko-1) on. The others gate the third pass.
 
 | Test | Priority | It holds when |
 |---|---|---|
-| **SKO-1. An opening is text that arrived** | P0 | For each row of 54.2, a completed read counts and a failed one doesn't. Another skill's opening doesn't count. A run with no transcript is "not known" and outside the rate |
 | **SKO-2. An unopened skill isn't blamed** | P0 | A scripted skill that would help is opened in 5 of 36 runs. The verdict is *rarely opened*, with no removal proposed. Opened in all 36, the same skill *helps* |
 | **SKO-3. Placed, not pasted** | P0 | In the skill's arm its text is in the harness's skill folder and absent from the first request. In the no-skill arm it is nowhere the agent can reach |
-| **SKO-4. The opening check, on scripted models** | P1 | A model scripted to open on goals and ignore feature lists fails the goal on one description and passes on its rewrite. Near misses count against a description that claims too much |
-| **SKO-5. The judging half stays unseen** | P1 | The report a description's writer gets holds no judging request, by a canary in each |
 | **SKO-6. Drafts see failures, never tests** | P0 | The drafting model's input marks each practice run passed or failed and opened or not. Canaries in the tests' names, text and output, and in every measuring task, never appear |
 | **SKO-7. A draft with a broken command is never measured** | P1 | A draft naming a command that exits non-zero goes back once, then is dropped, and no measuring run is charged for it |
 | **SKO-8. A first skill for a library** | P1 | On a repository with a scripted internal CLI, the no-skill runs come first, one skill is drafted, and a helping one opens a pull request that waits for a tap. With eight tasks to measure on, nothing runs |
@@ -401,7 +362,7 @@ SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The othe
 - **acumen: optimizing package-specific agentic skills** (arXiv 2612.27552v1), read in full, its numbers checked against the PDF. Notes and a copy are in factury's research/papers, as acumen-2612.27552. Its code was read, not run, at 6ef2513 (2026-12-18), for how it detects an opening.
 - **Skill-Use** (arXiv 2608.04828), **Skill Following** (arXiv 2609.00549) and **WikiSkill** (arXiv 2608.27454) were read as abstracts only. The first two also find that opening a skill and following it are separate problems. No number here rests on them, so they aren't filed.
 - **SkillsBench** and **SWE-Skills-Bench**, already in factury.
-- The code at 160ad8e79. No skill's opening rate has been measured.
+- The code at 160ad8e79. No skill's opening rate had been measured then.
 
 ## 4. Tuning in the app (CO-189)
 
