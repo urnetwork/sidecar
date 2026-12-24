@@ -435,8 +435,11 @@ func (self *ListenersComponent) publishVerdict(ctx context.Context) *ComputeDisc
 
 // Whether the bound host can send into the overlay now; false while none is bound.
 func (self *ListenersComponent) overlayNow() bool {
-	binding := self.currentBinding()
-	return binding != nil && binding.host.Overlay != nil && binding.host.Overlay()
+	if binding := self.currentBinding(); binding != nil {
+		return binding.host.Overlay != nil && binding.host.Overlay()
+	}
+	// a view alone asks for this viewer's devices, which send into it
+	return self.currentAlone() != nil
 }
 
 // §26.8's List answer now (the file's list row): the viewer's view of every device, with the person's listeners:publish.
@@ -673,6 +676,10 @@ type listenersPromptsFile struct {
 func (self *ListenersComponent) DisclosurePrompt(ctx context.Context, moment ListenersPromptMoment) (*HarnessUiRequest, error) {
 	if moment != ListenersPromptStart && moment != ListenersPromptOpen {
 		return nil, fmt.Errorf("%w: a prompt is at start or open", ErrListenersAppParams)
+	}
+	if self.currentAlone() != nil {
+		// it tells others nothing of itself, so there is nothing to ask the person
+		return nil, nil
 	}
 	verdict := self.publishVerdict(ctx)
 	if verdict == nil || verdict.Scope != ComputeDisclosureScopePerson || !verdict.Asks || verdict.Version == 0 ||
