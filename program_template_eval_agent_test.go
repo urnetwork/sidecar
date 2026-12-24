@@ -291,6 +291,32 @@ func TestProgramTemplateEvalMeasuredAgentStops(t *testing.T) {
 	}
 }
 
+// An agent stopped at its work, as another of its batch failed or the run's time ended, has paid for its calls so far.
+func TestProgramTemplateEvalCountsWhatAStoppedAgentPaid(t *testing.T) {
+	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`})
+	first.events[len(first.events)-2].Usage.ChargeNanoUsd = harnessRunBudgetTestCharge
+	second := &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventEnd}}, release: make(chan struct{})}
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, first, second)
+	working, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	failed := errors.New("another agent of the batch failed")
+	go func() {
+		for range 2 {
+			select {
+			case <-world.router.called:
+			case <-ctx.Done():
+			}
+		}
+		stop(failed)
+	}()
+	if attempt, err := agents.Work(working, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error"); attempt != nil || !errors.Is(err, failed) {
+		t.Fatalf("a stopped agent gives %+v: %v", attempt, err)
+	}
+	if calls := len(world.router.made()); calls != 2 || agents.Spent() != harnessRunBudgetTestCharge {
+		t.Fatalf("an agent stopped in call %d has cost %d", calls, agents.Spent())
+	}
+}
+
 // The one raise asks for the amount itself, and a yes lifts the run to it and leaves the month alone. A no changes
 // nothing.
 func TestProgramTemplateEvalRaise(t *testing.T) {

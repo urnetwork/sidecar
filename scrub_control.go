@@ -9,6 +9,7 @@ const (
 	RedactionsDaemonMethodList    = "redactions.list"
 	RedactionsDaemonMethodDecide  = "redactions.decide"
 	RedactionsDaemonMethodDrop    = "redactions.drop"
+	RedactionsDaemonMethodRotate  = "redactions.rotate"
 	RedactionsDaemonMethodPreview = "redactions.preview"
 	RedactionsDaemonMethodRedact  = "redactions.redact"
 	RedactionsDaemonMethodDisplay = "redactions.display"

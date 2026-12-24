@@ -176,6 +176,10 @@ type HarnessCall struct {
 	changedFacts []string
 	// Only this parked native call may resume its sealed machine review.
 	enclaveLaunch *EnclaveToolPending
+	// What an agents tool's before-hook made for its own Execute: the gated send, and whether a stopped import's start was
+	// asked for. The call holds them, so one that never executes leaves nothing behind.
+	agentSend  *AgentTaintedSend
+	importWake bool
 	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
 	parkedDialog *harnessParkedError
 	// A service or calendar batch can request an approval while preparing its one effect.

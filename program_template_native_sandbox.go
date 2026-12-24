@@ -1,9 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
 // A template's checkout in the agents' container (DESIGN-COMPUTE §41.10, §41.29). Each install and each run has a new
-// directory there, removed as it closes:
+// directory there, removed as it closes. A run's agent has one of its own that holds its tree alone, and the checks go
+// on in a new one after each of its attempts, since its commands are root's there and can write to any that stands:
 //
-//	bin     the release's pinned commands, first on every check's PATH
+//	bin     the release's pinned commands, first on every check's PATH and on nothing else's
 //	tools   the artifacts they come from, unpacked by the daemon, never by the container
 //	tree    the checkout an agent works in and an install's files are read back from
 //	check   a copy of one tree for one check, gone with it, so nothing a check writes is a change of the repository's
@@ -60,6 +61,9 @@ type programTemplateCommand struct {
 	// error stream is dropped: it may quote the repository, and no reader takes a finding from it.
 	stdout io.Writer
 	limit  int
+	// One of a check's own: it finds the pinned commands before any other, and what it leaves running ends with it. The
+	// daemon's own commands never come from the pinned ones' folder.
+	check bool
 	// The measured agent's room it runs in, with the room's own directory and environment, nil for the checkout's.
 	room *programTemplateRoom
 }
@@ -70,7 +74,21 @@ func newProgramTemplateSandbox(container HarnessContainer, clock Clock, settings
 		searchPath = DefaultEnclaveContainerSettings().ExecSearchPath
 	}
 	return &programTemplateSandbox{container: container, clock: clockOrReal(clock), settings: settings, searchPath: searchPath,
-		root: path.Join(settings.TemplateWorkDirectory, "ur-template-"+NewId().String())}
+		root: templateSandboxRoot(settings)}
+}
+
+// A directory of the container's that nothing has been told of yet.
+func templateSandboxRoot(settings *ProgramSettings) string {
+	return path.Join(settings.TemplateWorkDirectory, "ur-template-"+NewId().String())
+}
+
+// Goes on in a new directory, and removes the one it had with all it held. No room is open in it.
+func (self *programTemplateSandbox) renew(ctx context.Context) error {
+	if err := self.remove(ctx, ""); err != nil {
+		return err
+	}
+	self.root, self.made, self.seeded = templateSandboxRoot(self.settings), false, false
+	return nil
 }
 
 // The checkout as the container names it.
@@ -92,7 +110,11 @@ func (self *programTemplateSandbox) exec(ctx context.Context, command *programTe
 		// a context's deadline is the machine's own time
 		timeout = deadline.Sub(RealClock{}.Now())
 	}
-	env := []string{"PATH=" + path.Join(self.root, "bin") + ":" + self.searchPath, "HOME=" + path.Join(self.root, "home"), "TMPDIR=" + path.Join(self.root, "tmp")}
+	searchPath := self.searchPath
+	if command.check {
+		searchPath = path.Join(self.root, "bin") + ":" + searchPath
+	}
+	env := []string{"PATH=" + searchPath, "HOME=" + path.Join(self.root, "home"), "TMPDIR=" + path.Join(self.root, "tmp")}
 	for _, name := range slices.Sorted(maps.Keys(command.env)) {
 		env = append(env, name+"="+command.env[name])
 	}
@@ -119,6 +141,11 @@ func (self *programTemplateSandbox) exec(ctx context.Context, command *programTe
 	}
 	if outcome.timedOut {
 		return nil, context.DeadlineExceeded
+	}
+	if command.check {
+		if err := started.Kill(); err != nil {
+			return nil, err
+		}
 	}
 	return outcome, nil
 }
@@ -176,7 +203,7 @@ func (self *programTemplateSandbox) unpack(ctx context.Context, dir string, writ
 	return err
 }
 
-// Removes a name under the sandbox's root and all it holds.
+// Removes a name under the sandbox's root and all it holds, "" for the root itself.
 func (self *programTemplateSandbox) remove(ctx context.Context, name string) error {
 	if !self.made {
 		return nil
@@ -252,6 +279,11 @@ func templateArchiveParents(archive *tar.Writer, name string, made map[string]bo
 // Reads a directory of the sandbox back whole, .git aside: a link as its target's text, any other kind of file, a path
 // the checks can't take or too much of it refused. The container packs it and the daemon alone reads the archive.
 func (self *programTemplateSandbox) readTree(ctx context.Context, name string) (map[string]string, error) {
+	return self.readTreeWithout(ctx, name, nil)
+}
+
+// readTree without the files that left names, which count toward no bound either.
+func (self *programTemplateSandbox) readTreeWithout(ctx context.Context, name string, left func(file string) bool) (map[string]string, error) {
 	reader, writer := io.Pipe()
 	type result struct {
 		tree map[string]string
@@ -259,7 +291,7 @@ func (self *programTemplateSandbox) readTree(ctx context.Context, name string) (
 	}
 	read := make(chan result, 1)
 	go func() {
-		tree, err := templateReadArchive(reader, self.settings)
+		tree, err := templateReadArchive(reader, self.settings, left)
 		// the rest is taken and dropped, so a full pipe never holds the container's program
 		if err == nil {
 			_, err = io.Copy(io.Discard, reader)
@@ -279,8 +311,9 @@ func (self *programTemplateSandbox) readTree(ctx context.Context, name string) (
 	return answer.tree, nil
 }
 
-// One tree from an archive the container wrote, within the settings' bounds.
-func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[string]string, error) {
+// One tree from an archive the container wrote, within the settings' bounds. left names the files to pass over, nil for
+// none.
+func templateReadArchive(reader io.Reader, settings *ProgramSettings, left func(file string) bool) (map[string]string, error) {
 	tree := map[string]string{}
 	remaining := settings.TemplateTreeMaxByteCount
 	archive := tar.NewReader(reader)
@@ -296,8 +329,14 @@ func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[strin
 		if header.Typeflag == tar.TypeDir {
 			continue
 		}
-		if !templatePath(name) || settings.TemplateTreeFileMaxCount <= len(tree) {
-			return nil, templateRefusal(nil, "The checkout has a file that a template's checks can't take.")
+		if left != nil && left(name) {
+			continue
+		}
+		if !templatePath(name) {
+			return nil, templateRefusal(nil, "The checkout has a file that a template's checks can't take: %s.", templateDeliveryLine(name, 200))
+		}
+		if settings.TemplateTreeFileMaxCount <= len(tree) {
+			return nil, templateRefusal(nil, "The checkout has more than %d files, the most a template reads: %s is past it.", settings.TemplateTreeFileMaxCount, templateDeliveryLine(name, 200))
 		}
 		if _, ok := tree[name]; ok {
 			return nil, ErrProgramInvalid
@@ -307,7 +346,7 @@ func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[strin
 			tree[name] = header.Linkname
 		case tar.TypeReg:
 			if remaining < header.Size {
-				return nil, templateRefusal(nil, "The checkout is larger than %d MB, the most a template reads.", settings.TemplateTreeMaxByteCount/1024/1024)
+				return nil, templateRefusal(nil, "The checkout is larger than %d MB, the most a template reads: %s is past it.", settings.TemplateTreeMaxByteCount/1024/1024, templateDeliveryLine(name, 200))
 			}
 			remaining -= header.Size
 			var text strings.Builder
@@ -316,7 +355,7 @@ func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[strin
 			}
 			tree[name] = text.String()
 		default:
-			return nil, templateRefusal(nil, "The checkout has a file that a template's checks can't take.")
+			return nil, templateRefusal(nil, "The checkout has a file that a template's checks can't take: %s.", templateDeliveryLine(name, 200))
 		}
 	}
 	return tree, nil
@@ -390,7 +429,7 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 			continue
 		}
 		asked[command[0]] = true
-		found, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: []string{"sh", "-c", `command -v -- "$1" >/dev/null`, "sh", command[0]}})
+		found, err := self.exec(ctx, &programTemplateCommand{dir: dir, check: true, argv: []string{"/bin/sh", "-c", `command -v -- "$1" >/dev/null`, "sh", command[0]}})
 		if err != nil {
 			return nil, 0, err
 		}
@@ -406,7 +445,7 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 	limit := self.settings.TemplateOutputMaxByteCount
 	for _, command := range check.Setup {
 		// the row's own commands before the one whose output is read (§41.16); one that fails left nothing to read
-		outcome, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(command), env: env, limit: limit})
+		outcome, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(command), env: env, limit: limit, check: true})
 		if err != nil {
 			return nil, 0, err
 		}
@@ -414,7 +453,7 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 			return nil, 0, errTemplateReport
 		}
 	}
-	outcome, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(check.Command), env: env, limit: limit})
+	outcome, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(check.Command), env: env, limit: limit, check: true})
 	if err != nil {
 		return nil, 0, err
 	}

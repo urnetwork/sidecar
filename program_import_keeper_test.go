@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -413,7 +415,7 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 		look: func() { looks++ },
 	}
 	index := slices.IndexFunc(AgentToolSpecs(), func(spec *AgentToolSpec) bool { return spec.Name == AgentToolSend })
-	tool := &harnessAgentsTool{spec: AgentToolSpecs()[index], tools: tools, wakes: wakes, callSends: map[*HarnessCall]*AgentTaintedSend{},
+	tool := &harnessAgentsTool{spec: AgentToolSpecs()[index], tools: tools, wakes: wakes,
 		skill: NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: client, Tools: tools, Harness: "ur test"})}
 	args := []byte(`{"to":"builder","body":"run the tests"}`)
 	newCall := func(run *HarnessRun) *HarnessCall {
@@ -453,6 +455,23 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 	if tier := tool.RunTier(newCall(newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate})), args); tier != HarnessToolTierWrite {
 		t.Fatalf("a message to a running import runs at %s", tier)
 	}
+	// a start or a send nobody said yes to never executes, and its call goes with its run
+	stopped = "builder"
+	unanswered := func(reasons ...RunTaintReason) weak.Pointer[HarnessCall] {
+		t.Helper()
+		call := newCall(newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate, TaintReasons: reasons}))
+		if _, err := tool.Outward(world.ctx, call, args); err != nil {
+			t.Fatal(err)
+		}
+		return weak.Make(call)
+	}
+	started, sent := unanswered(), unanswered("mail_read")
+	runtime.GC()
+	runtime.GC()
+	if started.Value() != nil || sent.Value() != nil {
+		t.Errorf("a call that never ran is kept: the start's %t, the send's %t", started.Value() != nil, sent.Value() != nil)
+	}
+	runtime.KeepAlive(tool)
 }
 
 // The keeper's bounds are its device's settings.
