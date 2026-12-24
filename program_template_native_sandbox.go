@@ -279,6 +279,11 @@ func templateArchiveParents(archive *tar.Writer, name string, made map[string]bo
 // Reads a directory of the sandbox back whole, .git aside: a link as its target's text, any other kind of file, a path
 // the checks can't take or too much of it refused. The container packs it and the daemon alone reads the archive.
 func (self *programTemplateSandbox) readTree(ctx context.Context, name string) (map[string]string, error) {
+	return self.readTreeWithout(ctx, name, nil)
+}
+
+// readTree without the files that left names, which count toward no bound either.
+func (self *programTemplateSandbox) readTreeWithout(ctx context.Context, name string, left func(file string) bool) (map[string]string, error) {
 	reader, writer := io.Pipe()
 	type result struct {
 		tree map[string]string
@@ -286,7 +291,7 @@ func (self *programTemplateSandbox) readTree(ctx context.Context, name string) (
 	}
 	read := make(chan result, 1)
 	go func() {
-		tree, err := templateReadArchive(reader, self.settings)
+		tree, err := templateReadArchive(reader, self.settings, left)
 		// the rest is taken and dropped, so a full pipe never holds the container's program
 		if err == nil {
 			_, err = io.Copy(io.Discard, reader)
@@ -306,8 +311,9 @@ func (self *programTemplateSandbox) readTree(ctx context.Context, name string) (
 	return answer.tree, nil
 }
 
-// One tree from an archive the container wrote, within the settings' bounds.
-func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[string]string, error) {
+// One tree from an archive the container wrote, within the settings' bounds. left names the files to pass over, nil for
+// none.
+func templateReadArchive(reader io.Reader, settings *ProgramSettings, left func(file string) bool) (map[string]string, error) {
 	tree := map[string]string{}
 	remaining := settings.TemplateTreeMaxByteCount
 	archive := tar.NewReader(reader)
@@ -323,8 +329,14 @@ func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[strin
 		if header.Typeflag == tar.TypeDir {
 			continue
 		}
-		if !templatePath(name) || settings.TemplateTreeFileMaxCount <= len(tree) {
-			return nil, templateRefusal(nil, "The checkout has a file that a template's checks can't take.")
+		if left != nil && left(name) {
+			continue
+		}
+		if !templatePath(name) {
+			return nil, templateRefusal(nil, "The checkout has a file that a template's checks can't take: %s.", templateDeliveryLine(name, 200))
+		}
+		if settings.TemplateTreeFileMaxCount <= len(tree) {
+			return nil, templateRefusal(nil, "The checkout has more than %d files, the most a template reads: %s is past it.", settings.TemplateTreeFileMaxCount, templateDeliveryLine(name, 200))
 		}
 		if _, ok := tree[name]; ok {
 			return nil, ErrProgramInvalid
@@ -334,7 +346,7 @@ func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[strin
 			tree[name] = header.Linkname
 		case tar.TypeReg:
 			if remaining < header.Size {
-				return nil, templateRefusal(nil, "The checkout is larger than %d MB, the most a template reads.", settings.TemplateTreeMaxByteCount/1024/1024)
+				return nil, templateRefusal(nil, "The checkout is larger than %d MB, the most a template reads: %s is past it.", settings.TemplateTreeMaxByteCount/1024/1024, templateDeliveryLine(name, 200))
 			}
 			remaining -= header.Size
 			var text strings.Builder
@@ -343,7 +355,7 @@ func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[strin
 			}
 			tree[name] = text.String()
 		default:
-			return nil, templateRefusal(nil, "The checkout has a file that a template's checks can't take.")
+			return nil, templateRefusal(nil, "The checkout has a file that a template's checks can't take: %s.", templateDeliveryLine(name, 200))
 		}
 	}
 	return tree, nil

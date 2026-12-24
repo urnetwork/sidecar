@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,6 +76,8 @@ func newTemplateFixTest(t *testing.T, settings *ProgramSettings, base map[string
 		lint:  ProgramTemplateCheck{Tool: "lint", Version: "1", Command: []string{"lint"}, Seconds: 60},
 		suite: ProgramTemplateCheck{Tool: "suite", Version: "1", Command: []string{"suite", "--junitxml=tests.xml"}, Seconds: 60, Whole: true}}
 	access, _ := open.Value(programTemplateRunKey{}).(*programTemplateRunAccess)
+	access.preview.Checks = []ProgramTemplateCheck{test.lint, test.suite,
+		{Tool: "mutants", Version: "1", Command: []string{"mutants", "dump", "session.sqlite"}, Setup: [][]string{{"mutants", "init", "mutants.toml", "session.sqlite"}}}}
 	test.programTemplateNativeRun = &programTemplateNativeRun{access: access, suites: map[string]programTemplateSuite{}, programTemplateNativeGuest: programTemplateNativeGuest{
 		native: &programTemplateNative{settings: settings, tools: host.tools(t, settings)}, sandbox: newProgramTemplateSandbox(container, nil, settings, ""),
 		tree: &programTemplateTree{entries: map[string]EvsGitRawEntry{}}, texts: base, pinned: map[string]*ProgramTemplateTool{}}}
@@ -194,5 +197,33 @@ func TestProgramTemplateChecksAfterAnAttempt(t *testing.T) {
 	ends("the suite", suiteEnded)
 	if found := test.reads(t, tree, test.lint); found != "a.go\n" {
 		t.Fatalf("after the suite the linter reads the work as %q", found)
+	}
+}
+
+// What an attempt leaves is what a commit in the repository would take of it. A checkout that no check can take tells
+// the agent which file it is, and its next attempt can put that right.
+func TestProgramTemplateAttemptLeavesItsWork(t *testing.T) {
+	settings := testTemplateNativeSettings(t)
+	settings.TemplateTreeFileMaxCount = 6
+	const nine = "for i in 1 2 3 4 5 6 7 8 9; do printf '\\000' > "
+	test := newTemplateFixTest(t, settings, map[string]string{".gitignore": "target/\n__pycache__/\n*.log\n", "a.go": "bad\n", "kept.log": "held\n", "test.sh": "true\n"},
+		"echo good > a.go; echo more >> kept.log; mkdir -p target/deep pkg/__pycache__; "+nine+"target/deep/$i; done; "+nine+"pkg/__pycache__/$i.pyc; done; echo run > tests.xml; printf '\\000' > session.sqlite; echo hidden.go >> .gitignore; echo own > hidden.go",
+		"mkdir out; "+nine+"out/$i; done", "rm -r out; mkfifo queue", "rm queue")
+	if err := test.seat(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{".gitignore": "target/\n__pycache__/\n*.log\nhidden.go\n", "a.go": "good\n", "kept.log": "held\nmore\n", "test.sh": "true\n", "hidden.go": "own\n"}
+	for i, names := range []string{"", "out/", "queue", ""} {
+		tree, err := test.fixes(i + 1)
+		if names == "" {
+			if err != nil || !maps.Equal(tree, want) {
+				t.Fatalf("attempt %d left %q: %v", i+1, tree, err)
+			}
+			continue
+		}
+		var unread *templateUnreadWork
+		if !errors.As(err, &unread) || tree != nil || !strings.Contains(unread.Error(), names) {
+			t.Fatalf("attempt %d left %q: %v", i+1, slices.Sorted(maps.Keys(tree)), err)
+		}
 	}
 }

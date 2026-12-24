@@ -18832,6 +18832,10 @@ after an    everything the agent's commands started is ended, a command that wen
 attempt     the agent hears first. The checks then go on in a new directory: their tools are laid again from the
             verified bytes, and their home and scratch are empty. A check that isn't a suite gets the same after a
             suite, which runs the work's own tests
+work        what a commit in the repository would take of the agent's checkout. A file it wasn't given is left out
+            where the base commit's own `.gitignore` files ignore it, whatever the run made of them, and so are the
+            reports and sessions of the run's checks. A checkout that still has too many files or bytes, or a file
+            no check can take, is a failed attempt (41.8), and the agent hears which file it is
 model       the one the person's own picks give the template's task. None is chosen for them, so without a pick the
             preview asks for one first and nothing is filed; an update keeps the model its install was approved with
 tools       fetched by the runner through the enclave's own egress, over https at every step, with no cookie and
