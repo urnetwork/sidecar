@@ -16,7 +16,8 @@ import (
 )
 
 // A save goes on where an earlier one stopped once it had made the branch, and a second one sees the same tip and the same
-// thread. A branch of that name at another commit is somebody else's. Another device can recover the uncommitted edit.
+// thread, one the person finished too. A branch of that name at another commit is somebody else's. Another device can
+// recover the uncommitted edit.
 func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 	world, writer, bundled := newGitWorld(t)
 	dir := writer.Clone()
@@ -45,6 +46,14 @@ func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 	again, err := repo.PreserveThreadWorkspace(t.Context(), args)
 	if err != nil || again.Opened || again.Version.Thread.Id != filed.Version.Thread.Id || *again.Version.Thread.Where.Oid != *filed.Version.Thread.Where.Oid {
 		t.Fatalf("retry: %+v %v", again, err)
+	}
+	if _, err := store.Close(t.Context(), filed.Version.Thread.Id, sidecar.ThreadStateFinished, &sidecar.ThreadClose{
+		By: sidecar.ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: sidecar.ThreadEvidenceFinished,
+	}, sidecar.RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	if again, err = repo.PreserveThreadWorkspace(t.Context(), args); err != nil || again.Opened || again.Version.Thread.Id != filed.Version.Thread.Id {
+		t.Fatalf("a save after the person finished its thread: %+v %v", again, err)
 	}
 	otherRunId := sidecar.NewId()
 	gitStock(t, work, "branch", "ur/"+hex.EncodeToString(otherRunId[:])+"/open", "main")
