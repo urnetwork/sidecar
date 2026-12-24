@@ -33,7 +33,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	if providerKeyStopped(failure) {
 		return self.providerKeyChoice(ctx, failure)
 	}
-	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
 	}

@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 )
 
 // Hosts the schedules of the network this Sidecar is enrolled in, for an
@@ -26,10 +27,20 @@ func (self *Sidecar) HostLocalProgramSchedules() (func(), error) {
 
 // Notify the local UI without passing an opaque error, any model text or
 // the signed terms. Views read the runner's committed outcomes themselves.
+// The person is told of a schedule's failure or pause as of a program's finish.
 func (self *Sidecar) localProgramScheduleHost() *ProgramScheduleHost {
 	return &ProgramScheduleHost{
 		CheckModel: self.checkProgramScheduledModel,
-		Report: func(ProgramScheduleNotice) {
+		Report: func(notice ProgramScheduleNotice) {
+			if notice.Tell != "" {
+				finishes, err := self.ProgramFinishNotifier()
+				if err == nil {
+					err = finishes.TellSchedule(notice.ProgramId, notice.Result.RunId, notice.Tell)
+				}
+				if err != nil {
+					self.log.Warningf("[programs]a schedule's failure was not told: %v", err)
+				}
+			}
 			if standing, err := self.ProgramStanding(); err == nil && standing != nil {
 				for _, changed := range standing.notices.Get() {
 					changed()
@@ -54,8 +65,11 @@ func (self *Sidecar) checkProgramScheduledModel(ctx context.Context, model Progr
 		return ErrProgramScheduleRefused
 	}
 	current, err := standing.models.StandingModel(model.Model)
-	if err != nil || current == nil || current.Label == "" || string(current.Label) != model.Label {
+	if err != nil || current == nil || current.Label == "" {
 		return ErrProgramScheduleRefused
+	}
+	if string(current.Label) != model.Label {
+		return fmt.Errorf("%w: %w", ErrProgramScheduleRefused, ErrProgramStandingNotCovered)
 	}
 	ctx = origin.modelContext(ctx, model.Model)
 	if ProgramPlanModel(model.Model) {

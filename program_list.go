@@ -201,9 +201,13 @@ type ProgramListSchedule struct {
 	LastOutcome string    `json:"last_outcome,omitempty"`
 	// When the time that LastOutcome is of was due, absent before the first. A run that
 	// ended also takes the times that passed while it worked, so there it may be the last
-	// of those.
+	// of those, but for a failure, whose time is its run's own.
 	LastTime time.Time `json:"last_time,omitzero"`
-	// A run waits on WaitsOn, an approval or a raise, and lists first.
+	// Why the last run failed, a ProgramScheduleReason, absent where it didn't. Its
+	// time isn't tried again.
+	LastReason string `json:"last_reason,omitempty"`
+	// It has no next run until a person changes what WaitsOn names, a
+	// ProgramScheduleReason, and sets the schedule again. It lists first.
 	Paused  bool   `json:"paused"`
 	WaitsOn string `json:"waits_on,omitempty"`
 }

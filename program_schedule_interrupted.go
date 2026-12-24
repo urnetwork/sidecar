@@ -19,6 +19,9 @@ import (
 type programScheduleRuns struct {
 	lock sync.Mutex
 	live map[Id]bool
+	// how runs ended whose outcome couldn't be recorded then, as on a device that
+	// went offline
+	over map[Id]ProgramScheduleResult
 }
 
 // Before the claim is written.
@@ -38,6 +41,31 @@ func (self *programScheduleRuns) end(run Id) {
 	delete(self.live, run)
 }
 
+// Keeps how a run ended until it is recorded.
+func (self *programScheduleRuns) keep(result ProgramScheduleResult) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if self.over == nil {
+		self.over = map[Id]ProgramScheduleResult{}
+	}
+	self.over[result.RunId] = result
+}
+
+// How a run ended that this process still has to record.
+func (self *programScheduleRuns) kept(run Id) (ProgramScheduleResult, bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	result, ok := self.over[run]
+	return result, ok
+}
+
+// Once a run's outcome is recorded.
+func (self *programScheduleRuns) recorded(run Id) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	delete(self.over, run)
+}
+
 // Whether the run goes on in this process.
 func (self *programScheduleRuns) has(run Id) bool {
 	self.lock.Lock()
@@ -53,7 +81,8 @@ func (self *ProgramScheduler) interrupted(claim *programScheduleVersion) bool {
 }
 
 // Records the outcome of the schedule's last run where it ended without one,
-// before the next occurrence is looked at. The due time stays the claim's, so
+// before the next occurrence is looked at: how it ended, where this process
+// saw that and couldn't record it. The due time stays the claim's, so
 // that a time which passed meanwhile is still judged by the catch-up time.
 func (self *ProgramScheduler) settleInterrupted(ctx context.Context, scheduleId Id) error {
 	if err := self.Eligible(ctx, self.RunnerId); err != nil {
@@ -77,7 +106,15 @@ func (self *ProgramScheduler) settleInterrupted(ctx context.Context, scheduleId 
 	if !view.history.running(head, self.RunnerId, run) || !self.interrupted(head) {
 		return nil
 	}
-	return view.write(ctx, head, &ProgramScheduleResult{
-		Due: time.UnixMilli(head.body.GetLastTimeMillis()), RunId: run, Outcome: ProgramScheduleInterrupted,
-	})
+	result, over := self.Standing.runs.kept(run)
+	if !over {
+		result = ProgramScheduleResult{RunId: run, Outcome: ProgramScheduleInterrupted}
+	}
+	result.Due = time.UnixMilli(head.body.GetLastTimeMillis())
+	if err := view.write(ctx, head, &result); err != nil {
+		return err
+	}
+	self.Standing.runs.recorded(run)
+	self.Standing.changes.changed()
+	return nil
 }

@@ -72,7 +72,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			if ctx.Err() != nil {
 				return nil, self.aborted()
 			}
-			return nil, &harnessRunEnd{stopReason: harnessSessionStop(fatal), errorMessage: fatal.Error()}
+			return nil, &harnessRunEnd{stopReason: harnessSessionStop(fatal), errorMessage: fatal.Error(), cause: fatal}
 		}
 		if failure == nil {
 			if 0 < retries {
@@ -85,7 +85,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 		}
 		if self.run != nil && self.run.schedule != nil {
 			if stop := self.run.schedule.stopPlan(self.currentModel(), failure); stop != nil {
-				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: stop.Error()}
+				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: stop.Error(), cause: stop}
 			}
 		}
 		switch {
@@ -127,7 +127,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 				continue
 			}
 			// held past its retries: reported, nothing offered
-			return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+			return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 		case failure.Code == InferErrorDisclosureRequired && failure.Reason != InferDisclosureReasonDeclined:
 			acknowledged, end := self.askDisclosure(ctx, failure)
 			if end != nil {

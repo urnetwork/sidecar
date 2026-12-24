@@ -15,11 +15,13 @@ import (
 )
 
 // A runner may claim one new occurrence, skip one, or finish its own
-// claimed run. A skipped occurrence retains a possible running id.
+// claimed run. A skipped occurrence retains a possible running id. A run
+// that didn't complete says why, and may pause the schedule with that
+// (program_schedule_failure.go). Only a person sets it going again.
 func programRunnerTransition(runner Id, previous *programScheduleVersion, body *protocol.ProgramScheduleBody) bool {
 	if runner == (Id{}) || previous == nil || previous.entryId == (Id{}) || previous.body == nil || body == nil ||
 		!bytes.Equal(body.GetRunnerSidecarId(), runner[:]) || !bytes.Equal(body.GetReplaces(), previous.entryId[:]) ||
-		body.GetState() != programScheduleStateActive || len(body.GetApprovalId()) != len(Id{}) || recordIdOf(body.GetApprovalId()) == (Id{}) ||
+		previous.body.GetState() != programScheduleStateActive || len(body.GetApprovalId()) != len(Id{}) || recordIdOf(body.GetApprovalId()) == (Id{}) ||
 		len(body.GetManifestSha256()) != sha256.Size || body.GetLastTimeMillis() <= 0 || body.GetLastTimeMillis() < previous.body.GetLastTimeMillis() {
 		return false
 	}
@@ -28,6 +30,17 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 	expected.LastTimeMillis = body.GetLastTimeMillis()
 	expected.LastRunId = body.GetLastRunId()
 	expected.LastOutcome = body.GetLastOutcome()
+	expected.OffReason = ""
+	switch body.GetLastOutcome() {
+	case ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+		if len(body.GetOffReason()) > programScheduleReasonMaxByteCount {
+			return false
+		}
+		expected.OffReason = body.GetOffReason()
+		if body.GetOffReason() != "" && body.GetState() == programScheduleStatePaused {
+			expected.State = programScheduleStatePaused
+		}
+	}
 	if !proto.Equal(expected, body) {
 		return false
 	}
