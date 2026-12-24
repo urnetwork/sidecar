@@ -612,6 +612,8 @@ func (self *evsLocalReplayStore) Close() {
 
 // One pack into the bare repository: git index-pack --stdin, which hashes every object again.
 func (self *evsLocalReplayStore) indexPack(ctx context.Context, pack io.Reader) error {
+	self.mount.locks.packLock.RLock()
+	defer self.mount.locks.packLock.RUnlock()
 	_, err := self.mount.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.mount.BareDir, Input: pack, Args: []string{"index-pack", "--stdin"}})
 	return err
 }

@@ -163,7 +163,8 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		}
 		exitCode := -1
 		var exitError *exec.ExitError
-		if errors.As(err, &exitError) {
+		// one its time bound ended chose no code, though Windows gives it one
+		if errors.As(err, &exitError) && runCtx.Err() == nil {
 			exitCode = exitError.ExitCode()
 		}
 		// git's words for it under LC_ALL=C, a quota's among them
@@ -176,7 +177,8 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 // A git command that exited other than 0: its subcommand and exit code, never git's own text, which may name paths.
 type EvsGitExitError struct {
 	Command string
-	Code    int
+	// -1 for a command that did not start, or that its time bound or a signal ended.
+	Code int
 	// Git said that this device's disk has no room.
 	DiskFull bool
 }
@@ -203,6 +205,13 @@ func EvsGitExitCode(err error) (int, bool) {
 	return 0, false
 }
 
+// Whether git itself refused, which it does again for the same input: an exit it chose for another reason than a full
+// disk. A command that did not start, or that its time bound or the system ended, says nothing of its input.
+func evsGitRefused(err error) bool {
+	code, ok := EvsGitExitCode(err)
+	return ok && 0 < code && !storeDiskFull(err)
+}
+
 // The absolute path of the git it runs.
 func (self *EvsGitRunner) Path() string {
 	return self.gitPath
@@ -216,6 +225,9 @@ func (self *EvsGitRunner) Environment(extra ...string) []string {
 
 // The git subcommand, for an error that names no path.
 func firstWordOf(args []string) string {
+	for 2 < len(args) && args[0] == "-c" {
+		args = args[2:]
+	}
 	if len(args) == 0 {
 		return "git"
 	}
