@@ -229,6 +229,8 @@ func urComputeRefusalFix(code string) string {
 		return "the server failed: try again later"
 	case "plan_changed":
 		return "the plan's price, or the plan it replaces, changed since you confirmed: nothing was charged; run it again and read it"
+	case "card_declined":
+		return "the card your plan renews with was declined: nothing was charged and the plan stays as it was; check the card, then run it again"
 	case "sales_closed":
 		return "credits go on sale once something your network may use can spend them (Q-BAL-13)"
 	case "code_unknown":

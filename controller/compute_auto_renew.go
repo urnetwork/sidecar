@@ -88,10 +88,12 @@ type ComputeStripeTierRequest struct {
 	ReplacesSubscriptionId string
 }
 
-// What a tier's Stripe change came to: a Checkout session to open, or the subscription holding the tier in place.
+// What a tier's Stripe change came to, one of three: a Checkout session to open, the subscription holding the tier in
+// place, or its card declined, which left it as it was.
 type ComputeStripeTierAnswer struct {
-	Session *ComputeStripeCheckoutSession
-	Changed bool
+	Session  *ComputeStripeCheckoutSession
+	Changed  bool
+	Declined bool
 }
 
 // The host's Stripe for auto-renew (server's ComputeServerStripe). Implementations are safe for concurrent use.
@@ -588,7 +590,8 @@ func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *
 // Opens request's tier (see ComputeTierCheckout), in this order: no Stripe on the host, or no payer key, refused
 // before anything is read; sales closed; the network's tier as it stands: one renewing in a store is changed there
 // (store_tier), the same tier on Stripe is on already (monthly_on); the network's limits and the cap for what the tier
-// can charge today; then another tier on Stripe moves to this one in place, prorated; else a new session.
+// can charge today; then another tier on Stripe moves to this one in place, prorated, or stays where its card is
+// declined (card_declined); else a new session.
 func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error) {
 	product, ok := computeTierProduct(settings, request.Tier)
 	if !ok {
@@ -649,7 +652,10 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	if err != nil {
 		return nil, err
 	}
-	if answer == nil || (answer.Session == nil) == !answer.Changed {
+	if answer != nil && answer.Declined && answer.Session == nil && !answer.Changed {
+		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalCardDeclined}, nil
+	}
+	if answer == nil || answer.Declined || (answer.Session == nil) == !answer.Changed {
 		return nil, errors.New("compute auto-renew: a tier's Stripe change answered neither a session nor a change")
 	}
 	if answer.Changed {
