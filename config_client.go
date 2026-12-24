@@ -92,7 +92,7 @@ type ConfigProjection struct {
 	Entries [][]byte
 	// The rows of each base among Entries, verbatim.
 	Rows [][]byte
-	// The store's newest entry, nil before base 1.
+	// The newest entry of the page, nil where it holds none. A holder may name its tip there instead.
 	Tip *bridge.AuthPin
 	// More entries follow the last one.
 	More bool
@@ -568,12 +568,13 @@ func (self *ConfigClient) ReadUnconfirmedState(ctx context.Context) (*ConfigStat
 	return nil, err
 }
 
-// Notes the end of a rows-only follow, whose last page was last.
+// Notes the end of a rows-only follow, whose last page was last. A page with nothing past the log's pin names no tip, by api
+// as by a store: nothing is newer, so the log ends at the pin.
 func (self *ConfigClient) noteUnconfirmedTip(last *ConfigProjection) {
 	log := self.unconfirmed.Load()
 	var state *ConfigState
 	if log != nil && !last.More && self.WithheldSince().IsZero() && self.Fork() == nil {
-		if reached := log.State(); proto.Equal(last.Tip, reached.Pin()) {
+		if reached := log.State(); last.Tip == nil && last.entryCount() == 0 || proto.Equal(last.Tip, reached.Pin()) {
 			state = reached
 		}
 	}
