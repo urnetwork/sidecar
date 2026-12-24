@@ -4,7 +4,9 @@
 // version (§11.9's request row) and verified against its own statement as a head read's is. The walk follows each
 // version's prev_push_id and prev_commit_version: a write replaces the version one below it, so the walk asks for
 // that one by number with commit_version (DESIGN-DETAILS 9.2.4's history) and checks the entry it gets names the push
-// and commit the newer one said it replaced. At most EvsSettings.HistoryVersionCount versions.
+// and commit the newer one said it replaced. At most EvsSettings.HistoryVersionCount versions, or the caller's
+// VersionCount; a walk that ended at its bound goes on in another History (EvsReadArgs.After), held to the same checks
+// as within one.
 //
 // Lives (§11.9's reply row; owner decision 380; QD-888). A creation names no version it replaces, and a removal names
 // only the number one past the path's last, so below each the walk asks by number alone, which evs answers with the
@@ -56,6 +58,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A path's versions, newest first.
@@ -67,6 +71,11 @@ func (self *EvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistor
 	}
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
+	}
+	if args != nil {
+		if err := self.admitContent(ctx, evsContentName, args.Path); err != nil {
+			return nil, err
+		}
 	}
 	return self.history(ctx, args)
 }
@@ -88,28 +97,50 @@ func (self *EvsRepo) history(ctx context.Context, args *EvsReadArgs) (*EvsHistor
 // Reads a named path or a deposit's random token. Deposit refs stay in epoch 1 and carry no prefix rules.
 func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs, token EvsTokenPath, ruled evsPrefixReader) (*EvsHistory, error) {
 	history := &EvsHistory{RefId: refId, Path: args.Path}
-	wholeLineage := true
-	version := args.Version
-	var expectPushId []byte
-	var expectCommit uint64
-	// a read below a creation or a removal, by number alone (see the file header): the ref version of the one listed
-	// above it, which the answer must be committed below, and the number of the removal a creation's own number names
-	// below it, 0 for none
-	below := false
-	belowCommit := uint64(0)
-	impliedRemoval := uint64(0)
+	step := &evsHistoryStep{version: args.Version, wholeLineage: true}
+	if after := args.After; after != nil {
+		if after.next == nil || after.RefId != refId || after.Path != args.Path {
+			return nil, fmt.Errorf("%w: no walk of this path to go on with", ErrEvsPathAbsent)
+		}
+		step = after.next
+	}
+	version, expectPushId, expectCommit := step.version, step.expectPushId, step.expectCommit
+	below, belowCommit, impliedRemoval := step.below, step.belowCommit, step.impliedRemoval
+	wholeLineage, newer := step.wholeLineage, step.newer
+	versionCount := self.client.settings.HistoryVersionCount
+	if 0 < args.VersionCount {
+		versionCount = min(versionCount, args.VersionCount)
+	}
+	// the pins of what a merge brought along are another log's
+	movedVersion := uint64(0)
+	if boundary := self.client.MovedBoundary(self.repoId, refId); boundary != nil {
+		movedVersion = boundary.Version
+	}
+	authVersionOf := func(push *protocol.EvsPush, commitVersion uint64) uint64 {
+		if commitVersion <= movedVersion {
+			return 0
+		}
+		return push.GetAuth().GetVersion()
+	}
 	// each listed version's statement, beside history.Versions, and the first read's head and keys: what a repair's
 	// sealed metadata is read and opened with (markWrittenOver)
 	statements := []*EvsVerifiedStatement{}
 	var head *EvsVerifiedHead
 	var keys *evsReadKeys
 	var err error
-	for len(history.Versions) < self.client.settings.HistoryVersionCount {
+	for {
+		if versionCount <= len(history.Versions) {
+			history.next = &evsHistoryStep{
+				version: version, expectPushId: expectPushId, expectCommit: expectCommit,
+				below: below, belowCommit: belowCommit, impliedRemoval: impliedRemoval, wholeLineage: wholeLineage, newer: newer,
+			}
+			break
+		}
 		path := &evsReadPath{path: args.Path, token: token, version: version}
 		if version != 0 {
 			path.commitVersion, path.prevPushId = expectCommit, expectPushId
 		}
-		result, err := self.readPaths(ctx, refId, []*evsReadPath{path}, args.Fresh && version == args.Version)
+		result, err := self.readPaths(ctx, refId, []*evsReadPath{path}, args.Fresh && newer == nil)
 		if err != nil {
 			if evsError, ok := EvsErrorOf(err); below && ok && evsError.RefusesNothing() {
 				history.BelowUnknown = true
@@ -126,7 +157,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 		}
 		verified := result.replies[0]
 		if verified.Base != nil {
-			if len(history.Versions) == 0 {
+			if newer == nil {
 				return nil, ErrEvsOverlayBase
 			}
 			break
@@ -136,13 +167,13 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 				// the creation's number names a removal below it that evs does not show
 				self.client.alarm(self.repoId, refId, SidecarEvsAlarmVersionRule, args.Path, nil)
 			}
-			if len(history.Versions) == 0 {
+			if newer == nil {
 				return nil, ErrEvsPathAbsent
 			}
 			// nothing stands below the path's first creation, unless its number named a removal evs did not show;
 			// nothing below a removal, whose ended life stands below it, or below a version that names the one it
 			// replaced reaches no first version
-			history.Whole = impliedRemoval == 0 && history.Versions[len(history.Versions)-1].Created
+			history.Whole = impliedRemoval == 0 && newer.Created
 			break
 		}
 		ignored := false
@@ -158,8 +189,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 				self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, args.Path, nil)
 				return false
 			}
-			if len(history.Versions) != 0 {
-				newer := history.Versions[len(history.Versions)-1]
+			if newer != nil {
 				if newer.Created {
 					// An earlier life ended in a removal, at exactly the implied number when the creation names it.
 					wholeLineage = wholeLineage && verified.Removal != nil && (impliedRemoval == 0 || served == impliedRemoval)
@@ -182,18 +212,20 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			pushId, _ := IdFromBytes(removal.GetPushId())
 			signerId, _ := IdFromBytes(verified.Statement.Push.GetSignerSidecarId())
 			clientId, _ := IdFromBytes(verified.Statement.Push.GetClientId())
-			history.Versions = append(history.Versions, &EvsHistoryVersion{
+			newer = &EvsHistoryVersion{
 				Version:         removal.GetPathVersion(),
 				CommitVersion:   removal.GetRemovalVersion(),
 				PushId:          pushId,
 				SignerSidecarId: signerId,
 				ClientId:        clientId,
 				Time:            evsTime(verified.Statement.Push.GetTimeMs()),
+				AuthVersion:     authVersionOf(verified.Statement.Push, removal.GetRemovalVersion()),
 				Removed:         true,
 				Ignored:         ignored,
 				State:           "kept",
 				Epoch:           verified.Statement.Push.GetPathEpoch(),
-			})
+			}
+			history.Versions = append(history.Versions, newer)
 			statements = append(statements, &EvsVerifiedStatement{Version: removal.GetRemovalVersion(), Statement: verified.Statement})
 			if removal.GetPathVersion() <= 1 {
 				history.Whole = true
@@ -219,7 +251,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 		}
 		state := "kept"
 		if verified.Collected {
-			if len(history.Versions) == 0 {
+			if newer == nil {
 				if err := self.versionlessGone(ctx, result, verified); !errors.Is(err, ErrEvsCollected) {
 					return nil, err
 				}
@@ -241,13 +273,14 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 		}
 		// a creation, base_entry_version 0, which its verified change shows
 		created := verified.Change.GetBaseEntryVersion() == 0
-		history.Versions = append(history.Versions, &EvsHistoryVersion{
+		newer = &EvsHistoryVersion{
 			Version:         entry.GetVersion(),
 			CommitVersion:   verified.CommitVersion,
 			PushId:          info.PushId,
 			SignerSidecarId: info.SignerSidecarId,
 			ClientId:        info.ClientId,
 			Time:            info.Time,
+			AuthVersion:     authVersionOf(verified.Statement.Push, verified.CommitVersion),
 			Created:         created,
 			Versioning:      entry.GetVersioning(),
 			Ignored:         ignored,
@@ -260,7 +293,8 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			paddedSize:      entry.GetPaddedSize(),
 			EntrySha256:     evsHistoryEntrySha256(verified),
 			Epoch:           verified.Statement.Push.GetPathEpoch(),
-		})
+		}
+		history.Versions = append(history.Versions, newer)
 		statements = append(statements, &EvsVerifiedStatement{Version: verified.CommitVersion, Statement: verified.Statement})
 		if entry.GetVersion() <= 1 {
 			history.Whole = true
@@ -341,18 +375,15 @@ func (self *EvsRepo) markWrittenOver(ctx context.Context, history *EvsHistory, s
 // that does not read or open, which this display does not alarm on, or a list holding an id of another width, which
 // is no list (QD-833).
 func (self *EvsRepo) writtenOverOf(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, statement *EvsVerifiedStatement) map[Id]bool {
-	// its sealed metadata alone: a push in parts' changes stay on disk, never walked (owner decision 815)
-	content, err := self.pushContentWalked(ctx, head, statement)
+	sealed, err := self.pushSealedMetadata(ctx, head, statement)
 	if err != nil {
 		return nil
 	}
-	defer content.Close()
-	payload := content.Payload
 	manifest, err := keys.manifest(ctx, statement.Statement.Push.GetGeneration())
 	if err != nil {
 		return nil
 	}
-	metadata, err := EvsOpenMetadata(manifest, payload.SealedMetadata)
+	metadata, err := EvsOpenMetadata(manifest, sealed)
 	if err != nil {
 		return nil
 	}

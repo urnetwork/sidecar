@@ -165,11 +165,21 @@ func (self *mailOnApprovalDaemon) send(ctx context.Context, call *DaemonCall) (a
 	if err != nil {
 		return nil, err
 	}
-	if params.From == "" || len(params.To)+len(params.Cc)+len(params.Bcc) == 0 {
-		return nil, fmt.Errorf("%w: a message needs a From and a recipient", ErrMailSendInvalid)
+	args, err := (&DaemonMailDraftParams{
+		From: params.From, To: params.To, Cc: params.Cc, Bcc: params.Bcc, Subject: params.Subject, Text: params.Text,
+		InReplyTo: params.InReplyTo, References: params.References, ReplySubject: params.ReplySubject, DraftId: params.DraftId, Files: params.Files,
+	}).sendArgs()
+	if err != nil {
+		return nil, err
 	}
 	memberId := params.MemberId
-	args := &MailSendArgs{From: params.From, To: params.To, Cc: params.Cc, Bcc: params.Bcc, Subject: params.Subject, Text: params.Text}
+	if 0 < len(args.Files) {
+		// one that needs no approval goes at once, and its files take as long as the line does
+		defer daemonPersonWait(ctx)()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, daemonMailSendFilesTimeout)
+		defer cancel()
+	}
 	return self.start(ctx, call, client, func(ctx context.Context, pending func(Id)) (*DaemonMailOnApprovalReply, error) {
 		result, err := client.SendOnApprovalFor(ctx, memberId, args, pending)
 		if err != nil {

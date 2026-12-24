@@ -16,6 +16,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Commits that stand in the workspace alone after its checked-out branch was saved.
+var errThreadWorkAlone = errors.New("threads: this workspace has commits that aren't saved")
+
 // The run's identity and the store that must take the saved branch before cleanup proceeds.
 type ThreadWorkspaceArgs struct {
 	Source     ThreadSource
@@ -91,8 +94,21 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 
 // The run is idle. A failure leaves the original workspace in place for recovery, including when a
 // repository has independent branches or stashes that a snapshot of the checked-out files cannot carry.
-func (self *harnessAgent) closeThreadWorkspace() error {
-	if self.harness.threads == nil || self.profile != HarnessProfileLocal {
+func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) (err error) {
+	defer func() {
+		if err != nil && outcome == harnessRunEnds {
+			// the device tries again by itself (harness_kept.go)
+			self.harness.kept.wake(self.harness)
+		}
+	}()
+	if self.profile == HarnessProfileLocal && (outcome == harnessRunCut || self.harness.threads == nil) {
+		// there is nowhere to save it, so its own files say whether it is saved already
+		if self.harness.workspaceUnsaved(context.Background(), self.workspace.HostPath(), self.workspace.lock.madeSeconds()) {
+			return self.workspace.keep(self.folderSession())
+		}
+		return self.workspace.Remove()
+	}
+	if self.profile != HarnessProfileLocal {
 		return self.workspace.Remove()
 	}
 	store := self.harness.threads.store
@@ -100,33 +116,81 @@ func (self *harnessAgent) closeThreadWorkspace() error {
 	ctx, cancel := context.WithTimeout(context.Background(), settings.EndCheckTimeout)
 	defer cancel()
 	root := self.workspace.HostPath()
-	repos, err := ThreadFindRepositories(ctx, root, settings.FolderDepth, settings.Scan)
-	var held error
-	if err != nil {
-		held = err
+	repos, held := threadFindFolderRepositories(ctx, root)
+	if held != nil {
+		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.keep(self.folderSession()))
 	}
-	for _, repo := range repos {
-		if err := self.saveThreadWorktree(ctx, repo, store); err != nil {
+	for _, directory := range repos.gitDirectories {
+		if count, err := threadGitDirectoryAlone(ctx, directory, self.workspace.lock.madeSeconds(), settings); err != nil || 0 < count {
+			held = errors.Join(held, err, errThreadWorkAlone)
+		}
+	}
+	saver := &harnessWorkspaceSaver{
+		harness: self.harness, workspace: self.workspace, store: store, source: harnessThreadSourceOf(self.run.Id(), self.id, self),
+		name: self.name, run: self.run, profile: self.profile,
+	}
+	for _, repo := range repos.worktrees {
+		if err := saver.save(ctx, repo); err != nil {
 			held = errors.Join(held, err)
 		}
 	}
 	if held != nil {
-		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.closeWorkspace(false))
+		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.keep(self.folderSession()))
 	}
 	return self.workspace.Remove()
 }
 
+// What a kept folder's lock file says of the session that leaves it. A run whose outside repositories can't be read
+// left one that counts as having read some.
+func (self *harnessAgent) folderSession() *harnessFolderSession {
+	read, err := self.run.gitHostsRead()
+	return &harnessFolderSession{RunId: self.run.Id(), AgentId: self.id, Name: self.name, Tainted: self.run.Tainted() || err != nil, Read: read}
+}
+
+// What saves the worktrees of a session's folder in URnetwork: its agent as the run ends, or the device later, once what
+// was in the way is gone (harness_kept.go).
+type harnessWorkspaceSaver struct {
+	harness   *Harness
+	workspace *harnessWorkspace
+	store     HarnessThreads
+	source    ThreadSource
+	name      string
+	// Nil once the run is over: what is read then reaches no agent.
+	run     *HarnessRun
+	profile HarnessProfile
+	// Whether a run that is over had read anything untrusted.
+	tainted bool
+}
+
+// The call a client is asked for, nil where no run is.
+func (self *harnessWorkspaceSaver) call() *HarnessCall {
+	if self.run == nil {
+		return nil
+	}
+	return NewHarnessCall(&HarnessCallArgs{Run: self.run, AgentName: self.name, Profile: self.profile, ToolName: HarnessToolGit, Workspace: self.workspace})
+}
+
+// Taints the run with what was read, where there is one.
+func (self *harnessWorkspaceSaver) taint(ctx context.Context) error {
+	if self.run == nil {
+		return nil
+	}
+	return self.run.Taint(ctx, RunTaintUntrustedData)
+}
+
 // Recheck at cleanup, independently of the model. Only the registered git tool's client,
 // its ordinary listing rules, and an explicit write grant allow the run's open branch.
-func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, store HarnessThreads) error {
-	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), Evs: self.threadScanEvs()})
+func (self *harnessWorkspaceSaver) save(ctx context.Context, path string) error {
+	store := self.store
+	since := self.workspace.lock.madeSeconds()
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), Evs: self.scanEvs(), AloneSince: &since})
 	if err != nil {
 		return err
 	}
 	if scan.Unverified != nil {
 		return scan.Unverified
 	}
-	if len(scan.Findings) == 0 {
+	if len(scan.Findings) == 0 && scan.AloneCount == 0 {
 		return nil
 	}
 	for _, finding := range scan.Findings {
@@ -168,7 +232,7 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 		return err
 	}
 	current := strings.TrimPrefix(head.Symbolic, GitBranchPrefix)
-	save := false
+	save := 0 < scan.AloneCount
 	for _, finding := range scan.Findings {
 		if finding.What == ThreadWhatUnpushed && finding.Where.Branch != current {
 			return ErrThreadInvalid
@@ -180,6 +244,9 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	if !save {
 		return nil
 	}
+	if gitHostRemote(repo.Remote()) {
+		return ErrGitHostUnpushed
+	}
 	remote, err := ParseGitRemoteUrl(repo.Remote())
 	if err != nil {
 		return err
@@ -187,14 +254,13 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	if err := harnessDesignAllow(self.harness.network, self.harness.clock.Now(), harnessDesignRepoAccess(remote.RepoId, protocol.AclAction_ACL_ACTION_WRITE)); err != nil {
 		return err
 	}
-	call := NewHarnessCall(&HarnessCallArgs{Run: self.run, AgentName: self.name, Profile: self.profile, ToolName: HarnessToolGit, Workspace: self.workspace})
-	client, err := tool.evsOf(ctx, call, remote)
+	client, err := tool.evsOf(ctx, self.call(), remote)
 	if err != nil {
 		return err
 	}
 	defer repo.Close()
 	evsArgs := &GitEvsArgs{Evs: client, Directory: opened.mainDirectory, Temporary: true, Taint: func(ctx context.Context) error {
-		if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+		if err := self.taint(ctx); err != nil {
 			return err
 		}
 		return gitMarkUntrusted(fileSystem)
@@ -202,25 +268,38 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	if err := repo.Connect(evsArgs); err != nil {
 		return err
 	}
-	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
-	_, err = repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)})
-	return err
+	tainted := self.tainted || self.run != nil && self.run.Tainted() || gitWorktreeUntrusted(fileSystem)
+	if _, err = repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: self.source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: tainted}); err != nil {
+		return err
+	}
+	// what the saved branch doesn't reach, as another branch with a history of its own, is still here alone
+	if scan, err = ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), AloneSince: &since}); err != nil {
+		return err
+	}
+	if scan.Unverified != nil || 0 < scan.AloneCount {
+		return errThreadWorkAlone
+	}
+	return nil
+}
+
+// Reads a worktree's remote for the agent's own checks as a save at its end does.
+func (self *harnessAgent) threadScanEvs() ThreadScanEvs {
+	return (&harnessWorkspaceSaver{harness: self.harness, workspace: self.workspace, name: self.name, run: self.run, profile: self.profile}).scanEvs()
 }
 
 // Connect a bundled worktree only if this agent's registered git tool permits a read.
-func (self *harnessAgent) threadScanEvs() ThreadScanEvs {
+func (self *harnessWorkspaceSaver) scanEvs() ThreadScanEvs {
 	return func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 		registered, _, ok := self.harness.tools.Tool(HarnessToolGit, self.profile)
 		tool, git := registered.(*GitTool)
 		if !ok || !git || tool == nil || self.harness.network == nil {
 			return nil, ErrGitNotConnected
 		}
-		call := NewHarnessCall(&HarnessCallArgs{Run: self.run, AgentName: self.name, Profile: self.profile, ToolName: HarnessToolGit, Workspace: self.workspace})
-		client, err := tool.evsOf(ctx, call, remote)
+		client, err := tool.evsOf(ctx, self.call(), remote)
 		if err != nil {
 			return nil, err
 		}
-		return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error { return self.run.Taint(ctx, RunTaintUntrustedData) }}, nil
+		return &GitEvsArgs{Evs: client, Taint: self.taint}, nil
 	}
 }
 

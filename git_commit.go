@@ -57,10 +57,74 @@ var (
 type GitCommitter struct {
 	ClientId Id
 	Name     string
+	// The person whose agent it is, the author of what it commits, and on outside hosts its committer too; nil where
+	// their name isn't known.
+	Person *GitPerson
+	// Why their name isn't known, nil where they set none.
+	personErr error
+	// Hears that a commit was refused because they set none; nil for nobody.
+	wantPerson func()
+}
+
+// A commit in a worktree of an outside host's where the person's name isn't known.
+var ErrGitCommitNoPerson = errors.New("git: commits for outside git hosts carry your name and email, which aren't set")
+
+// The same where the person's name can't be read now, as while the device is offline.
+var ErrGitCommitPersonUnread = errors.New("git: your name and email for commits can't be read right now; try again once this device is online")
+
+// Whether a command writes commits or tags, which name who made them.
+func gitCommandCommits(command string) bool {
+	switch command {
+	case "commit", "merge", "pull", "stash", "tag":
+		return true
+	}
+	return false
+}
+
+// Who commits in this worktree: this sidecar's client (owner decision 81), or the person where the remote is on an
+// outside host, which knows no client (owner decision 1146). Such a commit names no agent: which one made it is in this
+// device's own history alone.
+func (self *GitRepository) committerOf(given *GitCommitter) (*GitCommitter, error) {
+	if gitHostRemote(self.state.Remote) {
+		if given != nil && given.personErr != nil {
+			return nil, ErrGitCommitPersonUnread
+		}
+		if given == nil || given.Person == nil {
+			if given != nil && given.wantPerson != nil {
+				given.wantPerson()
+			}
+			return nil, ErrGitCommitNoPerson
+		}
+		return &GitCommitter{Person: given.Person}, nil
+	}
+	if given == nil || given.ClientId == (Id{}) {
+		return nil, ErrGitCommitNoCommitter
+	}
+	return given, nil
+}
+
+// The person's ident at seconds since the epoch.
+func (self *GitPerson) ident(seconds int64) ([]byte, error) {
+	return (&EvsGitIdent{Name: []byte(self.Name), Email: []byte(self.Email), TimeSeconds: seconds, TimeZone: "+0000"}).Encode()
+}
+
+// Who wrote what committer, as committerOf answered it, commits at seconds: on an outside host the person, whatever the
+// worktree's config names; elsewhere the config's user, or the person, or the committer.
+func (self *GitRepository) authorIdent(committer *GitCommitter, committerIdent []byte, seconds int64) ([]byte, error) {
+	if !gitHostRemote(self.state.Remote) && self.userName != "" && self.userEmail != "" {
+		return (&GitPerson{Name: self.userName, Email: self.userEmail}).ident(seconds)
+	}
+	if committer.Person != nil {
+		return committer.Person.ident(seconds)
+	}
+	return committerIdent, nil
 }
 
 // The committer's ident at seconds since the epoch.
 func (self *GitCommitter) ident(seconds int64) ([]byte, error) {
+	if self.ClientId == (Id{}) && self.Person != nil {
+		return self.Person.ident(seconds)
+	}
 	return (&EvsGitIdent{Name: []byte(self.Name), Email: []byte(SidecarCommitterEmail(self.ClientId)), TimeSeconds: seconds, TimeZone: "+0000"}).Encode()
 }
 
@@ -223,8 +287,9 @@ func gitAmendCarries(commit *EvsGitCommit) *gitAmendCarried {
 
 // Commits the index: see the file header.
 func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*GitCommitResult, error) {
-	if args.Committer == nil || args.Committer.ClientId == (Id{}) {
-		return nil, ErrGitCommitNoCommitter
+	commits, err := self.committerOf(args.Committer)
+	if err != nil {
+		return nil, err
 	}
 	head, err := self.refs.Head()
 	if err != nil {
@@ -319,15 +384,13 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 		return nil, ErrGitCommitNothing
 	}
 	now := clockOrReal(self.settings.Clock).Now().Unix()
-	committer, err := args.Committer.ident(now)
+	committer, err := commits.ident(now)
 	if err != nil {
 		return nil, fmt.Errorf("%w: an agent name git takes as no committer name", ErrGitCommitNoCommitter)
 	}
-	author := committer
-	if self.userName != "" && self.userEmail != "" {
-		if author, err = (&EvsGitIdent{Name: []byte(self.userName), Email: []byte(self.userEmail), TimeSeconds: now, TimeZone: "+0000"}).Encode(); err != nil {
-			return nil, err
-		}
+	author, err := self.authorIdent(commits, committer, now)
+	if err != nil {
+		return nil, err
 	}
 	var extraHeaders []byte
 	if carried != nil {

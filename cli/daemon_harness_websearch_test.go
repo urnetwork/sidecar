@@ -52,7 +52,10 @@ func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
 	}
 
 	clock := world.net.Clock()
-	processes := sidecartest.NewFakeProcessTable(clock)
+	processes, err := sidecartest.NewFakeProcessTableOfThisProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
 	harness := sidecartest.NewFakeHarness(processes, 1, kind, project, nil)
 	processes.SpawnPid(os.Getpid(), harness.Process().Identity.Pid, "ur")
 	fixture := &harnessSearchFixture{}
@@ -230,6 +233,8 @@ type harnessSearchToolNetwork interface {
 	mcp.McpSafetyNetwork
 	mcp.McpAgentNetwork
 	SessionServedHashes() (*sidecar.SessionServedHashes, error)
+	// The network's own floor: without it the catalog reads none it can check, and refuses every call.
+	McpModelFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error)
 }
 
 type harnessSearchNetwork struct {

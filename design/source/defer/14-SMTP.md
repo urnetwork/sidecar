@@ -16,7 +16,7 @@ Stage: Later
 - **Lost:** A member with only phones sends no internet mail; an MX without a covered TLS version or suite gets none; and DATA-mode mail to an MX without CHUNKING is slow and capped (§14.15's risk rows).
 - **Dark in code:** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
 - **Held:** Nothing: no task or track waits on it.
-- **To bring back:** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`.
+- **To bring back:** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`. Owner decision 1197 (2026-12-24) has phones and browsers make the proof themselves in this release. Whether they use this scheme isn't decided yet, so the entry stands as written until it is.
 
 ### smtp-dkim2: DKIM2
 Stage: Later
@@ -40,7 +40,7 @@ Stage: v1 (Team, from M9)
 
 ### smtp-community-sealed-reports: Sealed report copies for Community networks
 Stage: Later
-- **Deferred:** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for Pro and Team (§14.8, §14.16).
+- **Deferred:** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for hosted networks (§14.8, §14.16).
 - **Why:** For a Community network, gkm holds none of its deliveries and api none of its log or rows (owner decision 816). So the intake can neither find the key nor check `holders_shrunk_at`.
 - **Launch instead:** A Community network's reports keep their fields only, and `GET /smtp/reports` returns no sealed copy.
 - **Lost:** A Community network cannot read the raw ARF headers or the aggregate XML of its reports.

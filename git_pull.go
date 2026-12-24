@@ -42,8 +42,8 @@ type GitPullResult struct {
 
 // Fetches the remote branch and merges it into HEAD: see the file header.
 func (self *GitRepository) Pull(ctx context.Context, args *GitPullArgs) (*GitPullResult, error) {
-	if args.Committer == nil || args.Committer.ClientId == (Id{}) {
-		return nil, ErrGitCommitNoCommitter
+	if _, err := self.committerOf(args.Committer); err != nil {
+		return nil, err
 	}
 	head, err := self.refs.Head()
 	if err != nil {

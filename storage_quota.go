@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Quota (§11.13.1's memory and reading rows, D-QUOTA-16, D-QUOTA-15; §20.7's local stores
 // row): the holder's storage service judges its own store, so nothing here reaches api but the limits api already
@@ -193,11 +193,12 @@ func (self *StorageQuota) Limits(ctx context.Context, networkId connect.Id) (*Qu
 	}
 	limits, known := self.knownLimits()
 	if known && limits.Enforced {
-		return &QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: true}, nil
+		return &QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: true, StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule}, nil
 	}
 	answer := &QuotaLimits{Limits: map[string]int64{}}
 	if known {
 		answer.Tier = limits.Tier
+		answer.StorageHosted, answer.StorageRule = limits.StorageHosted, limits.StorageRule
 		for key := range limits.Limits {
 			answer.Limits[key] = quotaLimitNone
 		}

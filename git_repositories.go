@@ -1,0 +1,637 @@
+//go:build !ios_extension && !sidecar_http
+
+// A person's own repositories in URnetwork, by name (DESIGN §11.11, "A new repository"; owner decision 1176). An address
+// holds an id and no name, so the name a person gives a repository is a note of theirs, in the repo their git setup is
+// in (git_host_setup.go): all their devices list the same names. A name opens nothing. Who reads or writes a repository
+// is the network's state alone.
+//
+//	make    an act of the person, on any device of theirs that writes. The name and a new repo id are written down before
+//	        anything is filed, so a try that was cut short is finished by the next one with that name on that device, and
+//	        never made twice. Another device takes over a name that was left unfinished for RepositoryMakeWindow. One
+//	        that nothing was made for leaves the list with the next new name after RepositoryGiveUpWindow
+//	list    the names, and beside them every other git repository this device can open, by its title in the team's
+//	        directory, or by its id alone. A deleted one leaves its name free
+//	team    in a team the directory shows a repository only where the person said so. Otherwise it holds the private
+//	        marker, without the name
+//
+// Safe for concurrent use: makeLock makes one repository at a time on this device, held across its I/O and taken before
+// writeLock.
+
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+const (
+	gitRepositoryNamesFileName = "ur-repositories.json"
+	gitRepositoryNamesFormat   = 1
+	// The folder of a repository whose name leaves none.
+	gitRepositoryFolderName = "repository"
+)
+
+var (
+	// A name that no list or folder can hold.
+	ErrGitRepositoryName = errors.New("git: a repository's name is one short line without a slash")
+	// The person has a repository of that name.
+	ErrGitRepositoryTaken = errors.New("git: there is already a repository with this name")
+	// Another of their devices is making it.
+	ErrGitRepositoryElsewhere = errors.New("git: another device is making a repository with this name")
+	// A repository for the team, in a network of one person.
+	ErrGitRepositoryNoTeam = errors.New("git: this network has no team")
+	// The network didn't answer before anything was made.
+	ErrGitRepositoryNetwork = errors.New("git: the network can't be reached")
+	// Something of it is made, and the same name finishes it.
+	ErrGitRepositoryUnfinished = errors.New("git: the repository isn't finished")
+)
+
+// One repository as every list and answer has it.
+type GitRepositoryView struct {
+	RepoId Id `json:"repo_id"`
+	// The person's own name for it, else its title in the team's directory, else "".
+	Name string `json:"name,omitempty"`
+	// What git clones, "" while this device can't tell its network's name.
+	Address string `json:"address,omitempty"`
+	// A folder name made of the name, for a clone: git would take the repo's id.
+	Folder string `json:"folder"`
+	// Whether the person named it, and so made it.
+	Own bool `json:"own,omitempty"`
+	// Whether the team's directory shows it.
+	Team bool `json:"team,omitempty"`
+	// "write", "read", or "" where this device can't open it.
+	Access string `json:"access,omitempty"`
+	// When the person made it, 0 where the list holds no name for it.
+	MadeMs int64 `json:"made_ms,omitempty"`
+	// Whether making it was cut short or goes on; Device is then the one that began, "" for this one.
+	Unfinished bool   `json:"unfinished,omitempty"`
+	Device     string `json:"device,omitempty"`
+	// Whether the call that answers this finished what an earlier one began.
+	Resumed bool `json:"resumed,omitempty"`
+}
+
+// What a person's page or ur repo ls shows.
+type GitRepositoriesView struct {
+	// Whether this device may make one.
+	CanMake bool `json:"can_make,omitempty"`
+	// Whether there is a team a repository could be shown to.
+	HasTeam bool `json:"has_team,omitempty"`
+	// By name, those without one last.
+	Repositories []*GitRepositoryView `json:"repositories"`
+}
+
+// The daemon's repository methods (git_repository_daemon_methods.go), which the apps over ur daemon call.
+const (
+	DaemonMethodGitRepositoriesList   = "git_repositories.list"
+	DaemonMethodGitRepositoriesCreate = "git_repositories.create"
+)
+
+// git_repositories.list's params.
+type DaemonGitRepositoriesParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+// git_repositories.create's params.
+type DaemonGitRepositoriesCreateParams struct {
+	Network string `json:"network,omitempty"`
+	Name    string `json:"name"`
+	// Whether the team's directory shows it.
+	Team bool `json:"team,omitempty"`
+}
+
+// What either answers.
+type DaemonGitRepositoriesReply struct {
+	// Why nothing was made or listed; the other fields then hold what stands in the way, if anything.
+	Refusal *GitHostRefusal `json:"refusal,omitempty"`
+	// create's: the one that was made, or the one that has the name.
+	Repository *GitRepositoryView `json:"repository,omitempty"`
+	// list's.
+	View *GitRepositoriesView `json:"view,omitempty"`
+}
+
+// The refusals' codes beside git hosts' (git_host_view.go): identifiers.
+const (
+	GitRepositoryCodeDirectory     = "directory"
+	GitRepositoryCodeElsewhere     = "elsewhere"
+	GitRepositoryCodeFull          = "full"
+	GitRepositoryCodeHolderOffline = "holder_offline"
+	GitRepositoryCodeNoTeam        = "no_team"
+	GitRepositoryCodeTaken         = "taken"
+	GitRepositoryCodeUnfinished    = "unfinished"
+)
+
+// Each refusal's code and sentence, the first that matches an error.
+var gitRepositoryRefusals = []gitRefusal{
+	{ErrSidecarNoIdentity, GitHostCodeNotEnrolled, "This device isn't set up in the network yet."},
+	{ErrGitHostUnconfirmed, GitHostCodeUnconfirmed, "Only you can make a repository, not an agent."},
+	{ErrGitHostDevice, GitHostCodeDevice, "This device can't make a repository. Use one of your own devices."},
+	{ErrGitRepositoryName, GitHostCodeName, "Choose a short name without slashes."},
+	{ErrGitRepositoryTaken, GitRepositoryCodeTaken, "You already have a repository with this name."},
+	{ErrGitRepositoryElsewhere, GitRepositoryCodeElsewhere, "Another of your devices is making a repository with this name. Finish it there, or try again in a few minutes."},
+	{ErrGitRepositoryNoTeam, GitRepositoryCodeNoTeam, "This network has no team to show it to."},
+	{ErrDirectoryPrivateNeedsDirectory, GitRepositoryCodeDirectory, "Your team isn't ready for private repositories yet. An admin of your team has to make the first one."},
+	{ErrGitHostMaxCount, GitHostCodeMaxCount, "There is no room for another name. Delete a repository first."},
+	{ErrEvsHolderOffline, GitRepositoryCodeHolderOffline, "The device that holds this network's storage is offline."},
+	{ErrGitHostAccessInvalid, GitHostCodeCantRead, "This version can't read what is stored here. Update URnetwork."},
+	{ErrComputeComponentUnavailable, GitHostCodeUnavailable, "Repositories can't be made on this device."},
+	{ErrGitRepositoryNetwork, GitHostCodeUnreachable, "The network can't be reached. Nothing was made."},
+	{ErrGitRepositoryUnfinished, GitRepositoryCodeUnfinished, "It isn't finished yet. Try again with the same name."},
+}
+
+// err as a refusal about a repository, nil for one that is none.
+func GitRepositoryRefusalOf(err error) *GitHostRefusal {
+	if refused := (*EvsError)(nil); errors.As(err, &refused) && refused.Quota != nil {
+		return &GitHostRefusal{Code: GitRepositoryCodeFull, Message: "This network's storage has no room for another repository."}
+	}
+	return gitRefusalOf(gitRepositoryRefusals, err)
+}
+
+// ur-repositories.json.
+type gitRepositoryNames struct {
+	Format       int                  `json:"format"`
+	Repositories []*gitRepositoryName `json:"repositories"`
+}
+
+// One name. MadeMs is 0 from the reservation until the repository is there.
+type gitRepositoryName struct {
+	Name      string `json:"name"`
+	RepoId    Id     `json:"repo_id"`
+	SidecarId Id     `json:"sidecar_id"`
+	AskedMs   int64  `json:"asked_ms"`
+	MadeMs    int64  `json:"made_ms,omitempty"`
+}
+
+// The names a file holds, none for no file.
+func parseGitRepositoryNames(content []byte, settings *GitHostSettings) (*gitRepositoryNames, error) {
+	names := &gitRepositoryNames{Format: gitRepositoryNamesFormat}
+	if content == nil {
+		return names, nil
+	}
+	if err := parseGitHostRow(content, names); err != nil || names.Format != gitRepositoryNamesFormat {
+		return nil, ErrGitHostAccessInvalid
+	}
+	keys, repoIds := map[string]bool{}, map[Id]bool{}
+	for _, row := range names.Repositories {
+		if row == nil || !gitRepositoryNameValid(row.Name, settings) || row.RepoId == (Id{}) || row.SidecarId == (Id{}) ||
+			keys[gitRepositoryKey(row.Name)] || repoIds[row.RepoId] {
+			return nil, ErrGitHostAccessInvalid
+		}
+		keys[gitRepositoryKey(row.Name)], repoIds[row.RepoId] = true, true
+	}
+	return names, nil
+}
+
+// The row of name, nil for none.
+func (self *gitRepositoryNames) named(name string) *gitRepositoryName {
+	at := slices.IndexFunc(self.Repositories, func(row *gitRepositoryName) bool { return gitRepositoryKey(row.Name) == gitRepositoryKey(name) })
+	if at < 0 {
+		return nil
+	}
+	return self.Repositories[at]
+}
+
+// Two names are one where they differ in case alone.
+func gitRepositoryKey(name string) string {
+	return strings.ToLower(name)
+}
+
+// Whether a list, a directory's title and a folder can hold the name.
+func gitRepositoryNameValid(name string, settings *GitHostSettings) bool {
+	return name != "" && name != "." && name != ".." && len(name) <= settings.RepositoryNameByteCount && gitHostTextValid(name) && !strings.ContainsAny(name, `/\`)
+}
+
+// A folder a repository of that name is cloned into: its letters, digits, dots, hyphens and underscores.
+func gitRepositoryFolder(name string) string {
+	folder := strings.Trim(strings.Map(func(c rune) rune {
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '.' || c == '_' || utf8.RuneSelf <= c {
+			return c
+		}
+		return '-'
+	}, name), "-.")
+	if folder == "" {
+		return gitRepositoryFolderName
+	}
+	return folder
+}
+
+// Where a repository stands in the network's state.
+type gitRepositoryStanding int
+
+const (
+	gitRepositoryAbsent gitRepositoryStanding = iota
+	gitRepositoryLive
+	gitRepositoryDeleted
+)
+
+// A git repository this device opens.
+type gitRepositoryOpen struct {
+	repoId Id
+	// Its title in the team's directory, and whether that shows it.
+	title string
+	shown bool
+	write bool
+}
+
+// What the names need of the network.
+type gitRepositoryNetwork interface {
+	// Brings the state to the log's newest entry.
+	refresh(ctx context.Context) error
+	standing(repoId Id) (gitRepositoryStanding, error)
+	// Whether a new repository takes the private marker, for one the team is shown or isn't, once this device could
+	// write that marker.
+	private(ctx context.Context, team bool) (bool, error)
+	// Whether there is a team, as far as this device knows without asking.
+	hasTeam() bool
+	create(ctx context.Context, args *EvsCreateRepoArgs) error
+	// The general repositories this device opens, but those known to hold files and no git history.
+	open() ([]*gitRepositoryOpen, error)
+	address(repoId Id) string
+}
+
+// What a person makes.
+type GitRepositoryMakeArgs struct {
+	// Their own act.
+	Confirmed bool
+	Name      string
+	// Whether the team's directory shows it. Teammates then ask for access there.
+	Team bool
+}
+
+// Makes a repository, or finishes one of that name that this device began. With ErrGitRepositoryTaken and
+// ErrGitRepositoryElsewhere the answer is the repository that has the name.
+func (self *GitHostSetup) MakeRepository(ctx context.Context, args *GitRepositoryMakeArgs) (*GitRepositoryView, error) {
+	if args == nil || !args.Confirmed {
+		return nil, ErrGitHostUnconfirmed
+	}
+	name := strings.TrimSpace(args.Name)
+	if !gitRepositoryNameValid(name, self.settings) {
+		return nil, ErrGitRepositoryName
+	}
+	memberId, err := self.member(gitHostActName)
+	if err != nil {
+		return nil, err
+	}
+	if self.network == nil {
+		return nil, ErrComputeComponentUnavailable
+	}
+	self.makeLock.Lock()
+	defer self.makeLock.Unlock()
+	// without the newest state a repository made elsewhere a moment ago looks like one that is gone
+	if err := self.network.refresh(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrGitRepositoryNetwork, err)
+	}
+	private, err := self.network.private(ctx, args.Team)
+	if err != nil {
+		return nil, err
+	}
+	row, resumed, err := self.reserveRepository(ctx, memberId, name)
+	if err != nil {
+		if errors.Is(err, ErrGitRepositoryTaken) || errors.Is(err, ErrGitRepositoryElsewhere) {
+			return self.namedView(row, nil), err
+		}
+		return nil, err
+	}
+	standing, err := self.network.standing(row.RepoId)
+	if err != nil {
+		return nil, err
+	}
+	create := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: row.Name, Private: private, Confirmed: true}
+	if standing == gitRepositoryAbsent {
+		create.proposedRepoId = &row.RepoId
+	} else {
+		create.ResumeRepoId = &row.RepoId
+	}
+	if err := self.network.create(ctx, create); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrGitRepositoryUnfinished, err)
+	}
+	row.MadeMs = self.clock.Now().UnixMilli()
+	if err := self.changeNames(ctx, func(names *gitRepositoryNames) error {
+		at := slices.IndexFunc(names.Repositories, func(held *gitRepositoryName) bool { return held.RepoId == row.RepoId })
+		if at < 0 {
+			// the name went to another device meanwhile, so this repository is listed by its id
+			return ErrGitRepositoryElsewhere
+		}
+		names.Repositories[at].MadeMs = row.MadeMs
+		return nil
+	}); errors.Is(err, ErrGitRepositoryElsewhere) {
+		return nil, err
+	} else if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrGitRepositoryUnfinished, err)
+	}
+	made := self.namedView(row, &gitRepositoryOpen{shown: args.Team, write: true})
+	made.Resumed = resumed
+	return made, nil
+}
+
+// Takes name for this device's next repository, or its own that is unfinished: the row to go on with, and whether it was
+// begun before. With ErrGitRepositoryTaken and ErrGitRepositoryElsewhere it's the row that has the name.
+func (self *GitHostSetup) reserveRepository(ctx context.Context, memberId Id, name string) (*gitRepositoryName, bool, error) {
+	me, err := self.sealer.host.self()
+	if err != nil {
+		return nil, false, err
+	}
+	var reserved *gitRepositoryName
+	resumed := false
+	err = self.changeNames(ctx, func(names *gitRepositoryNames) error {
+		now := self.clock.Now()
+		reserved, resumed = nil, false
+		kept := []*gitRepositoryName{}
+		for _, row := range names.Repositories {
+			standing, err := self.network.standing(row.RepoId)
+			if err != nil {
+				return err
+			}
+			if standing == gitRepositoryDeleted || standing == gitRepositoryAbsent && row.MadeMs != 0 {
+				// the state is the newest, so it's gone, and its name with it
+				continue
+			}
+			again := row.SidecarId == me.SidecarId && gitRepositoryKey(row.Name) == gitRepositoryKey(name)
+			if standing == gitRepositoryAbsent && !again && row.AskedMs+self.settings.RepositoryGiveUpWindow.Milliseconds() < now.UnixMilli() {
+				// given up. Should its creation still arrive, the repository is listed by its id
+				continue
+			}
+			kept = append(kept, row)
+		}
+		names.Repositories = kept
+		if row := names.named(name); row != nil {
+			if row.MadeMs != 0 {
+				reserved = row
+				return ErrGitRepositoryTaken
+			}
+			if row.SidecarId == me.SidecarId {
+				// asked for again now, so no other device takes the name while this one goes on
+				row.AskedMs = now.UnixMilli()
+				reserved, resumed = row, true
+				return nil
+			}
+			began, err := self.sealer.host.consented(row.SidecarId, memberId)
+			if err != nil {
+				return err
+			}
+			if began && now.UnixMilli() < row.AskedMs+self.settings.RepositoryMakeWindow.Milliseconds() {
+				reserved = row
+				return ErrGitRepositoryElsewhere
+			}
+			names.Repositories = slices.DeleteFunc(names.Repositories, func(held *gitRepositoryName) bool { return held == row })
+		}
+		if self.settings.RepositoryCount <= len(names.Repositories) {
+			return ErrGitHostMaxCount
+		}
+		reserved = &gitRepositoryName{Name: name, RepoId: NewEvsRepoId(), SidecarId: me.SidecarId, AskedMs: now.UnixMilli()}
+		names.Repositories = append(names.Repositories, reserved)
+		return nil
+	})
+	return reserved, resumed, err
+}
+
+// Changes the names, decided again where another device's change came first.
+func (self *GitHostSetup) changeNames(ctx context.Context, change func(names *gitRepositoryNames) error) error {
+	return self.changeFile(ctx, gitHostActName, gitRepositoryNamesFileName, self.readNames, func(memberId Id, content []byte) (any, error) {
+		names, err := parseGitRepositoryNames(content, self.settings)
+		if err != nil {
+			return nil, err
+		}
+		if err := change(names); err != nil {
+			return nil, err
+		}
+		if encoded, err := json.Marshal(names); err != nil {
+			return nil, err
+		} else if self.settings.RepositoryNamesByteCount < len(encoded) {
+			return nil, ErrGitHostMaxCount
+		}
+		return names, nil
+	})
+}
+
+// The names' file and its version. Whoever wrote it, since a name opens nothing.
+func (self *GitHostSetup) readNames(ctx context.Context, repoId Id, memberId Id, path string) ([]byte, uint64, error) {
+	file, err := self.repos.readFile(ctx, repoId, path, self.settings.RepositoryNamesByteCount)
+	if errors.Is(err, errDeviceSealFormat) {
+		return nil, 0, ErrGitHostAccessInvalid
+	}
+	if file == nil || err != nil {
+		return nil, 0, err
+	}
+	return file.Content, file.Version, nil
+}
+
+// The person's repositories by name, and the others this device opens.
+func (self *GitHostSetup) Repositories(ctx context.Context) (*GitRepositoriesView, error) {
+	memberId, err := self.member(gitHostActShow)
+	if err != nil {
+		return nil, err
+	}
+	if self.network == nil {
+		return nil, ErrComputeComponentUnavailable
+	}
+	mainRepoId, err := self.main(ctx, memberId)
+	if err != nil {
+		return nil, err
+	}
+	var content []byte
+	if mainRepoId != (Id{}) {
+		if content, _, err = self.readNames(ctx, mainRepoId, memberId, gitRepositoryNamesFileName); err != nil {
+			return nil, err
+		}
+	}
+	names, err := parseGitRepositoryNames(content, self.settings)
+	if err != nil {
+		return nil, err
+	}
+	opens, err := self.network.open()
+	if err != nil {
+		return nil, err
+	}
+	byId := map[Id]*gitRepositoryOpen{}
+	for _, open := range opens {
+		byId[open.repoId] = open
+	}
+	views := []*GitRepositoryView{}
+	for _, row := range names.Repositories {
+		standing, err := self.network.standing(row.RepoId)
+		if err != nil {
+			return nil, err
+		}
+		open := byId[row.RepoId]
+		delete(byId, row.RepoId)
+		// one that was made and isn't in this device's state is gone, or comes with the next entries
+		if standing == gitRepositoryLive || standing == gitRepositoryAbsent && row.MadeMs == 0 {
+			views = append(views, self.namedView(row, open))
+		}
+	}
+	for _, open := range byId {
+		views = append(views, self.view(open.repoId, open.title, open))
+	}
+	slices.SortFunc(views, func(a *GitRepositoryView, b *GitRepositoryView) int {
+		if (a.Name == "") != (b.Name == "") {
+			return cmp.Compare(len(b.Name), len(a.Name))
+		}
+		return cmp.Or(strings.Compare(gitRepositoryKey(a.Name), gitRepositoryKey(b.Name)), a.RepoId.Cmp(b.RepoId))
+	})
+	_, makeErr := self.member(gitHostActName)
+	return &GitRepositoriesView{CanMake: makeErr == nil, HasTeam: self.network.hasTeam(), Repositories: views}, nil
+}
+
+// A repository the person named, open nil where this device doesn't open it.
+func (self *GitHostSetup) namedView(row *gitRepositoryName, open *gitRepositoryOpen) *GitRepositoryView {
+	view := self.view(row.RepoId, row.Name, open)
+	view.Own, view.MadeMs, view.Unfinished = true, row.MadeMs, row.MadeMs == 0
+	if me, err := self.sealer.host.self(); view.Unfinished && err == nil && me.SidecarId != row.SidecarId {
+		view.Device = cmp.Or(self.names()[row.SidecarId], row.SidecarId.String())
+	}
+	return view
+}
+
+func (self *GitHostSetup) view(repoId Id, name string, open *gitRepositoryOpen) *GitRepositoryView {
+	view := &GitRepositoryView{RepoId: repoId, Name: name, Address: self.network.address(repoId), Folder: gitRepositoryFolder(name)}
+	if open != nil {
+		view.Team, view.Access = open.shown, "read"
+		if open.write {
+			view.Access = "write"
+		}
+	}
+	return view
+}
+
+// A Sidecar's own network as the names use it.
+type gitRepositorySidecarNetwork struct {
+	sidecar *Sidecar
+}
+
+// See gitRepositoryNetwork.
+func (self *gitRepositorySidecarNetwork) refresh(ctx context.Context) error {
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	if !ok {
+		return ErrSidecarActNoAuthority
+	}
+	return authority.client.CatchUp(ctx)
+}
+
+// See gitRepositoryNetwork.
+func (self *gitRepositorySidecarNetwork) standing(repoId Id) (gitRepositoryStanding, error) {
+	state, err := self.sidecar.verifiedConfigState()
+	if err != nil {
+		return gitRepositoryAbsent, err
+	}
+	switch row := state.Repo(repoId); {
+	case row == nil:
+		return gitRepositoryAbsent, nil
+	case !aclRepoRowStands(row):
+		return gitRepositoryDeleted, nil
+	}
+	return gitRepositoryLive, nil
+}
+
+// See gitRepositoryNetwork. A device tells a team by its directory, else by api's tier: without either answer nothing is
+// made, since a team's first directory would announce the repository by its name.
+func (self *gitRepositorySidecarNetwork) private(ctx context.Context, team bool) (bool, error) {
+	if self.directory() {
+		return !team, nil
+	}
+	isTeam, err := self.sidecar.teamTier(ctx)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrGitRepositoryNetwork, err)
+	}
+	if !isTeam {
+		if team {
+			return false, ErrGitRepositoryNoTeam
+		}
+		return false, nil
+	}
+	if team {
+		return false, nil
+	}
+	// a repository that is resumed isn't asked for it on its own
+	return true, self.sidecar.readyPrivateRepo(ctx, self.sidecar.EvsClient(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Private: true})
+}
+
+// Whether the team's directory stands.
+func (self *gitRepositorySidecarNetwork) directory() bool {
+	directory, err := self.sidecar.DirectoryClient()
+	if err != nil {
+		return false
+	}
+	_, ok := directory.DirectoryId()
+	return ok
+}
+
+// See gitRepositoryNetwork: api's last word on the tier, where no directory stands.
+func (self *gitRepositorySidecarNetwork) hasTeam() bool {
+	limits, ok := self.sidecar.StorageLimits()
+	return self.directory() || ok && limits != nil && limits.Tier == quotaTierTeam
+}
+
+// See gitRepositoryNetwork.
+func (self *gitRepositorySidecarNetwork) create(ctx context.Context, args *EvsCreateRepoArgs) error {
+	client := self.sidecar.EvsClient()
+	if client == nil {
+		return ErrGitNotConnected
+	}
+	_, err := client.CreateRepo(ctx, args)
+	return err
+}
+
+// See gitRepositoryNetwork.
+func (self *gitRepositorySidecarNetwork) open() ([]*gitRepositoryOpen, error) {
+	state, err := self.sidecar.verifiedConfigState()
+	if err != nil {
+		return nil, err
+	}
+	network := &harnessSidecarNetwork{sidecar: self.sidecar}
+	now := self.sidecar.clock.Now()
+	allows := func(repoId Id, action protocol.AclAction) bool {
+		check, installed := network.Allow(action, AclResource{Kind: AclResourceRepo, RepoId: repoId}, now)
+		return installed && check.Allowed
+	}
+	kinds := map[Id]protocol.RepoKind{}
+	for _, repoId := range network.RepoIds() {
+		row := state.Repo(repoId)
+		if row.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && row.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE && aclRepoRowStands(row) &&
+			allows(repoId, protocol.AclAction_ACL_ACTION_READ) {
+			kinds[repoId] = row.GetKind()
+		}
+	}
+	remotes := network.EvsRepoRemotes(kinds)
+	items := map[Id]*protocol.Announcement{}
+	if directory, err := self.sidecar.DirectoryClient(); err == nil {
+		// no directory, no titles
+		shown, _ := directory.List(&DirectoryFilter{Kind: DirectoryAnnouncementKindRepo})
+		for _, item := range shown {
+			items[recordIdOf(item.Announcement.GetWhere().GetRepoId())] = item.Announcement
+		}
+	}
+	opens := []*gitRepositoryOpen{}
+	for repoId := range kinds {
+		if remotes[repoId].RefMode == "file" {
+			continue
+		}
+		open := &gitRepositoryOpen{repoId: repoId, write: allows(repoId, protocol.AclAction_ACL_ACTION_WRITE)}
+		if item := items[repoId]; item != nil {
+			open.title, open.shown = item.GetWhat().GetTitle(), true
+		}
+		opens = append(opens, open)
+	}
+	return opens, nil
+}
+
+// See gitRepositoryNetwork.
+func (self *gitRepositorySidecarNetwork) address(repoId Id) string {
+	return self.sidecar.EvsRepoRemotes(nil, map[Id]protocol.RepoKind{repoId: protocol.RepoKind_REPO_KIND_GENERAL})[repoId].Url
+}
+
+// Makes a repository named name for the person whose own shell asks.
+func (self *Sidecar) makeGitRepository(ctx context.Context, name string) (*GitRepositoryView, error) {
+	setup, err := self.GitHostSetup()
+	if err != nil {
+		return nil, err
+	}
+	return setup.MakeRepository(ctx, &GitRepositoryMakeArgs{Confirmed: true, Name: name})
+}

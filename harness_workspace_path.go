@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // What every leg's workspace holds a path to (DESIGN-COMPUTE §7.5, D-HARN-13, IC-7): the form rules, the cap's and
-// lifetime's refusals and the errors a model may read, shared by the desktop's and phone's temp directory
+// lifetime's refusals and the errors a model may read, shared by the desktop's and phone's directory
 // (harness_workspace.go) and the browser's memory (harness_workspace_memory.go), so a path one leg refuses every leg
 // refuses, by the same rule and in the same words.
 
@@ -24,12 +24,49 @@ var (
 	ErrHarnessWorkspaceRemoved = errors.New("the workspace was removed with its run")
 )
 
+const (
+	// An agent's workspace folder, where it has one, is called by the prefix and this many random bytes in hex, and
+	// its lock file by the same name and the suffix (harness_workspace_folder.go).
+	harnessWorkspacePrefix        = "ur-harness-"
+	harnessWorkspaceNameByteCount = 8
+	harnessWorkspaceLockSuffix    = ".lock"
+)
+
+// Whose a workspace's folder is, as its lock file says it: none can be read back to what it names (state_workspaces.go).
+type harnessWorkspaceOwner struct {
+	// This installation: one user may have several on a computer.
+	Instance string `json:"instance,omitempty"`
+	// The network, of this installation.
+	Network string `json:"network,omitempty"`
+	// The device this installation was in the network: a later enrollment there is another.
+	Device string `json:"device,omitempty"`
+}
+
+// The owners an installation has now.
+type harnessWorkspaceOwners struct {
+	// The Harness's own, its Network "" once the device signed out of it.
+	owner harnessWorkspaceOwner
+	// Every network enrolled in the installation, or that the person may still take a start over back to.
+	networks map[string]bool
+	// The installations this one was before its keys were lost.
+	former map[string]bool
+	// The devices whose folders the person had erased here, saved or not.
+	erased map[string]bool
+}
+
+// Whether name is what a workspace's folder is called: no path, and none of the other directories that begin the same.
+func harnessWorkspaceFolderName(name string) bool {
+	random, ok := strings.CutPrefix(name, harnessWorkspacePrefix)
+	return ok && len(random) == 2*harnessWorkspaceNameByteCount && strings.Trim(random, "0123456789abcdef") == ""
+}
+
 // What a workspace is made with.
 type harnessWorkspaceArgs struct {
 	volume harnessVolumeObserver
-	// The directory the workspace is made in: the OS temp directory on desktops, the app's cache directory on phones;
-	// unread in the browser, whose workspace is memory.
+	// The directory the workspace is made in; unread in the browser, whose workspace is memory.
 	Parent string
+	// Whose open runs the workspace stands among; the zero value for nobody's (harness_workspace_folder.go).
+	Owner harnessWorkspaceOwner
 	// The Harness clock for file and directory publication times. Nil selects real time.
 	Clock Clock
 	// The most it may hold, files and worktrees together.

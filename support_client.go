@@ -168,6 +168,9 @@ type supportHost interface {
 	supportRecords() (RecordWriter, error)
 	// Withdraws a kind-27 request whose message the person discarded (support_outbox_acts.go).
 	supportWithdraw(ctx context.Context, approvalId Id) error
+	// Whether a kind-27 request was taken back because the run that wrote its message was stopped.
+	supportWithdrawn(approvalId Id) bool
+	holdOpen(ctx context.Context) (held context.Context, release func())
 }
 
 // The vault's writer for kind 30, from the Sidecar's record.
@@ -1032,7 +1035,7 @@ func (self *supportOutboxEffect) Run(ctx context.Context, effectKey []byte) ([]b
 }
 
 // Who decided a use from the decisions it spent: the person where one of them is a person's, on another device, by a
-// presence key or at the harness prompt; the classifier otherwise, channel 4's decisions (§27.9) and any that does not
+// presence key, by this computer's unlock or at the harness prompt; the classifier otherwise, channel 4's decisions (§27.9) and any that does not
 // parse, so a person's approval is claimed only where a decision shows one.
 func supportDeciderOf(decisions [][]byte) string {
 	for _, stored := range decisions {
@@ -1042,7 +1045,7 @@ func supportDeciderOf(decisions [][]byte) string {
 		}
 		switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
-			protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
+			protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, ApprovalChannelUnlock:
 			return SupportApprovedPerson
 		}
 	}
@@ -1266,8 +1269,9 @@ func (self *SupportClient) pass() error {
 		}
 		switch item.State {
 		case supportOutboxAwaiting:
-			if self.settings.RetryWindow <= now.Sub(item.windowStart()) {
-				// no decision in the window: not sent, and never sent again but by the person (§16.3)
+			stopped := item.ApprovalId != nil && self.host.supportWithdrawn(*item.ApprovalId)
+			if stopped || self.settings.RetryWindow <= now.Sub(item.windowStart()) {
+				// no decision in the window, or its run was stopped: not sent, and never sent again but by the person (§16.3)
 				self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) { stored.State = supportOutboxGivenUp })
 				self.log.Event(SupportLogCodeSupportMessageGivenUp, SupportLogFieldAttempts(int64(item.Attempts)),
 					SupportLogFieldWaited(now.Sub(time.UnixMilli(item.CreatedMillis))), SupportLogFieldEntry([]byte(item.Entry)))
@@ -1398,6 +1402,13 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.
 func (self *SupportClient) postAttachments(owner supportWriteOwner, token string, entry string, item *supportOutboxItem) error {
+	ctx := self.ctx
+	if item.Attempts == 0 {
+		// the person watches the first try, and later ones run by themselves
+		held, release := self.host.holdOpen(ctx)
+		defer release()
+		ctx = held
+	}
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
@@ -1420,9 +1431,10 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 		if err := owner.current(self.ctx); err != nil {
 			return err
 		}
-		if err := self.service.postAttachment(self.ctx, host, token, entry, key, contentType, data); err != nil {
+		if err := self.service.postAttachment(ctx, host, token, entry, key, contentType, data); err != nil {
 			return err
 		}
+		workProgressed(ctx)()
 	}
 	return nil
 }

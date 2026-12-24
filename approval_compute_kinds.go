@@ -1,7 +1,7 @@
 // DESIGN-COMPUTE.md §16.3's outward actions, kinds 19 to 26 appended to §5.4's list, and 27, support_send, beside them
 // (approval_compute_support.go), then 28 and 29, a program's, and 30, mail_unsubscribe, a person's confirmed one-click
-// unsubscribe (QD-1753; mail_unsubscribe.go), which takes version 5's fields 3, 5 and 44 (D-CACL-2, D-CACL-5;
-// CACL-M11-04), each through Sidecar.Authorize, each at CanonicalAction version 5 alone, which an approver, spender or
+// unsubscribe (QD-1753; mail_unsubscribe.go), which takes version 5's fields 3, 5 and 44, and 33 and 34, an agent's
+// work with an outside git host (CO-191; approval_git_host.go) (D-CACL-2, D-CACL-5; CACL-M11-04), each through Sidecar.Authorize, each at CanonicalAction version 5 alone, which an approver, spender or
 // gate that does not know the version refuses whole. record.proto's SidecarActionKind holds the same values, which
 // record_kind_test.go checks, and sidecarGateKinds lists each, so every kind reaches the gate.
 //
@@ -101,11 +101,15 @@ const (
 	SidecarActionDeliveryReview SidecarActionKind = 31
 	// A person's approval of a Finish plan or a standing grant for one repository (§36.12, QD-1923).
 	SidecarActionThreadsFinish SidecarActionKind = 32
+	// An agent's use of a repository on an outside git host (CO-191; approval_git_host.go).
+	SidecarActionGitRepositoryUse SidecarActionKind = 33
+	// A push to an outside git host (CO-191).
+	SidecarActionGitPush SidecarActionKind = 34
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionThreadsFinish
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionGitPush
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -281,6 +285,16 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 	},
 	{
 		Kind:     SidecarActionThreadsFinish,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionGitRepositoryUse,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionGitPush,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
 		Versions: []uint32{canonicalActionVersionCompute},
 	},
@@ -611,16 +625,16 @@ func approvalComputeCalendarCheck(action *protocol.CanonicalAction, settings *Ca
 		return fmt.Errorf("%w: %d calendar events", ErrCanonicalActionInvalid, len(events))
 	}
 	for i, event := range events {
-		operation := event.GetOperation()
+		number, operation := i+1, event.GetOperation()
 		switch {
 		case operation < approvalComputeEventOperationAdd || approvalComputeEventOperationRemove < operation:
-			return fmt.Errorf("%w: event %d's operation %d", ErrCanonicalActionInvalid, i, operation)
+			return fmt.Errorf("%w: event %d's operation %d", ErrCanonicalActionInvalid, number, operation)
 		case event.GetUid() == "":
-			return fmt.Errorf("%w: event %d names no uid", ErrCanonicalActionInvalid, i)
+			return fmt.Errorf("%w: event %d names no uid", ErrCanonicalActionInvalid, number)
 		case (operation == approvalComputeEventOperationAdd) != (event.GetExpected() == ""):
-			return fmt.Errorf("%w: event %d's expected revision on operation %d", ErrCanonicalActionInvalid, i, operation)
+			return fmt.Errorf("%w: event %d's expected revision on operation %d", ErrCanonicalActionInvalid, number, operation)
 		case (operation == approvalComputeEventOperationChange) != (event.GetBefore() != nil):
-			return fmt.Errorf("%w: event %d's prior values on operation %d", ErrCanonicalActionInvalid, i, operation)
+			return fmt.Errorf("%w: event %d's prior values on operation %d", ErrCanonicalActionInvalid, number, operation)
 		}
 		lists := [][]string{event.GetReminders(), event.GetAttendees(), event.GetMails()}
 		if before := event.GetBefore(); before != nil {
@@ -628,7 +642,7 @@ func approvalComputeCalendarCheck(action *protocol.CanonicalAction, settings *Ca
 		}
 		for _, list := range lists {
 			if slices.Contains(list, "") {
-				return fmt.Errorf("%w: event %d holds an empty entry", ErrCanonicalActionInvalid, i)
+				return fmt.Errorf("%w: event %d holds an empty entry", ErrCanonicalActionInvalid, number)
 			}
 		}
 	}
@@ -720,3 +734,11 @@ func checkEnclaveReserveChoice(kind SidecarActionKind, fields *protocol.EnclaveF
 	}
 	return fmt.Errorf("%w: invalid enclave reserve choice or quote", ErrCanonicalActionInvalid)
 }
+
+// EnclaveView.failure's codes, as the broker writes them and a device reads them. They are identifiers of the wire.
+const (
+	// The provider lost the machine: nobody asked for its end.
+	EnclaveFailureLost = "lost"
+	// The network's balance ran out, and the room may start again once it holds credit.
+	EnclaveFailureBalance = "balance"
+)

@@ -94,7 +94,7 @@ func testDeviceActionRequest(t *testing.T, stored *StoredCanonicalAction) *Store
 	actionId := ApprovalActionId(approvalId, stored.Bytes)
 	payloadSha256 := ApprovalPayloadSha256(stored.Bytes)
 	summary := "Schedule program Morning digest"
-	if stored.Action.GetKind() == uint32(SidecarActionThreadsFinish) {
+	if uint32(SidecarActionThreadsFinish) <= stored.Action.GetKind() {
 		summary = stored.Action.GetDeviceAction().GetTitle()
 	}
 	request, err := ParseStoredApprovalRequest(testRecordStored(t, &protocol.ApprovalRequest{
@@ -144,7 +144,7 @@ func TestStandingApprovalRendersScopeWhole(t *testing.T) {
 	disclosures := testDeviceActionDisclosures{"inference:other": "Other runs the model outside any enclave‮"}
 	render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Disclosures: disclosures})
 	if render.Unshown || len(render.Compute.Withheld) != 0 {
-		t.Fatalf("the standing approval's card was withheld: %v", render.Compute.Withheld)
+		t.Fatalf("the standing approval's card was withheld: %v", approvalNoteTexts(render.Compute.Withheld))
 	}
 	fields := testDeviceActionFields(render)
 	wantLines := []string{
@@ -174,8 +174,8 @@ func TestStandingApprovalRendersScopeWhole(t *testing.T) {
 	if got := fields["disclosure[0]"]; got != "inference:other version 3: Other runs the model outside any enclave\\u{202E}" {
 		t.Errorf("the disclosure field %q", got)
 	}
-	if !slices.Contains(render.Compute.Flags, "a mail recipient's domain xn--bcher-kva.example is an internationalized name, shown in punycode") {
-		t.Errorf("the internationalized domain was not named: %q", render.Compute.Flags)
+	if !slices.Contains(approvalNoteTexts(render.Compute.Flags), "a mail recipient's domain xn--bcher-kva.example is an internationalized name, shown in punycode") {
+		t.Errorf("the internationalized domain was not named: %q", approvalNoteTexts(render.Compute.Flags))
 	}
 	wantMeaning := "Give program Morning digest standing approval: it runs weekly mon,tue,wed,thu,fri 07:00 in time zone Europe/Lisbon on Laptop" +
 		" with no one asked, its agents held to the tools, outward scope and budgets below, until the program changes"
@@ -192,7 +192,7 @@ func TestStandingApprovalRendersScopeWhole(t *testing.T) {
 	for _, source := range []ApprovalComputeDisclosureLines{nil, testDeviceActionDisclosures{}} {
 		withheld := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Disclosures: source})
 		if !withheld.Unshown || len(withheld.Compute.Withheld) == 0 {
-			t.Errorf("a card whose disclosure did not render took approval: %v", withheld.Compute.Withheld)
+			t.Errorf("a card whose disclosure did not render took approval: %v", approvalNoteTexts(withheld.Compute.Withheld))
 		}
 	}
 }
@@ -224,7 +224,7 @@ func TestDeviceActionCardWithholdsWhatItsBodyDoesNotHold(t *testing.T) {
 		return RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, stored), Disclosures: disclosures})
 	}
 	if shown := render(approval.Lines(), body); shown.Unshown {
-		t.Fatalf("the card as built was withheld: %v", shown.Compute.Withheld)
+		t.Fatalf("the card as built was withheld: %v", approvalNoteTexts(shown.Compute.Withheld))
 	}
 	// Even matching lines and a matching digest cannot make a malformed schedule approvable.
 	for _, fields := range [][2]string{{"every 25h", "UTC"}, {"daily 07:00", "america/new_york"}} {
@@ -238,18 +238,18 @@ func TestDeviceActionCardWithholdsWhatItsBodyDoesNotHold(t *testing.T) {
 			t.Fatal(err)
 		}
 		if shown := render(invalid.Lines(), raw); !shown.Unshown ||
-			!slices.Contains(shown.Compute.Withheld, "its body is not a standing approval this device reads") {
-			t.Errorf("an invalid trigger or zone took approval: %v", shown.Compute.Withheld)
+			!slices.Contains(approvalNoteTexts(shown.Compute.Withheld), "its body is not a standing approval this device reads") {
+			t.Errorf("an invalid trigger or zone took approval: %v", approvalNoteTexts(shown.Compute.Withheld))
 		}
 	}
 	lines := approval.Lines()
 	lines[len(lines)-1] = "Budget $0.01 a run and $0.10 a month"
-	if shown := render(lines, body); !shown.Unshown || !slices.Contains(shown.Compute.Withheld, "its lines differ from what its body holds") {
-		t.Errorf("lines its body does not hold took approval: %v", shown.Compute.Withheld)
+	if shown := render(lines, body); !shown.Unshown || !slices.Contains(approvalNoteTexts(shown.Compute.Withheld), "its lines differ from what its body holds") {
+		t.Errorf("lines its body does not hold took approval: %v", approvalNoteTexts(shown.Compute.Withheld))
 	}
 	if shown := render(approval.Lines(), append(bytes.Clone(body), ' ')); !shown.Unshown ||
-		!slices.Contains(shown.Compute.Withheld, "its body is not a standing approval this device reads") {
-		t.Errorf("a body not in its canonical form took approval: %v", shown.Compute.Withheld)
+		!slices.Contains(approvalNoteTexts(shown.Compute.Withheld), "its body is not a standing approval this device reads") {
+		t.Errorf("a body not in its canonical form took approval: %v", approvalNoteTexts(shown.Compute.Withheld))
 	}
 	unknown := bytes.Replace(body, []byte(`{"agents"`), []byte(`{"after":1,"agents"`), 1)
 	if bytes.Equal(unknown, body) {
@@ -282,7 +282,7 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 	}
 	render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, stored)})
 	if render.Unshown || len(render.Compute.Withheld) != 0 {
-		t.Fatalf("the share's card was withheld: %v", render.Compute.Withheld)
+		t.Fatalf("the share's card was withheld: %v", approvalNoteTexts(render.Compute.Withheld))
 	}
 	wantLines := []string{
 		"Program Morning digest (" + share.ProgramId.String() + "), manifest SHA-256 " + share.ManifestSha256.String(),
@@ -291,7 +291,8 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 		"Description: A digest\nof the morning",
 		"Holds: agents 2, messages 14",
 		"Shown as [removed]: 3",
-		"Anyone with the link sees the description; the team's members, signed in, see the graph and the file",
+		"Anyone with the link sees the name, the description, the number of agents, when it was shared and the network's name",
+		"Only the network's members, signed in, see the graph and the file",
 		"Link: https://xn--bcher-kva.example/abcd2345",
 		"File SHA-256: " + share.AgentxSha256.String(),
 	}
@@ -305,10 +306,10 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 			t.Errorf("line %d shown as %q, want %q", i, got, want)
 		}
 	}
-	if !slices.Contains(render.Compute.Flags, "the link's host xn--bcher-kva.example is an internationalized name, shown in punycode") {
-		t.Errorf("the link's internationalized host was not named: %q", render.Compute.Flags)
+	if !slices.Contains(approvalNoteTexts(render.Compute.Flags), "the link's host xn--bcher-kva.example is an internationalized name, shown in punycode") {
+		t.Errorf("the link's internationalized host was not named: %q", approvalNoteTexts(render.Compute.Flags))
 	}
-	if want := "Share a part of program Morning digest, with its history, frozen as it is now, at https://xn--bcher-kva.example/abcd2345"; render.Meaning != want {
+	if want := "Share a part of program Morning digest with the network's members, with its history, frozen as it is now, at https://xn--bcher-kva.example/abcd2345"; render.Meaning != want {
 		t.Errorf("the meaning %q", render.Meaning)
 	}
 	// the whole program, without its history, to anyone signed in
@@ -325,10 +326,29 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 	}
 	lines := stored.Action.GetDeviceAction().GetLines()
 	for _, want := range []string{"Shares the whole program", "Without the program's history", "Holds: none", "Shown as [removed]: 0",
-		"Anyone with the link sees the description; anyone signed in with a URnetwork account sees the graph and the file"} {
+		"Anyone with the link sees the name, the description, the number of agents, when it was shared and the network's name",
+		"Anyone signed in with a URnetwork account, in any network, sees the graph and the file",
+		"They read the program's name, description, id, source and the date it was made, each agent's name, role, model, tools, budget and " +
+			"full instructions, the first prompt, what its inputs ask, its time limits and the steps of its plan",
+		"The file is shared as written. Names, addresses, folder names and notes in it are not removed"} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("the whole share's lines lack %q: %q", want, lines)
 		}
+	}
+	if slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "history too") }) {
+		t.Errorf("a share without its history says that strangers read it: %q", lines)
+	}
+	// the history has a line of its own, with how many sessions and files another network's account reads
+	whole.History = true
+	whole.Counts = []*ProgramShareCount{{Category: "agents", Count: 2}, {Category: "files", Count: 1}, {Category: "sessions", Count: 12}}
+	if stored, err = NewProgramShareAction(whole, nil); err != nil {
+		t.Fatal(err)
+	}
+	if lines := stored.Action.GetDeviceAction().GetLines(); !slices.Contains(lines, "They read its history too: 12 sessions and 1 file") {
+		t.Errorf("the history has no line of its own: %q", lines)
+	}
+	if len(share.StrangerLines()) != 0 {
+		t.Errorf("a share with the members says what strangers read: %q", share.StrangerLines())
 	}
 	// a share the body's rules refuse is never built
 	for _, broken := range []func(share *ProgramShareApproval){

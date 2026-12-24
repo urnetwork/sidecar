@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // `ur storage export` (D-EVS-79; §11.13.1's export; §11.12's export row; owner decision 816): a store's objects as they
 // are, sealed by their writers, under <dir>/ur-store-<network_id>-<export_id>/, then the object list, then the
@@ -273,6 +273,7 @@ type storageExportRun struct {
 
 // Tells the caller where the export stands.
 func (self *storageExportRun) report() {
+	workProgressed(self.ctx)()
 	if self.args.Progress != nil {
 		self.args.Progress(self.progress)
 	}
@@ -362,6 +363,20 @@ func (self *storageExportRun) folderHas(name string, object *StorageObject) (boo
 	return bytes.Equal(hash.Sum(nil), object.Sha256), nil
 }
 
+// A file's writer, each of its writes told as progress.
+type storageExportWriter struct {
+	io.Writer
+	progressed func()
+}
+
+func (self *storageExportWriter) Write(data []byte) (int, error) {
+	count, err := self.Writer.Write(data)
+	if 0 < count {
+		self.progressed()
+	}
+	return count, err
+}
+
 // Copies object from the snapshot to name, whole or not at all.
 func (self *storageExportRun) write(name string, object *StorageObject) error {
 	body, err := self.args.Source.Open(self.ctx, object)
@@ -374,7 +389,7 @@ func (self *storageExportRun) write(name string, object *StorageObject) error {
 		return err
 	}
 	defer file.Abort()
-	count, err := io.CopyBuffer(struct{ io.Writer }{Writer: file}, struct{ io.Reader }{Reader: body}, self.chunk)
+	count, err := io.CopyBuffer(&storageExportWriter{Writer: file, progressed: workProgressed(self.ctx)}, struct{ io.Reader }{Reader: body}, self.chunk)
 	if err != nil {
 		return err
 	}
@@ -803,6 +818,8 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 	if service == nil {
 		return nil, ErrStorageExportIncomplete
 	}
+	ctx, release := self.holdOpen(ctx)
+	defer release()
 	snapshot, err := service.ExportSnapshot(ctx)
 	if err != nil {
 		return nil, err

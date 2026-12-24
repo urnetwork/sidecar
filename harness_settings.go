@@ -45,6 +45,9 @@ type HarnessSettings struct {
 	MemoryRecallCount int
 	// Retained entries in the member's vault. Non-positive disables recording.
 	MemoryRecordCount int
+	// How long a run reads on through versions of the memory that weren't read yet before its own notes wait for the end
+	// of the next prompt. Non-positive lets them wait at once.
+	MemoryReadTime time.Duration
 	// Bytes per preference and reminder. Non-positive admits none.
 	MemoryPreferenceByteCount int
 	// Bytes for all standing preferences. Non-positive omits them.
@@ -218,6 +221,8 @@ type HarnessSettings struct {
 	Work *AgentWorkSettings
 	// DESIGN-COMPUTE §36's open threads: their bounds, the end check's and the scan's. Nil takes the defaults.
 	Threads *ThreadSettings
+	// How the device saves later what it couldn't as a session ended (harness_kept.go). Nil takes the defaults.
+	Kept *HarnessKeptSettings
 	// Minimum interval between published work updates for an agent, at least the default.
 	WorkUpdateMinInterval time.Duration
 
@@ -327,6 +332,8 @@ type HarnessSettings struct {
 	// what a person would wait for an answer. Non-positive answers at once.
 	AgentWaitTimeout    time.Duration
 	AgentWaitMaxTimeout time.Duration
+	// How long another device's stop of an agent waits until the stop stands, before it answers with an error.
+	AbortTimeout time.Duration
 
 	// §7.10's attach link (HARN-M14). The longest JSON line either end reads: 16 MiB, room for a prompt's images in
 	// base64. A line past it ends the session. A protocol limit both ends read from these settings. Non-positive ends
@@ -439,6 +446,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RepositoryGuidanceByteCount: 8192,
 		MemoryRecallCount:           3,
 		MemoryRecordCount:           128,
+		MemoryReadTime:              5 * time.Second,
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,
@@ -513,6 +521,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
 		Threads:                 DefaultThreadSettings(),
+		Kept:                    DefaultHarnessKeptSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
 		LongWaitThreshold:       2 * time.Minute,
@@ -558,6 +567,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		AgentDepthCount:             4,
 		AgentWaitTimeout:            10 * time.Minute,
 		AgentWaitMaxTimeout:         30 * time.Minute,
+		AbortTimeout:                10 * time.Second,
 
 		RpcLineByteCount:        16 * 1024 * 1024,
 		RpcReplayEventCount:     4096,

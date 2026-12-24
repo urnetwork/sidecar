@@ -68,16 +68,24 @@ func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
+	if args != nil {
+		if err := self.admitContent(ctx, evsContentName, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	listing, err := self.list(ctx, args)
-	if err != nil || listing == nil || args.Path != "harness" {
+	if err != nil || listing == nil || (args.Path != "harness" && evsContentGuardOf(ctx) == nil) {
 		return listing, err
 	}
 	// Filter a copy even on a cache hit. Offline views cannot reveal a private child's existence.
 	filtered := *listing
 	filtered.Entries = nil
 	for _, entry := range listing.Entries {
-		name := args.Path + "/" + string(entry.Name)
-		if self.checkThreadArchive(ctx, name) == nil {
+		name := string(entry.Name)
+		if args.Path != "" {
+			name = args.Path + "/" + name
+		}
+		if self.checkThreadArchive(ctx, name) == nil && self.admitContent(ctx, evsContentName, name) == nil {
 			filtered.Entries = append(filtered.Entries, entry)
 		}
 	}

@@ -38,11 +38,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
+	"github.com/urnetwork/sidecar/storageengines"
 )
 
 // The control methods ur's commands call (§5.8). Each name is a reading: §5.8 names the mode, not the methods.
@@ -89,6 +91,7 @@ type urStatusReply struct {
 	Instance   string            `json:"instance"`
 	State      string            `json:"state,omitempty"`
 	Reason     string            `json:"reason,omitempty"`
+	IdleLocked bool              `json:"idle_locked,omitempty"`
 	Generation int64             `json:"generation,omitempty"`
 	// Why no Sidecar runs, when none does.
 	NoSidecar string `json:"no_sidecar,omitempty"`
@@ -108,11 +111,13 @@ type urStatusReply struct {
 
 // One hosted network in status: ids and its state, nothing secret.
 type urNetworkStatus struct {
-	NetworkId  sidecar.Id  `json:"network_id"`
-	SidecarId  *sidecar.Id `json:"sidecar_id,omitempty"`
-	State      string      `json:"state"`
-	Reason     string      `json:"reason,omitempty"`
-	Generation int64       `json:"generation,omitempty"`
+	NetworkId sidecar.Id  `json:"network_id"`
+	SidecarId *sidecar.Id `json:"sidecar_id,omitempty"`
+	State     string      `json:"state"`
+	Reason    string      `json:"reason,omitempty"`
+	// Locked by the idle time alone: the next use opens it (SidecarStatus.IdleLocked).
+	IdleLocked bool  `json:"idle_locked,omitempty"`
+	Generation int64 `json:"generation,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -121,6 +126,8 @@ type urNetworkStatus struct {
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
+	// The optional lines of the compute policy that this build ignores, by name (attest_policy_optional.go).
+	PolicyIgnored []string `json:"policy_ignored,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -132,6 +139,11 @@ type urPassParams struct {
 type urPassChangeParams struct {
 	OldPass []byte `json:"old_pass"`
 	NewPass []byte `json:"new_pass"`
+}
+
+// Its reply: why no first pass was set, empty once the pass stands.
+type urPassChangeReply struct {
+	Refused sidecar.PersonUnlockReason `json:"refused,omitempty"`
 }
 
 // An enrollment's request: the auth key it spends, once, and the hosted network it re-enrolls, empty for whichever the
@@ -149,9 +161,11 @@ type urNetworkParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-// An enrollment's reply.
+// An enrollment's reply: the generation bound, and the network it joined, whose name its owner chose.
 type urEnrollReply struct {
-	Generation int64 `json:"generation"`
+	Generation int64       `json:"generation"`
+	NetworkId  *sidecar.Id `json:"network_id,omitempty"`
+	Network    string      `json:"network,omitempty"`
 }
 
 // What the control methods act on: the instance and, once service urls exist, its Sidecars. A test stands a fake in.
@@ -162,9 +176,10 @@ type urDaemonTarget interface {
 	unlock(pass []byte) error
 	lock()
 	// Enrolls into network, a hosted one by name, or, empty, the one urDaemonNetwork.enroll picks.
-	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error)
+	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error)
 	// Logs the hosted network networkId out, leaving the others running.
 	logout(ctx context.Context, networkId sidecar.Id) error
+	passSet() (bool, error)
 	changePass(oldPass []byte, newPass []byte) error
 	rotateKeychain(ctx context.Context, pass []byte) error
 }
@@ -227,6 +242,28 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 	return nil
 }
 
+// Waits, at most timeout, for each Sidecar to take up the instance as the start's unlock left it.
+func (self *urDaemonNetwork) waitSettled(ctx context.Context, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	starting := []*sidecar.Sidecar{}
+	for _, network := range self.hosted() {
+		starting = append(starting, network.Sidecar)
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.further != nil {
+			starting = append(starting, self.further)
+		}
+	}()
+	for _, running := range starting {
+		if err := running.WaitSettled(ctx); err != nil && self.log != nil {
+			self.log.Warningf("[ur]a sidecar still starts as the daemon begins to answer: %s", err)
+		}
+	}
+}
+
 // The hosted Sidecars, in network order.
 func (self *urDaemonNetwork) hosted() []sidecar.DaemonNetwork {
 	if self.daemon == nil {
@@ -273,6 +310,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			NetworkId:  network.NetworkId,
 			State:      string(status.State),
 			Reason:     string(status.Reason),
+			IdleLocked: status.IdleLocked,
 			Generation: status.Generation,
 			IndexShare: status.IndexShare,
 		}
@@ -283,6 +321,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+		}
+		if policies, err := network.Sidecar.ComputePolicyStore(); err == nil {
+			networkStatus.PolicyIgnored = policies.IgnoredOptionalLines()
 		}
 		statuses = append(statuses, networkStatus)
 	}
@@ -328,18 +369,36 @@ var errUrOtherMember = errors.New("this computer is set up for another person of
 // Enrolls credential: into the hosted network named, re-enrolling it; else, with no network named, into the only
 // hosted network when it waits to re-enroll, and otherwise as a further network through the unenrolled Sidecar, which
 // then joins the registry under the network its enrollment names. A further enrollment whose key is for a network
-// the instance holds is refused (Sidecar.Enroll), naming the way to re-enroll that one.
-func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+// the instance holds is refused (Sidecar.Enroll), naming the way to re-enroll that one. An agent's program enrolls an
+// empty, ephemeral machine alone, once (daemon_first_sign_in.go).
+func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	hosted := self.hosted()
+	ephemeral, first, enrolled := credential.Ephemeral, credential.FirstEphemeral, false
+	if first {
+		if !ephemeral || network != "" || len(hosted) != 0 {
+			credential.Erase()
+			return nil, sidecar.ErrDaemonFirstSignIn
+		}
+		release, err := self.daemon.ClaimFirstSignIn()
+		if err != nil {
+			credential.Erase()
+			return nil, err
+		}
+		defer func() {
+			if !enrolled {
+				release()
+			}
+		}()
+	}
 	var target *sidecar.Sidecar
 	switch {
 	case network != "":
 		networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
 		if err != nil {
 			credential.Erase()
-			return 0, err
+			return nil, err
 		}
 		target, _ = self.daemon.SidecarForNetwork(networkId)
 	case len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()):
@@ -352,22 +411,37 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		target, err = self.furtherSidecar()
 		if err != nil {
 			credential.Erase()
-			return 0, err
+			return nil, err
 		}
 	}
 	if err := target.Enroll(ctx, credential); err != nil {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
-			return 0, errUrOtherMember
+			return nil, errUrOtherMember
 		}
-		return 0, err
+		var left *sidecar.SidecarEnrollLeftError
+		if first && errors.As(err, &left) {
+			// the claim stays and says so to the person: a second try would leave a second device
+			enrolled = true
+			if err := self.daemon.KeepEphemeralNetwork(&sidecar.DaemonEphemeralNetwork{NetworkId: left.NetworkId, Name: left.NetworkName, LeftClientId: &left.ClientId}); err != nil && self.log != nil {
+				self.log.Warningf("[ur]a device that could not be removed is not noted for ur hook: %s", err)
+			}
+		}
+		return nil, err
+	}
+	enrolled = true
+	reply := &urEnrollReply{NetworkId: target.NetworkId(), Network: target.TokenNetworkName()}
+	if ephemeral && reply.NetworkId != nil {
+		if err := self.daemon.KeepEphemeralNetwork(&sidecar.DaemonEphemeralNetwork{NetworkId: *reply.NetworkId, Name: reply.Network}); err != nil && self.log != nil {
+			self.log.Warningf("[ur]the ephemeral machine's network is not noted for ur hook: %s", err)
+		}
 	}
 	if further {
-		networkId := target.NetworkId()
+		networkId := reply.NetworkId
 		if networkId == nil {
-			return 0, errors.New("the enrollment named no network")
+			return nil, errors.New("the enrollment named no network")
 		}
 		if err := self.addSidecar(*networkId, target); err != nil {
-			return 0, err
+			return nil, err
 		}
 		self.stateLock.Lock()
 		self.further = nil
@@ -375,7 +449,8 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 	}
 	startUrHostedMail(target)
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
-	return target.BoundGeneration(), nil
+	reply.Generation = target.BoundGeneration()
+	return reply, nil
 }
 
 // §5.8's pair (CORE-M8-02): the child's token goes to the hosted Sidecar of its network, else the unenrolled one, which
@@ -422,16 +497,28 @@ func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) e
 	if err := running.Logout(ctx); err != nil {
 		return err
 	}
+	if err := self.stopHosting(networkId); err != nil {
+		return fmt.Errorf("logged out, and no sidecar runs: %w", err)
+	}
+	return nil
+}
+
+// Stops hosting networkId, which its Sidecar holds no more, and leaves an unenrolled Sidecar where it was the last:
+// the next ur login takes it, and status has a state to show.
+func (self *urDaemonNetwork) stopHosting(networkId sidecar.Id) error {
 	if removed := self.daemon.RemoveSidecar(networkId); removed != nil && self.stop != nil {
 		self.stop(removed)
 	}
 	if len(self.hosted()) == 0 {
-		// the next ur login has an unenrolled Sidecar to take, and status a state to show
 		if _, err := self.furtherSidecar(); err != nil {
-			return fmt.Errorf("logged out, and no sidecar runs: %w", err)
+			return err
 		}
 	}
 	return nil
+}
+
+func (self *urDaemonNetwork) passSet() (bool, error) {
+	return self.instance.PassSet()
 }
 
 func (self *urDaemonNetwork) changePass(oldPass []byte, newPass []byte) error {
@@ -524,6 +611,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				status, noSidecar := target.status()
 				reply.State = string(status.State)
 				reply.Reason = string(status.Reason)
+				reply.IdleLocked = status.IdleLocked
 				reply.Generation = status.Generation
 				reply.NoSidecar = noSidecar
 				reply.KeyStore = string(keyStoreKind)
@@ -548,10 +636,14 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Name: urMethodUnlock,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urPassParams{}
-				if err := decodeUrParams(call, params); err != nil || len(params.Pass) == 0 {
-					return nil, errors.New("unlock takes a pass")
-				}
+				err := decodeUrParams(call, params)
 				defer clear(params.Pass)
+				if err != nil {
+					return nil, errors.New("unlock takes a pass, or nothing for the key store")
+				}
+				if !call.MayOpenKeychain() {
+					return nil, sidecar.ErrDaemonUnlockRefused
+				}
 				return nil, target.unlock(params.Pass)
 			},
 		},
@@ -563,7 +655,8 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			},
 		},
 		{
-			Name: urMethodEnroll,
+			Name:    urMethodEnroll,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urEnrollParams{}
 				if err := decodeUrParams(call, params); err != nil || params.AuthKey == "" {
@@ -579,24 +672,27 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Ephemeral:      params.Ephemeral,
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
+					FirstEphemeral: call.UnderHarness(ctx),
 				}
 				params.AuthKey = ""
-				generation, err := target.enroll(ctx, credential, params.Network)
+				reply, err := target.enroll(ctx, credential, params.Network)
 				if err != nil {
 					return nil, err
 				}
-				return &urEnrollReply{Generation: generation}, nil
+				return reply, nil
 			},
 		},
 		{
 			Name:    urMethodLogout,
 			Network: true,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				return nil, target.logout(ctx, call.NetworkId)
 			},
 		},
 		{
-			Name: urMethodKeychainPass,
+			Name:    urMethodKeychainPass,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urPassChangeParams{}
 				if err := decodeUrParams(call, params); err != nil || len(params.NewPass) == 0 {
@@ -604,11 +700,28 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				}
 				defer clear(params.OldPass)
 				defer clear(params.NewPass)
-				return nil, target.changePass(params.OldPass, params.NewPass)
+				if len(params.OldPass) == 0 {
+					// a first pass, which has no older one to ask the person for. One that is set asks nobody and is refused below
+					set, err := target.passSet()
+					if err != nil {
+						return nil, err
+					}
+					if !set {
+						if err := call.AskFirstPass(ctx); err != nil {
+							var refusal *sidecar.PersonUnlockRefusal
+							if errors.As(err, &refusal) {
+								return &urPassChangeReply{Refused: refusal.Reason}, nil
+							}
+							return nil, err
+						}
+					}
+				}
+				return &urPassChangeReply{}, target.changePass(params.OldPass, params.NewPass)
 			},
 		},
 		{
-			Name: urMethodKeychainRotate,
+			Name:    urMethodKeychainRotate,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urPassParams{}
 				decodeUrParams(call, params)
@@ -674,6 +787,24 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 	return nil
 }
 
+// Takes the instance's lock and its socket. One that a daemon still has is waited for where that daemon ends; where it
+// answers, it stays and this one ends.
+func newUrDaemon(ctx context.Context, cli *urCli, settings *sidecar.DaemonSettings) (*sidecar.Daemon, error) {
+	for {
+		daemon, err := sidecar.NewDaemon(ctx, settings)
+		if !errors.Is(err, sidecar.ErrDaemonRunning) {
+			return daemon, err
+		}
+		answers, err := cli.awaitDaemonLock(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if answers {
+			return nil, fmt.Errorf("a daemon already runs for instance %s", cli.instance)
+		}
+	}
+}
+
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
@@ -687,6 +818,21 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	if err != nil {
 		return err
 	}
+	stateDirectory, err := sidecar.SidecarStateDirectory(cli.instance)
+	if err != nil {
+		return err
+	}
+	// before the sign-in's end, and after all else this daemon opened has closed: the next one opens the same state at once
+	var daemon *sidecar.Daemon
+	defer func() {
+		if daemon == nil {
+			return
+		}
+		if cli.beforeDaemonUnlock != nil {
+			cli.beforeDaemonUnlock(stateDirectory)
+		}
+		daemon.ReleaseLock()
+	}()
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	unit, _ := options.Bool("--unit")
 	appUr, _ := options.String("--app-ur")
@@ -704,16 +850,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 
-	stateDirectory, err := sidecar.SidecarStateDirectory(cli.instance)
-	if err != nil {
-		return err
-	}
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Instance = cli.instance
 	settings.Log = log
 	settings.Ingest.Scrub.Environment = urEnviron
-	// a Community network's held store runs evs and gkm in this process (storage_engines.go)
-	settings.Connect.StorageEngines = urStorageEngines
+	// a Community network's held store runs evs and gkm in this process (storageengines)
+	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
 	urFetchSetHostLanguage(settings, cli.getenv)
 	urlsErr := cli.serviceUrls(settings)
@@ -773,10 +915,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
-	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
+	daemon, err = newUrDaemon(ctx, cli, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
 		Local:          settings.LocalSettings,
+		Ingest:         settings.Ingest,
 		AutoSpawned:    autoSpawned,
 		Version:        sidecar.Version,
 		Listen:         listen,
@@ -787,12 +930,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
 		},
 		BeforeUnlock: func() { localInference.closePulls() },
+		HoldLock:     true,
 		Log:          log,
 	})
 	if err != nil {
-		if errors.Is(err, sidecar.ErrDaemonRunning) {
-			return fmt.Errorf("a daemon already runs for instance %s", cli.instance)
-		}
 		return err
 	}
 	if !ephemeral {
@@ -857,7 +998,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}()
 	// each network's key and evs clients (daemon_clients.go), and, on a daemon whose state is on disk, its local git tier
 	// under <state>, run by the system git, each mount's hooks exec'ing this daemon's own ur git-hook
-	urDaemonClients = &urDaemonClientsArgs{Log: log}
+	urDaemonClients = &urDaemonClientsArgs{Presence: daemon.PresencePrompt, Log: log}
 	if !ephemeral {
 		gitPath, err := exec.LookPath("git")
 		if err == nil {
@@ -997,6 +1138,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		if err := instance.Unlock(nil); err != nil && log.V(1).Enabled() {
 			log.Infof("[ur]the keychain stays locked: %s", err)
 		}
+		// an app reads the first answer as it stands: locked or not enrolled ends its hold of this sidecar
+		network.waitSettled(ctx, cli.settings.DaemonSettleTimeout)
 	}
 	if err := daemon.RegisterMode(sidecar.DaemonModeGit, sidecar.NewDaemonGitMode(daemon, urDaemonGitService)); err != nil {
 		daemon.Close()

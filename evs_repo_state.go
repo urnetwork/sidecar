@@ -28,6 +28,9 @@
 //	moving    -> active                         an abort back from the cut-over, under the same migration
 //	moving    -> moved{migration, mode}         the completion, its destination's mode kept: the store's tombstone
 //
+// One step is not the machine's and evs never takes it: the end of a repo whose network is gone, from any open state to
+// shredding (evs_repo_gone_network.go).
+//
 // Every state past active carries the deletion id of the RepoDelete that began it, the incarnation a shred job
 // rereads, so a stale job of an earlier deletion deletes nothing. The repo id, kind, owner and network never change,
 // and the format only rises, from 1 to 2. A parse is lenient about which state carries which deletion fields, since

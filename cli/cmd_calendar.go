@@ -47,7 +47,7 @@ const urCalendarUsage = "  ur calendar [--from=<date>] [--to=<date>] [--calendar
 	"  ur calendar link ls [--json] [--network=<net>]\n" +
 	"  ur calendar link rm <label> [--network=<net>]\n" +
 	"  ur calendar link default <label> [--network=<net>]\n" +
-	"  ur calendar reconcile <approval-id> <index> (--applied | --send) [--network=<net>]"
+	"  ur calendar reconcile <approval-id> <event> (--applied | --send) [--network=<net>]"
 
 var (
 	// A daemon that answers the OAuth forms unbuilt: one older than MAILCAL-M13-12.

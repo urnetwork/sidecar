@@ -212,7 +212,7 @@ func (self *FakeQuota) networkWithLock(networkId connect.Id) *fakeQuotaNetwork {
 	if !ok {
 		limits := &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}}
 		if self.defaultLimits != nil {
-			limits = &sidecar.QuotaLimits{Tier: self.defaultLimits.Tier, Limits: maps.Clone(self.defaultLimits.Limits)}
+			limits = &sidecar.QuotaLimits{Tier: self.defaultLimits.Tier, Limits: maps.Clone(self.defaultLimits.Limits), StorageHosted: self.defaultLimits.StorageHosted, StorageRule: self.defaultLimits.StorageRule}
 		}
 		network = &fakeQuotaNetwork{
 			limits:          limits,
@@ -232,7 +232,7 @@ func (self *FakeQuota) networkWithLock(networkId connect.Id) *fakeQuotaNetwork {
 func (self *FakeQuota) SetDefaultLimits(limits *sidecar.QuotaLimits) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.defaultLimits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits)}
+	self.defaultLimits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule}
 }
 
 // What Limits answers. A key not set here reads 0, not included, as §20.5 defines it. limits' Enforced is
@@ -240,7 +240,7 @@ func (self *FakeQuota) SetDefaultLimits(limits *sidecar.QuotaLimits) {
 func (self *FakeQuota) SetLimits(networkId connect.Id, limits *sidecar.QuotaLimits) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.networkWithLock(networkId).limits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits)}
+	self.networkWithLock(networkId).limits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule}
 }
 
 // Turns enforce_sidecar_limits on or off for every network, as pro.yml's switch does: on until set. See the
@@ -418,7 +418,9 @@ func (self *FakeQuota) Limits(ctx context.Context, networkId connect.Id) (*sidec
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		network := self.networkWithLock(networkId)
-		limits = &sidecar.QuotaLimits{Tier: network.limits.Tier, Limits: maps.Clone(network.limits.Limits), Enforced: self.enforced}
+		limits = &sidecar.QuotaLimits{
+			Tier: network.limits.Tier, Limits: maps.Clone(network.limits.Limits), Enforced: self.enforced, StorageHosted: network.limits.StorageHosted, StorageRule: network.limits.StorageRule,
+		}
 		if grace := network.grace; grace != nil {
 			// a kind not known yet reads as a lapse (QD-1549)
 			limits.GraceKind = grace.Kind

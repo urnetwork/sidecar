@@ -29,6 +29,7 @@ const (
 	bindingPair     sidecarBindingOperation = "pair"
 	bindingPage     sidecarBindingOperation = "page"
 	bindingBurner   sidecarBindingOperation = "burner"
+	bindingFirst    sidecarBindingOperation = "first"
 )
 
 // The operation and, for a child, the device client that requested the mint.
@@ -256,10 +257,10 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 			return ErrSidecarStoreFailed
 		}
 		memberId, _ := sidecarClientMemberId(pending.ByJwt, networkId)
-		if err := self.instance.recordNetwork(SidecarNetworkRecord{
+		if err := self.instance.commitEnrollment(SidecarNetworkRecord{
 			NetworkId: networkId, ClientId: binding.ClientId, SidecarId: binding.SidecarId, ConnectInstanceId: connectId,
 			Child: pending.Child, ParentClientId: pending.ParentClientId, Generation: binding.Generation, MemberId: memberId,
-		}, pending.Replace); err != nil {
+		}, pending.Replace, nil); err != nil {
 			return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
 		}
 	}

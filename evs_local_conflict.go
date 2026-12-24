@@ -38,6 +38,8 @@ type evsGitConflictMade struct {
 	name   []byte
 	commit *EvsGitOid
 	from   *Id
+	// a tainted run made one of the updates it took
+	tainted bool
 }
 
 // The durable handoff of an active Community journal. The Git ref transaction creates RefName at Commit and
@@ -97,6 +99,7 @@ func (self *EvsGitSyncEngine) gitConflictWithLock(
 	if err != nil {
 		return nil, err
 	}
+	tainted := journal.tainted()
 	var from *Id
 	if source != nil {
 		if journal.Conflict != nil {
@@ -134,7 +137,7 @@ func (self *EvsGitSyncEngine) gitConflictWithLock(
 	repoId, refId := self.repo.repoId, ref.RefId
 	self.client.emit(SidecarEvent{Kind: SidecarEventEvsConflict, RepoId: &repoId, RefId: &refId, Path: string(name)})
 	self.client.log.Warningf("[evs]ref %s of repo %s diverged: its local commits are on a conflict branch", refId, repoId)
-	return &evsGitConflictMade{name: name, commit: &commit, from: from}, nil
+	return &evsGitConflictMade{name: name, commit: &commit, from: from, tainted: tainted}, nil
 }
 
 // Creates the target journal before clearing the original Community handoff. Also called to finish an interrupted move.
@@ -214,7 +217,8 @@ func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGit
 		}
 		journal.Source = source
 		journal.RefName = settled.conflictRef
-		journal.add(nil, settled.conflictCommit, EvsJournalLocal, EvsJournalKindConflict, self.clock.Now())
+		update := journal.add(nil, settled.conflictCommit, EvsJournalLocal, EvsJournalKindConflict, self.clock.Now())
+		update.Tainted = settled.conflictTainted || transfer != nil && transfer.tainted()
 		return self.state.writeJournal(refId, journal)
 	}()
 	if err != nil {

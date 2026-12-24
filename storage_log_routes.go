@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -34,12 +34,17 @@ type ConfigLogCaller struct {
 
 // The routes' limits: a request body's most bytes, and how many re-seed
 // uploads, of how many bytes together and for how long, a store holds while a
-// restore gathers them.
+// restore gathers them. And the holder's own device, which a restore's
+// in-process upload is judged by.
 type ConfigLogRouteSettings struct {
 	RequestMaxByteCount   int64
 	ReseedUploadCount     int
 	ReseedUploadByteCount int64
 	ReseedUploadTtl       time.Duration
+	// The device that holds the store. An upload from inside its process shows
+	// no key, so it is taken in this device's name alone. Nil, or a zero id,
+	// takes none without a key.
+	HolderId func() Id
 }
 
 // The defaults: 16 MiB a request, and 32 uploads of 16 MiB together, each
@@ -292,6 +297,9 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	if err := self.sequencer.checkMoved(self.networkId); err != nil {
 		return nil, err
 	}
+	if !self.uploadsAsItself(caller) {
+		return nil, configLogUnadmitted()
+	}
 	checkpoint, state, err := self.reseedState(ctx)
 	if err != nil {
 		return nil, err
@@ -350,6 +358,17 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	}
 	clear(self.uploads)
 	return &ConfigReseedAnswer{Tip: run.Tip(), StoppedAt: run.StoppedAt(), Written: true}, nil
+}
+
+// Whether a caller may upload under the id it names: one that shows a key is
+// judged by its row, and one inside the process, which shows none, must be the
+// holder's own device. An export's holder could otherwise lift a restore's
+// wait by naming any device of its log.
+func (self *ConfigLogRoutes) uploadsAsItself(caller ConfigLogCaller) bool {
+	if !caller.InProcess || len(caller.IdentityPublicKey) != 0 {
+		return true
+	}
+	return self.settings.HolderId != nil && caller.SidecarId != (Id{}) && caller.SidecarId == self.settings.HolderId()
 }
 
 // Resolve caller standing from the newest proved state on the floor's chain.

@@ -22,7 +22,8 @@
 //	         for compromise is the caller's to judge before it asks (QD-232)
 //	tainted  the run's bit rides beside them, on format 1 too from M3 (plan-MCP-format1-tainted-files, QD-042; QD-851):
 //	         a write made in a run names its bit (EvsWritePathsArgs.Tainted, EvsWriteAtTipArgs.Tainted,
-//	         EvsWriteEffect.Tainted), read as it stands; a push bound to no run carries none
+//	         EvsWriteEffect.Tainted), read as it stands. A push over the daemon's own socket names the runs above
+//	         its caller (evsRunsProvenance); one bound to no run, a mount's own HTTP or SSH address's too, carries none
 //	limited  DESIGN-COMPUTE §25.10's limited_use mark rides beside the tainted bit (EvsProvenance.limited_use, field 6;
 //	         Appendix D's §11.6 row; CONN-M13-07): a file-mode write made in a marked run names it
 //	         (EvsWritePathsArgs.LimitedUse, EvsWriteEffect.LimitedUse), and a reader that takes such a version into
@@ -241,7 +242,7 @@ func (self *EvsRepo) Provenance(ctx context.Context, args *EvsReadArgs) (*EvsPus
 		commitVersion = verified.Removal.GetRemovalVersion()
 	}
 	statement := &EvsVerifiedStatement{Version: commitVersion, Statement: verified.Statement}
-	payload, err := self.pushContent(ctx, result.head, statement)
+	sealed, err := self.pushSealedMetadata(ctx, result.head, statement)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +250,7 @@ func (self *EvsRepo) Provenance(ctx context.Context, args *EvsReadArgs) (*EvsPus
 	if err != nil {
 		return nil, err
 	}
-	metadata, err := EvsOpenMetadata(manifest, payload.SealedMetadata)
+	metadata, err := EvsOpenMetadata(manifest, sealed)
 	if err != nil {
 		self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, "", evsSignerOf(verified.Statement.Bytes))
 		return nil, err

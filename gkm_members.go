@@ -415,6 +415,11 @@ func (self *gkmGroupManager) runPendingInFlow(ctx context.Context) error {
 		lost := false
 		if group != nil {
 			removes, adds := GkmMayCommit(state, self.repoId, client.args.SidecarId, group.Roster(), pending)
+			if client.authForked() {
+				// a device to be added again keeps its leaf, as one with no KeyPackage does
+				removes = slices.DeleteFunc(slices.Clone(removes), func(member MlsMember) bool { return slices.Contains(adds, member.SidecarId) })
+				adds = nil
+			}
 			if 0 < len(removes) || 0 < len(adds) {
 				outcome, err := self.commitMembersInFlow(ctx, state, pins, group, removes, adds)
 				if err != nil {
@@ -690,7 +695,7 @@ func (self *gkmGroupManager) uploadCommitInFlow(ctx context.Context, state GkmAu
 	landed := false
 	for sendCount := 0; !landed; sendCount += 1 {
 		if max(1, client.settings.CommitSendCount) <= sendCount {
-			return 0, fmt.Errorf("%w: the commit of epoch %d got no answer", ErrGkmUnavailable, epoch)
+			return 0, fmt.Errorf("%w: the commit of epoch %d %w", ErrGkmUnavailable, epoch, errAnswerLost)
 		}
 		testHookBarrier(gkmBarrierCommitEpochBefore, barrierKey)
 		err := client.args.Api.CommitEpoch(ctx, self.repoId, groupId, epoch, request)

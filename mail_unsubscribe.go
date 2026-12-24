@@ -155,6 +155,16 @@ func (self *mailUnsubscribeState) registerLookup(gate MailConfigGate) {
 // The fetcher and the way out a request leaves by: a test's, else the bound Sidecar's, as a fetch leaves (§22.4),
 // which its network's fetch policy may turn off.
 func (self *MailClient) unsubscribeEgress() (*FetchClient, FetchSessionOpener, error) {
+	return self.mailEgress((*Sidecar).fetchSessionOpener)
+}
+
+// unsubscribeEgress for a message's pictures, which leave by an exit or not at all: the person tells their sender
+// nothing by asking for them, so its server sees no address of theirs, nor of their own computer in the cloud.
+func (self *MailClient) picturesEgress() (*FetchClient, FetchSessionOpener, error) {
+	return self.mailEgress((*Sidecar).fetchExitOpener)
+}
+
+func (self *MailClient) mailEgress(openerOf func(sidecar *Sidecar, route *ComputeRoutePolicy) FetchSessionOpener) (*FetchClient, FetchSessionOpener, error) {
 	state := self.unsubscribeState()
 	state.stateLock.Lock()
 	egress := state.egress
@@ -173,7 +183,7 @@ func (self *MailClient) unsubscribeEgress() (*FetchClient, FetchSessionOpener, e
 	if err != nil {
 		return nil, nil, errors.Join(ErrMailUnsubscribeEgress, err)
 	}
-	return client, self.sidecar.fetchSessionOpener(route), nil
+	return client, openerOf(self.sidecar, route), nil
 }
 
 // One unsubscribe from the list that sent ref (see the file header).
@@ -257,6 +267,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		return nil, ErrMailUnsubscribeTarget
 	}
 	post := func(ctx context.Context) (int, error) {
+		defer self.noteUnsubscribing()()
 		// A B19 request is a standalone job. The wizard owns the job it
 		// passed in. Neither spends an approval until the gate runs the effect.
 		now := self.clock.Now()
@@ -657,6 +668,20 @@ func mailUnsubscribeAction(repoId Id, ref MailMessageRef, prepared *mailUnsubscr
 		Host:       prepared.host,
 		Url:        prepared.target.String(),
 	})
+}
+
+// Notes one request on its way until the answer is called: the first try, once the person's approval spends, and each
+// later one of the same approval.
+func (self *MailClient) noteUnsubscribing() (ended func()) {
+	self.unsubscribing.Update(func(noted MailUnsubscribing) MailUnsubscribing {
+		return MailUnsubscribing{Running: noted.Running + 1, Started: noted.Started + 1}
+	})
+	return func() {
+		self.unsubscribing.Update(func(noted MailUnsubscribing) MailUnsubscribing {
+			noted.Running -= 1
+			return noted
+		})
+	}
 }
 
 // Kind 30's effect for one call: the POST, once under its key.

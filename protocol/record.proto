@@ -221,7 +221,7 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   reserved 71 to 79;
   SupportFields support = 80;               // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
   reserved 81 to 89;                        // kind 27's
-  DeviceActionFields device_action = 90;    // 28, 29 and 32 (QD-1675, QD-1923): rendered whole as untrusted text
+  DeviceActionFields device_action = 90;    // 28, 29, 31 to 34 (QD-1675, QD-1923, CO-191): rendered whole as untrusted text
   reserved 91 to 119;
   // A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
   // setting either takes, or at a version-7 re-file: unset reads as false and as off.
@@ -429,7 +429,7 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
                                                                      // once (D-MCP-11); uses > 1 only with a
                                                                      // scope = true template (16.6)
   bytes approver_member_id = 7;
-  uint32 channel = 8;                       // device, presence, harness, auto or standing
+  uint32 channel = 8;                       // device, presence, harness, auto, standing or unlock
   bytes sshsig = 9;
   bytes evidence_sha256 = 10;               // harness: the matched hook event, which stays in the record;
                                             // device and presence: empty, a presence decision's assertion riding
@@ -437,8 +437,9 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
   bytes requester_sidecar_id = 11;          // the only sidecar that may spend it (16.6)
   AuthPin auth_pin = 12;                    // §7.9's pin the approver evaluated the request under
   uint32 version = 13;                      // 1; 2 adds selected; 3, channel 4 alone, adds auto and auto_verdict;
-                                            // 4, channel 5 alone, adds basis; a reader that does not know a version
-                                            // refuses it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10)
+                                            // 4, channel 5 alone, adds basis; 5, channel 6 alone, an approval of
+                                            // one use, adds no field; a reader that does not know a version refuses
+                                            // it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10; 16.6)
   repeated uint32 selected = 14;            // version 2's: the indexes of the events a kind-25 decision approves,
                                             // ascending, an empty list approving none (§23.9)
   bool auto = 15;                           // version 3's: the requesting sidecar's classifier decided, not a person
@@ -517,6 +518,8 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // a person's confirmed one-click unsubscribe (QD-1753)
   SIDECAR_ACTION_KIND_DELIVERY_REVIEW = 31;    // independent review failed, person decides (§49.8)
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // the person approves one plan or a repository policy (§36.12)
+  SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;    // an agent's use of a repository on an outside git host (CO-191)
+  SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (CO-191)
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
@@ -546,6 +549,7 @@ enum ApprovalChannel {
   APPROVAL_CHANNEL_HARNESS = 3;
   APPROVAL_CHANNEL_AUTO = 4;                // DESIGN-COMPUTE.md §27.9: decision version 3 alone
   APPROVAL_CHANNEL_STANDING = 5;            // DESIGN-COMPUTE.md §29.10: decision version 4 alone
+  APPROVAL_CHANNEL_UNLOCK = 6;              // the requesting computer's own unlock (16.6): decision version 5 alone
 }
 
 // RECORD.md section 5.4: a deposit file's one message, sealed under its object key (§11.12).

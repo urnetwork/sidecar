@@ -114,3 +114,45 @@ func TestDaemonSearchAllWithholdsSignInMailByEachNetwork(t *testing.T) {
 		t.Fatalf("%d hits, the networks %v", len(result.Hits), seen)
 	}
 }
+
+// A mail hit names its message to a control caller, sign-in mail that is withheld too, since nothing else of the reply
+// opens it. An agent's session gets no path, and a stub none in either.
+func TestDaemonSearchNamesAMailHitsMessage(t *testing.T) {
+	month := MailYearMonth(202611)
+	for _, outside := range []bool{false, true} {
+		search := newTestSignInSearch(t, outside)
+		daemon := newTestSearchDaemon(t, &testSearchBackends{tools: search.tools})
+		result := testSignInDaemonSearch(t, daemon, map[string]any{"query": "lisbon"})
+		named := map[string]bool{}
+		for _, hit := range result.Hits {
+			path, ok := hit.Fields["path"]
+			if hit.Stub != outside || ok == hit.Stub {
+				t.Fatalf("outside %v: stub %v, path %q", outside, hit.Stub, path)
+			}
+			if hitMonth, messageId, ok := ParseMailMessagePath(path); ok && hitMonth == month {
+				named[messageId.String()] = true
+			}
+		}
+		wanted := 3
+		if outside {
+			wanted = 0
+		}
+		if len(result.Hits) != 3 || len(named) != wanted {
+			t.Fatalf("outside %v: %d hits name %v", outside, len(result.Hits), named)
+		}
+	}
+
+	search := newTestSignInSearch(t, false)
+	daemon := newTestSearchDaemon(t, &testSearchBackends{tools: search.tools})
+	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeMcp, PeerPid: 4242}}
+	reply := daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":1,"method":"search","params":{"query":"lisbon"}}`), session, runUnbounded)
+	result := &SearchToolResult{}
+	if reply.Error != nil || json.Unmarshal(reply.Result, result) != nil || len(result.Hits) != 3 {
+		t.Fatalf("an agent's search: %+v %s", reply.Error, reply.Result)
+	}
+	for _, hit := range result.Hits {
+		if path, ok := hit.Fields["path"]; ok {
+			t.Errorf("an agent's hit has the path %q", path)
+		}
+	}
+}

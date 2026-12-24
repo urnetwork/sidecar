@@ -55,7 +55,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approve",
-		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<i,...>]\n  ur approve cancel <approval_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
+		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
 		summary: "list what waits for this device's decision, or decide one on the terminal",
 		run:     runUrApprove,
 	})
@@ -194,6 +194,11 @@ type urApprovalItem struct {
 	// an admission's: the signatures that count so far, and how many it needs
 	SignatureCount   int `json:"signature_count,omitempty"`
 	SignaturesNeeded int `json:"signatures_needed,omitempty"`
+	// an admission's and its alarm's: what the request says of the device, which an app shows as the request's own words
+	// beside the safety number (sidecar.SidecarAdmissionClaims): its own name, and whose device it is said to be
+	ClaimedDeviceName  string `json:"claimed_device_name,omitempty"`
+	ClaimedMemberEmail string `json:"claimed_member_email,omitempty"`
+	ClaimedMemberMine  bool   `json:"claimed_member_mine,omitempty"`
 }
 
 // approvals.open's params: a device the network lists that no admission names, and whose it is said to be.
@@ -219,6 +224,20 @@ func (self *urDaemonNetwork) openDeviceAdmission(ctx context.Context, sidecarId 
 		return sidecar.Id{}, err
 	}
 	return running.OpenDeviceAdmission(ctx, sidecarId, memberId)
+}
+
+// What a target answers of the devices that wait: Sidecar.AdmissionClaims. Optional: a target without it lists items that
+// say nothing of theirs.
+type urAdmissionClaimsTarget interface {
+	admissionClaims(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]sidecar.SidecarAdmissionClaims
+}
+
+func (self *urDaemonNetwork) admissionClaims(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]sidecar.SidecarAdmissionClaims {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil
+	}
+	return running.AdmissionClaims(ctx, items)
 }
 
 // approvals.list's reply.
@@ -257,6 +276,10 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				claims := map[sidecar.Id]sidecar.SidecarAdmissionClaims{}
+				if claimed, ok := target.(urAdmissionClaimsTarget); ok {
+					claims = claimed.admissionClaims(ctx, items)
+				}
 				reply := &urApprovalsReply{Items: []*urApprovalItem{}}
 				for _, item := range items {
 					reply.Items = append(reply.Items, &urApprovalItem{
@@ -271,6 +294,10 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 						SignatureCount:   item.SignatureCount,
 						SignaturesNeeded: item.SignaturesNeeded,
+
+						ClaimedDeviceName:  claims[item.ApprovalId].DeviceName,
+						ClaimedMemberEmail: claims[item.ApprovalId].MemberEmail,
+						ClaimedMemberMine:  claims[item.ApprovalId].MemberMine,
 					})
 				}
 				return reply, nil

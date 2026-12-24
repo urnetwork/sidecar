@@ -70,7 +70,7 @@ func harnessIsCompactionBranch(entry *HarnessPiEntry, parent func() *HarnessPiEn
 }
 
 // No message can be compacted: the context is all kept.
-var errHarnessNothingToCompact = errors.New("nothing to compact")
+var ErrHarnessNothingToCompact = errors.New("nothing to compact")
 
 // The lesser of count and fraction of window, a non-positive side counting as none.
 func harnessWindowShare(window int64, count int64, fraction float64) int64 {
@@ -155,7 +155,7 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 		return nil
 	}
 	err = self.compactWithSelection(ctx, HarnessCompactionThreshold, "", resolution)
-	if errors.Is(err, errHarnessNothingToCompact) {
+	if errors.Is(err, ErrHarnessNothingToCompact) {
 		return nil
 	}
 	if err == nil {
@@ -197,7 +197,7 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	}
 	if reason == HarnessCompactionOverflow && self.ahead != nil {
 		threshold, _ := harnessWorkingBudget(self.harness.settings, resolution.Entry)
-		if err := self.compactAhead(ctx, resolution, threshold, true); !errors.Is(err, errHarnessNothingToCompact) {
+		if err := self.compactAhead(ctx, resolution, threshold, true); !errors.Is(err, ErrHarnessNothingToCompact) {
 			return err
 		}
 	}
@@ -224,7 +224,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 	lead := harnessCompactionLeadOf(self.harness.settings, nodes, threshold)
 	cut := harnessCompactionCut(nodes, keep)
 	if cut <= lead.pinned {
-		return errHarnessNothingToCompact
+		return ErrHarnessNothingToCompact
 	}
 	tokensBefore := self.contextTokens()
 	self.emit(NewHarnessCompactionStartEvent(reason))

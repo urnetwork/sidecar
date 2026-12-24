@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The store a Community device holds, as its own clients reach it (STORAGE-814 T13; D-CORE-21; §11.13.1's access row):
 // the device's storage service in process, through StorageService.Transport with an InProcess peer, at

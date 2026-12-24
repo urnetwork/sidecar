@@ -1,0 +1,160 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// What an erase after a deleted account does with the folders sessions worked in (owner decisions 1170, 1177, 1181).
+
+package sidecar
+
+import (
+	"errors"
+	"os"
+	"testing"
+)
+
+// The account is gone at the server, and the person confirms the erase on this device. The folder of its network goes
+// with the commit nobody pushed; the one of a second network on the same device keeps its own.
+func TestErasingANetworkTakesItsSessionsFoldersAndNoOthers(t *testing.T) {
+	world := newTestNetworkEraseWorld(t)
+	starts := newTestHarnessStarts(t)
+	component, err := sidecarComputeComponent[sidecarHarness](world.sidecar, harnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.harness.workspaceParent = starts.parent
+	otherNetworkId := NewId()
+	enrollTestNetwork(t, world.instance, otherNetworkId)
+	other := (&Sidecar{instance: world.instance, networkId: &otherNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
+	own := world.sidecar.workspaceOwners().owner
+	if own.Device == "" || own.Device == other.Device {
+		t.Fatalf("the device is %q in one network and %q in the other", own.Device, other.Device)
+	}
+	mine, kept, theirs := starts.unsaved(own), starts.unsaved(own), starts.unsaved(other)
+	// one that an earlier start had left standing for its unsaved work
+	parent, err := os.OpenRoot(starts.parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	lock, err := lockHarnessFolder(parent, kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(lock.read(), lock.keep(nil, 1), lock.release()); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := world.sidecar.runningGeneration().tokenManager.Load()
+	manager.end(SidecarReasonNetworkDeleted)
+	awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool { return status.Reason == SidecarReasonNetworkDeleted })
+	starts.holdsItsCommit(mine)
+
+	if err := world.sidecar.EraseDeletedNetwork(t.Context(), world.networkId, SidecarActConfirmed, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{mine, kept} {
+		if starts.stands(name) || starts.stands(name+harnessWorkspaceLockSuffix) {
+			t.Errorf("the folder %s of the erased network stayed", name)
+		}
+	}
+	starts.holdsItsCommit(theirs)
+	world.assertOwn(t, false)
+}
+
+// A session that is open as the network is erased ends, and its folder goes with the commit it hadn't pushed. The
+// Harness goes on.
+func TestErasingANetworkEndsAnOpenSession(t *testing.T) {
+	starts, instance := newTestHarnessDeviceStarts(t)
+	device := newTestHarnessGitDevice(t, newTestHarnessGitRepository(t), starts.args())
+	starts.first(device.world)
+	device.commitNote("Goes.\n", "Add the note")
+	folder := starts.registered()[device.agent.Run().Id()]
+	other := (&Sidecar{instance: instance, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
+	theirs := starts.unsaved(other)
+
+	if err := instance.markNetworkErase(testNetworkId, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.eraseWorkspaces(testNetworkId); err != nil {
+		t.Fatal(err)
+	}
+	starts.device.networkId = nil
+	starts.world.harness.endErasedRuns()
+	if err := instance.FinishNetworkErase(testNetworkId); err != nil {
+		t.Fatal(err)
+	}
+	if starts.stands(folder) || starts.stands(folder+harnessWorkspaceLockSuffix) || len(starts.registered()) != 0 {
+		t.Error("something of the session stayed after the erase")
+	}
+	if len(starts.world.harness.Agents()) != 0 {
+		t.Error("a session of the erased network is still open")
+	}
+	starts.holdsItsCommit(theirs)
+}
+
+// Killed right after the mark: the next start names the folders from the mark alone, the network's record being gone,
+// and the first Harness of any network takes them.
+func TestAnEraseCutShortTakesTheFoldersAtTheNextStart(t *testing.T) {
+	instance, backend, keyStore := enrolledInstance(t)
+	enrollTestNetwork(t, instance, otherTestNetworkId)
+	starts := newTestHarnessStartsOn(t, instance, testNetworkId)
+	mine := starts.unsaved(starts.device.workspaceOwners().owner)
+	if err := instance.markNetworkErase(testNetworkId, true); err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
+
+	reopened := newInstanceOn(t, backend, keyStore)
+	if err := reopened.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.networkErasePending(testNetworkId) {
+		t.Fatal("the start left the erase undone")
+	}
+	theirs := starts.unsaved((&Sidecar{instance: reopened, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners().owner)
+	starts.nextIn(reopened, otherTestNetworkId)
+	if starts.stands(mine) {
+		t.Error("a folder of the erased network stayed")
+	}
+	starts.holdsItsCommit(theirs)
+}
+
+// A plain sign-out on a device whose Harness runs on, as a phone's app does: the folder of a session closed long ago,
+// kept until now for the work it hadn't saved, goes with the network, and the Sidecar can enroll again.
+func TestASignOutTakesTheFoldersWhileTheHarnessRunsOn(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	// a verified log that never admitted it: nothing to sign out of
+	world.installAuthority(t, nil)
+	starts := newTestHarnessStarts(t)
+	component, err := sidecarComputeComponent[sidecarHarness](world.sidecar, harnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.harness.workspaceParent = starts.parent
+	otherNetworkId := NewId()
+	enrollTestNetwork(t, world.instance, otherNetworkId)
+	kept := starts.unsaved(world.sidecar.workspaceOwners().owner)
+	theirs := starts.unsaved((&Sidecar{instance: world.instance, networkId: &otherNetworkId, log: NewNoopLogger()}).workspaceOwners().owner)
+
+	if err := world.sidecar.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if starts.stands(kept) || starts.stands(kept+harnessWorkspaceLockSuffix) {
+		t.Error("a folder of the network signed out of stayed")
+	}
+	starts.holdsItsCommit(theirs)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	after, err := sidecarComputeComponent[sidecarHarness](world.sidecar, harnessComponentName)
+	if err != nil || after.harness != component.harness {
+		t.Errorf("the Harness did not run on: %v", err)
+	}
+	mine := starts.unsaved(world.sidecar.workspaceOwners().owner)
+	component.harness.sweepWorkspacesOf(t.Context(), true)
+	starts.holdsItsCommit(mine)
+}

@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // Network-scoped T18 and ur program calls. As with program.share, a
-// harness descendant needs a person's terminal confirmation before
-// any review. An approval submission always needs that confirmation.
+// harness descendant is refused before any review. An approval
+// submission always needs the person's confirmation.
 package sidecar
 
 import (

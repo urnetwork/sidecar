@@ -28,7 +28,9 @@
 // unconfirmed state, so a seal, a commit, a rotation, an admission, and a key of any other repo refuse with
 // ErrGkmUnavailable until the follower stands and AuthAdvanced gives the first verified state.
 //
-// Locks: a manager's flowLock is held across a whole flow and its I/O. Held key reads only take its keyReadLock.
+// Locks: a manager's flowLock is held across a whole flow and its I/O, which gkm can keep waiting for minutes, so a
+// caller for a key or a seal waits for it only while its context lasts: a loop held up here still ends with its device's
+// close. Held key reads only take its keyReadLock.
 // Shredding and recovery anchor publication take keyReadLock exclusively under flowLock. Neither is taken under
 // stateLock, which guards only the newest state and the manager table. Safe for concurrent use.
 
@@ -135,6 +137,10 @@ type GkmGroupClientArgs struct {
 	// The private key of a ReaderKey this sidecar signed, by its key's digest: GkmUpkeep.ReaderPrivateKey. Nil opens
 	// no delivery.
 	ReaderPrivateKey func(keySha256 []byte) (hpke.PrivateKey, error)
+	// RK_g where this sidecar's keychain holds it outside of Secrets, nil for a generation it doesn't: Sidecar.GkmHeldKey
+	// for a migration's clients, whose records are their own. What this sidecar made itself it wrapped to nobody
+	// (gkm_deliver.go), so no delivery gives it. Taken only under the served generation's own C_g. Nil looks nowhere.
+	HeldKey func(repoId Id, generation uint64) *EvsRepoKey
 	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
 	ReaderKeySha256 func() []byte
 	// Asks the ReaderKey upkeep for a pass now (GkmUpkeep.Refresh), which uploads the current ReaderKey where gkm does
@@ -160,6 +166,10 @@ type GkmGroupClientArgs struct {
 	// after its commits and rotations, since the witness stop never holds a Remove, a rotation or a revocation
 	// (owner decision 129). Nil allows.
 	SealAllowed func(groupId Id) error
+	// The fork at which the log behind this client's states stopped, nil while it follows. Meanwhile nobody is added to
+	// a group and nobody is handed a key, since a newer entry may have revoked them; removes and rotations go on
+	// (owner decision 129). Nil never stops.
+	AuthFork func() error
 	// HeadStopState.ReportFork: a pin this client refuses stops sealing there as a fork HeadCheck finds does
 	// (§6.4). It must not block. Nil reports none.
 	ReportFork func(fork HeadFork)
@@ -435,6 +445,11 @@ func (self *GkmGroupClient) currentState() (GkmAuthView, error) {
 	return self.state, nil
 }
 
+// Whether a fork stops the log behind this client's states.
+func (self *GkmGroupClient) authForked() bool {
+	return self.args.AuthFork != nil && self.args.AuthFork() != nil
+}
+
 // The state a join of the config group runs at (QD-817): the newest verified state, else the newest unconfirmed one the
 // config follower handed over before it stands, with the config repo it serves; confirmed says which.
 // ErrGkmUnavailable with neither, and in a process that does not hold the network's state.
@@ -543,6 +558,9 @@ type gkmGroupManager struct {
 	flowLock sync.Mutex
 	// serializes held key reads with a shred and publishing the result of a recovery anchor
 	keyReadLock sync.RWMutex
+	// under flowLock: the first look at which the rows named no other device that held a vault's missing key, zero
+	// where the last look found one (vaultKeyWaiting)
+	noKeyHolderSince time.Time
 }
 
 // The keychain records' version byte.
@@ -1079,9 +1097,12 @@ func (self *gkmGroupManager) dropOwedWelcome(epoch uint64) error {
 // 6.2.4's welcome step, and its resumption after a kill: each Welcome this device owes is written, with its
 // pointers, if its own commit holds the epoch; one whose commit lost the epoch, or never landed, is dropped, since a
 // staged commit that dies is made again. gkm writes welcome/<n> and each pointer If-None-Match, equal bytes
-// answering success, so a repeat finishes what a crash left.
+// answering success, so a repeat finishes what a crash left. While a fork stops the log each stays owed.
 func (self *gkmGroupManager) writeOwedWelcomes(ctx context.Context, groupId Id) error {
 	client := self.client
+	if client.authForked() {
+		return nil
+	}
 	record, err := self.pendingRecord()
 	if err != nil {
 		return err

@@ -33,7 +33,11 @@ type Sidecar struct {
 	// A member host consumes this network's core rollout across client generations. Guarded by stateLock.
 	followCoreGates bool
 	// Mirrors lifecycle's state for a caller waiting on a change, and is written only with it.
-	state          *MonitorValue[SidecarState]
+	state *MonitorValue[SidecarState]
+	// Under stateLock: the idle time closed the keychain, so the next use opens it, and the client that it ended is not
+	// back yet.
+	idleLocked     bool
+	resumes        bool
 	eventCallbacks *CallbackList[func(sidecarQueuedEvent)]
 	// ServiceToken's cache, under its own lock (api_service_token.go).
 	serviceTokens sidecarServiceTokens
@@ -46,6 +50,8 @@ type Sidecar struct {
 	// Raised for each change the run loop must look at that the instance's state does not show: an
 	// enrollment, a generation's end, a component added or removed, a close.
 	wakes *MonitorValue[uint64]
+	// What the run loop's last pass acted on (WaitSettled).
+	passes *MonitorValue[sidecarPass]
 	// The number of the generation running, 0 when none: what a caller waits on for a generation to have
 	// ended and been joined.
 	runningGenerationNumber *MonitorValue[int64]
@@ -74,6 +80,8 @@ type Sidecar struct {
 	staleGroupViews sidecarStaleGroupViews
 	// §5.6's alarm watcher on that state's entries (identity_alarms.go).
 	alarms sidecarAlarms
+	// What api answered of the names of the devices that wait to be let in, by sidecar id (identity_admission_claims.go).
+	admissionNames sync.Map
 	// §7.10's cleanup on admin devices: when its cap was read and the lists a person was shown (identity_cleanup.go).
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).
@@ -110,6 +118,16 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
+	// The network whose store answered that it has no log: nobody started it (identity_network_start.go).
+	networkLogAbsent atomic.Pointer[Id]
+	// The SidecarNetworkStart the host heard last.
+	networkStartTold atomic.Value
+	// The store refused the network the person asked this device to start (NetworkStartRefused).
+	networkStartRefusal atomic.Bool
+	// The SidecarOnlyDevice the host heard last (identity_only_device.go).
+	onlyDeviceTold atomic.Value
+	// What the host heard last of this device's wait to be let in (identity_waiting.go).
+	waitingTold atomic.Value
 	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
 	memberReplicaLock sync.Mutex
 	memberReplica     interface{ Close() }
@@ -129,6 +147,9 @@ type Sidecar struct {
 	// compute_custody.go), made on the first registration. Held as any, as search is: the forwarding leg holds no
 	// matcher.
 	computeCustody atomic.Value
+
+	// Asks the person before a save of what agents follow, nil on an app and ur (harness_save.go).
+	savePresence atomic.Pointer[func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck]
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
@@ -700,13 +721,15 @@ type SidecarEvent struct {
 	// state: §18.5's GetStateReason; refused: subprotocol_store_failed beside that State (§5.9's Failed; owner
 	// decision 616).
 	Reason SidecarStateReason
+	// state: SidecarStatus.IdleLocked.
+	IdleLocked bool
 	// Membership kinds: the §10 group.
 	GroupId *Id
 	// Membership kinds: the leaf or wrapped reader; admission_alarm: the admitted sidecar;
 	// recovery_rebind: its signer; recovery_unseen: the recovered device; head_alarm: the peer, none for
-	// rollback; index alarms and history_drop: the signer; search_alarm: the indexer; evs_alarm: the signer
-	// of what failed, where one is known; record_alarm: the writer or signer, where one is known; listeners_alarm: the
-	// device the ignored file's path names.
+	// rollback, or the device that signed a base this one refused; index alarms and history_drop: the signer;
+	// search_alarm: the indexer; evs_alarm: the signer of what failed, where one is known; record_alarm: the writer or
+	// signer, where one is known; listeners_alarm: the device the ignored file's path names.
 	SidecarId *Id
 	// Index alarms, search_alarm, history_drop, directory_erasure, erasure, evs_conflict, evs_alarm, evs_gap,
 	// record_alarm (the log), listeners_alarm (the network's listeners repo).
@@ -805,6 +828,9 @@ type SidecarErasure struct {
 type SidecarStatus struct {
 	State  SidecarState
 	Reason SidecarStateReason
+	// State is Locked by the idle time alone, until it has left Locked (§5.9's auto-lock): the next use opens it, and
+	// what an app shows of it can stay.
+	IdleLocked bool
 	// The bound client generation (§5.5): Offline and Online name the generation whose client is in that state, and
 	// every other state the one the keychain binds.
 	Generation int64
@@ -957,4 +983,14 @@ type AgentProvenanceSignature struct {
 	KeyId     []byte
 	Signature []byte
 	Cert      []byte
+}
+
+// A save the person confirms, by the name a host tells them what it is with.
+type HarnessSave string
+
+// What a person confirms, for the words a host tells them.
+type HarnessSaveStep struct {
+	Save HarnessSave
+	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
+	Accepts string
 }

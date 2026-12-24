@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -101,8 +102,14 @@ func TestListenersLinuxDumpFindsThisProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := discoverer.Owners(ctx, sockets); err != nil {
-		t.Fatal(err)
+	// a call reads at most OwnerScanMaxCount open files and the next goes on, so a busy machine takes several
+	for slices.ContainsFunc(sockets, func(socket *ListenersSocket) bool { return socket.Owner == ListenersOwnerUnknown }) {
+		if err := ctx.Err(); err != nil {
+			t.Fatal("a socket's owner is still unknown: ", err)
+		}
+		if err := discoverer.Owners(ctx, sockets); err != nil {
+			t.Fatal(err)
+		}
 	}
 	comm, err := os.ReadFile("/proc/self/comm")
 	if err != nil {

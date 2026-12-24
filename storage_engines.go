@@ -1,8 +1,9 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The seam through which a host hands the storage service its engines (§5.4's SidecarConnectSettings.StorageEngines,
 // D-CORE-21, D-REPO-10). The root never imports an engine (§4.4), so the host builds evs and gkm over the ServiceHost
-// the service filled for one store: cli's urStorageEngines calls evsservice.NewLocalEvs and gkmservice.NewLocalGkm.
+// the service filled for one store: every host takes storageengines.New, which calls evsservice.NewLocalEvs and
+// gkmservice.NewLocalGkm.
 
 package sidecar
 

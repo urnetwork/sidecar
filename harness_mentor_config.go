@@ -123,7 +123,13 @@ func (self *Sidecar) saveHarnessMentor(ctx context.Context, harness *Harness, pa
 	if err != nil {
 		return err
 	}
-	_, err = store.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	content, err := json.Marshal(map[string]any{"agent": params.Agent, "choice": choice})
+	if err != nil {
+		return err
+	}
+	// without a mentor an agent sends less, so taking one away asks nothing
+	saving := &harnessSaving{save: HarnessSaveMentor, content: content, needed: func(*MemberHarnessConfigRead) bool { return choice.Model != "none" }}
+	_, err = store.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		edit := &MemberHarnessConfigEdit{Path: []string{harnessDefaultMentorKey}}
 		if params.Agent != "" {
 			edit.Path = []string{harnessAgentMentorsKey, params.Agent}
@@ -187,7 +193,7 @@ func (self *Sidecar) saveProgramMentor(ctx context.Context, harness *Harness, na
 			}
 		}
 	}
-	_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: &found.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+	_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: &found.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveMentor})
 	return err
 }
 

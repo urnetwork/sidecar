@@ -20,7 +20,8 @@ func TestHarnessRemoteDaemonSession(t *testing.T) {
 	hosted := func() []DaemonNetwork {
 		return []DaemonNetwork{{Sidecar: core, NetworkId: network}, {Sidecar: other, NetworkId: otherId}}
 	}
-	methods := harnessDaemonMethods(&harnessDaemonSource{underHarness: func(ctx context.Context, call *DaemonCall) bool {
+	person, record := &testLinkPerson{}, &testLinkRecord{}
+	methods := harnessDaemonMethods(&harnessDaemonSource{askLink: func() harnessLinkAsk { return person.ask }, linkRecord: record.writer, underHarness: func(ctx context.Context, call *DaemonCall) bool {
 		return harnessDaemonHostedAncestor(ctx, call, hosted, func(candidate *Sidecar, _ context.Context, pid int) bool {
 			return candidate == other && underOther || pid != 12
 		})
@@ -35,7 +36,7 @@ func TestHarnessRemoteDaemonSession(t *testing.T) {
 		t.Fatal("remote registration")
 	}
 	done := make(chan struct{})
-	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: network, SessionDone: done, Confirmed: true, Hello: &DaemonHello{PeerPid: 12}}
+	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: network, SessionDone: done, Confirmed: true, Hello: &DaemonHello{PeerPid: 12, Mode: DaemonModeControl}}
 	request := &HarnessRemoteParams{Network: "example", Operation: "manage", Harness: name}
 	run := func() (*HarnessRemoteReply, error) {
 		raw, err := json.Marshal(request)

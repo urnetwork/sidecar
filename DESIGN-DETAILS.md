@@ -2693,7 +2693,7 @@ What stays a constant, as identifiers and cryptographic facts: the proof's 164 o
 - **SMTP-M9-38, the gate over bound parts** (M). 3.2.5, fence by fence, and the twins' tests.
 - **SMTP-M9-39, the prover over step parts** (M). The planner, groups, `split`, the suite order, the loader with its dumps and its accounting, `Measure`.
 - **SMTP-M9-40, key set 2** (M). `keyset.json` 2, one phase 1, `EnsureKeys`, the cache, the fetch, `-extend`, pins, several sets at the verifier; smtp-7's row before the fetch is enabled.
-- **OPS-M9-02, the key set's public path and the edge's key sets** (S). The static path under ur.io, `SmtpProofKeysUrl` in §18.9's table, `smtpedge.yml`'s `proof_key_sets` and the directory that holds each set's `keyset.json` and verifying keys. Running a production ceremony is outside this run.
+- **OPS-M9-02, the key set's public path and the edge's key sets** (S). The static path under ur.io, `SmtpProofKeysUrl` in §18.9's table, `smtpedge.yml`'s `proof_key_sets` and the directory that holds each set's `keyset.json` and verifying keys. Running a production ceremony is outside this run. It has not been run (2026-12-23), so no key set exists and nobody can send mail to an address outside URnetwork yet (DESIGN.md §14.5).
 
 **The drafted tasks that change.** SMTP-M9-04: `SmtpWireMessage.render` writes X-UR-Ref, Feedback-ID, From, Message-ID and, on a BULK message, List-Unsubscribe-Post first, then the fixed signature, then the full signature, then the message's other fields in their order; assembly refuses when those fields and the fixed signature's first line pass `HeaderHeadMaxByteCount`; the block bound becomes a setting. Every length stays fixed before the preamble, so `ByteCount` is unchanged. SMTP-M9-28: the checker takes 3.2.3 and 3.2.4, still importing nothing from the prover tree. SMTP-M9-29 and SMTP-M9-30: 3.6's new cells and rows. SMTP-M9-33: SPEC.md draft 3. SMTP-M9-27's remaining work is SMTP-M9-40's.
 
@@ -3936,6 +3936,9 @@ ApplyBase(V, base e at n)                        -- a verifier already standing 
       if e_k is a BASE: require bits[k] = 0                                                       else FORK
       else if V holds V[k]: require bits[k] = V[k]                                                else FORK
       require bits[k] = 2 only on an AuthorityProposal or AuthorityCosign                         else FORK
+  require the log part of rows = LogPart(ft) as V holds it, and the threshold that counts after e = the log's
+          (every V, api included; section 7.9's What a base must hold)
+                                                                                                  else FORK
   if V is a full reader:
       L := LogPart(ft = prev.folded_through ? prev.rows : StateAt(ft))
       require CheckHead(head(h.config_head_sha256), prev, L, rows): genesis, descent, records (BASEs included),
@@ -3958,6 +3961,10 @@ StartAtBase(V, b)                                -- a new device, a cold gate, o
               recompute A_1..A_{r(b)-1} from the genesis through the head's records, BASEs included, and require
               the result to equal entry r(b)'s prev_chain                                         else head_alarm
       settings in rows equal the head's ServiceSettings
+      unless V has checked b before: replay the head's records from the genesis, then the held entries to b-1;
+              every base's signer a config writer at the position before it, and rows(b), the threshold and
+              tail_verdicts the replay's, but where an older base's settings or policy decided (section 7.9's
+              A base with no log before it; owner decision 1174; not in the code yet)             else FORK
   S := Load(rows(b)); S.base := h; bits := decode(h.tail_verdicts)
   for k in ft+1..b-1: S := Reapply(S, e_k, bits[k]); V[k] := bits[k]
   ring := rows.ring + {applied tail ids}; retentionPoint := r(b); held := r(b)
@@ -4088,6 +4095,10 @@ a lying or diverged writer     a base whose bits, rows or fold disagree with a p
                                split; recovery is the revocation of the writer for compromise from the base's
                                position, whose cascade parks what it admitted, and a base from another writer, which
                                forked verifiers apply once the log reverses the lie (7.9's precedence row)
+a refused base, after a        the refusal is stored, never the base: authlog/ keeps
+restart                        {n, chain, signer_id, reason} and the rows of the base before, so the start stands there,
+                               judges the refused base again and stops again; one that could only begin past it stops
+                               too (section 7.9's What a base must hold)
 a tail over the cap            api refuses the base; a writer folds through the tip and publishes again; a base
                                appended past the cap forks every reader, as a bad base does
 a writer with no state at ft   a writer that started at the previous base holds its rows and StateAt from there;

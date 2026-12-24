@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The storage service (D-CORE-21's engine half, D-REPO-10; §5.4's storage component, §11.13.1's runs row; owner
 // decision 816): one store's service on one directory. It fills the local backend's ServiceHost, hands it to the
@@ -29,6 +29,11 @@
 //	          /evs/v1/store/ path, and every path no route names, is 404. A route's access says which classes of peer
 //	          reach it; the holder's own sidecar, in process, reaches every route, and each engine and the log still
 //	          judge it as they judge any caller. Authorization and Cookie are stripped: a held store reads no token
+//	ticks     the log's ticks are the holder's (storage_log_tick.go): the ends of recovery windows, and the ephemeral
+//	          admissions whose clients api shows gone (ClientsGone), jobs of the store's queue that each landed entry
+//	          and each opening schedule
+//	alone     a store its holder restored from an export with no other device left (storage_recover_alone.go) serves
+//	          that device alone until its log holds nobody else; one whose restore did not finish does not open
 //	second    a second store, while a migration runs, opens at StorageStoreDirectoryName(networkId, genesisSha256),
 //	          beside the current store at StorageStoreDirectoryName(networkId, nil), each with its own lock and state
 //	close     Close stops taking streams, lets each request in flight end, a push committing or failing by its head
@@ -55,6 +60,7 @@ import (
 	"sync/atomic"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A call on a closed service.
@@ -132,6 +138,7 @@ type StorageServiceTuning struct {
 	Metrics   *StorageMetricsSettings
 	Sequencer *ConfigSequencerSettings
 	LogRoutes *ConfigLogRouteSettings
+	LogTicks  *StorageLogTickSettings
 	// An export's limits (storage_export_manifest.go).
 	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
@@ -173,8 +180,14 @@ type StorageServiceArgs struct {
 	States AclContractStateSource
 	// Whether a state makes this store the network store; nil reads every store as an island (storage_peer.go).
 	NetworkStore func(state *ConfigState) bool
+	// This device's id, the only one an upload of its own log run is taken for when the store waits for its log after
+	// a restore (ConfigLogRouteSettings.HolderId). Nil takes none from inside the process.
+	HolderId func() Id
 	// The holder's own current designation and api's word on this joining client. Missing refuses.
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
+	// api's word on whether an ephemeral sidecar's clients are gone, which a reap asks (storage_log_tick.go); nil reaps
+	// none.
+	ClientsGone StorageLogClientsGone
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
 	// Where the tasks log a failed run; nil is the leg's default.
@@ -243,9 +256,12 @@ type StorageService struct {
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
 	logRoutes  *ConfigLogRoutes
-	host       *ServiceHost
-	evs        HttpEngine
-	gkm        HttpEngine
+	logTicks   *StorageLogTicks
+	// the lock-down of a store its holder restored alone (storage_recover_alone.go), nil for none
+	alone *storageAloneLock
+	host  *ServiceHost
+	evs   HttpEngine
+	gkm   HttpEngine
 
 	server   *http.Server
 	listener *storageStreamListener
@@ -293,7 +309,7 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 			return nil, errors.New("storage service: no disk and no state directory")
 		}
 		var err error
-		storageFs, err = NewStorageOsFs(args.StateDirectory + "/store")
+		storageFs, err = NewStorageOsFs(args.StateDirectory + "/" + storeTreeName)
 		if err != nil {
 			return nil, err
 		}
@@ -340,6 +356,11 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	var err error
 	self.backend, err = OpenStorageBackend(storageFs, self.directory, self.clock, backendSettings)
+	if err != nil {
+		return err
+	}
+	// before anything reads or serves the store: a half restored one fails the open
+	self.alone, err = openStorageAloneLock(self.ctx, self.backend, self.networkId, self.clock, args.Log)
 	if err != nil {
 		return err
 	}
@@ -443,12 +464,28 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	sequencerSettings.Clock = self.clock
 	sequencerSettings.Control = self.backend
-	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.hints.LogLanded})
+	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{
+		Landed: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
+			self.hints.LogLanded(ctx, networkId, pin, state, entry)
+			self.logTicks.Landed(ctx, networkId, pin, state, entry)
+			self.alone.settle(ctx, state)
+		},
+	})
+	self.logTicks = NewStorageLogTicks(self.ctx, &StorageLogTicksArgs{
+		Sequencer: self.sequencer, NetworkId: self.networkId, Tasks: self.tasks, Clock: self.clock,
+		ClientsGone: args.ClientsGone, Activates: self.alone.activates, Log: args.Log, Settings: tuning.LogTicks,
+	})
 	// the file header's hints: the store's tip, which no stream is open yet to hear as a hint
 	if tip, err := self.sequencer.Tip(self.ctx, self.networkId); err == nil && tip != nil {
 		self.hints.HintTeam(tip.GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
 	}
-	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
+	logRouteSettings := DefaultConfigLogRouteSettings()
+	if tuning.LogRoutes != nil {
+		copied := *tuning.LogRoutes
+		logRouteSettings = &copied
+	}
+	logRouteSettings.HolderId = args.HolderId
+	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, logRouteSettings)
 	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
 	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
@@ -466,6 +503,15 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 			return fmt.Errorf("storage service: resuming migrations: %w", err)
 		}
 	}
+	if self.alone.isOn() {
+		// the entry that ended the lock-down landed and a kill kept its record
+		state, err := self.sequencer.State(self.ctx, self.networkId)
+		if err != nil {
+			return fmt.Errorf("storage service: a restored store's log: %w", err)
+		}
+		self.alone.settle(self.ctx, state)
+	}
+	self.logTicks.Start()
 	self.startServer()
 	return nil
 }
@@ -563,6 +609,9 @@ func (self *StorageService) indexerCurrent() bool {
 func (self *StorageService) classify(peer *StoragePeer) (*StoragePeer, error) {
 	if !self.indexerCurrent() {
 		return nil, ErrStoragePeerRefused
+	}
+	if !self.alone.serves(peer) {
+		return nil, fmt.Errorf("%w: a restored store serves its holder alone", ErrStoragePeerRefused)
 	}
 	if peer == nil || peer.NetworkId != self.networkId {
 		return nil, fmt.Errorf("%w: another network's client", ErrStoragePeerRefused)

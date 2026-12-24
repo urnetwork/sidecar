@@ -223,6 +223,9 @@ type MailClientReceiverStatus struct {
 	Serving   bool
 	// The listen waits on this approval (§5.4), nil when it does not.
 	ApprovalId *Id
+	// The component runs and has nothing to work on yet, as right after its keychain opened. Problem names it, and nothing
+	// is wrong.
+	Starting bool
 	// Why the receiver does not run or serve, empty when it does. Names no host or key (I-13).
 	Problem string
 }
@@ -249,6 +252,9 @@ type MailClientStatus struct {
 	Receiver MailClientReceiverStatus
 	// This device's sender.
 	Sender MailClientSenderStatus
+	// The network's standing (GET /abuse/status), which says whether it may mail the internet and from when. Nil where
+	// it could not be read, on a paired device, and while mail is off.
+	Standing *AbuseStatus
 	// Whether a mail indexer stands for the network, and whether that could be told at all.
 	MailIndexer      bool
 	MailIndexerKnown bool
@@ -288,6 +294,8 @@ type MailClient struct {
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
 	imapHints *MonitorValue[uint64]
+	// the unsubscribe requests on their way (Unsubscribing)
+	unsubscribing *MonitorValue[MailUnsubscribing]
 	// held across one registration of the mailcfg reader's Lookups on its gate, so a reader the client no longer
 	// keeps never registers after the one that replaced it (registerConfigLookups); never taken with stateLock held
 	configLookupLock sync.Mutex
@@ -316,6 +324,12 @@ type MailClient struct {
 	views        map[Id]*MailView
 	// the messages agents have just read (mail_read_kept.go)
 	keptReads *mailKeptReads
+	// The drafts that this run attached a file to (mail_draft_file.go), nil for none.
+	draftAttached map[Id]bool
+	// held by the one read of a message as it was sent, or of a picture of one, that runs on this device (mail_sent.go)
+	sentTurn chan struct{}
+	// the loads of messages' pictures from the web, the oldest first (mail_sent_web.go)
+	sentLoads []mailSentLoading
 	// the search join of each mailbox's view, built at first use and made again when its view is (mail_search.go)
 	searchJoins map[Id]*MailSearchJoin
 	// the mailbox's store as IMAP sees it, by mailbox, built at first use over the binding (mail_imap_store.go)
@@ -362,6 +376,20 @@ type MailClient struct {
 	pairedWake any
 }
 
+// The unsubscribe requests this device sends (mail_unsubscribe.go).
+type MailUnsubscribing struct {
+	// on their way now
+	Running int
+	// ever begun by this client: one that ended between two looks is seen by it
+	Started uint64
+}
+
+// The unsubscribe requests on their way, and a channel that closes at the next change. One that waits to be tried again
+// is on no way.
+func (self *MailClient) Unsubscribing() (MailUnsubscribing, chan struct{}) {
+	return self.unsubscribing.Get()
+}
+
 // A client over args, bound to nothing yet.
 func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 	if args == nil || args.Store == nil {
@@ -379,19 +407,21 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log = NewNoopLogger()
 	}
 	return &MailClient{
-		networkId:  args.NetworkId,
-		sidecarId:  args.SidecarId,
-		store:      args.Store,
-		secrets:    args.Secrets,
-		settings:   settings,
-		clock:      clockOrReal(args.Clock),
-		log:        log,
-		imapHints:  NewMonitorValue(uint64(0)),
-		views:      map[Id]*MailView{},
-		keptReads:  newMailKeptReads(settings.AgentRead, args.Clock),
-		imapStores: map[Id]*MailImapStore{},
-		vaults:     map[Id]*MailVault{},
-		changed:    make(chan struct{}),
+		networkId:     args.NetworkId,
+		sidecarId:     args.SidecarId,
+		store:         args.Store,
+		secrets:       args.Secrets,
+		settings:      settings,
+		clock:         clockOrReal(args.Clock),
+		log:           log,
+		imapHints:     NewMonitorValue(uint64(0)),
+		unsubscribing: NewMonitorValue(MailUnsubscribing{}),
+		views:         map[Id]*MailView{},
+		keptReads:     newMailKeptReads(settings.AgentRead, args.Clock),
+		sentTurn:      make(chan struct{}, 1),
+		imapStores:    map[Id]*MailImapStore{},
+		vaults:        map[Id]*MailVault{},
+		changed:       make(chan struct{}),
 	}, nil
 }
 
@@ -475,6 +505,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		self.views = map[Id]*MailView{}
 		self.keptReads.close()
 		self.keptReads = newMailKeptReads(self.settings.AgentRead, self.clock)
+		self.endSentLoadsWithLock()
 		self.searchJoins = nil
 		self.imapStores = map[Id]*MailImapStore{}
 		self.vaults = map[Id]*MailVault{}
@@ -489,6 +520,14 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		// so a restart reconciles a reserved send with no caller alive
 		self.registerOutboxLookup(copied.Gate)
 	}
+}
+
+// Ends every load of pictures: they are of the mail this device had.
+func (self *MailClient) endSentLoadsWithLock() {
+	for _, load := range self.sentLoads {
+		load.end()
+	}
+	self.sentLoads = nil
 }
 
 // Wakes whoever waits on a change.
@@ -560,6 +599,7 @@ func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 			},
 			Gkm:       binding.Gkm,
 			SidecarId: self.sidecarId,
+			Store:     self.store,
 			Log:       self.log,
 		})
 	}
@@ -775,7 +815,8 @@ func (self *MailClient) setNetworkEnabled(enabled bool) {
 
 // Turns mail on for the network (see the file header's enable row): mailcfg, the member's mailbox and this device's
 // RepoAdmin of it, then POST /mail/enable. A step that cannot land refuses with its own error, and each resumes on the
-// next call: a creation is taken up again under its id, never filed twice (MailRepos). On Community a store with no
+// next call: a creation is taken up again under its id, never filed twice (MailRepos). Over another device's mailcfg
+// this device has no key of, mail that is off stays off (ErrMailConfigUnseated). On Community a store with no
 // mail repos makes none while mail reads enabled (ErrMailOnReceiver).
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
 	return self.enable(ctx, false)
@@ -795,14 +836,25 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := repos.MailConfigRepo(); !ok {
-		if !chosen {
-			if err := self.communityMayCreate(ctx, binding); err != nil {
-				return nil, err
-			}
-		}
-		if _, err := repos.EnsureMailConfig(ctx); err != nil {
+	if _, ok := repos.MailConfigRepo(); !ok && !chosen {
+		if err := self.communityMayCreate(ctx, binding); err != nil {
 			return nil, err
+		}
+	}
+	// also where the log names one: this device may have filed it and broken off before it had a key
+	mailConfigRepo, err := repos.EnsureMailConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if keyErr := repos.keyStands(ctx, mailConfigRepo.RepoId()); keyErr != nil {
+		// another device's mailcfg, which that device alone gives a key. Where mail is not on yet it may never have
+		// got one, and mail turned on over it would have addresses nobody can read
+		status, err := binding.Api.MailStatus(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if status == nil || !status.Enabled {
+			return nil, keyErr
 		}
 	}
 	memberId, ok := mailMemberOf(state, self.sidecarId)
@@ -1173,6 +1225,11 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 		}
 	}
 	status.Enabled = self.Enabled()
+	if status.Enabled && binding != nil && binding.Standing != nil {
+		if standing, err := binding.Standing(ctx); err == nil {
+			status.Standing = standing
+		}
+	}
 	// the prompt stands while no mail indexer is known to stand; where that cannot be told it is left out, never
 	// shown over an indexer that may stand
 	if status.Enabled && status.MailIndexerKnown && !status.MailIndexer {
@@ -1232,6 +1289,7 @@ func (self *MailClient) closeParts() {
 		self.repos = nil
 		self.views = map[Id]*MailView{}
 		self.keptReads.close()
+		self.endSentLoadsWithLock()
 		self.searchJoins = nil
 		self.imapStores = map[Id]*MailImapStore{}
 		self.vaults = map[Id]*MailVault{}

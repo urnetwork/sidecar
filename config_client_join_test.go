@@ -293,6 +293,69 @@ func TestConfigClientJoinsRowsOnlyThenStandsOnTheFullReread(t *testing.T) {
 	callbacksLock.Unlock()
 }
 
+// A joining device says what the log holds once it read it to its end, not while api serves less than a hint named, and no
+// more once the full pass stands.
+func TestAJoiningDeviceKnowsWhenItReadTheLogToItsEnd(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	world.joinedNetwork()
+	joiner := newTestConfigJoiner(false)
+	settings := DefaultConfigClientSettings()
+	settings.LogSettings, settings.Log = testConfigLogSettings(), NewNoopLogger()
+	read := make(chan struct{}, 1)
+	client, err := NewConfigClient(context.Background(), &ConfigClientArgs{
+		NetworkId: net.networkId, GenesisChain: bridge.GenesisChain(net.signedGenesis), Projection: world.projection,
+		Heads: newTestConfigKeyedHeads(world.heads, joiner), Store: world.store, Gkm: world.gkm, Joiner: joiner,
+		Clock: world.clock, Settings: settings,
+		joinRead: func() {
+			select {
+			case read <- struct{}{}:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	await := func(what string, is func(state *ConfigState) bool) {
+		t.Helper()
+		for !is(client.UnconfirmedState()) {
+			select {
+			case <-read:
+			case <-time.After(testConfigJoinTimeout):
+				t.Fatalf("waited until %s", what)
+			}
+		}
+	}
+	atTip := func(state *ConfigState) bool { return state != nil && proto.Equal(state.Pin(), net.log.Pin()) }
+	readNow := func(name string, reads bool) {
+		t.Helper()
+		if state, err := client.ReadUnconfirmedState(t.Context()); atTip(state) != reads || (err == nil) != reads {
+			t.Fatalf("%s: read %t, %v", name, state != nil, err)
+		}
+	}
+	await("the log is read", atTip)
+	// nothing is new, so the page is empty and names no tip
+	readNow("a read of a log that stands still", true)
+	if !atTip(client.UnconfirmedState()) {
+		t.Fatal("a second read of a log that stands still forgot the first one's state")
+	}
+	net.admitMember(net.owner, testConfigId("a later member"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	await("api is known to serve less", func(state *ConfigState) bool { return state == nil })
+	readNow("api serving less", false)
+	world.publish()
+	readNow("api serving the rest", true)
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	await("it serves the rest", atTip)
+	joiner.hold()
+	world.caughtUp(client)
+	if client.UnconfirmedState() != nil {
+		t.Fatal("the state no head confirmed outlived the full pass")
+	}
+}
+
 // A forged head at a base the rows-only pass applied: once the key is held the full pass meets it, a fork its start
 // meets, which the client holds and stops at as at a held log's fork (QD-1209), with head_alarm fork once. Nothing is
 // confirmed, a wait answers the fork, a follow after it opens no head again, and the rows-only log itself is not

@@ -1167,6 +1167,10 @@ func (self *evsPrefixJudge) foldPush(ctx context.Context, repo *EvsRepo, refId I
 			unit.Kind, unit.Version = EvsPrefixIgnoredRemove, change.Change.GetBaseEntryVersion()+1
 		case isDirectory:
 			unit.Kind, unit.Version = EvsPrefixIgnoredNames, folded.entry.GetVersion()
+		case change.Elided() && change.Change.GetBaseEntryVersion() == 0:
+			unit.Kind, unit.Version = EvsPrefixIgnoredCreate, change.elidedVersion(push)
+		case change.Elided():
+			unit.Kind, unit.Version = EvsPrefixIgnoredWrite, change.elidedVersion(push)
 		case change.Change.GetBaseEntryVersion() == 0:
 			unit.Kind, unit.Version = EvsPrefixIgnoredCreate, folded.entry.GetVersion()
 		default:

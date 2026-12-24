@@ -2,7 +2,7 @@
 
 // MCP-M8-01: §16.6's host table for apps on the approver tests' world (record_approval_decide_test.go): an app in local
 // mode signs others' requests by device and its own by presence; a remote-mode desktop app signs other sidecars' by
-// device and lists its daemon's own with no decision, refusing it whatever check it is given (D-SDK-9); an app host
+// device and approves its daemon's own on no word of the app's, whatever check it is given (D-SDK-9); an app host
 // lists a template with deny alone; a page Worker, a quick burner and a tagged sidecar list and sign nothing on any
 // host; an installed approver log stands in for the record's. Then the phone's approval part on a fake leaser: it
 // leases each approval log, raises approval_pending once for each request newly waiting, renews a lease at its age and
@@ -51,9 +51,10 @@ func TestApprovalHostChannelTable(t *testing.T) {
 	}
 }
 
-// A desktop app in remote mode signs other sidecars' requests by device after the app's confirmation, and lists its
-// daemon's own request with no decision, refusing it with or without a presence check, nothing filed (D-SDK-9); the
-// same request on the daemon's own host takes presence.
+// A desktop app in remote mode signs other sidecars' requests by device after the app's confirmation. Its daemon's own
+// request it approves on no word of the app's, with or without a presence check (D-SDK-9): here no policy is read, so no
+// unlock approves it either (record_approval_unlock_test.go has that), and the app can only withdraw it. The same
+// request on the daemon's own host takes presence.
 func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 	world := newTestApproverWorld(t)
 	identity := world.sidecar.currentIdentity()
@@ -70,7 +71,7 @@ func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 	for _, item := range items {
 		switch item.ApprovalId {
 		case own.ApprovalId():
-			if item.Render == nil || item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED || len(item.Decisions) != 0 {
+			if item.Render == nil || item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || item.Review != "" {
 				t.Errorf("the daemon's own request on the app: %+v", item)
 			}
 		case other.ApprovalId():
@@ -79,7 +80,6 @@ func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 			}
 		}
 	}
-	approve := &SidecarRequestDecision{Decision: SidecarDecisionApprove}
 	key, keyId := addTestPresenceKey(t, world.authority)
 	world.authority.stateLock.Lock()
 	world.authority.liveKeys[len(world.authority.liveKeys)-1].MemberId = world.memberId.Bytes()
@@ -87,22 +87,22 @@ func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 	seen := []byte{}
 	check := testPresenceCheck(t, key, keyId, &seen)
 	for _, given := range []SidecarPresenceCheck{nil, check} {
-		err := remote.Decide(t.Context(), own.ApprovalId(), approve, SidecarActConfirmed, given)
+		err := remote.Decide(t.Context(), own.ApprovalId(), testShownApproval(own), SidecarActConfirmed, given)
 		if !errors.Is(err, ErrApprovalRemoteOwnRequest) || !errors.Is(err, ErrSidecarApprovalNotEligible) {
 			t.Errorf("the app decided its daemon's own request: %v", err)
 		}
 	}
-	if err := remote.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalRemoteOwnRequest) {
-		t.Errorf("the app denied its daemon's own request: %v", err)
+	if err := remote.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: own.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
+		t.Errorf("the app withdrew its daemon's own request: %v", err)
 	}
-	if world.decisionCount() != 0 || len(seen) != 0 {
-		t.Fatalf("%d decisions filed, presence asked over %d bytes", world.decisionCount(), len(seen))
+	if world.decisionCount() != 0 || len(world.log.cancels) != 1 || len(seen) != 0 {
+		t.Fatalf("%d decisions and %d cancels filed, presence asked over %d bytes", world.decisionCount(), len(world.log.cancels), len(seen))
 	}
 	// an unconfirmed call signs nothing on the app's path either
-	if err := remote.Decide(t.Context(), other.ApprovalId(), approve, SidecarActUnconfirmed, nil); !errors.Is(err, ErrSidecarActMode) {
+	if err := remote.Decide(t.Context(), other.ApprovalId(), testShownApproval(other), SidecarActUnconfirmed, nil); !errors.Is(err, ErrSidecarActMode) {
 		t.Errorf("an unconfirmed decision: %v", err)
 	}
-	if err := remote.Decide(t.Context(), other.ApprovalId(), approve, SidecarActConfirmed, nil); err != nil {
+	if err := remote.Decide(t.Context(), other.ApprovalId(), testShownApproval(other), SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	decision := world.lastDecision()
@@ -113,7 +113,7 @@ func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 		t.Errorf("the app's decision does not verify under the daemon's identity key: %v", err)
 	}
 	// twin: the daemon's own host signs the same own request by presence
-	if err := world.approver.Decide(t.Context(), own.ApprovalId(), approve, SidecarActConfirmed, check); err != nil {
+	if err := world.approver.Decide(t.Context(), own.ApprovalId(), testShownApproval(own), SidecarActConfirmed, check); err != nil {
 		t.Fatal(err)
 	}
 	if channel := world.lastDecision().Decision.GetChannel(); channel != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) {
@@ -130,14 +130,13 @@ func TestLocalAppSignsOwnByPresenceOthersByDevice(t *testing.T) {
 	local := world.approver.ForHost(ApprovalHostAppLocal)
 	own := world.put(identity.SidecarId, testApproverDnsSet(t, "198.51.100.7"), "")
 	other := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
-	approve := &SidecarRequestDecision{Decision: SidecarDecisionApprove}
 	refused := func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
 		return nil, errors.New("the person said no")
 	}
-	if err := local.Decide(t.Context(), own.ApprovalId(), approve, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalOwnRequest) {
+	if err := local.Decide(t.Context(), own.ApprovalId(), testShownApproval(own), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalOwnRequest) {
 		t.Errorf("its own request with no presence signer: %v", err)
 	}
-	if err := local.Decide(t.Context(), own.ApprovalId(), approve, SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
+	if err := local.Decide(t.Context(), own.ApprovalId(), testShownApproval(own), SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
 		t.Errorf("its own request on a refused check: %v", err)
 	}
 	if world.decisionCount() != 0 {
@@ -149,7 +148,7 @@ func TestLocalAppSignsOwnByPresenceOthersByDevice(t *testing.T) {
 	row := proto.Clone(world.authority.liveKeys[len(world.authority.liveKeys)-1]).(*bridge.KeyRow)
 	world.authority.stateLock.Unlock()
 	seen := []byte{}
-	if err := local.Decide(t.Context(), own.ApprovalId(), approve, SidecarActConfirmed, testPresenceCheck(t, key, keyId, &seen)); err != nil {
+	if err := local.Decide(t.Context(), own.ApprovalId(), testShownApproval(own), SidecarActConfirmed, testPresenceCheck(t, key, keyId, &seen)); err != nil {
 		t.Fatal(err)
 	}
 	decision := world.lastDecision()
@@ -170,7 +169,7 @@ func TestLocalAppSignsOwnByPresenceOthersByDevice(t *testing.T) {
 	if want := bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root); !bytes.Equal(seen, want) {
 		t.Errorf("the check saw %x, not the decision's act of one", seen)
 	}
-	if err := local.Decide(t.Context(), other.ApprovalId(), approve, SidecarActConfirmed, nil); err != nil {
+	if err := local.Decide(t.Context(), other.ApprovalId(), testShownApproval(other), SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if channel := world.lastDecision().Decision.GetChannel(); channel != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE) {
@@ -198,7 +197,7 @@ func TestAppHostTemplateTakesDenyAlone(t *testing.T) {
 			t.Fatalf("host %d lists %+v, %v", host, items, err)
 		}
 		for _, uses := range []uint32{0, 2} {
-			err := approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Uses: uses}, SidecarActConfirmed, nil)
+			err := approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex(), Uses: uses}, SidecarActConfirmed, nil)
 			if !errors.Is(err, ErrSidecarApprovalDecision) {
 				t.Errorf("host %d approved a template with uses %d: %v", host, uses, err)
 			}
@@ -207,11 +206,11 @@ func TestAppHostTemplateTakesDenyAlone(t *testing.T) {
 	if world.decisionCount() != 0 {
 		t.Fatalf("%d decisions filed", world.decisionCount())
 	}
-	if err := world.approver.ForHost(ApprovalHostAppLocal).Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.ForHost(ApprovalHostAppLocal).Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	// twin: the daemon's host approves it with uses
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Uses: 2}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex(), Uses: 2}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if uses := world.lastDecision().Decision.GetUses(); uses != 2 {
@@ -247,7 +246,7 @@ func TestNoAppHostOfANonCapableDeviceSigns(t *testing.T) {
 			if items, err := approver.Pending(t.Context()); err != nil || len(items) != 0 {
 				t.Errorf("%s on host %d lists %d, %v", device.name, host, len(items), err)
 			}
-			if err := approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+			if err := approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalNotEligible) {
 				t.Errorf("%s on host %d decided: %v", device.name, host, err)
 			}
 		}

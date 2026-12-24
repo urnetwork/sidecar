@@ -211,7 +211,10 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 			pass.AdminSet = append(pass.AdminSet, memberId)
 			continue
 		}
-		_, err = self.sidecar.signMemberRevoke(ctx, memberId, nil)
+		var plan *MemberRevokePlan
+		if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
+			_, err = self.sidecar.signMemberRevoke(ctx, plan, nil)
+		}
 		switch {
 		case errors.Is(err, ErrSidecarActPresence):
 			pass.PresenceNeeded = true
