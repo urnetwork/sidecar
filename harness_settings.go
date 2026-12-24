@@ -521,6 +521,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
 		Threads:                 DefaultThreadSettings(),
+		Kept:                    DefaultHarnessKeptSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
 		LongWaitThreshold:       2 * time.Minute,
