@@ -888,8 +888,15 @@ func TestContentGuardWhileANetworksKeysAreLost(t *testing.T) {
 // A daemon that hosts no network, as the one the first network is started or recovered on, knows an agent's shell by its
 // harness program's name: every method that is the person's alone, each that takes a confirmation among them, is refused
 // to it before its handler runs, and the person in their own terminal reaches each. A harness under another name passes,
-// which is why the names are a stopgap.
+// which is why the names are a stopgap. A network that has no store keeps no runs either, and changes none of it.
 func TestContentGuardWithNoNetworkHosted(t *testing.T) {
+	for _, storeless := range []bool{false, true} {
+		testContentGuardByNames(t, storeless)
+	}
+}
+
+func testContentGuardByNames(t *testing.T, storeless bool) {
+	t.Helper()
 	table := testProcessTable{}
 	table.add(10, 1, 100, "zsh")
 	table.add(20, 10, 200, "claude")
@@ -900,6 +907,11 @@ func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 	table.add(70, 60, 700, "ur")
 	daemon := newDispatchTestDaemon(t)
 	daemon.settings.Ingest.Processes = table
+	if storeless {
+		if err := daemon.AddSidecar(NewId(), &Sidecar{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ran := map[string]int{}
 	names := []string{}
 	for name, rule := range daemonMethodRules {

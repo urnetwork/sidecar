@@ -175,7 +175,7 @@ func TestUrIdGroupCommandsAreConfirmedOnTheTerminal(t *testing.T) {
 	}
 	for _, method := range urIdMethods(target) {
 		switch method.Name {
-		case urMethodIdGroupCreate, urMethodIdGroupAdd, urMethodIdGroupRemove:
+		case urMethodIdGroupCreate, urMethodIdGroupAdd, urMethodIdGroupRemove, urMethodIdRemove:
 			if !method.Confirm {
 				t.Errorf("%s runs unconfirmed", method.Name)
 			}
