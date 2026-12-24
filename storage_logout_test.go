@@ -539,6 +539,46 @@ func TestAnEraseCutShortNeverHidesKeptStorage(t *testing.T) {
 	}
 }
 
+// A host's file system that lists none of its stores, as a browser's whose private files can't be read just now.
+type testUnlistedStores struct {
+	StorageFs
+	t *testing.T
+}
+
+func (self *testUnlistedStores) StorageRoots() ([]string, error) {
+	return nil, nil
+}
+
+func (self *testUnlistedStores) RemoveStorageRoot(directory string) error {
+	self.t.Errorf("%s was removed", directory)
+	return nil
+}
+
+// A store that is open here is here, whatever the listing says: none is said only once none is open either.
+func TestASignOutCantTakeAnOpenStoreThatIsntListed(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	component.fs = &testUnlistedStores{StorageFs: component.fs, t: t}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.Service() == nil {
+		t.Fatal("the island did not open")
+	}
+	if held, err := component.logoutStorage(t.Context(), testNetworkId); err != nil || held.State != SidecarLogoutStorageUnknown {
+		t.Fatalf("an open store that isn't listed: %+v, %v", held, err)
+	}
+	component.Locked()
+	if held, err := component.logoutStorage(t.Context(), testNetworkId); err != nil || held.State != SidecarLogoutStorageNone {
+		t.Fatalf("no store listed and none open: %+v, %v", held, err)
+	}
+}
+
 // Stores on a file system of the host's own, as a browser's: a start of the instance can't reach them, and the first
 // Sidecar there removes the ones that were going. It touches none that is kept, none of a network this device is still
 // in or waits to join again, and none that nothing was said of.
