@@ -400,7 +400,11 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		return nil, err
 	}
 	harness.hosts = sidecar.nativeHarnessHosts(harness)
-	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
+	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx,
+		isRevoked: sidecar.isDeviceRevoked}
+	if models, err := sidecar.models(); err == nil {
+		harness.sessionClaims.silence = models.silence
+	}
 	if hasObserver {
 		observed.bind(harness)
 	}
@@ -445,13 +449,14 @@ func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
 		return nil
 	}
 	name := func(id Id) string { return workspaceOwnerName(document.InstanceId, id) }
-	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, former: map[string]bool{}, erased: map[string]bool{}}
+	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, kept: map[string]bool{}, erased: map[string]bool{}}
 	for _, record := range document.NetworkRecords {
 		owners.networks[name(record.NetworkId)] = true
 	}
 	for _, retained := range document.RetainedNetworks {
-		// its sessions come back with it where the person takes the start over back
+		// its sessions come back with it where the person takes the start over back, after the new device's login too
 		owners.networks[name(retained.NetworkId)] = true
+		owners.kept[name(retained.OldSidecarId)] = true
 	}
 	if networkId := self.enrolledNetworkId(); networkId != nil {
 		owners.owner.Network, owners.owner.Device = name(*networkId), document.workspaceDevice(*networkId)
@@ -461,9 +466,6 @@ func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
 	workspaces, err := self.instance.workspacesDocument()
 	if err != nil {
 		self.log.Warningf("[harness]what was signed out of here doesn't read: %v", err)
-	}
-	for _, former := range workspaces.Former {
-		owners.former[former] = true
 	}
 	for _, erased := range workspaces.Erased {
 		owners.erased[erased] = true
@@ -564,6 +566,7 @@ type HarnessComponent struct {
 
 var _ SidecarComponent = (*HarnessComponent)(nil)
 var _ SidecarActiveComponent = (*HarnessComponent)(nil)
+var _ SidecarWorkingComponent = (*HarnessComponent)(nil)
 
 // harness.
 func (self *HarnessComponent) Name() string {
@@ -582,6 +585,11 @@ func (self *HarnessComponent) Close() {
 // Whether the Harness holds an open run.
 func (self *HarnessComponent) Active() bool {
 	return self.harness.Active()
+}
+
+// See SidecarWorkingComponent.
+func (self *HarnessComponent) Working() bool {
+	return self.harness.Working()
 }
 
 // The person's thread store as the Harness reaches it on a Sidecar (DESIGN-COMPUTE §36.5): one store over the record,

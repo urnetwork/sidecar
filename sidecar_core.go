@@ -110,6 +110,13 @@ func (self *Sidecar) Busy() bool {
 	return sidecarIndexerBusy != nil && sidecarIndexerBusy(self)
 }
 
+// Whether something here is at work that the end of the process would cut short, an agent's turn: what an app asks before
+// it quits. Mail that serves, and a session that only stands open, are none.
+func (self *Sidecar) Working() bool {
+	leg, ok := self.leg.(interface{ componentsWorking() bool })
+	return ok && leg.componentsWorking()
+}
+
 // Asks the run loop to look again. Never blocks.
 func (self *Sidecar) wake() {
 	self.wakes.Update(func(count uint64) uint64 {
@@ -190,6 +197,26 @@ func (self *Sidecar) WaitSettled(ctx context.Context) error {
 			return ErrSidecarClosed
 		case <-passed:
 		case <-instanceChanged:
+		}
+	}
+}
+
+// Waits until this Sidecar holds its identity and answers it: at once where it does, at the unlock where its keychain
+// was locked as it started, and once an enrollment or a pairing has landed. A part of a host that needs the identity
+// waits here, whichever of these comes first. ErrSidecarClosed once the Sidecar has closed.
+func (self *Sidecar) AwaitIdentity(ctx context.Context) (*SidecarIdentity, error) {
+	for {
+		// before the identity is read, so the pass that brings it is not missed
+		_, passed := self.passes.Get()
+		if identity := self.Identity(); identity != nil {
+			return identity, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.done:
+			return nil, ErrSidecarClosed
+		case <-passed:
 		}
 	}
 }
@@ -581,6 +608,11 @@ func (self *Sidecar) Close() {
 	if self.cancel != nil {
 		self.cancel()
 	}
+}
+
+// Whether Close was called: the Sidecar runs nothing any more, and its host opens another one for the network.
+func (self *Sidecar) Closed() bool {
+	return self.isClosed()
 }
 
 // Gives open runs a chance to release their claims while still enrolled,

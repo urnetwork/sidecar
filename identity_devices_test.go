@@ -288,7 +288,9 @@ func TestDevicesListsThisMembersSidecars(t *testing.T) {
 	world.admit(parkedId, world.memberId, 9)
 	world.editRow(parkedId, func(row *bridge.SidecarRow) { row.ParkedAt = 30 })
 	world.admit(revokedId, world.memberId, 10)
-	world.editRow(revokedId, func(row *bridge.SidecarRow) { row.RevokedAt = 31 })
+	world.editRow(revokedId, func(row *bridge.SidecarRow) {
+		row.RevokedAt, row.RevokeReason = 31, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST
+	})
 	world.admit(suspendedId, world.memberId, 11)
 	world.authority.edit(func() { world.authority.suspended[suspendedId] = true })
 	world.admit(workerId, world.memberId, 12)
@@ -330,6 +332,20 @@ func TestDevicesListsThisMembersSidecars(t *testing.T) {
 		}
 		if device.CanApprove != (device.SidecarId == world.selfId) {
 			t.Errorf("device %s answers approvals: %+v", device.SidecarId, device)
+		}
+		if (device.RevokeReason == DeviceRevokeLost) != (device.SidecarId == revokedId) || device.SidecarId != revokedId && device.RevokeReason != "" {
+			t.Errorf("why device %s was revoked: %+v", device.SidecarId, device)
+		}
+	}
+	for reason, expected := range map[bridge.SidecarRevokeReason]string{
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:     "removed",
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE:  "compromise",
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:    "unpaired",
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:      "reaped",
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNSPECIFIED: "",
+	} {
+		if name := memberDeviceRevokeReason(&bridge.SidecarRow{RevokedAt: 3, RevokeReason: reason}); name != expected {
+			t.Errorf("%v is %q", reason, name)
 		}
 	}
 

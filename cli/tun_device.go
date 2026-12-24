@@ -187,6 +187,10 @@ type urTunSettings struct {
 	SyncDelay time.Duration
 	// How long after a sync that failed the tun syncs again: 5 s.
 	SyncRetryInterval time.Duration
+	// How long after a build of a network's bridge that failed as its follower stood the next one comes: 5 s, each wait
+	// twice the one before, up to 5 min.
+	FollowRetryInterval    time.Duration
+	FollowRetryMaxInterval time.Duration
 	// How often the local addresses are read again whatever the platform reports: 30 s, for a resolver file that
 	// changed with no address or route.
 	LocalPollInterval time.Duration
@@ -243,6 +247,8 @@ func defaultUrTunSettings() *urTunSettings {
 		SendTimeout:             5 * time.Second,
 		SyncDelay:               100 * time.Millisecond,
 		SyncRetryInterval:       5 * time.Second,
+		FollowRetryInterval:     5 * time.Second,
+		FollowRetryMaxInterval:  5 * time.Minute,
 		LocalPollInterval:       30 * time.Second,
 		LocalDelay:              250 * time.Millisecond,
 		RouteMetric:             0,

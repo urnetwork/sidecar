@@ -51,6 +51,12 @@ type SidecarNetworkRecord struct {
 	MemberId Id `json:"member_id,omitzero"`
 }
 
+// Whether every id of an enrollment is set, and its data reads as one.
+func (self SidecarNetworkRecord) valid() bool {
+	return self.NetworkId != (Id{}) && self.ClientId != (Id{}) && self.SidecarId != (Id{}) &&
+		self.ConnectInstanceId != (Id{}) && self.validEnrollment()
+}
+
 // Zero generation and an absent parent are the encodings of older records.
 func (self SidecarNetworkRecord) validEnrollment() bool {
 	return 0 <= self.Generation && (self.Child || self.ParentClientId == (Id{}))
@@ -94,6 +100,9 @@ type sidecarStateDocument struct {
 	PassAttemptMillis []int64 `json:"pass_attempt_millis,omitempty"`
 	// Sealed network trees held apart from live keychains after the person confirmed a loss.
 	RetainedNetworks []sidecarRetainedNetwork `json:"retained_networks,omitempty"`
+	// Every U up to this generation was lost and the person gave it up, so a file that names one reads as its network's
+	// loss (keys_lost.go). Zero while none is.
+	LostUnlockGeneration uint64 `json:"lost_unlock_generation,omitempty"`
 	// The networks whose files may be behind their logs or their documents' changes (state_document.go).
 	LoggedNetworkIds []Id `json:"logged_network_ids,omitempty"`
 	// The networks of deleted accounts this instance is erasing, none of them in NetworkRecords (identity_erase.go).
@@ -115,8 +124,13 @@ func (self *sidecarStateDocument) setLogged(networkIds []Id) {
 	}
 }
 
+// Where the trees of old devices are kept, beside the live ones.
+const startOverTreeName = "retained-net"
+
 // The receipt of a confirmed start over, written before the old device's files move and named after the person whose they
-// are. A retained tree is eligible for removal only when the new enrollment commits its own network record.
+// are. A network has one for each start over that still stands, oldest first, and only the newest may wait for its new
+// device. The tree stays until the network's log shows the device in place admitted, or the person takes the start over
+// back (identity_start_over_back.go).
 type sidecarRetainedNetwork struct {
 	NetworkId            Id    `json:"network_id"`
 	OldSidecarId         Id    `json:"old_sidecar_id"`
@@ -124,6 +138,29 @@ type sidecarRetainedNetwork struct {
 	ReplacementCommitted bool  `json:"replacement_committed,omitempty"`
 	// Who confirmed it, and so who may enroll the new device. Older receipts omit it, and nobody finishes those.
 	MemberId Id `json:"member_id,omitzero"`
+	// The record the start over took out, which taking it back puts in again. Older receipts omit it, and the opened
+	// keychain says it then.
+	Record SidecarNetworkRecord `json:"record,omitzero"`
+	// The person took this start over back, and the tree is on its way to its live place. Wrap is its keychain.wrap under
+	// the U in use, sealed as in its own file. From here no key is needed to finish.
+	Returning bool   `json:"returning,omitempty"`
+	Wrap      []byte `json:"wrap,omitempty"`
+}
+
+// The retained path depends only on the network and old device ids. Store always addresses the live tree.
+func (self sidecarRetainedNetwork) path() string {
+	return startOverTreeName + "/" + self.NetworkId.String() + "/" + self.OldSidecarId.String()
+}
+
+// Whether the receipt reads as one this format writes, apart from the others.
+func (self sidecarRetainedNetwork) valid() bool {
+	if self.NetworkId == (Id{}) || self.OldSidecarId == (Id{}) || self.Returning != (len(self.Wrap) != 0) {
+		return false
+	}
+	if self.Record == (SidecarNetworkRecord{}) {
+		return true
+	}
+	return self.Record.valid() && self.Record.NetworkId == self.NetworkId && self.Record.SidecarId == self.OldSidecarId
 }
 
 // A copy sharing nothing a later edit changes.
@@ -144,9 +181,26 @@ func (self *sidecarStateDocument) awaitsNewDevice(networkId Id) bool {
 	return i >= 0 && !self.RetainedNetworks[i].ReplacementCommitted && !self.recordsNetwork(networkId)
 }
 
-// The receipt for networkId, if its retained tree still needs a replacement or cleanup.
+// The newest receipt for networkId, -1 for none.
 func (self *sidecarStateDocument) retainedNetworkIndex(networkId Id) int {
+	for i := len(self.RetainedNetworks) - 1; 0 <= i; i -= 1 {
+		if self.RetainedNetworks[i].NetworkId == networkId {
+			return i
+		}
+	}
+	return -1
+}
+
+// The receipt of networkId's oldSidecarId, -1 for none.
+func (self *sidecarStateDocument) retainedDeviceIndex(networkId Id, oldSidecarId Id) int {
 	return slices.IndexFunc(self.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
+		return retained.NetworkId == networkId && retained.OldSidecarId == oldSidecarId
+	})
+}
+
+// Takes out every receipt of networkId.
+func (self *sidecarStateDocument) dropRetained(networkId Id) {
+	self.RetainedNetworks = slices.DeleteFunc(self.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
 		return retained.NetworkId == networkId
 	})
 }
@@ -202,8 +256,7 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 	}
 	networkIdSidecarIds := map[Id]Id{}
 	for _, record := range document.NetworkRecords {
-		if record.NetworkId == (Id{}) || record.ClientId == (Id{}) || record.SidecarId == (Id{}) ||
-			record.ConnectInstanceId == (Id{}) || networkIdSidecarIds[record.NetworkId] != (Id{}) || !record.validEnrollment() {
+		if !record.valid() || networkIdSidecarIds[record.NetworkId] != (Id{}) {
 			return nil, errStateJsonFormat
 		}
 		networkIdSidecarIds[record.NetworkId] = record.SidecarId
@@ -215,15 +268,26 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 		}
 		erasingNetworkIds[erasing.NetworkId] = true
 	}
-	retainedNetworkIds := map[Id]bool{}
-	for _, retained := range document.RetainedNetworks {
-		// beside a record, a receipt with no replacement is the start over of that record's own device, still moving
-		sidecarId, recorded := networkIdSidecarIds[retained.NetworkId]
-		if retained.NetworkId == (Id{}) || retained.OldSidecarId == (Id{}) || retainedNetworkIds[retained.NetworkId] ||
-			(!retained.ReplacementCommitted && recorded && sidecarId != retained.OldSidecarId) {
+	for i, retained := range document.RetainedNetworks {
+		if !retained.valid() || document.retainedDeviceIndex(retained.NetworkId, retained.OldSidecarId) != i {
 			return nil, errStateJsonFormat
 		}
-		retainedNetworkIds[retained.NetworkId] = true
+		sidecarId, recorded := networkIdSidecarIds[retained.NetworkId]
+		newest := document.retainedNetworkIndex(retained.NetworkId) == i
+		reads := false
+		switch {
+		case retained.Returning:
+			// its own record stands again
+			reads = !retained.ReplacementCommitted && sidecarId == retained.OldSidecarId
+		case retained.ReplacementCommitted:
+			reads = sidecarId != retained.OldSidecarId
+		default:
+			// the newest waits for its new device, or beside its own device's record is still moving
+			reads = newest && (!recorded || sidecarId == retained.OldSidecarId)
+		}
+		if !reads {
+			return nil, errStateJsonFormat
+		}
 	}
 	return document, nil
 }

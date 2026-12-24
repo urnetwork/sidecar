@@ -271,7 +271,7 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if expected != head.entryId {
 		return nil, nil, ErrProgramStandingHistoryUnproved
 	}
-	outcome, err := view.history.permitted(recordIdOf(body.GetProgramId()), now, settings.ScheduleRunDayMaxCount)
+	outcome, err := view.history.permitted(recordIdOf(body.GetProgramId()), now, settings.ScheduleRunDayMaxCount, self.interrupted)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -290,7 +290,12 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 			result.RunId = NewId()
 		}
 	}
+	if result.RunId != (Id{}) {
+		// before its claim can be read: a claim that isn't among them ended with its process
+		self.Standing.runs.begin(result.RunId)
+	}
 	if err := view.write(ctx, head, result); err != nil {
+		self.Standing.runs.end(result.RunId)
 		return nil, nil, err
 	}
 	return result, activation, nil
@@ -407,6 +412,9 @@ func (self *ProgramScheduler) runDue(ctx context.Context, scheduleId Id, woke ti
 	if self == nil || self.Standing == nil || self.Eligible == nil || self.Decision == nil || self.Run == nil || scheduleId == (Id{}) {
 		return nil, ErrProgramScheduleRefused
 	}
+	if err := self.settleInterrupted(ctx, scheduleId); err != nil {
+		return nil, err
+	}
 	expected, err := self.prepare(ctx, scheduleId)
 	if err != nil {
 		return nil, err
@@ -415,6 +423,7 @@ func (self *ProgramScheduler) runDue(ctx context.Context, scheduleId Id, woke ti
 	if err != nil || result.Outcome != ProgramScheduleRunning {
 		return result, err
 	}
+	defer self.Standing.runs.end(result.RunId)
 	start, err := self.checked(ctx, scheduleId, result, activation)
 	if err == nil {
 		origin := start.origin()

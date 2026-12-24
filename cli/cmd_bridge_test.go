@@ -29,7 +29,7 @@ func (self *testUrBridgeDaemon) method(name string, confirm bool, answer func(ca
 			callCount := func() int {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
-				self.params = append(self.params, call.Params)
+				self.params = append(self.params, append(json.RawMessage{}, call.Params...))
 				self.confirmed = append(self.confirmed, call.Confirmed)
 				return len(self.params)
 			}()

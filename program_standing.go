@@ -261,6 +261,7 @@ type ProgramStanding struct {
 	// Nil until compatible readers and a real seller contract exist.
 	timing           programTimingSource
 	changes          programScheduleChanges
+	runs             programScheduleRuns
 	notices          CallbackList[func()]
 	schedules        *ProgramSchedules
 	reviewers        programReviewers
