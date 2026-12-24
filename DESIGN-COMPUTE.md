@@ -12928,6 +12928,9 @@ expires   with its approval request's not_after (DESIGN §16.8), or after 24 hou
           its Drop the withdrawal (§36.7)
 own model a disclosure the agent's own model needs holds that agent alone, which has nothing to run on;
           every other agent of the run goes on
+stopped   Stop takes back what the stopped agents still ask approval for, as a Drop does (§36.13), and a
+          support message they wrote that still waits for approval becomes "not sent" (built, not joined yet,
+          2026-12-24)
 never     nothing runs before its approval, as today; a parked call is evidence for no other approval; its
           result keeps the trust it would have had, a tainting result tainting the run
 off       for a model the bench turned parked results off for (34.12), the agent waits on approval_pending
@@ -14506,7 +14509,11 @@ pulls     Drop leaves a pull request open on its host; the sheet offers "Close t
           outward action that asks, as a connection's write does (§25.10); with no connection, the sheet says
           to close it on the host
 leftovers dropping a later list or a job's result discards it; dropping a parked call withdraws it, its
-          request canceled (DESIGN §16.8's ApprovalCancel)
+          requests canceled (DESIGN §16.6, §16.8's ApprovalCancel): each request the call waited on. The
+          thread names them, so a Drop takes them back also after a restart, which ended the wait and not the
+          request. The thread of a tainted run is dropped like any other, since a Drop only takes away, and
+          only what that thread's own agent asked in that run. A request that another waiting call shares
+          stays (built, not joined yet, 2026-12-24)
 draft     dropping a draft of `open`'s editor discards it, kept 30 days for Restore as every drop is (§39.16)
 ```
 
