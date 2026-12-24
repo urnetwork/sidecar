@@ -44,10 +44,11 @@ func TestApprovalPageWorded(t *testing.T) {
 				said = append(said, value.Text, strconv.FormatInt(value.Number, 10))
 			}
 		}
-		device := slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview}, render.Kind)
+		device := slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview, SidecarActionGitRepositoryUse,
+			SidecarActionGitPush}, render.Kind)
 		for _, field := range render.Fields {
 			if device && (field.Name == "device_action.title" || field.Name == "device_action.target" || strings.HasPrefix(field.Name, "device_action.lines[")) {
-				// English around values, which TestApprovalLinesOfDeviceActions finds on the body's lines
+				// English around values, which TestApprovalLinesOfDeviceActions and TestApprovalLinesOfGitHosts find on the body's lines
 				continue
 			}
 			if field.Name == "uses" && field.Value == strconv.Itoa(int(page.Uses)) {
