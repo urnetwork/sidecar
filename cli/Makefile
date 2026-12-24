@@ -19,8 +19,9 @@ ENGINE_TARGETS ?= darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 # <directory>/go-apps, a folder that isn't there yet, which the phones' apps and ur.io take go-tool.wasm and the library
 # from. Then it lands the compiler at <directory>/<os>/<arch>/ur-go-tool, .exe on windows, beside that target's ur, and
 # the library at <directory>/ur-go-library.zip, the same file for every target: a release has both beside ur, the tool
-# signed as ur-engine is. All of it comes from the pinned Go release and ur/ and is held to toolchain.sum. The root
-# module is above this one in development and in v2026/ beside it on a release branch (§4.9).
+# signed as ur-engine is. The folder also has go-build.wasm, the driver as a program for ur.io (cmd/goappbuild). All of it
+# comes from the pinned Go release, ur/ and goapp/, and what is Go's own is held to toolchain.sum. The root module is
+# above this one in development and in v2026/ beside it on a release branch (§4.9).
 GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
 comma := ,
 empty :=
@@ -48,6 +49,7 @@ engine:
 
 go-apps:
 	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain build \
-		-native "$(subst $(space),$(comma),$(strip $(TARGETS)))" -bridge ur -out "$(abspath $(OUT))/go-apps"
+		-native "$(subst $(space),$(comma),$(strip $(TARGETS)))" -bridge ur -driver cmd/goappbuild \
+		-out "$(abspath $(OUT))/go-apps"
 	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain pack \
 		-toolchain "$(abspath $(OUT))/go-apps" -out "$(abspath $(OUT))"
