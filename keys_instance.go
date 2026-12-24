@@ -443,6 +443,10 @@ func (self *SidecarInstance) commitCheckedNetworkRecord(record SidecarNetworkRec
 				if other.NetworkId == record.NetworkId && other.ReplaceRequired && !replace {
 					return ErrSidecarRestored
 				}
+				if other.NetworkId == record.NetworkId && other.SidecarId == record.SidecarId {
+					// the same device's next generation goes on in its own storage
+					record.StorePlaceId = other.StorePlaceId
+				}
 			}
 			if hash := stateMachineIdHash(document.InstanceId, self.machineId); hash != "" {
 				document.MachineIdHash = hash

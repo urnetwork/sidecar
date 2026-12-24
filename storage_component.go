@@ -402,6 +402,10 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if err != nil {
 		return err
 	}
+	placeId, err := self.openingPlace(context.Background(), networkId, network)
+	if err != nil {
+		return err
+	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
 	stateDirectory := ""
@@ -422,6 +426,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}()
 	service, err := OpenStorageService(&StorageServiceArgs{
 		NetworkId:        networkId,
+		PlaceId:          placeId,
 		Fs:               self.fs,
 		StateDirectory:   stateDirectory,
 		Engines:          engines,

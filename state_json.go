@@ -238,6 +238,29 @@ func (self *sidecarStateDocument) retainedDeviceIds(networkId Id) []Id {
 	return oldSidecarIds
 }
 
+// The places under store/ that networkId's devices here have (storePlaceName), the device in place's first and then the old
+// ones' that start overs keep, newest first, each place once.
+func (self *sidecarStateDocument) storePlaceIds(networkId Id) []Id {
+	placeIds := []Id{}
+	add := func(placeId Id) {
+		if !slices.Contains(placeIds, placeId) {
+			placeIds = append(placeIds, placeId)
+		}
+	}
+	for _, record := range self.NetworkRecords {
+		if record.NetworkId == networkId {
+			add(record.StorePlaceId)
+		}
+	}
+	for _, retained := range slices.Backward(self.RetainedNetworks) {
+		if retained.NetworkId == networkId {
+			// a receipt without its record is from before a storage had another place than the first
+			add(retained.Record.StorePlaceId)
+		}
+	}
+	return placeIds
+}
+
 // Takes out every receipt of networkId.
 func (self *sidecarStateDocument) dropRetained(networkId Id) {
 	self.RetainedNetworks = slices.DeleteFunc(self.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
