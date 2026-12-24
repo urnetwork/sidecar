@@ -72,7 +72,8 @@ func TestGitHostOwnConnection(t *testing.T) {
 		t.Errorf("%d own windows left", own.openCount)
 	}
 
-	// their word for one port is none for another
+	// their word for one port is none for another; what the first host sent makes the run ask about any other
+	world.run.tainted = false
 	world.authority.access.Repositories[0].Address.Port = 222
 	world.authority.access.Hosts = append(world.authority.access.Hosts, &GitHostConfirmed{HostName: "git.own.example:222", Pins: row.Pins})
 	if session, err := world.open("ssh://git@git.own.example:222/srv/app.git"); session != nil || !errors.Is(err, ErrGitHostPort) || len(own.owned) != 1 {

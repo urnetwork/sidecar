@@ -95,7 +95,13 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 		t.Error("a folder went that comes back with the network")
 	}
 
-	enrollTestNetwork(t, reopened, testNetworkId)
+	if _, err := reopened.createKeychain(testNetworkId); err != nil {
+		t.Fatal(err)
+	}
+	record := SidecarNetworkRecord{NetworkId: testNetworkId, ClientId: NewId(), SidecarId: NewId(), ConnectInstanceId: NewId(), Generation: 1}
+	if err := reopened.commitNetworkRecord(record, false, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	if now := (&Sidecar{instance: reopened, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners().owner; now.Network != owner.Network || now.Device == owner.Device {
 		t.Fatalf("the new device is %+v, the lost one was %+v", now, owner)
 	}
@@ -286,5 +292,73 @@ func TestSidecarWorkspaceOwners(t *testing.T) {
 	}
 	if signedOut := device.workspaceOwners(); !signedOut.erased[other.owner.Device] {
 		t.Errorf("after the second sign-out: %+v", signedOut)
+	}
+}
+
+// A folder may go only where every commit in it stands somewhere else too: whichever repository in it has one, wherever
+// that is, and whatever names the commit.
+func TestHarnessWorkspaceUnsaved(t *testing.T) {
+	harness := newHarnessTestWorld(t, nil, nil, nil).harness
+	commit := func(dir string, message string) {
+		gitStock(t, dir, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", message)
+	}
+	// a repository at name with one commit
+	alone := func(root string, name string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		gitStock(t, dir, "init", "-q", "--initial-branch=main", ".")
+		commit(dir, "Only here")
+		return dir
+	}
+	// a clone at name of a remote that has everything in it, the commit of a tag that no branch reaches among it
+	clone := func(root string, name string) string {
+		remote := alone(t.TempDir(), "remote")
+		gitStock(t, remote, "checkout", "-q", "--detach")
+		commit(remote, "Released")
+		gitStock(t, remote, "tag", "v1")
+		gitStock(t, remote, "checkout", "-q", "main")
+		dir := filepath.Join(root, name)
+		gitStock(t, root, "clone", "-q", remote, dir)
+		return dir
+	}
+	for _, vector := range []struct {
+		name    string
+		unsaved bool
+		make    func(root string)
+	}{
+		{"an empty folder", false, func(root string) {}},
+		{"a repository without a commit", false, func(root string) { gitStock(t, root, "init", "-q", "app") }},
+		{"a clone", false, func(root string) { clone(root, "app") }},
+		{"a branch of its own history that is pushed", false, func(root string) {
+			dir := clone(root, "app")
+			gitStock(t, dir, "checkout", "-q", "--orphan", "pages")
+			commit(dir, "Pages")
+			gitStock(t, dir, "push", "-q", "origin", "pages")
+		}},
+		{"one that isn't", true, func(root string) {
+			dir := clone(root, "app")
+			gitStock(t, dir, "checkout", "-q", "--orphan", "pages")
+			commit(dir, "Pages")
+			gitStock(t, dir, "checkout", "-q", "main")
+		}},
+		{"a repository without a remote", true, func(root string) { alone(root, "app") }},
+		{"its tag alone", true, func(root string) {
+			dir := alone(root, "app")
+			gitStock(t, dir, "checkout", "-q", "--detach")
+			gitStock(t, dir, "tag", "v1")
+			gitStock(t, dir, "branch", "-q", "-D", "main")
+		}},
+		{"one in a hidden folder", true, func(root string) { alone(root, ".cache/app") }},
+		{"one in a build folder", true, func(root string) { alone(root, "build/app") }},
+		{"one deep down", true, func(root string) { alone(root, "a/b/c/d/e/f/app") }},
+		{"one inside a clone", true, func(root string) { alone(clone(root, "app"), "deps/lib") }},
+	} {
+		root := t.TempDir()
+		vector.make(root)
+		if unsaved := harness.workspaceUnsaved(t.Context(), root); unsaved != vector.unsaved {
+			t.Errorf("%s: unsaved %v", vector.name, unsaved)
+		}
 	}
 }

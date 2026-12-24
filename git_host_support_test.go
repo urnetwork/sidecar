@@ -5,10 +5,12 @@ package sidecar
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"os"
@@ -18,6 +20,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 )
+
+// A person's shell, below no agent's harness.
+type testGitSupportNetwork struct {
+	*Sidecar
+}
+
+func (self *testGitSupportNetwork) TaintAncestorRuns(ctx context.Context, pid int) error {
+	return nil
+}
+
+func (self *testGitSupportNetwork) HarnessAncestor(ctx context.Context, pid int) bool {
+	return false
+}
 
 // A support bundle made after a person brought their key, a host refused a push with words of its own and a host showed
 // another key holds that git failed, and no part of the key, no word of the host, and neither its name, the
@@ -29,8 +44,22 @@ func TestGitHostInNoSupportBundle(t *testing.T) {
 	core := testComputeSidecar()
 	core.settings.SupportLog = log
 	run := DaemonGitMethods(&DaemonGitBackends{Instance: &SidecarInstance{supportLog: log}, Network: func(call *DaemonCall, name string) (DaemonGitNetwork, error) {
-		return core, nil
+		return &testGitSupportNetwork{Sidecar: core}, nil
 	}})[0]
+	shell := func(dir string, command string) {
+		t.Helper()
+		params, err := json.Marshal(&DaemonGitRunParams{Args: []string{command}, Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := run.Handler(t.Context(), &DaemonCall{Sidecar: core, Hello: &DaemonHello{PeerPid: 4242}, Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := reply.(*DaemonGitRunResult); held.ExitCode == 0 {
+			t.Fatalf("%s: %+v", command, held)
+		}
+	}
 
 	// the key is added
 	_, _, phone, _ := newTestGitHostSetup(t)
@@ -71,18 +100,14 @@ func TestGitHostInNoSupportBundle(t *testing.T) {
 		t.Fatalf("the host refused nothing: %s", text)
 	}
 	worktree := filepath.Join(world.workspace.hostPath, "app")
-	if reply := testGitSupportLogRun(t, run, core, worktree, "push"); reply.ExitCode == 0 {
-		t.Fatalf("%+v", reply)
-	}
+	shell(worktree, "push")
 
 	// a host that shows another key
 	host.args.Hosts[0].HostKeys = []GitHostKeyPin{testGitHostPin(newTestGitHostKey(t).PublicKey())}
 	if text, details := world.git("-C", "app", "fetch"); details.ExitCode == 0 {
 		t.Fatalf("a changed key was taken: %s", text)
 	}
-	if reply := testGitSupportLogRun(t, run, core, worktree, "fetch"); reply.ExitCode == 0 {
-		t.Fatalf("%+v", reply)
-	}
+	shell(worktree, "fetch")
 
 	log.flush()
 	bundle := testSupportLogBundle(t, log, nil)

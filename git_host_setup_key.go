@@ -54,20 +54,20 @@ type GitHostKeyEntry struct {
 	version uint64
 }
 
-// The person's keys, the first made first, and how many don't read.
-func (self *GitHostSetup) keys(ctx context.Context, memberId Id, repoIds []Id) ([]*GitHostKeyEntry, int, error) {
-	entries, unread := []*GitHostKeyEntry{}, 0
+// The person's keys, the first made first, and the ids of those that don't read.
+func (self *GitHostSetup) keys(ctx context.Context, memberId Id, repoIds []Id) ([]*GitHostKeyEntry, []Id, error) {
+	entries, unread := []*GitHostKeyEntry{}, []Id{}
 	for _, repoId := range repoIds {
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		entry, err := self.key(ctx, repoId, memberId)
 		if errors.Is(err, ErrGitHostKeyRecordInvalid) {
-			unread += 1
+			unread = append(unread, repoId)
 			continue
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		if entry != nil {
 			entries = append(entries, entry)
@@ -172,7 +172,7 @@ func (self *GitHostSetup) SaveKey(ctx context.Context, args *GitHostKeySaveArgs)
 		if err != nil {
 			return nil, err
 		}
-		if self.settings.KeyCount <= len(entries)+unread {
+		if self.settings.KeyCount <= len(entries)+len(unread) {
 			return nil, ErrGitHostMaxCount
 		}
 		repoId, err := self.repos.createRepo(ctx, memberId, args.Confirmed)

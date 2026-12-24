@@ -14,6 +14,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"runtime"
 )
@@ -51,9 +52,11 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		},
 		Dial:    egress.Dial,
 		DialOwn: egress.DialOwn, OwnAllowed: egress.OwnAllowed,
-		Clock: sidecar.clock,
-		Log:   sidecar.log,
-		Names: sidecar.deviceNames,
+		Clock:   sidecar.clock,
+		Log:     sidecar.log,
+		Names:   sidecar.deviceNames,
+		Network: &gitRepositorySidecarNetwork{sidecar: sidecar},
+		Suggest: sidecar.suggestedGitPerson,
 		Poke: func() {
 			if keeper, err := sidecar.DeviceSealKeeper(); err == nil {
 				keeper.Poke()
@@ -77,6 +80,44 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 // This Sidecar's setup, or an error wrapping ErrComputeComponentUnavailable that says why there is none.
 func (self *Sidecar) GitHostSetup() (*GitHostSetup, error) {
 	return sidecarComputeComponent[GitHostSetup](self, gitHostComponentName)
+}
+
+// The user of a network's address for git (R-GITH-9): git@<you>.ur.network.
+const gitPersonSuggestedUser = "git"
+
+// The network's name and its address for git, for a person who set none. Nil in a team, whose name and git@ are
+// everybody's, and while this device doesn't know whether it is one or what the network is called.
+func (self *Sidecar) suggestedGitPerson(ctx context.Context) *GitPerson {
+	network := &gitRepositorySidecarNetwork{sidecar: self}
+	if limits, ok := self.StorageLimits(); !ok || limits == nil || network.hasTeam() {
+		return nil
+	}
+	networkId := self.knownNetworkId()
+	if networkId == nil {
+		return nil
+	}
+	if labels, err := self.NetworkLabels(); err == nil {
+		for _, row := range labels.Networks() {
+			if row.NetworkId == *networkId {
+				if person := gitPersonOf(row); person != nil {
+					return person
+				}
+			}
+		}
+	}
+	if _, row, err := self.networkLabelZoneRow(ctx); err == nil {
+		return gitPersonOf(row)
+	}
+	return nil
+}
+
+// The name and email a network's row gives: by the alias it chose, else by its label. Nil where it has neither.
+func gitPersonOf(row NetworkLabelRow) *GitPerson {
+	label := cmp.Or(row.Alias, row.Label)
+	if label == "" || row.Root == "" {
+		return nil
+	}
+	return &GitPerson{Name: cmp.Or(row.LegacyName, label), Email: gitPersonSuggestedUser + "@" + label + "." + row.Root}
 }
 
 // The way out the network's policy gives outside git hosts: ErrGitHostOff where it turns them off, and an error while it

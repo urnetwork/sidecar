@@ -41,6 +41,8 @@ func DaemonGitHostMethods() []*DaemonMethod {
 			read := params()
 			if saved, ok := read.(*DaemonGitHostsKeySaveParams); ok {
 				defer func() { clear(saved.Private); clear(saved.Passphrase) }()
+				// the same two as sent, also where they don't decode
+				defer clear(call.Params)
 			}
 			if err := decodeDaemonSocketParams(call, read); err != nil {
 				return nil, fmt.Errorf("%w: %w", errDaemonGitHostsParams, err)

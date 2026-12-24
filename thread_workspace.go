@@ -16,6 +16,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Commits that stand in the workspace alone after its checked-out branch was saved.
+var errThreadWorkAlone = errors.New("threads: this workspace has commits that aren't saved")
+
 // The run's identity and the store that must take the saved branch before cleanup proceeds.
 type ThreadWorkspaceArgs struct {
 	Source     ThreadSource
@@ -107,7 +110,7 @@ func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) erro
 	ctx, cancel := context.WithTimeout(context.Background(), settings.EndCheckTimeout)
 	defer cancel()
 	root := self.workspace.HostPath()
-	repos, err := ThreadFindRepositories(ctx, root, settings.FolderDepth, settings.Scan)
+	repos, err := threadFolderRepositories(ctx, root)
 	var held error
 	if err != nil {
 		held = err
@@ -133,7 +136,7 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	if scan.Unverified != nil {
 		return scan.Unverified
 	}
-	if len(scan.Findings) == 0 {
+	if len(scan.Findings) == 0 && scan.AloneCount == 0 {
 		return nil
 	}
 	for _, finding := range scan.Findings {
@@ -175,7 +178,7 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 		return err
 	}
 	current := strings.TrimPrefix(head.Symbolic, GitBranchPrefix)
-	save := false
+	save := 0 < scan.AloneCount
 	for _, finding := range scan.Findings {
 		if finding.What == ThreadWhatUnpushed && finding.Where.Branch != current {
 			return ErrThreadInvalid
@@ -213,8 +216,17 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 		return err
 	}
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
-	_, err = repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)})
-	return err
+	if _, err = repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)}); err != nil {
+		return err
+	}
+	// what the saved branch doesn't reach, as another branch with a history of its own, is still here alone
+	if scan, err = ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings()}); err != nil {
+		return err
+	}
+	if scan.Unverified != nil || 0 < scan.AloneCount {
+		return errThreadWorkAlone
+	}
+	return nil
 }
 
 // Connect a bundled worktree only if this agent's registered git tool permits a read.

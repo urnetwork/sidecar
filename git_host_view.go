@@ -83,13 +83,15 @@ type GitHostSetupView struct {
 	Off *GitHostRefusal `json:"off,omitempty"`
 	// Whether this device can use a key and change what stands here. ur.io's page can't, nor a device that only reads.
 	CanChange bool `json:"can_change"`
-	// The name on the person's commits, nil until they set it.
+	// The name on the person's commits, nil until they set it, and then what a page fills in for them to change or save.
 	Person       *GitPerson               `json:"person,omitempty"`
+	Suggested    *GitPerson               `json:"suggested,omitempty"`
 	Keys         []*GitHostKeyView        `json:"keys"`
 	Hosts        []*GitHostView           `json:"hosts"`
 	Repositories []*GitHostRepositoryView `json:"repositories"`
-	// How many entries this version can't read.
-	UnreadCount int `json:"unread_count,omitempty"`
+	// How many entries this version can't read, and the keys among them, which the person can still remove.
+	UnreadCount  int  `json:"unread_count,omitempty"`
+	UnreadKeyIds []Id `json:"unread_key_ids,omitempty"`
 }
 
 // Where a host the person named stands.
@@ -157,12 +159,15 @@ const (
 // A host whose keys come with the release takes no confirmation and no removal.
 var errGitHostKnown = errors.New("git: this host's keys come with the release")
 
-// Each refusal's code and sentence, the first that matches an error.
-var gitHostRefusals = []struct {
+// What an error is refused as.
+type gitRefusal struct {
 	err     error
 	code    string
 	message string
-}{
+}
+
+// Each refusal's code and sentence, the first that matches an error.
+var gitHostRefusals = []gitRefusal{
 	{ErrSidecarNoIdentity, GitHostCodeNotEnrolled, "This device isn't set up in the network yet."},
 	{ErrGitHostUnconfirmed, GitHostCodeUnconfirmed, "Only you can change this, not an agent."},
 	{ErrGitHostOff, GitHostCodeOff, "Your team has turned off git hosts outside URnetwork."},
@@ -195,7 +200,12 @@ var gitHostRefusals = []struct {
 
 // err as a refusal, nil for one that is none.
 func GitHostRefusalOf(err error) *GitHostRefusal {
-	for _, refusal := range gitHostRefusals {
+	return gitRefusalOf(gitHostRefusals, err)
+}
+
+// err as the first of refusals that matches it, nil for none.
+func gitRefusalOf(refusals []gitRefusal, err error) *GitHostRefusal {
+	for _, refusal := range refusals {
 		if errors.Is(err, refusal.err) {
 			return &GitHostRefusal{Code: refusal.code, Message: refusal.message}
 		}
@@ -229,9 +239,14 @@ func (self *GitHostSetup) View(ctx context.Context) (*GitHostSetupView, error) {
 	if err != nil {
 		return nil, err
 	}
-	view := &GitHostSetupView{Person: list.Person, UnreadCount: list.Unread, Keys: []*GitHostKeyView{}, Hosts: []*GitHostView{}, Repositories: []*GitHostRepositoryView{}}
+	view := &GitHostSetupView{Person: list.Person, UnreadCount: list.Unread, UnreadKeyIds: list.UnreadKeyIds, Keys: []*GitHostKeyView{}, Hosts: []*GitHostView{}, Repositories: []*GitHostRepositoryView{}}
 	if _, err := self.member(gitHostActChange); err == nil {
 		view.CanChange = true
+		if view.Person == nil {
+			if suggested := self.suggest(ctx); suggested != nil && suggested.check(self.settings) == nil {
+				view.Suggested = suggested
+			}
+		}
 	} else if !errors.Is(err, ErrGitHostDevice) {
 		return nil, err
 	}
@@ -255,7 +270,9 @@ func (self *GitHostSetup) View(ctx context.Context) (*GitHostSetupView, error) {
 	for _, entry := range list.Keys {
 		key, err := self.keyView(entry)
 		if err != nil {
-			return nil, err
+			view.UnreadCount += 1
+			view.UnreadKeyIds = append(view.UnreadKeyIds, entry.KeyId)
+			continue
 		}
 		keys[entry.KeyId] = key
 		view.Keys = append(view.Keys, key)
