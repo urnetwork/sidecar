@@ -917,9 +917,14 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		join.resetRetry()
 		return interval
 	}
-	return self.storageJoinWhenDue(forced, func() time.Duration {
+	taken := self.takeQueueLeft(ctx)
+	wait := self.storageJoinWhenDue(forced, func() time.Duration {
 		return self.storageJoinBundleWait(self.storageJoinList(ctx, settings, device))
 	})
+	if !taken {
+		return min(wait, join.nextRetry(settings, interval))
+	}
+	return wait
 }
 
 // Runs list where forced or its time asks for one, and answers the wait before the next. Under passLock.

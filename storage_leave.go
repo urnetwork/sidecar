@@ -16,8 +16,9 @@
 //	         record), so the enrollment's anchor stays that of the store this device founded
 //	order    the directory, the store in use, the Genesis with its anchor before it: a stop between any two leaves what
 //	         the next start goes on from, by storage.state alone
-//	keeps    the files in its folders, and the changes it holds waiting (evs_queue_leave.go). It pairs with the others
-//	         again as any two islands do, once both sides compared the numbers
+//	keeps    the files in its folders, and the changes of files it holds waiting, which become the island's first
+//	         content (evs_queue_leave.go). It pairs with the others again as any two islands do, once both sides
+//	         compared the numbers
 
 package sidecar
 
@@ -37,6 +38,11 @@ import (
 type storageLeaving struct {
 	identity *SidecarIdentity
 	follower *SidecarConfigFollower
+	// the store left, whose queued changes go along: its verified state, its repos' names and its client
+	state *ConfigState
+	names map[Id]string
+	evs   *EvsClient
+
 	start    func() error
 	selected bool
 	started  bool
@@ -141,7 +147,10 @@ func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
 			self.log.Warningf("[storage]the host cannot rebuild its clients for a store of this device's own")
 			return false
 		}
-		join.leaving = &storageLeaving{identity: identity, follower: follower}
+		leaving := &storageLeaving{identity: identity, follower: follower, evs: self.EvsClient()}
+		leaving.state, _ = self.verifiedConfigState()
+		leaving.names, _ = self.RepoNames()
+		join.leaving = leaving
 		join.rebinding.Store(true)
 		join.listIdentities.close()
 		self.pauseStoreJoinSealing()
@@ -157,6 +166,10 @@ func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
 		leaving.start = start
 	}
 	if !leaving.selected {
+		if err := leaving.noteQueue(); err != nil {
+			self.log.Warningf("[storage]the changes this device holds waiting could not be noted for its own store: %v", err)
+			return false
+		}
 		if err := self.selectNewIsland(leaving.identity.SidecarId); err != nil {
 			self.log.Warningf("[storage]this device's own store was not taken into use: %v", err)
 			return false
