@@ -104,7 +104,8 @@ func (self *TestInstance) start() error {
 		cancel()
 		return err
 	}
-	if err := instance.Unlock(nil); err != nil {
+	// ur goes on with a lost key too: its networks wait for the person
+	if err := instance.Unlock(nil); err != nil && !errors.Is(err, sidecar.ErrSidecarKeystoreLost) {
 		instance.Close()
 		cancel()
 		return err
@@ -226,6 +227,32 @@ func (self *TestInstance) Restart() error {
 	self.stateLock.Unlock()
 	for _, running := range sidecars {
 		if err := AwaitSidecarState(ctx, running, sidecar.SidecarStateOnline); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Restarts on a computer whose key store lost every item, and which lost the keychain.wrap of each of networkIds too. No
+// network comes Online by itself: each Sidecar is Unenrolled with SidecarReasonKeystoreLost, which this waits for. Not
+// for use beside another call.
+func (self *TestInstance) RestartWithoutKeys(networkIds ...sidecar.Id) error {
+	if err := self.stop(); err != nil {
+		return err
+	}
+	self.keyStore = sidecar.NewSidecarMemoryKeyStore()
+	for _, networkId := range networkIds {
+		if err := self.backend.Remove("net/" + networkId.String() + "/keychain.wrap"); err != nil {
+			return err
+		}
+	}
+	if err := self.start(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(self.net.ctx, self.net.settings.SidecarOnlineTimeout)
+	defer cancel()
+	for _, record := range self.Instance().Networks() {
+		if err := AwaitSidecarState(ctx, self.Sidecar(record.NetworkId), sidecar.SidecarStateUnenrolled); err != nil {
 			return err
 		}
 	}

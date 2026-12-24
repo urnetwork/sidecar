@@ -94,6 +94,9 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			state += " (" + network.Reason + ")"
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
+		if network.LostPassOpens {
+			fmt.Fprintln(out, "  keys:     lost; ur unlock opens it with the pass you had then")
+		}
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}

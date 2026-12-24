@@ -488,6 +488,51 @@ func (self *SidecarInstance) UnlockLostNetworks(passphrase []byte) error {
 	return failed
 }
 
+// The networks whose keys are lost here and which a pass that the person set opens again, in the order they were enrolled:
+// Unlock takes it while the instance is Lost, and UnlockLostNetworks once it is open under a new U.
+func (self *SidecarInstance) PassOpensLostNetworks() []Id {
+	document := self.currentDocument()
+	if document == nil || self.state.Value() != SidecarInstanceLost && document.LostUnlockGeneration == 0 {
+		// nothing is lost, and nothing is read for it
+		return nil
+	}
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	var wraps []*unlockWrap
+	switch self.state.Value() {
+	case SidecarInstanceLost:
+		if wrap, err := self.readUnlockWrap(); err == nil && wrap != nil {
+			wraps = append(wraps, wrap)
+		}
+	case SidecarInstanceOpen:
+		kept, err := self.lostUnlockWrapsWithLock()
+		if err != nil {
+			return nil
+		}
+		wraps = kept
+	}
+	wraps = slices.DeleteFunc(wraps, func(wrap *unlockWrap) bool { return wrap.pass == nil })
+	if len(wraps) == 0 {
+		return nil
+	}
+	networkIdGenerations, err := self.networkUnlockGenerationsWithLock()
+	if err != nil {
+		return nil
+	}
+	var networkIds []Id
+	for _, record := range self.currentDocument().NetworkRecords {
+		opens := slices.ContainsFunc(networkIdGenerations[record.NetworkId], func(generation uint64) bool {
+			// one that this process holds opens by itself
+			return (self.state.Value() == SidecarInstanceLost || self.unlockKeyGivenUp(generation)) &&
+				slices.ContainsFunc(wraps, func(wrap *unlockWrap) bool { return wrap.holds(generation) })
+		})
+		if opens {
+			networkIds = append(networkIds, record.NetworkId)
+		}
+	}
+	return networkIds
+}
+
 // Opens this Sidecar's network, and every other one the same lost key left, by the pass that key had
 // (SidecarInstance.UnlockLostNetworks).
 func (self *Sidecar) UnlockLostNetworks(passphrase []byte) error {
