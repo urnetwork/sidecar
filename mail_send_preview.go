@@ -6,7 +6,7 @@
 //
 //	Subject: the subject
 //	Reply in the conversation: the subject of the message it answers, or that message's id in angle brackets
-//	Files: how many, how large together, their names
+//	Files: how many, how large together, how many of them have no room to be named, the others' names
 //
 //	the text
 //
@@ -46,10 +46,12 @@ type mailSendPreviewParts struct {
 	subject string
 	// the subject of the message it answers, or that message's id in angle brackets; empty for no answer
 	reply string
-	// how many files go along, how large they are together, and their names
-	fileCount     int64
-	fileByteCount int64
-	fileNames     string
+	// how many files go along, how large they are together, the names of the first ones, and how many more there are
+	// than those
+	fileCount        int64
+	fileByteCount    int64
+	fileNames        string
+	fileUnnamedCount int64
 	// a submitted message's, which could not be read to its end: it may have more
 	filesUnread bool
 	text        string
@@ -87,7 +89,7 @@ func mailSendPreviewReplyOf(subject string, messageId string) string {
 	return mailSendPreviewCut("<"+mailCleanLine(messageId, mailIndexSubjectMaxByteCount)+">", mailSendPreviewReplyMaxByteCount)
 }
 
-// Counts one file more, and names it where the names have room.
+// Counts one file more, and names it where the names have room. The first one always has.
 func (self *mailSendPreviewParts) addFile(name string, byteCount int64) {
 	self.fileCount += 1
 	self.fileByteCount += byteCount
@@ -95,14 +97,20 @@ func (self *mailSendPreviewParts) addFile(name string, byteCount int64) {
 	if self.fileCount != 1 {
 		name = ", " + name
 	}
-	end := ", " + mailSendPreviewCutMark
-	switch {
-	case strings.HasSuffix(self.fileNames, end):
-	case mailSendPreviewFilesMaxByteCount < len(self.fileNames)+len(name)+len(end):
-		self.fileNames += end
-	default:
-		self.fileNames += name
+	if self.fileUnnamedCount != 0 || mailSendPreviewFilesMaxByteCount < len(self.fileNames)+len(name) {
+		self.fileUnnamedCount += 1
+		return
 	}
+	self.fileNames += name
+}
+
+// The files' counts, in front of any name, so no name can say another one.
+func (self *mailSendPreviewParts) fileCounts() string {
+	counts := fmt.Sprintf("%d, %d bytes", self.fileCount, self.fileByteCount)
+	if self.fileUnnamedCount != 0 {
+		counts += fmt.Sprintf(", %d not named here", self.fileUnnamedCount)
+	}
+	return counts
 }
 
 // The preview, cut at a rune within maxByteCount bytes and then ending with mailSendPreviewCutMark where the mark fits.
@@ -117,7 +125,7 @@ func (self *mailSendPreviewParts) preview(maxByteCount int) string {
 			// parseMailSendPreview reads no such line, so a page shows these words
 			atLeast = "at least "
 		}
-		lines = append(lines, fmt.Sprintf("%s%s%d, %d bytes: %s", mailSendPreviewFilesPrefix, atLeast, self.fileCount, self.fileByteCount, self.fileNames))
+		lines = append(lines, mailSendPreviewFilesPrefix+atLeast+self.fileCounts()+": "+self.fileNames)
 	}
 	return mailSendPreviewCut(strings.Join(append(lines, "", self.text), "\n"), maxByteCount)
 }
@@ -160,13 +168,18 @@ func parseMailSendPreview(preview string) *mailSendPreviewParts {
 		return nil
 	}
 	if files, ok := take(mailSendPreviewFilesPrefix); ok {
-		sizes, names, named := strings.Cut(files, " bytes: ")
-		count, byteCount, sized := strings.Cut(sizes, ", ")
-		var countErr, byteCountErr error
-		parts.fileCount, countErr = strconv.ParseInt(count, 10, 64)
-		parts.fileByteCount, byteCountErr = strconv.ParseInt(byteCount, 10, 64)
-		parts.fileNames = names
-		if !named || !sized || countErr != nil || byteCountErr != nil || parts.fileCount <= 0 || parts.fileByteCount < 0 {
+		var counts string
+		counts, parts.fileNames, _ = strings.Cut(files, ": ")
+		for i, word := range strings.Split(counts, ", ") {
+			number, _, _ := strings.Cut(word, " ")
+			value, err := strconv.ParseInt(number, 10, 64)
+			if err != nil || value < 0 || 2 < i {
+				return nil
+			}
+			*[]*int64{&parts.fileCount, &parts.fileByteCount, &parts.fileUnnamedCount}[i] = value
+		}
+		// said in the very words that these counts are said in
+		if counts != parts.fileCounts() || parts.fileCount <= parts.fileUnnamedCount {
 			return nil
 		}
 	}

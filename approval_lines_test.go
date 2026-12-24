@@ -157,7 +157,7 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 	for _, id := range lineIds {
 		// the page's own lines are of no field
 		if !used[id] && !slices.Contains([]string{ApprovalLineAgentReason, ApprovalLinePreview, ApprovalLineAnswerBy, ApprovalLineRunId, ApprovalLineAgentId,
-			ApprovalLineSubject, ApprovalLineConversation, ApprovalLineFiles, ApprovalLineFileNames}, id) {
+			ApprovalLineSubject, ApprovalLineConversation, ApprovalLineFiles, ApprovalLineFileNames, ApprovalLineFilesUnnamed}, id) {
 			t.Errorf("no field stands under %s", id)
 		}
 	}
@@ -319,6 +319,7 @@ func TestApprovalLinesMail(t *testing.T) {
 	actions := testBuildableActions()
 	endless := testBuildableActions()["mail_tls_unauthenticated"]
 	endless.ExpiresMillis = 0
+	many := slices.Repeat([]*MailDraftFile{{Name: strings.Repeat("n", 508) + ".pdf", ByteCount: 1}}, 4)
 	for name, each := range map[string]struct {
 		action *protocol.CanonicalAction
 		want   []string
@@ -334,6 +335,10 @@ func TestApprovalLinesMail(t *testing.T) {
 			"content_hash support | code " + strings.Repeat("42", 32), "from | content ops", "subject outside | content Re: Lease",
 			"conversation outside | content Lease", "files | count 2 | size 4096", "file_names outside | content lease.pdf, plan.pdf",
 			"content outside | content Hi Lee,\n\nboth attached\\u{202e}"}},
+		"mail_send with more files than can be named": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Files: many}),
+			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
+				"from | content ops", "subject outside | content Hi", "files | count 4 | size 4", "file_names outside | content " + many[0].Name,
+				"files_unnamed | count 3"}},
 		"mail_send of words alone": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Text: "Files: 1, 2 bytes: a.pdf"}),
 			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "content outside | content Files: 1, 2 bytes: a.pdf"}},

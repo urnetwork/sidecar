@@ -52,8 +52,14 @@ func TestMailSendPreviewParts(t *testing.T) {
 			t.Errorf("%s: read %+v of %+v", name, read, built)
 		}
 	}
-	if names := mailSendPreviewOf(&MailSendArgs{Files: many}).fileNames; mailSendPreviewFilesMaxByteCount < len(names) || !strings.HasSuffix(names, ".pdf, …") || strings.Count(names, "…") != 1 {
-		t.Errorf("the names of 50 files are %d bytes and end %q", len(names), names[len(names)-20:])
+	// a list with no room for every name says how many more there are, and no name can say it for them
+	many[0].Name = "a, 1 not named here: b.pdf"
+	parts := mailSendPreviewOf(&MailSendArgs{Subject: "s", Files: many})
+	if named := int64(strings.Count(parts.fileNames, ".pdf")); mailSendPreviewFilesMaxByteCount < len(parts.fileNames) || named != 4 || parts.fileUnnamedCount != 50-named {
+		t.Errorf("%d of 50 files are named, in %d bytes, and %d are not", named, len(parts.fileNames), parts.fileUnnamedCount)
+	}
+	if preview := parts.preview(maxByteCount); !strings.HasPrefix(preview, "Subject: s\nFiles: 50, 52428800 bytes, 46 not named here: a, 1 not named here: b.pdf, nnn") {
+		t.Errorf("50 files: %q", preview[:120])
 	}
 }
 
@@ -63,7 +69,9 @@ func TestMailSendPreviewIsNoOther(t *testing.T) {
 		"", "the quarterly numbers, as attached", "Subject: s", "Subject: s\nt", "Subject: s\nt\n\nu", "Files: 1, 2 bytes: a\n\nt",
 		"Subject: s\nFiles: 1, 2 bytes: a\nReply in the conversation: b\n\nt", "Subject: s\nReply in the conversation: \n\nt",
 		"Subject: s\nFiles: at least 1, 2 bytes: a\n\nt", "Subject: s\nFiles: 0, 2 bytes: a\n\nt", "Subject: s\nFiles: 1, -2 bytes: a\n\nt",
-		"Subject: s\nFiles: 1: a\n\nt", "Subject: s\nFiles: 99999999999999999999, 2 bytes: a\n\nt", "Subject: s\nFiles: 1, 2 bytes: a, b…",
+		"Subject: s\nFiles: 1: a\n\nt", "Subject: s\nFiles: 2, 2 bytes, 2 not named here: \n\nt", "Subject: s\nFiles: 2, 2 bytes, 0 not named here: a, b\n\nt",
+		"Subject: s\nFiles: +2, 2 bytes: a, b\n\nt", "Subject: s\nFiles: 3, 2 bytes, 1 more: a, b\n\nt", "Subject: s\nFiles: 3, 2 bytes, 1 not named here, 4: a\n\nt",
+		"Subject: s\nFiles: 1, 2 bytes\n\nt", "Subject: s\nFiles: 99999999999999999999, 2 bytes: a\n\nt", "Subject: s\nFiles: 1, 2 bytes: a, b…",
 	} {
 		if parts := parseMailSendPreview(preview); parts != nil {
 			t.Errorf("%q reads as %+v", preview, parts)

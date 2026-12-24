@@ -69,11 +69,12 @@ const (
 	ApprovalLineFrom  = "from"
 	ApprovalLineGroup = "group"
 	// A mail's subject, the conversation it goes into, by the subject of the message it answers, and its files: how many
-	// and how large together, then their names. Its text is content.
+	// and how large together, their names, and how many more there are than are named. Its text is content.
 	ApprovalLineSubject      = "subject"
 	ApprovalLineConversation = "conversation"
 	ApprovalLineFiles        = "files"
 	ApprovalLineFileNames    = "file_names"
+	ApprovalLineFilesUnnamed = "files_unnamed"
 	// The domain mail goes to.
 	ApprovalLineMailDomain = "mail_domain"
 	// When what the approval allows ends.
@@ -530,6 +531,10 @@ func approvalMailLines(preview string) []*ApprovalLine {
 			{Id: ApprovalLineFiles, Kind: ApprovalValueSize, Number: parts.fileByteCount},
 		}})
 		content(ApprovalLineFileNames, "preview.file_names", parts.fileNames)
+		if parts.fileUnnamedCount != 0 {
+			lines = append(lines, approvalLineSaying(ApprovalLineFilesUnnamed, "preview.files_unnamed",
+				&ApprovalNoteValue{Id: ApprovalLineFilesUnnamed, Kind: ApprovalValueCount, Number: parts.fileUnnamedCount}))
+		}
 	}
 	content(ApprovalLineContent, "preview.text", parts.text)
 	return lines
