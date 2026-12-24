@@ -192,12 +192,12 @@ func (self *EvsClient) gitJournalSource(ctx context.Context) (*evsCacheStoreRef,
 	return &source, nil
 }
 
-// Requires the original store for any pending work, hold or conflict in the journal.
+// Requires the original store, whichever device holds it, for any pending work, hold or conflict in the journal.
 func (self *EvsJournalRef) checkSource(source *evsCacheStoreRef) error {
 	if len(self.Updates) == 0 && len(self.Attempts) == 0 && self.HoldCode == "" && self.Conflict == nil {
 		return nil
 	}
-	if self.Source == nil && source == nil || self.Source != nil && source != nil && *self.Source == *source {
+	if self.Source == nil && source == nil || self.Source != nil && source != nil && self.Source.sameStore(*source) {
 		return nil
 	}
 	return errEvsQueueStoreChanged

@@ -323,7 +323,7 @@ func (self *MailClient) retrySentChange(ctx context.Context, name string, mailbo
 	client := store.repo.client
 	ctx, endpoint := client.http.withQueueEndpoint(ctx)
 	source, err := client.queueSource(endpoint)
-	if err != nil || source != change.Source || mailboxId != change.MailboxId {
+	if err != nil || !source.sameStore(change.Source) || mailboxId != change.MailboxId {
 		return ErrMailSendUncertain
 	}
 	authority := MailSendAuthority(&MailSendAclAuthority{Engine: binding.Engine, Clock: self.clock})
