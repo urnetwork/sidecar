@@ -317,6 +317,21 @@ func (self *MailRepos) holdsKey(ctx context.Context, repoId Id) (bool, error) {
 	return key != nil, nil
 }
 
+// Nil where this device holds a key of the repo. ErrMailConfigUnseated only where gkm answered that it was given none:
+// a gkm that can't be reached says nothing of the key, and answers its own error.
+func (self *MailRepos) keyStands(ctx context.Context, repoId Id) error {
+	if self.gkm == nil {
+		return ErrMailConfigUnseated
+	}
+	key, err := self.gkm.CurrentRepoKey(ctx, repoId)
+	switch {
+	case errors.Is(err, ErrGkmKeyMissing) || err == nil && key == nil:
+		return ErrMailConfigUnseated
+	default:
+		return err
+	}
+}
+
 // Whether this device created repo: its sidecar signed the earliest standing admin row, its own.
 func (self *MailRepos) created(repo *protocol.AclRepo) bool {
 	createdAt := mailRepoCreatedAt(repo)

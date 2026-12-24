@@ -35,6 +35,7 @@ type mailReposTestWorld struct {
 	// answered once by the next RepoGrant or RepoAdmin, nothing filed
 	failStatement error
 	keyedRepoIds  map[Id]map[Id]bool
+	failKey       error // what a read of any repo's key answers, as where gkm can't be reached
 }
 
 func newMailReposTestWorld(t *testing.T) *mailReposTestWorld {
@@ -159,6 +160,9 @@ type mailReposTestGkm struct {
 func (self *mailReposTestGkm) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
+	if err := self.world.failKey; err != nil {
+		return nil, err
+	}
 	if !self.world.keyedRepoIds[self.sidecarId][repoId] {
 		return nil, ErrGkmKeyMissing
 	}
