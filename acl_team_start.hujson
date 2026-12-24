@@ -30,6 +30,11 @@
     { "src": ["autogroup:member"], "dst": ["model:*"], "allow": ["infer"] },
     { "src": ["autogroup:member"], "dst": ["compute:search"], "allow": ["query"] },
     // -compute_policy
+    // +enclaves
+    // People can open their own Bot sessions on their other devices and cloud computers (DESIGN-COMPUTE §7.10; owner
+    // decision 1144). A Team that wants this off removes the rule, or allows it for some with a narrower src
+    { "src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["attach"] },
+    // -enclaves
     // +listeners
     // DESIGN-COMPUTE §26.7's listeners rule: every client of the network reaches each listed socket and map entry of
     // every device, unless its person hides it or a Team narrows the rule's sources, hosts or ports
@@ -42,8 +47,8 @@
       "dst": ["autogroup:member", "autogroup:tagged", "sock:*"], "allow": ["dial"],
       "approver": ["autogroup:dst-owner"], "evidence": ["device", "presence"], "maxExpiry": "30d" },
     // +mail_rules
-    // a device asks to receive the network's mail, or a Team scope's (§15.5): an admin approves it on a device or with
-    // a presence key, until it is taken back, as mail_rules' implicit request gives
+    // a device asks to receive the network's mail, or a Team scope's (§15.5): an admin approves it on another device or
+    // with a presence key, until it is taken back. No unlock, as this receiver takes every member's mail
     { "src": ["autogroup:member", "autogroup:tagged"], "dst": ["sock:smtp/*"], "allow": ["listen"],
       "approver": ["autogroup:admin"], "evidence": ["device", "presence"], "maxExpiry": "none" },
     // -mail_rules

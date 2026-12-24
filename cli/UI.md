@@ -208,6 +208,69 @@ ur login --device [--network=<name>] [--replace]
   key alone, and nothing ur prints holds the token or the device code.
 - An issuer that offers no device sign-in is refused, naming it.
 
+## ur devices and ur approve device (§5.6; decision 1232)
+
+```text
+ur devices                          the member's devices that are in, this one first, then the ones that wait
+ur approve device <sidecar_id>      lets in a phone or a computer of the same member that waits
+```
+
+- A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
+  name it says it has. The server lists these for the member's own devices alone. Without the server the rest is listed
+  still, and a line on stderr says that these can't be.
+- `ur approve device` asks on /dev/tty, never through MCP. It prints the safety number, to be compared with the one the
+  waiting device shows, the name it says it has, and what a yes gives: a device of the person's own like this one.
+- The computer that waits shows its own number: `ur login` prints it once the daemon has read the network's log, and `ur
+  status` under the network until a device lets it in, each with who can do that. `ur login` waits at most 15 s for it.
+- Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
+  with the page's own access.
+
+## ur login --invite and ur admin members invite (§7.5)
+
+```text
+ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]
+                                    an Owner's or Admin's: makes the invite and prints its link, once
+ur login --invite='<link>'          joins that team, and asks for this device to be let in
+```
+
+- The inviting device must be in, since it is the one that can check the link and let the person's first device in. It
+  is asked first, so a device that may not makes no invite. The command names its network, so a sign-in to another one
+  is refused.
+- The link's part after `#` is added on this device and goes to no server. The daemon seals what it needs to check the
+  link before the link is shown. Where it couldn't, no link is shown and the person has to be invited again.
+- The invited person signs in as the address the invite was sent to. The one command they allow names the invite and a
+  hash of its bearer. The bearer itself goes in a header that the server logs nowhere, and nothing ur prints holds the
+  link.
+- A team with no free seat takes the person in without a key: a mail says when one is free, and the same command then
+  goes on. A key whose answer was lost comes with the same command run again, five times at most.
+- The device then asks to be let in, and `ur login` prints its safety number. `ur approve` on the inviting device reads
+  who asked, lists them by the address that was invited, and asks for the number to be compared, as for every device.
+- A link of another network than the one the person got into asks for nothing and says so.
+
+## ur keychain recover and start-over (§5.9)
+
+```text
+ur keychain recover [--network=<name>]      opens a network whose keys this computer lost, with its recovery code
+ur keychain start-over [--network=<name>]   gives the lost device up, so ur login can add this computer as a new one
+ur keychain start-over --undo [--network=<name>]   brings the lost device back, while no other device has let the new one in
+```
+
+- Both act on one network: --network's, or the only one whose keys are lost. With several lost, they ask for a name.
+- The code is typed on /dev/tty with echo off, as `ur login --recover` takes it, and never shown or logged.
+- `start-over` asks twice on /dev/tty. First it names the ways that lose nothing: the pass set back then, where that still
+  opens the network (`ur unlock`), and the recovery code. Then it asks whether another device of the person or an admin of
+  their Team can let the new device in: `ur` can't tell, since the log is sealed with the lost keys. A no gives nothing up,
+  whatever the reason for it: `ur` names the pass where that opens the network, then the recovery code, then what stays
+  closed without them and what still works. The second question says that what only the old device held can't
+  be read again, and until when `--undo` takes this back. It revokes nothing itself and prints the command that does. With
+  several networks on the computer, the `ur login` it prints names this one.
+- `--undo` (owner decision 1175) says first that what this computer stored in the network since then is deleted, with the
+  mail that arrived. It takes the old device's recovery code, or the pass it had, whichever opens it; where both do, `ur`
+  asks which one the person has. It is refused once another device has let the new one in, while that can't be checked, and
+  while the new device has cloud computers or servers that nothing could stop afterwards.
+- `ur status` and `ur doctor` name the ways back where a network's keys are lost, the pass first where it still opens it.
+- `ur login --recover` is another thing: it adds a new device with the recovery code. These bring this one back.
+
 ## ur id (§15.8)
 
 A network's mail addresses, thin over the daemon's mail component. §15.8 gives `ur id create <name>`, `ur id
@@ -262,14 +325,22 @@ ur account                                     the ur.io pages for what only ur.
 ## ur mail (§15.6, §15.15)
 
 ```text
-ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable
+ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable. Asked on
+                                    /dev/tty where another device began that and never finished
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
                                     prompt
+ur mail disable [--network=<net>]   this computer receives no more mail and sends none outside the network. Asked on
+                                    /dev/tty; mail stays on for the network's other devices
+ur mail waiting [--json] [--network=<net>]
+                                    this person's mail that has not gone out yet, the newest first
+ur mail cancel <send_id> [--network=<net>]
+                                    takes one of them back, asked on /dev/tty
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ur mail address add <name> [--json] [--network=<net>]
-                                    <name>@<net>.<root>, with mail turned on first where it is off
+                                    <name>@<net>.<root>, with mail turned on first where it is off; the person then
+                                    also says whether this computer receives the network's mail
 ur mail address ls [--json] [--network=<net>]
 ur mail address rm <name> [--network=<net>]
                                     removes an address, asked on /dev/tty
@@ -297,7 +368,8 @@ ur mail unblock <sender> [--network=<net>]
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
 - Until a mail indexer stands, both print §15.6's prompt: a phone alone cannot reliably receive mail, and a desktop
   `ur daemon`, a NAS or a VPS is needed.
-- A receiver whose listen waits on a person shows `ur approve <id>` for another approval-capable device.
+- A receiver whose listen waits on a person shows `ur approve <id>`, on this computer where its own unlock may approve
+  it, and on another approval-capable device elsewhere.
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
   it does not pass, such as being no prover host or mail enabled on another device alone, or the error its
   composition answered. A daemon from before the line prints none.
@@ -305,6 +377,8 @@ ur mail unblock <sender> [--network=<net>]
   7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
   time is the api's; an older api gives none, and the line then states the rule. A send that is refused for this prints
   the same line. Mail inside the network always goes out.
+- `disable` says before it asks whether another device receives, since senders otherwise try again for some days and
+  then give up. `waiting` on a paired device names the receiver, which alone lists what waits.
 - `recipients rm` asks on /dev/tty first, never through MCP: mail from `<alias>` to `<recipient>` then waits on a
   person again. The design names the command and no arguments, so the pair is this file's.
 - `place` prints one line: this device's own store; the receiver it is paired with, read through it, or offline since
@@ -466,6 +540,25 @@ ur admin members [list] [--after=<member_id>] [--device]
   and each page takes its own consent in the browser. `ur acl push` reads pages the same way while a member its policy
   names is on none read yet, at most `AclMemberPageCount` (8), and sends no email of the policy's in any of them.
 
+## ur admin team (§20.4)
+
+```text
+ur admin team [--device]                the plan, its seats and how many wait for one, or what a plan costs
+ur admin team create                    says where a team is made: signed in, by the network's Owner
+ur admin team buy [--year] [--seats=<seats>] [--device]
+                                        the price, then the payment page's link
+ur admin team seats <seats> [--device]  what the change costs, a question on /dev/tty, then the change
+```
+
+- Each server command takes its own agreement in the browser, so `seats` asks for two: one to read the price, one to
+  change the seats. `<seats>` is all that the team is to have, not how many to add.
+- `create` runs nothing. The server takes that act from a signed-in Owner alone, never from an admin token, since it is
+  made once and for good.
+- `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
+- `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
+- The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
+  changed: it says to read `ur admin team` first.
+
 ## ur support (DESIGN-COMPUTE §28.4)
 
 URnetwork's support conversation, the one the app's support tab shows, and the support log. The commands take FB's
@@ -564,3 +657,26 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
 - `--json` answers `dir`, `jj_version`, `git_version`, `settings`, `restated_count` and `untested`, with `network_id`,
   `client_id`, `sidecar_id`, `agent` and `enclave`.
 - After it, push with `jj git push -c @`.
+
+## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
+
+```text
+ur git-host                           the name on the agents' commits, SSH keys, hosts and allowed repositories
+ur git-host name <name> <email>       the name and address on the agents' commits
+ur git-host key add [--name=<name>] [--from=<file>] [--replaces=<key>]
+                                      a new key, or one of the person's from a file, for all their devices
+ur git-host key rm <key>              takes a key, by id or name, from all of them
+ur git-host add <host> [--own-connection]
+                                      shows the key the host shows, and keeps it once the person compared it
+ur git-host rm <host>
+ur git-host allow <address> [--key=<key>]
+                                      lets agents read a repository without asking. Each push still asks
+ur git-host disallow <repository>
+```
+
+- Each takes `--network=<net>`. All but the list ask on /dev/tty and are refused to an agent's program.
+- `key add` prints the public line and each host's page for it. A private key comes from its file alone and its passphrase
+  from the terminal, never as an argument.
+- `add` on a host whose key changed is refused: the person removes the host first, after asking who runs it.
+- A host whose git port only the device's own connection reaches takes `--own-connection`, which says first that the host
+  may then see this device's own internet address.

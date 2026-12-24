@@ -142,6 +142,54 @@ func TestSmtpProverHostRecordsNoProverRecordBeforeAFamilyIsReady(t *testing.T) {
 	}
 }
 
+// A host that starts again takes the measure it recorded, and measures again under another key set or once it is due.
+func TestSmtpProverHostStartedAgainTakesItsRecord(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	mailbox := sidecartest.NewFakeSmtpMailbox(nil)
+	first, prover, sidecarId := newTestProverHost(t, clock, mailbox, func() bool { return true })
+	ready := func(id byte) *sidecar.SmtpProverReadiness {
+		return &sidecar.SmtpProverReadiness{KeySets: []*sidecar.SmtpProverKeySet{testReadyKeySet(id)}, Done: true}
+	}
+	prover.set(ready(0x61), false)
+	if err := first.Idle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	settings := sidecar.DefaultSmtpSenderSettings()
+	for _, vector := range []struct {
+		name         string
+		after        time.Duration
+		keySet       byte
+		sidecarId    sidecar.Id
+		measureCount int
+	}{
+		{name: "the same day", after: time.Hour, keySet: 0x61, sidecarId: sidecarId},
+		{name: "another device", keySet: 0x61, sidecarId: sidecar.NewId(), measureCount: 1},
+		{name: "another key set", keySet: 0x62, sidecarId: sidecarId, measureCount: 1},
+		// the record is the one another key set's host left
+		{name: "the same key set still", keySet: 0x62, sidecarId: sidecarId},
+		{name: "once it is due", after: settings.ProverMeasureInterval, keySet: 0x62, sidecarId: sidecarId, measureCount: 1},
+	} {
+		clock.Advance(vector.after)
+		prover.set(ready(vector.keySet), false)
+		_, before := prover.counts()
+		host, err := sidecar.NewSmtpProverHost(&sidecar.SmtpProverHostArgs{
+			Prover: prover, Mailbox: mailbox, SidecarId: vector.sidecarId, MailEnabled: func() bool { return true }, Settings: settings, Clock: clock,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := host.Idle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, after := prover.counts(); after-before != vector.measureCount {
+			t.Errorf("%s: %d measures", vector.name, after-before)
+		}
+		if host.Cap() != 3*1024*1024 || len(host.ReadyKeySets()) != 1 {
+			t.Errorf("%s: a cap of %d under %d key sets", vector.name, host.Cap(), len(host.ReadyKeySets()))
+		}
+	}
+}
+
 // A send's hold stops a PrepareKeys in flight at once and keeps idle work off until the send ends; then it resumes.
 func TestSmtpProverHostPrepareStopsForASendAndResumes(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())

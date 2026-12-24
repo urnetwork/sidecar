@@ -29,7 +29,6 @@ package sidecar
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,7 +54,7 @@ const (
 )
 
 // A URL in event text: http or https up to the first space or bracket.
-var calendarActionUrlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'()\[\]{}]+`)
+var calendarActionUrlPattern = &lazyRegexp{expression: `(?i)\bhttps?://[^\s<>"'()\[\]{}]+`}
 
 // One event of a write call as its action carries it.
 type CalendarActionEvent struct {

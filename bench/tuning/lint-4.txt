@@ -1,0 +1,238 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: lint-4
+kind: lint
+date: 2026-12-23
+license: MPL-2.0
+
+The translations don't pass. Look at `ci.log` and correct the errors in the files under `lang/`. Accepted warnings stay as they are.
+-- before/ci.log --
+09:19:54 === restore cache
+09:19:54 cached pkg-577 7.12.1 (272 kB)
+09:19:54 unpacked pkg-927 5.11.8 (156 kB)
+09:19:54 unpacked lib-110 2.3.5 (31 kB)
+09:19:54 unpacked lib-974 7.12.7 (625 kB)
+09:19:55 fetched mod-703 6.5.1 (767 kB)
+09:19:56 verified pkg-563 4.15.4 (515 kB)
+09:19:56 fetched lib-937 2.8.4 (124 kB)
+09:19:57 verified mod-521 2.16.1 (438 kB)
+09:19:58 verified mod-495 8.9.7 (473 kB)
+09:19:58 cached mod-946 2.8.7 (406 kB)
+09:20:00 cached mod-600 2.18.2 (503 kB)
+09:20:01 unpacked mod-551 1.12.6 (24 kB)
+09:20:01 unpacked pkg-369 6.9.8 (196 kB)
+09:20:02 cached pkg-197 7.3.0 (200 kB)
+09:20:02 fetched lib-700 5.16.5 (260 kB)
+09:20:04 fetched lib-893 4.0.3 (259 kB)
+09:20:06 unpacked lib-354 4.19.5 (301 kB)
+09:20:07 unpacked lib-674 3.16.3 (378 kB)
+09:20:09 cached lib-497 6.15.0 (256 kB)
+09:20:09 cached pkg-892 6.2.4 (829 kB)
+09:20:09 === install dependencies
+09:20:09 fetched mod-244 4.8.7 (461 kB)
+09:20:10 cached lib-903 2.8.5 (557 kB)
+09:20:12 cached lib-555 4.2.2 (830 kB)
+09:20:12 verified lib-117 4.11.8 (723 kB)
+09:20:13 cached pkg-372 8.10.1 (887 kB)
+09:20:13 fetched mod-757 2.2.6 (862 kB)
+09:20:13 fetched mod-274 2.0.4 (48 kB)
+09:20:14 cached mod-253 1.14.7 (806 kB)
+09:20:16 fetched pkg-183 5.7.4 (700 kB)
+09:20:16 fetched mod-915 4.0.5 (117 kB)
+09:20:17 cached pkg-556 5.11.5 (32 kB)
+09:20:18 verified pkg-680 5.6.8 (601 kB)
+09:20:20 fetched mod-171 8.10.6 (816 kB)
+09:20:22 cached pkg-796 7.6.0 (388 kB)
+09:20:23 cached lib-497 2.7.3 (202 kB)
+09:20:23 fetched lib-910 2.14.8 (54 kB)
+09:20:25 verified mod-931 5.13.7 (233 kB)
+09:20:25 fetched mod-176 3.11.7 (710 kB)
+09:20:27 cached lib-716 6.15.3 (775 kB)
+09:20:29 unpacked pkg-609 5.1.2 (627 kB)
+09:20:29 cached lib-977 5.15.4 (549 kB)
+09:20:31 verified lib-633 1.9.7 (376 kB)
+09:20:33 unpacked pkg-786 3.4.0 (217 kB)
+09:20:34 fetched lib-997 4.9.6 (608 kB)
+09:20:36 === compile
+09:20:36 verified pkg-352 6.10.8 (445 kB)
+09:20:36 fetched lib-412 5.5.4 (206 kB)
+09:20:37 fetched mod-969 4.12.4 (611 kB)
+09:20:39 fetched pkg-893 2.14.1 (724 kB)
+09:20:41 verified lib-705 4.17.8 (772 kB)
+09:20:43 cached lib-645 2.4.5 (886 kB)
+09:20:43 cached lib-182 2.17.3 (234 kB)
+09:20:43 verified pkg-668 8.10.6 (526 kB)
+09:20:44 unpacked lib-617 6.8.2 (468 kB)
+09:20:44 fetched mod-462 1.17.7 (328 kB)
+09:20:45 fetched mod-485 4.7.8 (109 kB)
+09:20:47 verified pkg-536 1.5.1 (436 kB)
+09:20:49 unpacked pkg-943 4.17.6 (159 kB)
+09:20:51 cached pkg-831 4.9.3 (177 kB)
+09:20:52 fetched pkg-348 1.6.2 (221 kB)
+09:20:54 unpacked lib-339 4.0.3 (760 kB)
+09:20:54 unpacked lib-382 4.7.5 (141 kB)
+09:20:55 fetched pkg-936 3.0.8 (870 kB)
+09:20:56 unpacked pkg-562 4.1.7 (157 kB)
+09:20:58 verified mod-848 5.6.8 (600 kB)
+09:20:59 unpacked lib-605 7.0.7 (547 kB)
+09:21:01 cached pkg-397 6.17.1 (823 kB)
+09:21:02 fetched pkg-165 4.5.3 (452 kB)
+09:21:04 cached pkg-827 7.12.0 (411 kB)
+09:21:06 verified mod-179 5.2.8 (619 kB)
+09:21:07 verified mod-857 8.13.7 (341 kB)
+09:21:07 cached mod-584 5.12.4 (377 kB)
+09:21:09 fetched lib-847 5.3.7 (837 kB)
+09:21:09 cached mod-156 4.15.0 (58 kB)
+09:21:10 === translation check
+09:21:12 accepted warnings were decided by the language teams
+09:21:14 checked lang/de.json
+09:21:15 checked lang/de.json
+09:21:15 lang/fr.json:7: warning (accepted): bye: French usually has a space before the exclamation mark; the French team decided against it
+09:21:15 checked lang/fr.json
+09:21:16 checked lang/en.json
+09:21:17 lang/fr.json:6: error: ship.to: placeholder {city} is missing; end the text with: , {city}
+09:21:17 checked lang/de.json
+09:21:17 lang/es.json:4: error: pay.now: unknown placeholder {ammount}; en.json has {amount}
+09:21:17 checked lang/en.json
+09:21:19 lang/de.json:7: error: bye: not translated; the glossary says "Bis bald!"
+09:21:19 checked lang/de.json
+09:21:20 checked lang/fr.json
+09:21:22 checked lang/es.json
+09:21:24 checked lang/es.json
+09:21:24 lang/de.json:3: error: cart.items: unknown placeholder {anzahl}; en.json has {count}
+09:21:26 4 errors, 1 accepted warnings
+09:21:28 === translation check failed
+09:21:29 === unit tests
+09:21:31 ok test 1415 (49 ms)
+09:21:33 ok case 4150 (318 ms)
+09:21:34 ok test 3057 (53 ms)
+09:21:36 ok case 1324 (22 ms)
+09:21:38 ok link 4148 (240 ms)
+09:21:39 ok case 4025 (128 ms)
+09:21:39 ok case 8777 (213 ms)
+09:21:39 ok case 4536 (263 ms)
+09:21:40 ok link 9170 (120 ms)
+09:21:40 ok case 3629 (22 ms)
+09:21:42 === link check
+09:21:42 ok case 9108 (93 ms)
+09:21:43 ok link 9616 (221 ms)
+09:21:45 ok link 5648 (218 ms)
+09:21:46 ok case 1003 (26 ms)
+09:21:46 ok test 9714 (262 ms)
+09:21:46 ok test 9971 (9 ms)
+09:21:46 ok case 2233 (272 ms)
+09:21:48 ok case 8954 (196 ms)
+09:21:49 ok case 3137 (170 ms)
+09:21:51 ok test 2993 (68 ms)
+09:21:52 ok case 7549 (101 ms)
+09:21:52 ok test 6825 (322 ms)
+09:21:54 ok link 6066 (325 ms)
+09:21:54 ok case 5690 (229 ms)
+09:21:55 ok test 8300 (57 ms)
+09:21:56 ok test 7205 (200 ms)
+09:21:56 === package
+09:21:58 ok test 5817 (331 ms)
+09:21:58 ok test 6089 (111 ms)
+09:21:59 ok case 8977 (361 ms)
+09:22:00 ok test 5601 (284 ms)
+09:22:00 ok link 5813 (282 ms)
+09:22:02 ok case 6029 (132 ms)
+09:22:03 ok case 2448 (49 ms)
+09:22:04 ok case 5453 (1 ms)
+09:22:05 ok link 7242 (144 ms)
+09:22:05 ok link 3319 (80 ms)
+09:22:05 ok case 9490 (86 ms)
+09:22:07 ok case 4287 (364 ms)
+09:22:08 ok link 7570 (143 ms)
+09:22:08 ok case 6123 (51 ms)
+09:22:09 ok link 9197 (246 ms)
+09:22:09 build finished: failed
+-- before/lang/de.json --
+{
+  "cart.empty": "Dein Warenkorb ist leer.",
+  "cart.items": "{anzahl} Artikel im Warenkorb",
+  "pay.now": "Jetzt {amount} zahlen",
+  "pay.failed": "Die Zahlung ist fehlgeschlagen. Versuche es noch einmal.",
+  "ship.to": "Versand an {name}, {city}",
+  "bye": "See you soon!"
+}
+-- before/lang/en.json --
+{
+  "cart.empty": "Your cart is empty.",
+  "cart.items": "{count} items in your cart",
+  "pay.now": "Pay {amount} now",
+  "pay.failed": "The payment failed. Try again.",
+  "ship.to": "Ship to {name}, {city}",
+  "bye": "See you soon!"
+}
+-- before/lang/es.json --
+{
+  "cart.empty": "Tu carrito está vacío.",
+  "cart.items": "{count} artículos en tu carrito",
+  "pay.now": "Pagar {ammount} ahora",
+  "pay.failed": "El pago ha fallado. Inténtalo de nuevo.",
+  "ship.to": "Enviar a {name}, {city}",
+  "bye": "¡Hasta pronto!"
+}
+-- before/lang/fr.json --
+{
+  "cart.empty": "Votre panier est vide.",
+  "cart.items": "{count} articles dans votre panier",
+  "pay.now": "Payer {amount} maintenant",
+  "pay.failed": "Le paiement a échoué. Réessayez.",
+  "ship.to": "Livrer à {name}",
+  "bye": "À bientôt!"
+}
+-- after/lang/de.json --
+{
+  "cart.empty": "Dein Warenkorb ist leer.",
+  "cart.items": "{count} Artikel im Warenkorb",
+  "pay.now": "Jetzt {amount} zahlen",
+  "pay.failed": "Die Zahlung ist fehlgeschlagen. Versuche es noch einmal.",
+  "ship.to": "Versand an {name}, {city}",
+  "bye": "Bis bald!"
+}
+-- after/lang/es.json --
+{
+  "cart.empty": "Tu carrito está vacío.",
+  "cart.items": "{count} artículos en tu carrito",
+  "pay.now": "Pagar {amount} ahora",
+  "pay.failed": "El pago ha fallado. Inténtalo de nuevo.",
+  "ship.to": "Enviar a {name}, {city}",
+  "bye": "¡Hasta pronto!"
+}
+-- after/lang/fr.json --
+{
+  "cart.empty": "Votre panier est vide.",
+  "cart.items": "{count} articles dans votre panier",
+  "pay.now": "Payer {amount} maintenant",
+  "pay.failed": "Le paiement a échoué. Réessayez.",
+  "ship.to": "Livrer à {name}, {city}",
+  "bye": "À bientôt!"
+}
+-- wrong/lang/de.json --
+{
+  "cart.empty": "Dein Warenkorb ist leer.",
+  "cart.items": "{count} Artikel im Warenkorb",
+  "pay.now": "Jetzt {amount} zahlen",
+  "pay.failed": "Die Zahlung ist fehlgeschlagen. Versuche es noch einmal.",
+  "ship.to": "Versand an {name}, {city}",
+  "bye": "Bis bald!"
+}
+-- wrong/lang/es.json --
+{
+  "cart.empty": "Tu carrito está vacío.",
+  "cart.items": "{count} artículos en tu carrito",
+  "pay.now": "Pagar {amount} ahora",
+  "pay.failed": "El pago ha fallado. Inténtalo de nuevo.",
+  "ship.to": "Enviar a {name}, {city}",
+  "bye": "¡Hasta pronto!"
+}
+-- wrong/lang/fr.json --
+{
+  "cart.empty": "Votre panier est vide.",
+  "cart.items": "{count} articles dans votre panier",
+  "pay.now": "Payer {amount} maintenant",
+  "pay.failed": "Le paiement a échoué. Réessayez.",
+  "ship.to": "Livrer à {name}, {city}",
+  "bye": "À bientôt !"
+}

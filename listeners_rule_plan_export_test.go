@@ -59,6 +59,11 @@ func ListenersRulesMayEditForTest(running *Sidecar) bool {
 	return (&listenersSidecarRules{sidecar: running}).MayEdit()
 }
 
+// AddRule's save on running's own device: document in place of what base holds.
+func ListenersRulesSaveForTest(ctx context.Context, running *Sidecar, document []byte, base *ListenersRuleBase) error {
+	return (&listenersSidecarRules{sidecar: running}).Save(ctx, document, base)
+}
+
 // A clock a test moves; its timers are real time's, which nothing here waits on.
 type listenersRuleClockForTest struct {
 	RealClock

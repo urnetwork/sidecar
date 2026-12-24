@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur compute (cmd_compute.go, cmd_compute_methods.go; BAL-M12-18): each row of §15.1 parsed into its method and
 // params, the acts on money and codes confirmed on /dev/tty and sent as Confirm calls, redemption refused under a
@@ -112,6 +112,9 @@ func testUrComputeCli(t *testing.T, stand *testUrComputeStand) (*urCli, *testUrC
 	})
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	output := &testUrComputeOutput{stdout: stdout, stderr: stderr}
+	// the pages it opens are kept there, and never in the state of whoever runs the tests
+	state := t.TempDir()
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes", "yes"}}, nil }
 	opened := urComputeOpenBrowser
 	urComputeOpenBrowser = func(url string) error {
@@ -151,11 +154,11 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 		{args: []string{"status", "--network=net-a"}, methods: []string{sidecar.DaemonMethodComputeBalance}, params: map[string]any{"network": "net-a"}},
 		{
 			args:    []string{"buy", "25"},
-			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
+			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout},
 			params:  map[string]any{"credits": float64(25)},
 		},
 		{
-			args: []string{"buy", "10", "--crypto", "btc"}, methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeInvoice}, params: map[string]any{"usd": float64(10), "asset": "btc"},
+			args: []string{"buy", "10", "--crypto", "btc"}, methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice}, params: map[string]any{"usd": float64(10), "asset": "btc"},
 		},
 		{
 			args: []string{"buy", "--tier=pro"}, confirmed: true,

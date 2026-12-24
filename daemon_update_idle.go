@@ -11,19 +11,36 @@
 package sidecar
 
 import (
+	"slices"
 	"time"
 )
 
+// Whether ending the daemon now would cut work: an agent on a turn, a storage job or a cloud create. An open run that waits
+// for its person is none, and goes on at the next start.
+func (self *Daemon) Working() bool {
+	creating := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return 0 < self.cloudCreateCount
+	}()
+	return creating || self.storageJobsActive() ||
+		slices.ContainsFunc(self.Sidecars(), func(hosted DaemonNetwork) bool { return hosted.Sidecar.Working() })
+}
+
 // Whether the daemon has been quiet for quiet: no session open, so no harness session, git transfer or socket stream;
-// none opened or closed and no request made for that long; no socket forward or live share held; and no storage job the
-// person started or cloud create in progress. A unit-run daemon answers too, since an update restarts every daemon.
+// none opened or closed and no request made for that long; no socket forward or live share held; no storage job the
+// person started or cloud create in progress; and no enclave the restart would lose, for UnfinishedEnclaveHold. A unit-run daemon answers too, since an update restarts every daemon.
 func (self *Daemon) Quiet(quiet time.Duration) bool {
 	quietAt, open := func() (time.Time, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.lastActivity.Add(quiet), 0 < len(self.sessions) || 0 < self.cloudCreateCount
 	}()
-	if open || self.clock.Now().Before(quietAt) {
+	now := self.clock.Now()
+	if open || now.Before(quietAt) {
+		return false
+	}
+	if hold := self.settings.Local.UnfinishedEnclaveHold; 0 < hold && self.unfinishedEnclaves(now.Add(-hold)) {
 		return false
 	}
 	return !self.socketsActive() && !self.storageJobsActive()

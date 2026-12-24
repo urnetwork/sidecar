@@ -46,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -55,6 +56,8 @@ const (
 	memberInvitePrefix = "ur-invite-"
 	// Starts the client-only fragment: its prefix, which no request body may hold.
 	memberInviteFragmentSeparator = "#"
+	// The same inside a link, whose own fragment the invite is: an app that opens a link may write the second # so.
+	memberInviteFragmentSeparatorInLink = "%23"
 	// The fragment's format version.
 	memberInviteFragmentVersion = 1
 	// The bearer's secret and the fragment's join secret: 32 random bytes each.
@@ -75,12 +78,15 @@ type MemberInviteSettings struct {
 	// The longest string ParseMemberInvite reads: 1 KiB, room for the bearer and the fragment many times over, so
 	// the bound only stops a decoder from reading garbage whole.
 	MaxByteCount int
+	// How long an invite may last (§7.5): what an inviting device keeps of one, whatever end api answered.
+	MaxAge time.Duration
 }
 
 // The format's bounds.
 func DefaultMemberInviteSettings() *MemberInviteSettings {
 	return &MemberInviteSettings{
 		MaxByteCount: 1024,
+		MaxAge:       30 * 24 * time.Hour,
 	}
 }
 
@@ -154,6 +160,12 @@ type MemberInviteFragment struct {
 	InviterIdentityKeySha256 []byte
 	// The one-time secret that MACs the invitee's first device's join request.
 	JoinSecret []byte
+}
+
+// What the link vouches for, for a device that enrolls with it (SidecarEnrollCredential.Anchor): so its first read of the
+// log is held to the link already, and never to what a server shows first.
+func (self *MemberInviteFragment) EnrollAnchor() *SidecarEnrollAnchor {
+	return &SidecarEnrollAnchor{GenesisSha256: bytes.Clone(self.GenesisSha256), HeadVersion: self.PinVersion, HeadChain: bytes.Clone(self.PinChain)}
 }
 
 // Zeroes the join secret.
@@ -267,9 +279,9 @@ func parseMemberInviteBearer(text string) (string, Id, error) {
 
 // Splits the string a person received into its bearer and, when there is one, its client-only fragment, before
 // anything else reads it: the bearer may be given with or without its ur-invite- prefix, and Bearer answers it with
-// the prefix. Anything that is not exactly one well-formed part each side of a # is ErrMemberInviteMalformed, which
-// holds none of the text. nil settings are the defaults. The bearer and the join secret reach testHookSecret as they
-// are decoded.
+// the prefix. Anything that is not exactly one well-formed part each side of a #, or of the %23 a link has in its place,
+// is ErrMemberInviteMalformed, which holds none of the text. nil settings are the defaults. The bearer and the join
+// secret reach testHookSecret as they are decoded.
 func ParseMemberInvite(text string, settings *MemberInviteSettings) (*MemberInvite, error) {
 	if settings == nil {
 		settings = DefaultMemberInviteSettings()
@@ -277,7 +289,11 @@ func ParseMemberInvite(text string, settings *MemberInviteSettings) (*MemberInvi
 	if settings.MaxByteCount < len(text) {
 		return nil, ErrMemberInviteMalformed
 	}
-	bearerText, fragmentText, hasFragment := strings.Cut(strings.TrimSpace(text), memberInviteFragmentSeparator)
+	text = strings.TrimSpace(text)
+	bearerText, fragmentText, hasFragment := strings.Cut(text, memberInviteFragmentSeparator)
+	if !hasFragment {
+		bearerText, fragmentText, hasFragment = strings.Cut(text, memberInviteFragmentSeparatorInLink)
+	}
 	bearer, inviteId, err := parseMemberInviteBearer(bearerText)
 	if err != nil {
 		return nil, err
@@ -398,8 +414,14 @@ func RedactMemberInvite(text string) string {
 		out.WriteString(memberInvitePrefix + memberInviteRedacted)
 		rest = rest[at+len(memberInvitePrefix):]
 		end := 0
-		for end < len(rest) && isAuthKeyCharacter(rest[end]) {
-			end += 1
+		for end < len(rest) {
+			if strings.HasPrefix(rest[end:], memberInviteFragmentSeparatorInLink) {
+				end += len(memberInviteFragmentSeparatorInLink)
+			} else if isAuthKeyCharacter(rest[end]) {
+				end += 1
+			} else {
+				break
+			}
 		}
 		rest = rest[end:]
 	}

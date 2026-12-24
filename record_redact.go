@@ -59,7 +59,7 @@ const (
 )
 
 // A marker either form leaves, which a later pass leaves alone.
-var redactMarkerPattern = regexp.MustCompile(`\[REDACTED:[a-z0-9-]+(?::[0-9a-f]{8})?\]`)
+var redactMarkerPattern = &lazyRegexp{expression: `\[REDACTED:[a-z0-9-]+(?::[0-9a-f]{8})?\]`}
 
 // One rule's compiled form.
 type redactCompiledRule struct {

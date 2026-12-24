@@ -28,8 +28,10 @@
 //	          last one's ERASE completing the erasure where the index's rewrite left nothing unproven. An erasure with
 //	          no i/ segment and no orphaned CLOSURE left ends with the index's rewrite: its last ERASE completes it,
 //	          or, where it finds no index file to rewrite, its completion ERASE (IndexRewriteArgs.Completion; QD-1132).
-//	          While the index's side waits, on a full set, an allowance or another device's 25 h, the i/ parts wait
-//	          with it
+//	          While the index's side waits, on an allowance or another device's 25 h, the i/ parts wait with it. On a
+//	          full set they wait in the call that began the erasure alone: a resume has tried each erasure before it, so
+//	          a set still full may stay so (erasures that never end fill it), and the rows go before the CUT. The
+//	          erasure stays open for its CUT and holds up no other (MailErasure.SetFull)
 //	resume    by role: the device whose first ERASE began the erasure at once, another admin's device ResumeAfter
 //	          (25 h) after its CUT or last ERASE, any admin's once the eraser no longer administers the repo
 //
@@ -144,7 +146,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 				return nil, err
 			}
 			complete := map[Id]bool{}
-			for _, erasure := range erasures {
+			for _, erasure := range evsErasuresJudged(erasures) {
 				if id, ended, applies := erasure.completionState(); applies {
 					complete[id] = ended
 				}
@@ -302,8 +304,9 @@ func mailEraseCutRefused(err error) bool {
 
 // The index's part of an erasure after its first ERASE: the CUT where it is missing, then its index files' rewrite,
 // whose last ERASE says complete where last says no i/ segment and no orphaned CLOSURE is left to carry it. True where
-// the erasure's call ends here: done, waiting, or not this device's yet; erasure says which.
-func (self *MailEraser) indexParts(ctx context.Context, index *mailEraseIndex, erasure *MailErasure, messages []mailErasedMessage, segments []*mailEraseSegment, role IndexResumeRole, last bool) (bool, error) {
+// the erasure's call ends here: done, waiting, or not this device's yet; erasure says which. In a resume a full erasure
+// set doesn't end it.
+func (self *MailEraser) indexParts(ctx context.Context, index *mailEraseIndex, erasure *MailErasure, messages []mailErasedMessage, segments []*mailEraseSegment, role IndexResumeRole, last bool, isResumed bool) (bool, error) {
 	documents, err := index.documents(messages)
 	if err != nil {
 		erasure.State = MailErasureRewriting
@@ -325,9 +328,9 @@ func (self *MailEraser) indexParts(ctx context.Context, index *mailEraseIndex, e
 	case errors.Is(err, ErrIndexErasureSetFull):
 		// the CUT waits while pending erasures finish; the bodies are gone already
 		segmentsLeft()
-		erasure.State = MailErasureWaiting
+		erasure.State, erasure.SetFull = MailErasureWaiting, true
 		erasure.NextTry = self.clock.Now().Add(self.settings.CutRetryInterval)
-		return true, nil
+		return !isResumed, nil
 	case err != nil:
 		erasure.State = MailErasureRewriting
 		return true, err
@@ -347,8 +350,15 @@ func (self *MailEraser) indexParts(ctx context.Context, index *mailEraseIndex, e
 		return true, ErrMailEraseIndexUnavailable
 	}
 	erasure.Unproven = resumed.Rewrite.Unproven
+	if unreached := resumed.Rewrite.Erasure.Unreached; erasure.Unreached.Before(unreached) {
+		erasure.Unreached = unreached
+	}
 	switch standing := resumed.Rewrite.Erasure; standing.State {
 	case SidecarErasureDone:
+		if !erasure.Unreached.IsZero() {
+			// the index's part is done, a message's isn't
+			return false, nil
+		}
 		*erasure = MailErasure{ErasureId: erasure.ErasureId, MessageIds: erasure.MessageIds, State: MailErasureDone, Fenced: true}
 		return true, nil
 	case SidecarErasureWaiting:
@@ -496,7 +506,8 @@ func (self *mailEraseJournal) read(name string) (*mailEraseJournaled, bool) {
 }
 
 // Runs each journaled erasure again under its id: one whose first ERASE committed is dropped from the journal, and
-// one whose messages are gone began nothing. The first that fails, or does not end done, ends the pass.
+// one whose messages are gone began nothing. The first that fails, or that holds up the next (MailErasure.holdsUp), ends
+// the pass; one whose month does not read is passed over, its error returned once the others are done.
 func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseIndex) ([]*MailErasure, error) {
 	pending, err := self.journal.pending()
 	if err != nil || len(pending) == 0 {
@@ -507,6 +518,7 @@ func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseInd
 		return nil, err
 	}
 	resumed := []*MailErasure{}
+	var unread error
 	for _, journaled := range pending {
 		began := slices.ContainsFunc(committed, func(erasure *EvsErasure) bool { return erasure.ErasureId == journaled.ErasureId })
 		fresh := []Id{}
@@ -532,9 +544,13 @@ func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseInd
 		if erasure != nil {
 			resumed = append(resumed, erasure)
 		}
-		if err != nil || erasure == nil || erasure.State != MailErasureDone {
+		if err != nil && mailTrashMonthUnread(err) {
+			unread = errors.Join(unread, err)
+			continue
+		}
+		if err != nil || erasure == nil || erasure.holdsUp() {
 			return resumed, err
 		}
 	}
-	return resumed, nil
+	return resumed, unread
 }

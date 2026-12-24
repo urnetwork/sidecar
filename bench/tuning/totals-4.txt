@@ -1,0 +1,100 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: totals-4
+kind: totals
+date: 2026-12-23
+license: MPL-2.0
+csv: stock-end.csv
+
+How many of each article should be on the shelf after day 10? `stock-start.csv` has the counts before day 1, and `days/` says what happened. Returned articles go back on the shelf, broken ones are thrown away. When someone counted an article, that number is right from then on. Write `stock-end.csv` in the form of `stock-start.csv`.
+-- before/days/01.txt --
+Day 1
+sold 2 x C-300
+sold 2 x A-101
+broken 2 x A-100
+received 1 x B-200
+sold 1 x B-210
+received 2 x C-300
+-- before/days/02.txt --
+Day 2
+sold 4 x B-200
+received 5 x B-200
+sold 3 x B-200
+broken 3 x C-300
+sold 2 x A-100
+sold 1 x B-200
+-- before/days/03.txt --
+Day 3
+sold 5 x A-101
+sold 3 x B-210
+sold 3 x C-300
+-- before/days/04.txt --
+Day 4
+sold 4 x C-300
+received 3 x A-101
+sold 5 x A-101
+-- before/days/05.txt --
+Day 5
+returned 3 x C-300
+sold 5 x A-101
+sold 2 x A-100
+broken 5 x B-200
+sold 4 x A-101
+received 4 x B-200
+-- before/days/06.txt --
+Day 6
+sold 3 x B-200
+received 5 x A-101
+received 2 x B-200
+received 1 x A-100
+received 4 x B-200
+sold 1 x A-100
+counted C-300: 9
+-- before/days/07.txt --
+Day 7
+returned 4 x B-210
+returned 5 x B-210
+sold 4 x B-210
+sold 3 x B-200
+sold 2 x B-200
+-- before/days/08.txt --
+Day 8
+sold 1 x C-300
+broken 1 x C-300
+broken 4 x B-210
+-- before/days/09.txt --
+Day 9
+received 3 x B-200
+sold 3 x B-210
+sold 4 x A-100
+sold 4 x B-210
+sold 2 x A-101
+sold 5 x C-300
+-- before/days/10.txt --
+Day 10
+sold 2 x A-101
+sold 1 x A-100
+returned 1 x A-101
+sold 1 x B-210
+sold 3 x B-200
+sold 1 x A-101
+-- before/stock-start.csv --
+sku,count
+A-100,40
+A-101,25
+B-200,8
+B-210,31
+C-300,12
+-- after/stock-end.csv --
+sku,count
+A-100,29
+A-101,8
+B-200,3
+B-210,20
+C-300,2
+-- wrong/stock-end.csv --
+sku,count
+A-100,29
+A-101,6
+B-200,3
+B-210,2
+C-300,-8

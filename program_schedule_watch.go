@@ -7,7 +7,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
+	"time"
 )
 
 // The writer can see a signed version before the store subscription can.
@@ -45,12 +47,17 @@ func (self *programScheduleChanges) changed() {
 	}
 }
 
-// One terminal or skipped occurrence, or a refusal before a claim. The
+// One terminal or skipped occurrence, or the end of a watch with Err. The
 // host relays these to the person's UI and never to the support log.
 type ProgramScheduleNotice struct {
 	ScheduleId Id
 	Result     ProgramScheduleResult
 	Err        error
+	// What the person is to be told of the program's run Result.RunId, "" for
+	// nothing: the first failure in a row, or that the schedule paused. It comes
+	// again after a restart, so the host tells each once.
+	ProgramId Id
+	Tell      ProgramFinishReason
 }
 
 // A finished activation remains registered until replaced. Unrelated
@@ -70,53 +77,75 @@ func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programS
 		case <-ctx.Done():
 		}
 	}
-	var last ProgramScheduleResult
 	err := self.WatchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult) {
-		last = result
-		if result.Outcome != ProgramScheduleStopped && result.Outcome != ProgramSchedulePausedTimeout {
-			send(ProgramScheduleNotice{ScheduleId: id, Result: result})
-		}
+		send(ProgramScheduleNotice{ScheduleId: id, Result: result, Err: result.Err})
 	})
 	if err != nil && ctx.Err() == nil {
-		if last.Outcome != ProgramScheduleStopped && last.Outcome != ProgramSchedulePausedTimeout {
-			last = ProgramScheduleResult{}
-		}
-		send(ProgramScheduleNotice{ScheduleId: id, Result: last, Err: err})
+		send(ProgramScheduleNotice{ScheduleId: id, Err: err})
 	}
 }
 
-// Select only this runner's active heads from one complete vault view.
-// Never manufacture an activation from a cached or disputed history.
-func (self *ProgramScheduler) watches(ctx context.Context, vault Id) (map[Id]*programScheduleWatch, error) {
+// What the person is to be told of a schedule whose head records a failure,
+// false for nothing.
+func (self *programScheduleHistory) tell(id Id, head *programScheduleVersion) (ProgramScheduleNotice, bool) {
+	failure := self.failure(head)
+	if failure == nil {
+		return ProgramScheduleNotice{}, false
+	}
+	notice := ProgramScheduleNotice{ScheduleId: id, ProgramId: recordIdOf(head.body.GetProgramId()), Result: ProgramScheduleResult{
+		Due: time.UnixMilli(failure.due), RunId: failure.run, Outcome: head.body.GetLastOutcome(), Reason: failure.reason,
+	}}
+	switch {
+	case head.body.GetState() == programScheduleStatePaused:
+		notice.Tell, notice.Result.Paused = ProgramFinishReasonSchedulePaused, true
+	case head.body.GetState() == programScheduleStateActive && failure.first:
+		notice.Tell = ProgramFinishReasonScheduleFailed
+	default:
+		return ProgramScheduleNotice{}, false
+	}
+	return notice, true
+}
+
+// Select only this runner's active heads from one complete vault view, and
+// what the person is to be told of its schedules' failures. Never manufacture
+// an activation from a cached or disputed history.
+func (self *ProgramScheduler) watches(ctx context.Context, vault Id) (map[Id]*programScheduleWatch, []ProgramScheduleNotice, error) {
 	if err := self.Eligible(ctx, self.RunnerId); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	record, store, err := self.openRunner()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	view, err := self.read(ctx, record, store)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if view.vaultId != vault {
-		return nil, ErrProgramVaultUnavailable
+		return nil, nil, ErrProgramVaultUnavailable
 	}
 	active := map[Id]*programScheduleWatch{}
+	notices := []ProgramScheduleNotice{}
 	for id, head := range view.history.heads {
-		if head.body.GetState() != programScheduleStateActive || !bytes.Equal(head.body.GetRunnerSidecarId(), self.RunnerId[:]) {
+		if !bytes.Equal(head.body.GetRunnerSidecarId(), self.RunnerId[:]) {
+			continue
+		}
+		if notice, ok := view.history.tell(id, head); ok {
+			notices = append(notices, notice)
+		}
+		if head.body.GetState() != programScheduleStateActive {
 			continue
 		}
 		activation, err := view.history.activation(head)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(active) >= self.Standing.program.ScheduleMaxCount {
-			return nil, ErrProgramScheduleLimit
+			return nil, nil, ErrProgramScheduleLimit
 		}
 		active[id] = &programScheduleWatch{activation: activation.entryId, head: head.entryId}
 	}
-	return active, nil
+	return active, notices, nil
 }
 
 // Subscribe before the initial read so a new or withdrawn schedule is
@@ -152,6 +181,8 @@ func (self *ProgramScheduler) Watch(ctx context.Context, report func(ProgramSche
 
 // Reconcile same-activation versions without starting another worker.
 // A close stops an old timer without canceling an ongoing, admitted run.
+// Schedules that can't be read now, as on a device that is offline, stay as
+// they are and are read again. A lost device or vault ends the watch.
 func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-chan struct{}, report func(ProgramScheduleNotice)) error {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
@@ -161,10 +192,26 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 	}()
 	events := make(chan ProgramScheduleNotice)
 	active := map[Id]*programScheduleWatch{}
+	// the runs that the host was given to tell of
+	told := map[Id]bool{}
+	clock := clockOrReal(self.Clock)
 	for {
-		current, err := self.watches(ctx, vault)
+		current, notices, err := self.watches(ctx, vault)
+		var again chan struct{}
+		stopAgain := func() bool { return true }
 		if err != nil {
-			return err
+			if ctx.Err() != nil || errors.Is(err, ErrProgramScheduleRefused) || errors.Is(err, ErrProgramVaultUnavailable) {
+				return err
+			}
+			again = make(chan struct{})
+			stopAgain = ClockAfterFuncAt(clock, clock.Now().Add(self.Standing.program.ScheduleReadRetry), func() { close(again) })
+			current = active
+		}
+		for _, notice := range notices {
+			if !told[notice.Result.RunId] {
+				told[notice.Result.RunId] = true
+				report(notice)
+			}
 		}
 		for id, old := range active {
 			next := current[id]
@@ -202,11 +249,15 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 		for {
 			select {
 			case <-ctx.Done():
+				stopAgain()
 				return ctx.Err()
 			case _, ok := <-changes:
+				stopAgain()
 				if !ok {
 					return nil
 				}
+				break wait
+			case <-again:
 				break wait
 			case event := <-events:
 				report(event)

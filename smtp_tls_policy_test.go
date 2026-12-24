@@ -24,9 +24,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,6 +91,8 @@ type testTlsWorld struct {
 	settings *sidecar.SmtpSenderSettings
 	anchors  *sidecar.SmtpDnssecAnchors
 	gate     *testTlsGate
+	// the way to the policy hosts, up unless a test cuts it
+	mtaStsWay *testMtaStsWay
 }
 
 // §5.4's gate as far as an allowance meets it, in place of Sidecar.Authorize: an action whose stored
@@ -198,6 +202,8 @@ func newTestTlsWorld(t *testing.T, options *sidecartest.MxWorldZoneOptions) *tes
 		settings: sidecar.DefaultSmtpSenderSettings(),
 		anchors:  testDnssecAnchors(t, world),
 		gate:     newTestTlsGate(),
+
+		mtaStsWay: &testMtaStsWay{next: world.MtaStsTransport()},
 	}
 }
 
@@ -241,10 +247,23 @@ func (self *testTlsWorld) shareHost(t *testing.T, domain string) {
 	self.zone.AddMx(domain, 10, testTlsHost)
 }
 
+// The way to every policy host, which can be down.
+type testMtaStsWay struct {
+	next http.RoundTripper
+	down atomic.Bool
+}
+
+func (self *testMtaStsWay) RoundTrip(request *http.Request) (*http.Response, error) {
+	if self.down.Load() {
+		return nil, errors.New("the way to the policy host is cut")
+	}
+	return self.next.RoundTrip(request)
+}
+
 // A sender's policy over the world's store, built fresh each call, as after a restart.
 func (self *testTlsWorld) policy() *sidecar.SmtpTlsPolicy {
 	pins := sidecar.NewSmtpPinStore(self.store.Root(), self.settings, self.clock, nil)
-	mtaSts := sidecar.NewSmtpMtaSts(self.zone, self.world.MtaStsTransport(), self.store.Root(), self.settings, self.clock)
+	mtaSts := sidecar.NewSmtpMtaSts(self.zone, self.mtaStsWay, self.store.Root(), self.settings, self.clock)
 	dane := sidecar.NewSmtpDane(self.anchors, self.clock, nil)
 	allowances := sidecar.NewSmtpTlsAllowanceStore(self.store.Root(), self.settings, self.clock)
 	return sidecar.NewSmtpTlsPolicy(dane, mtaSts, pins, allowances, self.gate, self.zone, self.pki.roots, self.settings, self.clock)
@@ -840,6 +859,44 @@ func TestSmtpTlsSharedHostPinnedAtTl2ForOneDomainRefusesNoOther(t *testing.T) {
 	}
 	if level := testTlsPinLevel(t, world, testTlsDomain, testTlsHost); level != sidecar.SmtpTlsLevelMtaSts {
 		t.Errorf("the refusal moved mail.example's pin to %d", level)
+	}
+}
+
+// Where the domain names a policy and the way to it is cut, a refusal that the policy would have settled says so, and one
+// it could not says nothing of it: a TL1 pin, and a domain whose record answers nothing.
+func TestSmtpTlsRefusalSaysThePolicyWasNotFetched(t *testing.T) {
+	world := newTestTlsWorld(t, &sidecartest.MxWorldZoneOptions{Unsigned: true})
+	mx := world.addMx(t, testTlsHost, testTlsAddress, world.pki.leaf(t, testTlsHost))
+	world.publishPolicy(t, "20261108", testTlsPolicy)
+	testTlsExpectSent(t, world.send(t, world.edge(nil), world.policy(), 0), sidecar.SmtpTlsLevelMtaSts)
+	world.clock.Advance(testTlsPolicyMaxAge + time.Minute)
+	world.mtaStsWay.down.Store(true)
+	secure, _ := testTlsMxSaw(mx)
+	policy := world.policy()
+	// the second is inside the fetch's retry timeout, and asks nobody
+	for range 2 {
+		send := world.send(t, world.edge(nil), policy, 0)
+		testTlsExpectRefused(t, send, sidecar.SmtpTlsRefusalBelowPin, mx, secure)
+		if !send.authentication.Refusal().PolicyUnfetched {
+			t.Errorf("%+v", send.authentication.Refusal())
+		}
+	}
+	send := world.send(t, world.edge(nil), policy, sidecar.SmtpFlagRequireTls)
+	testTlsExpectRefused(t, send, sidecar.SmtpTlsRefusalBelowPin, mx, secure)
+	world.mtaStsWay.down.Store(false)
+	testTlsExpectSent(t, world.send(t, world.edge(nil), world.policy(), 0), sidecar.SmtpTlsLevelMtaSts)
+
+	world = newTestTlsWorld(t, nil)
+	certificate := world.pki.leaf(t, testTlsHost)
+	mx = world.addMx(t, testTlsHost, testTlsAddress, certificate, sidecartest.MxTlsaFor(certificate.Leaf))
+	testTlsExpectSent(t, world.send(t, world.edge(nil), world.policy(), 0), sidecar.SmtpTlsLevelDane)
+	world.publishPolicy(t, "20261108", testTlsPolicy)
+	world.mtaStsWay.down.Store(true)
+	secure, _ = testTlsMxSaw(mx)
+	send = world.send(t, world.edge(&testStrippingResolver{SmtpMxResolver: world.world}), world.policy(), 0)
+	testTlsExpectRefused(t, send, sidecar.SmtpTlsRefusalBelowPin, mx, secure)
+	if send.authentication.Refusal().PolicyUnfetched {
+		t.Errorf("a policy settles no TL1 pin: %+v", send.authentication.Refusal())
 	}
 }
 

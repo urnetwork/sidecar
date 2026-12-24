@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -95,9 +96,14 @@ func TestMailCancelSendLeavesWhatAHostHas(t *testing.T) {
 	world := newMailSendResultTestWorld(t)
 	ctx := context.Background()
 	now := time.UnixMilli(testMailIngestPushMillis)
+	queued := 0
 	queue := func() *MailSendResult {
 		t.Helper()
-		sent, err := world.client.Send(ctx, testMailSubmitDraft())
+		// each its own mail: the test's gate answers the same draft with the send it made of it before
+		queued += 1
+		draft := testMailSubmitDraft()
+		draft.Subject = fmt.Sprintf("Plans %d", queued)
+		sent, err := world.client.Send(ctx, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,9 +231,14 @@ func TestSmtpCancelledOutcomesTakesBackOnlyWhatNobodyGot(t *testing.T) {
 func TestMailCancelSendOverThePairAndTheDaemon(t *testing.T) {
 	world := newMailSendResultTestWorld(t)
 	ctx := context.Background()
+	sendCount := 0
 	send := func() Id {
 		t.Helper()
-		sent, err := world.client.Send(ctx, testMailSubmitDraft())
+		// each its own mail: the test's gate answers the same draft with the send it made of it before
+		sendCount += 1
+		draft := testMailSubmitDraft()
+		draft.Subject = fmt.Sprintf("Plans %d", sendCount)
+		sent, err := world.client.Send(ctx, draft)
 		if err != nil {
 			t.Fatal(err)
 		}

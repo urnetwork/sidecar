@@ -291,6 +291,8 @@ func (self *mailRemoteCall) status(ctx context.Context) (*MailClientStatus, erro
 	}
 	status.Receiver = MailClientReceiverStatus{NotReceiver: true, Problem: "the mail is on the receiver this device is paired with, read through it"}
 	status.Sender = MailClientSenderStatus{Problem: "this device sends through the receiver it is paired with"}
+	// what is left there is the receiver's to start again
+	status.Unfinished = nil
 	return status, nil
 }
 
@@ -441,6 +443,7 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		AgentId:   args.Action.AgentId,
 		Summary:   args.Action.Summary,
 		Effect:    effect,
+		earlier:   args.Action.earlier,
 	}
 	if err := binding.Gate.Authorize(ctx, action, args.Action.Decision); err != nil {
 		return nil, err

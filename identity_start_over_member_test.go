@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -84,12 +85,10 @@ func (self *startOverTestWorld) requireOtherMemberRefused(t *testing.T) {
 	lost := startOverTestLost(self.sidecar.Status())
 	waiting := startOverTestWaiting(self.sidecar.Status())
 
+	// a pairing makes the new device of a network that waits for one, so there too it is refused for whose it is
 	startOverErr, enrollErr, pairErr := ErrSidecarStartOverNothingLost, ErrSidecarOtherMember, ErrSidecarOtherMember
-	switch {
-	case lost:
+	if lost {
 		startOverErr, enrollErr, pairErr = ErrSidecarOtherMember, ErrSidecarKeystoreLost, ErrSidecarKeystoreLost
-	case waiting:
-		pairErr = ErrSidecarStartOverPending
 	}
 	_, err := self.sidecar.StartOverAsNewDevice(t.Context(), SidecarSignIn{MemberId: other.memberId, ClientId: NewId()}, SidecarActConfirmed, false)
 	requireError(t, err, startOverErr)
@@ -183,7 +182,7 @@ func TestStartOverStoppedAtAnyStepStaysItsPersons(t *testing.T) {
 			stopped.requireOtherMemberRefused(t)
 			if step.recorded == newSidecarId {
 				// the new device stands, so the start over is done
-				stopped.requireRemoved(t)
+				stopped.requireRemovedOnceAdmitted(t)
 				return
 			}
 			if got := readBackend(t, stopped.backend, step.oldPath); !bytes.Equal(got, world.sealedFile) {
@@ -205,7 +204,7 @@ func TestStartOverStoppedAtAnyStepStaysItsPersons(t *testing.T) {
 			if stopped.sidecar.Identity().SidecarId == world.oldSidecarId {
 				t.Fatal("the old device came back")
 			}
-			stopped.requireRemoved(t)
+			stopped.requireRemovedOnceAdmitted(t)
 		}()
 	}
 }
@@ -256,7 +255,9 @@ func TestStartOverOfAnUnnamedSidecarNeedsItsOwnClient(t *testing.T) {
 			if enrollment := world.sidecar.Enrollment(); !enrollment.Enrolled || enrollment.MemberId != member.String() {
 				t.Fatalf("the new device: %+v", enrollment)
 			}
-			world.requireRemoved(t)
+			// the run loop takes the new identity up
+			awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+			world.requireRemovedOnceAdmitted(t)
 		}()
 	}
 }
@@ -376,7 +377,7 @@ func (self *twoSidecarsTestWorld) requireWaitingOrEnrolled(t *testing.T) (waitin
 	if identity := next.sidecar.Identity(); !ok || identity.SidecarId == self.oldSidecarId || identity.SidecarId != record.SidecarId || identity.ClientId != record.ClientId {
 		t.Fatalf("the new device %+v, recorded %+v", identity, record)
 	}
-	next.requireRemoved(t)
+	next.requireRemovedOnceAdmitted(t)
 	return waiting
 }
 
@@ -502,7 +503,7 @@ func TestStateDocumentTakesAReceiptBesideItsOwnRecord(t *testing.T) {
 			requireError(t, err, ErrSidecarStoreFailed)
 			continue
 		}
-		if err != nil || decoded.NetworkRecords[0] != record || decoded.RetainedNetworks[0] != c.receipt || decoded.awaitsNewDevice(c.receipt.NetworkId) != c.waits {
+		if err != nil || decoded.NetworkRecords[0] != record || !reflect.DeepEqual(decoded.RetainedNetworks[0], c.receipt) || decoded.awaitsNewDevice(c.receipt.NetworkId) != c.waits {
 			t.Errorf("%s: %+v, %v", name, decoded, err)
 		}
 	}

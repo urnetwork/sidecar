@@ -302,22 +302,35 @@ type testStandingWorld struct {
 func newTestStandingWorld(t *testing.T) *testStandingWorld {
 	t.Helper()
 	records := newTestRecordWorld(t)
+	world := newTestStandingDevice(t, records, records.device(true))
+	world.create()
+	return world
+}
+
+// The standing approvals of device, one of records' member's.
+func newTestStandingDevice(t *testing.T, records *testRecordWorld, device *testRecordDevice) *testStandingWorld {
+	t.Helper()
 	world := &testStandingWorld{
 		t:        t,
 		records:  records,
-		device:   records.device(true),
+		device:   device,
 		gate:     &testStandingGate{approvalId: sidecar.NewId()},
 		settings: sidecar.DefaultProgramStandingSettings(),
 		log:      &testStandingSupportLog{},
 	}
 	world.open()
+	return world
+}
+
+// Writes the world's program.
+func (self *testStandingWorld) create() {
+	self.t.Helper()
 	program := testVaultProgram()
 	program.Agents = append(program.Agents, sidecar.ProgramAgent{Spec: sidecar.HarnessAgentSpec{
 		Name: "helper", Model: "none-model", Profile: sidecar.HarnessProfileLocal, Instructions: "Help with the example.\n",
 	}, Role: "Helper"})
-	world.program = program
-	world.ref = world.put(program, nil, sidecar.RecordSourceObserved)
-	return world
+	self.program = program
+	self.ref = self.put(program, nil, sidecar.RecordSourceObserved)
 }
 
 // A new life of the device's daemon over what its store holds: its record, program store and standing approvals.
