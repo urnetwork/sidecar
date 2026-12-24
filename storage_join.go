@@ -917,11 +917,11 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		join.resetRetry()
 		return interval
 	}
-	taken := self.takeQueueLeft(ctx)
+	carried, taken := self.carryLeftMerges(), self.takeQueueLeft(ctx)
 	wait := self.storageJoinWhenDue(forced, func() time.Duration {
 		return self.storageJoinBundleWait(self.storageJoinList(ctx, settings, device))
 	})
-	if !taken {
+	if !carried || !taken {
 		return min(wait, join.nextRetry(settings, interval))
 	}
 	return wait
