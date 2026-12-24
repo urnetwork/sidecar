@@ -541,8 +541,9 @@ func TestEvsReaderTakesAHeadBelowItsPinOnlyUnderTheServedReseed(t *testing.T) {
 	continued := evsTestReseedFrame(world.refId, admin)
 	continued.Object.Offset = 1
 	refused("a reseed frame at an offset", ErrEvsReplyInvalid, continued)
-	if alarms := reader.eventsOf(SidecarEventHeadAlarm); len(alarms) != 4 {
-		t.Fatalf("%d head alarms for 4 heads refused below the pin", len(alarms))
+	// refused four times, it is one head below one pin, and one alarm (evs_fork_alarms.go)
+	if alarms := reader.eventsOf(SidecarEventHeadAlarm); len(alarms) != 1 {
+		t.Fatalf("%d head alarms for one head refused below the pin", len(alarms))
 	}
 
 	site.lose(low, evsTestReseedFrame(world.refId, admin))
