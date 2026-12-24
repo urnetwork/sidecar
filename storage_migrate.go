@@ -1812,6 +1812,21 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			return err
 		}
 	}
+	if waitingForKeys && waitingForStore == nil && !migration.openClash() {
+		if err := self.retryKeys(ctx, func() (bool, error) {
+			waitingForKeys = false
+			for _, repo := range migration.Repos {
+				if repo.Step == SidecarMigrationStepDelivering {
+					if err := advance(repo); err != nil {
+						return false, err
+					}
+				}
+			}
+			return waitingForKeys && waitingForStore == nil && !migration.openClash(), nil
+		}); err != nil {
+			return err
+		}
+	}
 	if migration.openClash() {
 		migration.State = SidecarMigrationClashed
 		return self.save()
@@ -1828,6 +1843,26 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		migration.State = SidecarMigrationDone
 	}
 	return self.save()
+}
+
+// Has deliver make the deliveries that wait again, every KeysRetryInterval until none waits or KeysRetryTime passed: a
+// device's own first use of a moved repo turns its key, and what waits for that rotation asks nothing of the person.
+func (self *storageMigrationRun) retryKeys(ctx context.Context, deliver func() (waits bool, err error)) error {
+	settings := self.engine.settings
+	for waited := time.Duration(0); 0 < settings.KeysRetryInterval && waited < settings.KeysRetryTime; waited += settings.KeysRetryInterval {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-RealClock{}.After(settings.KeysRetryInterval):
+		}
+		if self.engine.pauseAsked(self.migration.MigrationId) {
+			return errStorageMigratePaused
+		}
+		if waits, err := deliver(); err != nil || !waits {
+			return err
+		}
+	}
+	return nil
 }
 
 // Detection's open clashes, which end the run before anything moves.
