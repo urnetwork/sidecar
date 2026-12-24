@@ -331,6 +331,8 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// what ended the last run, where its stop reason is an error a schedule can tell apart
+	lastStopCause error
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -1255,7 +1257,7 @@ func (self *harnessAgent) endRun() {
 		self.attemptIdleAt = self.harness.clock.Now()
 	}
 	close(self.idle)
-	stopped, failed := self.lastStopReason, self.failedDelivery
+	stopped, cause, failed := self.lastStopReason, self.lastStopCause, self.failedDelivery
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	var stopCtx context.Context
@@ -1292,7 +1294,11 @@ func (self *harnessAgent) endRun() {
 			// nobody came within the pause limit
 			outcome = ErrProgramSchedulePausedTimeout
 		} else if stopped != HarnessStopEnded {
-			outcome = ErrProgramScheduledStopped
+			if stopped == HarnessStopAborted && self.parent != nil {
+				// another agent stopped it, and not a person the whole run
+				stopped = HarnessStopError
+			}
+			outcome = &programScheduledEnd{stopReason: stopped, cause: cause}
 		}
 		self.run.schedule.leave(outcome)
 	}

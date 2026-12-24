@@ -25,7 +25,7 @@ func providerKeyStopped(failure *InferError) bool {
 
 // Asks the person how to go on: see the file header. True to call again, else the run's end.
 func (self *harnessAgent) providerKeyChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
-	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 	message := failure.Message
 	if failure.MaybeCharged() {
 		// the provider's word came inside an answer that it had begun
