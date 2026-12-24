@@ -79,6 +79,9 @@ const sidecarRecoveryRecordVersion = 1
 // A moving config tip leaves the anchor undecided. Each attempt snapshots outside the group lock.
 const recoveryAnchorAttempts = 3
 
+// A sidecar that a verified SidecarRevoke ended enrolls only as a new sidecar_id, from new state (§5.5).
+var ErrSidecarRevoked = errors.New("this sidecar is revoked")
+
 // The proof must be repeated against a newly verified tip.
 var errRecoveryAnchorMoved = errors.New("recovery anchor: the verified log moved during the check")
 

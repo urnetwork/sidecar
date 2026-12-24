@@ -111,7 +111,7 @@ func harnessMailDraft(args []byte) (*MailSendArgs, error) {
 // Check decoded values, including escapes, immediately before either
 // reviewer admission or delivery. Loss of the credential matcher blocks.
 func harnessMailPublicDraft(draft *MailSendArgs, matches func([]byte) bool) bool {
-	if draft == nil || matches == nil || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses != 0 ||
+	if draft == nil || matches == nil || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses != 0 ||
 		matches([]byte(draft.From)) || matches([]byte(draft.Subject)) || matches([]byte(draft.Text)) {
 		return false
 	}

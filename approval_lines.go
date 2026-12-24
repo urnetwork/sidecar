@@ -71,6 +71,16 @@ const (
 	ApprovalLineTo    = "to"
 	ApprovalLineFrom  = "from"
 	ApprovalLineGroup = "group"
+	// A mail's subject, the conversation it goes into, by the subject of the message it answers, where answers to it go,
+	// and its files: how many and how large together, their names, and how many more there are than are named. Its text is
+	// content, and what of it no line shows is unshown.
+	ApprovalLineSubject      = "subject"
+	ApprovalLineConversation = "conversation"
+	ApprovalLineAnswersTo    = "answers_to"
+	ApprovalLineFiles        = "files"
+	ApprovalLineFileNames    = "file_names"
+	ApprovalLineFilesUnnamed = "files_unnamed"
+	ApprovalLineUnshown      = "unshown"
 	// The domain mail goes to.
 	ApprovalLineMailDomain = "mail_domain"
 	// When what the approval allows ends.
@@ -361,6 +371,8 @@ const (
 	ApprovalWordNobody          = "nobody"
 	// What this device has no copy of.
 	ApprovalWordNotRead = "not_read"
+	// Another version of a mail's text, as mail programs send one with its formatting
+	ApprovalWordOtherText = "other_text"
 	// What becomes of a branch or a tag on a git host.
 	ApprovalWordRefNew      = "ref_new"
 	ApprovalWordRefAdds     = "ref_adds"
@@ -871,11 +883,53 @@ func (self *ApprovalRender) addUnsetLines(message protoreflect.Message) {
 	}
 }
 
+// A mail's preview as lines of the act: what it says, the conversation it goes into, its files. Nil for a text that no
+// mail's preview is, which the page shows whole.
+func approvalMailLines(preview string) []*ApprovalLine {
+	parts := parseMailSendPreview(preview)
+	if parts == nil {
+		return nil
+	}
+	lines := []*ApprovalLine{}
+	content := func(id string, name string, text string) {
+		if text != "" {
+			line := approvalLineSaying(id, name, approvalContent(id, strings.Join(ApprovalUntrustedLines(text), "\n")))
+			line.Outside = true
+			lines = append(lines, line)
+		}
+	}
+	content(ApprovalLineSubject, "preview.subject", parts.subject)
+	content(ApprovalLineConversation, "preview.reply", parts.reply)
+	content(ApprovalLineAnswersTo, "preview.answers_to", parts.answersTo)
+	if parts.fileCount != 0 {
+		lines = append(lines, &ApprovalLine{Id: ApprovalLineFiles, Name: "preview.files", Values: []*ApprovalNoteValue{
+			{Id: ApprovalLineFiles, Kind: ApprovalValueCount, Number: parts.fileCount},
+			{Id: ApprovalLineFiles, Kind: ApprovalValueSize, Number: parts.fileByteCount},
+		}})
+		content(ApprovalLineFileNames, "preview.file_names", parts.fileNames)
+		if parts.fileUnnamedCount != 0 {
+			lines = append(lines, approvalLineSaying(ApprovalLineFilesUnnamed, "preview.files_unnamed",
+				&ApprovalNoteValue{Id: ApprovalLineFilesUnnamed, Kind: ApprovalValueCount, Number: parts.fileUnnamedCount}))
+		}
+	}
+	if parts.textUnshown {
+		lines = append(lines, approvalLineSaying(ApprovalLineUnshown, "preview.unshown",
+			&ApprovalNoteValue{Id: ApprovalWordOtherText, Kind: ApprovalValueWord, Text: "another version of the text, which can say something else"}))
+	}
+	content(ApprovalLineContent, "preview.text", parts.text)
+	return lines
+}
+
 // The page's lines: the act's, then what the agent wrote, then until when it can be answered and, for support, who asks.
 func (self *ApprovalRender) pageLines() []*ApprovalLine {
-	lines := append([]*ApprovalLine{}, self.Lines...)
+	mail := approvalMailLines(self.mailPreview)
+	lines := append(append([]*ApprovalLine{}, self.Lines...), mail...)
+	preview := self.Preview
+	if mail != nil {
+		preview = ""
+	}
 	for _, said := range []struct{ id, name, text string }{
-		{ApprovalLineAgentReason, "summary", self.Summary}, {ApprovalLinePreview, "preview", self.Preview},
+		{ApprovalLineAgentReason, "summary", self.Summary}, {ApprovalLinePreview, "preview", preview},
 	} {
 		if said.text != "" {
 			line := approvalLineSaying(said.id, said.name, approvalContent(said.id, said.text))

@@ -190,6 +190,8 @@ const (
 	ApprovalValueTime = "time"
 	// Number, in billionths of the currency Text names by its ISO 4217 code: USD.
 	ApprovalValueAmount = "amount"
+	// Number, bytes.
+	ApprovalValueSize = "size"
 	// Text, the sidecar id of a device of the person's own, which an app shows by its name.
 	ApprovalValueDevice = "device"
 	// Text, a member's id.
@@ -320,6 +322,8 @@ func (self *ApprovalNoteValue) english() string {
 	switch self.Kind {
 	case ApprovalValueCount:
 		return strconv.FormatInt(self.Number, 10)
+	case ApprovalValueSize:
+		return strconv.FormatInt(self.Number, 10) + " bytes"
 	case ApprovalValueTime:
 		return time.UnixMilli(self.Number).UTC().Format(time.RFC3339)
 	case ApprovalValueAmount:
@@ -329,4 +333,15 @@ func (self *ApprovalNoteValue) english() string {
 		return approvalComputeUsd(uint64(self.Number))
 	}
 	return self.Text
+}
+
+// The notice of who reads a message to support by its id, nil for readers it does not name.
+func supportReaderNote(readers uint32) *ApprovalNote {
+	switch readers {
+	case supportReaderPerson:
+		return approvalNoteSaying(ApprovalNoteSupportReadersPerson, supportReaderNotice(readers))
+	case supportReaderTriage:
+		return approvalNoteSaying(ApprovalNoteSupportReadersTriage, supportReaderNotice(readers))
+	}
+	return nil
 }
