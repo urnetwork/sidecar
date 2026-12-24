@@ -270,6 +270,10 @@ func (self *urDoctor) identity(ctx context.Context) []urDoctorFinding {
 	if self.query(ctx, urMethodIndexerDesignations, indexers) == nil && len(indexers.StoreNetworks) > 0 {
 		problems = append(problems, urDoctorNote("A network store must move before uninstalling. Run ur storage migrate."))
 	}
+	log := &urAclLogReply{}
+	if self.query(ctx, urMethodAclLog, log) == nil && slices.ContainsFunc(log.Entries, func(entry *urAclLogEntry) bool { return len(entry.Decided) > 0 }) {
+		problems = append(problems, urDoctorNote("The network's saved settings and its log disagree. See ur acl log."))
+	}
 	coverage := &urStatusCoverageReply{}
 	if self.query(ctx, urMethodStatusCoverage, coverage) == nil {
 		for _, network := range coverage.Networks {

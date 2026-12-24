@@ -817,10 +817,13 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 	grant := AclGrant{}
 	rule := aclPolicyRule{}
 	computeKeys := aclComputeRuleKeys{}
+	// whether the grant writes a key beyond those every rule has
+	hasOwnKey := false
 	err := self.readFields(func(key string) func() error {
 		if read := self.readRuleField(key, &rule); read != nil {
 			return read
 		}
+		hasOwnKey = true
 		if read := self.readComputeRuleField(key, &computeKeys); read != nil {
 			return read
 		}
@@ -940,6 +943,9 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 	}
 	if err := self.checkComputeDestinations(&rule, &computeKeys, false); err != nil {
 		return AclGrant{}, err
+	}
+	if hasOwnKey && slices.Contains(rule.allow, protocol.AclAction_ACL_ACTION_ATTACH) {
+		return AclGrant{}, self.refuse(aclPolicyRefusal("an attach grant names only id, note, src, dst and allow"))
 	}
 	grant.Id, grant.Src, grant.Dst, grant.Allow, grant.Note = rule.id, rule.src, rule.dst, rule.allow, rule.note
 	if computeKeys.hasUsers {
@@ -1145,8 +1151,7 @@ var aclNameRepoKinds = map[string]protocol.RepoKind{
 	"secret":      protocol.RepoKind_REPO_KIND_SECRET,
 }
 
-// One action's name, which §8.5's allow and a check's #action both write: §8.4's, or DESIGN-COMPUTE §16.2's, which `*`
-// does not take.
+// One action's name in §8.5's allow: §8.4's, or DESIGN-COMPUTE §16.2's, which `*` does not take.
 func parseAclAction(text string) (protocol.AclAction, error) {
 	if action, known := aclNameActions[text]; known {
 		return action, nil
@@ -1160,6 +1165,16 @@ func parseAclAction(text string) (protocol.AclAction, error) {
 // Whether evidenceDefault takes the asking computer's unlock: where the document names it, or names no list.
 func (self *AclPolicy) unlockDefault() bool {
 	return !self.EvidenceDefaultWritten || slices.Contains(self.EvidenceDefault, AclEvidenceUnlock)
+}
+
+// One action's name in a check's #action: allow's, but for attach, which no check answers, so a test naming it would
+// pass whatever the rules say.
+func parseAclCheckAction(text string) (protocol.AclAction, error) {
+	action, err := parseAclAction(text)
+	if err == nil && action == protocol.AclAction_ACL_ACTION_ATTACH {
+		return 0, aclPolicyRefusal("attach has no check")
+	}
+	return action, err
 }
 
 // One channel's name.
@@ -1305,7 +1320,7 @@ func parseAclPolicyCheck(text string) (AclPolicyCheck, error) {
 		return AclPolicyCheck{}, err
 	}
 	actionText, portsText, hasPorts := strings.Cut(text[separator+1:], ":")
-	action, err := parseAclAction(actionText)
+	action, err := parseAclCheckAction(actionText)
 	if err != nil {
 		return AclPolicyCheck{}, err
 	}

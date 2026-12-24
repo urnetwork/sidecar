@@ -40,6 +40,7 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The control methods ur approve calls.
@@ -199,6 +200,10 @@ type urApprovalItem struct {
 	ClaimedDeviceName  string `json:"claimed_device_name,omitempty"`
 	ClaimedMemberEmail string `json:"claimed_member_email,omitempty"`
 	ClaimedMemberMine  bool   `json:"claimed_member_mine,omitempty"`
+	// an invited person's first device: the invite this device made, whom approving also lets in
+	Invite *sidecar.DaemonMemberInvite `json:"invite,omitempty"`
+	// why this device offers no approval of it, a SidecarRefusal value
+	RefusalId string `json:"refusal_id,omitempty"`
 }
 
 // approvals.open's params: a device the network lists that no admission names, and whose it is said to be.
@@ -282,6 +287,12 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				reply := &urApprovalsReply{Items: []*urApprovalItem{}}
 				for _, item := range items {
+					var invite *sidecar.DaemonMemberInvite
+					// a person's address, for the person at the app or the terminal alone
+					if item.Invite != nil && call.Hello != nil && call.Hello.Mode == sidecar.DaemonModeControl {
+						invite = sidecar.NewDaemonMemberInvite(&item.Invite.SidecarMemberInvite)
+						invite.MemberStands = item.Invite.MemberStands
+					}
 					reply.Items = append(reply.Items, &urApprovalItem{
 						ApprovalId:   item.ApprovalId,
 						Kind:         item.Kind,
@@ -298,6 +309,8 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						ClaimedDeviceName:  claims[item.ApprovalId].DeviceName,
 						ClaimedMemberEmail: claims[item.ApprovalId].MemberEmail,
 						ClaimedMemberMine:  claims[item.ApprovalId].MemberMine,
+						Invite:             invite,
+						RefusalId:          sidecar.SidecarAdmissionRefusalId(item.Refusal),
 					})
 				}
 				return reply, nil
@@ -438,6 +451,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if revoke, _ := options.Bool("--revoke"); revoke {
 		decision = sidecar.SidecarDecisionRevoke
 	}
+	if text := urApprovalRefusalTexts[item.RefusalId]; text != "" && decision == sidecar.SidecarDecisionApprove {
+		return errors.New(text)
+	}
 	if len(item.Decisions) == 0 {
 		return fmt.Errorf("%s of %s waits for other admins: %s", item.Kind, item.ApprovalId, urApprovalDecisions(item))
 	}
@@ -483,6 +499,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if 1 < revokePlan.Signatures {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
 		}
+	}
+	if item.Invite != nil {
+		fmt.Fprintln(tty, urApprovalInviteLine(item.Invite, decision))
 	}
 	if item.SafetyNumber != "" && decision == sidecar.SidecarDecisionApprove {
 		fmt.Fprintf(tty, "Compare this safety number with the one the device shows. Approve only if every digit matches:\n%s\n", sidecar.FormatSafetyNumber(item.SafetyNumber))
@@ -615,6 +634,39 @@ func urPrintCleanupList(tty urTty, list *urCleanupListReply) {
 	if list.Presence {
 		fmt.Fprintln(tty, "  the authenticator then asks for biometry, a passcode or a touch")
 	}
+}
+
+// Why ur approve signs no admission, and what to do about it, by the SidecarRefusal values.
+var urApprovalRefusalTexts = map[string]string{
+	sidecar.SidecarRefusalProof:         "nothing here proves that the person was invited with this device: only the device that made the invite can let them in",
+	sidecar.SidecarRefusalNoDevice:      "the person has no device or recovery key left that could confirm this one: remove them and invite them again. Their old vault and mailbox can't be opened again",
+	sidecar.SidecarRefusalNotKnown:      "it isn't known yet whether one of the person's devices can confirm this one: try again once this device is up to date",
+	sidecar.SidecarRefusalLater:         "an invite lets in a person's first device alone",
+	sidecar.SidecarRefusalInviteUnknown: "this device holds no such invite: it was used, refused or ended",
+	sidecar.SidecarRefusalInviteEnded:   "the invite has ended: remove the person and invite them again",
+	sidecar.SidecarRefusalInviteUsed:    "the invite was used for another device",
+	sidecar.SidecarRefusalRemoved:       "the person was removed",
+	sidecar.SidecarRefusalAdminRole:     "the person holds an admin role: make them a member until their first device is let in",
+	sidecar.SidecarRefusalChanged:       "the network changed since this was shown: look at it again",
+}
+
+// What a decision does to the invited person, beside their device.
+func urApprovalInviteLine(invite *sidecar.DaemonMemberInvite, decision string) string {
+	email := sidecar.ApprovalPrintable(invite.Email)
+	if decision != sidecar.SidecarDecisionApprove {
+		return "It is the first device of " + email + ", whom you invited. Refusing ends the invite."
+	}
+	if invite.MemberStands {
+		return "It is the first device of " + email + ", who is in the network already. Approving lets the device in."
+	}
+	role := func(number int32) string {
+		return strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(bridge.MemberRole(number).String(), "MEMBER_ROLE_")), "_", " ")
+	}
+	line := "It is the first device of " + email + ", whom you invited. Approving also lets them into the network as " + role(invite.AdmitRole) + "."
+	if invite.Role != invite.AdmitRole {
+		line += " You invited them as " + role(invite.Role) + ": that role is given afterwards."
+	}
+	return line
 }
 
 // What this device may answer an item, and for an admission that needs several admins how many have signed.

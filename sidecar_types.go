@@ -80,6 +80,8 @@ type Sidecar struct {
 	authorities sidecarAuthorities
 	// KEYS-M4-01's group view, which §7.10's stale revocations read (identity_act_stale.go).
 	staleGroupViews sidecarStaleGroupViews
+	// The invites' proofs this device verified for the devices it is admitting (identity_first_device.go).
+	memberJoins sidecarMemberJoins
 	// §5.6's alarm watcher on that state's entries (identity_alarms.go).
 	alarms sidecarAlarms
 	// What api answered of the names of the devices that wait to be let in, by sidecar id (identity_admission_claims.go).
