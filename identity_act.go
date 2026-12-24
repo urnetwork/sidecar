@@ -133,6 +133,14 @@ func sidecarTeamRepoCreate(signedType bridge.SignedType, statement proto.Message
 		(create.GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY || create.GetKind() == protocol.RepoKind_REPO_KIND_TEAM_RECORD)
 }
 
+// Whether statement is the RepoCreate of a general repo, which a device that a store left files on its own island for the
+// changes it held waiting (DESIGN 11.13.1's move row). Only that filing's own act may sign it so (leftRepo).
+func sidecarLeftRepoCreate(signedType bridge.SignedType, statement proto.Message) bool {
+	create, ok := statement.(*protocol.RepoCreate)
+	return ok && signedType == bridge.SignedType_SIGNED_REPO_CREATE && create.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE &&
+		create.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL
+}
+
 // What an act runs on: its tunables.
 type sidecarActSettings struct {
 	// How long a statement may wait to land: its StatementHeader's not_after, at most §7.9's 7 days.
@@ -163,6 +171,8 @@ type sidecarAct struct {
 	statements []*sidecarActStatement
 	// The device's own filing of its Team's directory or team record, the one act that signs those unasked.
 	teamRepo bool
+	// The device's own filing of a repo on its island for the changes a store that left it did not take.
+	leftRepo bool
 	// Set by a browser admission; its second statement depends on the first becoming verified config state.
 	browserTarget *Id
 	// set by CountersignedBytes and Countersign
@@ -202,7 +212,8 @@ func (self *Sidecar) newAct(origin SidecarActOrigin) (*sidecarAct, error) {
 // Adds statement, a §7.9 or §8.8 message whose field 1 is its StatementHeader, which Add sets: this network, the act's
 // pin, a fresh nonce and a not_after StatementTimeout from now. Refuses a type the identity key does not sign under a
 // statement purpose, and, unless the origin is a person's confirmation, any but an own-resource filing, the RepoCreate
-// of an agent's registration, or in the device's own filing that of its Team's directory or team record.
+// of an agent's registration, or in the device's own filing that of its Team's directory or team record, or of a repo
+// its island starts with.
 func (self *sidecarAct) Add(signedType bridge.SignedType, statement proto.Message) error {
 	return self.AddSealed(signedType, statement, nil)
 }
@@ -221,7 +232,7 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 		return fmt.Errorf("%w: type %#x is no statement this act signs", ErrSidecarSignRefused, int32(signedType))
 	}
 	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !sidecarAgentRepoCreate(signedType, statement) &&
-		!(self.teamRepo && sidecarTeamRepoCreate(signedType, statement)) {
+		!(self.teamRepo && sidecarTeamRepoCreate(signedType, statement)) && !(self.leftRepo && sidecarLeftRepoCreate(signedType, statement)) {
 		return ErrSidecarActMode
 	}
 	// a reader held at a feature its release lacks signs only what takes rights away (DESIGN-COMPUTE §16.6's hold)

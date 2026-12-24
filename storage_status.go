@@ -367,6 +367,18 @@ func (self *Sidecar) StorageChanged() {
 	}
 }
 
+// A storage job ended: raises the state whatever was raised before it. The record says how a job ended a moment before the
+// job is over, so whoever read the listing between the two waits for this, and no field of the state moves any more.
+func (self *Sidecar) storageJobEnded() {
+	state := self.StorageStatus()
+	func() {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		self.storageRaisedWithLock(state, self.clock.Now())
+	}()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
+}
+
 // Notes state as raised at now and drops the queue-only event waiting, which state's count overtakes.
 func (self *Sidecar) storageRaisedWithLock(state *SidecarStorageState, now time.Time) {
 	device := &self.storage
