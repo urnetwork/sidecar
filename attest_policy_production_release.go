@@ -81,6 +81,8 @@ var computePolicyProductionApprovedIdentities = []string{
 	// QD-1632, "Own cloud + Cathedral as offered", and owner decision 817: the person's own account and contract (§2.3)
 	"gcp",
 	"aws",
+	// CO-27, CO-28, and decision 1235: web search under its published terms, with no agreement
+	"parallel",
 }
 
 // This build's approved display identities, a copy.
