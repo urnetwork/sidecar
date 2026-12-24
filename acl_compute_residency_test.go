@@ -71,7 +71,8 @@ func TestComputeResidencyCountriesAreTheLibrarys(t *testing.T) {
 }
 
 // Every two capital letters, in a signed rule and as a custodian's country: a country is read, a deny of it refuses a
-// custodian there and an allow takes one, unless the code was split; anything else refuses the rule and satisfies none.
+// custodian there and an allow takes one, unless the code is not one country's today; anything else refuses the rule and
+// satisfies none.
 func TestComputeResidencyRulesOverEveryCode(t *testing.T) {
 	for number := range 26 * 26 {
 		text := string([]byte{byte('A' + number/26), byte('A' + number%26)})
@@ -83,14 +84,15 @@ func TestComputeResidencyRulesOverEveryCode(t *testing.T) {
 				t.Errorf("%s: %v", value, err)
 				continue
 			}
-			split := len(computeResidencyCurrent(text)) != 1
-			if country && residency.AllowsCustodian(text, false) != (rule == "allow" && !split) {
+			allowed := rule == "allow" && len(computeResidencyCurrent(text)) == 1
+			if country && residency.AllowsCustodian(text, false) != allowed {
 				t.Errorf("%s does not hold for a custodian in %s", value, text)
 			}
 		}
 		// a rule on a country no old code stands for, which a text that is no country cannot satisfy either
-		if text != "US" && ComputeResidency(`{"deny":["US"]}`).AllowsCustodian(text, false) != country {
-			t.Errorf("a rule against US takes a custodian in %s: %v", text, !country)
+		allowed := country && text != "EZ" && text != "UN"
+		if text != "US" && ComputeResidency(`{"deny":["US"]}`).AllowsCustodian(text, false) != allowed {
+			t.Errorf("a rule against US takes a custodian in %s: %v", text, !allowed)
 		}
 	}
 }
@@ -152,7 +154,8 @@ func TestComputeResidencyComparesTodaysCodes(t *testing.T) {
 }
 
 // The codes of today for all 285: the one the language package gives where one code replaced another, several for the
-// seven that ISO 3166-3 has as split, and itself for any other. What a code stands for is a code of today in turn.
+// seven that ISO 3166-3 has as split, none for the two that name no country, and itself for any other. What a code
+// stands for is a code of today in turn.
 func TestComputeResidencyCurrentCodes(t *testing.T) {
 	splitCount := 0
 	for number := range 26 * 26 {
@@ -163,6 +166,10 @@ func TestComputeResidencyCurrentCodes(t *testing.T) {
 		current := computeResidencyCurrent(text)
 		canonical := language.MustParseRegion(text).Canonicalize().String()
 		switch {
+		case text == "EZ" || text == "UN":
+			if len(current) != 0 {
+				t.Errorf("%s stands for %v", text, current)
+			}
 		case len(current) == 1:
 			if current[0] != canonical {
 				t.Errorf("%s stands for %s, not the library's %s", text, current[0], canonical)
@@ -183,8 +190,9 @@ func TestComputeResidencyCurrentCodes(t *testing.T) {
 	}
 }
 
-// A rule on any code, asked about some countries, one of them recorded under an old code: where neither code is an old
-// one the answer is that of the codes as written, and no rule both allows and denies a place.
+// A rule on any code, asked about some countries, some of them recorded under an old code or as a part of one: where
+// both codes are countries of today the answer is that of the codes as written, and no custodian passes both an allow
+// and a deny of one place.
 func TestComputeResidencyRulesOfOneAnswer(t *testing.T) {
 	for number := range 26 * 26 {
 		place := string([]byte{byte('A' + number/26), byte('A' + number%26)})
@@ -197,10 +205,110 @@ func TestComputeResidencyRulesOfOneAnswer(t *testing.T) {
 			if allowed && !denied {
 				t.Errorf("an allow and a deny of %s both take a custodian in %s", place, country)
 			}
-			old := !slices.Equal(computeResidencyCurrent(place), []string{place}) || !slices.Equal(computeResidencyCurrent(country), []string{country})
-			if !old && (allowed != (place == country) || denied != allowed) {
+			plain := slices.Equal(computeResidencyWhole(place), []string{place}) && slices.Equal(computeResidencyWhole(country), []string{country})
+			if plain && (allowed != (place == country) || denied != allowed) {
 				t.Errorf("a rule on %s, a custodian in %s: allowed %v, denied %v", place, country, allowed, denied)
 			}
 		}
+	}
+}
+
+// §16.4. A deny reads a part of a country and the country as one place, whichever of the two it names. An allow takes
+// the codes as they are written: Spain is not the Canary Islands, nor they all of Spain.
+func TestComputeResidencyPartsOfACountry(t *testing.T) {
+	for _, c := range []struct {
+		part  string
+		whole string
+	}{
+		{part: "AC", whole: "SH"}, {part: "CP", whole: "FR"}, {part: "CQ", whole: "GG"}, {part: "DG", whole: "IO"},
+		{part: "EA", whole: "ES"}, {part: "IC", whole: "ES"}, {part: "TA", whole: "SH"},
+	} {
+		for _, pair := range [][2]string{{c.part, c.whole}, {c.whole, c.part}} {
+			for _, rule := range []string{"allow", "deny"} {
+				if ComputeResidency(`{"`+rule+`":["`+pair[0]+`"]}`).AllowsCustodian(pair[1], false) {
+					t.Errorf("%s %s takes a custodian in %s", rule, pair[0], pair[1])
+				}
+			}
+			if !ComputeResidency(`{"allow":["`+pair[0]+`"]}`).AllowsCustodian(pair[0], false) {
+				t.Errorf("an allow of %s refuses a custodian there", pair[0])
+			}
+			if !ComputeResidency(`{"deny":["US"]}`).AllowsCustodian(pair[0], false) {
+				t.Errorf("a deny of US refuses a custodian in %s", pair[0])
+			}
+		}
+	}
+}
+
+// §16.4. EZ and UN name no country, so a custodian recorded under one is refused by a deny and an allow alike, of any
+// place and whatever the evidence says of the bloc.
+func TestComputeResidencyCustodianOfNoCountry(t *testing.T) {
+	for _, country := range []string{"EZ", "UN"} {
+		for _, value := range []string{
+			`{"allow":["` + country + `"]}`, `{"deny":["` + country + `"]}`, `{"allow":["DE"]}`, `{"deny":["DE"]}`,
+			`{"allow":["EU/EEA"]}`, `{"deny":["EU/EEA"]}`,
+		} {
+			for _, eea := range []bool{false, true} {
+				if ComputeResidency(value).AllowsCustodian(country, eea) {
+					t.Errorf("%s takes a custodian in %s, eea %v", value, country, eea)
+				}
+			}
+		}
+	}
+}
+
+// §16.4. A deny of EU/EEA refuses a custodian that may be in a member's territory, with evidence of the bloc or without.
+// An allow of it needs the evidence.
+func TestComputeResidencyDenyOfTheBloc(t *testing.T) {
+	for _, c := range []struct {
+		country string
+		refused bool
+	}{
+		// split: a successor of each of the first three is a member
+		{country: "SU", refused: true}, {country: "YU", refused: true}, {country: "CS", refused: true},
+		{country: "AN"}, {country: "FQ"}, {country: "NT"}, {country: "PC"},
+		// parts of a country
+		{country: "IC", refused: true}, {country: "EA", refused: true}, {country: "CP", refused: true},
+		{country: "AC"}, {country: "CQ"}, {country: "DG"}, {country: "TA"},
+		// replaced, and as they are
+		{country: "DD", refused: true}, {country: "FX", refused: true}, {country: "UK"}, {country: "ZR"},
+		{country: "DE", refused: true}, {country: "NO", refused: true}, {country: "RE", refused: true},
+		{country: "GB"}, {country: "CH"}, {country: "US"},
+	} {
+		deny := ComputeResidency(`{"deny":["EU/EEA"]}`)
+		if deny.AllowsCustodian(c.country, false) == c.refused {
+			t.Errorf("a deny of EU/EEA takes a custodian in %s without evidence of the bloc: %v", c.country, c.refused)
+		}
+		if deny.AllowsCustodian(c.country, true) {
+			t.Errorf("a deny of EU/EEA takes a custodian in %s with evidence of the bloc", c.country)
+		}
+		allow := ComputeResidency(`{"allow":["EU/EEA"]}`)
+		if allow.AllowsCustodian(c.country, false) || !allow.AllowsCustodian(c.country, true) {
+			t.Errorf("an allow of EU/EEA does not go by the evidence for a custodian in %s", c.country)
+		}
+	}
+}
+
+// The members are the language package's list of the EU without GB, the three other states of the EEA, and the seven
+// territories.
+func TestComputeResidencyMembers(t *testing.T) {
+	union := language.MustParseRegion("EU")
+	others := []string{"IS", "LI", "NO", "AX", "GF", "GP", "MF", "MQ", "RE", "YT"}
+	memberCount := 0
+	for number := range 26 * 26 {
+		text := string([]byte{byte('A' + number/26), byte('A' + number%26)})
+		if !computeResidencyCountry(text) {
+			continue
+		}
+		region := language.MustParseRegion(text)
+		member := text != "GB" && region != union && region.Canonicalize() == region && union.Contains(region) || slices.Contains(others, text)
+		if computeResidencyMember(text) != member {
+			t.Errorf("%s is a member: %v", text, !member)
+		}
+		if member {
+			memberCount += 1
+		}
+	}
+	if memberCount != 37 {
+		t.Errorf("%d members, not 37", memberCount)
 	}
 }

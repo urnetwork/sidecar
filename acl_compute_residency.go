@@ -61,7 +61,8 @@ func computeResidencyCountry(text string) bool {
 
 // The codes of today a country's code stands for: itself, the one that
 // replaced it, or each country its territory came to where it was split
-// (ISO 3166-3). CS was Czechoslovakia, then Serbia and Montenegro.
+// (ISO 3166-3). CS was Czechoslovakia, then Serbia and Montenegro. EZ, the
+// euro area, and UN name no country, so they stand for none.
 func computeResidencyCurrent(country string) []string {
 	switch country {
 	case "BU":
@@ -110,8 +111,43 @@ func computeResidencyCurrent(country string) []string {
 		return []string{"AM", "AZ", "BY", "EE", "GE", "KG", "KZ", "LT", "LV", "MD", "RU", "TJ", "TM", "UA", "UZ"}
 	case "YU":
 		return []string{"BA", "HR", "ME", "MK", "RS", "SI", "XK"}
+	case "EZ", "UN":
+		return nil
 	}
 	return []string{country}
+}
+
+// The countries a deny reads a code as: those it stands for today, and for
+// a code that names a part of a country, that country.
+func computeResidencyWhole(country string) []string {
+	switch country {
+	case "AC", "TA":
+		return []string{"SH"}
+	case "CP":
+		return []string{"FR"}
+	case "CQ":
+		return []string{"GG"}
+	case "DG":
+		return []string{"IO"}
+	case "EA", "IC":
+		return []string{"ES"}
+	}
+	return computeResidencyCurrent(country)
+}
+
+// Whether a country of today is in the EU or the EEA: the 30 member states,
+// and the seven territories with codes of their own that the EU's treaties
+// apply to. Only a deny asks this. An allow needs verified membership.
+func computeResidencyMember(country string) bool {
+	switch country {
+	case "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR",
+		"HU", "IE", "IS", "IT", "LI", "LT", "LU", "LV", "MT", "NL", "NO", "PL", "PT",
+		"RO", "SE", "SI", "SK":
+		return true
+	case "AX", "GF", "GP", "MF", "MQ", "RE", "YT":
+		return true
+	}
+	return false
 }
 
 // Accept only a single nonempty list under allow or deny. A token reader
@@ -167,10 +203,18 @@ func ParseComputeResidencyProjection(value string) (ComputeResidency, error) {
 
 // Check a proved custodian's country and verified EU/EEA membership.
 // A caller without current custody evidence cannot satisfy a restriction.
-// Compare in the codes of today, whichever side has an old one: a deny
-// holds for every country the two may share, an allow only where each
-// stands for one country and it is the same. The signed value is not
-// rewritten.
+//
+// An allow takes a custodian only where the rule names its country, each
+// side in the code of today (computeResidencyCurrent) and standing for one
+// country, or names EU/EEA and membership is verified. A deny refuses one
+// that may be in a country the rule names, and reads a part of a country
+// and the country as one place, in both directions. A deny of EU/EEA
+// refuses one that may be in a member, verified or not.
+//
+// A custodian recorded under EZ or UN has no country. Every deny and every
+// allow refuses it.
+//
+// The signed value is never rewritten.
 func (self ComputeResidency) AllowsCustodian(country string, eea bool) bool {
 	if self == "" {
 		return true
@@ -189,19 +233,25 @@ func (self ComputeResidency) AllowsCustodian(country string, eea bool) bool {
 		return false
 	}
 	current := computeResidencyCurrent(country)
-	for rule, places := range row {
-		matched := eea && slices.Contains(places, "EU/EEA")
-		for _, place := range places {
-			named := computeResidencyCurrent(place)
-			if rule == "deny" {
-				matched = matched || slices.ContainsFunc(named, func(code string) bool { return slices.Contains(current, code) })
-			} else {
-				matched = matched || len(named) == 1 && slices.Equal(named, current)
-			}
-		}
-		return matched == (rule == "allow")
+	if len(current) == 0 {
+		return false
 	}
-	return false
+	if places, ok := row["allow"]; ok {
+		return slices.ContainsFunc(places, func(place string) bool {
+			if place == "EU/EEA" {
+				return eea
+			}
+			return len(current) == 1 && slices.Equal(computeResidencyCurrent(place), current)
+		})
+	}
+	places, ok := row["deny"]
+	whole := computeResidencyWhole(country)
+	return ok && !slices.ContainsFunc(places, func(place string) bool {
+		if place == "EU/EEA" {
+			return eea || slices.ContainsFunc(whole, computeResidencyMember)
+		}
+		return slices.ContainsFunc(computeResidencyWhole(place), func(code string) bool { return slices.Contains(whole, code) })
+	})
 }
 
 // Keep the ACL reader on the immediately following field.
