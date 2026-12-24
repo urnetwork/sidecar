@@ -586,6 +586,9 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		}
 		// each wraps the refusal, so a relay that reconnects can tell it from a daemon that is gone
 		if refusal.Code == sidecar.DaemonHelloErrorVersionSkew {
+			if refusal.InApp {
+				return fmt.Errorf("%s (%w)", urAppOtherReleaseText(refusal.Version, sidecar.Version), refusal)
+			}
 			return fmt.Errorf("the daemon of instance %s runs version %q, and this ur is %q: stop it and run ur again (%w)", self.instance, refusal.Version, sidecar.Version, refusal)
 		}
 		return fmt.Errorf("the daemon refused the session: %w", refusal)
