@@ -29,7 +29,7 @@ func TestEvsImportSendsTheErasuresItPredatesAgain(t *testing.T) {
 	hold(reader)
 	store := newEvsTestStore(t)
 	eraser := func() *evsTestClient {
-		device := evsTestReaderThrough(t, world, check.site, store, world.gkm, check.admin.sidecarId)
+		device := evsTestReaderThrough(t, world, check.site, store, newEvsTestWriteGkm(), check.admin.sidecarId)
 		device.client.args.Sign = check.admin.sign
 		device.client.settings.ImportedAgainInterval = 0
 		return device
