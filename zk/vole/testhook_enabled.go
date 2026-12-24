@@ -37,7 +37,7 @@ const forgeryTryLimit = 1 << 12
 // whether a guess came true.
 func ProveForged(ctx context.Context, settings *ProveSettings, claim *Claim, out io.Writer) (tries int, guessed bool, err error) {
 	forge := &proveHooks{
-		choose: func(a0 gf, a1 gf, e gf, chall2 *[32]byte, params *Params) (a [2]gf, delta [16]byte) {
+		choose: func(a0 gf, a1 gf, e gf, chall2 *[32]byte, opDigest *[32]byte, params *Params) (a [2]gf, delta [16]byte) {
 			var random [32]byte
 			for tries = 1; ; tries++ {
 				if _, err := io.ReadFull(randomSource, random[:]); err != nil {
@@ -49,7 +49,7 @@ func ProveForged(ctx context.Context, settings *ProveSettings, claim *Claim, out
 				a1Forged := gfOf(random[16:])
 				a0Forged := a0.xor(mul(a1, g)).xor(mul(e, mul(g, g))).xor(mul(a1Forged, g))
 				a = [2]gf{a0Forged, a1Forged}
-				chall3 := thirdChallenge(chall2, &a)
+				chall3 := thirdChallenge(chall2, &a, opDigest)
 				delta = deltaOf(params, &chall3)
 				if delta == guess {
 					guessed = true
@@ -198,8 +198,8 @@ func (self *ProofFields) Encode() []byte {
 }
 
 // The fields the first transcript hash takes, in order, for a proof's fields under a claim and its shape: format,
-// parameter set, circuit name, statement bytes, the two counts, the op digest, iv, the leaf commitments' hash (rebuilt
-// from the openings as the verifier does), the corrections' hash. Each is hashed as its 8-octet length and its octets,
+// parameter set, circuit name, statement bytes, the two counts, iv, the leaf commitments' hash (rebuilt from the
+// openings as the verifier does), the corrections' hash. (The op digest is in the last challenge.) Each is hashed as its 8-octet length and its octets,
 // after the label "urnetwork vole 1 chall1".
 func Chall1Input(claim *Claim, shape *Shape, fields *ProofFields) [][]byte {
 	var commitments [treeCount][leafCount][32]byte
@@ -215,7 +215,6 @@ func Chall1Input(claim *Claim, shape *Shape, fields *ProofFields) [][]byte {
 		claim.Statement,
 		binary.LittleEndian.AppendUint32(nil, uint32(shape.WitnessBitCount)),
 		binary.LittleEndian.AppendUint32(nil, uint32(shape.ConstraintCount)),
-		shape.opDigest[:],
 		fields.Iv[:],
 		commitmentsHash[:],
 		fields.CorrectionsHash[:],

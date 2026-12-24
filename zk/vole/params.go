@@ -108,6 +108,7 @@ const formatText = "urnetwork vole format 1\n" +
 	"parameter set 2 chacha12\n" +
 	"vole check two shifted polynomial hashes over f2^128, masked\n" +
 	"constraint batching two polynomial hashes over f2^128, combined by two keys\n" +
+	"the circuit's calls bound in the last challenge\n" +
 	"hash sha-256\n"
 
 func FormatId() [32]byte {

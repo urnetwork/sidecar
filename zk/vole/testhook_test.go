@@ -45,8 +45,8 @@ func TestTheFieldsOfAProofEncodeToTheSameBytes(t *testing.T) {
 		transcript.field(field)
 	}
 	params, _ := ParamsFor(fields.ParamsId)
-	commitmentsHash := [32]byte(input[8])
-	want := firstChallenge(params, load.claim(false), shape.WitnessBitCount, shape.ConstraintCount, &shape.opDigest, &fields.Iv, &commitmentsHash, &fields.CorrectionsHash)
+	commitmentsHash := [32]byte(input[7])
+	want := firstChallenge(params, load.claim(false), shape.WitnessBitCount, shape.ConstraintCount, &fields.Iv, &commitmentsHash, &fields.CorrectionsHash)
 	if transcript.sum() != want {
 		t.Fatal("Chall1Input's fields don't hash to the first challenge")
 	}
