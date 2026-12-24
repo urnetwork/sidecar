@@ -45,11 +45,11 @@ func TestAclTeamStartFeatureBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(offPolicy.Grants) != 3 || len(onPolicy.Grants) != 4 || len(offPolicy.Requests) != len(onPolicy.Requests) ||
+	if len(offPolicy.Grants) != 2 || len(onPolicy.Grants) != 3 || len(offPolicy.Requests) != len(onPolicy.Requests) ||
 		len(offPolicy.Tests) != len(onPolicy.Tests) {
 		t.Fatalf("grants %d and %d", len(offPolicy.Grants), len(onPolicy.Grants))
 	}
-	deposit := onPolicy.Grants[3]
+	deposit := onPolicy.Grants[2]
 	if len(deposit.Src) != 1 || deposit.Src[0].String() != "autogroup:member" || len(deposit.Dst) != 1 ||
 		deposit.Dst[0] != (AclResource{Kind: AclResourceRepoKind, RepoKind: protocol.RepoKind_REPO_KIND_AGENT}) ||
 		!slices.Equal(deposit.Allow, []protocol.AclAction{protocol.AclAction_ACL_ACTION_DEPOSIT}) {
@@ -100,7 +100,7 @@ func TestAgentReposTeamStartDeposit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rows.GetHasDocument() || len(rows.GetRules()) != 4 || len(rows.GetRequests()) != 2 {
+	if !rows.GetHasDocument() || len(rows.GetRules()) != 3 || len(rows.GetRequests()) != 1 {
 		t.Fatalf("has_document %t, %d rules, %d requests", rows.GetHasDocument(), len(rows.GetRules()), len(rows.GetRequests()))
 	}
 	testAgentsRowsGolden(t, testAgentReposTeamStartRowsPath, rows)
