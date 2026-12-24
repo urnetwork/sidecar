@@ -97,7 +97,19 @@ func (self *sidecarLfsPrunes) plan() *EvsLfsPruneHostPlan {
 		SidecarId: selfId,
 		Indexer:   slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool { return indexer.SidecarId == selfId }),
 		Writes:    func(repoId Id) bool { return evsLfsPruneWrites(state, selfId, repoId) },
+		RepoIds:   evsLfsPruneRepoIds(state, selfId),
 	}
+}
+
+// The general repos sidecarId may write at state: no other kind has a git-mode ref a person pushes to.
+func evsLfsPruneRepoIds(state *ConfigState, sidecarId Id) []Id {
+	acl, err := state.Acl()
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(acl.RepoIds(), func(repoId Id) bool {
+		return acl.Repo(repoId).GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || !evsLfsPruneWrites(state, sidecarId, repoId)
+	})
 }
 
 // Whether sidecarId may write the repo at state, itself standing and the repo not deleted.
@@ -157,8 +169,9 @@ func evsLfsPruneClock(date time.Time, receivedAt time.Time, now time.Time, elaps
 }
 
 // `ur status`'s git-lfs prune lines for the enrolled network: one for each repo mounted here that keeps git-lfs
-// objects. Ids, counts and reasons only (I-13).
-func (self *Sidecar) LfsPruneStatusLines() ([]string, error) {
+// objects, and one for each that keeps some and has no mount here, whose room nothing on this device gives back. Ids,
+// counts and reasons only (I-13).
+func (self *Sidecar) LfsPruneStatusLines(ctx context.Context) ([]string, error) {
 	prunes, _ := self.lfsPrunes.Load().(*sidecarLfsPrunes)
 	if prunes == nil {
 		return nil, errSidecarNoLfsPrunes
@@ -167,7 +180,15 @@ func (self *Sidecar) LfsPruneStatusLines() ([]string, error) {
 	for _, status := range prunes.host.Status() {
 		lines = append(lines, evsLfsPruneStatusLines(status)...)
 	}
+	for _, repoId := range prunes.host.Unmounted(ctx) {
+		lines = append(lines, evsLfsPruneUnmountedLine(repoId))
+	}
 	return lines, nil
+}
+
+// What a device says of a repo it does not mount: it cannot tell whether another device does.
+func evsLfsPruneUnmountedLine(repoId Id) string {
+	return fmt.Sprintf("git-lfs prune: repo %s: no mount on this device, so only a device with one gives back the room of files nothing needs (ur mount add)", repoId)
 }
 
 // One repo's lines: its last run, and the refusal since if there is one.

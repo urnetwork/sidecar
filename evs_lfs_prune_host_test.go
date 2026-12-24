@@ -186,7 +186,8 @@ func TestEvsLfsPruneHostRunsOnceADay(t *testing.T) {
 }
 
 // A record begun while the device's clock was far ahead holds no run back once the clock is right: the repo is due in
-// today's hours, as one never pruned. One of tomorrow, a clock set back a little over midnight, stands.
+// today's hours, as one never pruned. One of tomorrow, a clock set back a little over midnight, stands. A wait after a
+// refusal that was begun on such a clock ends with it.
 func TestEvsLfsPruneHostPassesOverADayAhead(t *testing.T) {
 	const day = 24 * time.Hour
 	test := newEvsTestPruneHost(t)
@@ -205,6 +206,14 @@ func TestEvsLfsPruneHostPassesOverADayAhead(t *testing.T) {
 	} {
 		if at := test.host.dueAt(test.plan, repoId, &evsLfsPrunedRepo{record: &evsLfsPruneRecord{Day: c.endedDay}}); !at.Equal(c.want) {
 			t.Errorf("a record of day %+d is due at %s, want %s", c.endedDay-today, at, c.want)
+		}
+	}
+	// a refusal's wait, begun on a clock that has been set right since, and one begun on the right clock
+	test.clock().advance(start.Sub(test.clock().Now()))
+	for retryIn, want := range map[time.Duration]time.Time{365 * day: start, 4 * time.Hour: start.Add(4 * time.Hour), 6 * time.Minute: start.Add(6 * time.Minute)} {
+		pruned := &evsLfsPrunedRepo{record: &evsLfsPruneRecord{Day: today - 1}, retryAt: start.Add(retryIn)}
+		if at := test.host.dueAt(test.plan, repoId, pruned); !at.Equal(want) {
+			t.Errorf("a refusal to be tried again in %s is due at %s, want %s", retryIn, at, want)
 		}
 	}
 }
@@ -277,6 +286,42 @@ func TestEvsLfsPruneHostRefusals(t *testing.T) {
 	}
 }
 
+// A repo that keeps git-lfs objects and has no mount here is named, since nothing on this device ever prunes it: not
+// while it is mounted, not while it keeps none, and once it keeps some no later than PlanInterval after.
+func TestEvsLfsPruneHostNamesUnmountedRepos(t *testing.T) {
+	test := newEvsTestPruneHost(t)
+	client, repoId := test.repo.client, test.receiver.mount.RepoId
+	test.plan.RepoIds = []Id{repoId}
+	named := func(what string, want ...Id) {
+		t.Helper()
+		if got := test.host.Unmounted(t.Context()); !slices.Equal(got, want) {
+			t.Fatalf("%s: %v, want %v", what, got, want)
+		}
+	}
+	unmounted, err := NewEvsMounts(client, t.TempDir(), test.receiver.mount.git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount := func(mounts *EvsMounts) {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		client.localTier = mounts
+	}
+	mount(unmounted)
+	named("it keeps none")
+	test.put("an object")
+	named("right after its first object")
+	test.clock().advance(test.host.settings.PlanInterval)
+	named("a minute later", repoId)
+	mount(test.receiver.mounts)
+	named("mounted")
+	mount(unmounted)
+	test.plan.RepoIds = nil
+	named("this device may not write it")
+	test.plan = nil
+	named("no state stands")
+}
+
 // A host is refused without a part it needs, or with settings that would never run or never rest.
 func TestEvsLfsPruneHostSettings(t *testing.T) {
 	test := newEvsTestPruneHost(t)
@@ -284,6 +329,7 @@ func TestEvsLfsPruneHostSettings(t *testing.T) {
 		func(args *EvsLfsPruneHostArgs) { args.Refuse = nil },
 		func(args *EvsLfsPruneHostArgs) { args.Plan = nil },
 		func(args *EvsLfsPruneHostArgs) { args.Settings.PlanInterval = 0 },
+		func(args *EvsLfsPruneHostArgs) { args.Settings.LookMaxWait = 0 },
 		func(args *EvsLfsPruneHostArgs) { args.Settings.StartSpan = 0 },
 		func(args *EvsLfsPruneHostArgs) { args.Settings.DeviceStart = args.Settings.Period },
 		func(args *EvsLfsPruneHostArgs) { args.Settings.RetryMaxWait = args.Settings.RetryMinWait - 1 },
@@ -334,6 +380,12 @@ func TestEvsLfsPruneStateRefuses(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 	if err := evsLfsPruneStateRefuses(net.log.State(), net.owner.sidecarId, repoId); err != nil {
 		t.Fatalf("the owner's device: %v", err)
+	}
+	if repoIds := evsLfsPruneRepoIds(net.log.State(), net.owner.sidecarId); !slices.Equal(repoIds, []Id{repoId}) {
+		t.Errorf("the owner's device prunes %v, want the general repo alone", repoIds)
+	}
+	if repoIds := evsLfsPruneRepoIds(net.log.State(), testConfigId("a stranger")); len(repoIds) != 0 {
+		t.Errorf("a stranger prunes %v", repoIds)
 	}
 	for what, c := range map[string]struct{ sidecarId, repoId Id }{
 		"a device the state never admitted": {sidecarId: testConfigId("a stranger"), repoId: repoId},

@@ -1,7 +1,7 @@
 // `ur status`'s git-lfs prune lines (§11.11's prune row): for each hosted network, each repo mounted on this device that
 // keeps git-lfs objects, with its last daily prune in counts and bytes, a refusal since with its reason, and when the
-// next is due (sidecar.LfsPruneStatusLines). The lines carry ids, counts and reasons only (I-13). A network with none
-// prints nothing, as one with no mount has nothing to prune.
+// next is due, and each repo that keeps some and has no mount here (sidecar.LfsPruneStatusLines). The lines carry ids,
+// counts and reasons only (I-13). A network with neither prints nothing.
 
 package main
 
@@ -15,8 +15,8 @@ import (
 const urMethodStatusLfsPrune = "status.lfs_prune"
 
 // A hosted Sidecar's prune lines, from the prunes bound to it.
-var urDaemonLfsPrune = func(_ context.Context, running *sidecar.Sidecar) ([]string, error) {
-	return running.LfsPruneStatusLines()
+var urDaemonLfsPrune = func(ctx context.Context, running *sidecar.Sidecar) ([]string, error) {
+	return running.LfsPruneStatusLines(ctx)
 }
 
 func init() {
