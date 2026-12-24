@@ -305,7 +305,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		},
 		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed,
 		anchor: anchor, replace: credential.Replace, knownNetwork: knownNetworkId != nil,
-		startingOver: startingOver, allowStartOver: allowStartOver,
+		startingOver: startingOver, allowStartOver: allowStartOver, holdsStart: credential.HoldsStart,
 	})
 	if err != nil {
 		if errors.Is(err, ErrSidecarStartOverCommitPending) {

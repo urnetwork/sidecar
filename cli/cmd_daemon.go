@@ -119,6 +119,9 @@ type urStatusReply struct {
 	// The sockets and live shares the daemon holds, each keeping it up (§5.8, §9.9).
 	Sockets    int `json:"sockets,omitempty"`
 	LiveShares int `json:"live_shares,omitempty"`
+	// Ending this daemon now loses an enclave that was made in the person's own cloud and waits for their yes
+	// (sidecar's Daemon.EndingLosesEnclave).
+	EndingLosesEnclave bool `json:"ending_loses_enclave,omitempty"`
 }
 
 // The networks that wait for the pass set before their keys were lost.
@@ -163,6 +166,8 @@ type urNetworkStatus struct {
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
 	Standing *urNetworkStanding `json:"standing,omitempty"`
+	// The folders of sessions kept here, which ur status asks for itself (kept.count). Nil where it didn't.
+	kept *urKeptCount
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -218,6 +223,8 @@ type urEnrollParams struct {
 	Network        string `json:"network,omitempty"`
 	// What an invite's link vouches for, which the network's log has to chain to.
 	Anchor *urEnrollAnchor `json:"anchor,omitempty"`
+	// The person has an export to restore here, so nothing starts new storage (SidecarEnrollCredential.HoldsStart).
+	HoldsStart bool `json:"holds_start,omitempty"`
 }
 
 // sidecar.SidecarEnrollAnchor over the control socket.
@@ -797,6 +804,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				if sockets, ok := target.(urSocketsTarget); ok {
 					reply.Sockets, reply.LiveShares = sockets.socketCounts()
 				}
+				if host, ok := target.(urEnclaveTarget); ok {
+					reply.EndingLosesEnclave = host.endingLosesEnclave()
+				}
 				if params.Stats {
 					stats := target.stats()
 					reply.Stats = &stats
@@ -866,6 +876,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
 					FirstEphemeral: call.UnderHarness(ctx),
+					HoldsStart:     params.HoldsStart,
 				}
 				if anchor := params.Anchor; anchor != nil {
 					credential.Anchor = &sidecar.SidecarEnrollAnchor{GenesisSha256: anchor.GenesisSha256, HeadVersion: anchor.HeadVersion, HeadChain: anchor.HeadChain}
@@ -1037,6 +1048,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		if daemon == nil {
 			return
 		}
+		cli.inApp.waitForLate()
 		if cli.beforeDaemonUnlock != nil {
 			cli.beforeDaemonUnlock(stateDirectory)
 		}
@@ -1207,7 +1219,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		tunes.Release(running)
 		closeCtx, cancel := cli.closeContext()
 		defer cancel()
-		running.CloseAndWait(closeCtx)
+		if err := running.CloseAndWait(closeCtx); err != nil {
+			cli.inApp.closedLate(running.CloseAndWait)
+		}
 	}
 	defer func() {
 		runningLock.Lock()

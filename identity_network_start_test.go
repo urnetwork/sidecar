@@ -27,19 +27,19 @@ type networkStartWorld struct {
 	mints int
 }
 
-// A device with its files on disk: one that lives in memory starts no network (SidecarInstance.memoryOnly).
-func newUnenrolledNetworkStartWorld(t *testing.T) *networkStartWorld {
+// On files, as an app's is: a keychain in memory alone starts no network.
+func newTestEnrollWorldOnFiles(t *testing.T) *testEnrollWorld {
 	t.Helper()
 	backend, err := NewSidecarOsBackend(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &networkStartWorld{testEnrollWorld: newTestEnrollWorldOn(t, backend), t: t}
+	return newTestEnrollWorldOn(t, backend)
 }
 
 func newNetworkStartWorld(t *testing.T) *networkStartWorld {
 	t.Helper()
-	world := newUnenrolledNetworkStartWorld(t)
+	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorldOnFiles(t), t: t}
 	world.api.projection = &sidecarConfigProjectionReply{}
 	if err := world.sidecar.Enroll(t.Context(), testChildCredential(world.api.networkId, NewId(), NewId())); err != nil {
 		t.Fatal(err)
@@ -147,6 +147,43 @@ func TestUrStartsALogOnItsOwnClientOrInItsOwnStore(t *testing.T) {
 	}
 }
 
+// `ur`'s device that signs in for an export starts no log, after a restart either, until its person restores none.
+func TestUrStartsNoLogWhileItWaitsForAnExport(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEnrollWorld(t)
+	if err := world.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), HoldsStart: true}); err != nil {
+		t.Fatal(err)
+	}
+	starts := func(running *Sidecar) bool {
+		follower := &SidecarConfigFollower{sidecar: running, args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true}}
+		return follower.bootstraps(StorageModeIsland) || follower.bootstraps(StorageModeHosted)
+	}
+	if starts(world.sidecar) || world.sidecar.NetworkStart() == SidecarNetworkStartAsked {
+		t.Fatal("a device that waits for an export starts a log")
+	}
+	if err := world.sidecar.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.instance.Close()
+	instance := newInstanceOn(t, world.backend, newFakeKeyStore())
+	running := newTestRunningSidecar(t, instance, &world.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, running, func(status SidecarStatus) bool { return running.Identity() != nil })
+	if starts(running) {
+		t.Fatal("it starts a log after a restart")
+	}
+	if err := running.ReleaseNetworkStart(SidecarActUnconfirmed); !errors.Is(err, ErrSidecarActMode) || starts(running) {
+		t.Fatalf("released without the person's act: %v", err)
+	}
+	for range 2 {
+		if err := running.ReleaseNetworkStart(SidecarActConfirmed); err != nil || !starts(running) {
+			t.Fatalf("the person restores nothing: %v", err)
+		}
+	}
+}
+
 // The ask binds the client that may post base 1 on the same identity, and the app's child comes back once a log stands.
 func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 	world := newNetworkStartWorld(t)
@@ -211,7 +248,7 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 // ur.io's browser runs on a client of the account's own from its sign-in on: it needs no other, and has none to go back
 // to.
 func TestABrowserStartsTheNetworkOnTheClientItHas(t *testing.T) {
-	world := newUnenrolledNetworkStartWorld(t)
+	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorldOnFiles(t), t: t}
 	world.api.projection = &sidecarConfigProjectionReply{}
 	ctx, running := t.Context(), world.sidecar
 	err := running.EnrollPageClient(ctx, world.api.networkId, false, func(context.Context) (*SidecarAuthClientResult, error) {

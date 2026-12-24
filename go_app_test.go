@@ -942,6 +942,121 @@ func TestGoAppActThatMayHaveBeenDoneAsksThePerson(t *testing.T) {
 	}
 }
 
+// A person who is asked about an act is told which one may already have been done, by its time and by whether it is this
+// same act, and their yes settles that one alone, with what they were told of when they let it go.
+func TestGoAppTellsWhichActMayHaveBeenDone(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	const uncertain, noResult = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN, protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	// when each mail went or was tried, by its text
+	textTimes := map[string][2]time.Time{}
+	runCount := 0
+	send := func(text string, sendErr error, toldText string, isSame bool, evidence protocol.ApprovalEarlierEvidence) {
+		t.Helper()
+		runCount += 1
+		from := len(device.network.toldFrom(0))
+		want := GoAppCode(0)
+		if sendErr != nil {
+			want = GoAppCodeUncertain
+		}
+		device.network.setSendErr(sendErr)
+		device.build(fmt.Sprintf("%s// %d\n", goAppTestSource, runCount), func(program *goAppTestProgram) int {
+			program.call("mail.send", map[string]any{"to": []string{"ada@example.com"}, "text": text}, "").want(t, "mail "+text, want)
+			return 0
+		})
+		world.clock.Advance(time.Minute)
+		began := world.clock.Now()
+		device.run()
+		device.decide("mail to ada@example.com: "+text, ApprovalStatusApproved)
+		device.awaitState(GoAppStateFinished)
+		textTimes[text] = [2]time.Time{began, world.clock.Now()}
+		told := device.network.toldFrom(from)
+		if len(told) != 2 {
+			t.Fatalf("mail %s was presented %d times", text, len(told))
+		}
+		for _, earlier := range told {
+			if toldText == "" {
+				if earlier != nil {
+					t.Errorf("mail %s: the person is told of %+v", text, earlier)
+				}
+				continue
+			}
+			times := textTimes[toldText]
+			if earlier == nil || earlier.Same != isSame || earlier.Evidence != evidence || earlier.SidecarId != (Id{}) ||
+				earlier.Began.Before(times[0].Truncate(time.Millisecond)) || times[1].Before(earlier.Began) {
+				t.Errorf("mail %s: the person is told of %+v, not of mail %s", text, earlier, toldText)
+			}
+		}
+	}
+	// b was let go by a person who knew of a, so the yes to c settles both
+	send("a", ErrMailSendUncertain, "", false, 0)
+	send("b", ErrMailSendUncertain, "a", false, uncertain)
+	send("c", nil, "b", false, uncertain)
+	send("d", nil, "", false, 0)
+	// the same act comes before a newer one, and leaves that one open
+	send("e", ErrMailSendUncertain, "", false, 0)
+	send("f", ErrMailSendUncertain, "e", false, uncertain)
+	first := textTimes["e"]
+	send("e", nil, "e", true, uncertain)
+	if times := textTimes["e"]; !first[1].Before(times[0]) {
+		t.Fatalf("the test's own times cross: %v, %v", first, times)
+	}
+	send("g", nil, "f", false, uncertain)
+	send("h", nil, "", false, 0)
+
+	// the app closed after an act began: its mark is all that is left
+	acts, err := newGoAppActs(device.local, world.clock, world.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := world.clock.Now()
+	act := &goAppActKind{kind: "mail.send", digest: "another"}
+	if _, err := acts.begin(act, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if open, err := acts.openFor(act); open != nil || err != nil {
+		t.Fatalf("an act on its way is doubted already: %+v %v", open, err)
+	}
+	textTimes["cut off"] = [2]time.Time{began, world.clock.Now()}
+	send("i", nil, "cut off", false, noResult)
+	send("j", nil, "", false, 0)
+}
+
+// The same act asked for again in its own run names the approval that the first one was begun under, so that the gate
+// answers with what became of that one instead of doing it twice.
+func TestGoAppRetryNamesItsApproval(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	device.network.setSendErr(ErrMailSendUncertain)
+	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		for _, want := range []GoAppCode{GoAppCodeUncertain, 0} {
+			program.call("mail.send", map[string]any{"to": []string{"ada@example.com"}, "text": "x"}, "").want(t, "the mail", want)
+		}
+		return 0
+	})
+	device.run()
+	thing := "mail to ada@example.com: x"
+	world.await("the first approval", func() bool { return device.network.approvalOf(thing) != nil })
+	approvalId := *device.network.approvalOf(thing)
+	device.decide(thing, ApprovalStatusApproved)
+	world.await("the second approval", func() bool {
+		next := device.network.approvalOf(thing)
+		return next != nil && *next != approvalId
+	})
+	device.network.setSendErr(nil)
+	device.decide(thing, ApprovalStatusApproved)
+	device.awaitState(GoAppStateFinished)
+	told := device.network.toldFrom(0)
+	if len(told) != 4 || told[0] != nil || told[1] != nil {
+		t.Fatalf("the mails were presented with %+v", told)
+	}
+	for _, earlier := range told[2:] {
+		if earlier == nil || !earlier.Same || earlier.approvalId != approvalId {
+			t.Errorf("the second mail names %+v, not the approval of the first", earlier)
+		}
+	}
+}
+
 // A mail that holds a key of the network's doesn't leave, and neither is one written into a shared folder.
 func TestGoAppSendsNoSecret(t *testing.T) {
 	world := newGoAppTestWorld(t)

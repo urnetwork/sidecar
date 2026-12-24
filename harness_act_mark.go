@@ -29,8 +29,10 @@
 // While its record can't be read, or isn't all in the vault yet, it counts as acts that aren't known, whatever else is known of it, and only
 // of one whose record is gone for good does an answer of the person settle them.
 //
-// A child that another device starts for an agent here is named the same way before it may do anything. Its agent hears how it ended by the
-// link to that device, and nothing is asked about it unless that link breaks first.
+// A child that another device starts for an agent here is named the same way before it may do anything. While the link to that device stands,
+// its acts are asked about that ended without a known outcome, once they are in its record; what isn't there yet isn't, and neither is one
+// that it finished, as for a child here. The agent then hears by the link how the child ended, and whether it left an act open. Only those
+// are asked about from then on. Where the link breaks first, the child is one that nobody heard of.
 //
 // A run's record holds the hash of its own acts alone, so that nothing which a person could guess an act by is left elsewhere once the act's
 // conversation is erased. What another run did, the one that this one continues or a child that closed, is known to the byte only while the
@@ -411,7 +413,7 @@ func (self *harnessOpenActs) settle(id Id) (recordIds []Id) {
 	childRunId := self.acts[at].childRunId
 	self.settledWithLock(id)
 	if childRunId == (Id{}) || slices.ContainsFunc(self.acts, func(act *harnessOpenAct) bool {
-		return act.childRunId == childRunId || act.id == childRunId && (act.mayDoMore || act.isUnread)
+		return act.childRunId == childRunId || act.id == childRunId && (act.mayDoMore || act.isUnread || act.isLinked)
 	}) {
 		return []Id{id}
 	}
@@ -435,8 +437,10 @@ type harnessChildActs struct {
 	// see harnessOpenAct
 	mayDoMore bool
 	isUnread  bool
-	// an agent that is open on this device has it
+	// it is still at work, on this device or behind a link, and closes later
 	isHere bool
+	// read while its link stood, so only the acts that ended without a known outcome
+	isLinked bool
 }
 
 // Takes what a child left open that isn't here any more, known until the process ends: the run's own record names the child alone. With
@@ -445,7 +449,12 @@ func (self *harnessOpenActs) takeChild(childRunId Id, known *harnessChildActs) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	child := &harnessOpenAct{}
-	if at := slices.IndexFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == childRunId }); 0 <= at {
+	at := slices.IndexFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == childRunId })
+	if known.isLinked && (at < 0 || !self.acts[at].isLinked) {
+		// the link ended during the read: the child is settled by now, or its whole record is still to be read
+		return
+	}
+	if 0 <= at {
 		*child = *self.acts[at]
 		child.mayDoMore, child.isUnread = known.mayDoMore && !child.isStopped, known.isUnread
 		child.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
@@ -513,7 +522,7 @@ func (self *harnessOpenActs) unreadChildren() []*harnessOpenAct {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.DeleteFunc(slices.Clone(self.acts), func(act *harnessOpenAct) bool {
-		return !act.isChild || act.childRunId != (Id{}) || act.isLinked || !act.mayDoMore && !act.isUnread && harnessHasActsOf(self.acts, act.id)
+		return !act.isChild || act.childRunId != (Id{}) || !act.isLinked && !act.mayDoMore && !act.isUnread && harnessHasActsOf(self.acts, act.id)
 	})
 }
 
@@ -540,15 +549,31 @@ func (self *harnessOpenActs) isUnread(childRunId Id) bool {
 	return slices.ContainsFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == childRunId && act.isUnread })
 }
 
-// The link to the device of the child whose run is childRunId ended, and its agent here didn't hear how the child did.
-func (self *harnessOpenActs) unlink(childRunId Id) {
+// The link to the device of the child whose run is childRunId ended. isHeard is whether its agent here has the child's answer, and with it
+// how its acts ended, but for those that it left open.
+func (self *harnessOpenActs) unlink(childRunId Id, isHeard bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if at := slices.IndexFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == childRunId }); 0 <= at {
 		child := *self.acts[at]
-		child.isLinked = false
+		child.isLinked, child.isHeard, child.isUnheard = false, isHeard, !isHeard
+		// it may have done more since its record was last read, and that read left out what the agent was still to hear
+		child.isUnread = true
 		self.acts[at] = &child
 	}
+}
+
+// The run's agent has the answer of the child whose run is childRunId, which left nothing open: nothing is asked about it any more, nor about
+// an act that its record left open while the link stood. Whether the run's own record has the child's end still to say.
+func (self *harnessOpenActs) settleLinked(childRunId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !slices.ContainsFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == childRunId }) {
+		return false
+	}
+	self.acts = slices.DeleteFunc(self.acts, func(act *harnessOpenAct) bool { return act.childRunId == childRunId })
+	self.settledWithLock(childRunId)
+	return true
 }
 
 // Whether acts has open acts out of the record of the child whose run is childRunId.
@@ -1028,9 +1053,9 @@ func (self *harnessAgent) nameChild(ctx context.Context, runId Id) error {
 }
 
 // Names in the root run's record the child that deviceId starts for this agent, before that child may act: in this run's own where the root
-// is closed. The answer is called once the link to that device ends: isHeard where the agent has the child's answer, and then nothing is
-// asked about it.
-func (self *harnessAgent) nameRemoteChild(ctx context.Context, runId Id, deviceId Id) (ended func(isHeard bool), err error) {
+// is closed. The answer is called once the link to that device ends: isHeard where the agent has the child's answer, and leavesActs where
+// that said that it left an act open. Nothing is asked about one that left none.
+func (self *harnessAgent) nameRemoteChild(ctx context.Context, runId Id, deviceId Id) (ended func(isHeard bool, leavesActs bool), err error) {
 	root := self
 	if open := self.openRoot(); open != nil {
 		root = open
@@ -1042,12 +1067,17 @@ func (self *harnessAgent) nameRemoteChild(ctx context.Context, runId Id, deviceI
 	}
 	root.run.openActs.add(&harnessOpenAct{id: runId, isChild: true, isUnheard: true, isLinked: true, deviceId: deviceId,
 		began: time.UnixMilli(mark.Millis), evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT})
-	return func(isHeard bool) {
-		if isHeard {
-			step.settleChild(context.WithoutCancel(ctx), runId)
+	return func(isHeard bool, leavesActs bool) {
+		if isHeard && !leavesActs {
+			if root.run.openActs.settleLinked(runId) {
+				step.close(ctx, &harnessActMark{Act: runId, State: harnessActSettled})
+			}
 			return
 		}
-		root.run.openActs.unlink(runId)
+		if isHeard {
+			step.close(ctx, &harnessActMark{Act: runId, State: harnessActChild, Heard: true, Device: &deviceId, Millis: mark.Millis})
+		}
+		root.run.openActs.unlink(runId, isHeard)
 	}, nil
 }
 
@@ -1074,9 +1104,24 @@ func (self *Harness) actsClosed(child *harnessAgent) {
 	root.run.openActs.takeChild(child.run.runId, &harnessChildActs{acts: acts, isRead: true})
 }
 
+// Whether this agent, which rests, or a child of it leaves an act whose outcome isn't known.
+func (self *harnessAgent) leavesActs() bool {
+	agents := self.sessionAgents()
+	return slices.ContainsFunc(agents, func(agent *harnessAgent) bool {
+		return slices.ContainsFunc(agent.run.openActs.now(agent.isRunning()), func(act *harnessOpenAct) bool {
+			// a child that is here says so itself
+			return !act.isChild || !slices.ContainsFunc(agents, func(child *harnessAgent) bool { return child.run.runId == act.id })
+		})
+	})
+}
+
 // Asks the record of a child that isn't here what it left open, and its session's claim whether it may do more. A child whose record is
 // erased stays one act that isn't known, and one that can't be read may have done anything.
 func (self *Harness) readChildActs(ctx context.Context, run *HarnessRun, child *harnessOpenAct, isSent func(runId Id) bool) {
+	if child.isLinked {
+		self.readLinkedChildActs(ctx, run, child)
+		return
+	}
 	// both first: a child that is closed, and a device that gave the session up, have written all of it
 	known := &harnessChildActs{isHere: self.hasRun(child.id)}
 	known.mayDoMore = known.isHere || self.sessionAvailable().mayAct(ctx, child.id, child.deviceId)
@@ -1093,6 +1138,23 @@ func (self *Harness) readChildActs(ctx context.Context, run *HarnessRun, child *
 		known.isUnread = true
 	}
 	run.openActs.takeChild(child.id, known)
+}
+
+// Asks the record of a child on another device, whose link stands, which of its acts ended by now without a known outcome. One without a
+// result may be under way, and how the others ended is for its agent to hear.
+func (self *Harness) readLinkedChildActs(ctx context.Context, run *HarnessRun, child *harnessOpenAct) {
+	if self.runReader == nil {
+		return
+	}
+	nodes, err := self.runReader.Nodes(ctx, child.id)
+	if err != nil {
+		return
+	}
+	acts, isRead := harnessActsOf(child, nodes)
+	acts = slices.DeleteFunc(acts, func(act *harnessOpenAct) bool {
+		return act.isEnded || act.evidence != protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
+	})
+	run.openActs.takeChild(child.id, &harnessChildActs{acts: acts, isRead: isRead, isHere: true, isLinked: true})
 }
 
 // Whether err says that a run's record will never be read whole: it was erased or has expired, all of it or some, or the vault has nothing of
