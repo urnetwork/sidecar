@@ -1,5 +1,5 @@
 // A Go app's host for the tests: Node's own WASI, and the contract of the runtime we ship
-// (gotoolchain/library/runtime/host_wasip1.go.txt). It never waits
+// (cmd/gotoolchain/library/runtime/host_wasip1.go.txt). It never waits
 // inside a call, as a web engine can't: between two calls of the file it is idle, and setTimeout brings the next one.
 //
 //   node host.mjs <file.wasm> [folder that the file sees as /]
