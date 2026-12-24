@@ -259,7 +259,8 @@ func (self *Sidecar) AddEventListener(listener SidecarEventListener) Sub // §5.
 	// history_drop {repo_id, drop_id, state, not_before_ms}, admissions_near_cap (admin devices, §7.10's cleanup
 	// list), mail_send {send_id} (§14.5),
 	// search_alarm {mismatch or omission, indexer, repo}, index_mismatch and index_malformed (§11.14), erasure
-	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, next try, finish}
+	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, unreached_ms, next
+	// try, finish}
 	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path}, evs_alarm {repo_id, ref_id, path,
 	// signer, reason}, evs_gap {repo_id, ref_id, verified_since_ms}, record_alarm {repo_id, sidecar_id, reason},
 	// credential_store (no path or value), ct_alarm, mail_receiver_alarm {sidecar_id, repo_id}, bridge_alarm

@@ -4941,6 +4941,8 @@ type SidecarErasure struct { // §11.12's erasure as its eraser's device, or a d
 	                      // done: every key destroyed; stalled: no device that may finish it is running
 	ObjectsLeft int64     // rekey objects not yet re-keyed (§11.13's wait row)
 	BytesLeft   int64     // their closure bytes
+	Unreached   time.Time // the last try that couldn't read a path's oldest versions: what evs showed is
+	                      // destroyed, and a part is left until evs shows it; zero: none (unreached_ms)
 	NextTry     time.Time // the last 429's retry_after_ms; zero when none waits
 	Finish      time.Time // §11.13's bound from BytesLeft, the allowance and the turns; zero below the limit
 }
@@ -14098,9 +14100,12 @@ DESIGN-COMPUTE.md's three kinds (owner decisions [744](#od-744), [747](#od-747),
 ```text
 push      POST .../slots/delete (admin) commits an ERASE push on the repo's `erasure` ref (shared, file mode, creates
           only, admin writers): its statement binds erased_sha256 over [(slot id, key index)], its payload lists them,
-          and its sealed metadata's erasure_note says what they covered: the erasure's id (16 B) | complete (1 B, 1
-          when this push ends the erasure) | the caller's bytes, a record's SealedNote or mail's documents, naming
-          each document whose last key it destroys (reconcile, below); it changes nothing on the ref, a creates-only
+          and its sealed metadata's erasure_note says what they covered: the erasure's id (16 B) | flags (1 B, 1
+          when this push ends the erasure, 2 where a stretch follows) | the stretch, a path and the versions of it
+          whose every key is gone (closure, below) | the caller's bytes, a record's SealedNote or mail's documents,
+          naming each document whose last key it destroys (reconcile, below); a reader that doesn't know a flag
+          refuses the note as a missing feature, with the repo and "update ur", and never as damage
+          (EVS-FORMAT.md's erasure notes); it changes nothing on the ref, a creates-only
           push of no change (owner decision 384); evs reads the named slots in step 4, refuses one naming no key they
           still hold (409 NOTHING_TO_ERASE, once recorded, 11.8), commits it (steps 4-7), then rewrites each named
           slot object without those keys (If-Match, its origin kept) before answering 200, under a preservation
@@ -14111,15 +14116,24 @@ push      POST .../slots/delete (admin) commits an ERASE push on the repo's `era
           ref named each of its keys, looking back from the head over at most
           EvsSettings.CompletionLookbackCount ERASEs (1,024), and the newest such ERASE of each key carries
           no COMPLETION, else 409 NOTHING_TO_ERASE, recorded; an unflagged ERASE keeps the rule above;
-          readers refuse an ERASE whose flag and note's complete byte disagree, take a completion as
+          readers refuse an ERASE whose flag and note's complete flag disagree, take a completion as
           completing its erasure only where an earlier ERASE of its erasure id named each key it names, and
           read it as destroying nothing (owner decision 658); a network's ERASE, CUT and CLOSURE pushes past
           60 a minute queue as P1, their slot rewrites staying P0 (11.13)
 closure   the erasing device names every key of the entry's representations: each retained version's slot keys,
-          from a walk of the path's history taken as whole only where its last version is 1 or a creation below
-          which evs answered nothing, the walk neither ending at BelowUnknown nor cut at
-          EvsSettings.HistoryVersionCount, since a path first created by a ref's Nth push starts at version N
-          (11.7), any other walk refusing the list, so the erasure fails closed (owner decision 642);
+          from a walk of the path's history, a page at a time however many versions it has, taken as whole only
+          where its last version is 1 or a creation below which evs answered nothing, and never where it ends at
+          BelowUnknown, since a path first created by a ref's Nth push starts at version N (11.7), so nothing
+          says complete on less (owner decision 642); the keys go newest first, in portions of at most
+          EvsSettings.ErasePortionKeyCount an ERASE (256), older versions' before a CLOSURE or a removal, each
+          portion's note naming the stretch of versions whose keys are gone, below which any device goes on, once
+          the path's history shows both its ends, and only the last saying complete; a call takes the versions that
+          stood when its walk of a path began and at most one portion of those written since, the next call taking
+          the rest, so a writer who never stops neither holds a call up nor keeps a version; where evs doesn't show
+          the oldest versions, an erasure that has begun destroys what evs shows, nothing says complete and each
+          later try reads again, a message's or a login's holding up no other erasure, while a message's or a
+          login's that hasn't begun, with no ERASE committed, is refused with nothing destroyed if its history
+          ends short within the first portion;
           each derived-field chain (§15.7's i/ segment holding the message's IndexEntry, and each search-index file
           holding the entry's postings, 11.14), which it first re-checkpoints without the entry under a fresh
           object key by a CLOSURE push, then lists the old chain's keys; and an unconsumed deposit's slot (the
@@ -14230,8 +14244,8 @@ reconcile an erasure resumes from evs's state, not one device's memory: its CUTs
           CLOSURE's payload lists it), then the remaining pairs; a duplicate CLOSURE gets 409 and a duplicate ERASE
           NOTHING_TO_ERASE, both counted done; an erasure that committed nothing, or whose ERASEs all found their
           keys already gone, as the erasure ref confirms, never began and lists nothing, and its device's journal
-          retries it; `ur status` and §5.4's erasure event show each one's state, what is left and its next turn
-          (11.13's wait)
+          retries it; `ur status` and §5.4's erasure event show each one's state, what is left, its next turn
+          (11.13's wait) and, where a part couldn't be reached, when that was last tried
 retention a record-class BASE or retention expiry erases keys as above; export renders an erased or expired entry
           as a stub {token path, entry hash, erased}, the blob `ur-erased <token path hex> <entry hash hex>\n`
           under its entry version's mode, a git-mode ref's erased blob included, whose commits from the first
@@ -15600,7 +15614,7 @@ settings  <root>/settings, a versioned IndexSettings (files and format, below); 
           settings; a read goes at most EvsSettings.HistoryVersionCount versions down (1,000), the next going on
           below them, and until one reaches an admin's version or the path's first the index is off and
           `ur evs index status` says settings_unread, a device never taking the defaults for it; an admin's
-          version that doesn't read as settings is passed over with index_malformed; absent,
+          version that doesn't read as settings is passed over, with index_malformed at each read; absent,
           the index is on, with 30-day windows; `ur evs index on|off|window <days>` writes every root's settings in
           a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
@@ -19060,7 +19074,7 @@ A group repo is a `general` repo whose `RepoCreate` marks it an inbox: `group`, 
 - **Address directory.** A receiver honors a creator-signed `mailcfg` record only if §8's policy grants the creator `mail:<alias>#listen` (D-ACL-12). `creator` is the sidecar_id whose signed push wrote the record's first version, which a reader checks against that push's signer, and the grant is evaluated at the reader's current state for the creator's subject, an untagged sidecar's member or a tagged one's tags, read from its `SidecarRow`, which outlives the device: removing a device leaves its addresses standing, and revoking the grant ends them. A later version of `addr/` or `burner/` (burn, pause, resume, members) counts only if a consented device (§8.5) of the member who owns the record's mailbox signed it, or for a group a repo admin of the group repo; readers ignore another signer's version and raise `mail_receiver_alarm`. A reader replays the versions of a record's path to judge it, and counts them by writer: a writer who may change the record makes it unknown past 8,192 of their own, and one who may not can't push it out of reach with any number. A path with more versions than one read walks is read further at each later read. Until its first version is reached, asking for the address is a failure that passes, which the sender's server tries again, and not an unknown address. Created only if absent bars a second first version, not a state change, and after a compromise revocation the owner's devices list the addresses that device created; after any revocation of a device that could read calendar links or connections, compromise or not, but an enclave incarnation's stop or loss, whose tokens and link secrets ended with its VM's memory, they also list those links and connections and ask the person to replace them, a connection by revoking it at the provider and connecting again as the same account (owner decisions [756](#od-756), [769](#od-769); DESIGN-COMPUTE.md §23.6, §25.7). Policy and `mailcfg` are encrypted, and the projection carries only `mail_send` (§8.8), a Community network having none ([owner decision 816](#od-816)), so alias names never reach the server. Creating an alias or a burner is an I-8 outward action: the `mail` component writes the record only once `Authorize` passes (§5.4), for `ur id`, the apps and §16's `mail_alias_*` alike. The record is created only if absent and, under a decision, carries the use's `effect_key`, which also seeds the DRBG a burner draws its candidate labels from, so a retry or a restart's `Lookup` finds its own record (§16 D-MCP-11). MCP's evs tools never write `mailcfg` (D-MCP-17).
 - **Same-network mail** is deposited to the recipient's drop key and signed with the sender's identity key (§6.9), without smtpedge, send quota or DKIM; that signature replaces the TLS label (D-MAIL-8). The sender's device learns the mailbox from `mailcfg` and asks the exchange for `repo:<id>:deposit`, which §8.5's mailbox row gives any subject of the network that the projection marks `mail_send` ([owner decision 333](#od-333)); on Community, where api mints nothing for a local store, it deposits over the holder's `evs/store` socket (§9, §11.12), whose address names the holder, and the holder checks the same right against the store's signed policy, the deposit waiting in the sender's write queue while the holder is away and going when it is back, its sent copy shown as waiting for the holder, so it reaches only an online holder and URnetwork holds none of it (§11.11; D-MAIL-18); §20's storage limits, on Community the holder's cap, bound it, and the recipient's readers show the message as from a member by the push's signer, labeled member-signed (`MailTlsLabel` 3) only if that signer may send as its From address.
 - **Network mail key:** the drop key of a personal network's owner's `mailbox`, of a team's general repo whose signed `RepoCreate.inbox` is 2 (§8.8), or, for a scope, of its member's mailbox, carried in each of that repo's GenRotates (D-KEYS-17); §14.8 seals to it the reports that reach the network's own token, burners' once the PSL listing sends theirs there, and finds it through api's rows alone, so `POST /mail/enable` takes no field. A Community network's reports keep their fields only, since gkm and api hold none of its keys or rows (§14.8; [owner decision 816](#od-816)).
-- **Vault entries** (MM:594-605) each have their own slot, so deleting one shreds every version of it ([owner decision 61](#od-61)); only the owner's consented devices (§8.5) read them or write "Used at". That narrower readership is a rule, not a key ([owner decision 440](#od-440)): a mailbox's `EvsShare` subjects and a Team's audit reader hold the keys that open its vault entries, so clients enforce it, `MailVault` refusing every device but the owner's consented ones, and §16.6's refusals leave an agent holding an `EvsShare` of the mailbox no path to its `vault/` family (§2.18). §11.12's gate holds the same for every other call of `ur`: the family opens to `MailVault` and to the few writers named there, so no read, search, export or git session returns a login. A second seal to an owner-only vault key stays the option should the readership have to hold against a holder of the mailbox's keys.
+- **Vault entries** (MM:594-605) each have their own slot, so deleting one shreds every version of it, however many others wrote ([owner decision 61](#od-61); §11.12). A deletion that a restart cut off goes on at the next start with no second confirmation, since the path ends in an id drawn for that login alone. Where evs doesn't show its oldest versions the deletion stays open and says so. Only the owner's consented devices (§8.5) read them or write "Used at". That narrower readership is a rule, not a key ([owner decision 440](#od-440)): a mailbox's `EvsShare` subjects and a Team's audit reader hold the keys that open its vault entries, so clients enforce it, `MailVault` refusing every device but the owner's consented ones, and §16.6's refusals leave an agent holding an `EvsShare` of the mailbox no path to its `vault/` family (§2.18). §11.12's gate holds the same for every other call of `ur`: the family opens to `MailVault` and to the few writers named there, so no read, search, export or git session returns a login. A second seal to an owner-only vault key stays the option should the readership have to hold against a holder of the mailbox's keys.
 
 ```text
 VaultEntry{entry_id, address, title, username, password, password_history,
@@ -24212,7 +24226,8 @@ func (self *Sidecar) AddEventListener(listener SidecarEventListener) Sub // §5.
 	// history_drop {repo_id, drop_id, state, not_before_ms}, admissions_near_cap (admin devices, §7.10's cleanup
 	// list), mail_send {send_id} (§14.5),
 	// search_alarm {mismatch or omission, indexer, repo}, index_mismatch and index_malformed (§11.14), erasure
-	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, next try, finish}
+	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, unreached_ms, next
+	// try, finish}
 	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path}, evs_alarm {repo_id, ref_id, path,
 	// signer, reason}, evs_gap {repo_id, ref_id, verified_since_ms}, record_alarm {repo_id, sidecar_id, reason},
 	// credential_store (no path or value), ct_alarm, mail_receiver_alarm {sidecar_id, repo_id}, bridge_alarm
