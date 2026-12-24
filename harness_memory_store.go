@@ -44,6 +44,9 @@ type HarnessMemory struct {
 	Version  uint64               `json:"version"`
 	Disabled bool                 `json:"disabled"`
 	Entries  []HarnessMemoryEntry `json:"entries"`
+	// The version below which nobody read the memory's history, 0 where it was read to its end: older notes may stand
+	// there, which the person reads with HarnessMemoryBelow. The file's own say, never the stored memory's.
+	OlderBelow uint64 `json:"older_below,omitempty"`
 }
 
 // The person may edit preference text, undo a note, clear all or switch
@@ -103,7 +106,7 @@ func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 			return nil, errHarnessMemoryInvalid
 		}
 	}
-	memory.Vault, memory.Version = read.VaultId, read.Version
+	memory.Vault, memory.Version, memory.OlderBelow = read.VaultId, read.Version, read.OlderBelow
 	for _, entry := range memory.Entries {
 		if entry.Id == (Id{}) || entry.Run == (Id{}) || entry.Source == "" || strings.TrimSpace(entry.Text) == "" {
 			return nil, errHarnessMemoryInvalid
@@ -124,6 +127,24 @@ func (self *Sidecar) HarnessMemory(ctx context.Context) (*HarnessMemory, error) 
 		return nil, err
 	}
 	read, err := self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath)
+	if err != nil {
+		return nil, err
+	}
+	return storage.read(read)
+}
+
+// The newest notes that count below a version HarnessMemory named (OlderBelow), for the person to read: nothing else
+// takes anything from them. OlderBelow of the answer names how far a read got that found none yet; asked with the same
+// version again, the next one goes on from there.
+func (self *Sidecar) HarnessMemoryBelow(ctx context.Context, below uint64) (*HarnessMemory, error) {
+	storage, err := self.memoryStore()
+	if err != nil {
+		return nil, err
+	}
+	if below == 0 {
+		return nil, errHarnessMemoryInvalid
+	}
+	read, err := self.readHarnessMemberFileBelow(ctx, storage.store, storage.place, harnessMemoryPath, below)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +246,7 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 				return nil, err
 			}
 		}
-		memory.Vault, memory.Version = Id{}, 0
+		memory.Vault, memory.Version, memory.OlderBelow = Id{}, 0, 0
 		encoded, err := json.Marshal(memory)
 		if err != nil {
 			return nil, err
@@ -322,4 +343,6 @@ const HarnessDaemonMethodMemory = "harness.memory"
 type HarnessMemoryParams struct {
 	Network string             `json:"network,omitempty"`
 	Edit    *HarnessMemoryEdit `json:"edit,omitempty"`
+	// Reads the notes below this version instead: see HarnessMemoryBelow. Not beside Edit.
+	Below uint64 `json:"below,omitempty"`
 }
