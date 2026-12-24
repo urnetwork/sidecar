@@ -447,6 +447,13 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 			testGitShell(t, "", dir, "update-ref", "refs/stash-old", "HEAD")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
+		{"one whose ref only begins like those of a store", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
+			testGitShell(t, "", dir, "update-ref", "refs/ur/aside", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
 		{"one that jj keeps of a change it dropped", false, func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
