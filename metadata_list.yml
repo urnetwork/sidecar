@@ -411,6 +411,9 @@
 # v91, updated 2026-12-23 for mail in the browser (owner decision 1150). ext-3's resolvers also learn that ur.io's page
 # asks. Not built yet. ext-3 also says what a receiver's questions about a message carry, which is as before. mx-1: the mail
 # edge is to ask no resolver about a sender. Built, not joined yet.
+# v92, updated 2026-12-24 (owner decisions 1131, 1145, 1167). api-11 gains the mark of an application's end, api-2 a team's
+# switch for charges at other people's sites. evs-*, gkm-* and api-7's rows of a deleted account go from 20 minutes after
+# the deletion. Built in the server, not joined yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -495,7 +498,7 @@ api-1:
 api-2:
   service: api, dns
   store: network (existing; network_name), network_name_reclaim (existing), network_team, dns_label
-  sees: network_id, network_name and its reclaim tombstones; the opaque label and the opt-in alias (owner decision 14), each with kind and state (live, retiring, tombstoned), and dns_label.certified_time, set by certs when a chain naming the alias is issued or registered; team settings; the team's SCIM bearer's SHA-256, while SCIM is on
+  sees: network_id, network_name and its reclaim tombstones; the opaque label and the opt-in alias (owner decision 14), each with kind and state (live, retiring, tombstoned), and dns_label.certified_time, set by certs when a chain naming the alias is issued or registered; team settings, whether the team pays at other people's sites and when it last stopped among them; the team's SCIM bearer's SHA-256, while SCIM is on
   why: naming and routing (§12.5); takeover protection (I-14)
   ttl: labels and aliases never deleted (tombstoned), a changed alias retiring 90 d first (D-DNS-10); released names held 24 h (§7.12); team settings for the network's life (§7.5)
   owner: §12.5
@@ -557,10 +560,10 @@ api-10:
   owner: §8.10
 api-11:
   service: api (issuer auth.bringyour.com)
-  store: network_auth_key, network_oauth_client, account_api_key (scopes, expiry, creator), auth_code (api_key_id), admin_token_use, oauth_authorization_code (ur_client_id, charge_grant_seal); Redis {dpop_<client_id>} (proof jti), {oauthdev_<device_code_sha256>} and {oauthuser_<user_code>} (device authorizations); Redis enrollment attempt histories; api's service log
+  store: network_auth_key, network_oauth_client, account_api_key (scopes, expiry, creator), auth_code (api_key_id), admin_token_use, oauth_authorization_code (ur_client_id, charge_grant_seal); Redis {dpop_<client_id>} (proof jti), {oauthdev_<device_code_sha256>} and {oauthuser_<user_code>} (device authorizations); Redis {oauth_end_<network_id>_<user_id>}, and the same with _<sha256 of the client id>, the second an application's access ended; Redis enrollment attempt histories; api's service log
   sees: auth keys (hashed secret, creator, tags, expiry, uses, ephemeral, pre-approved); network OAuth clients (hashed secret, scopes, creating member); API-key scopes, expiry and creator; token exchanges (client, subject client, sidecar, member, audience, scope such as repo:<id>:rw, projection version, act, the DPoP key); DPoP proofs' jti and key thumbprints; admin tokens (member, scopes, command digest, 1 h) and their uses (jti, member, command digest, result, time); edge logins for members, accounts and invited audiences (member or visitor user, network, network name and signing-in client, published origin, time, nonce); an authorization code's signing-in client, and for an accept-charge consent its charge grant sealed under a key derived from the code, until the code's redemption; device authorizations in progress (device code's SHA-256, user code, the ur-cli request with its DPoP key thumbprint and command digest, poll times, and once approved the user, network and sign-in time; 10 min, taken once); enrollment attempts per auth key and per caller address hash, for 10 minutes (§7.8's limits; keyed by the key's id and the address's peppered hash, no address held); a Community network's exchanges carry projection version 0 and no evs or gkm audience outside its downgrade's grace (§7.8; owner decision 816)
   why: authenticate and scope access (§7.8); proof of possession (§7.4); evs and gkm capabilities (owner decision 2); members-audience logins (owner decision 42)
-  ttl: credentials until revoked or expired (auth keys at most 90 d, API keys 365 d, legacy API keys until revoked); auth codes die with their api_key_id; a code's seal until its redemption or expiry; tokens never stored; {dpop_} jti keys 120 s; admin_token_use rows 1 h after the token's exp; exchanges and edge logins only in api's 7-day service log (ops-1); enrollment attempt histories 10 min
+  ttl: credentials until revoked or expired (auth keys at most 90 d, API keys 365 d, legacy API keys until revoked); auth codes die with their api_key_id; a code's seal until its redemption or expiry; tokens never stored; {dpop_} jti keys 120 s; {oauth_end_} marks 75 minutes; admin_token_use rows 1 h after the token's exp; exchanges and edge logins only in api's 7-day service log (ops-1); enrollment attempt histories 10 min
   owner: §7.8
 api-12:
   withdrawn: bridge rules, the overlay /16, LAN prefixes and port maps live in the config repo (owner decision 5); gates see api-7's ids and egress modes

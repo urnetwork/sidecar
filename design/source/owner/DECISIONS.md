@@ -7334,6 +7334,12 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
     - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
 
+1131. **May somebody end the access of an application they approved?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. A person sees the applications they approved and can end each one. In a team, Owners and Admins see and can end every member's.
+    - Removing a member ends the applications they approved, and so does a role that may no longer approve any.
+    - Built in the server, not joined yet (2026-12-24). No app or page shows the list yet.
+
 1136. **May people connect their own provider API keys?**
     - Statement: asked whether people may connect their own provider API key, for example Anthropic's, OpenAI's or that of a provider of open models, for tuning runs only, the owner chose “Yes, for agents too” (2026-12-23). Asked the same day whether other agent programs, such as Claude Code or Codex, may use such a key through the gateway, they chose “Yes, off at first”.
     - Answer: Yes. Tuning runs may use such a key, and so may the person's own agents. Another agent program may use it through the gateway once the person turns that on, with one switch for each program and computer. That the key must have a monthly limit for it is the design's rule, not the owner's words.
@@ -7399,7 +7405,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: asked which people in a team may agree that the team pays for the data of a site that asks its visitors to pay, the owner chose “Everyone, team can turn it off” (2026-12-23).
     - Answer: Every role may. One switch for the team, which an Owner, Admin or Billing admin sets, turns it off for all. Turning it off also ends the permissions already given.
     - It amends owner decisions 812 and 813, which don't say who may agree in a team.
-    - The switch is not built (2026-12-23). Until then every role may, and nobody can turn it off.
+    - A team's own sites aren't affected, and turning it on again brings no permission back.
+    - The switch is built in the server, not joined yet (2026-12-24). Until then every role may, and nobody can turn it off.
 
 1146. **May agents on a phone clone from and push to GitHub and other git hosts, and whose name does git use?**
     - Statement: “Is it possible for the mobile appharness to clone a git repo, make a commit, and push using the bundled tools? also can we prompt the user to set git@\<you>.ur.network and \<your network name> as the default git credentials, and have a settings section to edit the git credentials and other tool credentials?” Asked then whether agents on a phone should also reach GitHub and other git hosts: “The user should be able to add their ssh keys as the access to github and others. I want to avoid access tokens” (2026-12-23).
@@ -7539,7 +7546,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - There is no time to take it back. The deletion of the hosted storage starts 20 minutes after the account's, when the last tokens have run out, and the keys go first.
     - A preservation hold changes neither the day nor what the person sees. It keeps only what can't be read any more (owner decisions 133 and 184).
     - Accounts deleted before this existed are counted first. Their storage is deleted only on the operator's word, given with the exact number.
-    - Not joined yet (2026-12-24).
+    - Built in the server, not joined yet (2026-12-24).
 
 1168. **What happens to the folder a Bot session works in when the app is closed or killed?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7558,7 +7565,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: That network's data and keys are erased from the device too, only once the server has confirmed the deletion. Other networks on the device stay.
     - The person's other devices erase nothing by themselves. They say that the account is gone, and offer “Erase from this device”.
     - It adds to owner decision 1167. As first taken it offered an export before the deletion; owner decision 1172 took that out.
-    - Not in the code yet (2026-12-24).
+    - In the core and in `ur` (2026-12-24). No app has the page yet, and the server's answer that tells the other devices isn't joined.
 
 1171. **May a program that an agent started use the calls of `ur`'s daemon that change the person's devices, keys, mail or tunnel?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7572,7 +7579,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: No, and the person's other devices don't either. An exported copy is sealed, and nothing opens it once the account and its keys are gone. The page says instead: “Save what you want to keep first. An exported copy stays encrypted, and nothing can open it once the account is gone.”
     - It amends owner decision 1170. An export that a person can read, with mail, logins, files and sessions in common formats, is a task of its own for later. Then the offer comes back.
-    - Not in the code yet (2026-12-24).
+    - No app has the page yet (2026-12-24).
 
 1173. **May an agent's program sign a machine in anywhere at all?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7627,7 +7634,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: The device where the Owner confirmed it erases that Team's data and keys, once the server has confirmed the deletion. It extends owner decision 1170.
     - Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
-    - Not in the code yet (2026-12-24).
+    - In the core (2026-12-24). No app has the page yet.
 
 1182. **What does ur.io/app show in a narrow window?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.

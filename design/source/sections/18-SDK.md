@@ -248,7 +248,7 @@ func (self *Sidecar) SetForwardingDevice(device Device) // at each start, once t
 func (self *Sidecar) Unlock(passphrase string, callback SidecarResultCallback)       // local only; "": key-store wrap, called once the store unlocks;
                                                                                   // remote: refused, the daemon unlocks (§5.9)
 func (self *Sidecar) GetState() string       // locked|unenrolled|offline|online|revoked (State, below)
-func (self *Sidecar) GetStateReason() string // unenrolled: expired|refused|parent_lost|session_ended|keystore_lost; revoked: signed;
+func (self *Sidecar) GetStateReason() string // unenrolled: expired|refused|parent_lost|session_ended|network_deleted|keystore_lost; revoked: signed;
 	// offline: subprotocol_store_failed, valid on offline alone: a generation whose start failed on a damaged sealed
 	// file in the network's subprotocol store, which raises one refused event as it enters that state (§5.9's Failed;
 	// owner decision 616)
@@ -1094,9 +1094,11 @@ never       an indexer, receiver or coverage setting: those are inbound (GetRece
 **State (D-SDK-14).** Both backends, by client generation (§5.6):
 
 ```text
-reasons     unenrolled: expired | refused | parent_lost | session_ended | keystore_lost; revoked: signed
-confirmed 401 for generation g    -> unenrolled(session_ended if its cause is session_revoked, else
-                                     parent_lost for a child, which sidecar.json records at pairing or sdk
+reasons     unenrolled: expired | refused | parent_lost | session_ended | network_deleted | keystore_lost;
+            revoked: signed
+confirmed 401 for generation g    -> unenrolled(session_ended if its cause is session_revoked,
+                                     network_deleted if its code is network_deleted, which erases nothing (§5.6),
+                                     else parent_lost for a child, which sidecar.json records at pairing or sdk
                                      enrollment, and refused for a top-level client), only if
                                      IsAuthLogoutCurrent(g) at the transition; identity, keys, admission and
                                      pins kept
