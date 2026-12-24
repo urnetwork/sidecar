@@ -1,6 +1,6 @@
 // ur mail status in a network made before mail's rules: who can change it and how, and nothing where all is well.
 
-package main
+package cli
 
 import (
 	"strings"

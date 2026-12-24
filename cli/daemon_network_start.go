@@ -2,7 +2,7 @@
 // that waits to be let in: it registers the core's network.start and network.waiting, and says in status where each
 // network stands, by which an app picks its page.
 
-package main
+package cli
 
 import (
 	"encoding/hex"
