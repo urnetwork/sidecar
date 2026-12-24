@@ -2,7 +2,7 @@
 // or with the pass where that can't, ur lock drops U and every R_n from memory as auto-lock does, ur keychain pass
 // rewraps U under a new pass, and ur keychain rotate rotates U and every R_n. Every pass is read from /dev/tty with
 // echo off, never argv, the environment or stdin, and approves nothing. ur keychain recovery-rotate and recovery-bind
-// are cmd_keychain_recovery.go's.
+// are cmd_keychain_recovery.go's, open-vault cmd_keychain_vault.go's.
 
 package main
 
@@ -32,8 +32,8 @@ func init() {
 	})
 	registerUrCommand(&urCommand{
 		name:    "keychain",
-		usage:   "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise]\n  ur keychain recovery-bind",
-		summary: "change the keychain's pass, rotate its keys, replace the recovery code, or bind an existing one",
+		usage:   "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise]\n  ur keychain recovery-bind\n  ur keychain open-vault [--network=<name>]",
+		summary: "change the keychain's pass, rotate its keys, replace the recovery code, bind an existing one, or open your private storage here with it",
 		run:     runUrKeychain,
 	})
 }
@@ -62,6 +62,9 @@ func runUrLock(ctx context.Context, cli *urCli, options docopt.Opts) error {
 }
 
 func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if openVault, _ := options.Bool("open-vault"); openVault {
+		return runUrKeychainOpenVault(ctx, cli, options)
+	}
 	if recoveryBind, _ := options.Bool("recovery-bind"); recoveryBind {
 		return runUrKeychainRecoveryBind(ctx, cli, options)
 	}
