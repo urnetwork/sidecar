@@ -367,7 +367,7 @@ This release also waits for the new proof of outgoing mail (§14.5; owner decisi
 
 **Models and programs in this release, as the lead took it on 2026-12-24.** Phones and desktops get models that run on the device, Gemma 4 first, and the browser gets them later (owner decision 1249). Every device takes their files from our api, never from Hugging Face (owner decision 1278). On Windows x64 and Linux a small confined program, `ur-engine`, runs them beside the app, and both Mac apps run them inside themselves (owner decision 1251). The server's part for selling Chutes' models gets built, and its gate stays closed until one real call by the owner (owner decision 1243) and until a stopped answer costs what was made (owner decision 1283). A model call that may already have been paid is never repeated by itself (owner decision 1246), in a tuning either (owner decision 1282). Scheduled programs start in both Mac apps too (owner decision 1238), and one failed run doesn't end a schedule (owner decision 1256). The Windows and Linux apps carry the Go compiler and library and run them inside themselves (owner decisions 1253, 1258), and the installed `ur` on a Mac interprets Go apps (owner decision 1252). DESIGN-COMPUTE.md §4.7, §6.5, §7.4, §29.10 and §58 have the details and what is built.
 
-No released version contains the sidecar core, so repairs to it come with this release and need no push of their own (owner decisions 1244, 1248). A change to the raw log export is on the sdk's main branch and in no released app yet (owner decision 1237). Three groups of our own tests, which delete only made-up data of their own, may run on the computer where this work is done (owner decision 1281).
+No released version contains the sidecar core, so repairs to it come with this release and need no push of their own (owner decisions 1244, 1248). A change to the raw log export is on the sdk's main branch and in no released app yet (owner decision 1237). Three groups of our own tests, which delete only made-up data of their own, may run on the computer where this work is done (owner decision 1281), and more sign-out and delete tests of that kind too (owner decision 1285).
 
 **What the first release waits for, as the lead took it on 2026-12-24.** Beside what stands above:
 - models on the device (owner decision 1249) with their files on our api (owner decision 1278), and the question before Quit while a cloud enclave is being made (owner decision 1260);
@@ -377,7 +377,8 @@ No released version contains the sidecar core, so repairs to it come with this r
 - the line that asks for an update (owner decision 1264), and a private vault whose making was cut off (owner decision 1267);
 - the computer's own unlock asked for by each desktop app (owner decision 1269), an export brought back in every app and with `ur` (owner decision 1271), and "Unsaved work" on the Bot's indicator (owner decision 1273);
 - a session that an app gets back after it was killed (owner decision 1275);
-- the list of what a person allowed for good, with Take back (owner decision 1277).
+- the list of what a person allowed for good, with Take back (owner decision 1277);
+- a Team's access control whole, in every app, with editing the access rules and with roles that a Team makes itself (owner decision 1286, the owner's own).
 
 The other decisions of that day belong to the thing that they change: the Android build without the Go compiler (owner decision 1265), and the calls to private models, their limit and their form (owner decisions 1266, 1268; DESIGN-COMPUTE.md §4.7, §58.3). The forms of Git and sign-ins and of Unsaved work are accepted as built (owner decision 1274).
 
