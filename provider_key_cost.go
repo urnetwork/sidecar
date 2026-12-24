@@ -64,12 +64,12 @@ func (self *ProviderKeyPrice) cost(usage *InferUsage) int64 {
 }
 
 // What an answer cost, and whether anybody said so: the provider's own amount where it gave one, else its counts at the
-// price, else the most it could have cost.
+// price, else the most it could have cost. Counts of the answer's beginning alone say nothing of the rest.
 func (self *providerKeyAnswer) cost(price *ProviderKeyPrice, worstNanoUsd int64) (int64, bool) {
 	switch {
 	case self.costNanoUsd != nil:
 		return *self.costNanoUsd, true
-	case self.usage != nil && price != nil:
+	case self.usage != nil && !self.partial && price != nil:
 		return price.cost(self.usage), true
 	}
 	return worstNanoUsd, false

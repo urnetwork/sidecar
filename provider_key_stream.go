@@ -33,6 +33,9 @@ import (
 type providerKeyAnswer struct {
 	// The provider's counts, with the reasoning to send back; nil where it reported none.
 	usage *InferUsage
+	// Whether the counts are of the answer's beginning alone, as Anthropic's first ones are, so they say nothing of what
+	// the whole one cost.
+	partial bool
 	// What the provider says the call cost, in billionths of a dollar; nil where it doesn't say, as all but OpenRouter.
 	costNanoUsd *int64
 	// The model the provider says answered; empty where it doesn't say.
@@ -326,7 +329,7 @@ func (self *providerKeyMessagesStream) event(data []byte) error {
 	if self.answer.ended {
 		return providerKeyStreamFailed("its answer went on after its end")
 	}
-	count := func(raw json.RawMessage) error {
+	count := func(raw json.RawMessage, partial bool) error {
 		if len(raw) == 0 || string(raw) == "null" {
 			return nil
 		}
@@ -336,13 +339,13 @@ func (self *providerKeyMessagesStream) event(data []byte) error {
 		self.counted = true
 		usage := self.counts.Counts()
 		usage.ReasoningTokens = min(self.counts.OutputTokensDetails.ThinkingTokens, usage.OutputTokens)
-		self.answer.usage = usage
+		self.answer.usage, self.answer.partial = usage, partial
 		return nil
 	}
 	switch event.Type {
 	case "message_start":
 		self.answer.servedModelId = event.Message.Model
-		return count(event.Message.Usage)
+		return count(event.Message.Usage, true)
 	case "content_block_start":
 		return self.open(event.Index, event.ContentBlock)
 	case "content_block_delta":
@@ -374,7 +377,7 @@ func (self *providerKeyMessagesStream) event(data []byte) error {
 		if event.Delta.StopReason != "" {
 			self.stop = event.Delta.StopReason
 		}
-		return count(event.Usage)
+		return count(event.Usage, self.stop == "")
 	case "message_stop":
 		self.answer.ended = true
 	}

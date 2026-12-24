@@ -316,6 +316,21 @@ func TestProviderKeyStreamCountsAFailedAnswer(t *testing.T) {
 	if err == nil || answer.usage == nil || answer.usage.OutputTokens != 89 {
 		t.Errorf("%v: %+v", err, answer.usage)
 	}
+	price := &ProviderKeyPrice{InputNanoUsdPerMillion: 1_000_000, OutputNanoUsdPerMillion: 1_000_000}
+	if cost, reported := answer.cost(price, 1_000_000); !reported || cost == 1_000_000 {
+		t.Errorf("counts of the whole answer cost %d, %v", cost, reported)
+	}
+	// Anthropic counts the input and one token of output as an answer begins: stopped there, nobody knows what it cost
+	begun, _, found := strings.Cut(testProviderKeyMessagesStream, `data: {"type":"message_delta"`)
+	if !found {
+		t.Fatal("the stream has no message_delta")
+	}
+	if answer, _, err = testProviderKeyRead(t, testProviderKeyCall(ProviderKeyAnthropic, InferEffortHigh, testProviderKeyAsk()), begun, nil); err == nil || answer.usage == nil {
+		t.Fatalf("%v: %+v", err, answer.usage)
+	}
+	if cost, reported := answer.cost(price, 1_000_000); reported || cost != 1_000_000 {
+		t.Errorf("counts of the answer's beginning cost %d, %v", cost, reported)
+	}
 }
 
 // A provider's words about a wrong key repeat a part of it; none of it is left in the error.
