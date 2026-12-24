@@ -1058,6 +1058,42 @@ func TestAnAgentsShellConfirmsNothing(t *testing.T) {
 	}
 }
 
+// TUNE-15. A tuning is the person's to start, to pay for, to take over, to send and to forget: a call from below an
+// agent's harness is refused although it says that it is confirmed. Reading one is open to an agent.
+func TestAnAgentsShellTunesNothing(t *testing.T) {
+	runs := &testContentRuns{}
+	daemon := newTestRuledDaemon(t, runs)
+	ran := map[string]int{}
+	acts := []string{"tune.start", "tune.stop", "tune.go", "tune.use", "tune.back", "tune.send", "tune.forget"}
+	reads := []string{"tune.models", "tune.estimate", "tune.status", "tune.file"}
+	for _, name := range slices.Concat(acts, reads) {
+		if err := daemon.RegisterMethod(&DaemonMethod{Name: name, Confirm: slices.Contains(acts, name), Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			ran[name] += 1
+			return true, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(name string, confirmed bool, pid int) *daemonRpcResponse {
+		return dispatchTestFrom(daemon, DaemonModeControl, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"ur_confirmed":%t}`, name, confirmed), pid)
+	}
+	for _, name := range acts {
+		runs.under = false
+		if response := call(name, true, 4242); response.Error != nil || ran[name] != 1 {
+			t.Errorf("a person's confirmed %s: %+v, ran %d times", name, response.Error, ran[name])
+		}
+		runs.under = true
+		if response := call(name, true, 4242); response.Error == nil || response.Error.Message != ErrDaemonMethodPersonOnly.Error() || ran[name] != 1 {
+			t.Errorf("an agent's confirmed %s: %+v, ran %d times", name, response.Error, ran[name])
+		}
+	}
+	for _, name := range reads {
+		if response := call(name, false, 4242); response.Error != nil || ran[name] != 1 {
+			t.Errorf("an agent's %s: %+v, ran %d times", name, response.Error, ran[name])
+		}
+	}
+}
+
 // A confirmation that a method takes without needing it: an agent's counts for nothing, so a program method refuses it
 // as it refuses the unconfirmed call, and a person's counts as before.
 func TestAnAgentsConfirmationCountsForNothing(t *testing.T) {

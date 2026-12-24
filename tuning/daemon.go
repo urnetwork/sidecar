@@ -101,19 +101,17 @@ func (self *Service) tuner(target *sidecar.Sidecar) (*Tuner, error) {
 	return tuner, nil
 }
 
-// The tuning methods over the daemon's Sidecars. underHarness tells whether a call comes from under one of the hosted
-// networks' harness processes; nil reads as if every call did.
+// The tuning methods over the daemon's Sidecars. What spends, changes, sends or removes is a Confirm method, whose
+// confirmation the daemon takes from no agent (daemon_method_rules.go), so its handler asks for nothing more.
+// underHarness tells whether a call comes from under one of the hosted networks' harness processes; nil reads as if
+// every call did.
 func (self *Service) Methods(underHarness func(ctx context.Context, call *sidecar.DaemonCall) bool) []*sidecar.DaemonMethod {
 	// no agent, as far as this computer can tell
 	outside := func(ctx context.Context, call *sidecar.DaemonCall) bool {
 		return call.Hello != nil && call.Hello.Mode == sidecar.DaemonModeControl && call.Hello.PeerPid > 0 && underHarness != nil && !underHarness(ctx, call)
 	}
-	person := func(ctx context.Context, call *sidecar.DaemonCall) bool { return call.Confirmed && outside(ctx, call) }
 	method := func(name string, confirm bool, handle func(ctx context.Context, call *sidecar.DaemonCall, tuner *Tuner, params *Params) (any, error)) *sidecar.DaemonMethod {
 		return &sidecar.DaemonMethod{Name: name, Network: true, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			if call.Sidecar == nil || confirm && !person(ctx, call) {
-				return nil, errPersonOnly
-			}
 			params := &Params{}
 			if 0 < len(call.Params) {
 				if err := jsonv2.Unmarshal(call.Params, params, jsonv2.RejectUnknownMembers(true)); err != nil {

@@ -156,28 +156,20 @@ func TestServiceSendsWhatWasShown(t *testing.T) {
 	}
 }
 
-// TUNE-15. Whatever spends, changes, sends or removes is a person's act: not an agent's, not a harness's below it, and
-// not one without the person's yes. Reading is open.
+// TUNE-15. Whatever spends, changes, sends or removes needs the person's yes, which the daemon takes from no agent:
+// TestAnAgentsShellTunesNothing has the refusal. Reading is open.
 func TestServiceTakesOnlyAPersonsActs(t *testing.T) {
 	service := newTestService(t)
-	limit := &Limit{NanoUsd: 1_000_000_000}
-	id := sidecar.NewId().String()
-	for name, params := range map[string]*Params{MethodStart: {Model: testModel, Limit: limit}, MethodStop: {Id: id}, MethodGo: {Id: id}, MethodUse: {Id: id},
-		MethodBack: {Model: testModel}, MethodSend: {Id: id}, MethodForget: {Id: id}} {
-		for why, change := range map[string]func(call *sidecar.DaemonCall){
-			"unconfirmed":  func(call *sidecar.DaemonCall) { call.Confirmed = false },
-			"an mcp call":  func(call *sidecar.DaemonCall) { call.Hello.Mode = sidecar.DaemonModeMcp },
-			"nobody known": func(call *sidecar.DaemonCall) { call.Hello.PeerPid = 0 },
-		} {
-			if err := service.call(name, params, nil, change); !errors.Is(err, errPersonOnly) {
-				t.Errorf("%s, %s: %v", name, why, err)
-			}
+	acts := map[string]bool{MethodStart: true, MethodStop: true, MethodGo: true, MethodUse: true, MethodBack: true, MethodSend: true, MethodForget: true,
+		MethodModels: false, MethodEstimate: false, MethodStatus: false, MethodFile: false}
+	methods := service.service.Methods(nil)
+	for _, method := range methods {
+		if act, known := acts[method.Name]; !known || method.Confirm != act {
+			t.Errorf("%s: Confirm is %t", method.Name, method.Confirm)
 		}
-		service.underHarness = true
-		if err := service.call(name, params, nil, nil); !errors.Is(err, errPersonOnly) {
-			t.Errorf("%s under a harness: %v", name, err)
-		}
-		service.underHarness = false
+	}
+	if len(methods) != len(acts) {
+		t.Errorf("%d methods for %d", len(methods), len(acts))
 	}
 	service.underHarness = true
 	if err := service.call(MethodStatus, &Params{}, nil, func(call *sidecar.DaemonCall) { call.Confirmed = false }); err != nil {
