@@ -40,7 +40,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,12 +111,12 @@ var (
 // its list); a locale, a BCP 47 tag of letters, digits and hyphens; a register a profile replays, an RTMR or a vTPM
 // PCR; an advisory, a vendor's id such as INTEL-SA-00837; a host, lowercase DNS labels.
 var (
-	computePolicyDisclosureIdPattern = regexp.MustCompile(`^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`)
-	computePolicyLocalePattern       = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
-	computePolicyRegisterPattern     = regexp.MustCompile(`^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`)
-	computePolicyWordPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`)
-	computePolicyHostPattern         = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
-	computePolicyPathPattern         = regexp.MustCompile(`^/[A-Za-z0-9._~/{}-]*$`)
+	computePolicyDisclosureIdPattern = &lazyRegexp{expression: `^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`}
+	computePolicyLocalePattern       = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
+	computePolicyRegisterPattern     = &lazyRegexp{expression: `^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`}
+	computePolicyWordPattern         = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`}
+	computePolicyHostPattern         = &lazyRegexp{expression: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`}
+	computePolicyPathPattern         = &lazyRegexp{expression: `^/[A-Za-z0-9._~/{}-]*$`}
 )
 
 // §5.4's policy, as verified. The JSON names are the format's; Document and Signature give the verified bytes.

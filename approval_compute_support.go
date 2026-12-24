@@ -26,7 +26,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
-	"regexp"
 	"slices"
 	"unicode/utf8"
 
@@ -146,7 +145,7 @@ const SupportProductUrnetwork = "urnetwork"
 const supportProductSidecar = "sidecar"
 
 // FB section 3's entry id on the wire: six digits from 100001, room left for the counter to grow.
-var supportEntryPattern = regexp.MustCompile(`^[1-9][0-9]{5,11}$`)
+var supportEntryPattern = &lazyRegexp{expression: `^[1-9][0-9]{5,11}$`}
 
 // SupportMessageBody's numbered values (§28.12), on every leg for the record's checks (record_body.go).
 const (

@@ -44,7 +44,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -300,7 +299,7 @@ func calendarApproveUrls(flags *[]string, what string, texts ...string) {
 }
 
 // A URL in event text, as calendar_action.go reads one: http or https up to the first space, quote or bracket.
-var calendarApproveUrlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'()\[\]{}]+`)
+var calendarApproveUrlPattern = &lazyRegexp{expression: `(?i)\bhttps?://[^\s<>"'()\[\]{}]+`}
 
 // The URLs in text, each once, in order.
 func calendarApproveUrlsIn(text string) []string {

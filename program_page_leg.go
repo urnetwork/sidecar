@@ -82,7 +82,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -165,7 +164,7 @@ const (
 const programPageCompressedRule = "compressed archive bytes"
 
 // A request's correlation id's letters: what the page Worker takes, letters, digits, _ and -.
-var programPageRequestIdPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var programPageRequestIdPattern = &lazyRegexp{expression: `^[A-Za-z0-9_-]+$`}
 
 var (
 	// The page host has closed with its page.
