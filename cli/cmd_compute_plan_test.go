@@ -73,14 +73,12 @@ func TestUrComputePlanPriceAndSeatsAreTheAnswers(t *testing.T) {
 		{Plan: "network_pro", Name: "Pro"},
 		{Plan: "team", Name: "Team", MonthNanoUsd: 11_000_000_000, IncludedSeats: 4, SeatMonthNanoUsd: 7_000_000_000},
 	}
-	cli, out := testUrComputeCli(t, stand)
 	lines := func() []string {
+		cli, out := testUrComputeCli(t, stand)
 		if code := cli.main(t.Context(), []string{"ur", "compute", "plan"}); code != urExitOk {
 			t.Fatalf("plan: %d %s", code, out.stderr.String())
 		}
-		text := out.stdout.String()
-		out.stdout.Reset()
-		return strings.Split(strings.TrimRight(text, "\n"), "\n")
+		return strings.Split(strings.TrimRight(out.stdout.String(), "\n"), "\n")
 	}
 	has := func(line string, phrases ...string) {
 		t.Helper()
