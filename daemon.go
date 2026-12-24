@@ -104,8 +104,10 @@ type Daemon struct {
 	// Confirmed background creates count as activity and finish before the instance lock is released.
 	cloudCreateCount int
 	cloudCreates     sync.WaitGroup
-	// the last time a session opened or a request arrived, for the idle exit
+	// the last time a session opened, a request arrived or was answered, for the idle exit
 	lastActivity time.Time
+	// the requests being answered now, during which no idle time runs (answerRequest)
+	answeringCount int
 	// the instance's keychain, and the method that opens it by a pass (ServeKeychain)
 	keychain             *SidecarInstance
 	keychainUnlockMethod string
@@ -458,6 +460,10 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	self.noteRequest()
 	if handler != nil {
+		if hello.Mode == DaemonModeGit || hello.Mode == DaemonModeGitHook {
+			// one transfer, or one hook of it, is one request, silent while it reads or seals a long history
+			defer self.answerRequest()()
+		}
 		self.reopenKeychain("")
 		stream := &daemonSessionStream{reader: reader, conn: conn, requested: self.noteStreamRequest}
 		if err := handler(self.ctx, hello, stream); err != nil && self.log.V(1).Enabled() {

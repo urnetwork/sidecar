@@ -2,8 +2,9 @@
 
 // The idle rule and indexer retirement (§5.8, §7.9, D-CORE-9, D-TEAM-27, owner decision 150; CORE-M2-09). An
 // auto-spawned daemon exits once idle, unless something keeps it up: a hosted Sidecar's component that serves, mail,
-// sockets or bridge, which it asks through the optional SidecarActiveComponent, never a list of names, a socket forward
-// or a live share the daemon holds itself, or a hosted device the network stands as an indexer (§7.9's IndexerSet). An indexer runs from its unit, which `ur indexer add`
+// sockets, bridge or the keeper an enclave names (daemon_enclave_keeper.go), which it asks through the optional
+// SidecarActiveComponent, never a list of names, a socket forward or a live share the daemon holds itself, or a hosted
+// device the network stands as an indexer (§7.9's IndexerSet). An indexer runs from its unit, which `ur indexer add`
 // installs if absent, and a unit-run daemon never idles out at all.
 //
 // The same rule, and the same local requests, say when the instance's keychain locks itself (ServeKeychain; owner
@@ -160,9 +161,9 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 }
 
 // Has instance, whose keychain every hosted network reads through, lock and open by this daemon's requests (owner decision
-// 284): it locks once no local request came for its AutoLockTimeout, never while the daemon is busy, and the next request
-// opens it again where a key store holds U. unlockMethod is the method that opens it by a pass, and judges that pass
-// itself.
+// 284): it locks once no local request came or was being answered for its AutoLockTimeout, never while the daemon is
+// busy, and the next request opens it again where a key store holds U. unlockMethod is the method that opens it by a
+// pass, and judges that pass itself.
 func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string) {
 	func() {
 		self.stateLock.Lock()
@@ -172,11 +173,7 @@ func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string
 	// what last held the lock off, told once and not again each timeout; the instance asks from one goroutine
 	heldBy := ""
 	instance.SetAutoLockRule(&SidecarAutoLockRule{
-		LastRequest: func() time.Time {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			return self.lastActivity
-		},
+		LastRequest: self.lastRequest,
 		Busy: func() bool {
 			with := self.busyWith()
 			if with != "" && with != heldBy {
@@ -186,6 +183,33 @@ func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string
 			return with != ""
 		},
 	})
+}
+
+// The last time the daemon was asked for anything: now, while it answers a request or runs the steps of a confirmed cloud
+// create, which read the keychain for as long as they take.
+func (self *Daemon) lastRequest() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if 0 < self.answeringCount || 0 < self.cloudCreateCount {
+		return self.clock.Now()
+	}
+	return self.lastActivity
+}
+
+// Counts a request as being answered until the returned function is called, from when idle time runs: the push of a long
+// history or a file of gigabytes takes longer than AutoLockTimeout.
+func (self *Daemon) answerRequest() func() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.answeringCount += 1
+	}()
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.answeringCount -= 1
+		self.lastActivity = self.clock.Now()
+	}
 }
 
 // Opens a keychain that locked itself, before a request that reads it runs, and waits for the hosted Sidecars to see it, so
