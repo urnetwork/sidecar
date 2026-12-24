@@ -83,6 +83,18 @@ func (self *harnessSessionLease) loser() (deviceId Id, isMoved bool) {
 	return self.lostToId, self.isMoved
 }
 
+// Why the lease is over.
+func (self *harnessSessionLease) loss() error {
+	switch deviceId, isMoved := self.loser(); {
+	case deviceId == (Id{}):
+		return ErrSessionClaimUnavailable
+	case isMoved:
+		return &SessionMovedError{Device: deviceId}
+	default:
+		return &SessionClaimHeldError{Holder: deviceId}
+	}
+}
+
 // Whether this device can't know yet that it still has the session (the file header's last paragraph).
 func (self *harnessSessionLease) isUnasked() bool {
 	if self == nil || !self.resumes || !self.goesOn {

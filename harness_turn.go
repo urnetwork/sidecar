@@ -77,9 +77,12 @@ type harnessRunEnd struct {
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	if err := self.lease.wake(ctx); err != nil {
-		self.settle(ctx, nil, harnessSessionEnd(err))
+		self.settle(ctx, nil, self.fatalEnd(ctx, err))
 		return
 	}
+	// a new session's prompt program is recorded before its run journals anything more, so the record's write
+	// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
+	self.recordPromptProgram(ctx, input.program)
 	self.startDeadline(input)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()

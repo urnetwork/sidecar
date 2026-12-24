@@ -1037,13 +1037,8 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 	self.stateLock.Lock()
 	idle := self.idle
 	self.stateLock.Unlock()
-	record := self.promptProgramStart(origin, text)
-	go func() {
-		// a new session's prompt program is recorded before its run journals anything more, so the record's write
-		// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
-		self.recordPromptProgram(runCtx, record)
-		self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin})
-	}()
+	program := self.promptProgramStart(origin, text)
+	go self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin, program: program})
 	return idle, nil
 }
 
@@ -1105,6 +1100,7 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
+	self.lease.touch()
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	if self.cancelRun != nil {
@@ -1133,7 +1129,6 @@ func (self *harnessAgent) endRun() {
 		}
 		self.run.schedule.leave(outcome)
 	}
-	self.lease.touch()
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 }
@@ -1320,6 +1315,10 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 		return err
 	}
 	defer self.endRun()
+	// it may have been given up between the look and the start
+	if err := self.lease.wake(runCtx); err != nil {
+		return err
+	}
 	self.workActivityChanged()
 	return self.compact(runCtx, HarnessCompactionManual, instructions)
 }
@@ -1438,6 +1437,8 @@ type harnessInput struct {
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin
+	// the program that this prompt is of, nil for none that isn't recorded yet
+	program *ProgramPromptStart
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.

@@ -92,6 +92,10 @@ func (self *harnessSessionLease) released() sessionClaim {
 
 // Gives the claim up where nothing works in the session. A later look at whether that is so comes no sooner than after another
 // SessionClaimRestAfter.
+//
+// The session is marked first, then looked at once more, and only then is the claim given up. So a step that begins meanwhile either is
+// seen here or finds the mark, and waits for its turn to take the claim again (check). Its look at the claim that comes in between keeps
+// the claim (noted).
 func (self *harnessSessionLease) rest(ctx context.Context) {
 	if self == nil || !self.goesOn {
 		return
@@ -106,33 +110,21 @@ func (self *harnessSessionLease) rest(ctx context.Context) {
 		return
 	}
 	self.stateLock.Lock()
-	_, may := self.restAtWithLock()
+	self.takingAnswers = answers
 	isIdle, sent, version := self.isIdle, self.sent, self.version
 	self.stateLock.Unlock()
-	if !may || !self.live() || !isIdle() || sent != nil && sent(operation) != nil {
+	if isIdle == nil || !self.live() || !isIdle() || sent != nil && sent(operation) != nil || !self.markResting() {
 		return
 	}
-	// a step that begins from here on waits for its turn to take the claim again (take)
-	mark := func(standing sessionStanding) bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if standing == sessionResting && (self.standing != sessionHeld || self.holdCount != 0) || standing == sessionHeld && self.standing != sessionResting {
-			return false
-		}
-		self.standing = standing
-		return true
-	}
-	if !mark(sessionResting) {
-		return
-	}
-	if !isIdle() {
-		mark(sessionHeld)
+	if !self.confirmResting(isIdle()) {
 		return
 	}
 	written, err := self.vault.write(operation, self.released(), version, self.claims.settings)
-	if err != nil && self.ctx.Err() != nil {
+	if err != nil && (self.ctx.Err() != nil || ctx.Err() != nil) {
 		// the agent closes, which gives the claim up (release)
-		mark(sessionHeld)
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.standing = sessionHeld
 		return
 	}
 	if err != nil {
@@ -141,20 +133,59 @@ func (self *harnessSessionLease) rest(ctx context.Context) {
 		self.noted(ctx, standing, cause)
 		return
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.version = written
+		close(self.changed)
+		self.changed = make(chan struct{})
+	}()
+	// nothing is renewed from here on
+	select {
+	case self.asked <- struct{}{}:
+	default:
+	}
+}
+
+func (self *harnessSessionLease) markResting() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.version = written
+	if _, may := self.restAtWithLock(); !may {
+		return false
+	}
+	self.standing = sessionResting
+	return true
+}
+
+// Ends the proof of a session that is still marked and idle, before the claim is given up. Else the claim is kept.
+func (self *harnessSessionLease) confirmResting(isIdle bool) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.standing != sessionResting {
+		return false
+	}
+	if !isIdle || self.holdCount != 0 {
+		self.standing = sessionHeld
+		return false
+	}
 	if self.stopExpiry != nil {
 		self.stopExpiry()
 	}
 	self.endProof()
-	close(self.changed)
-	self.changed = make(chan struct{})
+	return true
 }
 
-// Takes a claim that was given up while idle again, before a prompt. The error says who has the session, or why it isn't known.
+// Before a prompt is written down: a claim that was given up while idle is taken again, and one that an answer has put in doubt is asked
+// for. The error says who has the session, or why it isn't known.
 func (self *harnessSessionLease) wake(ctx context.Context) error {
-	if !self.isResting() {
+	if self == nil || !self.goesOn {
+		return nil
+	}
+	self.stateLock.Lock()
+	standing := self.standing
+	self.stateLock.Unlock()
+	if standing == sessionHeld || standing == sessionOffline {
+		// asked before the first call (work)
 		return nil
 	}
 	return self.work(ctx)
@@ -222,8 +253,11 @@ func (self *Harness) restIdle(ctx context.Context) {
 	resting.Wait()
 }
 
-// How a prompt or a turn ends that the session doesn't let go on.
-func harnessSessionEnd(err error) *harnessRunEnd {
+// How a run ends that a fatal error doesn't let go on. A lost session ends the run's ctx too, and still says who has it.
+func (self *harnessAgent) fatalEnd(ctx context.Context, err error) *harnessRunEnd {
+	if ctx.Err() != nil && !errors.Is(err, ErrSessionMoved) && !errors.Is(err, ErrSessionClaimHeld) {
+		return self.aborted()
+	}
 	end := &harnessRunEnd{stopReason: harnessSessionStop(err), errorMessage: err.Error()}
 	var moved *SessionMovedError
 	var held *SessionClaimHeldError

@@ -179,7 +179,14 @@ func TestSessionGivenUpInTheBackground(t *testing.T) {
 	screen := &testScreen{}
 	agent.harness.foreground = screen
 	agent.harness.HostForegroundChanged(t.Context())
-	evsTestAwait(t, "the session is given up", agent.lease.isResting)
+	evsTestAwait(t, "the session is given up", func() bool { return agent.lease.isResting() && !agent.lease.live() })
+	// the renewal that was due doesn't take it back
+	for range 300 {
+		session.clock.Advance(time.Second)
+		if agent.lease.live() {
+			t.Fatal("taken again though nothing works")
+		}
+	}
 	if _, err := session.second.acquire(t.Context(), session.runId); err != nil {
 		t.Fatal("not free:", err)
 	}
@@ -217,6 +224,31 @@ func TestSessionGivenUpWithoutAnAnswer(t *testing.T) {
 				t.Fatalf("online the prompt ended with %q", reason)
 			}
 		})
+	}
+}
+
+// A prompt that begins while the giving up is under way waits for it, then takes the session again and is answered.
+func TestSessionPromptDuringTheGivingUp(t *testing.T) {
+	session, world, agent := newTestRestingAgent(t, nil)
+	asked, goOn := make(chan struct{}, 16), make(chan struct{})
+	hold := testLinkHolds(goOn)
+	session.link.set(func(request *http.Request) (*http.Response, error) {
+		asked <- struct{}{}
+		return hold(request)
+	})
+	go agent.lease.rest(context.WithoutCancel(t.Context()))
+	<-asked
+	world.router.script(harnessTextCall("Here again."))
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "And now?")
+	if agent.lease.live() || len(world.router.made()) != 1 {
+		t.Fatal("the prompt relies on a claim that is being given up")
+	}
+	close(goOn)
+	session.link.set(nil)
+	events := log.until(t, HarnessEventAgentSettled)
+	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded || !agent.lease.live() {
+		t.Fatalf("the prompt ended with %q", reason)
 	}
 }
 

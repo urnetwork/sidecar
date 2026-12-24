@@ -69,11 +69,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 		message, failure, fatal := self.call(ctx, !keepModel)
 		keepModel = false
 		if fatal != nil {
-			// a lost session ends the run too, and says who has it
-			if ctx.Err() != nil && !errors.Is(fatal, ErrSessionMoved) && !errors.Is(fatal, ErrSessionClaimHeld) {
-				return nil, self.aborted()
-			}
-			return nil, harnessSessionEnd(fatal)
+			return nil, self.fatalEnd(ctx, fatal)
 		}
 		if failure == nil {
 			if 0 < retries {

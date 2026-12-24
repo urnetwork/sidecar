@@ -137,6 +137,10 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 	isResting, restVersion := self.standing == sessionResting, self.version
 	self.stateLock.Unlock()
 	settings := self.claims.settings
+	if isResting && renew {
+		// given up since the renewal was due
+		return sessionResting, nil
+	}
 	if isResting {
 		if !self.vault.current(true) {
 			return sessionLost, ErrSessionClaimUnavailable
@@ -239,7 +243,7 @@ func (self *harnessSessionLease) first(ctx context.Context, claim sessionClaim) 
 func sessionStopped(standing sessionStanding, cause error) error {
 	switch {
 	case standing == sessionLost && (errors.Is(cause, ErrSessionMoved) || errors.Is(cause, ErrSessionClaimHeld)):
-		// with who has it, for harnessSessionEnd
+		// with who has it, for fatalEnd
 		return &sessionClaimError{cause: cause}
 	case standing == sessionLost || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded):
 		return ErrSessionClaimUnavailable
@@ -266,7 +270,8 @@ func harnessSessionStop(err error) string {
 	return HarnessStopError
 }
 
-// Keeps what a look or a claim said, and does what follows from it. A caller that gave up learned nothing.
+// Keeps what a look or a claim said, and does what follows from it. A caller that gave up learned nothing. Where the claim was given up
+// since it was looked at, that stands, and the answer says so.
 func (self *harnessSessionLease) noted(ctx context.Context, standing sessionStanding, cause error) (sessionStanding, error) {
 	if standing != sessionHeld && standing != sessionLost && ctx.Err() != nil {
 		return sessionUnproved, &sessionClaimError{cause: ctx.Err()}
@@ -274,6 +279,9 @@ func (self *harnessSessionLease) noted(ctx context.Context, standing sessionStan
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if standing == sessionHeld && self.standing == sessionResting && self.proof.Err() != nil {
+			standing = sessionResting
+		}
 		self.askedAt = self.claims.clock.Now()
 		self.isLate = errors.Is(cause, errStoreLate)
 		if standing != sessionHeld {
@@ -310,7 +318,7 @@ func (self *harnessSessionLease) noted(ctx context.Context, standing sessionStan
 // See the file header. Once nothing answered, the lease asks again by itself (keep), and until then no step waits for it.
 func (self *harnessSessionLease) check(ctx context.Context, limit time.Duration) (sessionStanding, error) {
 	if self.ctx.Err() != nil {
-		return sessionLost, ErrSessionClaimUnavailable
+		return sessionLost, self.loss()
 	}
 	if ctx.Err() != nil {
 		return sessionUnproved, &sessionClaimError{cause: ctx.Err()}
@@ -327,13 +335,16 @@ func (self *harnessSessionLease) check(ctx context.Context, limit time.Duration)
 		return sessionOffline, nil
 	}
 	self.touch()
-	standing, cause := sessionResting, error(nil)
 	if self.live() {
-		standing, cause = self.look(ctx, limit)
+		standing, cause := self.look(ctx, limit)
+		if standing != sessionResting {
+			standing, cause = self.noted(ctx, standing, cause)
+		}
+		if standing != sessionResting {
+			return standing, cause
+		}
 	}
-	if standing == sessionResting {
-		standing, cause = self.take(ctx, limit, false)
-	}
+	standing, cause := self.take(ctx, limit, false)
 	return self.noted(ctx, standing, cause)
 }
 
