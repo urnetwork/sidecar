@@ -215,8 +215,10 @@ type sidecarStorageDevice struct {
 	record storageStateCache
 	// serializes storage.state's writes, outside stateLock
 	recordLock sync.Mutex
-	// the network the store components were last told is open; the run loop's alone
-	openedFor *Id
+	// the network the store components were last told is open, and the sidecar_id they were told this device has since;
+	// the run loop's alone
+	openedFor    *Id
+	identifiedAs *Id
 	// a test's app stands in for a phone on a build that is none (storage_phone_testhooks.go)
 	phoneHost bool
 	// Island pairing's engine for the open network, typed in storage_pair.go on the legs that have it.
