@@ -578,7 +578,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 		evidence *bridge.WebAuthnEvidence
 		err      error
 	}
-	check := func(ctx context.Context) <-chan answer {
+	check := func(ctx context.Context, message []byte) <-chan answer {
 		answers := make(chan answer, 1)
 		check := channel.PresenceCheck(ctx, func(step *PagePresenceStep) { asked <- step })
 		go func() {
@@ -589,7 +589,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 	}
 
 	// the person confirms: the evidence is the held key's over the message
-	answers := check(t.Context())
+	answers := check(t.Context(), message)
 	step := <-asked
 	challenge := sha256.Sum256(message)
 	if step.Done || step.Ceremony == nil || step.Ceremony.Operation != PagePresenceDecide || !bytes.Equal(step.Ceremony.Challenge, challenge[:]) {
@@ -608,7 +608,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 	}
 
 	// the person cancels
-	answers = check(t.Context())
+	answers = check(t.Context(), message)
 	if err := channel.CancelPresence(t.Context(), (<-asked).SessionId); err != nil {
 		t.Fatal(err)
 	}
@@ -618,14 +618,34 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 
 	// the screen that asked is gone
 	ctx, cancel := context.WithCancel(t.Context())
-	answers = check(ctx)
+	answers = check(ctx, message)
 	step = <-asked
 	cancel()
 	if got := <-answers; got.err == nil || got.evidence != nil {
 		t.Fatalf("a check whose caller ended: %+v", got)
 	}
-	if _, err := channel.AnswerPresence(t.Context(), step.SessionId, browser.answer(step.Ceremony)); !errors.Is(err, ErrPagePresenceSession) {
+	late := browser.answer(step.Ceremony)
+	if _, err := channel.AnswerPresence(t.Context(), step.SessionId, late); !errors.Is(err, ErrPagePresenceSession) {
 		t.Fatalf("an answer after the end: %v", err)
+	}
+
+	// the late confirmation meets the next screen's question: under its own session it finds nobody, and under the next
+	// one's it is no answer to what is asked there
+	answers = check(t.Context(), []byte("the next screen's act"))
+	next := <-asked
+	if _, err := channel.AnswerPresence(t.Context(), step.SessionId, late); !errors.Is(err, ErrPagePresenceSession) {
+		t.Fatalf("the late answer beside the next question: %v", err)
+	}
+	select {
+	case got := <-answers:
+		t.Fatalf("the next question took the late answer: %+v", got)
+	default:
+	}
+	if _, err := channel.AnswerPresence(t.Context(), next.SessionId, late); err == nil {
+		t.Fatal("the next question took another act's confirmation")
+	}
+	if got := <-answers; got.err == nil || got.evidence != nil {
+		t.Fatalf("the next act: %+v", got)
 	}
 }
 
