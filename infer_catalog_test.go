@@ -366,17 +366,30 @@ func TestInferLocalCatalogWithoutAnEngine(t *testing.T) {
 	cases := []struct {
 		device *InferDeviceCapabilities
 		reason string
+		none   InferLocalNone
 	}{
-		{device: testInferDevice("darwin/amd64", InferDeviceClassDesktop, 64, false), reason: "darwin/amd64"},
-		{device: testInferDevice("windows/arm64", InferDeviceClassLaptop, 32, false), reason: "windows/arm64"},
-		{device: testInferDevice("windows/amd64", InferDeviceClassDesktop, 64, false), reason: "pins no local engine"},
-		{device: testInferDevice("", InferDeviceClassDesktop, 64, false), reason: "platform is unknown"},
-		{device: nil, reason: "platform is unknown"},
+		{device: testInferDevice("darwin/amd64", InferDeviceClassDesktop, 64, false), reason: "darwin/amd64", none: InferLocalNoneUnsupported},
+		{device: testInferDevice("windows/arm64", InferDeviceClassLaptop, 32, false), reason: "windows/arm64", none: InferLocalNoneUnsupported},
+		{device: testInferDevice("windows/amd64", InferDeviceClassDesktop, 64, false), reason: "pins no local engine", none: InferLocalNoneUnsupported},
+		{device: testInferDevice("", InferDeviceClassDesktop, 64, false), reason: "platform is unknown", none: InferLocalNoneUnread},
+		{device: nil, reason: "platform is unknown", none: InferLocalNoneUnread},
 	}
 	for _, c := range cases {
 		catalog := testInferLocalCatalog(t, testInferManifest(), c.device)
 		if len(catalog.Entries()) != 0 || !strings.Contains(catalog.LocalUnavailable(), c.reason) {
 			t.Errorf("%+v: %d entries, %q", c.device, len(catalog.Entries()), catalog.LocalUnavailable())
+		}
+		// a filter and the remote entries joined after keep the reason, which the picker carries
+		joined, err := catalog.Join(testInferRemoteEntries())
+		if err != nil {
+			t.Fatal(err)
+		}
+		picker, err := BuildInferPicker(InferModelsListingOf(joined, nil, nil, nil), nil, PickerChat, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if catalog.LocalNone() != c.none || joined.LocalNone() != c.none || picker.LocalNone != c.none {
+			t.Errorf("%+v: the reason %q, joined %q, the picker's %q", c.device, catalog.LocalNone(), joined.LocalNone(), picker.LocalNone)
 		}
 		if _, err := catalog.Resolve("local-gemma-4-e2b-off", ""); !errors.Is(err, ErrInferModelUnknown) {
 			t.Errorf("%+v resolved a local model: %v", c.device, err)

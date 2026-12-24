@@ -1119,6 +1119,15 @@ func TestModelDownloadRefusesWithoutSpace(t *testing.T) {
 	if count := world.requestCount(); count != 0 {
 		t.Fatalf("a download without room asked %d requests", count)
 	}
+	// a listing says the same before anyone begins
+	world.setFreeByteCount(byteCount + margin - 1)
+	if download.HasRoom(world.file) {
+		t.Error("a volume a byte short has room")
+	}
+	world.setFreeByteCount(byteCount + margin)
+	if !download.HasRoom(world.file) {
+		t.Error("a volume with the room has none")
+	}
 
 	// stopped at chunk 5, then resumed with room for what is left
 	world.settings.ModelChunkFetchConcurrency = 1
@@ -1135,7 +1144,14 @@ func TestModelDownloadRefusesWithoutSpace(t *testing.T) {
 	}
 	world.apiRefused.Store(false)
 	left := byteCount - 5*1024
+	world.setFreeByteCount(left + margin)
+	if !download.HasRoom(world.file) {
+		t.Error("the room for what is left is not enough for a listing")
+	}
 	world.setFreeByteCount(left + margin - 1)
+	if download.HasRoom(world.file) {
+		t.Error("a byte short of what is left is enough for a listing")
+	}
 	if _, err := download.Fetch(context.Background(), world.file, nil); !errors.Is(err, ErrInferDownloadNoSpace) {
 		t.Fatalf("a resume with %d bytes free: %v", left+margin-1, err)
 	}

@@ -49,6 +49,8 @@ type InferModelsLocal struct {
 	File      string             `json:"file"`
 	ByteCount int64              `json:"byte_count"`
 	State     InferPullFileState `json:"state"`
+	// The volume lacks the room for what is left of the file, so a pull would stop before it began.
+	NoSpace bool `json:"no_space,omitempty"`
 	// The least memory it runs in, in bytes.
 	MinMemoryByteCount int64 `json:"min_memory_byte_count"`
 	// Decode rates measured on reference devices.
@@ -152,8 +154,10 @@ type InferModelsListing struct {
 	// The local model §6.5's defaults recommend for this device, empty for none, which the Bot tab offers to pull.
 	Recommended string `json:"recommended,omitempty"`
 	// Why the list holds no local model, or no remote one, where it says.
-	LocalUnavailable  string `json:"local_unavailable,omitempty"`
-	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
+	LocalUnavailable string `json:"local_unavailable,omitempty"`
+	// Which reason LocalUnavailable is, for an app to say in the person's language.
+	LocalNone         InferLocalNone `json:"local_none,omitempty"`
+	RemoteUnavailable string         `json:"remote_unavailable,omitempty"`
 	// Endpoints with a price and a matching disclosure under the current search policy.
 	Search []InferModelsSearchEntry `json:"search,omitempty"`
 }
@@ -195,6 +199,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		Entries:           []*InferModelsEntry{},
 		Recommended:       recommended,
 		LocalUnavailable:  filtered.LocalUnavailable(),
+		LocalNone:         filtered.LocalNone(),
 		RemoteUnavailable: filtered.RemoteUnavailable(),
 	}
 	placement, _ := filtered.PlaceForTask(filter.TaskEstimate)
@@ -257,6 +262,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 					local.ByteCount = file.ByteCount
 					if pull != nil {
 						local.State = pull.FileState(file)
+						local.NoSpace = local.State != InferPullFileWhole && !pull.download.HasRoom(file)
 					}
 				}
 			}

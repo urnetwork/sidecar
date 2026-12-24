@@ -249,6 +249,35 @@ func (self *InferModelDownload) File(file *InferManifestModelFile) (*InferModelF
 	}, nil
 }
 
+// Whether the volume has the room that a fetch of file would ask for, read without waiting: what is left of it, by the
+// done list's length, and the settings' margin. For a listing, which says it before a person begins; a fetch reads it
+// again. True where the room does not read, since only a fetch refuses for that.
+func (self *InferModelDownload) HasRoom(file *InferManifestModelFile) bool {
+	modelFile, err := self.File(file)
+	if err != nil {
+		return true
+	}
+	freeByteCount, err := self.freeByteCount(self.directory)
+	if err != nil {
+		return true
+	}
+	leftByteCount := file.ByteCount
+	if info, err := os.Stat(modelFile.paths.done); err == nil {
+		doneCount := info.Size() / int64(inferModelDoneRecordByteCount)
+		leftByteCount = max(leftByteCount-doneCount*max(self.settings.ModelChunkByteCount, 0), 0)
+	}
+	return inferDownloadNeedByteCount(leftByteCount, file.ByteCount, self.settings) <= freeByteCount
+}
+
+// The room a fetch asks for: what is left of a file of byteCount bytes, and the settings' margin of its size.
+func inferDownloadNeedByteCount(leftByteCount int64, byteCount int64, settings *InferSettings) int64 {
+	fraction := settings.ModelFreeSpaceMarginFraction
+	if !(0 < fraction) || math.IsInf(fraction, 0) {
+		fraction = 0
+	}
+	return leftByteCount + int64(math.Ceil(fraction*float64(byteCount)))
+}
+
 // The file's slot, made at first use.
 func (self *InferModelDownload) slot(sha256 string) chan struct{} {
 	self.stateLock.Lock()
@@ -598,11 +627,7 @@ func (self *inferDownloadRun) fetch(ctx context.Context) error {
 // Refuses with download_no_space unless the directory's volume has leftByteCount free and the settings' margin of the
 // file's size more.
 func (self *inferDownloadRun) checkRoom(leftByteCount int64) error {
-	fraction := self.settings.ModelFreeSpaceMarginFraction
-	if !(0 < fraction) || math.IsInf(fraction, 0) {
-		fraction = 0
-	}
-	needByteCount := leftByteCount + int64(math.Ceil(fraction*float64(self.file.ByteCount)))
+	needByteCount := inferDownloadNeedByteCount(leftByteCount, self.file.ByteCount, self.settings)
 	freeByteCount, err := self.download.freeByteCount(self.download.directory)
 	if err != nil {
 		return &InferDownloadError{Code: InferDownloadErrorNoSpace, Sha256: self.file.Sha256, Chunk: -1,

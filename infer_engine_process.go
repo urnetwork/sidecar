@@ -181,7 +181,7 @@ func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceC
 		return nil, err
 	}
 	if _, err := os.Stat(self.helperPath); err != nil {
-		return nil, fmt.Errorf("no ur-engine helper at its place beside ur, so this build runs no local model: %w", err)
+		return nil, fmt.Errorf("%w, so this build runs no local model: %w", ErrInferEngineMissing, err)
 	}
 	device := self.capabilities.clone()
 	if device == nil {

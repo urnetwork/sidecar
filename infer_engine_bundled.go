@@ -19,6 +19,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
@@ -63,6 +66,12 @@ func NewInferBundledHost(args *InferBundledHostArgs) (SidecarLocalInferenceHost,
 func newInferBundledHost(args *InferBundledHostArgs, backend inferEngineBackend, platform string) (*inferBundledHost, error) {
 	if args == nil || args.LibraryPath == "" || args.MemoryByteCount <= 0 {
 		return nil, errors.New("an app's engine needs its library and the device's memory")
+	}
+	// a bare name is the loader's to find, among the app's own libraries
+	if filepath.IsAbs(args.LibraryPath) {
+		if _, err := os.Stat(args.LibraryPath); err != nil {
+			return nil, fmt.Errorf("%w: the app's engine library: %w", ErrInferEngineMissing, err)
+		}
 	}
 	settings := args.Settings
 	if settings == nil {

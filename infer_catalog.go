@@ -644,13 +644,40 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	return ""
 }
 
+// Why a device lists no model of its own, for an app to say in the person's language; LocalUnavailable has the words for
+// a log. Empty where it lists one.
+type InferLocalNone string
+
+const (
+	// this build has no engine for a device of this kind, or no model for it
+	InferLocalNoneUnsupported InferLocalNone = "unsupported"
+	// the engine's program is not where the app or ur has it: what is installed is not whole
+	InferLocalNoneEngineMissing InferLocalNone = "engine_missing"
+	// the system cannot confine the engine, so none runs (R-INFER-2)
+	InferLocalNoneSystem InferLocalNone = "system"
+	// what the device can run did not read, now
+	InferLocalNoneUnread InferLocalNone = "unread"
+)
+
+// Which reason an engine's Capabilities refused for.
+func inferLocalNoneOf(err error) InferLocalNone {
+	switch {
+	case errors.Is(err, ErrInferEngineMissing):
+		return InferLocalNoneEngineMissing
+	case errors.Is(err, ErrInferEngineUnconfined):
+		return InferLocalNoneSystem
+	}
+	return InferLocalNoneUnread
+}
+
 // The catalog this device sees. Built by NewInferCatalog, NewInferLocalCatalog or Join, and never changed after.
 type InferCatalog struct {
 	entries []*InferCatalogEntry
 	// the device its local entries were judged for; nil for a catalog with no device
 	device *InferDeviceCapabilities
-	// why it lists no local entry, or empty
+	// why it lists no local entry, or empty, and which of InferLocalNone's reasons that is
 	localUnavailable string
+	localNone        InferLocalNone
 	// why it offers no remote entry, or empty
 	remoteUnavailable string
 	settings          *InferSettings
@@ -780,7 +807,15 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		localUnavailable = "this build pins no local engine for this device's platform"
 	}
 	if localUnavailable != "" {
-		return newInferCatalog(nil, device, localUnavailable, settings)
+		catalog, err := newInferCatalog(nil, device, localUnavailable, settings)
+		if err != nil {
+			return nil, err
+		}
+		catalog.localNone = InferLocalNoneUnsupported
+		if device == nil || device.Platform == "" {
+			catalog.localNone = InferLocalNoneUnread
+		}
+		return catalog, nil
 	}
 	// every device has a CPU, whatever else it lists
 	deviceAccelerators := slices.Clone(device.Accelerators)
@@ -859,7 +894,12 @@ func (self *InferCatalog) Join(entries []*InferCatalogEntry) (*InferCatalog, err
 	if err := inferRefuseLocalEntries(entries); err != nil {
 		return nil, err
 	}
-	return newInferCatalog(slices.Concat(self.entries, entries), self.device, self.localUnavailable, self.settings)
+	joined, err := newInferCatalog(slices.Concat(self.entries, entries), self.device, self.localUnavailable, self.settings)
+	if err != nil {
+		return nil, err
+	}
+	joined.localNone = self.localNone
+	return joined, nil
 }
 
 // Every entry, in order: copies.
@@ -883,6 +923,11 @@ func (self *InferCatalog) Device() *InferDeviceCapabilities {
 // lists some, available or not.
 func (self *InferCatalog) LocalUnavailable() string {
 	return self.localUnavailable
+}
+
+// Which reason LocalUnavailable is, empty where it says none.
+func (self *InferCatalog) LocalNone() InferLocalNone {
+	return self.localNone
 }
 
 // Why it offers no remote entry, where a filter or floor left none. Empty otherwise.
@@ -1087,6 +1132,7 @@ func (self *InferCatalog) derive(replace func(entry *InferCatalogEntry) *InferCa
 		entries:           []*InferCatalogEntry{},
 		device:            self.device,
 		localUnavailable:  self.localUnavailable,
+		localNone:         self.localNone,
 		remoteUnavailable: self.remoteUnavailable,
 		settings:          self.settings,
 		nameEntries:       map[string]*InferCatalogEntry{},
