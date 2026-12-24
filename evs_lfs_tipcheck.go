@@ -22,8 +22,9 @@
 //
 // The check and the git push are two commits ordered by the journal, never merged: git-mode refs commit only on TIP.
 // Ordinary pushes write no touch, since their objects were just uploaded and read as fresh. `ur evs import` first
-// uploads, through the store, each object the imported tip requires that <dir>'s own git-lfs store holds, and refuses to
-// go on where neither store holds one, or where the network has no store for them.
+// uploads, through the store, each object the imported tip requires that <dir>'s own git-lfs store holds, touches a stale
+// one the store alone holds as the check does, and refuses to go on where neither store holds one, or where the network
+// has no store for them.
 //
 // The check runs while the network is in §19.11's format2 gate (EvsClient.Format2Admitted), which git-lfs's store
 // rides: outside it a push is published as before M10. The plaintext paths it prints go to the pushing client's own
@@ -81,10 +82,20 @@ type EvsLfsMissingObject struct {
 // the update as any publish error would.
 func EvsLfsTipCheck(ctx context.Context, args *EvsLfsTipCheckArgs) (*EvsLfsTipCheckResult, error) {
 	settings := args.Store.settings
-	result := &EvsLfsTipCheckResult{CheckedAt: args.Store.clock.Now()}
 	required, err := EvsLfsRequiredDiff(ctx, &EvsLfsGitRepo{Git: args.Mount.git, Dir: args.Mount.BareDir, Settings: settings}, args.Old, args.New)
-	if err != nil || len(required) == 0 {
-		return result, err
+	if err != nil {
+		return &EvsLfsTipCheckResult{CheckedAt: args.Store.clock.Now()}, err
+	}
+	return evsLfsProtect(ctx, args.Store, required, false)
+}
+
+// Holds what a tip about to be published requires against a prune that read the store before that tip stood: the check's
+// fresh, stale and missing rows over required. fresh reads every object's version from evs, and none from the store's cache.
+func evsLfsProtect(ctx context.Context, store *EvsLfsStore, required []*EvsLfsRequirement, fresh bool) (*EvsLfsTipCheckResult, error) {
+	settings := store.settings
+	result := &EvsLfsTipCheckResult{CheckedAt: store.clock.Now()}
+	if len(required) == 0 {
+		return result, nil
 	}
 	oids := make([]EvsLfsOid, 0, len(required))
 	byOid := map[EvsLfsOid]*EvsLfsRequirement{}
@@ -92,7 +103,7 @@ func EvsLfsTipCheck(ctx context.Context, args *EvsLfsTipCheckArgs) (*EvsLfsTipCh
 		oids = append(oids, requirement.Oid)
 		byOid[requirement.Oid] = requirement
 	}
-	newest, err := args.Store.Newest(ctx, oids, false)
+	newest, err := store.Newest(ctx, oids, fresh)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +121,7 @@ func EvsLfsTipCheck(ctx context.Context, args *EvsLfsTipCheckArgs) (*EvsLfsTipCh
 	if 0 < len(result.Missing) || len(stale) == 0 {
 		return result, nil
 	}
-	_, err = args.Store.Touch(ctx, stale)
+	_, err = store.Touch(ctx, stale)
 	var conflict *EvsPathConflictError
 	switch {
 	case errors.As(err, &conflict):
@@ -119,7 +130,7 @@ func EvsLfsTipCheck(ctx context.Context, args *EvsLfsTipCheckArgs) (*EvsLfsTipCh
 		for _, object := range stale {
 			staleOids = append(staleOids, object.Oid)
 		}
-		reread, err := args.Store.Newest(ctx, staleOids, true)
+		reread, err := store.Newest(ctx, staleOids, true)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +148,7 @@ func EvsLfsTipCheck(ctx context.Context, args *EvsLfsTipCheckArgs) (*EvsLfsTipCh
 		if 0 < len(result.Missing) || len(again) == 0 {
 			return result, nil
 		}
-		if _, err := args.Store.Touch(ctx, again); err != nil {
+		if _, err := store.Touch(ctx, again); err != nil {
 			return nil, err
 		}
 		result.TouchedCount = len(again)
@@ -245,18 +256,31 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOi
 	if len(elsewhere) == 0 {
 		return nil
 	}
-	oids := make([]EvsLfsOid, 0, len(elsewhere))
-	for _, requirement := range elsewhere {
-		oids = append(oids, requirement.Oid)
-	}
-	newest, err := store.Newest(ctx, oids, true)
-	if err != nil {
-		return err
-	}
 	missing := []string{}
-	for _, object := range newest {
-		if !object.Present() {
-			missing = append(missing, object.Oid.String())
+	if admitted {
+		// one the store alone holds may be one nothing has needed for longer than the window, which a prune that began
+		// before this import takes out unless its version moves first
+		checked, err := evsLfsProtect(ctx, store, elsewhere, true)
+		if err != nil {
+			return err
+		}
+		for _, object := range checked.Missing {
+			missing = append(missing, object.Requirement.Oid.String())
+		}
+	} else {
+		// a locked repo's, which no prune takes from
+		oids := make([]EvsLfsOid, 0, len(elsewhere))
+		for _, requirement := range elsewhere {
+			oids = append(oids, requirement.Oid)
+		}
+		newest, err := store.Newest(ctx, oids, true)
+		if err != nil {
+			return err
+		}
+		for _, object := range newest {
+			if !object.Present() {
+				missing = append(missing, object.Oid.String())
+			}
 		}
 	}
 	if 0 < len(missing) {

@@ -3854,7 +3854,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    waits and the app shows it "on <indexer>, offline"; the push waits in the queue, which nothing
    evicts, and the quiet sync status reads "1 change waiting for <indexer>", never the migration bar
    (§11.11; §18.5)
-5' the writer redials on §5.4's Storage.HolderRetryInterval, 30 s doubling to 10 min, and at once at
+5' the writer redials on §5.4's Storage.HolderRetryInterval, 30 s doubling to 10 min, from 1 s to 30 s
+   while a person waits for a read or a list (§9.9), and at once at
    a foreground or the person's retry, then delivers its queued pushes in order; a lost race answers
    412 or a stock non-fast-forward, settled as §11.11's journal settles any (owner decision 816)
 ```
@@ -5063,6 +5064,9 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 	                                  // cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs
 	HolderRetryInterval time.Duration // 30 s, doubling to 10 min: redialing an unreachable holder, and at once at
 	                                  // a foreground or the person's retry (§9.9)
+	HolderWaitWindow    time.Duration // 1 min: how long after a read, list or search that somebody waits for found
+	                                  // the holder away the redials go from 1 s, doubling to HolderRetryInterval,
+	                                  // instead (§9.9); 0 for never
 	StreamCount         int           // 4 http streams a device keeps to its holder, beside one hints stream
 	StreamIdleTimeout   time.Duration // 60 s: an idle http stream to the holder closes
 	ListenStreamCount   int           // 1,024: the holder's evs/store max_streams, so 200 devices' five each fit
@@ -9616,7 +9620,8 @@ directory (one per team network, §16.11; owner decision 171): its admins are it
   directory RepoCreate in a network, and api one outside the team tier (§20.5)
 team_record (one live per team network; owner decision 303): filed, and a RepoDelete of it standing, as
   §7.5 says; api's verifier and readers refuse a second live one in a network, and api one outside the team
-  tier; its admins are its creator and every config writer, as the directory's
+  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only: a config
+  writer is none by being one, unlike in the directory
 authority statement (purpose authority; §7.9's proposal and cosigns):
 AuditOptIn{reader atoms, not_after} | AuditOptOut                  k of n (§7.9)
 
@@ -10447,7 +10452,9 @@ paths   relayed by default, as every sidecar pair is (§6, D-PROTO-10), the byte
         one, debiting nothing; the holder's own Sidecar reaches its store in process, with no stream; a read
         from a local store debits no hosted download (§20)
 away    a dialer that finds no listener, or gets no ACCEPT within 5 s, works from its cache and queues its
-        pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min
+        pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min; while a person
+        waits, a read, list or search of theirs having found the holder away in the last minute
+        (Storage.HolderWaitWindow), it redials from 1 s, doubling to 30 s, as for a store it was just told of
 ```
 
 **Pairing ([owner decision 816](#od-816)'s answer 19).** Two Community islands' untagged devices, browser devices aside (§18's D-SDK-40), pair over `evs/store` (§7.9's pair row): one lists `evs/store`'s `island` entries (9.6), dials the chosen device's for the pairing route's `offer`, `confirm` and `cancel` forms, which that device answers only while its person has pairing open, and each island then admits the other device with capability bit 5, for reach alone. What reach needs from the other island is all a paired device gets, by the route's `reach` form, asked at each session and again when a dial it names is refused: the other device's derived overlay address with its derivation's i (§17.4), the subnet routes it serves the asker, and, for each blinded name it listens on that its island's policy lets the asker dial, that name with its token path, through a `K_sock` rotation's overlap both paths (9.4); never `K_sock`, a key, the config or the policy, so the paired device dials those names by their token paths alone, listed services' entries and badges coming by the live `LISTENERS` ask, the device's own evaluation (DESIGN-COMPUTE.md §26.8). Dialing such a name, it checks before OPEN that the listener's verified `sidecar_id` is the device it paired with and that the device's last reach answer gave that token path, in place of the `listen` grant it cannot read (9.6's dialer), and the listener admits it by its island's policy for reach at step 6. Where that device is the network's mail receiver, it answers the paired device's remote mail routes, `POST /mail/v1/remote/<call>`, on the same socket, a service call, the caller reading no repo itself (§15.4's D-MAIL-22). Every other route of the holder, evs's, gkm's and the log's, refuses a bit-5 caller, and the route's `unpair` form carries an unpairing's revocation (§7.9's unpair row).
@@ -11466,7 +11473,7 @@ In v0 each flow runs on deliveries (10.4; [owner decision 610](#od-610)): a crea
 
 **KF1. Create a repo.** A member's device C files §8.8's `RepoCreate`, creates the repo in evs as `keying` (§11.12), placing it ([owner decision 145](#od-145)), and becomes its admin ([owner decision 8](#od-8)); a config repo follows §7.9's bootstrap. `POST /gkm/groups` takes C's Signed GroupForm, epoch 0's GenWrap_0 and sealed GroupInfo (a random 16-byte group_id) and `gen/1`'s Signed GenRotate of a new RK_1, without a parent, and writes the group's owner marker ([owner decision 201](#od-201)), the GroupForm, `epoch/0` and `gen/1` in that order, each If-None-Match, equal bytes answering success, so KF1 resumes after a crash. C writes generation 1's deliveries (10.5's step 3: ReaderWraps, DelegationWraps, RecoveryWraps) while the repo is still keying, resuming from its keychain after a crash, and only then has evs activate it (`POST /evs/v1/repos/<id>/activate`, which checks the GroupForm and `gen/1` and answers 409 GROUP_NOT_READY without them, §11.12), so no content predates its recovery wraps. C then adds the other leaves in one Add-only commit with its Welcome and GroupInfo. A tagged or ephemeral sidecar, which holds no leaf for an epoch 0, files the `RepoCreate`, places the repo and stays its admin, and a member device forms the group: gkm hints `pending` to the network's config writers for a keying repo with no GroupForm (10.6), and the first to act that is a key holder of the repo and holds admin on it at gkm, which §8.5's implicit document gives every member device, runs the steps above as the group's creator, epoch 0 holding its own leaf, and wraps generation 1 to the agent, which then has evs activate the repo; a repo an agent creates while no such device is online, or under an ACL document that gives no member device both, stays keying, which leaks nothing, a rule revisited at M6, when Team policies can narrow member devices' evs rights ([owner decision 365](#od-365)). An agents' enclave's agent repo follows the same steps with other hands: the enclave is never its admin, a device of its sponsor that is forms the group, and the hint goes to those devices (DESIGN-COMPUTE.md §16.6). A network's first device splits KF1 for its config repo at bootstrap (§7.9): before base 1 it draws the config group's id and RK_1, keeping them as KF1's draft, seals and signs the first config head's push with them, auth {0, A_0} and generation pin {group_id, 1, C_1}, and publishes base 1; after it, it signs GenRotate_1 at S(1) over that RK_1, runs the rest of KF1 and sends the push, C_g holding no pin ([owner decision 373](#od-373)).
 
-**KF2. Add a device D.** D enrolls, its `SidecarAdmit` enters the authorization log (§5.6, §7.9), and it uploads a ReaderKey and, as a member device, KeyPackages. Once the state lists D where its subject reads, and again at D's first KeyPackage upload (10.6), GKM hints `pending` to the writers, and a committer per 10.9 claims a KeyPackage and commits the Add with other pending changes, the Welcome, the sealed GroupInfo and GenWrap; an agent, or in the config or directory group a member device that is wrapped or has no KeyPackage (10.4; owner decisions [144](#od-144), [182](#od-182)), gets a late ReaderWrap of the current generation instead, signed at a state that lists D (10.9's late row), and a covered agent reads at once through its Delegation's wrap. D checks RK_g against `gen/<g>`'s C_g and walks the ladder (10.5). A newly admitted device holds no generation of the config repo, so until it does it joins on states its config follower applied rows-only, which serve only to take its config Welcome or wrap and open the config repo's generation keys; once it holds the key the follower re-reads those bases in full before it stands, and D signs, seals, commits and rotates nothing before that (§7.9's no key row; [owner decision 319](#od-319)). Owner-bound repos park a D without its owner's consent (§8.5; [owner decision 126](#od-126)), whose devices raise `approval_pending` until an `OwnerConfirm`.
+**KF2. Add a device D.** D enrolls, its `SidecarAdmit` enters the authorization log (§5.6, §7.9), and it uploads a ReaderKey and, as a member device, KeyPackages. At a store it joins it does so anew, trying until that store has said which of its keys it holds. Once the state lists D where its subject reads, and again at D's first KeyPackage upload (10.6), GKM hints `pending` to the writers, and a committer per 10.9 claims a KeyPackage and commits the Add with other pending changes, the Welcome, the sealed GroupInfo and GenWrap; an agent, or in the config or directory group a member device that is wrapped or has no KeyPackage (10.4; owner decisions [144](#od-144), [182](#od-182)), gets a late ReaderWrap of the current generation instead, signed at a state that lists D (10.9's late row), and a covered agent reads at once through its Delegation's wrap. D checks RK_g against `gen/<g>`'s C_g and walks the ladder (10.5). A newly admitted device holds no generation of the config repo, so until it does it joins on states its config follower applied rows-only, which serve only to take its config Welcome or wrap and open the config repo's generation keys; once it holds the key the follower re-reads those bases in full before it stands, and D signs, seals, commits and rotates nothing before that (§7.9's no key row; [owner decision 319](#od-319)). Owner-bound repos park a D without its owner's consent (§8.5; [owner decision 126](#od-126)), whose devices raise `approval_pending` until an `OwnerConfirm`.
 
 **KF3. Add a member N.** A repo or network admin signs N's grant into the repo's access log (§8.8; owner decisions [7](#od-7), [8](#od-8)), or in an owner-bound repo the owner's device an `EvsShare` ([owner decision 126](#od-126)), and KF2 runs for N's devices: the granting device at once, other writer leaves after 15 s plus jitter; while none is online, N waits and nothing leaks.
 
@@ -13543,7 +13550,9 @@ moved     GET .../refs?moved_after=<push sequence> lists only the refs whose las
           sequence (11.10) past that value, from {evsh_<repo_id>}, which keeps each ref's value beside its head;
           a value from before the sequence's restart, or a hash that lacks a ref, answers every ref, as GET
           .../refs does; a commit whose raise a crash lost (11.10's sequence row) is listed only at its ref's
-          next commit, so a reader also lists every ref, with no moved_after, at its first sync each UTC day
+          next commit, so a reader also lists every ref, with no moved_after, at its first sync each UTC day;
+          while the host's reseed gate is on (§19.10) either answer carries the header Evs-Refs-Reseed: on, since what
+          other devices still have to send back may be missing from it
 reply     one framed stream of u32 length | EvsReadFrame, each frame one of these parts by its set fields, with no
           oneof (§22.5's lint), the last with end true: the head summary (v, C_v, push id, pins, path epoch, index
           epoch); the Signed EvsPush
@@ -13872,8 +13881,8 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
-            that <dir>'s own git-lfs store holds, so the tip check refuses only what neither store
-            holds; where they require any and the network is outside the format2 gate (§19.11), whose store
+            that <dir>'s own git-lfs store holds, and touches a stale one ur/lfs alone holds, so a prune
+            running meanwhile keeps it and the tip check refuses only what neither store holds; where they require any and the network is outside the format2 gate (§19.11), whose store
             takes none, the import is refused before any evs write, saying why, unless the repo's versioning
             is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import
             that needs no such object asks for no gate
@@ -14051,7 +14060,8 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           format 2 not known to stand; no api answer yet, or a device clock over 5 minutes from api's; no verified
           state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
           (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
-          not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
+          not list, or lists at an earlier version than the mount's; a host whose reseed gate is on (11.9's moved row),
+          since the ref of another device whose tip needs an object may not be back; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
           again after a minute, doubling to 4 hours, that day staying open; the mount's git reads commits as evs
           holds them, whatever git-replace(1) keeps there
   told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
@@ -14486,7 +14496,10 @@ files      every file from both: each source path's newest version written into 
            both changed keeping both versions, the source's beside it under its name suffixed with the source's;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
-git        the source's git-lfs objects, refused outside the format2 gate, then its branches and tags imported
+git        the source's git-lfs objects, refused outside the format2 gate, one the destination holds already touched
+           where its newest version is LfsFreshAge old, so that the destination's own prune keeps it for the branch
+           that needs it, one that prune took written again, and all of them looked at again where a same-id repo's
+           replay brings a git ref; then its branches and tags imported
            beside the destination's (ur evs import, oids kept), a same-named branch with a different history coming
            over as <branch>-<device>, refnames taking no spaces; ur/index never moves
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited

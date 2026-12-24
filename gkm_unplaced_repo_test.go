@@ -16,16 +16,17 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A gkm that answers 404 for a repo's forms, as production's does for some seconds after a reader asked ahead of the
-// creator's PUT, until the test has it read the repo's place.
+// A gkm that answers refusal for a repo's forms until the test has it read the repo's place: 404, as production's does
+// for some seconds after a reader asked ahead of the creator's PUT, or what a holder that is starting or gone answers.
 type gkmUnplacedApi struct {
 	*gkmFakeApi
-	placed atomic.Bool
+	refusal error
+	placed  atomic.Bool
 }
 
 func (self *gkmUnplacedApi) LatestGroupForm(ctx context.Context, repoId sidecar.Id) (*bridge.Signed, error) {
 	if !self.placed.Load() {
-		return nil, &sidecar.GkmError{Status: http.StatusNotFound}
+		return nil, self.refusal
 	}
 	return self.LatestMigrationForm(ctx, repoId)
 }
@@ -59,7 +60,7 @@ func TestARepoGkmHasNotPlacedYetIsAskedForAgain(t *testing.T) {
 	if _, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil {
 		t.Fatal(err)
 	}
-	unplaced := &gkmUnplacedApi{gkmFakeApi: agent.api}
+	unplaced := &gkmUnplacedApi{gkmFakeApi: agent.api, refusal: &sidecar.GkmError{Status: http.StatusNotFound}}
 	agent.groupApi = unplaced
 	agent.restart()
 	ctx, cancel := context.WithCancel(world.ctx)
@@ -97,5 +98,48 @@ func TestARepoGkmHasNotPlacedYetIsAskedForAgain(t *testing.T) {
 	}
 	if len(agent.alarms) != 0 {
 		t.Errorf("the agent alarmed: %+v", agent.alarms[0])
+	}
+}
+
+// A device that joins a network's store asks its gkm for the config's key once, as its rows-only pass reaches the entry
+// that admits it. A gkm that gave no answer then, its holder still loading the network's state or its connection just
+// gone, is asked again by itself: no later page brings the state again, and no hint comes for an ask that failed.
+func TestAConfigJoinGkmDidNotAnswerIsAskedForAgain(t *testing.T) {
+	for _, refusal := range []error{&sidecar.GkmError{Status: http.StatusServiceUnavailable}, sidecar.ErrStorageStoreUnreachable} {
+		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+		joining := world.admitAgent("joining", false)
+		world.stateFor()
+		world.advance(time.Minute)
+		if _, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil {
+			t.Fatal(err)
+		}
+		unplaced := &gkmUnplacedApi{gkmFakeApi: joining.api, refusal: refusal}
+		joining.groupApi, joining.unconfirmed = unplaced, true
+		joining.restart()
+		ctx, cancel := context.WithCancel(world.ctx)
+		defer cancel()
+		hints, err := sidecar.NewGkmHints(ctx, &sidecar.GkmHintsArgs{Clock: world.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hints.Close()
+		joining.client.AttachHints(ctx, hints)
+		held, taken := joining.client.RepoKeyHeld(world.repoId)
+		if held {
+			t.Fatal("the joining device holds a key it never took")
+		}
+
+		joining.client.AuthUnconfirmed(world.stateFor(joining.gkmWorldDevice), world.repoId)
+		retry := sidecar.DefaultGkmSettings().UnplacedRetryInterval
+		awaitGkmUnplacedRetry(t, world, world.clock.Now().Add(retry))
+		world.advance(retry)
+		awaitGkmUnplacedRetry(t, world, world.clock.Now().Add(2*retry))
+		unplaced.placed.Store(true)
+		world.advance(2 * retry)
+		select {
+		case <-taken:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%v: no follow-up took the config's key once gkm answered", refusal)
+		}
 	}
 }

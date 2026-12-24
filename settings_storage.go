@@ -29,6 +29,10 @@ type SidecarStorageSettings struct {
 	HolderRetryInterval time.Duration
 	// 10 min: where HolderRetryInterval's doubling stops.
 	HolderRetryMaxInterval time.Duration
+	// settings:"zero": 1 min: how long after somebody's read, list or search found the holder away the device redials it
+	// from Device.ListenRetryInterval on, doubling to HolderRetryInterval, in place of the schedule above. Zero means that
+	// the schedule above holds whoever waits.
+	HolderWaitWindow time.Duration `settings:"zero"`
 	// 4 http streams a device keeps to its holder, beside one hints stream; the in-process transport's too.
 	StreamCount int
 	// 60 s: an idle http stream to the holder closes.
@@ -214,7 +218,8 @@ type SidecarStorageDeviceSettings struct {
 	// 1 s, doubling to HolderRetryInterval: the wait before a device that holds the network's store tries again to
 	// listen for the others, while its gate, its engines or its registration are not ready. No other device finds the
 	// store until it listens, so the first tries after a designation or a start come soon. The wait before a device asks
-	// a store again that the listeners list names as serving and that did not answer, too.
+	// a store again that the listeners list names as serving and that did not answer, too, and before it redials the
+	// holder of its own store while somebody waits for it (HolderWaitWindow).
 	ListenRetryInterval time.Duration
 	// 64: the most projection pages a join reads from one holder per pass.
 	JoinReadPageCount int
@@ -237,6 +242,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		MemoryByteCount:        64 * 1024 * 1024,
 		HolderRetryInterval:    30 * time.Second,
 		HolderRetryMaxInterval: 10 * time.Minute,
+		HolderWaitWindow:       1 * time.Minute,
 		StreamCount:            4,
 		StreamIdleTimeout:      60 * time.Second,
 		ListenStreamCount:      1024,

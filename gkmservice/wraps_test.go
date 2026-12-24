@@ -384,9 +384,15 @@ func TestGkmWrapsReadServesTheCallersOwnAndAMissHints(t *testing.T) {
 	if wrapPending(world.admin.sidecarId) != 1 {
 		t.Errorf("a second ask within the minute hinted again")
 	}
+	// the asker's minute runs from its ask, so one after an ask that took five seconds on its way arrives after 55
+	fixture.clock.Advance(sidecar.DefaultGkmSettings().LateAskInterval - 5*time.Second)
+	read(missQuery)
+	if wrapPending(world.admin.sidecarId) != 2 {
+		t.Errorf("the asker's next ask, on time, hinted nobody")
+	}
 	fixture.clock.Advance(fixture.settings.LateAskWidenAge)
 	read(missQuery)
-	if wrapPending(world.admin.sidecarId) != 2 || wrapPending(holder.sidecarId) != 1 {
+	if wrapPending(world.admin.sidecarId) != 3 || wrapPending(holder.sidecarId) != 1 {
 		t.Errorf("an ask 15 minutes old hints the other holders")
 	}
 }

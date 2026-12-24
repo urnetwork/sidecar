@@ -1403,6 +1403,38 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 		t.Fatalf("after the failure passed: %v", err)
 	}
 
+	// a read, a list and a wait of somebody at this device have the holder redialed in 1 s, where the calls before them,
+	// which nobody waited for, left the next redial at 30 s
+	repo := reader.client.Repo(world.repoId)
+	for name, call := range map[string]func(ctx context.Context) error{
+		"read": func(ctx context.Context) error {
+			_, err := repo.ReadHead(ctx, &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
+			return err
+		},
+		"list": func(ctx context.Context) error {
+			_, err := repo.List(ctx, &EvsReadArgs{Fresh: true, NoWait: true})
+			return err
+		},
+	} {
+		holder.goAway()
+		storageCurrentRemoteTestCloseIdle(handle)
+		clock.advance(time.Hour)
+		clock.flushArmed()
+		requireOffline("away with nobody waiting", clock.Now(), ErrStorageHolderOffline)
+		storageCurrentRemoteTestAwaitReachable(t, states, false)
+		clock.awaitArmed(t, 30*time.Second)
+		if err := call(WithHolderWait(ctx)); !errors.Is(err, ErrEvsHolderOffline) {
+			t.Fatalf("a waited %s while away: %v", name, err)
+		}
+		clock.awaitArmed(t, time.Second)
+		holder.comeBack()
+		clock.advance(time.Second)
+		storageCurrentRemoteTestAwaitReachable(t, states, true)
+		if err := call(ctx); err != nil {
+			t.Fatalf("the %s once the holder is back: %v", name, err)
+		}
+	}
+
 	// the person's retry redials at once
 	holder.goAway()
 	storageCurrentRemoteTestCloseIdle(handle)

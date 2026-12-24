@@ -697,6 +697,23 @@ func (self *evsHttp) callMessageFrom(ctx context.Context, call *evsCall, reply p
 	return endpoint, nil
 }
 
+// A protobuf call whose answer says something in its headers too.
+func (self *evsHttp) callMessageWithHeader(ctx context.Context, call *evsCall, reply proto.Message) (http.Header, error) {
+	response, err := self.send(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	body, err := readEvsResponseBody(response.Body, call.route, self.settings.ReplyMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	if err := proto.Unmarshal(body, reply); err != nil {
+		return nil, fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
+	}
+	return response.Header, nil
+}
+
 // Sends call, retrying as call.retry allows, and answers a 200's response with its body unread, or an *EvsError.
 // The first 401 of a call takes a new token (sendWithNewToken); a second is ErrEvsUnauthorized. The caller closes the
 // body.
