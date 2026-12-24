@@ -15,6 +15,9 @@
 //	resume   a due repo's open erasures are finished first (MailEraser.Resume), with this device's journal of those cut
 //	         off before their first ERASE. A shred that failed, that was cut off or whose erasure waits keeps no time, so it
 //	         goes on at the next start, or here after TrashRetryInterval, or at the time the erasure names if later
+//	clock    an erasure cannot be taken back, so a device whose clock our server has not confirmed since the app started,
+//	         or whose clock is ahead, erases no trash and looks again after TrashRetryInterval (mail_erase_trash.go's
+//	         clock row). An erasure already begun goes on all the same
 //	apart    on a goroutine of its own, joined as the generation ends, so mail comes and goes while it runs. On an app
 //	         host each repo is a work item that ends as the app pauses (Sidecar.untilWorkPauses), so it never holds the
 //	         app open: what it was at goes on when the app is next open
@@ -174,7 +177,9 @@ func (self *MailClient) passTrash(ctx context.Context, retryTimes map[Id]time.Ti
 				}
 				continue
 			}
-			if err != nil && !errors.Is(err, context.Canceled) {
+			if errors.Is(err, ErrMailTrashClockUnsure) {
+				self.log.Infof("[mail]trash %s: nothing erased: %v", repoId, err)
+			} else if err != nil && !errors.Is(err, context.Canceled) {
 				self.log.Warningf("[mail]trash %s: not all erased yet: %v", repoId, err)
 			}
 			now = self.clock.Now()
@@ -227,7 +232,8 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 		return nil, err
 	}
 	eraser, err := parts.eraser(repoId, &MailEraserArgs{
-		SidecarId: self.sidecarId, Authority: authority, Purge: &mailTrashPurge{client: self}, Journal: journal, Clock: self.clock, Log: self.log,
+		SidecarId: self.sidecarId, Authority: authority, Purge: &mailTrashPurge{client: self}, Journal: journal, Clock: self.clock,
+		ServerTime: binding.ServerTime, Log: self.log,
 		Progress: func(erasure *SidecarErasure) {
 			if binding.Event == nil {
 				return

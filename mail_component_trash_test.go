@@ -5,13 +5,15 @@
 // once a day a repo, by a time a restart keeps, and at the first pass where it is overdue, a device away the whole time
 // among them, which erases by the mailbox as it stands and not as it last saw it; each consented device that may becomes
 // the mailbox's admin, and one that is none erases nothing; an erasure cut off goes on at the next start, or here after
-// the retry's wait; the generation's end joins the shred, and an app's pause ends its item.
+// the retry's wait; the generation's end joins the shred, and an app's pause ends its item. A clock set ahead erases
+// nothing, online or offline, and set right again changes nothing of the day a message goes.
 
 package sidecar
 
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -51,6 +53,7 @@ func (self *mailTrashTestWorld) restart() {
 		self.t.Fatal(err)
 	}
 	binding.Event = func(event SidecarEvent) { self.events = append(self.events, event) }
+	binding.ServerTime = func() (time.Time, bool) { return self.erase.serverTime() }
 	self.retryTimes = map[Id]time.Time{}
 }
 
@@ -247,6 +250,153 @@ func TestMailComponentGoesOnWithAnErasureCutOff(t *testing.T) {
 		if len(erasures) == 0 || !erasures[len(erasures)-1].Complete {
 			t.Errorf("restarts %t: the erasure was left open: %d erases", restarts, len(erasures))
 		}
+	}
+}
+
+// An erasure begun while the clock was confirmed is finished though it no longer is, since its messages are half gone;
+// nothing else in trash is erased by that clock.
+func TestMailComponentFinishesAnErasureWhateverTheClockSays(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	ids := world.erase.ingestMessages("Old", "Later")
+	world.setTrash(world.client, true, ids[0])
+	world.advance(29 * testMailTrashDay)
+	world.setTrash(world.client, true, ids[1])
+	world.advance(testMailTrashDay)
+	world.erase.eraseStore.failErase = errors.New("cut off between the part's closure and its erase")
+	retry := world.client.settings.TrashRetryInterval
+	if wait := world.pass(); wait != retry {
+		t.Fatalf("cut off, the next look in %s, want %s", wait, retry)
+	}
+	serverTime := world.erase.clock.now
+	world.erase.serverTime = func() (time.Time, bool) { return serverTime, true }
+	world.advance(40 * testMailTrashDay)
+	if wait := world.pass(); wait != retry {
+		t.Fatalf("the clock ahead, the next look in %s, want %s; %v", wait, retry, world.log.snapshot())
+	}
+	testMailTrashErasedOnce(t, world.erase, ids[:1])
+	if rows := world.erase.rowIds(); !slices.Equal(rows, ids[1:]) {
+		t.Errorf("%d rows, want the one trashed later", len(rows))
+	}
+}
+
+// A person's phone with a clock they can set, on a plan whose storage is the phone itself, so that no other clock dates
+// a push or an ERASE. Its clock's readings carry a monotonic one of their own, as the system's do, which setting the
+// clock does not move, and our server's time comes as it does in the app, by the dates of SidecarApi's answers.
+type mailTrashTestPhone struct {
+	*mailTrashTestWorld
+	api       *SidecarApi
+	trueTime  time.Time
+	monotonic time.Duration
+	ahead     time.Duration
+	online    bool
+}
+
+func newMailTrashTestPhone(t *testing.T) *mailTrashTestPhone {
+	t.Helper()
+	world := newMailTrashTestWorld(t)
+	phone := &mailTrashTestPhone{mailTrashTestWorld: world, trueTime: world.erase.clock.now, monotonic: time.Hour, online: true}
+	phone.start()
+	return phone
+}
+
+// The app started again, with no answer of our server yet.
+func (self *mailTrashTestPhone) start() {
+	self.t.Helper()
+	self.setAhead(self.ahead)
+	transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		if !self.online {
+			return nil, errors.New("offline")
+		}
+		return syntheticResponse(request, http.StatusOK, "{}", http.Header{"Date": {self.trueTime.UTC().Format(http.TimeFormat)}}), nil
+	}}
+	api, err := newSidecarApi(validSidecarSettings(), transport, self.erase.clock.Now)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	api.SetByJwt(testByJwt)
+	self.api = api
+	self.erase.serverTime = api.serverTime
+	self.restart()
+}
+
+// Sets the phone's clock ahead of the true time, 0 being right.
+func (self *mailTrashTestPhone) setAhead(ahead time.Duration) {
+	self.t.Helper()
+	self.ahead = ahead
+	self.erase.clock.now = testClockReading(self.t, self.trueTime.Add(ahead), self.monotonic)
+}
+
+func (self *mailTrashTestPhone) advance(by time.Duration) {
+	self.t.Helper()
+	self.trueTime = self.trueTime.Add(by)
+	self.monotonic += by
+	self.setAhead(self.ahead)
+}
+
+// One request of the app's to our server, which answers where the phone is online.
+func (self *mailTrashTestPhone) ask() {
+	self.t.Helper()
+	if err := self.api.RemoveClient(self.t.Context(), NewId()); (err == nil) != self.online {
+		self.t.Fatalf("online %t: %v", self.online, err)
+	}
+}
+
+// A phone's clock set 40 days ahead, with yesterday's message in Trash, erases nothing: not online, not offline after an
+// answer, and not offline since the app started, when the server's time is not known at all. Set right again, the
+// message goes on its own day, by the server's answer or by the time since the last one.
+func TestMailComponentErasesNoTrashByAClockSetAhead(t *testing.T) {
+	for _, item := range []struct {
+		name     string
+		online   bool
+		restarts bool
+	}{
+		{name: "online", online: true},
+		{name: "offline after an answer"},
+		{name: "offline since the start", restarts: true},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			phone := newMailTrashTestPhone(t)
+			ids := phone.erase.ingestMessages("Yesterday's", "Kept")
+			phone.ask()
+			phone.setTrash(phone.client, true, ids[0])
+			phone.advance(testMailTrashDay)
+			phone.online = item.online
+			if item.restarts {
+				phone.start()
+			}
+			retry := phone.client.settings.TrashRetryInterval
+			refused := func(step string) {
+				t.Helper()
+				for range 3 {
+					phone.ask()
+					if wait := phone.pass(); wait != retry {
+						t.Fatalf("%s: the next look in %s, want %s", step, wait, retry)
+					}
+					phone.advance(retry)
+				}
+				if rows, kept := phone.erase.rowIds(), phone.client.trashShredTimes(); len(rows) != 2 || len(phone.events) != 0 || len(kept) != 0 {
+					t.Fatalf("%s: %d rows, %d events, %d kept times", step, len(rows), len(phone.events), len(kept))
+				}
+			}
+			phone.setAhead(40 * testMailTrashDay)
+			refused("40 days ahead")
+			phone.setAhead(0)
+			if item.restarts {
+				refused("set right, the server not heard yet")
+				phone.online = true
+			}
+			for day := 1; day < 30; day += 1 {
+				phone.ask()
+				if wait := phone.pass(); wait != 0 || len(phone.erase.rowIds()) != 2 || len(phone.events) != 0 {
+					t.Fatalf("day %d: the next look in %s, %d rows, %d events; %v", day, wait, len(phone.erase.rowIds()), len(phone.events), phone.log.snapshot())
+				}
+				phone.advance(testMailTrashDay)
+			}
+			phone.ask()
+			if wait := phone.pass(); wait != 0 || !slices.Equal(phone.erase.rowIds(), ids[1:]) {
+				t.Fatalf("day 30: the next look in %s, %d rows; %v", wait, len(phone.erase.rowIds()), phone.log.snapshot())
+			}
+		})
 	}
 }
 

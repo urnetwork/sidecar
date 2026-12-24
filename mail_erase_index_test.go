@@ -308,7 +308,8 @@ func (self *mailEraseIndexTestWorld) format2Eraser(sidecarId Id, journal Sidecar
 	store := &mailEraseIndexTestStore{mailEraseTestStore: self.eraseStore, world: self, signer: sidecarId}
 	eraser := newMailEraser(self.repoId, store, self.repo, &MailEraserArgs{
 		SidecarId: sidecarId, Authority: self.authority, Purge: self.purge, Clock: self.clock, Journal: journal, Settings: settings,
-		Progress: func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
+		ServerTime: self.serverTime,
+		Progress:   func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
 	})
 	index := &mailEraseIndexTestEraser{world: self, store: store}
 	eraser.indexOpen = func(ctx context.Context) (*mailEraseIndex, error) {

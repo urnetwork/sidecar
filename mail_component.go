@@ -657,6 +657,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	}
 	if env != nil && env.SidecarApi != nil {
 		binding.Api = env.SidecarApi
+		binding.ServerTime = env.SidecarApi.serverTime
 		// internet mail's send gate reads the standing before anything is queued (D-SMTP-14)
 		binding.Standing = env.SidecarApi.AbuseStatus
 	}

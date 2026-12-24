@@ -273,6 +273,8 @@ type mailEraseTestWorld struct {
 	authority  *mailEraseTestAuthority
 	purge      *mailEraseTestPurge
 	clock      *mailTestClock
+	// what our server's clock says, clock's time unless a test sets another
+	serverTime func() (time.Time, bool)
 	events     []*SidecarErasure
 	month      MailYearMonth
 }
@@ -285,6 +287,7 @@ func newMailEraseTestWorld(t *testing.T) *mailEraseTestWorld {
 		month: MailYearMonthOf(testMailIngestReceiveMillis),
 	}
 	world.eraseStore.pushClock = world.clock
+	world.serverTime = func() (time.Time, bool) { return world.clock.now, true }
 	world.store = world.eraseStore.mailTestStore
 	world.repo.slotHeld = world.eraseStore.slotHeld
 	world.repo.onDeposit = world.eraseStore.holdSlot
@@ -359,7 +362,7 @@ func TestMailErasureUsesTheStandingDepositSlotWithoutOpeningItsBody(t *testing.T
 // An eraser as a device makes one: a restart, or another admin's device.
 func (self *mailEraseTestWorld) eraser() *MailEraser {
 	return newMailEraser(self.repoId, self.eraseStore, self.repo, &MailEraserArgs{
-		SidecarId: NewId(), Authority: self.authority, Purge: self.purge, Clock: self.clock,
+		SidecarId: NewId(), Authority: self.authority, Purge: self.purge, Clock: self.clock, ServerTime: self.serverTime,
 		Progress: func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
 	})
 }

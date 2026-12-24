@@ -2,7 +2,7 @@
 
 // §15.7's trash shred at the eraser (D-MAIL-5, MAIL-M7-16; mail_erase_trash.go): 30 days counted from the push that put
 // a message in trash, whatever its device's clock said and whatever else of the month changed since; a message put
-// back stays, up to the read before its own erasure; a group's message in a member's trash, a body no key destroys and a
+// back stays, up to the read before its own erasure; nothing goes by a clock our server does not confirm; a group's message in a member's trash, a body no key destroys and a
 // month that does not read hold back nothing else; and two admins' devices at once erase a message once. The mail
 // component's part is mail_component_trash_test.go's.
 
@@ -126,6 +126,73 @@ func TestMailShredTrashOfAFastClockIsOnlyLater(t *testing.T) {
 	}
 }
 
+// Nothing is erased by a clock our server has not confirmed, or that is more than 10 minutes ahead of the server's; one
+// behind it erases what its own 30 days say.
+func TestMailShredTrashErasesOnlyByAClockTheServerConfirms(t *testing.T) {
+	at := func(offset time.Duration) func(world *mailEraseTestWorld) func() (time.Time, bool) {
+		return func(world *mailEraseTestWorld) func() (time.Time, bool) {
+			return func() (time.Time, bool) { return world.clock.now.Add(-offset), true }
+		}
+	}
+	for _, item := range []struct {
+		name       string
+		serverTime func(world *mailEraseTestWorld) func() (time.Time, bool)
+		erases     bool
+	}{
+		{name: "no server", serverTime: func(world *mailEraseTestWorld) func() (time.Time, bool) { return nil }},
+		{name: "no answer yet", serverTime: func(world *mailEraseTestWorld) func() (time.Time, bool) {
+			return func() (time.Time, bool) { return time.Time{}, false }
+		}},
+		{name: "40 days ahead", serverTime: at(40 * testMailTrashDay)},
+		{name: "past 10 minutes ahead", serverTime: at(10*time.Minute + time.Second)},
+		{name: "10 minutes ahead", serverTime: at(10 * time.Minute), erases: true},
+		{name: "3 days behind", serverTime: at(-3 * testMailTrashDay), erases: true},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			world := newMailEraseTestWorld(t)
+			ids := world.ingestMessages("Trashed")
+			world.trash(true, ids...)
+			world.clock.now = world.clock.now.Add(30 * testMailTrashDay)
+			world.serverTime = item.serverTime(world)
+			shred, err := world.eraser().ShredTrash(context.Background())
+			if item.erases {
+				if err != nil || !slices.Equal(testMailTrashShredded(shred), ids) {
+					t.Fatalf("shred: %+v, %v", shred, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrMailTrashClockUnsure) || shred != nil || !slices.Equal(world.rowIds(), ids) || len(world.events) != 0 {
+				t.Fatalf("shred: %+v, %v; %d rows, %d events", shred, err, len(world.rowIds()), len(world.events))
+			}
+		})
+	}
+}
+
+// A clock set ahead while a shred is under way erases nothing more, though by that clock every message is past its days.
+func TestMailShredTrashStopsWhereItsClockGoesAhead(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ids := world.ingestMessages("Old", "Yesterday's")
+	world.trash(true, ids[0])
+	world.clock.now = world.clock.now.Add(29 * testMailTrashDay)
+	world.trash(true, ids[1])
+	world.clock.now = world.clock.now.Add(testMailTrashDay)
+	serverTime := world.clock.now
+	settings := DefaultMailEraseSettings()
+	settings.ShredMessageMaxCount = 1
+	eraser := newMailEraser(world.repoId, world.eraseStore, world.repo, &MailEraserArgs{
+		SidecarId: NewId(), Authority: world.authority, Clock: world.clock, Settings: settings,
+		ServerTime: func() (time.Time, bool) { return serverTime, true },
+		Progress:   func(erasure *SidecarErasure) { world.clock.now = serverTime.Add(40 * testMailTrashDay) },
+	})
+	shred, err := eraser.ShredTrash(context.Background())
+	if !errors.Is(err, ErrMailTrashClockUnsure) || !slices.Equal(testMailTrashShredded(shred), ids[:1]) {
+		t.Fatalf("shred: %+v, %v", shred, err)
+	}
+	if !slices.Equal(world.rowIds(), ids[1:]) {
+		t.Errorf("%d rows, want yesterday's", len(world.rowIds()))
+	}
+}
+
 // A message put back while the shred is at the messages before it stays: the flags are read again before each erasure.
 func TestMailShredTrashLeavesAMessagePutBackBeforeItsErasure(t *testing.T) {
 	world := newMailEraseTestWorld(t)
@@ -137,7 +204,7 @@ func TestMailShredTrashLeavesAMessagePutBackBeforeItsErasure(t *testing.T) {
 	settings.ShredMessageMaxCount = 1
 	restored := false
 	eraser := newMailEraser(world.repoId, world.eraseStore, world.repo, &MailEraserArgs{
-		SidecarId: NewId(), Authority: world.authority, Clock: world.clock, Settings: settings,
+		SidecarId: NewId(), Authority: world.authority, Clock: world.clock, ServerTime: world.serverTime, Settings: settings,
 		Progress: func(erasure *SidecarErasure) {
 			if !restored {
 				restored = true
@@ -264,7 +331,9 @@ func TestMailShredTrashOnTwoAdminDevicesAtOnce(t *testing.T) {
 	errs := make([]error, 2)
 	wait := sync.WaitGroup{}
 	for index := range errs {
-		eraser := newMailEraser(world.repoId, world.eraseStore, world.repo, &MailEraserArgs{SidecarId: NewId(), Authority: world.authority, Clock: world.clock, Settings: settings})
+		eraser := newMailEraser(world.repoId, world.eraseStore, world.repo, &MailEraserArgs{
+			SidecarId: NewId(), Authority: world.authority, Clock: world.clock, ServerTime: world.serverTime, Settings: settings,
+		})
 		wait.Go(func() {
 			<-start
 			_, errs[index] = eraser.ShredTrash(ctx)

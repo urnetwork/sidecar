@@ -99,6 +99,9 @@ type MailBinding struct {
 	Gate MailConfigGate
 	// The mail routes, which *SidecarApi answers.
 	Api MailApi
+	// The time now by our server's clock (SidecarApi.serverTime), false before its first answer: what the trash's
+	// shred judges this device's clock by (MailEraserArgs.ServerTime). Nil shreds no trash.
+	ServerTime func() (time.Time, bool)
 	// Whether a mail indexer stands for the network (§7.9's IndexerSet for mail, §15.6); nil reads unknown.
 	MailIndexer func() (bool, error)
 	// §7.9's verified config, which the designations and team_mail are read from (mail_indexer.go); nil leaves the

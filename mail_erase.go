@@ -112,6 +112,9 @@ func (self *MailEraseAclAuthority) Erases(repoId Id, sidecarId Id) bool {
 type MailEraseSettings struct {
 	// How long a message stays in trash before ShredTrash erases it (§15.7: 30 days).
 	TrashRetention time.Duration
+	// The most this device's clock may be ahead of our server's for ShredTrash to erase by it: 10 min, as evs holds an
+	// ERASE's own time (mail_erase_trash.go's clock row).
+	TrashClockMaxAhead time.Duration
 	// How many times one segment's part goes again after another writer's append moved the segment under it.
 	// Non-positive tries once.
 	SegmentRetryCount int
@@ -148,6 +151,7 @@ type MailEraseSettings struct {
 func DefaultMailEraseSettings() *MailEraseSettings {
 	return &MailEraseSettings{
 		TrashRetention:              30 * 24 * time.Hour,
+		TrashClockMaxAhead:          10 * time.Minute,
 		SegmentRetryCount:           8,
 		ClosureFloorByteCountPerDay: 3008 * 1024,
 		MessageMaxByteCount:         int(DefaultMailIngestSettings().DepositMaxByteCount),
@@ -231,6 +235,9 @@ type MailEraserArgs struct {
 	Journal SidecarStore
 	// Nil is real time.
 	Clock Clock
+	// The time now by our server's clock, false where none is known: what ShredTrash judges Clock by. Nil knows none,
+	// so ShredTrash refuses; no other erasure reads it.
+	ServerTime func() (time.Time, bool)
 	// Nil logs nothing.
 	Log Logger
 	// Nil takes DefaultMailEraseSettings.
@@ -249,8 +256,10 @@ type MailEraser struct {
 	purge     MailLocalPurge
 	progress  func(erasure *SidecarErasure)
 	clock     Clock
-	log       Logger
-	settings  *MailEraseSettings
+	// See MailEraserArgs.
+	serverTime func() (time.Time, bool)
+	log        Logger
+	settings   *MailEraseSettings
 	// A format-2 mailbox's index side (mail_erase_index.go): opened at its first use and kept, nil from indexOpen in
 	// a format-1 mailbox, and a nil indexOpen where the eraser was built over no EvsRepo. Under eraseLock.
 	indexOpen func(ctx context.Context) (*mailEraseIndex, error)
@@ -302,19 +311,20 @@ func newMailEraser(repoId Id, store mailEraseStore, deposits mailEraseDeposits, 
 		log = NewNoopLogger()
 	}
 	return &MailEraser{
-		repoId:    repoId,
-		sidecarId: args.SidecarId,
-		store:     store,
-		deposits:  deposits,
-		erased:    newMailErasedView(),
-		authority: args.Authority,
-		purge:     args.Purge,
-		progress:  args.Progress,
-		clock:     clockOrReal(args.Clock),
-		log:       log,
-		settings:  settings,
-		journal:   &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},
-		eraseLock: &sync.Mutex{},
+		repoId:     repoId,
+		sidecarId:  args.SidecarId,
+		store:      store,
+		deposits:   deposits,
+		erased:     newMailErasedView(),
+		authority:  args.Authority,
+		purge:      args.Purge,
+		progress:   args.Progress,
+		clock:      clockOrReal(args.Clock),
+		serverTime: args.ServerTime,
+		log:        log,
+		settings:   settings,
+		journal:    &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},
+		eraseLock:  &sync.Mutex{},
 	}
 }
 

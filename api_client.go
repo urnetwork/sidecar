@@ -258,6 +258,17 @@ func (self *SidecarApi) lastApiTime() (time.Time, time.Time) {
 	return self.apiDate, self.apiDateReceivedAt
 }
 
+// The time now by the api's clock: the newest accepted Date and the time since its receipt, false before the first. A
+// device whose clock is set after the receipt moves nothing here, since both of its readings carry Go's monotonic one.
+// That one may stop while the device sleeps, so after a sleep, until the next answer, this is early and never late.
+func (self *SidecarApi) serverTime() (time.Time, bool) {
+	date, receivedAt := self.lastApiTime()
+	if date.IsZero() {
+		return time.Time{}, false
+	}
+	return date.Add(max(self.now().Sub(receivedAt), 0)), true
+}
+
 // The api's clock by this device's and the newest offset: what a Retry-After given as a date is
 // read against.
 func (self *SidecarApi) apiNow() time.Time {
