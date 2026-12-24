@@ -520,7 +520,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 				alone = append(alone, branch.Oid)
 			}
 		}
-		if result.AloneCount, err = self.alone(alone, tagTips, remoteTips, hasRemote, *args.AloneSince); err != nil {
+		if result.AloneCount, err = self.alone(alone, tags, remoteTips, hasRemote, *args.AloneSince); err != nil {
 			return nil, err
 		}
 	}

@@ -404,6 +404,20 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 			commit(dir, "Tagged")
 			testGitShell(t, "", dir, "tag", "mine")
 		}},
+		{"the same with an older date on it", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Tagged")
+			testGitShell(t, "", dir, "tag", "mine")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"the same in a worktree of the clone", true, func(root string) {
+			dir, linked := clone(root, "app"), filepath.Join(root, "linked")
+			testGitShell(t, "", dir, "worktree", "add", "-q", "--detach", linked)
+			testGitShell(t, before, linked, "commit", "-q", "--allow-empty", "-m", "Tagged")
+			testGitShell(t, "", linked, "tag", "mine")
+			testGitShell(t, "", dir, "worktree", "remove", "--force", linked)
+		}},
 		{"the same after the clone stands on a branch again", true, func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")

@@ -98,36 +98,43 @@ func threadGitDirectoryAlone(ctx context.Context, path string, since int64, sett
 	} else if stash != nil {
 		own = append(own, *stash)
 	}
-	refs := map[string][]EvsGitOid{}
+	refs := map[string][]GitRef{}
 	for _, prefix := range []string{GitBranchPrefix, "refs/remotes/", GitTagPrefix} {
-		listed, err := scan.refs.List(prefix)
-		if err != nil {
+		if refs[prefix], err = scan.refs.List(prefix); err != nil {
 			return 0, err
 		}
-		refs[prefix] = threadRefOids(listed)
 	}
-	tags, err := scan.peelAll(refs[GitTagPrefix])
-	if err != nil {
-		return 0, err
-	}
-	remotes := refs["refs/remotes/"]
-	return scan.alone(append(own, refs[GitBranchPrefix]...), tags, remotes, 0 < len(remotes), since)
+	remotes := threadRefOids(refs["refs/remotes/"])
+	return scan.alone(append(own, threadRefOids(refs[GitBranchPrefix])...), refs[GitTagPrefix], remotes, 0 < len(remotes), since)
 }
 
 // How many commits own and tags name that no remote has, as far as was read here. A remote's tags stand beside a
-// clone's own and nothing tells them apart, so of a repository with a remote those count whose commit was made since the
-// folder was: a tag the remote had is older. The bundled git fetches none, so all of its are the clone's own.
-func (self *threadScan) alone(own []EvsGitOid, tags []EvsGitOid, remotes []EvsGitOid, hasRemote bool, since int64) (int, error) {
+// clone's own and nothing says which is which, so of a repository with a remote those count that stand in a file of their
+// own, as git writes each new one while a clone packs the remote's, and those whose commit was made since the folder
+// was. A remote's tag that a later fetch brought counts too, where no branch of the remote reaches it: the folder then
+// stays for the person to delete. The bundled git fetches none, so all of its are the clone's own.
+func (self *threadScan) alone(own []EvsGitOid, tags []GitRef, remotes []EvsGitOid, hasRemote bool, since int64) (int, error) {
 	own = slices.Clone(own)
 	_, err := self.fileSystem.Lstat(gitStateName)
 	every := err == nil || !hasRemote
 	for _, tag := range tags {
-		commit, err := self.commit(tag)
+		tips, err := self.peelAll([]EvsGitOid{tag.Oid})
 		if err != nil {
 			return 0, err
 		}
-		if every || commit.time == 0 || since <= commit.time {
-			own = append(own, tag)
+		_, err = self.fileSystem.Lstat(".git/" + tag.Name)
+		loose := err == nil
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return 0, err
+		}
+		for _, tip := range tips {
+			commit, err := self.commit(tip)
+			if err != nil {
+				return 0, err
+			}
+			if every || loose || commit.time == 0 || since <= commit.time {
+				own = append(own, tip)
+			}
 		}
 	}
 	if len(own) == 0 {
