@@ -40,8 +40,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -137,8 +139,8 @@ func mailSendAction(args *MailSendArgs, plan *mailSendPlan, settings *MailSendSe
 	io.WriteString(bodyHash, "\r\n")
 	io.WriteString(bodyHash, args.Text)
 	bodySha256 := bodyHash.Sum(nil)
-	if 0 < len(args.Files) {
-		bodySha256 = mailSendFilesDigest(args.Subject, args.Text, args.Files)
+	if args.InReplyTo != "" || 0 < len(args.References) || 0 < len(args.Files) {
+		bodySha256 = mailSendPartsDigest(args)
 	}
 	return NewCanonicalAction(&protocol.CanonicalAction{
 		Kind:       uint32(SidecarActionMail),
@@ -177,8 +179,44 @@ func (self *MailClient) mailSubmitAction(message BlobSource, plan *mailSendPlan)
 	})
 }
 
-// What an approver sees of the message: its subject, its files' line where it has any, a blank line and its text, cut at a rune within maxByteCount
-// bytes and then ending with mailSendPreviewCutMark where the mark fits.
+// What the action over a message with files or a reply's thread hashes. Its first byte, which no text of UTF-8 has, sets
+// it apart from every message without them, and one with files alone from one of a thread; each value's length goes before
+// it, and the references' count before them.
+func mailSendPartsDigest(args *MailSendArgs) []byte {
+	sum := sha256.New()
+	put := func(value []byte) {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(value)))
+		sum.Write(size[:])
+		sum.Write(value)
+	}
+	number := func(value int64) { put(binary.BigEndian.AppendUint64(nil, uint64(value))) }
+	threaded := args.InReplyTo != "" || 0 < len(args.References)
+	if threaded {
+		sum.Write([]byte{0xfe})
+	} else {
+		sum.Write([]byte{0xff})
+	}
+	put([]byte(args.Subject))
+	put([]byte(args.Text))
+	if threaded {
+		put([]byte(args.InReplyTo))
+		number(int64(len(args.References)))
+		for _, messageId := range args.References {
+			put([]byte(messageId))
+		}
+	}
+	for _, file := range args.Files {
+		put([]byte(file.Name))
+		put([]byte(file.Type))
+		number(file.ByteCount)
+		put(file.Sha256)
+	}
+	return sum.Sum(nil)
+}
+
+// What an approver sees of the message: its subject, its files' line where it has any, a blank line and its text, cut at
+// a rune within maxByteCount bytes and then ending with mailSendPreviewCutMark where the mark fits.
 func mailSendPreview(args *MailSendArgs, maxByteCount int) string {
 	preview := "Subject: " + args.Subject + "\n" + mailSendPreviewFiles(args.Files) + "\n" + args.Text
 	if len(preview) <= maxByteCount {
@@ -199,6 +237,18 @@ func mailSendPreview(args *MailSendArgs, maxByteCount int) string {
 func mailSendCopyArgs(args *MailSendArgs) *MailSendArgs {
 	copied := *args
 	copied.To, copied.Cc, copied.Bcc = slices.Clone(args.To), slices.Clone(args.Cc), slices.Clone(args.Bcc)
+	copied.References = slices.Clone(args.References)
+	copied.Files = nil
+	for _, file := range args.Files {
+		if file == nil {
+			// refused wherever it goes
+			copied.Files = append(copied.Files, nil)
+			continue
+		}
+		own := *file
+		own.Sha256 = bytes.Clone(file.Sha256)
+		copied.Files = append(copied.Files, &own)
+	}
 	return &copied
 }
 

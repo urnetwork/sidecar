@@ -24,7 +24,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -381,28 +380,6 @@ func (self *mailSendLineWriter) end() error {
 	self.column = 0
 	_, err := io.WriteString(self.out, "\r\n")
 	return err
-}
-
-// What the action over a message with files hashes: the first byte, which no text of UTF-8 has, sets it apart from
-// every message without files, and each value's length goes before it.
-func mailSendFilesDigest(subject string, text string, files []*MailDraftFile) []byte {
-	sum := sha256.New()
-	sum.Write([]byte{0xff})
-	put := func(value []byte) {
-		var size [8]byte
-		binary.BigEndian.PutUint64(size[:], uint64(len(value)))
-		sum.Write(size[:])
-		sum.Write(value)
-	}
-	put([]byte(subject))
-	put([]byte(text))
-	for _, file := range files {
-		put([]byte(file.Name))
-		put([]byte(file.Type))
-		put(binary.BigEndian.AppendUint64(nil, uint64(file.ByteCount)))
-		put(file.Sha256)
-	}
-	return sum.Sum(nil)
 }
 
 // The most bytes of the names an approver is shown, half of the preview.

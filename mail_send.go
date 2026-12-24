@@ -61,7 +61,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -162,12 +161,10 @@ func DefaultMailSendSettings() *MailSendSettings {
 	}
 }
 
-// Whether a header can name messageId, given without its brackets.
+// Whether a header can name messageId, given without its brackets: in ASCII, since a message goes out without SMTPUTF8.
 func (self *MailSendSettings) messageIdValid(messageId string) bool {
 	return len(messageId) <= self.MessageIdMaxByteCount && strings.Contains(messageId, "@") && !strings.ContainsAny(messageId, "<>") &&
-		utf8.ValidString(messageId) && !strings.ContainsFunc(messageId, func(character rune) bool {
-		return character <= ' ' || !unicode.IsPrint(character)
-	})
+		!strings.ContainsFunc(messageId, func(character rune) bool { return character <= ' ' || 0x7e < character })
 }
 
 // Whether every value is in range.

@@ -158,6 +158,62 @@ func TestMailSendActionCoversItsFiles(t *testing.T) {
 	}
 }
 
+// What an approver approves goes to that place in that thread: another id is another action, and no message without a
+// thread or files is one with.
+func TestMailSendActionCoversItsThread(t *testing.T) {
+	plan := &mailSendPlan{fromAddress: testMailSendFrom, recipients: []string{"a@outside.example"}}
+	sum := sha256.Sum256([]byte("a"))
+	seen := map[string]string{}
+	for name, args := range map[string]*MailSendArgs{
+		"no thread":           {},
+		"an answer":           {InReplyTo: "3@x.example"},
+		"another answer":      {InReplyTo: "4@x.example"},
+		"a thread":            {InReplyTo: "3@x.example", References: []string{"1@x.example", "2@x.example"}},
+		"one other reference": {InReplyTo: "3@x.example", References: []string{"1@x.example", "2@y.example"}},
+		"in another order":    {InReplyTo: "3@x.example", References: []string{"2@x.example", "1@x.example"}},
+		"one of them longer":  {InReplyTo: "3@x.example", References: []string{"1@x.example2@x.example"}},
+		"files":               {Files: []*MailDraftFile{{Name: "a", Type: "b/c", ByteCount: 1, Sha256: sum[:]}}},
+		"a thread and files":  {InReplyTo: "3@x.example", Files: []*MailDraftFile{{Name: "a", Type: "b/c", ByteCount: 1, Sha256: sum[:]}}},
+	} {
+		args.Subject, args.Text = "s", "t"
+		stored, err := mailSendAction(args, plan, DefaultMailSendSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := string(stored.Action.GetBodySha256())
+		if other, twice := seen[digest]; twice {
+			t.Errorf("%s is the action of %s", name, other)
+		}
+		seen[digest] = name
+	}
+}
+
+// What a send keeps of its draft is its own, whatever its caller does with its lists after.
+func TestMailSendCopyIsItsOwn(t *testing.T) {
+	args := &MailSendArgs{
+		To: []string{"a@x.example"}, References: []string{"1@x.example"}, InReplyTo: "2@x.example",
+		Files: []*MailDraftFile{{Name: "a.txt", Type: "text/plain", ByteCount: 1, Sha256: []byte{1}}},
+	}
+	copied := mailSendCopyArgs(args)
+	args.To[0], args.References[0], args.Files[0].Name, args.Files[0].Sha256[0] = "b@x.example", "3@x.example", "b.txt", 2
+	if copied.To[0] != "a@x.example" || copied.References[0] != "1@x.example" || copied.Files[0].Name != "a.txt" || copied.Files[0].Sha256[0] != 1 {
+		t.Errorf("the copy is now %+v with %+v", copied, copied.Files[0])
+	}
+}
+
+// A header names an id in ASCII alone: a message goes out without SMTPUTF8.
+func TestMailMessageIdValid(t *testing.T) {
+	settings := DefaultMailSendSettings()
+	for messageId, valid := range map[string]bool{
+		"a.b+c=d@x.example": true, "\"a\"@[192.0.2.1]": true, "a@\u00e9.example": false, "\u05d0@x.example": false, "a b@x.example": false,
+		"a@x.example\r\nBcc: b": false, "a\x7f@x.example": false, "none": false, "<a@x.example": false, strings.Repeat("a", 256) + "@": false,
+	} {
+		if settings.messageIdValid(messageId) != valid {
+			t.Errorf("%q is taken: %t", messageId, !valid)
+		}
+	}
+}
+
 // Past the bounds nothing is attached and nothing stays, and what goes out is what was attached or nothing.
 func TestMailDraftFileBounds(t *testing.T) {
 	world, parts, _ := newMailSendTestWorld(t)
