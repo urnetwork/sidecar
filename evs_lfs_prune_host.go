@@ -357,6 +357,11 @@ func (self *EvsLfsPruneHost) dueAt(plan *EvsLfsPruneHostPlan, repoId Id, pruned 
 	now := self.args.Clock.Now()
 	today := self.dayOf(now)
 	ended := max(pruned.record.Day, pruned.absentDay)
+	if today+1 < ended {
+		// a record begun while this device's clock was far ahead: no run ends on such a clock, so none is known. A day
+		// ahead is a clock set back a little over midnight, whose run stands
+		ended = today - 1
+	}
 	at := now
 	if today-1 <= ended {
 		at = time.UnixMilli((ended + 1) * self.settings.Period.Milliseconds()).Add(start)
