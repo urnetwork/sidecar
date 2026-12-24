@@ -1,5 +1,6 @@
 {
   "v": 1,
+  "canary": "25d1e53b-9c53-434d-ab85-e438d62842f7",
   "requests": [
     {
       "id": "mail-3",

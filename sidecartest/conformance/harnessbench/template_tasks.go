@@ -1,5 +1,5 @@
 // The held-out template tasks of DESIGN-COMPUTE §41.20. Their snapshots,
-// oracle patches and checking scripts stay in the bench's private repository.
+// oracle patches and checking scripts go in this repository's bench/ (owner decision 1137).
 package harnessbench
 
 // Each template gets a repair and a trap. Neither changes the ordinary
