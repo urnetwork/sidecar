@@ -14,6 +14,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/docopt/docopt-go"
 )
@@ -57,7 +58,14 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		return err
 	}
-	enrolled, err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network})
+	params := &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network}
+	if invite != nil {
+		params.Anchor = invite.anchor()
+	}
+	enrolled, err := enrollThroughDaemon(ctx, cli, params)
+	if invite != nil && isUrInviteOfAnotherNetwork(err) {
+		return fmt.Errorf("%w. Tell the person who invited you", errUrInviteNetwork)
+	}
 	if err != nil {
 		return err
 	}

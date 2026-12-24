@@ -193,6 +193,15 @@ type urEnrollParams struct {
 	Replace        bool   `json:"replace,omitempty"`
 	DeclaresEgress bool   `json:"declares_egress,omitempty"`
 	Network        string `json:"network,omitempty"`
+	// What an invite's link vouches for, which the network's log has to chain to.
+	Anchor *urEnrollAnchor `json:"anchor,omitempty"`
+}
+
+// sidecar.SidecarEnrollAnchor over the control socket.
+type urEnrollAnchor struct {
+	GenesisSha256 []byte `json:"genesis_sha256"`
+	HeadVersion   uint64 `json:"head_version"`
+	HeadChain     []byte `json:"head_chain"`
 }
 
 // A network-scoped call's params: the network argument, empty for .ur's or the only one (§5.8).
@@ -832,6 +841,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
 					FirstEphemeral: call.UnderHarness(ctx),
+				}
+				if anchor := params.Anchor; anchor != nil {
+					credential.Anchor = &sidecar.SidecarEnrollAnchor{GenesisSha256: anchor.GenesisSha256, HeadVersion: anchor.HeadVersion, HeadChain: anchor.HeadChain}
 				}
 				params.AuthKey = ""
 				reply, err := target.enroll(ctx, credential, params.Network)
