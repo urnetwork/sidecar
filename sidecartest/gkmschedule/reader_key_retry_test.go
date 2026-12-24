@@ -295,11 +295,15 @@ func TestLateAskOfANewerGenerationIsAskedAgainAfterItsOwnInterval(t *testing.T) 
 		}
 		return key
 	}
-	// asks for the newest generation, and hears no answer
+	// asks for the newest generation, and hears no answer. A sync of a group the reader follows already ends well though
+	// its newest key is missing.
 	ask := func(after uint64) *FsKeysHint {
 		t.Helper()
-		if err := reader.Client.SyncRepo(world.Ctx, world.RepoId); err == nil {
-			t.Fatal("the reader synced a key before any delivery")
+		if err := reader.Client.SyncRepo(world.Ctx, world.RepoId); err != nil && !errors.Is(err, sidecar.ErrGkmKeyMissing) {
+			t.Fatal(err)
+		}
+		if held, _ := reader.Client.RepoKeyHeld(world.RepoId); held {
+			t.Fatal("the reader holds a key no holder delivered")
 		}
 		return world.AwaitHint(pending.granter, wrapPendingFor(world, reader, after))
 	}
