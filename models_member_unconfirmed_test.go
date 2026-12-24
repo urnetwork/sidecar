@@ -363,7 +363,7 @@ func TestMemberInstructionsOfARemovedDeviceAreOnlyShown(t *testing.T) {
 		entry.SidecarId == nil || *entry.SidecarId != world.phone {
 		t.Fatalf("%+v, %+v", instructions, instructions.Unconfirmed)
 	}
-	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk)); err != nil {
+	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk, world.store.turnsApprovalsOn)); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(world.vault.versions[len(world.vault.versions)-1].data), "at once") {

@@ -100,7 +100,7 @@ func TestMemberEgressWaitsBetweenTwoWays(t *testing.T) {
 		}
 	}
 	wantOpen("after the removal")
-	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk)); err != nil {
+	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk, world.store.turnsApprovalsOn)); err != nil {
 		t.Fatal(err)
 	}
 	world.store = world.storeOf(t, world.laptop)
@@ -141,7 +141,7 @@ func TestMemberSettingsNameWhatIsNotUsedAnyMore(t *testing.T) {
 	if read.unconfirmed("models.default") != nil || read.unconfirmed("models.tee_only") == nil {
 		t.Errorf("to confirm: %v", testMemberUnconfirmedNames(read))
 	}
-	written, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk))
+	written, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk, world.store.turnsApprovalsOn))
 	if err != nil || len(written.NotUsed) != 0 {
 		t.Fatalf("after a write: %+v, %v", written.NotUsed, err)
 	}
