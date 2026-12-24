@@ -521,10 +521,56 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 	return items, nil
 }
 
+// Asks again about the device that pending, a statement about to be dropped, would have admitted: the item this person
+// approved opens again, and the event of a device that waits goes out, since no entry will come of what they signed and
+// nobody waits on the post that says so. Nothing for a statement that admits no device, for an item still open, whose
+// decision answers the refusal itself, for a browser's, which is its own flow's, and for a device the log admits by
+// another's signature.
+func (self *Sidecar) reopenRefusedAdmission(pending *sidecarPendingStatement) error {
+	admit := pending.admission()
+	if admit == nil {
+		return nil
+	}
+	sidecarId, err := IdFromBytes(admit.GetSidecarId())
+	if err != nil {
+		return nil
+	}
+	if authority := self.authority(); authority != nil {
+		if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil && !configRowPaired(admission.Row) {
+			return nil
+		}
+	}
+	itemId, err := func() (*Id, error) {
+		self.alarms.stateLock.Lock()
+		defer self.alarms.stateLock.Unlock()
+		record, err := self.loadAlarmRecord()
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range record.Items {
+			if item.Kind == SidecarApprovalAdmission && item.Decided && item.Decision == SidecarDecisionApprove && item.Browser == nil &&
+				item.SidecarId != nil && *item.SidecarId == sidecarId && bytes.Equal(item.IdentityPublicKey, admit.GetIdentityPublicKey()) {
+				item.Decided = false
+				item.Decision = ""
+				itemId := item.ItemId
+				return &itemId, self.persistAlarmRecord(record)
+			}
+		}
+		return nil, nil
+	}()
+	if err != nil || itemId == nil {
+		return err
+	}
+	self.log.Infof("[identity]the admission of %s was refused or lapsed before it landed, and waits for a decision again", sidecarId)
+	self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: itemId})
+	return nil
+}
+
 // Decides one open item: decision is one the item's kind takes and this device may make, origin a person's
 // confirmation, never MCP, a hook or an unconfirmed control call (D-CORE-13), and check the presence check a covered
 // act runs. The item closes once its decision's statement is signed and kept, or at once for a dismissal; a post whose
-// answer was lost answers ErrSidecarActPending, its statement going again with the same bytes (identity_pending.go).
+// answer was lost answers ErrSidecarActPending, its statement going again with the same bytes (identity_pending.go). An
+// approved device whose statement is then refused or lapses is asked about again (reopenRefusedAdmission).
 func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
