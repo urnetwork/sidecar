@@ -250,6 +250,10 @@ type ConfigWriterArgs struct {
 	// stands, which the follower's writers take (WithBridgeBlock). Nil does neither: no writer runs on the ios_extension
 	// legs, which link no block draw, and a network's block then waits for a writer that has one.
 	BridgeBlock ConfigBridgeBlock
+	// Asked before each plan of a base at the state it is planned at, an error holding the base: §11.13.1's vouch row
+	// has none pass an EvsMoved a device that is gone signed, before another signs it again. own is true for a base the
+	// fold loop publishes with nobody asking. Nil holds none.
+	BeforeBase func(ctx context.Context, state *ConfigState, own bool) error
 }
 
 // One device's config writer.
@@ -418,7 +422,8 @@ func (self *ConfigWriter) publishWhereNeeded(ctx context.Context, request *confi
 			if err := self.args.Client.CatchUp(ctx); err != nil {
 				return nil, err
 			}
-		case errors.As(err, &transient) && transient.RefusesNothing(), errors.Is(err, ErrGkmWait), errors.Is(err, ErrGkmAuthAhead):
+		case errors.As(err, &transient) && transient.RefusesNothing(), errors.Is(err, ErrGkmWait), errors.Is(err, ErrGkmAuthAhead),
+			errors.Is(err, ErrConfigBaseMovedOwed):
 			last = err
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -472,6 +477,8 @@ type configWriterRequest struct {
 	// the first plan folds only where the network's mail waits for its indexers' rules (FoldForMailIndexers), answering
 	// ErrConfigWriterNothing otherwise
 	mailIndexersOnly bool
+	// the writer's own loop asks, with nobody waiting for the base (ConfigWriterArgs.BeforeBase)
+	own bool
 }
 
 // One publish (DESIGN-DETAILS 5.2.4's WriterPublishBase), planned and signed at each new tip up to PublishAttemptCount
@@ -498,6 +505,11 @@ func (self *ConfigWriter) publishRequest(ctx context.Context, request *configWri
 	// one attempt, which leaves plan and request as they were where its plan fails: a confirmed save whose push landed
 	// keeps requiring that push's head when it plans again (plan's expected rule), and an edit or a block is made once
 	attempt := func() (*bridge.AuthPin, error) {
+		if state := self.args.Client.State(); state != nil && self.args.BeforeBase != nil {
+			if err := self.args.BeforeBase(ctx, state, request.own); err != nil {
+				return nil, err
+			}
+		}
 		next, err := self.plan(ctx, plan, request)
 		if err != nil {
 			return nil, err
@@ -509,7 +521,7 @@ func (self *ConfigWriter) publishRequest(ctx context.Context, request *configWri
 			return next.landed, nil
 		}
 		// the head the first plan saved holds its edit and its block, pushed or found there, never made again
-		plan, request = next, &configWriterRequest{fold: request.fold, expected: request.expected}
+		plan, request = next, &configWriterRequest{fold: request.fold, expected: request.expected, own: request.own}
 		signedHeader, err := self.signBase(plan)
 		if err != nil {
 			return nil, err
@@ -981,7 +993,7 @@ func (self *ConfigWriter) run() {
 func (self *ConfigWriter) publishWithTimeout(fold bool) {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.PublishTimeout)
 	defer cancel()
-	if _, err := self.PublishBase(ctx, fold); err != nil && self.ctx.Err() == nil {
+	if _, err := self.publishRequest(ctx, &configWriterRequest{fold: fold, own: true}); err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[config]%s a base did not land: %v", self.args.Client.NetworkId(), err)
 	}
 }

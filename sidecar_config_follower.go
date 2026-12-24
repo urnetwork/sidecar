@@ -1169,6 +1169,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
+			BeforeBase:  self.sidecar.movedAgainBeforeBase,
 		}
 		// a writer folds the bridge ledger where the readers of its heads check that fold, which the follower's own judge
 		// does not (BridgeBodyJudge.ReadHead); until then the rules stay above the fold (ConfigWriter.bridgeFold)
