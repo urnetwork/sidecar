@@ -494,7 +494,7 @@ func (self *evsMirrorCache) excludesLegacyDrop(
 	if head == nil || head.Gap || len(cached.reseedId) == 0 || cached.commitVersion == 0 || cached.commitVersion > head.Version {
 		return false, nil
 	}
-	mirror, err := NewEvsMirror(client, head.RepoId, nil)
+	mirror, err := openEvsMirror(client, head.RepoId, nil)
 	if err != nil {
 		return false, err
 	}
@@ -714,7 +714,7 @@ func (self *evsMirrorCache) upgradeCacheCancel(
 		old.Source != cached.store || !bytes.Equal(old.ReseedId, cached.reseedId)) {
 		return nil, nil
 	}
-	mirror, err := NewEvsMirror(client, repoId, nil)
+	mirror, err := openEvsMirror(client, repoId, nil)
 	if err != nil {
 		return nil, err
 	}

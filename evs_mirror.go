@@ -142,6 +142,17 @@ type EvsMirror struct {
 // The full mirror of repoId on this client's store. settings nil takes the defaults. Nothing is read or written until
 // a sync.
 func NewEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*EvsMirror, error) {
+	mirror, err := openEvsMirror(client, repoId, settings)
+	if err != nil {
+		return nil, err
+	}
+	mirror.store.keepFull()
+	return mirror, nil
+}
+
+// A mirror over what this client's store happens to hold of repoId, to read held statements and records through. The
+// store stays the kind it is: a cache goes on evicting, and loses what a proved drop lists.
+func openEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*EvsMirror, error) {
 	if settings == nil {
 		settings = DefaultEvsMirrorSettings()
 	}
@@ -155,7 +166,6 @@ func NewEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*E
 	if err != nil {
 		return nil, err
 	}
-	store.keepFull()
 	return &EvsMirror{client: client, repoId: repoId, store: store, settings: settings}, nil
 }
 
