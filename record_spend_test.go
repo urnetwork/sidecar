@@ -770,11 +770,20 @@ func (self *testSpendNet) channelDecisions(action *StoredCanonicalAction, presen
 // evidenceDefault as each base's rows carry it, so the daemon's state, a gate's rows-only state and a full reader that
 // recompiled the base give one verdict (D-MCP-12). Under the default document every channel spends a dns write at
 // POST /dns/records' check and approves a bridge_expose route at a reader; under one narrowed to device a harness and
-// a presence decision are refused at each, with the evidence code, and a device decision still passes.
+// a presence decision are refused at each, with the evidence code, and a device decision still passes. A passkey and a
+// key of the phone's own chip are one channel to the document, and every verifier's row says which of the two it is.
 func TestSpendEvidenceDefaultIsTheRowsAtEveryVerifier(t *testing.T) {
+	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256} {
+		t.Run(alg.String(), func(t *testing.T) {
+			testSpendEvidenceDefaultIsTheRows(t, alg)
+		})
+	}
+}
+
+func testSpendEvidenceDefaultIsTheRows(t *testing.T, alg bridge.KeyAlg) {
 	net := newTestSpendNet(t)
 	net.log.settings.AclSpendCheck = NewSpendCheck(nil)
-	presenceKey := newTestPresenceKey(t, "spend default presence", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	presenceKey := newTestPresenceKey(t, "spend default presence", alg)
 	net.registerPresenceKey(net.phone, presenceKey)
 	compiling := net.compilingReader(testConfigHead(t, net.testConfigNet))
 	compiling.log.settings.AclSpendCheck = NewSpendCheck(nil)
@@ -814,6 +823,9 @@ func TestSpendEvidenceDefaultIsTheRowsAtEveryVerifier(t *testing.T) {
 			spendState, err := NewConfigSpendState(verifier.state, false)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if got := spendState.PresenceKey(presenceKey.keyId, net.member).GetAlg(); got != alg {
+				t.Errorf("%s, %s: the presence key's row says %s, want %s", name, verifier.name, got, alg)
 			}
 			for _, channel := range spendAllChannels {
 				refusal := SpendRefusalEvidence
