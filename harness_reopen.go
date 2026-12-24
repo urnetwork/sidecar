@@ -600,6 +600,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		model:        resolution.Name,
 		strength:     strength,
 		controls:     controls,
+		personal:     harnessRecordedPersonal(path),
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,

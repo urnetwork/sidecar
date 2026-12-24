@@ -39,6 +39,8 @@ type InferModelsFilter struct {
 	Tee bool `json:"tee,omitempty"`
 	// One provider's models, and local ones; empty for every provider.
 	Provider string `json:"provider,omitempty"`
+	// With the person's own tuned settings beside the release's, which takes a read of their vault.
+	Tuned bool `json:"tuned,omitempty"`
 }
 
 // A local model's file on this device, for the list.
@@ -94,6 +96,8 @@ type InferModelsEntry struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// The person's own settings over them (§55.6), and why they don't count where they don't. Only where the filter asks.
+	Tuned *HarnessTunedView `json:"tuned,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
 	Measured   bool   `json:"measured"`
 	MeasuredOn string `json:"measured_on,omitempty"`
@@ -336,6 +340,9 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	self.publishInferModelsTEE(catalog, filter, listing)
 	self.appendGooglePlanModels(ctx, filter, listing)
 	self.appendAttachedModels(ctx, filter, listing)
+	if filter != nil && filter.Tuned {
+		self.addHarnessTuned(ctx, catalog, listing)
+	}
 	if filter != nil && filter.Task != "" {
 		table, err := self.pickerTable()
 		if err != nil {
