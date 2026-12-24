@@ -250,6 +250,21 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 	return nil
 }
 
+// The model is about to be called with the whole conversation. A run that paused before such a call, and that a prompt overtook, has nothing
+// left to do then: going on with it would ask the model once more after its answer.
+func (self *harnessAgent) overtakePause() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	paused := self.paused
+	if paused == nil || paused.message != nil || len(paused.remaining) != 0 || paused.recoveredQuestion != nil {
+		return
+	}
+	if paused.foreground != nil {
+		close(paused.foreground)
+	}
+	self.paused = nil
+}
+
 // Emits agent_end and agent_settled with the run's end, keeping the run's last assistant message and stop reason for
 // agent_wait (harness_launch.go).
 func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMessage, end *harnessRunEnd) {
@@ -516,6 +531,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					}
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
+				self.overtakePause()
 				turnCount += 1
 				if err := self.tellWorkspace(ctx, newMessages); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
