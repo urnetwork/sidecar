@@ -105,8 +105,25 @@ func evsChangesWalk(changes []*EvsCheckedChange) evsChangeWalk {
 
 // pushContent's record and checks, its changes walked rather than held (evsPushContent), which the caller closes.
 func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
+	return self.pushContentWalkedOf(ctx, head, statement, false)
+}
+
+// The sealed metadata of a push's checked record, for a reader of nothing else in it: a push in parts' changes stay on
+// disk, never walked (owner decision 815). The statement signs its hash beside the changes', so an entry version evs
+// withholds after a drop (EvsCheckedChange.Elided) says nothing against it.
+func (self *EvsRepo) pushSealedMetadata(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) ([]byte, error) {
+	content, err := self.pushContentWalkedOf(ctx, head, statement, true)
+	if err != nil {
+		return nil, err
+	}
+	defer content.Close()
+	return bytes.Clone(content.Payload.SealedMetadata), nil
+}
+
+// pushContentWalked, elides as pushContentOf's.
+func (self *EvsRepo) pushContentWalkedOf(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, elides bool) (*evsPushContent, error) {
 	if statement.Statement.Push.GetPartCount() == 0 {
-		payload, err := self.pushPayload(ctx, head, statement)
+		payload, err := self.pushPayloadOf(ctx, head, statement, elides)
 		if err != nil {
 			return nil, err
 		}
@@ -115,7 +132,7 @@ func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHea
 	// the read's blobs and the changes' share one budget (owner decision 815)
 	budget := self.client.newBlobBudget()
 	spool := newEvsChangeSpool(self.client.args.Store, budget)
-	payload, err := self.pushPartsWithin(ctx, head, statement, spool, budget, false)
+	payload, err := self.pushPartsWithin(ctx, head, statement, spool, budget, elides)
 	if err != nil {
 		spool.close()
 		return nil, err

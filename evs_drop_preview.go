@@ -695,13 +695,14 @@ func (self *EvsRepo) dropStatement(ctx context.Context, head *EvsVerifiedHead, s
 
 // The DROP body a drop table's status names: the statement dropStatement finds at its version, then its push's
 // record, read by that statement's push id and version and checked against it, a push in parts read whole
-// (pushContent). The body must be a drop's, action 1, of the status's drop id, else ErrEvsDropNotPending.
+// (pushContentOf): the body has its own signed hash, so the kept head beside it, which evs withholds once a later drop
+// of the path lists it, is not needed. The body must be a drop's, action 1, of the status's drop id, else ErrEvsDropNotPending.
 func (self *EvsRepo) dropBody(ctx context.Context, head *EvsVerifiedHead, status *protocol.EvsDropStatus) (*protocol.EvsDropHistory, error) {
 	statement, err := self.dropStatement(ctx, head, status)
 	if err != nil {
 		return nil, err
 	}
-	payload, err := self.pushContent(ctx, head, statement)
+	payload, err := self.pushContentOf(ctx, head, statement, true)
 	if err != nil {
 		return nil, err
 	}

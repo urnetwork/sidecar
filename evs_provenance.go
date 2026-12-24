@@ -241,7 +241,7 @@ func (self *EvsRepo) Provenance(ctx context.Context, args *EvsReadArgs) (*EvsPus
 		commitVersion = verified.Removal.GetRemovalVersion()
 	}
 	statement := &EvsVerifiedStatement{Version: commitVersion, Statement: verified.Statement}
-	payload, err := self.pushContent(ctx, result.head, statement)
+	sealed, err := self.pushSealedMetadata(ctx, result.head, statement)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func (self *EvsRepo) Provenance(ctx context.Context, args *EvsReadArgs) (*EvsPus
 	if err != nil {
 		return nil, err
 	}
-	metadata, err := EvsOpenMetadata(manifest, payload.SealedMetadata)
+	metadata, err := EvsOpenMetadata(manifest, sealed)
 	if err != nil {
 		self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, "", evsSignerOf(verified.Statement.Bytes))
 		return nil, err

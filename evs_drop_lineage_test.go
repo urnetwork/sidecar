@@ -384,6 +384,30 @@ func TestEvsDropsListsTheTable(t *testing.T) {
 	}
 }
 
+// A path dropped twice is named by both its drops: evs withholds the kept head in the first DROP's own record once the
+// second ran, and the body beside it says what the drop took.
+func TestEvsDropsNamesThePathOfAnEarlierDrop(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	statuses := []*protocol.EvsDropStatus{}
+	for _, version := range []string{"1", "2"} {
+		writer.writeBeside(t, 0, map[string]string{"notes.md": "notes " + version})
+		statuses = append(statuses, writer.dropStatus(writer.drop(t, server, "notes.md", true), protocol.EvsDropState_EVS_DROP_DONE))
+	}
+	writer.world.elides(t, "notes.md", writer.newest("notes.md"))
+	server.stateLock.Lock()
+	server.drops = statuses
+	server.stateLock.Unlock()
+	drops, err := writer.repo.Drops(t.Context(), &EvsDropsArgs{KnownPaths: []string{"notes.md"}})
+	if err != nil || len(drops) != 2 {
+		t.Fatalf("drops %+v %v", drops, err)
+	}
+	for i, drop := range drops {
+		if len(drop.Paths) != 1 || drop.Paths[0] != "notes.md" {
+			t.Errorf("drop %d names %q", i+1, drop.Paths)
+		}
+	}
+}
+
 // A writer of a world under prefix rules (evs_prefix_repair_test.go's) whose client reaches the drop routes too: the
 // world's admin, held to nothing, beside a second writer held to agents/build whose writes outside it are breaches.
 func newEvsPrefixDropTest(t *testing.T) (*evsPrefixWriterTest, *evsTestDropServer) {

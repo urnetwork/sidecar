@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1970,4 +1971,50 @@ func TestIndexRewriteDroppedBetweenItsCutAndRewriteIsCutAgain(t *testing.T) {
 	}
 	world.evs.sweep(t, late)
 	world.evs.sweep(t, world.listed(t))
+}
+
+// The index's retained files are still listed after a path was dropped twice: the first DROP's push rewrote index files
+// beside the path's kept head, which evs withholds once the second ran, and an erasure lists them from that push's
+// record. An index file's own entry withheld fails the list, so an erasure never passes one over.
+func TestRetainedIndexFilesPastAPathDroppedTwice(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	writer.server.indexEpochs = true
+	writer.test.client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
+		for _, planned := range plan.Paths {
+			writer.server.know(planned.Path)
+		}
+		return nil
+	})
+	defer writer.test.client.SetWritePlanHook(nil)
+	evsTestDropHistory(t, writer, server, "a.txt", 500, 2)
+	key := testIndexDropEvsKey(t, writer, "a.txt")
+	testDropLimitIndexPush(t, writer, testIndexDropLive(key, 1, testIndexDropKeys(1)))
+	defer testIndexDropEvsRewriter(t, writer, true).Install()()
+	if first := writer.drop(t, server, "a.txt", true); !first.Pushes[0].IndexRewritten {
+		t.Fatal("the drop rewrote no index file")
+	}
+	writer.writeBeside(t, 0, map[string]string{"a.txt": "after the first drop"})
+	writer.drop(t, server, "a.txt", true)
+	retained := func() (map[string]map[uint64]bool, error) {
+		head, err := writer.repo.pinnedHead(t.Context(), writer.world.refId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return newIndexEvsStore(writer.repo, nil, false).retainedFileWrites(t.Context(), head)
+	}
+	before, err := retained()
+	if err != nil || len(before) == 0 {
+		t.Fatalf("%d retained index files, %v", len(before), err)
+	}
+	writer.world.elides(t, "a.txt", writer.newest("a.txt"))
+	if after, err := retained(); err != nil || !reflect.DeepEqual(before, after) {
+		t.Errorf("%d retained index files after evs withheld the dropped versions, %d before, %v", len(after), len(before), err)
+	}
+	for path := range before {
+		writer.world.elides(t, path, writer.newest(path)+1)
+		break
+	}
+	if _, err := retained(); !errors.Is(err, ErrEvsEntryRefused) {
+		t.Errorf("a withheld index file's entry: %v", err)
+	}
 }
