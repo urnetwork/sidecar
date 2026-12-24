@@ -2,8 +2,10 @@
 
 // The cloud wizard's control methods (STORAGE-814 T65; D-SDK-38's engine half; FS-143, FS-144): what ur and a
 // remote-mode app call on the daemon to plan, create and manage a stack in the person's own cloud (cloud_wizard.go).
-// cloud.clouds, cloud.plan, cloud.stacks and cloud.status read. cloud.sign_in_begin, cloud.projects (the places the sign-in lets the
-// stack go, QD-1857) and cloud.sign_in_end run only from control;
+// cloud.clouds, cloud.plan, cloud.stacks and cloud.status read. cloud.sign_in runs a desktop app's sign-in here
+// (daemon_cloud_sign_in.go). cloud.sign_in_begin, cloud.projects (the places the sign-in lets the stack go, QD-1857) and
+// cloud.sign_in_end are its steps for an app that takes the cloud's answer itself. All four are the person's, from
+// control, and refused to an agent's session, a container and a harness's processes;
 // cloud.create, cloud.start, cloud.stop, cloud.resize, cloud.delete and cloud.share are Confirm methods, the person's
 // acts. cloud.regions and cloud.enclave_offers compare prices when the person asks (daemon_cloud_offers.go). Every one
 // is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
@@ -189,6 +191,7 @@ func daemonCloudCreateMethod(backends *DaemonCloudBackends) *DaemonMethod {
 
 // The cloud methods over backends.
 func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
+	picks := newDaemonCloudPicks()
 	return append(daemonCloudComparisonMethods(backends), []*DaemonMethod{
 		daemonCloudMethod(DaemonMethodCloudClouds, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Clouds(), nil
@@ -202,14 +205,15 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudStacks, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Stacks(ctx)
 		}),
-		daemonCloudMethod(DaemonMethodCloudSignInBegin, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudSignInBeginParams) (any, error) {
+		daemonCloudSignInMethod(backends, picks),
+		daemonCloudSignInStepMethod(DaemonMethodCloudSignInBegin, backends, func(ctx context.Context, call *DaemonCall, wizard *CloudWizard, params *DaemonCloudSignInBeginParams) (any, error) {
 			return wizard.SignInBegin(ctx, &params.CloudSignInBeginArgs)
 		}),
-		daemonCloudMethod(DaemonMethodCloudSignInEnd, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudSignInEndParams) (any, error) {
-			return wizard.SignInEnd(ctx, params.SignInId, params.Answer)
+		daemonCloudSignInStepMethod(DaemonMethodCloudSignInEnd, backends, func(ctx context.Context, call *DaemonCall, wizard *CloudWizard, params *DaemonCloudSignInEndParams) (any, error) {
+			return daemonCloudSignInEnd(ctx, picks, call, wizard, params)
 		}),
-		daemonCloudMethod(DaemonMethodCloudProjects, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudProjectsParams) (any, error) {
-			return wizard.SignInProjects(ctx, params.SignInId, params.RedirectUrl)
+		daemonCloudSignInStepMethod(DaemonMethodCloudProjects, backends, func(ctx context.Context, call *DaemonCall, wizard *CloudWizard, params *DaemonCloudProjectsParams) (any, error) {
+			return daemonCloudSignInProjects(ctx, picks, call, wizard, params)
 		}),
 		daemonCloudCreateMethod(backends),
 		daemonCloudMethod(DaemonMethodCloudStart, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {

@@ -730,3 +730,47 @@ func TestForwardingWitnessCarriesThePinAndAFork(t *testing.T) {
 		t.Fatalf("a fork: %+v %v", witness, err)
 	}
 }
+
+// A config whose start refused its base, with no state of its own or with one from before.
+type testForwardingRefusedConfig struct {
+	testForwardingConfig
+	hasState bool
+	fork     *ConfigForkError
+}
+
+func (self testForwardingRefusedConfig) State() *ConfigState {
+	if !self.hasState {
+		return nil
+	}
+	return self.testForwardingConfig.State()
+}
+
+func (self testForwardingRefusedConfig) Fork() *ConfigForkError { return self.fork }
+
+// A refusal at the start reaches the component although the app verified nothing: the fork, and which base it was. A fork
+// of another kind names none, and with neither a state nor a fork there is no witness.
+func TestForwardingWitnessNamesTheRefusedBase(t *testing.T) {
+	world := newTestForwardingWorld(t)
+	witness := func(hasState bool, fork *ConfigForkError) (*ForwardingWitness, error) {
+		config := testForwardingConfig{testBridgeFileConfig: testBridgeFileConfig{net: world.net}}
+		remove := world.sidecar.InstallForwardingSetup(&ForwardingSetupSources{
+			Config: testForwardingRefusedConfig{testForwardingConfig: config, hasState: hasState, fork: fork}, Store: world.store,
+		})
+		defer remove()
+		return world.sidecar.ForwardingWitness(world.networkId())
+	}
+	refused := &ConfigForkError{N: 7, RemoteChain: sha256.Sum256([]byte("the refused base")), RefusedBase: true}
+	pin := &bridge.AuthPin{Version: 7, Chain: refused.RemoteChain[:]}
+	if got, err := witness(false, refused); err != nil || !got.Fork || got.Pin.GetVersion() != 0 || !proto.Equal(got.Refused, pin) {
+		t.Errorf("with no state: %+v %v", got, err)
+	}
+	if got, err := witness(true, refused); err != nil || !got.Fork || got.Pin.GetVersion() == 0 || !proto.Equal(got.Refused, pin) {
+		t.Errorf("with a state: %+v %v", got, err)
+	}
+	if got, err := witness(true, &ConfigForkError{N: 7}); err != nil || !got.Fork || got.Refused != nil {
+		t.Errorf("a second log: %+v %v", got, err)
+	}
+	if got, err := witness(false, nil); !errors.Is(err, ErrForwardingSetupUnavailable) {
+		t.Errorf("neither: %+v %v", got, err)
+	}
+}

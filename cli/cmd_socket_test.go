@@ -32,7 +32,7 @@ func (self *testUrSocketDaemon) method(name string, answer func(params json.RawM
 		Confirm: rule.Confirms(),
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
-			self.params = append(self.params, call.Params)
+			self.params = append(self.params, append(json.RawMessage{}, call.Params...))
 			self.stateLock.Unlock()
 			return answer(call.Params)
 		},

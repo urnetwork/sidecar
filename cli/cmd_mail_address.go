@@ -55,8 +55,8 @@ func runUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	return errors.New("ur mail address takes add, ls or rm")
 }
 
-// Turns the network's mail on where it is off.
-func enableUrMail(ctx context.Context, cli *urCli, network string) error {
+// Turns the network's mail on where it is off, asking the person what turnOnUrMail asks with ask.
+func enableUrMail(ctx context.Context, cli *urCli, network string, ask bool) error {
 	status := &urMailStatusReply{}
 	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, status); err != nil {
 		return err
@@ -64,7 +64,7 @@ func enableUrMail(ctx context.Context, cli *urCli, network string) error {
 	if status.Enabled {
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, true, &urMailEnableReply{}); err != nil {
+	if err := turnOnUrMail(ctx, cli, network, ask); err != nil {
 		return err
 	}
 	fmt.Fprintf(cli.stderr, "mail is on for the network\n")
@@ -73,7 +73,8 @@ func enableUrMail(ctx context.Context, cli *urCli, network string) error {
 
 func addUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
-	if err := enableUrMail(ctx, cli, network); err != nil {
+	// a program reads --json, and asks nobody
+	if err := enableUrMail(ctx, cli, network, !urOptionBool(options, "--json")); err != nil {
 		return err
 	}
 	params := &urIdParams{Network: network, Name: urOptionString(options, "<name>")}

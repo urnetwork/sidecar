@@ -68,6 +68,11 @@ func (self *Sidecar) GatewayBalance(ctx context.Context, agentId Id, caps *Harne
 	return NewComputeTools(self).BalanceAnswer(ctx, agentId, caps)
 }
 
+// ctx for a catalog with the personal plans and keys that the caller's program was turned on for, and no other's.
+func (self *GatewayCaller) personalCatalog(ctx context.Context) context.Context {
+	return context.WithValue(context.WithValue(ctx, planCatalogGrantKey{}, self.allowsPlan), providerKeyCatalogGrantKey{}, self.allowsKey)
+}
+
 // The caller's network's catalog, or the 503 that answers its absence.
 func (self *GatewayFronts) callerCatalog(ctx context.Context, caller *GatewayCaller) (*InferCatalog, *gatewayError) {
 	network, ok := caller.Network.(GatewayFrontNetwork)
@@ -78,13 +83,19 @@ func (self *GatewayFronts) callerCatalog(ctx context.Context, caller *GatewayCal
 	if err != nil {
 		return nil, gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the network's router is not available now")
 	}
-	catalog, err := router.Catalog(context.WithValue(ctx, planCatalogGrantKey{}, caller.allowsPlan))
+	catalog, err := router.Catalog(caller.personalCatalog(ctx))
 	if err != nil {
 		return nil, gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the catalog does not read now")
 	}
 	return catalog.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
 		if entry.Kind == InferCatalogKindPlan && !caller.allowsPlan(entry.Provider) {
 			return nil
+		}
+		if entry.Kind == InferCatalogKindKey {
+			if !caller.namesKey(entry.Provider) {
+				return nil
+			}
+			return gatewayKeyRow(entry)
 		}
 		return entry
 	}), nil

@@ -34,6 +34,7 @@ var (
 type HarnessInstructions struct {
 	ChangedAt    time.Time `json:"changed_at,omitzero"`
 	mentors      *harnessMentorSettings
+	tuned        map[string]*HarnessTunedRow
 	Parallel     *HarnessParallelDefaults `json:"parallel,omitempty"`
 	Deadline     *HarnessDeadlineDefaults `json:"deadline,omitempty"`
 	Text         string                   `json:"text"`
@@ -63,6 +64,16 @@ type harnessInstructionsReadBinding struct {
 // A missing key or vault supplies empty instructions. A vault read must still
 // belong to the same active owner and authority when it returns.
 func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
+	return self.harnessInstructions(ctx, false)
+}
+
+// The instructions for an agent that starts on this device: the ones that HarnessInstructions reads, or where the store doesn't answer
+// the ones that this device last read (models_member_held.go).
+func (self *Sidecar) harnessStartInstructions(ctx context.Context) (*HarnessInstructions, error) {
+	return self.harnessInstructions(ctx, true)
+}
+
+func (self *Sidecar) harnessInstructions(ctx context.Context, orHeld bool) (*HarnessInstructions, error) {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
 		return nil, err
@@ -75,7 +86,15 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 	if defaults != nil {
 		return harnessInstructionsFromConfig(defaults, maxByteCount)
 	}
-	config, err := self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
+	read := func(ctx context.Context) (*MemberHarnessConfigRead, error) {
+		return self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
+	}
+	var config *MemberHarnessConfigRead
+	if orHeld {
+		config, err = store.readOrHeld(ctx, place, read)
+	} else {
+		config, err = read(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +193,7 @@ func harnessInstructionsFromConfig(config *MemberHarnessConfigRead, maxByteCount
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessInstructions{ChangedAt: changed, Parallel: parallel, Deadline: defaults, mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
+	return &HarnessInstructions{ChangedAt: changed, Parallel: parallel, Deadline: defaults, mentors: harnessMentorFromConfig(config), tuned: harnessTunedFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
 }
 
 // Reads exactly one UTF-8 string. Strict decoding refuses lone surrogate escapes
@@ -215,7 +234,7 @@ type harnessInstructionsNetwork interface {
 
 // Reads the member's instructions through the network's existing config store.
 func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	return self.sidecar.HarnessInstructions(ctx)
+	return self.sidecar.harnessStartInstructions(ctx)
 }
 
 // Takes one snapshot at the start of a new run. A standalone Harness with no

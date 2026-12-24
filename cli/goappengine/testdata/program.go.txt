@@ -1,0 +1,158 @@
+// The engine tests' own file, built by the installed Go with ur_standin and run in many ways: its second argument says
+// which. The file isn't named .go because UR_PACKAGE stands for the path of ur in the tree that is tested.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	ur "UR_PACKAGE"
+)
+
+//go:wasmimport ur.echo echo
+func echo(id uint32, pointer uint32, byteCount uint32)
+
+//go:wasmimport ur.rt idle
+func idle(due int64)
+
+//go:wasmexport ur_start
+func urStart() {
+	if os.Args[1] == "deadlock" {
+		// what our runtime says when every goroutine waits for another
+		idle(-1)
+		return
+	}
+	ur.StandinStart(func() { ways[os.Args[1]]() })
+}
+
+func main() {}
+
+var ways = map[string]func(){
+	"return":    func() {},
+	"exit":      func() { os.Exit(3) },
+	"panic":     func() { panic("on purpose") },
+	"endless":   func() { fmt.Println("begun"); for i := 0; ; i += 1 { spin += i } },
+	"wait":      func() { fmt.Println("begun"); time.Sleep(time.Hour) },
+	"memory":    func() { for { kept = append(kept, make([]byte, 16*1024*1024)) } },
+	"print":     func() { line := []byte(strings.Repeat("x", 1023) + "\n"); for range 8 * 1024 { os.Stdout.Write(line) } },
+	"zero id":   func() { echo(0, 0, 0) },
+	"same id":   func() { echo(7000, 0, 0); echo(7000, 0, 0) },
+	"outside":   func() { echo(7000, 0xffff0000, 1024) },
+	"unwaiting": func() { for id := uint32(7000); ; id += 1 { echo(id, 0, 1) } },
+	"place":     place,
+	"bridge":    bridge,
+}
+
+var spin int
+var kept [][]byte
+
+// What a file finds around it: arguments, files of its own, and nothing of the computer's.
+func place() {
+	fmt.Println(os.Args, os.Environ())
+	_, err := os.ReadFile("/etc/hostname")
+	fmt.Println("the computer's files:", errors.Is(err, fs.ErrNotExist))
+	_, err = net.Listen("tcp", "127.0.0.1:0")
+	if err == nil {
+		// Go's own network in memory, which nobody else reaches
+		_, err = net.Dial("tcp", "192.0.2.1:80")
+	}
+	fmt.Println("the computer's network:", err != nil)
+
+	must(os.MkdirAll("/tmp/a/b", 0o700))
+	must(os.WriteFile("/tmp/a/b/one.txt", []byte("one"), 0o600))
+	must(os.Rename("/tmp/a/b/one.txt", "/tmp/a/two.txt"))
+	file, err := os.OpenFile("/tmp/a/two.txt", os.O_APPEND|os.O_RDWR, 0)
+	must(err)
+	_, err = file.WriteString(" and two")
+	must(err)
+	must(file.Close())
+	content, err := os.ReadFile("/tmp/a/two.txt")
+	fmt.Println(string(content), err)
+	names := []string{}
+	must(fs.WalkDir(os.DirFS("/tmp"), ".", func(path string, entry fs.DirEntry, err error) error {
+		names = append(names, path)
+		return err
+	}))
+	fmt.Println(names)
+	fmt.Println(errors.Is(os.Remove("/tmp/a"), fs.ErrNotExist), os.RemoveAll("/tmp/a"))
+	for i := range 40 {
+		if err := os.WriteFile("/tmp/"+strconv.Itoa(i), make([]byte, 1024*1024), 0o600); err != nil {
+			fmt.Println("files end at", i, "MB")
+			break
+		}
+	}
+	start := time.Now()
+	time.Sleep(30 * time.Millisecond)
+	fmt.Println("slept:", 30*time.Millisecond <= time.Since(start))
+}
+
+// Calls one after another and at once, one given up, one that is too large, and a server whose visitors come over the
+// bridge.
+func bridge() {
+	ctx := context.Background()
+	info, err := ur.Info(ctx)
+	must(err)
+	fmt.Println(info.Name, info.CanListen)
+	_, version, err := ur.ReadFile("notes/a.txt")
+	fmt.Println("no file:", version == "", errors.Is(err, fs.ErrNotExist))
+	_, err = ur.WriteFile("notes/a.txt", []byte("one"), "")
+	must(err)
+	waiting, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	_, _, err = ur.OpenFolder("notes").ReadFile(waiting, "never.txt")
+	fmt.Println("given up:", errors.Is(err, context.DeadlineExceeded))
+	_, err = ur.WriteFile("large", make([]byte, 40*1024*1024), "")
+	fmt.Println("too large:", errors.Is(err, ur.ErrTooMuch))
+
+	waitGroup := sync.WaitGroup{}
+	readCount := atomic.Int32{}
+	for i := range 200 {
+		waitGroup.Go(func() {
+			name := "many/" + strconv.Itoa(i)
+			_, err := ur.WriteFile(name, []byte(name), "")
+			must(err)
+			content, _, err := ur.ReadFile(name)
+			must(err)
+			if string(content) == name {
+				readCount.Add(1)
+			}
+		})
+	}
+	waitGroup.Wait()
+	fmt.Println("at once:", readCount.Load())
+
+	listener, err := ur.ListenTls("tls/443/notes")
+	must(err)
+	answered := make(chan struct{})
+	server := &http.Server{ReadTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		content, _, err := ur.ReadFile("notes/a.txt")
+		must(err)
+		fmt.Fprintf(writer, "%s %s: %s", request.Method, request.URL.Path, content)
+		close(answered)
+	})}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-answered
+		must(server.Shutdown(ctx))
+	}()
+	err = server.Serve(listener)
+	<-stopped
+	fmt.Println("stopped:", errors.Is(err, http.ErrServerClosed))
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}

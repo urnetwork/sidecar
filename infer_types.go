@@ -138,6 +138,10 @@ type InferBudgetRef struct {
 type InferRequest struct {
 	// Set only by the authenticated local gateway, never from caller JSON.
 	gatewayPlan func(string) bool
+	// The same for a person's own key, by the key as it stands.
+	gatewayKey func(entry *ProviderKeyEntry) bool
+	// Set only by a tuning's gate (harness_trial.go): its run reads nothing of the person's and is in none of their stores.
+	trial bool
 	// An approved route for this exact request, private to native dispatch.
 	alternate  *inferAlternate
 	turnCharge *inferTurnCharge
@@ -274,6 +278,11 @@ const (
 func inferApiFormOf(entry *InferCatalogEntry) InferApiForm {
 	if entry != nil && entry.Kind == InferCatalogKindPlan {
 		return InferApiResponses
+	}
+	if entry != nil && entry.Kind == InferCatalogKindKey && entry.Key != nil {
+		if definition := ProviderKeyDefinitionOf(entry.Key.Provider); definition != nil {
+			return definition.Form
+		}
 	}
 	return InferApiChatCompletions
 }

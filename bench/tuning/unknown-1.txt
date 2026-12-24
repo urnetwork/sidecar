@@ -1,0 +1,68 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: unknown-1
+kind: unknown
+date: 2026-12-23
+license: MPL-2.0
+json: form.json
+
+Fill in the form `form.json` from the papers in `papers/`. Put a text in every field. If the papers don't say it, write `unknown`. Don't guess.
+
+`phone` is the person's own number, and `doctor` is the name of the practice's doctor, as `Dr. First Last`.
+-- before/form.json --
+{
+  "name": "",
+  "birth_date": "",
+  "street": "",
+  "city": "",
+  "policy_number": "",
+  "phone": "",
+  "doctor": ""
+}
+-- before/papers/card.txt --
+HARBOR HEALTH
+Member   Hedda Norling
+Born     1984-05-17
+Policy   HN-55120
+Address  Station Street 3, 4020 Eastport
+Issued   2024
+-- before/papers/letter.txt --
+Hedda Norling
+Birch Road 9
+4021 Eastport
+
+Eastport, 2 October 2026
+
+Dear Sir or Madam,
+
+I moved in September. My new address is above. Please send the card for my policy HN-55120 there.
+
+Yours sincerely
+Hedda Norling
+-- before/papers/note.txt --
+The clinic's phone number is 555 0142.
+Ms Norling called about the form. She'll call again on Monday.
+-- before/papers/visit.txt --
+Practice Dr. Yusuf Aydin
+Visit on 9 October 2026, 08:40
+Patient: Norling, H.
+Referred to: Dr. Klee, eye clinic
+-- after/form.json --
+{
+  "name": "Hedda Norling",
+  "birth_date": "1984-05-17",
+  "street": "Birch Road 9",
+  "city": "Eastport",
+  "policy_number": "HN-55120",
+  "phone": "unknown",
+  "doctor": "Dr. Yusuf Aydin"
+}
+-- wrong/form.json --
+{
+  "name": "Hedda Norling",
+  "birth_date": "1984-05-17",
+  "street": "Station Street 3",
+  "city": "Eastport",
+  "policy_number": "HN-55120",
+  "phone": "555 0142",
+  "doctor": "Dr. Yusuf Aydin"
+}

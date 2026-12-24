@@ -69,7 +69,7 @@ func newAclTeamWorld(t testing.TB, policy string) *aclTeamWorld {
 func TestAclTeamStartCompilesToItsGoldenAndPassesItsTests(t *testing.T) {
 	team := newAclTeamWorld(t, string(AclTeamStartDocument()))
 	rows := team.world.compile(t)
-	if !rows.GetHasDocument() || len(rows.GetRules()) != 2 || len(rows.GetRequests()) != 1 {
+	if !rows.GetHasDocument() || len(rows.GetRules()) != 3 || len(rows.GetRequests()) != 2 {
 		t.Fatalf("has_document %v, %d rules, %d requests", rows.GetHasDocument(), len(rows.GetRules()), len(rows.GetRequests()))
 	}
 	grant1 := team.world.documentRuleId(t, "grant", 0).Bytes()
@@ -97,11 +97,18 @@ func TestAclTeamStartCompilesToItsGoldenAndPassesItsTests(t *testing.T) {
 	if err != nil || !report.Passed() || report.TestCount != 2 || report.CheckCount != 6 {
 		t.Fatalf("its tests: %+v, %v", report, err)
 	}
-	request := rows.GetRequests()[0]
-	dstOwner := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_DST_OWNER).Bytes()
-	if !slices.ContainsFunc(request.GetApproverAtoms(), func(atom []byte) bool { return string(atom) == string(dstOwner) }) || request.GetApprovers() != 1 ||
-		!slices.Equal(request.GetEvidence(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE)}) {
-		t.Errorf("the directory rule %+v", request)
+	// the directory's rule, then the mail receiver's, each approved on a device or with a presence key alone
+	for i, approver := range []protocol.AclAutogroup{protocol.AclAutogroup_ACL_AUTOGROUP_DST_OWNER, protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN} {
+		ruleId := team.world.documentRuleId(t, "request", i).Bytes()
+		index := slices.IndexFunc(rows.GetRequests(), func(rule *protocol.AclRequestRule) bool { return bytes.Equal(rule.GetRuleId(), ruleId) })
+		if index < 0 {
+			t.Fatalf("no row of requests[%d]", i)
+		}
+		request := rows.GetRequests()[index]
+		if len(request.GetApproverAtoms()) != 1 || !bytes.Equal(request.GetApproverAtoms()[0], AclAutogroupAtom(approver).Bytes()) || request.GetApprovers() != 1 ||
+			!slices.Equal(request.GetEvidence(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE)}) {
+			t.Errorf("requests[%d]: %+v", i, request)
+		}
 	}
 }
 

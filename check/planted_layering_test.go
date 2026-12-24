@@ -192,3 +192,29 @@ func TestLayeringFailsOnAPbGoOutsideProtocol(t *testing.T) {
 	fixture.write("mcp/record.pb.go", "package mcp\n")
 	wantFindings(t, fixture.open().protoHomeFindings(t), "mcp/record.pb.go: generated protobuf outside protocol and protocol/bridge")
 }
+
+func TestLayeringFailsOnGoappImportingTheRoot(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.write("goapp/goapp.go", "package goapp\n\nimport (\n\t_ \"go/build\"\n\n\t_ \"golang.org/x/mod/modfile\"\n\n\t_ \"@module@\"\n)\n")
+	wantFindings(t, fixture.open().goAppImportFindings(t), "goapp/goapp.go:8: goapp imports @module@")
+}
+
+// D-WASM-8: the extension's leg reaches goapp through device, whose own rule is the first fence.
+func TestLayeringFailsOnTheExtensionLinkingGoapp(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs("gomobile ios/arm64 extension")
+	fixture.write("goapp/goapp.go", "package goapp\n")
+	wantFindings(t, fixture.open().goAppLegFindings(t))
+	fixture.write("device/planted.go", "package device\n\nimport _ \"@module@/goapp\"\n")
+	wantFindings(t, fixture.open().goAppLegFindings(t), "gomobile ios/arm64 extension links @module@/goapp, which builds Go apps")
+}
+
+func TestLayeringFailsOnThePageWorkerLinkingGoapp(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarPageLegName, "sidecar_http js/wasm")
+	fixture.write("goapp/goapp.go", "package goapp\n")
+	fixture.write("planted_page.go", "//go:build sidecar_page || sidecar_http\n\npackage sidecar\n\nimport _ \"@module@/goapp\"\n")
+	wantFindings(t, fixture.open().goAppLegFindings(t),
+		"sidecar_http js/wasm links @module@/goapp, which builds Go apps",
+		sidecarPageLegName+" links @module@/goapp, which builds Go apps")
+}

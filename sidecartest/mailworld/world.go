@@ -397,8 +397,8 @@ func (self *mailWorldIngestAuthority) DepositorClass(repoId sidecar.Id, deposito
 	return sidecar.MailDepositorNone
 }
 
-func (self *mailWorldIngestAuthority) MaySendAs(signerSidecarId sidecar.Id, fromAddress string) bool {
-	return false
+func (self *mailWorldIngestAuthority) MaySendAs(ctx context.Context, signerSidecarId sidecar.Id, fromAddress string) (bool, error) {
+	return false, nil
 }
 
 // The router's side of a stream, and the receiver's: two io.Pipes, each end recording what crossed it.

@@ -13,10 +13,12 @@ import (
 	"strings"
 )
 
-// A subkey for one harness grant and one company. Grant ids are fixed-width.
+// A subkey for one harness grant and one company, or one of the person's keys. Grant ids are fixed-width.
 func (self *gatewayPreparedCall) planReplayKey(provider string) []byte {
-	if len(self.key) != gatewayKeyByteCount || !planLoginIdKnown(provider) || self.request == nil ||
-		self.request.gatewayPlan == nil || self.caller == nil || self.caller.Grant == nil {
+	if len(self.key) != gatewayKeyByteCount || self.request == nil || self.caller == nil || self.caller.Grant == nil {
+		return nil
+	}
+	if (!planLoginIdKnown(provider) || self.request.gatewayPlan == nil) && (!ProviderKeySlug(provider) || self.request.gatewayKey == nil) {
 		return nil
 	}
 	key := hmac.New(sha256.New, self.key)

@@ -4,8 +4,6 @@
 // in that network as, which a later enrollment there is not.
 //
 //	workspaces.json  in the state directory beside sidecar.json, which an older build refuses with a field it doesn't know
-//	former           the installations it was before its keys were lost for good (ConfirmNewDevice): their folders are
-//	                 still this person's to look at
 //	erased           the devices a person signed out of or erased here. It is written before anything of the network is
 //	                 removed, so a start after a kill finishes with the folders, and it stays, since a folder may stand
 //	                 where only a later start looks
@@ -35,7 +33,6 @@ const (
 // workspaces.json.
 type sidecarWorkspacesDocument struct {
 	Format int      `json:"format"`
-	Former []string `json:"former,omitempty"`
 	Erased []string `json:"erased,omitempty"`
 }
 
@@ -82,17 +79,6 @@ func (self *SidecarInstance) nameWorkspacesWithLock(name string, list func(docum
 	return writeBackendFile(self.backend, stateWorkspacesPath, encoded)
 }
 
-// Keeps the installation's name for the folders its agents left. The start over of a whole installation calls it before
-// the installation takes another id: what isn't saved in those folders is still the person's.
-func (self *SidecarInstance) keepFormerWorkspacesWithLock() error {
-	document := self.currentDocument()
-	if document == nil {
-		return nil
-	}
-	former := workspaceOwnerName(document.InstanceId, Id{})
-	return self.nameWorkspacesWithLock(former, func(document *sidecarWorkspacesDocument) *[]string { return &document.Former })
-}
-
 // Says that every folder of this device in networkId goes, by an act the person confirmed here.
 func (self *SidecarInstance) eraseWorkspaces(networkId Id) error {
 	self.operationLock.Lock()
@@ -100,17 +86,18 @@ func (self *SidecarInstance) eraseWorkspaces(networkId Id) error {
 	return self.eraseWorkspacesWithLock(networkId)
 }
 
-// See eraseWorkspaces.
+// See eraseWorkspaces. The old devices that a start over keeps go with the network, and so do their folders.
 func (self *SidecarInstance) eraseWorkspacesWithLock(networkId Id) error {
 	document := self.currentDocument()
 	if document == nil {
 		return ErrSidecarStoreFailed
 	}
-	device := document.workspaceDevice(networkId)
-	if device == "" {
-		return nil
+	for _, device := range document.workspaceDevices(networkId) {
+		if err := self.nameWorkspacesWithLock(device, func(document *sidecarWorkspacesDocument) *[]string { return &document.Erased }); err != nil {
+			return err
+		}
 	}
-	return self.nameWorkspacesWithLock(device, func(document *sidecarWorkspacesDocument) *[]string { return &document.Erased })
+	return nil
 }
 
 // How a folder names the device this installation is in networkId, "" where it is none. A network being erased has no
@@ -127,6 +114,21 @@ func (self *sidecarStateDocument) workspaceDevice(networkId Id) string {
 		}
 	}
 	return ""
+}
+
+// Every device whose folders go with networkId, as folders name them: the old ones that its start overs keep, and last the
+// one this installation is in it.
+func (self *sidecarStateDocument) workspaceDevices(networkId Id) []string {
+	devices := []string{}
+	for _, retained := range self.RetainedNetworks {
+		if retained.NetworkId == networkId {
+			devices = append(devices, workspaceOwnerName(self.InstanceId, retained.OldSidecarId))
+		}
+	}
+	if device := self.workspaceDevice(networkId); device != "" {
+		devices = append(devices, device)
+	}
+	return devices
 }
 
 // Whether the person had everything of this device in networkId erased here, which a kill may have cut short.
