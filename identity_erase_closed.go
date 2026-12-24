@@ -11,13 +11,16 @@ import (
 )
 
 // Erases what the state behind args keeps of deletedNetworkId, in the order of Sidecar.EraseDeletedNetwork: the mark, the
-// sessions' folders, the files. Nothing else may have the state open. workspaceDirectory is where the app lets its agents
-// work, "" for the OS's temp directory; only a start of this state would look there again, and none comes.
+// sessions' folders, the files. Nothing else may have the state open. signIn is the person who confirmed it, as their
+// sign-in there named them. workspaceDirectory is where the app lets its agents work, "" for the OS's temp directory:
+// only a start of this state would look there again, and none comes.
 //
 // No key is read, so a locked key store holds nothing up. nil once all of it is gone, also where nothing was.
-// ErrSidecarActMode without the person's confirmation, and ErrSidecarErasePending, wrapping what failed, while something
-// is left: the same call goes on with it.
-func EraseSidecarState(ctx context.Context, args *SidecarInstanceArgs, workspaceDirectory string, deletedNetworkId Id, origin SidecarActOrigin) error {
+// ErrSidecarActMode without the person's confirmation, and ErrSidecarOtherMember where the sidecar is another member's,
+// whose own yes it takes: each changed nothing. ErrSidecarErasePending, wrapping what failed, while something is left:
+// the same call goes on with it.
+func EraseSidecarState(ctx context.Context, args *SidecarInstanceArgs, workspaceDirectory string, deletedNetworkId Id, signIn SidecarSignIn,
+	origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
@@ -26,6 +29,9 @@ func EraseSidecarState(ctx context.Context, args *SidecarInstanceArgs, workspace
 		return err
 	}
 	defer instance.Close()
+	if owner, ok := instance.recordedOwner(deletedNetworkId); ok && !owner.isPersonOf(signIn) {
+		return ErrSidecarOtherMember
+	}
 	if err := instance.markNetworkErase(deletedNetworkId, true); err != nil {
 		return err
 	}
