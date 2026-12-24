@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"strings"
@@ -20,8 +21,37 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// More lives of a path, each a version and its removal, than History's 1,000 versions hold.
-const eraseVersionsLifeCount = 520
+var eraseVersionsFull = flag.Bool("erase-versions-full", false, "erase paths past History's own 1,000 versions, some 10 minutes a test, and not past a small bound")
+
+// How many versions one History answers, how many keys an ERASE names, and how many lives a path here has, each a version
+// and its removal: more than one History holds.
+type eraseVersionsSize struct {
+	historyVersionCount int
+	portionKeyCount     int
+	lifeCount           int
+}
+
+// The default settings' sizes where the run is full, and small ones otherwise.
+func eraseVersionsSizeOf() *eraseVersionsSize {
+	if *eraseVersionsFull {
+		settings := sidecar.DefaultEvsSettings()
+		return &eraseVersionsSize{historyVersionCount: settings.HistoryVersionCount, portionKeyCount: settings.ErasePortionKeyCount, lifeCount: 520}
+	}
+	return &eraseVersionsSize{historyVersionCount: 40, portionKeyCount: 8, lifeCount: 21}
+}
+
+// Holds a device's evs client to these.
+func (self *eraseVersionsSize) limit(settings *sidecar.EvsSettings) {
+	settings.HistoryVersionCount, settings.ErasePortionKeyCount = self.historyVersionCount, self.portionKeyCount
+}
+
+// A device of the world's owner under these.
+func (self *eraseVersionsSize) vault(t *testing.T, world *depositWorld) (*sidecar.MailVault, *sidecar.EvsRepo, *mailVaultWorldTransport) {
+	t.Helper()
+	settings := sidecar.DefaultEvsSettings()
+	self.limit(settings)
+	return mailVaultWorldVaultOf(t, world, settings)
+}
 
 // Writes path and removes it, lifeCount times, so each life has a slot of its own, then writes it once more.
 func eraseVersionsWrite(t *testing.T, repo *sidecar.EvsRepo, path string, lifeCount int) {
@@ -70,8 +100,8 @@ func eraseVersionsSlots(t *testing.T, repo *sidecar.EvsRepo, path string) (map[s
 }
 
 // How many slots of path no ERASE destroyed the key of, and which ERASEs say complete. It fails where one names more keys
-// than a portion's 256 and a standing version's.
-func eraseVersionsLeft(t *testing.T, repo *sidecar.EvsRepo, path string) (int, []bool) {
+// than a portion's and a standing version's.
+func eraseVersionsLeft(t *testing.T, size *eraseVersionsSize, repo *sidecar.EvsRepo, path string) (int, []bool) {
 	t.Helper()
 	erasures, err := repo.ReadErasures(context.Background(), 0)
 	if err != nil {
@@ -81,7 +111,7 @@ func eraseVersionsLeft(t *testing.T, repo *sidecar.EvsRepo, path string) (int, [
 	completes := []bool{}
 	for _, erasure := range erasures {
 		completes = append(completes, erasure.Complete)
-		if 257 < len(erasure.Keys) {
+		if size.portionKeyCount+1 < len(erasure.Keys) {
 			t.Fatalf("an ERASE names %d keys", len(erasure.Keys))
 		}
 		for _, key := range erasure.Keys {
@@ -109,9 +139,9 @@ func eraseVersionsLoseAfterFirst(transport *mailVaultWorldTransport) error {
 
 // The shared second half of both tests: after the first ERASE the erasure reads open, versions written since are taken
 // too, and what finish does leaves no key of the path and one ERASE that says complete, the last.
-func eraseVersionsFinish(t *testing.T, writer *sidecar.EvsRepo, fresh *sidecar.EvsRepo, freshTransport *mailVaultWorldTransport, path string, finish func()) {
+func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.EvsRepo, fresh *sidecar.EvsRepo, freshTransport *mailVaultWorldTransport, path string, finish func()) {
 	t.Helper()
-	left, completes := eraseVersionsLeft(t, writer, path)
+	left, completes := eraseVersionsLeft(t, size, writer, path)
 	if left == 0 || len(completes) != 1 || completes[0] {
 		t.Fatalf("after the first ERASE %d keys are left, and its ERASEs say complete %v", left, completes)
 	}
@@ -120,7 +150,7 @@ func eraseVersionsFinish(t *testing.T, writer *sidecar.EvsRepo, fresh *sidecar.E
 	before := len(freshTransport.requests())
 	finish()
 	requestCount := len(freshTransport.requests()) - before
-	left, completes = eraseVersionsLeft(t, writer, path)
+	left, completes = eraseVersionsLeft(t, size, writer, path)
 	if left != 0 {
 		t.Fatalf("%d keys of %s are left", left, path)
 	}
@@ -129,36 +159,37 @@ func eraseVersionsFinish(t *testing.T, writer *sidecar.EvsRepo, fresh *sidecar.E
 			t.Fatalf("the ERASEs say complete %v", completes)
 		}
 	}
-	// the first ERASE took 256 lives, two versions each, and the restart doesn't read them again
-	if versionCount-256 < requestCount {
+	// the first ERASE took a portion of lives, two versions each, and the restart doesn't read them again
+	if versionCount-size.portionKeyCount < requestCount {
 		t.Errorf("the restart sent %d requests for %d versions", requestCount, versionCount)
 	}
 }
 
-// A vault entry of more than 1,000 versions is deleted: the first ERASE already ends its reading, a restart goes on where
+// A vault entry of more versions than one History answers is deleted: the first ERASE already ends its reading, a restart goes on where
 // it ended, and the path goes once the last key has.
 func TestMailVaultDeletesAnEntryOfManyVersionsEndToEnd(t *testing.T) {
 	world := newDepositWorld(t)
 	ctx := t.Context()
-	vault, repo, transport := mailVaultWorldVault(t, world)
+	size := eraseVersionsSizeOf()
+	vault, repo, transport := size.vault(t, world)
 	written, err := vault.PutVaultEntry(ctx, &protocol.VaultEntry{Address: "shop@otter-4821.acme.root.example", Password: "a synthetic password"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	entryId, _ := sidecar.IdFromBytes(written.GetEntryId())
 	path := sidecar.MailVaultPath(entryId)
-	_, writer, _ := mailVaultWorldVault(t, world)
-	eraseVersionsWrite(t, writer, path, eraseVersionsLifeCount)
+	_, writer, _ := size.vault(t, world)
+	eraseVersionsWrite(t, writer, path, size.lifeCount)
 
 	lost := eraseVersionsLoseAfterFirst(transport)
 	if err := vault.DeleteVaultEntry(ctx, entryId); !errors.Is(err, lost) {
 		t.Fatalf("the delete stopped after its first ERASE: %v", err)
 	}
-	fresh, freshRepo, freshTransport := mailVaultWorldVault(t, world)
+	fresh, freshRepo, freshTransport := size.vault(t, world)
 	if entries, err := fresh.VaultEntries(ctx); err != nil || len(entries) != 0 {
 		t.Fatalf("a fresh device lists %d entries, %v", len(entries), err)
 	}
-	eraseVersionsFinish(t, writer, freshRepo, freshTransport, path, func() {
+	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, func() {
 		if err := fresh.ResumeVaultDeletions(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -178,14 +209,15 @@ func (self eraseVersionsAuthority) Erases(repoId sidecar.Id, sidecarId sidecar.I
 	return true
 }
 
-// A message whose m/ path has more than 1,000 versions is erased the same way, and its erasure reads done only when the
+// A message whose m/ path has as many is erased the same way, and its erasure reads done only when the
 // last of them is.
 func TestMailEraserErasesAMessageOfManyVersionsEndToEnd(t *testing.T) {
 	world := newDepositWorld(t)
 	ctx := t.Context()
+	size := eraseVersionsSizeOf()
 	newEraser := func() (*sidecar.MailEraser, *sidecar.EvsRepo, *mailVaultWorldTransport) {
 		t.Helper()
-		_, repo, transport := mailVaultWorldVault(t, world)
+		_, repo, transport := size.vault(t, world)
 		eraser, err := sidecar.NewMailEraser(&sidecar.MailEraserArgs{
 			Repo: repo, SidecarId: world.owner.SidecarId, Authority: eraseVersionsAuthority{}, Clock: &epochDeviceClock{clock: world.clock},
 		})
@@ -197,7 +229,7 @@ func TestMailEraserErasesAMessageOfManyVersionsEndToEnd(t *testing.T) {
 	month, messageId := sidecar.MailYearMonthOf(uint64(world.clock.Now().UnixMilli())), sidecar.NewId()
 	path := sidecar.MailMessagePath(month, messageId)
 	eraser, writer, transport := newEraser()
-	eraseVersionsWrite(t, writer, path, eraseVersionsLifeCount)
+	eraseVersionsWrite(t, writer, path, size.lifeCount)
 
 	lost := eraseVersionsLoseAfterFirst(transport)
 	erasure, err := eraser.Erase(ctx, month, []sidecar.Id{messageId})
@@ -206,7 +238,7 @@ func TestMailEraserErasesAMessageOfManyVersionsEndToEnd(t *testing.T) {
 	}
 	transport.setBefore(nil)
 	fresh, freshRepo, freshTransport := newEraser()
-	eraseVersionsFinish(t, writer, freshRepo, freshTransport, path, func() {
+	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, func() {
 		resumed, err := fresh.Resume(ctx)
 		if err != nil || len(resumed) != 1 || resumed[0].ErasureId != erasure.ErasureId || resumed[0].State != sidecar.MailErasureDone {
 			t.Fatalf("the resume: %+v, %v", resumed, err)
@@ -214,13 +246,16 @@ func TestMailEraserErasesAMessageOfManyVersionsEndToEnd(t *testing.T) {
 	})
 }
 
-// An index file written more than 1,000 times is walked to its first version, so an erasure of a document it held can
+// An index file written more often than one History answers is walked to its first version, so an erasure of a document it held can
 // end.
 func TestEvsIndexRetainedWalksAFileOfManyVersions(t *testing.T) {
 	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-	w := world.format2Device("w")
+	size := eraseVersionsSizeOf()
+	w := world.device("w", size.limit)
+	w.client.SetFormat2Source(func() bool { return true })
+	w.client.EnableFormat2Reader()
 	const path = ".ur-index/i1/b/0/s/0"
-	const writeCount = 1010
+	writeCount := size.historyVersionCount + 10
 	for number := range writeCount {
 		file := &sidecar.EvsPathWrite{
 			Path: path, Options: &sidecar.EvsWriteOptions{Reserved: sidecar.EvsReservedIndex},
