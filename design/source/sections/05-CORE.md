@@ -1122,7 +1122,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 - The lost device's sealed files are moved aside and stay past the login. They go once the log shows the device now in place admitted by an act of the network. If nobody ever admits it, as on an account with one device, they stay.
 - On Community a new device starts a log of its own and is in it from the first entry. A device alone in the log it started doesn't count as admitted.
 - Each start over keeps its own files. An `unlock.wrap` of a lost key stays as long as files moved aside still need it.
-- A logout, or erasing the account here, takes them along like the live ones. A logout while the network still waits for its new device is refused, as before.
+- A logout, or erasing the account here, takes them along like the live ones. A logout while the network still waits for its new device is refused, as before. The refusal says what helps: set this device up again in the network, or take the start over back.
 
 *Taking it back.*
 - *Whose act.* The person's own confirmed act, for the member whose device it was, and refused to an agent's program.
