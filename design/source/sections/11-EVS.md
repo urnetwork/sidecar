@@ -3807,7 +3807,11 @@ log       the held log stops first, durably, at its tip, and every later append 
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
 back      an adoption api refuses while it holds none of the run gives the log back at the tip it stopped at, and the
-          migration waits as it did before its start. Once api holds the run, the move only goes on
+          migration waits as it did before its start. Once api holds the run, the move only goes on. A tip handed over
+          alone leaves no trace in what api holds, and api refuses it a second time once the plan has fallen again or
+          its log admits the device no longer. Where api's log goes on past that tip it was handed over. Else the held
+          log goes on only where api holds no log any more, or has answered its stop at the tip
+          (POST /network/config/release), which it refuses while it sequences the log
 order     a repo's history is read to the mover's mirror while the store still takes pushes. Then the repo is cut,
           its arrival reserved and bound to the frozen source's generation floor and group forms, its key objects
           copied, its last history copied, and it is verified by its objects' hashes, activated and freed. Its
