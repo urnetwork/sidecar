@@ -336,6 +336,18 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"cli/app_world_bot_test.go time.After": {
+				since: "2026-12-24",
+				why:   "the filled ur (tag ur_app_world) is a program for looking at the desktop apps' pages, started as a test and run until its input ends: its model waits between two pieces of text as a real one does, and the firing proves nothing",
+			},
+			"cli/app_world_test.go time.AfterFunc": {
+				since: "2026-12-24",
+				why:   "the filled ur (tag ur_app_world) is a program for looking at the desktop apps' pages, started as a test and run until its input ends: a person's other device acts a while after the page is open, and the firing proves nothing",
+			},
+			"cli/app_world_test.go time.NewTicker": {
+				since: "2026-12-24",
+				why:   "the filled ur (tag ur_app_world) is a program for looking at the desktop apps' pages, started as a test and run until its input ends: its fake clock follows the wall clock while a person looks, and the firing proves nothing",
+			},
 			"evs_heap_probe_test.go time.After": {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
