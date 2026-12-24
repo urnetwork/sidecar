@@ -194,3 +194,102 @@ func TestEachNetworkOfALostKeyComesBackByItsOwnWay(t *testing.T) {
 	}
 	requireLost("at the end", nil, gone)
 }
+
+// A person who confirmed a new device by mistake: status goes on naming the old one, a daemon that starts then hosts the
+// network, and the recovery code brings the old device back in the running daemon.
+func TestUrDaemonHostsTheOldDeviceAgain(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*urTestTimeout)
+	defer cancel()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	engines := enginenet.NewEngines(t, net, nil)
+	instance, err := net.StartInstance("start-over", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	memberId, networkId, otherId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	sidecarIds := map[sidecar.Id]sidecar.Id{}
+	for _, id := range []sidecar.Id{networkId, otherId} {
+		engines.Api().SetPersonalOwner(id, memberId)
+		running, err := instance.AddSidecarIn(id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sidecarIds[id] = running.Identity().SidecarId
+	}
+	words := bindTestUrRecoveryCode(t, ctx, engines, instance.Sidecar(networkId), memberId)
+	if err := instance.RestartWithoutKeys(); err != nil {
+		t.Fatal(err)
+	}
+
+	var network *urDaemonNetwork
+	var stopped []*sidecar.Sidecar
+	daemon := startTestUrDaemonWith(t, shortTestDirectory(t), testCallerTable{parent: "bash"}, func(daemon *sidecar.Daemon) {
+		network = &urDaemonNetwork{instance: instance.Instance(), daemon: daemon, log: sidecar.NewNoopLogger(),
+			start: func(networkId *sidecar.Id) (*sidecar.Sidecar, error) { return instance.HostAgain(*networkId) },
+			stop: func(running *sidecar.Sidecar) {
+				stopped = append(stopped, running)
+				running.Close()
+			},
+		}
+		for _, id := range []sidecar.Id{networkId, otherId} {
+			if err := daemon.AddSidecar(id, instance.Sidecar(id)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := registerUrDaemonMethods(daemon, "test", network, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	requireKept := func(when string, want int) {
+		t.Helper()
+		status := &urStatusReply{}
+		if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range status.Networks {
+			kept := row.KeptDevices
+			switch {
+			case row.NetworkId == networkId && len(kept) == want &&
+				(want == 0 || kept[0].SidecarId == sidecarIds[networkId] && kept[0].CodeOpens && !kept[0].PassOpens && 0 < kept[0].RetainedAtMillis):
+			case row.NetworkId == otherId && len(kept) == 0:
+			default:
+				t.Errorf("%s: status names the kept devices %+v", when, kept)
+			}
+		}
+	}
+	scope := sidecar.DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: memberId.String()}
+	requireKept("before the start over", 0)
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodKeychainStartOver, &sidecar.DaemonKeychainStartOverParams{DaemonRecoveryScope: scope}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	requireKept("after the start over", 1)
+	if hosted := urHostedNetworkIds(instance.Instance()); len(hosted) != 2 || !slices.Contains(hosted, networkId) || !slices.Contains(hosted, otherId) {
+		t.Errorf("the next daemon would host %v", hosted)
+	}
+
+	before, reply := instance.Sidecar(networkId), &sidecar.DaemonKeychainTakeBackReply{}
+	params := &sidecar.DaemonKeychainTakeBackParams{DaemonRecoveryScope: scope, Words: []byte(words)}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodKeychainTakeBack, params, true, reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.NetworkId != networkId || reply.SidecarId != sidecarIds[networkId] || reply.State == "" {
+		t.Errorf("answered %+v", reply)
+	}
+	hosted, ok := daemon.daemon.SidecarForNetwork(networkId)
+	if !ok || hosted == before || hosted != instance.Sidecar(networkId) || !slices.Equal(stopped, []*sidecar.Sidecar{before}) {
+		t.Error("the network's own Sidecar was not taken for another one")
+	}
+	if err := sidecartest.AwaitSidecarState(ctx, hosted, sidecar.SidecarStateOnline); err != nil {
+		t.Fatal(err)
+	}
+	if identity := hosted.Identity(); identity == nil || identity.SidecarId != sidecarIds[networkId] {
+		t.Error("another device came back")
+	}
+	requireKept("at the end", 0)
+	if status := instance.Sidecar(otherId).Status(); status.Reason != sidecar.SidecarReasonKeystoreLost {
+		t.Errorf("the other network is %s (%s)", status.State, status.Reason)
+	}
+}

@@ -25,11 +25,19 @@ func newTestLostHostSidecar(instance *SidecarInstance, networkId Id, log Logger)
 	return host
 }
 
-// A daemon that serves the lost-keys methods, hosting host and a healthy network whose runs know their agents.
-func startTestKeysLostDaemon(t *testing.T, networkId Id, host *Sidecar, log Logger) (*testDaemon, *Sidecar) {
+// A daemon that serves the lost-keys methods, hosting host and a healthy network whose runs know their agents. reopen
+// answers the Sidecar that takes a closed one's place, nil in a test that closes none.
+func startTestKeysLostDaemon(t *testing.T, networkId Id, host *Sidecar, log Logger, reopen func() *Sidecar) (*testDaemon, *Sidecar) {
 	t.Helper()
 	started := startTestDaemon(t, func(settings *DaemonSettings) { settings.Log = log })
-	for _, method := range started.daemon.KeysLostMethods() {
+	for _, method := range started.daemon.KeysLostMethods(func(networkId Id) (*Sidecar, error) {
+		if reopen == nil {
+			return nil, errors.New("this test closes no network")
+		}
+		started.daemon.RemoveSidecar(networkId)
+		reopened := reopen()
+		return reopened, started.daemon.AddSidecar(networkId, reopened)
+	}) {
 		if err := started.daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +67,7 @@ func TestDaemonOpensLostKeysByCode(t *testing.T) {
 		t.Fatalf("the ordinary unlock: %v", err)
 	}
 	logged := &testLineLogger{}
-	started, _ := startTestKeysLostDaemon(t, record.NetworkId, newTestLostHostSidecar(instance, record.NetworkId, logged), logged)
+	started, _ := startTestKeysLostDaemon(t, record.NetworkId, newTestLostHostSidecar(instance, record.NetworkId, logged), logged, nil)
 	client := dialTestDaemon(t, started, DaemonModeControl)
 	said := []string{}
 	call := func(client *DaemonClient, memberId Id, words string, confirmed bool) error {
@@ -189,7 +197,7 @@ func TestDaemonNamesEachRefusalOfLostKeys(t *testing.T) {
 func TestDaemonStartsOverAndPairsAsANewDevice(t *testing.T) {
 	world := newStartOverTestWorld(t)
 	networkId, memberId := world.api.networkId, world.signIn().MemberId
-	started, _ := startTestKeysLostDaemon(t, networkId, world.sidecar, &testLineLogger{})
+	started, _ := startTestKeysLostDaemon(t, networkId, world.sidecar, &testLineLogger{}, nil)
 	client := dialTestDaemon(t, started, DaemonModeControl)
 	call := func(client *DaemonClient, memberId string, confirmed bool) (*DaemonKeychainStartOverReply, error) {
 		reply := &DaemonKeychainStartOverReply{}
@@ -237,7 +245,81 @@ func TestDaemonStartsOverAndPairsAsANewDevice(t *testing.T) {
 	if identity == nil || identity.SidecarId == world.oldSidecarId || identity.ClientId != child || identity.Generation != 1 || !world.sidecar.Paired() {
 		t.Fatalf("the new device: %+v", identity)
 	}
-	world.requireRemoved(t)
+	world.requireRemovedOnceAdmitted(t)
+}
+
+// The person takes a start over back from a desktop app. The daemon says beforehand what it kept and what opens that, and
+// hosts the network again as the old device. Nobody else does it, and no wrong code or pass is said again.
+func TestDaemonTakesAStartOverBack(t *testing.T) {
+	world := newStartedOverTestWorld(t, true)
+	networkId, memberId := world.api.networkId, world.signIn().MemberId
+	authority := world.install(t)
+	logged := &testLineLogger{}
+	started, _ := startTestKeysLostDaemon(t, networkId, world.sidecar, logged, func() *Sidecar {
+		closeStartOverTestSidecar(t, world.sidecar)
+		world.sidecar = world.newSidecar(t, &networkId, world.api)
+		return world.sidecar
+	})
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	said := []string{}
+	call := func(client *DaemonClient, memberId Id, words string, pass string, confirmed bool) (*DaemonKeychainTakeBackReply, error) {
+		t.Helper()
+		reply := &DaemonKeychainTakeBackReply{}
+		err := client.Call(t.Context(), DaemonMethodKeychainTakeBack, &DaemonKeychainTakeBackParams{
+			DaemonRecoveryScope: DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: memberId.String()}, Words: []byte(words), Pass: []byte(pass),
+		}, confirmed, reply)
+		if err != nil {
+			said = append(said, err.Error())
+		}
+		return reply, err
+	}
+	refused := func(want error, memberId Id, words string, pass string) {
+		t.Helper()
+		_, err := call(client, memberId, words, pass, true)
+		requireTestDaemonRefusal(t, err, want)
+	}
+	newSidecarId, pass, otherWords, otherPass := world.sidecar.Identity().SidecarId, string(testPass), recoveryUnlockTestWords(t, 0x55), "another synthetic pass"
+	if kept := world.sidecar.DaemonKeptDevices(); len(kept) != 1 || kept[0].SidecarId != world.oldSidecarId || !kept[0].CodeOpens || !kept[0].PassOpens {
+		t.Fatalf("status says %+v", kept)
+	}
+	if _, err := call(client, memberId, world.words, "", false); err == nil {
+		t.Error("an unconfirmed call took the start over back")
+	}
+	if _, err := call(dialTestDaemon(t, started, DaemonModeHook), memberId, world.words, "", true); err == nil {
+		t.Error("a hook took the start over back")
+	}
+	for _, c := range [][2]string{{"", ""}, {world.words, pass}} {
+		if _, err := call(client, memberId, c[0], c[1], true); err == nil {
+			t.Error("neither or both of the code and the pass were taken")
+		}
+	}
+	refused(ErrSidecarOtherMember, NewId(), world.words, "")
+	refused(ErrSidecarOtherMember, Id{}, "", pass)
+	refused(ErrRecoveryCopyKey, memberId, otherWords, "")
+	refused(ErrSidecarPassRefused, memberId, "", otherPass)
+	fault := errors.New("the log is not reachable")
+	authority.fault.Store(&fault)
+	refused(ErrSidecarStartOverUnchecked, memberId, world.words, "")
+	authority.fault.Store(nil)
+	world.requireStillReplaced(t, newSidecarId)
+
+	reply, err := call(client, memberId, "", pass, true)
+	if err != nil || reply.NetworkId != networkId || reply.SidecarId != world.oldSidecarId || reply.State == "" {
+		t.Fatalf("taking it back: %+v, %v", reply, err)
+	}
+	world.requireBack(t)
+	world.requireClientsRemoved(t, world.clientId(1))
+	if hosted, ok := started.daemon.SidecarForNetwork(networkId); !ok || hosted != world.sidecar {
+		t.Error("the daemon hosts another Sidecar")
+	}
+	refused(ErrSidecarStartOverNothingKept, memberId, world.words, "")
+	text := strings.Join(append(said, logged.text()), "\n")
+	for _, secret := range append(strings.Fields(world.words+" "+otherWords), pass, otherPass) {
+		// a shorter word is in ordinary text
+		if 5 < len(secret) && strings.Contains(text, secret) {
+			t.Errorf("the daemon said %q", secret)
+		}
+	}
 }
 
 // A caller that another network of this computer knows as an agent's gets into neither, though the lost network can't
@@ -245,16 +327,18 @@ func TestDaemonStartsOverAndPairsAsANewDevice(t *testing.T) {
 func TestDaemonLostKeysAreThePersonsAlone(t *testing.T) {
 	world := newStartOverTestWorld(t)
 	networkId, memberId := world.api.networkId, world.signIn().MemberId
-	started, healthy := startTestKeysLostDaemon(t, networkId, world.sidecar, &testLineLogger{})
+	started, healthy := startTestKeysLostDaemon(t, networkId, world.sidecar, &testLineLogger{}, nil)
 	client := dialTestDaemon(t, started, DaemonModeControl)
 	runTestAgentHere(t, healthy)
 	for _, named := range []string{memberId.String(), NewId().String()} {
 		scope := DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: named}
 		for name, err := range map[string]error{
 			"recover":    client.Call(t.Context(), DaemonMethodKeychainRecover, &DaemonKeychainRecoverParams{DaemonRecoveryScope: scope, Words: []byte(recoverTestWords(t, 0x42))}, true, nil),
+			"take back":  client.Call(t.Context(), DaemonMethodKeychainTakeBack, &DaemonKeychainTakeBackParams{DaemonRecoveryScope: scope, Words: []byte(recoverTestWords(t, 0x42))}, true, nil),
 			"start over": client.Call(t.Context(), DaemonMethodKeychainStartOver, &DaemonKeychainStartOverParams{DaemonRecoveryScope: scope}, true, nil),
 		} {
-			if err == nil || strings.Contains(err.Error(), ErrSidecarOtherMember.Error()) || strings.Contains(err.Error(), ErrSidecarRecoveryUnlockUnavailable.Error()) {
+			if err == nil || strings.Contains(err.Error(), ErrSidecarOtherMember.Error()) || strings.Contains(err.Error(), ErrSidecarRecoveryUnlockUnavailable.Error()) ||
+				strings.Contains(err.Error(), ErrSidecarStartOverNothingKept.Error()) {
 				t.Errorf("%s, asked by an agent for %s: %v", name, named, err)
 			}
 		}

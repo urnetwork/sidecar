@@ -14,7 +14,8 @@
 // network's loss and not as damage, each time it is read the key store is asked for the old item again, and if it is
 // back the network opens as before, with no press. The pass still opens what was under it (UnlockLostNetworks). Either
 // way the network's roots move under the new U, so memory never holds one that was given up. What was kept goes once no
-// network's file names it, and then the mark.
+// network's file names it, and then the mark. A tree that a start over moved aside counts as its network's file, for the
+// person may take the start over back.
 
 package sidecar
 
@@ -344,6 +345,39 @@ func (self *SidecarInstance) networkUnlockGenerationsWithLock() (map[Id][]uint64
 	return networkIdGenerations, nil
 }
 
+// The generations of U that the trees kept by a start over are under, and whether each of their wraps read: one that does
+// not may name any.
+func (self *SidecarInstance) retainedUnlockGenerationsWithLock() (generations []uint64, read bool) {
+	read = true
+	for _, retained := range self.currentDocument().RetainedNetworks {
+		wrap, err := self.readRetainedWrap(retained)
+		switch {
+		case err == nil:
+			for _, root := range wrap.roots {
+				generations = append(generations, root.unlockGeneration)
+			}
+		case !errors.Is(err, ErrSidecarStoreAbsent):
+			read = false
+		}
+		// one that is on its way back has its next wrap in the receipt
+		read = read && !retained.Returning
+	}
+	return generations, read
+}
+
+// Reads the keychain.wrap of a tree that a start over keeps, as readKeychainWrap does.
+func (self *SidecarInstance) readRetainedWrap(retained sidecarRetainedNetwork) (*keychainWrap, error) {
+	encoded, err := readBackendFile(self.backend, retained.path()+"/"+keychainWrapName, keychainWrapMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	wrap, err := decodeKeychainWrap(encoded)
+	if err != nil || wrap.networkId != retained.NetworkId {
+		return nil, errKeychainWrapFormat
+	}
+	return wrap, nil
+}
+
 // The newest U any file here names, zero for none.
 func (self *SidecarInstance) highestUnlockGenerationWithLock(wrap *unlockWrap) (uint64, error) {
 	networkIdGenerations, err := self.networkUnlockGenerationsWithLock()
@@ -354,9 +388,13 @@ func (self *SidecarInstance) highestUnlockGenerationWithLock(wrap *unlockWrap) (
 	if err != nil {
 		return 0, err
 	}
+	retained, _ := self.retainedUnlockGenerationsWithLock()
 	highest := uint64(0)
 	if wrap != nil {
 		highest = wrap.generation
+	}
+	for _, generation := range retained {
+		highest = max(highest, generation)
 	}
 	for _, generations := range networkIdGenerations {
 		for _, generation := range generations {
@@ -430,6 +468,15 @@ func (self *SidecarInstance) namedUnlockKeyWithLock(generation uint64) ([]byte, 
 
 // Writes wrap again with every root under the current U. roots are the ones it holds, by generation.
 func (self *SidecarInstance) rewrapRootsWithLock(wrap *keychainWrap, roots map[uint64][]byte) (*keychainWrap, error) {
+	next, err := self.rewrappedWithLock(wrap, roots)
+	if err != nil {
+		return nil, err
+	}
+	return next, self.writeWrapWithLock(keychainWrapPath(wrap.networkId), next.encode())
+}
+
+// wrap with every root under the current U, written nowhere.
+func (self *SidecarInstance) rewrappedWithLock(wrap *keychainWrap, roots map[uint64][]byte) (*keychainWrap, error) {
 	unlockKey, unlockGeneration, err := self.durableUnlockKeyWithLock()
 	if err != nil {
 		return nil, err
@@ -443,7 +490,7 @@ func (self *SidecarInstance) rewrapRootsWithLock(wrap *keychainWrap, roots map[u
 		}
 		next.roots = append(next.roots, *rewrapped)
 	}
-	return next, self.writeWrapWithLock(keychainWrapPath(wrap.networkId), next.encode())
+	return next, nil
 }
 
 // Opens the networks a lost U left, by the pass that U had, while the instance is open under the new one. Every network
@@ -460,7 +507,12 @@ func (self *SidecarInstance) UnlockLostNetworks(passphrase []byte) error {
 		return err
 	}
 	kept = slices.DeleteFunc(kept, func(wrap *unlockWrap) bool { return wrap.pass == nil })
-	if len(kept) == 0 {
+	waiting, err := self.networksUnderLostWithLock(kept)
+	if err != nil {
+		return err
+	}
+	if len(waiting) == 0 {
+		// what is kept for a start over alone opens as that is taken back
 		return errNothingLost
 	}
 	if err := self.countPassAttemptWithLock(); err != nil {
@@ -515,9 +567,18 @@ func (self *SidecarInstance) PassOpensLostNetworks() []Id {
 	if len(wraps) == 0 {
 		return nil
 	}
-	networkIdGenerations, err := self.networkUnlockGenerationsWithLock()
+	networkIds, err := self.networksUnderLostWithLock(wraps)
 	if err != nil {
 		return nil
+	}
+	return networkIds
+}
+
+// The recorded networks that wait for a U that one of wraps holds.
+func (self *SidecarInstance) networksUnderLostWithLock(wraps []*unlockWrap) ([]Id, error) {
+	networkIdGenerations, err := self.networkUnlockGenerationsWithLock()
+	if err != nil {
+		return nil, err
 	}
 	var networkIds []Id
 	for _, record := range self.currentDocument().NetworkRecords {
@@ -530,7 +591,7 @@ func (self *SidecarInstance) PassOpensLostNetworks() []Id {
 			networkIds = append(networkIds, record.NetworkId)
 		}
 	}
-	return networkIds
+	return networkIds, nil
 }
 
 // Opens this Sidecar's network, and every other one the same lost key left, by the pass that key had
@@ -588,8 +649,8 @@ func (self *SidecarInstance) adoptLostNetworksWithLock(wrap *unlockWrap, unlockK
 }
 
 // Drops each kept unlock.wrap no network's file names any more, with its item if the key store has it again, and lowers
-// the mark to the newest U a network still waits for. One that opened after all, by its item or its pass, is given up no
-// longer. It frees what nothing needs, so a failure waits for the next call.
+// the mark to the newest U a network still waits for, one that a start over moved aside included. One that opened after
+// all, by its item or its pass, is given up no longer. It frees what nothing needs, so a failure waits for the next call.
 func (self *SidecarInstance) forgetLostUnlocksWithLock() {
 	document := self.currentDocument()
 	if document.LostUnlockGeneration == 0 || self.onlyReads {
@@ -610,6 +671,15 @@ func (self *SidecarInstance) forgetLostUnlocksWithLock() {
 				if self.unlockKeyGivenUp(generation) {
 					waiting = append(waiting, generation)
 				}
+			}
+		}
+		retained, read := self.retainedUnlockGenerationsWithLock()
+		if !read {
+			return nil
+		}
+		for _, generation := range retained {
+			if self.unlockKeyGivenUp(generation) {
+				waiting = append(waiting, generation)
 			}
 		}
 		kept, err := self.lostUnlockWrapsWithLock()

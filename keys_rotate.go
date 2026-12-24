@@ -88,6 +88,10 @@ func (self *SidecarInstance) rotateWithLock(ctx context.Context, passphrase []by
 	if err := self.stateError(); err != nil {
 		return err
 	}
+	// a start over that was taken back holds a keychain.wrap under the U this would drop
+	if err := self.finishStartOverReturnsWithLock(); err != nil {
+		return err
+	}
 	wrap, err := self.readUnlockWrap()
 	if err != nil {
 		return err

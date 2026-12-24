@@ -140,6 +140,9 @@ type urNetworkStatus struct {
 	Generation int64 `json:"generation,omitempty"`
 	// Its keys are lost here, and the pass set before that opens it (SidecarInstance.PassOpensLostNetworks): unlock takes it.
 	LostPassOpens bool `json:"lost_pass_opens,omitempty"`
+	// Its old devices that a start over kept here and that can still come back, the newest first
+	// (keychain.start_over.take_back).
+	KeptDevices []sidecar.DaemonKeptDevice `json:"kept_devices,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -322,6 +325,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			IndexShare: status.IndexShare,
 			// one whose Sidecar has not looked since the keys came back says nothing of them
 			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
+			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
 		}
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
@@ -1097,9 +1101,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}
 			return running, nil
 		}
-		// a Sidecar per recorded network, each on the one instance, so the key store's wrap of U opens them all
-		for _, record := range instance.Networks() {
-			networkId := record.NetworkId
+		// a Sidecar per network, each on the one instance, so the key store's wrap of U opens them all
+		for _, networkId := range urHostedNetworkIds(instance) {
 			running, err := network.start(&networkId)
 			if err != nil {
 				log.Warningf("[ur]network %s runs no sidecar: %s", networkId, err)

@@ -16,7 +16,7 @@ func TestStateDocumentFieldsAreFormatOnes(t *testing.T) {
 		reflect.TypeFor[sidecarStateDocument]():   "version instance_id machine_id_hash urls networks pass_attempt_millis retained_networks logged_network_ids",
 		reflect.TypeFor[SidecarNetworkRecord]():   "network_id client_id sidecar_id connect_instance_id child parent_client_id generation replace_required member_id",
 		reflect.TypeFor[sidecarStateUrls]():       "api_url platform_url auth_url evs_url gkm_url sockets_url dns_url",
-		reflect.TypeFor[sidecarRetainedNetwork](): "network_id old_sidecar_id retained_at_millis replacement_committed member_id",
+		reflect.TypeFor[sidecarRetainedNetwork](): "network_id old_sidecar_id retained_at_millis replacement_committed member_id record returning wrap",
 	}
 	for document, names := range want {
 		fields := []string{}
