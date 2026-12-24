@@ -20,7 +20,8 @@
 //	          verified state is installed, at each foreground (RefreshStoreJoin), and every
 //	          Storage.Device.ListenersListInterval while it runs. An entry marked island is never taken for the store,
 //	          and with no entry marked network live, or none whose log verified, the join shows the store indexer
-//	          offline
+//	          offline. An entry listed as serving whose holder did not answer, as one whose listener comes up again, is
+//	          listed and read again from Storage.HolderRetryInterval on, doubling to HolderRetryMaxInterval
 //	read      each live entry marked network is dialed under its own store_genesis (DialStoreHolder) and its log read
 //	          on the pre-admission route, GET /network/config/projection, at most Storage.Device.JoinReadPageCount
 //	          pages in Storage.Device.JoinReadTimeout: the Signed Genesis must hash to the entry's store_genesis and
@@ -204,6 +205,8 @@ type StorageJoinCandidate struct {
 	Hosted bool
 	// The list that last named it.
 	ListedAt time.Time
+	// Its holder did not answer the last read, though the list named it as serving.
+	unanswered bool
 	// The verified pin at which admission and designation were checked.
 	head             *bridge.AuthPin
 	networkId        Id
@@ -1171,6 +1174,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		candidate.head = nil
 		candidate.Verified, candidate.Admitted, candidate.Refused = false, false, ""
 		candidate.Offline = errors.Is(err, ErrSocketOffline)
+		candidate.unanswered = storageJoinUnanswered(err)
 		var moved *StorageLogMovedError
 		switch {
 		case errors.As(err, &moved):
@@ -1300,7 +1304,7 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 		} else if !candidate.Confirmed && join.confirmed[genesisSha256] {
 			candidate.Confirmed = true
 		}
-		if candidate.MovedTo != nil {
+		if candidate.MovedTo != nil || candidate.unanswered && !candidate.Declined {
 			waiting = true
 		}
 		if !candidate.Verified || candidate.Declined {
@@ -1329,7 +1333,7 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 		return device.ListenersListInterval
 	}
 	if chosen != nil || waiting {
-		// a pending switch, an admission, or a handoff is checked again soon
+		// a pending switch, an admission, a handoff, or a holder that did not answer is checked again soon
 		return join.nextRetry(settings, device.ListenersListInterval)
 	}
 	join.resetRetry()
@@ -1598,6 +1602,15 @@ func (self *Sidecar) storageJoinKeep() {
 		}
 		join.changed()
 	}
+}
+
+// Whether err, a listed store's read, says that its holder did not answer, rather than what it answered or that the
+// listing names no store to read.
+func storageJoinUnanswered(err error) bool {
+	var refused *storageJoinRefusedError
+	var moved *StorageLogMovedError
+	var apiError *SidecarApiError
+	return err != nil && !errors.As(err, &refused) && !errors.As(err, &moved) && !errors.As(err, &apiError)
 }
 
 // A refusal's words, naming no id or digest.
