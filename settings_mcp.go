@@ -313,6 +313,11 @@ type SidecarRecordSettings struct {
 	DepositInterval time.Duration
 	// The most one deposit batch carries, unless one entry alone passes it: 1 MiB (section 5.4).
 	DepositByteCount int
+	// What a device keeps of the entries its ingest refused, a log (section 5.4's refused row): 1,024 entries of 64 MiB
+	// together, for 30 days. 0 entries keeps none.
+	RefusedEntryCount int
+	RefusedByteCount  int64
+	RefusedAge        time.Duration
 	// A reader holds an opened body in RecordReadEntry.Body up to this; past it the body stays in
 	// RecordReadEntry.BodyBlob, streamed through its open, its commitment and an agent signature's hash and never held
 	// whole: 1 MiB (owner decision 815's follow-up 17; D-RECORD-17; §11.15's working set).
@@ -492,6 +497,9 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		TeamRecordSearchableDays:   90,
 		DepositInterval:            5 * time.Minute,
 		DepositByteCount:           1024 * 1024,
+		RefusedEntryCount:          1024,
+		RefusedByteCount:           64 * 1024 * 1024,
+		RefusedAge:                 30 * 24 * time.Hour,
 		ReadBodyByteCount:          1024 * 1024,
 		ReadBodyWholeByteCount:     2 * 1024 * 1024,
 		ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,

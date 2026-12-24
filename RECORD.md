@@ -421,6 +421,13 @@ order       per deposit ref, in version order (§11.12); per entry, no outcome h
   7 chain   as section 5.5's step 4: a gap or fork is kept and alarmed, never dropped
   8 write   a new slot row, then the entry in the ingester's next push, unless it reads this leaf in a stream already;
             once it commits or is found there, CONSUME, declaring consumed_through (§11.12)
+refused     what steps 2 to 5 refuse the ingester keeps on its own device before the CONSUME that covers it, sealed, as
+            deposited: 1,024 entries of 64 MiB together a log, for 30 days, the depositor that holds the most losing its
+            oldest first; an entry past 16 MiB, or whose header does not parse, is not kept, and one that could not be
+            written leaves its deposit standing. Most are honest, such as those of an agent that worked offline and was
+            removed meanwhile, and the CONSUME deletes them everywhere, the depositor's copy too. A person may read them
+            there. They are in no log, no search and no agent's reading, and nothing starts, stops or is allowed by them;
+            an erasure that names one removes it at the next pass. ur record log status counts them by device
 twice       two ingesters may each hold a copy of one entry, in its own stream under its own slot row, the same key and
             salt in both; readers show one by leaf and keep every copy's (ref, path, key_slot_id, key_index), which is
             what an erasure names (section 8); a crash between step 8's commit and CONSUME leaves the deposit, and a

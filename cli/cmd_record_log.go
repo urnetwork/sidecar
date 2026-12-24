@@ -110,6 +110,13 @@ type urRecordLogStanding struct {
 	DepositCount       int        `json:"deposit_count"`
 }
 
+// One device's entries that this device's ingest refused and keeps here, in record.log.status's reply.
+type urRecordLogRefused struct {
+	DepositorSidecarId sidecar.Id `json:"depositor_sidecar_id"`
+	EntryCount         int        `json:"entry_count"`
+	NewestTimeMillis   int64      `json:"newest_time_ms"`
+}
+
 // record.log.status's reply: ids, sizes and public keys, never the log key.
 type urRecordLogStatusReply struct {
 	LogId             sidecar.Id                  `json:"log_id"`
@@ -131,6 +138,7 @@ type urRecordLogStatusReply struct {
 	Unshown           []*urRecordLogUnshown       `json:"unshown,omitempty"`
 	Hidden            []*urRecordLogHidden        `json:"hidden,omitempty"`
 	Standing          []*urRecordLogStanding      `json:"standing,omitempty"`
+	Refused           []*urRecordLogRefused       `json:"refused,omitempty"`
 }
 
 // What the log methods act on: a daemon target that runs a Sidecar's record.
@@ -227,6 +235,15 @@ func (self *urDaemonNetwork) recordLogStatus(ctx context.Context, log string) (*
 	}
 	for _, standing := range record.Ingester().StandingDeposits(logId) {
 		reply.Standing = append(reply.Standing, &urRecordLogStanding{DepositorSidecarId: standing.DepositorSidecarId, DepositCount: standing.DepositCount})
+	}
+	refused, err := record.Ingester().RefusedCounts(logId)
+	if err != nil {
+		return nil, err
+	}
+	for _, count := range refused {
+		reply.Refused = append(reply.Refused, &urRecordLogRefused{
+			DepositorSidecarId: count.DepositorSidecarId, EntryCount: count.EntryCount, NewestTimeMillis: count.NewestTimeMillis,
+		})
 	}
 	return reply, nil
 }
@@ -436,5 +453,8 @@ func printUrRecordLogStatus(cli *urCli, reply *urRecordLogStatusReply) {
 	}
 	for _, standing := range reply.Standing {
 		cli.printf("%d batches from %s wait to be added: this device could not check them, and nothing is lost\n", standing.DepositCount, standing.DepositorSidecarId)
+	}
+	for _, refused := range reply.Refused {
+		cli.printf("%d entries from %s were refused and are not in the record: this device keeps them for 30 days\n", refused.EntryCount, refused.DepositorSidecarId)
 	}
 }
