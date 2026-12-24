@@ -26,7 +26,10 @@
 //	         but not in the worktree's judged history is not held
 //	refs     each fetched branch's tip lands in refs/remotes/origin/<branch>, by compare-and-swap; the local branches are
 //	         the porcelain's (clone, merge, pull)
-//	journal  what a push left journaled is resolved first, before anything is replayed (git_journal.go, GIT-M13-03)
+//	full     a full disk before the first of those refs moves is said in the same words on every system
+//	         (gitNothingAdded); past it, some branches have moved, and the error says no more than it knows
+//	journal  what a push left journaled is resolved first, before anything is replayed, and leaves the journal last, once the
+//	         refs stand (git_journal.go, GIT-M13-03)
 //
 // The remote is ur:// alone (Q-GIT-2): any other answers "not supported by ur git" before anything is read or written.
 // Which branches a bare `fetch` follows: the worktree's upstreams and remote-tracking refs; discovering a branch the
@@ -245,14 +248,26 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 	if gitHostRemote(self.state.Remote) {
 		return self.fetchHost(ctx, branches)
 	}
+	return self.fetch(ctx, branches, nil)
+}
+
+// Fetch from evs, where resolved is what a push found of the journal's attempts already: nil has it judge them.
+func (self *GitRepository) fetch(ctx context.Context, branches []string, resolved []*GitJournalResolution) (result *GitFetchResult, err error) {
+	moved := false
+	defer func() {
+		if !moved {
+			err = gitNothingAdded(err)
+		}
+	}()
 	evsArgs, repo, err := self.connected()
 	if err != nil {
 		return nil, err
 	}
 	// what a push left journaled is resolved first, against the history this fetch then replays (git_journal.go)
-	resolved, err := self.resolveJournal(ctx)
-	if err != nil {
-		return nil, err
+	if resolved == nil {
+		if resolved, err = self.judgeJournal(ctx); err != nil {
+			return nil, err
+		}
 	}
 	// a worktree made before the store, or one with objects a push left, goes to the store first, so what the fetch
 	// brings stands there on whole history
@@ -313,7 +328,7 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 	replayer := newEvsGitReplayerWith(repo, sink, options)
 	defer replayer.release()
 	client := evsArgs.Evs
-	result := &GitFetchResult{Resolved: resolved}
+	result = &GitFetchResult{Resolved: resolved}
 	for _, branch := range branches {
 		refName := []byte(branch)
 		refId, err := repo.RefIdOf(ctx, refName)
@@ -394,10 +409,16 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 			err = self.refs.Delete(name, fetched.OldTip)
 		case fetched.Tip != nil && !gitOidEqual(fetched.Tip, fetched.OldTip):
 			err = self.refs.Update(name, *fetched.Tip, fetched.OldTip)
+		default:
+			continue
 		}
 		if err != nil {
 			return nil, err
 		}
+		moved = true
+	}
+	if err := self.journal().settle(resolved); err != nil {
+		return nil, err
 	}
 	return result, nil
 }

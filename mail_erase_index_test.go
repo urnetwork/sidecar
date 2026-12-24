@@ -608,10 +608,7 @@ func TestMailEraseFormat2EndsWithTheIndexWhereNoSegmentIsLeft(t *testing.T) {
 	if err != nil || removedCount != 1 {
 		t.Fatalf("removed %d rows: %v", removedCount, err)
 	}
-	keys, err := eraser.pathKeys(ctx, segmentPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	keys := testMailEraseKeysOf(t, eraser, segmentPath)
 	if err := world.eraseStore.Closure(ctx, erasure.ErasureId, segmentPath, without, version, keys); err != nil {
 		t.Fatal(err)
 	}
@@ -1020,9 +1017,9 @@ func TestMailEraseResumeFindsAClosureCommittedDuringTheSegmentScan(t *testing.T)
 	world.waiting = nil
 	fresh, index := world.format2Eraser(eraser.sidecarId, world.journal, nil)
 	path := MailIndexPath(world.month, 0)
-	oldKeys, err := fresh.pathKeys(ctx, path)
-	if err != nil || len(oldKeys) == 0 {
-		t.Fatalf("old segment keys %v: %v", oldKeys, err)
+	oldKeys := testMailEraseKeysOf(t, fresh, path)
+	if len(oldKeys) == 0 {
+		t.Fatal("the segment has no old keys")
 	}
 	other := fresh.store
 	fresh.store = &mailEraseRacingSegmentTestStore{mailEraseStore: other, path: path, beforeRead: func() {

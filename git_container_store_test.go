@@ -10,9 +10,11 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -194,5 +196,44 @@ func TestContainerStoreIsOneRepos(t *testing.T) {
 		if frame.valid() {
 			t.Errorf("accepted %+v", frame)
 		}
+	}
+}
+
+// A worktree's file system on a full disk.
+type gitTestFullContainerFileSystem struct {
+	GitFileSystem
+}
+
+// See GitFileSystem: no room for a file more.
+func (self *gitTestFullContainerFileSystem) Create(name string, perm fs.FileMode, exclusive bool) (GitFile, error) {
+	return nil, &fs.PathError{Op: "open", Path: "/a/path/of/the/container/" + name, Err: syscall.ENOSPC}
+}
+
+// A container's full disk reaches the host as that alone, and as nothing the container words itself; the pipe goes on.
+func TestGitContainerPipeNamesFullDisk(t *testing.T) {
+	files, closeFiles, err := NewGitOsFileSystem(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFiles()
+	client, server := net.Pipe()
+	defer client.Close()
+	done := make(chan error, 1)
+	go func() {
+		defer server.Close()
+		done <- serveGitPipe(&gitTestFullContainerFileSystem{GitFileSystem: files}, nil, server, server)
+	}()
+	pipe := &gitPipeFS{in: client, out: client, ctx: t.Context(), fileCount: DefaultGitSettings().FileCount}
+	if _, err := pipe.Create("a.txt", 0o644, false); err != ErrGitDiskFull || gitNothingAdded(err).Error() != gitStoreTestFullDisk {
+		t.Fatalf("a create on a full disk: %v", err)
+	}
+	if entries, err := pipe.ReadDir("."); err != nil || len(entries) != 0 {
+		t.Fatalf("after a full disk: %v: %v", entries, err)
+	}
+	if err := pipe.send(&gitPipeFrame{Op: "finish"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

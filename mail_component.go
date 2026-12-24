@@ -762,7 +762,9 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	if running {
 		return
 	}
-	ingestor, err := parts.ingestor(mailboxId, self.ingestArgs(run, binding))
+	args := self.ingestArgs(run, binding)
+	args.ResumeDeletions = self.resumeVaultDeletions
+	ingestor, err := parts.ingestor(mailboxId, args)
 	if err != nil {
 		self.log.Warningf("[mail]no ingestor for the mailbox: %v", err)
 		return

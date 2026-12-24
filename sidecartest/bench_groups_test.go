@@ -5,8 +5,11 @@ package sidecartest
 // assertions against §10.6's table are the root's mls_sizes_test.go.
 
 import (
+	"crypto/ed25519"
 	"flag"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var groupsBenchFull = flag.Bool("groups-bench-full", false, "run §22.8's groups row at full scale: 10, 100 and 1,000 leaves, 5,000 wrapped holders, 32 MiB")
@@ -76,33 +79,35 @@ func TestGroupsBenchAtReducedScale(t *testing.T) {
 
 // §22.8's row: 10, 100 and 1,000 leaves, a config rotation re-wrapping to 5,000 holders, and each group's join,
 // path commit and resync under the ios32 surrogate's 32 MiB of headroom. It emits the table and holds the 100- and
-// 1,000-leaf columns to §10.6's ranges, each figure within a tenth. The heap peaks are reported against the 32 MiB
-// and fail nothing here: the bound is the ios32 cell's own run of this harness (§22.9), and this leg's pointers are
-// not that cell's.
+// 1,000-leaf columns to §10.6's ranges, each figure within a tenth, past which each leaf node a row carries adds what
+// its credential holds since the double key (owner decision 821), as the root's mls_sizes_test.go adds it. The heap
+// peaks are reported against the 32 MiB and fail nothing here: the bound is the ios32 cell's own run of this harness
+// (§22.9), and this leg's pointers are not that cell's.
 func TestGroupsBenchAtFullScale(t *testing.T) {
 	if !*groupsBenchFull {
 		t.Skip("full scale runs with -groups-bench-full")
 	}
 	settings := DefaultGroupsBenchSettings()
 	report := runGroupsBench(t, settings)
-	hold := func(name string, leafCount int, low int64, high int64) {
-		row := report.Row(name, leafCount)
-		if row.ByteCount < low-low/10 || high+high/10 < row.ByteCount {
-			t.Errorf("%s at %d leaves: %d B, outside §10.6's %d to %d", name, leafCount, row.ByteCount, low, high)
+	credentialGrowth := int64(bridge.SigningPublicKeySize - ed25519.PublicKeySize + bridge.SigningSignatureSize - ed25519.SignatureSize)
+	hold := func(name string, leafCount int, low int64, high int64, credentialCount int64) {
+		row, growth := report.Row(name, leafCount), credentialCount*credentialGrowth
+		if row.ByteCount < low-low/10+growth || high+high/10+growth < row.ByteCount {
+			t.Errorf("%s at %d leaves: %d B, outside §10.6's %d to %d and %d for %d credentials", name, leafCount, row.ByteCount, low, high, growth, credentialCount)
 		}
 	}
-	// the tree, parents blank to full, in a GroupInfo that adds 1.6 KB; a commit with a path, every parent full to
-	// blank
-	hold(GroupsBenchGroupInfoBlank, 100, 158_000+1_600, 282_000+1_600)
-	hold(GroupsBenchGroupInfoPaths, 100, 158_000+1_600, 282_000+1_600)
-	hold(GroupsBenchPathCommitFull, 100, 18_000, 126_000)
-	hold(GroupsBenchPathCommitBlank, 100, 18_000, 126_000)
-	hold(GroupsBenchGroupInfoBlank, 1000, 1_580_000+1_600, 2_830_000+1_600)
-	hold(GroupsBenchGroupInfoPaths, 1000, 1_580_000+1_600, 2_830_000+1_600)
-	hold(GroupsBenchPathCommitFull, 1000, 26_000, 1_180_000)
-	hold(GroupsBenchPathCommitBlank, 1000, 26_000, 1_180_000)
+	// the tree, a credential a leaf, parents blank to full, in a GroupInfo that adds 1.6 KB; a commit with a path, every
+	// parent full to blank, and the committer's new leaf node
+	hold(GroupsBenchGroupInfoBlank, 100, 158_000+1_600, 282_000+1_600, 100)
+	hold(GroupsBenchGroupInfoPaths, 100, 158_000+1_600, 282_000+1_600, 100)
+	hold(GroupsBenchPathCommitFull, 100, 18_000, 126_000, 1)
+	hold(GroupsBenchPathCommitBlank, 100, 18_000, 126_000, 1)
+	hold(GroupsBenchGroupInfoBlank, 1000, 1_580_000+1_600, 2_830_000+1_600, 1000)
+	hold(GroupsBenchGroupInfoPaths, 1000, 1_580_000+1_600, 2_830_000+1_600, 1000)
+	hold(GroupsBenchPathCommitFull, 1000, 26_000, 1_180_000, 1)
+	hold(GroupsBenchPathCommitBlank, 1000, 26_000, 1_180_000, 1)
 	// a device a week behind a full group comes back from one GroupInfo by one commit with a path
-	hold(GroupsBenchResync, 1000, 26_000, 1_180_000)
+	hold(GroupsBenchResync, 1000, 26_000, 1_180_000, 1)
 	for _, leafCount := range settings.LeafCounts {
 		for _, name := range []string{GroupsBenchWelcomeJoinPeak, GroupsBenchPathCommitPeak, GroupsBenchResyncPeak} {
 			if peak := report.Row(name, leafCount); settings.MemoryLimitByteCount < peak.ByteCount {

@@ -243,17 +243,69 @@ func (self *mailEraseTestWorld) slotIngestor() *MailIngestor {
 	return newMailIngestor(self.repoId, self.repo, self.eraseStore, args)
 }
 
-// The signed fields of standing deposits, independent of whether the body opens.
-func (self *mailIngestTestRepo) depositSlots(ctx context.Context, depositorId Id, messageIds []Id) ([]mailDepositSlot, error) {
+// The signed fields of standing deposits, independent of whether the body opens, each walk begun on the versions that
+// stand then.
+func (self *mailIngestTestRepo) depositWalks(ctx context.Context, depositorId Id, messageIds []Id, stretches func(ctx context.Context) ([]*evsErasedStretch, error)) ([]*mailDepositWalk, error) {
+	deposits := func() []*mailIngestTestDeposit {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.standing[depositorId])
+	}()
+	walks := []*mailDepositWalk{}
+	for _, deposit := range deposits {
+		if !slices.Contains(messageIds, deposit.id) {
+			continue
+		}
+		walk := &evsEraseWalk{
+			path: string(deposit.id[:]), pageVersionCount: 256, stretches: stretches,
+			read: func(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+				return testMailHistoryPage("", self.versionsOf(deposit), args)
+			},
+		}
+		if err := walk.begin(ctx); err != nil {
+			return nil, err
+		}
+		walks = append(walks, &mailDepositWalk{messageId: deposit.id, walk: walk})
+	}
+	return walks, nil
+}
+
+// A deposit's versions, newest first.
+func (self *mailIngestTestRepo) versionsOf(deposit *mailIngestTestDeposit) []*EvsHistoryVersion {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	var slots []mailDepositSlot
-	for _, deposit := range self.standing[depositorId] {
-		if slices.Contains(messageIds, deposit.id) {
-			slots = append(slots, mailDepositSlot{messageId: deposit.id, slotId: deposit.slotId, paddedSize: EvsPadme(uint64(len(deposit.plaintext)))})
-		}
+	versions := []*EvsHistoryVersion{}
+	for index, slotId := range append(slices.Clone(deposit.olderSlotIds), deposit.slotId) {
+		versions = append(versions, &EvsHistoryVersion{
+			Version: uint64(index) + 1, Created: index == 0, State: "kept", SlotIds: []Id{slotId},
+			paddedSize: EvsPadme(uint64(len(deposit.plaintext))),
+		})
 	}
-	return slots, nil
+	slices.Reverse(versions)
+	return versions
+}
+
+// Its depositor writes a deposit again, count times, each under a slot of its own.
+func (self *mailEraseTestWorld) writeDepositAgain(deposit *mailIngestTestDeposit, count int) {
+	for range count {
+		slotId := NewId()
+		self.eraseStore.holdSlot(slotId)
+		func() {
+			self.repo.stateLock.Lock()
+			defer self.repo.stateLock.Unlock()
+			deposit.olderSlotIds, deposit.slotId = append(deposit.olderSlotIds, deposit.slotId), slotId
+		}()
+	}
+}
+
+// The slot keys of every version of path, as an eraser with nothing destroyed yet finds them.
+func testMailEraseKeysOf(t *testing.T, eraser *MailEraser, path string) []*EvsErasedKey {
+	t.Helper()
+	taken, err := eraser.inventory(t.Context(), path, nil, 1<<20)
+	if err != nil || taken.isShort {
+		t.Fatalf("the keys of %s: %+v, %v", path, taken, err)
+	}
+	return taken.keys
 }
 
 // A deposit ref cannot disappear from inventory because its owner or the listing is incomplete.
@@ -328,8 +380,12 @@ type mailHistoryTestStore struct {
 	history *mailVaultEvsStore
 }
 
-func (self *mailHistoryTestStore) Versions(ctx context.Context, path string) ([]*EvsHistoryVersion, error) {
-	return self.history.Versions(ctx, path)
+func (self *mailHistoryTestStore) History(ctx context.Context, path string, args *EvsReadArgs) (*EvsHistory, error) {
+	return self.history.History(ctx, path, args)
+}
+
+func (self *mailHistoryTestStore) ErasePortion() (int, int) {
+	return self.history.ErasePortion()
 }
 
 // A removed and recreated body has a different key in each life. Display can show partial history, while erasure
@@ -384,10 +440,6 @@ func TestMailEraseRequiresWholeBodyHistoryAcrossLives(t *testing.T) {
 	writer.world.belowRefused = true
 	refuse()
 	writer.world.belowRefused = false
-	limit := writer.test.client.settings.HistoryVersionCount
-	writer.test.client.settings.HistoryVersionCount = 1
-	refuse()
-	writer.test.client.settings.HistoryVersionCount = limit
 	// A missing predecessor below a removal ends History with the readable newest life.
 	writer.world.mutatePath = func(reply *protocol.EvsReadPathReply) {
 		entry := &protocol.EvsEntryVersion{}
@@ -952,7 +1004,7 @@ type mailEraseUnansweredDeposits struct {
 	err error
 }
 
-func (self *mailEraseUnansweredDeposits) depositSlots(ctx context.Context, depositorId Id, messageIds []Id) ([]mailDepositSlot, error) {
+func (self *mailEraseUnansweredDeposits) depositWalks(ctx context.Context, depositorId Id, messageIds []Id, stretches func(ctx context.Context) ([]*evsErasedStretch, error)) ([]*mailDepositWalk, error) {
 	return nil, self.err
 }
 
@@ -988,10 +1040,10 @@ func testMailEraseTakeRow(t *testing.T, world *mailEraseTestWorld, eraser *MailE
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := eraser.pathKeys(ctx, segmentPath)
-	if err != nil || removedCount != 1 {
-		t.Fatalf("the segment's keys: %d rows, %v", removedCount, err)
+	if removedCount != 1 {
+		t.Fatalf("the segment lost %d rows", removedCount)
 	}
+	keys := testMailEraseKeysOf(t, eraser, segmentPath)
 	if err := world.eraseStore.Closure(ctx, closureErasureId, segmentPath, without, version, keys); err != nil {
 		t.Fatal(err)
 	}
