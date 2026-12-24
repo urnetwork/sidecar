@@ -27,6 +27,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -40,7 +41,7 @@ import (
 
 const urRedactUsage = "  ur redact [<string>] [--network=<net>]"
 
-const urRedactionsUsage = "  ur redactions [--network=<net>]\n" +
+const urRedactionsUsage = "  ur redactions [--json] [--network=<net>]\n" +
 	"  ur redactions (redact | keep) <entry>... [--network=<net>]\n" +
 	"  ur redactions drop <ask> [--network=<net>]\n" +
 	"  ur redactions rotate [--network=<net>]\n" +
@@ -286,6 +287,14 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 	view := &sidecar.RedactionListView{}
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodList, &sidecar.RedactionsListParams{Network: network}, false, view); err != nil {
 		return err
+	}
+	if urOptionBool(options, "--json") {
+		encoded, err := json.MarshalIndent(view, "", "  ")
+		if err != nil {
+			return err
+		}
+		cli.printf("%s\n", sidecar.HarnessJsonTerminalSafe(encoded))
+		return nil
 	}
 	printUrRedactions(cli, view)
 	return nil

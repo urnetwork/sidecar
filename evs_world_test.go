@@ -400,7 +400,12 @@ func (self *evsTestWorld) capturedTokenPaths() []*evsTestCaptured {
 
 func newEvsTestWorld(t testing.TB) *evsTestWorld {
 	t.Helper()
-	repoId := evsTestId("world repo")
+	return newEvsTestWorldOf(t, evsTestId("world repo"))
+}
+
+// The world of the repo repoId, as a test whose verified log names its repos needs it.
+func newEvsTestWorldOf(t testing.TB, repoId Id) *evsTestWorld {
+	t.Helper()
 	signer := newEvsTestSigner("world writer")
 	world := &evsTestWorld{
 		t:          t,

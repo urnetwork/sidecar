@@ -83,7 +83,7 @@ func (self *Sidecar) modelEgressRoute(ctx context.Context, request *modelEgressR
 	if err != nil || read.Unreadable || read.Key.modelEgressOnLeg(request.provider, request.plan, page) != request.choice {
 		return nil, "", ErrServiceEgressUnavailable
 	}
-	state, installed, err := self.computePolicySnapshot()
+	state, installed, err := self.settledPolicySnapshot(ctx)
 	if err != nil {
 		return nil, "", err
 	}
