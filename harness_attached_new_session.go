@@ -118,10 +118,6 @@ type attachedNewSession struct {
 	// When a stop the harness was told of ends the session anyway, zero for none.
 	stopBy time.Time
 	closed bool
-	// How the run ended, until its thread says so, and the id of the message that
-	// says it, one however often it is tried.
-	ending   *AgentAttachedRun
-	endingId AgentMessageId
 	// The prompt relayed and not answered: the harness's id, the message that
 	// carries it, and when it is over.
 	prompt   string
@@ -242,12 +238,13 @@ func (self *attachedHostSession) holds(held *attachedReservation) bool {
 	return self != nil && self.tasks[held.opening.Message.Thread] == held && held.extra != nil && !held.extra.closed
 }
 
-// One step of each run of the session that has, or is due, a session of its own.
+// One step of each run of the session that has, or is due, a session of its own,
+// and one more try to say how a run ended.
 func (self *AttachedHarnessHost) pollNewSessions(ctx context.Context, candidate *attachedHostSession) {
 	for _, held := range self.newSessionRuns(ctx, candidate) {
 		switch {
-		case held.extra.ending != nil:
-			self.sealNewSession(ctx, candidate, held)
+		case held.ending != nil:
+			self.sealEnding(ctx, candidate, held)
 		case held.extra.session == nil:
 			self.openNewSession(ctx, candidate, held)
 		default:
@@ -281,7 +278,7 @@ func (self *AttachedHarnessHost) newSessionRuns(ctx context.Context, candidate *
 			self.publish(ctx)
 		}
 	}
-	return slices.DeleteFunc(self.sessionRuns(row), func(held *attachedReservation) bool { return held.extra == nil })
+	return slices.DeleteFunc(self.sessionRuns(row), func(held *attachedReservation) bool { return held.extra == nil && held.ending == nil })
 }
 
 // The session's runs in the order they were sent.
@@ -800,20 +797,22 @@ func attachedPolicyEnding(cause error) *AgentAttachedRun {
 	return &AgentAttachedRun{StopReason: "failed"}
 }
 
-// The session is over and its place free at once, whether or not the thread can
-// take the run's end now.
+// The run is over, a session of its own with it, and its place free at once,
+// whether or not the thread can take the run's end now.
 func (self *AttachedHarnessHost) endWithLock(ctx context.Context, row *attachedHostSession, held *attachedReservation, ending *AgentAttachedRun) {
-	held.extra.ending = ending
+	held.ending = ending
 	if id, err := NewAgentMessageId(); err == nil {
-		held.extra.endingId = id
+		held.endingId = id
 	}
-	held.extra.close()
+	if held.extra != nil {
+		held.extra.close()
+	}
 	self.queue.Finish(Id(held.opening.Message.Thread))
 	self.sealWithLock(ctx, row, held)
 }
 
 // Tries again to say how a run ended.
-func (self *AttachedHarnessHost) sealNewSession(ctx context.Context, candidate *attachedHostSession, held *attachedReservation) {
+func (self *AttachedHarnessHost) sealEnding(ctx context.Context, candidate *attachedHostSession, held *attachedReservation) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if row := self.registered(candidate); row != nil && row.tasks[held.opening.Message.Thread] == held {
@@ -823,7 +822,8 @@ func (self *AttachedHarnessHost) sealNewSession(ctx context.Context, candidate *
 
 // Writes the run's end in its thread and forgets the run. Where the thread
 // can't be read or written now, or a message came first, the next pass tries
-// again, so its asker neither waits for ever nor loses a result.
+// again, so its asker neither waits for ever nor loses a result. A session whose
+// claim is lost keeps it for the word its end sends (tellEnd).
 func (self *AttachedHarnessHost) sealWithLock(ctx context.Context, row *attachedHostSession, held *attachedReservation) {
 	vault, err := self.vault()
 	if err != nil || ctx.Err() != nil {
@@ -833,13 +833,18 @@ func (self *AttachedHarnessHost) sealWithLock(ctx context.Context, row *attached
 	if err != nil && !errors.Is(err, errAttachedStale) {
 		return
 	}
-	if err == nil && !card.finished() && self.holdsRegistration(ctx, vault, row) {
-		if !card.started {
+	if err == nil && !card.finished() {
+		if !self.holdsRegistration(ctx, vault, row) {
+			return
+		}
+		if !card.started && held.extra != nil {
 			// its start never reached the thread, and nothing was handed over
 			self.refuse(ctx, vault, row, card, errAttachedApart)
 			return
 		}
-		if err := vault.replyEnding(ctx, card, held.extra); err != nil {
+		// where the open session's run never read as started, the request is judged
+		// again as one that waits
+		if card.started && vault.replyEnding(ctx, card, held) != nil {
 			return
 		}
 	}
@@ -848,13 +853,13 @@ func (self *AttachedHarnessHost) sealWithLock(ctx context.Context, row *attached
 
 // Writes the end once. What an earlier try left in the outbox goes first, and a
 // text whose message would be too long is cut until it fits.
-func (self *attachedVault) replyEnding(ctx context.Context, card *attachedCard, extra *attachedNewSession) error {
-	if waiting, err := self.agents.landWaiting(ctx, extra.endingId, card.latest+1); waiting || err != nil {
+func (self *attachedVault) replyEnding(ctx context.Context, card *attachedCard, held *attachedReservation) error {
+	if waiting, err := self.agents.landWaiting(ctx, held.endingId, card.latest+1); waiting || err != nil {
 		return err
 	}
-	result := extra.result(card, self.agents.settings)
+	result := held.result(card, self.agents.settings)
 	for {
-		_, err := self.reply(ctx, card, result, extra.endingId)
+		_, err := self.reply(ctx, card, result, held.endingId)
 		if !errors.Is(err, ErrAgentMessageInvalid) || *result.Text == "" && result.Limit == "" {
 			return err
 		}
@@ -863,14 +868,15 @@ func (self *attachedVault) replyEnding(ctx context.Context, card *attachedCard, 
 	}
 }
 
-// The run's end as its thread says it. A stop that came first is what ended it.
-func (self *attachedNewSession) result(card *attachedCard, settings *SkillSettings) *AgentAttachedRun {
+// The run's end as its thread says it. In a session of its own a stop that came
+// first is what ended it; the open session's turn says itself whether one did.
+func (self *attachedReservation) result(card *attachedCard, settings *SkillSettings) *AgentAttachedRun {
 	text := ""
 	if self.ending.Text != nil {
 		text = attachedProse(*self.ending.Text, settings.BodyByteCount)
 	}
 	result := &AgentAttachedRun{Op: "result", Text: &text, StopReason: self.ending.StopReason, Limit: attachedProse(self.ending.Limit, settings.BodyByteCount)}
-	if card.withdrawing && result.StopReason != "delivery_unknown" {
+	if self.extra != nil && card.withdrawing && result.StopReason != "delivery_unknown" {
 		result.StopReason = "stopped"
 	}
 	return result

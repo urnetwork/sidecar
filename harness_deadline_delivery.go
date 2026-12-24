@@ -145,6 +145,15 @@ func (self *harnessAgent) resetDelivery() {
 	*d = harnessDelivery{passed: map[string]bool{}, outputs: map[string][sha256.Size]byte{}, notified: d.notified}
 }
 
+// The tests and the tree the run started with, and the commit its next one follows, without what a pass made of them.
+func (self *harnessDelivery) pinned() harnessDelivery {
+	kept := harnessDelivery{protected: self.protected}
+	if c := self.checkout; c != nil {
+		kept.checkout = &harnessDeadlineCheckout{original: c.original, parent: c.parent}
+	}
+	return kept
+}
+
 // Keep step counts separate from the final merged gate. A step without its own
 // independent check remains open here until the run's checks pass together.
 func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
