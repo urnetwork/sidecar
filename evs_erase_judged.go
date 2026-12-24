@@ -95,6 +95,25 @@ func evsErasuresJudged(erasures []*EvsErasure) []*EvsErasure {
 	return slices.DeleteFunc(slices.Clone(erasures), func(erasure *EvsErasure) bool { return erasure.Unchecked })
 }
 
+// Whether the verified BASE of statement, on one of the repo's streams, counts by an ERASE's rule. One that doesn't
+// takes nothing from a reader: it destroyed no key, and evs holds what it removed (evs_base.go). What this device read
+// before it is read, so no earlier judgement is kept for it.
+func (self *EvsRepo) baseJudged(refId Id, statement *EvsVerifiedStatement) (bool, error) {
+	if boundary := self.client.MovedBoundary(self.repoId, refId); boundary != nil && statement.Version <= boundary.Version {
+		return true, nil
+	}
+	newest, err := self.client.verifier.config()
+	if err != nil {
+		return false, err
+	}
+	push := statement.Statement.Push
+	signerId, err := IdFromBytes(push.GetSignerSidecarId())
+	if err != nil {
+		return false, err
+	}
+	return evsAdminJudged(newest, self.repoId, signerId, push.GetAuth(), false)
+}
+
 // What this device judged of one repo's ERASEs, and the chain at the newest versions it judged through, by which a read
 // of an older head finds itself in that history. In memory; the record is the file's.
 type evsErasureJudged struct {
