@@ -1252,57 +1252,83 @@ func TestARecoveryOfADeviceRemovedSinceHasEnded(t *testing.T) {
 }
 
 // A server that hides what the log gained, each answer an empty page, only makes the device wait. It takes the pages for
-// the log's end, and still it is neither in nor removed before it saw the entry. The words ask again once the request's
-// 7 days are over, the log refuses that, and the first request goes by what the log says of it once the server shows it.
+// the log's end, and still it is neither in nor removed before it saw the entry. Once the request's 7 days are over the
+// words ask again: an owner's second request lands and can never take effect, any other member's is refused, since the
+// first let the device in at once. Either way the device goes by the log as soon as the server shows it.
 func TestAServerThatHidesTheLogOnlyMakesARecoveryWait(t *testing.T) {
-	for _, removed := range []bool{false, true} {
-		world := newRecoverTestWorld(t, true)
+	for _, outcome := range []struct {
+		name    string
+		owner   bool
+		removed bool
+	}{
+		{name: "an owner let in", owner: true},
+		{name: "an owner's device removed since", owner: true, removed: true},
+		{name: "a member let in"},
+		{name: "a member's device removed since", removed: true},
+	} {
+		world := newRecoverTestWorld(t, outcome.owner)
 		projection := newTestConfigProjection(world.net)
 		world.readByClient(projection, newTestConfigClientStore())
 		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", outcome.name, err)
 		}
-		filed := world.mustRecover(SidecarRecoveryPending)
-		projection.publish(world.net)
-		world.mustStayOut("a request that waits", SidecarRecoveryEndNone)
-
 		projection.withhold(world.net.n + 1)
+		filed := world.mustRecover(SidecarRecoveryPending)
 		world.wait(72 * testConfigHourMs)
-		if activated := world.net.activate(filed.StatementId); !activated.Accepted() {
-			t.Fatalf("the activation: %v", activated.Refusal)
+		if outcome.owner {
+			if activated := world.net.activate(filed.StatementId); !activated.Accepted() {
+				t.Fatalf("%s: the activation: %v", outcome.name, activated.Refusal)
+			}
 		}
-		if removed {
+		if row := world.row(); row == nil || row.GetRevokedAt() != 0 {
+			t.Fatalf("%s: the log did not let the device in", outcome.name)
+		}
+		if outcome.removed {
 			world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
 				Header: world.net.header(), SidecarId: world.selfId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 			})
 		}
 		projection.publish(world.net)
-		world.mustStayOut("entries it isn't shown", SidecarRecoveryEndNone)
+		world.mustStayOut(outcome.name+", unseen", SidecarRecoveryEndNone)
 		if result := world.mustRecover(SidecarRecoveryPending); !bytes.Equal(result.StatementId, filed.StatementId) || len(world.api.postsSoFar(t)) != 1 {
-			t.Fatalf("the words while the server hides the log: %+v", result)
+			t.Fatalf("%s: the words while the server hides the log: %+v", outcome.name, result)
 		}
 
 		world.wait(5 * 24 * testConfigHourMs)
-		world.mustStayOut("past the 7 days", SidecarRecoveryExpired)
-		if _, err := world.recover(); !errors.Is(err, ErrSidecarActRefused) || len(world.api.postsSoFar(t)) != 2 {
-			t.Fatalf("a request that the log refuses: %v", err)
+		world.mustStayOut(outcome.name+", past the 7 days", SidecarRecoveryExpired)
+		second, err := world.recover()
+		if posts := world.api.postsSoFar(t); len(posts) != 2 {
+			t.Fatalf("%s: %d posts", outcome.name, len(posts))
 		}
-		world.mustStayOut("a second request refused", SidecarRecoveryExpired)
+		last := filed.StatementId
+		if outcome.owner {
+			if err != nil || bytes.Equal(second.StatementId, filed.StatementId) {
+				t.Fatalf("%s: a second request: %+v %v", outcome.name, second, err)
+			}
+			last = second.StatementId
+			world.mustStayOut(outcome.name+", asked again", SidecarRecoveryEndNone)
+		} else {
+			if !errors.Is(err, ErrSidecarActRefused) {
+				t.Fatalf("%s: a second request, which the log refuses: %v", outcome.name, err)
+			}
+			world.mustStayOut(outcome.name+", refused", SidecarRecoveryExpired)
+		}
 
+		projection.publish(world.net)
 		projection.withhold(0)
 		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", outcome.name, err)
 		}
 		result, err := world.recover()
-		if removed {
+		if outcome.removed {
 			if !errors.Is(err, ErrSidecarRevoked) || result.Ended != SidecarRecoveryRemoved {
-				t.Fatalf("a removal shown late: %+v %v", result, err)
+				t.Fatalf("%s, shown late: %+v %v", outcome.name, result, err)
 			}
-		} else if err != nil || result.Phase != SidecarRecoveryAnchored || !bytes.Equal(result.StatementId, filed.StatementId) {
-			t.Fatalf("an admission shown late: %+v %v", result, err)
+		} else if err != nil || result.Phase != SidecarRecoveryAnchored || !bytes.Equal(result.StatementId, last) {
+			t.Fatalf("%s, shown late: %+v %v", outcome.name, result, err)
 		}
 		if posts := world.api.postsSoFar(t); len(posts) != 2 {
-			t.Fatalf("%d posts", len(posts))
+			t.Fatalf("%s: %d posts at the end", outcome.name, len(posts))
 		}
 	}
 }

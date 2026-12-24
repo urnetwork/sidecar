@@ -289,3 +289,14 @@ func (self *ApprovalNoteValue) english() string {
 	}
 	return self.Text
 }
+
+// The notice of who reads a message to support by its id, nil for readers it does not name.
+func supportReaderNote(readers uint32) *ApprovalNote {
+	switch readers {
+	case supportReaderPerson:
+		return approvalNoteSaying(ApprovalNoteSupportReadersPerson, supportReaderNotice(readers))
+	case supportReaderTriage:
+		return approvalNoteSaying(ApprovalNoteSupportReadersTriage, supportReaderNotice(readers))
+	}
+	return nil
+}

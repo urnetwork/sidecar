@@ -82,34 +82,6 @@ func mailFileRead(leaf *mailParseLeaf, out io.Writer) (*MailSentFile, error) {
 	return file, nil
 }
 
-// Keeps the first mailFileHeadByteCount bytes written.
-type mailFileHead struct {
-	data []byte
-}
-
-// See io.Writer.
-func (self *mailFileHead) Write(p []byte) (int, error) {
-	if left := mailFileHeadByteCount - len(self.data); 0 < left {
-		self.data = append(self.data, p[:min(left, len(p))]...)
-	}
-	return len(p), nil
-}
-
-// Counts what is written to out, and keeps its error apart from the reader's.
-type mailFileWriter struct {
-	out       io.Writer
-	byteCount int64
-	err       error
-}
-
-// See io.Writer.
-func (self *mailFileWriter) Write(p []byte) (int, error) {
-	n, err := self.out.Write(p)
-	self.byteCount += int64(n)
-	self.err = err
-	return n, err
-}
-
 // A walk to one file, whose bytes go to writer.
 type mailFileWalk struct {
 	number int

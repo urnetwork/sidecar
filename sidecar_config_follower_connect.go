@@ -96,6 +96,7 @@ func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *C
 	if err != nil {
 		return nil, err
 	}
+	vault.filing = self.sidecar.awaitFiling
 	component := NewRecordComponent(record).(*recordComponent)
 	component.vault = vault
 	return self.sidecar.AddComponent(component)

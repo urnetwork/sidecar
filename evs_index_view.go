@@ -8,7 +8,9 @@
 // index through a view at their push's base, so each decides on the state its push's CAS will hold it to.
 //
 // Settings are the one versioned file, and a version counts only if one of the repo's admins signed it (§8.8); a newer
-// version that does not count is skipped and alarmed, and with none the index is on with the kind's default window.
+// version or a removal that does not count is skipped and alarmed, and with none that counts the index is on with the
+// kind's default window. Where more of them stand over an admin's than one read walks, the index is off and says so
+// until later reads have come down to it (evs_index_settings_walk.go).
 // Every other file is checked by indexValidateFile as it is read: one that breaks its format is dropped and alarmed,
 // naming its signer, and a path under a root that is none of §11.14's own is ignored and alarmed (FI-17). A file in a
 // newer format is no malformation: the view says so, and search reads status update. Shards are read only when asked
@@ -104,6 +106,8 @@ type indexViewRoot struct {
 	// The newest version a repo admin signed, nil where none counts.
 	settings     *protocol.IndexSettings
 	settingsFile *indexFileVersion
+	// The versions over an admin's were not read to their end yet, so whether one turned the index off isn't known.
+	settingsUnread bool
 	// Nil where no lock is written, or where it does not read.
 	lock     *protocol.IndexLock
 	lockFile *indexFileVersion
@@ -182,7 +186,9 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 	refVersion := listing.head.version
 
 	type rootFiles struct {
-		settings      *indexFileVersion
+		// settings stand, or were removed, and whether the listing holds any file of the root
+		hasSettings   bool
+		isListed      bool
 		lock          *indexFileVersion
 		allManifest   *indexFileVersion
 		allShards     map[uint32]*indexFileVersion
@@ -191,6 +197,14 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 		buckets       map[uint32][]*indexFileVersion
 	}
 	rootFileSets := map[uint32]*rootFiles{}
+	filesOf := func(rootNumber uint32) *rootFiles {
+		files := rootFileSets[rootNumber]
+		if files == nil {
+			files = &rootFiles{namesShards: map[uint32]*indexFileVersion{}, allShards: map[uint32]*indexFileVersion{}, buckets: map[uint32][]*indexFileVersion{}}
+			rootFileSets[rootNumber] = files
+		}
+		return files
+	}
 	for _, file := range listing.files {
 		path, ok := indexParsePath(file.path, args.companion)
 		if !ok {
@@ -201,14 +215,11 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 			view.erasureSetFile = file
 			continue
 		}
-		files := rootFileSets[path.rootNumber]
-		if files == nil {
-			files = &rootFiles{namesShards: map[uint32]*indexFileVersion{}, allShards: map[uint32]*indexFileVersion{}, buckets: map[uint32][]*indexFileVersion{}}
-			rootFileSets[path.rootNumber] = files
-		}
+		files := filesOf(path.rootNumber)
+		files.isListed = true
 		switch path.kind {
 		case indexPathSettings:
-			files.settings = file
+			files.hasSettings = true
 		case indexPathLock:
 			files.lock = file
 		case indexPathNamesManifest:
@@ -221,6 +232,12 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 			files.allShards[path.shardNumber] = file
 		default:
 			files.buckets[path.bucketStartDay] = append(files.buckets[path.bucketStartDay], file)
+		}
+	}
+
+	for _, removed := range listing.removedSettings {
+		if path, ok := indexParsePath(removed, args.companion); ok {
+			filesOf(path.rootNumber).hasSettings = true
 		}
 	}
 
@@ -249,9 +266,13 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 	for _, number := range rootNumbers {
 		files := rootFileSets[number]
 		root := &indexViewRoot{number: number, namesManifestFile: files.namesManifest, namesShardFiles: files.namesShards, paths: indexNewPaths(args.companion, number)}
-		if files.settings != nil {
+		if files.hasSettings {
 			if err := view.loadSettings(ctx, root, refVersion, args.isAdmin); err != nil {
 				return nil, err
+			}
+			if !files.isListed && root.settings == nil && !root.settingsUnread {
+				// its settings are gone and nothing else is there: no root
+				continue
 			}
 		}
 		if files.lock != nil {
@@ -334,28 +355,31 @@ func (self *indexView) readValidated(ctx context.Context, file *indexFileVersion
 }
 
 // The settings that count: the newest version, at or below refVersion, that one of the repo's admins signed and that
-// the repo's kind takes. Each newer version is skipped and alarmed; with none, the root keeps no settings.
+// the repo's kind takes. Who else wrote over them is alarmed once each, by its newest version; with none that counts,
+// the root keeps no settings, and with one not reached yet, settingsUnread.
 func (self *indexView) loadSettings(ctx context.Context, root *indexViewRoot, refVersion uint64, isAdmin func(file *indexFileVersion) bool) error {
-	versions, err := self.store.History(ctx, root.paths.settings(), refVersion)
+	var settings *protocol.IndexSettings
+	found, err := self.store.Settings(ctx, root.paths.settings(), refVersion, isAdmin, func(file *indexFileVersion) (bool, error) {
+		validated, err := self.readValidated(ctx, file)
+		if err != nil || validated == nil {
+			return false, err
+		}
+		settings = validated.message.(*protocol.IndexSettings)
+		if indexCheckSettingsForKind(settings, self.repoKind) != nil {
+			self.alarm(indexViewAlarmSettings, file)
+			return false, nil
+		}
+		return true, nil
+	})
 	if err != nil {
 		return err
 	}
-	for _, file := range versions {
-		validated, err := self.readValidated(ctx, file)
-		if err != nil {
-			return err
-		}
-		if validated == nil {
-			continue
-		}
-		settings := validated.message.(*protocol.IndexSettings)
-		if indexCheckSettingsForKind(settings, self.repoKind) != nil || isAdmin == nil || !isAdmin(file) {
-			self.alarm(indexViewAlarmSettings, file)
-			continue
-		}
-		root.settings = settings
-		root.settingsFile = file
-		return nil
+	for _, file := range found.passedOver {
+		self.alarm(indexViewAlarmSettings, file)
+	}
+	root.settingsUnread = found.unfinished
+	if found.file != nil {
+		root.settings, root.settingsFile = settings, found.file
 	}
 	return nil
 }
@@ -567,15 +591,21 @@ func (self *indexView) writeRoot() *indexViewRoot {
 			legacy.settingsFile != nil && root.settingsFile != nil && root.settingsFile.commitVersion < legacy.settingsFile.commitVersion) {
 			inherited := *root
 			inherited.settings = legacy.settings
-			return &inherited
+			root = &inherited
+		}
+		if legacy != nil && legacy.settingsUnread && !root.settingsUnread {
+			// the legacy root's may be the newer, and may say off
+			unread := *root
+			unread.settingsUnread = true
+			root = &unread
 		}
 	}
 	return root
 }
 
-// Whether the index is off: the counted settings say so. Absent, it is on (§11.14's settings row).
+// Whether the index is off: the counted settings say so, or aren't known yet. Absent, it is on (§11.14's settings row).
 func (self *indexViewRoot) off() bool {
-	return self.settings != nil && self.settings.Off
+	return self.settingsUnread || self.settings != nil && self.settings.Off
 }
 
 // The W a new bucket takes.

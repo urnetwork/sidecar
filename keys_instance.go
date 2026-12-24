@@ -43,6 +43,9 @@ var (
 	ErrSidecarStartOverNothingLost = errNothingLost
 	// The backend cannot move and durably isolate one network's tree.
 	ErrSidecarStartOverStore = errors.New("the state store does not support retaining a lost network")
+	// A deleted account's network is not all gone from this device yet: it does not open again, and the next start of
+	// the instance goes on erasing it.
+	ErrSidecarErasePending = errors.New("the deleted network's data is not all erased yet; the next start goes on with it")
 	// The network is waiting for a fresh enrollment after a confirmed loss.
 	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
 	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
@@ -187,6 +190,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 	if err := self.backend.RemoveTemp(); err != nil {
 		self.log.Warningf("[keys]a killed write's temp files were not removed")
 	}
+	self.resumeNetworkErases()
 	if 0 < self.settings.AutoLockTimeout {
 		go self.run()
 	}
@@ -339,6 +343,12 @@ func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult
 	return pending
 }
 
+// Whether networkId is marked for erasing (identity_erase.go), so something of it may still be here.
+func (self *SidecarInstance) networkErasePending(networkId Id) bool {
+	document := self.currentDocument()
+	return document != nil && document.erasesNetwork(networkId)
+}
+
 // The receipt at the latest local commit, if one exists for the network.
 func (self *SidecarInstance) retainedStartOverNetwork(networkId Id) (sidecarRetainedNetwork, bool) {
 	if document := self.currentDocument(); document != nil {
@@ -358,17 +368,19 @@ func (self *SidecarInstance) startOverPending(networkId Id) bool {
 // Records a network, the last step of an enrollment (CORE-M1-09). From here a lost key for this network
 // is a loss and not a first run. A parent client id is optional and belongs only to a child.
 func (self *SidecarInstance) RecordNetwork(record SidecarNetworkRecord) error {
-	return self.recordNetwork(record, false)
-}
-
-// Commits the new client and its replacement of this network's previous machine in the same rename.
-func (self *SidecarInstance) recordNetwork(record SidecarNetworkRecord, replace bool) error {
-	return self.commitNetworkRecord(record, replace, nil)
+	return self.commitNetworkRecord(record, false, nil)
 }
 
 // An enrollment may complete a pending start-over by passing its last check before the local commit.
 // A caller that only records network metadata cannot complete one.
+// replace commits the new client and its replacement of this network's previous machine in the same rename.
 func (self *SidecarInstance) commitNetworkRecord(record SidecarNetworkRecord, replace bool, checkStartOver func() error) error {
+	return self.commitCheckedNetworkRecord(record, replace, checkStartOver, nil)
+}
+
+// See commitNetworkRecord. checkKeys, nil for a caller that wrote no keys, runs under the operation lock that the commit
+// takes, so what it finds still holds at the write.
+func (self *SidecarInstance) commitCheckedNetworkRecord(record SidecarNetworkRecord, replace bool, checkStartOver func() error, checkKeys func() error) error {
 	if record.NetworkId == (Id{}) || record.ClientId == (Id{}) || record.SidecarId == (Id{}) ||
 		record.ConnectInstanceId == (Id{}) {
 		return errNetworkRecord
@@ -377,7 +389,16 @@ func (self *SidecarInstance) commitNetworkRecord(record SidecarNetworkRecord, re
 		return errors.New("a network record has invalid enrollment data")
 	}
 	return self.withNetworkRecordChange(record.NetworkId, func() error {
+		if checkKeys != nil {
+			if err := checkKeys(); err != nil {
+				return err
+			}
+		}
 		edit := func(document *sidecarStateDocument) error {
+			if document.erasesNetwork(record.NetworkId) {
+				// its account was deleted while this enrollment ran, and its keys are going
+				return ErrSidecarErasePending
+			}
 			for _, other := range document.NetworkRecords {
 				if other.NetworkId == record.NetworkId && other.ReplaceRequired && !replace {
 					return ErrSidecarRestored
@@ -643,6 +664,10 @@ func (self *SidecarInstance) createKeychain(networkId Id) (*keychain, error) {
 	err := func() error {
 		self.operationLock.Lock()
 		defer self.operationLock.Unlock()
+		// a network marked for erasing takes no new keychain, which the erase's next step would remove
+		if err := self.finishNetworkEraseWithLock(networkId); err != nil {
+			return err
+		}
 		var err error
 		opened, err = self.keychainWithLock(networkId)
 		if errors.Is(err, ErrSidecarStoreAbsent) {

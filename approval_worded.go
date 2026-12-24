@@ -99,7 +99,11 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesManageAgents: true, ApprovalNoteDoesCreateEnclave: true, ApprovalNoteDoesOwnCloud: true,
 	ApprovalNoteDoesPriceUnknown: true, ApprovalNoteDoesImport: true, ApprovalNoteDoesStraight: true,
 	ApprovalNoteDoesDeleteEnclave: true, ApprovalNoteDoesSupport: true, ApprovalNoteDoesShareProgram: true,
-	ApprovalNoteDoesSchedule: true, ApprovalNoteDoesFinishWork: true,
+	ApprovalNoteDoesSchedule: true, ApprovalNoteDoesFinishWork: true, ApprovalNoteDoesGitUse: true,
+	ApprovalNoteDoesGitList: true, ApprovalNoteDoesGitCloud: true, ApprovalNoteDoesGitSession: true,
+	ApprovalNoteDoesGitRun: true, ApprovalNoteDoesPush: true, ApprovalNoteDoesReplaceCommits: true,
+	ApprovalNoteDoesDeleteRef: true, ApprovalNoteDoesMoveTag: true, ApprovalNoteDoesHostRuns: true,
+	ApprovalNoteDoesPushAgain: true,
 }
 
 // The labels, a note's field among them.
@@ -131,7 +135,11 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineFinding: true, ApprovalLineEvidence: true, ApprovalLineReviewCost: true, ApprovalLineDetails: true,
 	ApprovalLineGatewayAccess: true, ApprovalLineKeepsVersions: true, ApprovalLineRestoredRun: true,
 	ApprovalLineRestored: true, ApprovalLineRecordName: true, ApprovalLineRecordType: true,
-	ApprovalLineRecordValue: true, ApprovalLineRecordKept: true,
+	ApprovalLineRecordValue: true, ApprovalLineRecordKept: true, ApprovalLineRepository: true,
+	ApprovalLineAlsoRead: true, ApprovalLineBranch: true, ApprovalLineTag: true, ApprovalLinePlainLetters: true,
+	ApprovalLineRefChange: true, ApprovalLineReplacedCommits: true, ApprovalLineReplacedCommitsAtLeast: true,
+	ApprovalLineNewCommits: true, ApprovalLineCommits: true, ApprovalLineOlderCommits: true,
+	ApprovalLineHostRuns: true, ApprovalLineHostRunsMore: true,
 }
 
 // The named choices.
@@ -146,7 +154,9 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordInternetNone: true, ApprovalWordInternetStraight: true, ApprovalWordPerDay: true,
 	ApprovalWordPerMonth: true, ApprovalWordPerRun: true, ApprovalWordGoesOn: true, ApprovalWordCrosses: true,
 	ApprovalWordOwnData: true, ApprovalWordReaches: true, ApprovalWordMajor: true, ApprovalWordBlocker: true,
-	ApprovalWordCalendarViewers: true, ApprovalWordNobody: true, ApprovalWordNotRead: true, ApprovalWordOtherText: true,
+	ApprovalWordCalendarViewers: true, ApprovalWordNobody: true, ApprovalWordNotRead: true, ApprovalWordRefNew: true,
+	ApprovalWordRefAdds: true, ApprovalWordRefReplaces: true, ApprovalWordRefMoves: true, ApprovalWordRefDeletes: true,
+	ApprovalWordOtherText: true,
 }
 
 // The kinds of value.
