@@ -131,6 +131,7 @@ func TestFirstSetUpGoesOnAfterAnUpdate(t *testing.T) {
 	}{
 		{"mail_rules", func(run func()) { sidecar.WithoutAuthFeatureForTest(sidecar.AuthFeatureMailRules, run) }, asBuilt},
 		{"a later release's feature", asBuilt, sidecar.WithLaterAuthFeatureForTest},
+		{"the first feature", sidecar.WithoutAuthFeaturesForTest, asBuilt},
 	} {
 		for index := range 8 {
 			landed, keepsSettings, team := index&1 != 0, index&2 != 0, index&4 != 0

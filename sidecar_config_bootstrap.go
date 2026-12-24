@@ -339,15 +339,15 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	return self.trustFirstUseGenesis(source, result.SignedGenesis, clearDraft)
 }
 
-// A retry of the exact already-sealed Team head. Empty table files are significant.
+// A retry of the exact already-sealed Team head. Empty table files are significant. A file the draft doesn't name is one
+// that a policy save wrote only from a later release on, so the sealed head has none.
 func restoreFirstAclFiles(head *ConfigHead, files map[string][]byte) (*ConfigHead, error) {
+	if len(files[ConfigHeadPolicyPath]) == 0 {
+		return nil, ErrSidecarStoreFailed
+	}
 	restored := map[string][]byte{}
 	for _, path := range aclSaveHeadPaths {
-		contents, found := files[path]
-		if !found {
-			return nil, ErrSidecarStoreFailed
-		}
-		restored[path] = contents
+		restored[path] = files[path]
 	}
 	return head.withChanges(restored)
 }
