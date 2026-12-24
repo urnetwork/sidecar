@@ -135,6 +135,53 @@ func TestDraftGroupResumesWithTheSameIdAndKeyAfterAKill(t *testing.T) {
 	}
 }
 
+// The device that makes a repo's key wraps it to nobody, itself included. A client of its own beside the first, whose
+// records are apart as a migration's are, opens that generation by the key the first one's hold, and by no other key.
+func TestAClientWithRecordsOfItsOwnOpensTheKeyItsDeviceMade(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	a := world.flows[world.a]
+	formed, err := a.client.CreateGroup(world.ctx, world.createArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherWorld := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	other, err := otherWorld.flows[otherWorld.a].client.CreateGroup(otherWorld.ctx, otherWorld.createArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		heldKey func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey
+		opens   bool
+	}{
+		{name: "no key elsewhere"},
+		{name: "none of this repo's", heldKey: func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey { return nil }},
+		{name: "another repo's key", heldKey: func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey { return other }},
+		{name: "the key it made", opens: true, heldKey: func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey {
+			if repoId != world.repoId || generation != 1 {
+				t.Errorf("asked for generation %d of %s", generation, repoId)
+			}
+			return formed
+		}},
+	} {
+		client, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+			SidecarId: a.id, Api: a.api, Sign: a.signer.Sign, Secrets: newGkmFakeSecrets(), HeldKey: c.heldKey, Clock: world.clock,
+			ReaderPrivateKey: func(keySha256 []byte) (hpke.PrivateKey, error) { return nil, sidecar.ErrGkmKeyMissing },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.AuthAdvanced(world.log.Tip())
+		key, err := client.CurrentRepoKey(world.ctx, world.repoId)
+		switch {
+		case !c.opens && !errors.Is(err, sidecar.ErrGkmKeyMissing):
+			t.Errorf("%s: %v", c.name, err)
+		case c.opens && (err != nil || !bytes.Equal(key.TestCommitmentOfKey(), formed.TestCommitmentOfKey())):
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
 // GenRotate_1 at the genesis state's pin {0, A_0} is refused as KEYS's floor has it, nothing sent to gkm, and the
 // draft kept unsigned; at a state past base 1 the same client forms the group over the same draft, taking the MLS group
 // the refused attempt made at epoch 0 rather than making another under the drafted id.

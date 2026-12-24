@@ -137,6 +137,25 @@ func TestEraseEndsTheDaemonsNetwork(t *testing.T) {
 		}
 	}
 	unmarked()
+	// the Sidecar that waits for a login has no runs: the hosted networks' decide who asks
+	process, err := sidecar.SystemProcessTable().Process(os.Getpid())
+	if err != nil || process == nil || !process.Identity.Known() {
+		t.Fatalf("this process can't be read: %v", err)
+	}
+	runs, err := running.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &sidecar.RunFile{RunId: sidecar.NewId(), Harness: "fixture", ProcessId: process.Identity.Pid, ProcessStartMillis: process.Identity.StartMillis}
+	if err := runs.Create(world.ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(urMethodEraseUnenrolled, sidecar.Id{}, &urEraseUnenrolledParams{DeletedNetworkId: sidecar.NewId()}); !errors.Is(err, sidecar.ErrSidecarActMode) {
+		t.Fatalf("a call from under an agent: %v", err)
+	}
+	if err := runs.SetProcess(world.ctx, run.RunId, sidecar.ProcessIdentity{}); err != nil {
+		t.Fatal(err)
+	}
 	if err := call(urMethodEraseUnenrolled, sidecar.Id{}, &urEraseUnenrolledParams{DeletedNetworkId: sidecar.NewId()}); err != nil {
 		t.Fatalf("a network with nothing here: %v", err)
 	}

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension
 
 // The files a person attaches to a message they are writing (DESIGN-UI.md B12), kept with its draft (mail_draft.go) and
 // sent with it (mail_send.go):
@@ -346,6 +346,25 @@ func mailSendWriteFiles(out io.Writer, boundary string, files []*MailDraftFile, 
 	}
 	_, err := io.WriteString(out, "--"+boundary+"--\r\n")
 	return err
+}
+
+// Opens a file attached to a draft, as mailSendWriteFiles reads it.
+func (self *MailClient) draftFileOpener(draftId Id) func(file *MailDraftFile) (io.ReadCloser, error) {
+	return func(file *MailDraftFile) (io.ReadCloser, error) {
+		return self.store.Open(mailDraftFileName(draftId, file.Id))
+	}
+}
+
+// Whether every file args names is on this device with the bytes args names it by, read as the send will read it: a
+// person is not asked to approve a message that could not go.
+func (self *MailClient) checkDraftFiles(args *MailSendArgs) error {
+	if len(args.Files) == 0 {
+		return nil
+	}
+	if !self.draftSettings().filesValid(args.DraftId, args.Files) {
+		return fmt.Errorf("%w: files out of shape", ErrMailSendInvalid)
+	}
+	return mailSendWriteFiles(io.Discard, "", args.Files, self.draftFileOpener(args.DraftId))
 }
 
 // Breaks base64 into lines of 76 characters.

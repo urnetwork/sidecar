@@ -458,7 +458,12 @@ func TestMailSentWebPicturesOfAPageThatIsLeft(t *testing.T) {
 // On a person's own computer in the cloud whose way out is direct, a sender would see that computer's address: the way
 // out for pictures is refused as where there is none, before a direct route is even built. An unsubscribe's stays.
 func TestMailSentWebPicturesTakeNoDirectWayOut(t *testing.T) {
-	sidecar, _, _ := newIdentityTestSidecar(t)
+	sidecar := testComputeSidecar()
+	components := newSidecarComputeComponents(sidecar, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(fetchEnclaveComponentName, newFetchEnclaveComponent, nil),
+	})
+	sidecar.compute.Store(components)
+	t.Cleanup(components.close)
 	enclave := &testFetchEnclaveEgress{route: &WebFetchEnclaveRoute{Mode: WebFetchEnclaveModeDirect}}
 	remove, err := sidecar.InstallWebFetchEnclaveEgress(enclave)
 	if err != nil {
