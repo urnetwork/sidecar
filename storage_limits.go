@@ -45,14 +45,25 @@ const (
 // The limit key of the hosted store's storage, whose answer on Pro says where the store is (storageLimitsStoreLocal).
 const storageLimitsHostedKey = "storage"
 
+// Whether a network with these limits of api's keeps its own storage, its current store and its log on its own devices,
+// and whether they say: what every rule owner decision 816 wrote for Community's storage asks. A gate host with no
+// Postgres asks it here, so it judges a network as the network's own devices do.
+func QuotaLimitsKeepOwnStorage(limits *QuotaLimits) (own bool, known bool) {
+	return storageLimitsStoreLocal(limits)
+}
+
 // Whether limits put the network's current store on its own devices, local islands or a store indexer's network
-// store, and whether they say (see the file header): Community's store is local and a Team's hosted. api names a compute
-// plan's network pro as it names Pro's, and tells them apart by `storage`: 0, no hosted quota, where the store is local,
-// and none or a limit where the hosted store is the network's. A pro answer that leaves `storage` out, an api before
-// entry 23's, reads hosted as Pro did.
+// store, and whether they say (see the file header): api says it outright (QuotaLimits.StorageHosted). An answer that
+// does not say it is an api's before that field, and is read as it always was: Community's store is local and a Team's
+// hosted, and a compute plan's network, which api names pro as it names Pro's, is told apart by `storage`: 0, no hosted
+// quota, where the store is local, and none or a limit where the hosted store is the network's. A pro answer that leaves
+// `storage` out, an api before entry 23's, reads hosted as Pro did.
 func storageLimitsStoreLocal(limits *QuotaLimits) (local bool, known bool) {
 	if limits == nil {
 		return false, false
+	}
+	if limits.StorageHosted != nil {
+		return !*limits.StorageHosted, true
 	}
 	switch limits.Tier {
 	case storageTierCommunity:
@@ -81,13 +92,18 @@ func StorageModeOfLimits(limits *QuotaLimits) StorageMode {
 }
 
 // The tier as the store's rules read it: Community's for any network whose store is local (storageLimitsStoreLocal),
-// so each rule owner decision 816 gave Community binds a local Pro network too; else the tier api named. "" for nil.
+// so each rule owner decision 816 gave Community binds a local Pro network too; else the tier api named, and Pro's for a
+// hosted network api names free, a compute plan's whose payment is retried past Pro's grace. "" for nil.
 func storageLimitsStoreTier(limits *QuotaLimits) string {
 	if limits == nil {
 		return ""
 	}
-	if local, known := storageLimitsStoreLocal(limits); known && local {
+	local, known := storageLimitsStoreLocal(limits)
+	switch {
+	case known && local:
 		return storageTierCommunity
+	case known && limits.Tier == storageTierCommunity:
+		return storageTierPro
 	}
 	return limits.Tier
 }
