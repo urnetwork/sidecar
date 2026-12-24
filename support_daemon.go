@@ -502,7 +502,16 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 				defer cancel()
 				watchCtx, cancelWait := context.WithTimeout(watchCtx, client.Settings().WatchWait)
 				defer cancelWait()
-				updates, revision := client.WatchUpdates(watchCtx, params.Revision, params.Entry)
+				// from a harness's process, its agent's items alone, read in the agent's name, as support.ls and support.show
+				readerName := ""
+				watch := client.WatchUpdates
+				if underHarness(ctx, call) {
+					readerName = agentName(call)
+					watch = func(ctx context.Context, revision uint64, entry string) ([]*SupportUpdate, uint64) {
+						return client.WatchAgentUpdates(ctx, revision, entry, readerName)
+					}
+				}
+				updates, revision := watch(watchCtx, params.Revision, params.Entry)
 				reply := &DaemonSupportWatchReply{Updates: []*DaemonSupportWatchLine{}, Revision: revision}
 				for _, update := range updates {
 					reply.Updates = append(reply.Updates, &DaemonSupportWatchLine{Update: update})
@@ -512,7 +521,7 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 						if line.Update.Type != "note" || line.Update.Seq == 0 {
 							continue
 						}
-						read, err := client.Read(ctx, &SupportReadArgs{Entry: line.Update.Entry, After: line.Update.Seq - 1})
+						read, err := client.Read(ctx, &SupportReadArgs{Entry: line.Update.Entry, After: line.Update.Seq - 1, AgentName: readerName})
 						if err == nil && 0 < len(read.Messages) {
 							line.Note = read.Messages[0].Text
 						}
@@ -636,25 +645,21 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				key, err := client.PersonKey()
-				if err != nil {
-					return nil, err
-				}
-				for _, change := range []struct {
+				change := &SupportPersonChange{}
+				for _, named := range []struct {
 					value string
-					set   *bool
-				}{{value: params.Agents, set: &key.Agents}, {value: params.AgentLogs, set: &key.AgentLogs}} {
-					switch change.value {
+					set   **bool
+				}{{value: params.Agents, set: &change.Agents}, {value: params.AgentLogs, set: &change.AgentLogs}} {
+					switch named.value {
 					case "":
-					case "on":
-						*change.set = true
-					case "off":
-						*change.set = false
+					case "on", "off":
+						on := named.value == "on"
+						*named.set = &on
 					default:
 						return nil, errors.New("--agents and --agent-logs take on or off")
 					}
 				}
-				return key, client.SetPersonKey(key)
+				return client.ChangePersonKey(change)
 			},
 		},
 		{

@@ -64,6 +64,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -294,7 +295,7 @@ func (self *socketAdmission) admit(ctx context.Context, request *socketAdmission
 			return socketAdmissionRefusal(protocol.StreamRejectCode_SR_RETRY)
 		}
 	}
-	if !self.allows(policy, request, inputs.sidecarId, ticket) {
+	if !self.allows(policy, request, inputs.sidecarId, [][]byte{ticket.GetNameToken()}) {
 		return socketAdmissionRefusal(protocol.StreamRejectCode_SR_DENIED)
 	}
 
@@ -303,8 +304,9 @@ func (self *socketAdmission) admit(ctx context.Context, request *socketAdmission
 }
 
 // Step 6's evaluation at now, which a stream's live check repeats as the state moves: the grant re-derived, never
-// the ticket's.
-func (self *socketAdmission) allows(policy SocketPolicy, request *socketAdmissionRequest, sidecarId Id, ticket *protocol.SocketTicket) bool {
+// the ticket's. nameTokens are the token paths of this listener's one name that a grant may cover it by: the ticket's at
+// an open, and a live stream's streamNameTokens; none is asked about for an edge name.
+func (self *socketAdmission) allows(policy SocketPolicy, request *socketAdmissionRequest, sidecarId Id, nameTokens [][]byte) bool {
 	if self.namespace == SocketNamespaceStore {
 		return self.storeCallerError(request) == nil
 	}
@@ -332,11 +334,13 @@ func (self *socketAdmission) allows(policy SocketPolicy, request *socketAdmissio
 	if request.peer == nil {
 		return false
 	}
-	return policy.AllowInbound(&AclInbound{
-		Source:     AclSidecarSubject(request.peer.SidecarId),
-		SocketName: self.name,
-		NameToken:  ticket.GetNameToken(),
-	}, now).Allowed
+	return slices.ContainsFunc(nameTokens, func(nameToken []byte) bool {
+		return policy.AllowInbound(&AclInbound{
+			Source:     AclSidecarSubject(request.peer.SidecarId),
+			SocketName: self.name,
+			NameToken:  nameToken,
+		}, now).Allowed
+	})
 }
 
 // The store's decision on the caller verified by this stream's Hello.

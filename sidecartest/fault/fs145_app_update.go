@@ -74,7 +74,11 @@ func fs145AppBeside(world *fs145World, name string, record *sidecar.CloudStackRe
 		*held.Vms[1] != (sidecartest.FakeStackVm{Name: next, State: sidecartest.FakeCloudRunning}) {
 		return fmt.Errorf("%s's VMs before its admission: %+v", name, held)
 	}
+	// the guests of the updates before this one have ended
 	guests := world.world.EnclaveVms(record.StackId)
+	for 2 < len(guests) && guests[0].Ended {
+		guests = guests[1:]
+	}
 	if len(guests) != 2 || guests[0].Ended || guests[0].SidecarId != record.Prior.SidecarId || !world.world.Admitted(guests[0].SidecarId) ||
 		guests[1].Ended || guests[1].SidecarId != *record.SidecarId || guests[1].SettingsTaken || guests[1].Mounted {
 		return fmt.Errorf("%s's guests before its admission: %+v", name, guests)

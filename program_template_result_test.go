@@ -97,6 +97,23 @@ func TestProgramTemplateRunResultRecord(t *testing.T) {
 	if read := programTemplateRunResult(raw, &small); read == nil || !slices.Equal(read.Refusals, many.Refusals) || len(read.Notes) != 0 || len(read.Failures) >= 40 {
 		t.Fatalf("the cut result reads %+v", read)
 	}
+	// the findings that stand are kept whole or not at all, and none is not the same as unknown
+	for _, standing := range [][]string{nil, {}, {"0011223344556677"}} {
+		some := *result
+		some.Standing = standing
+		if raw, err := some.encode(settings); err != nil {
+			t.Fatal(err)
+		} else if read := programTemplateRunResult(raw, settings); read == nil || !reflect.DeepEqual(read.Standing, standing) {
+			t.Fatalf("%#v reads back as %+v", standing, read)
+		}
+	}
+	many.Standing = slices.Repeat([]string{"0011223344556677"}, 40)
+	if raw, err = many.encode(&small); err != nil {
+		t.Fatal(err)
+	}
+	if read := programTemplateRunResult(raw, &small); read == nil || read.Standing != nil || !slices.Equal(read.Refusals, many.Refusals) {
+		t.Fatalf("a part of what stands is kept: %+v", read)
+	}
 	if none, err := result.encode(&ProgramSettings{}); err != nil || none != nil {
 		t.Fatal("a limit of zero kept a result")
 	}

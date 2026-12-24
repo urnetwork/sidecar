@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -185,6 +186,96 @@ func TestRepoIndexUpkeepOfPlainFoldersPastAFindsBounds(t *testing.T) {
 	write(map[string]*string{"later.md": &later})
 	if names, found := repoIndexNames(t, reader, world.RepoId(), false); found.Coverage != "" || names["later.md"] == nil {
 		t.Errorf("after a push past the upkeep, coverage %q, later.md %+v", found.Coverage, names["later.md"])
+	}
+}
+
+// FILE-1: evs takes a push planned before another device's landed where the two share no path, and a phone's carries no
+// names. A find has what the phone made and not what it removed, whether that landed under a writer's push or under a
+// rebuild, and the next writer folds it in.
+func TestIndexNamesKeepAPushThatLandedUnderTheirWriters(t *testing.T) {
+	settings := gitTestWorldSettings(t)
+	settings.Format2 = true
+	world := evsgit.NewWorld(t, settings)
+	writer, phone, reader := world.Device("writer", nil), world.Device("phone", nil), world.Device("reader", nil)
+	write := func(device *evsgit.Device, files map[string]*string) uint64 {
+		t.Helper()
+		writes := []*sidecar.EvsPathWrite{}
+		for path, content := range files {
+			if content == nil {
+				writes = append(writes, &sidecar.EvsPathWrite{Path: path, Remove: true})
+			} else {
+				writes = append(writes, &sidecar.EvsPathWrite{Path: path, Content: strings.NewReader(*content)})
+			}
+		}
+		result, err := device.Client.Repo(world.RepoId()).WritePaths(t.Context(), &sidecar.EvsWritePathsArgs{Writes: writes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Version
+	}
+	// has the phone's files land as the count-th push from now reaches evs, which its writer planned without them
+	landed, pushCount := uint64(0), 0
+	landUnder := func(count int, files map[string]*string) {
+		landed, pushCount = 0, 0
+		phones := false
+		world.SetIntercept(func(request *http.Request) (*http.Response, error) {
+			if phones || !strings.HasSuffix(request.URL.Path, "/push") {
+				return nil, nil
+			}
+			if pushCount += 1; pushCount == count {
+				phones = true
+				landed = write(phone, files)
+				phones = false
+			}
+			return nil, nil
+		}, nil)
+	}
+	check := func(when string, has []string, lacks ...string) {
+		t.Helper()
+		names, found := repoIndexNames(t, reader, world.RepoId(), false)
+		for _, path := range has {
+			if names[path] == nil {
+				t.Errorf("%s: a find has no %s", when, path)
+			}
+		}
+		for _, path := range lacks {
+			if names[path] != nil {
+				t.Errorf("%s: a find still has %s", when, path)
+			}
+		}
+		if found.Coverage != "" {
+			t.Errorf("%s: coverage %q", when, found.Coverage)
+		}
+	}
+	index := sidecar.NewRepoIndexForTest(t, writer.Client, writer.SidecarId, world.RepoId(), true)
+	index.InstallWriter(t)
+	text := "Rest the beans a day.\n"
+	write(writer, map[string]*string{"docs/rest.md": &text, "prices/old.txt": &text})
+
+	landUnder(1, map[string]*string{"notes/x.md": &text, "prices/old.txt": nil})
+	if version := write(writer, map[string]*string{"src/big.txt": &text}); landed == 0 || version != landed+1 || pushCount != 1 {
+		t.Fatalf("the writer's push is version %d, its %d. try, the phone's %d", version, pushCount, landed)
+	}
+	world.SetIntercept(nil, nil)
+	if through, _ := index.Indexed(t, sidecar.EvsMainRefName, false); through != landed-1 {
+		t.Errorf("the names reach %d, with the phone's push at %d", through, landed)
+	}
+	check("after the writer's push", []string{"docs/rest.md", "notes/x.md", "src/big.txt"}, "prices/old.txt")
+	next := write(writer, map[string]*string{"src/next.txt": &text})
+	if through, _ := index.Indexed(t, sidecar.EvsMainRefName, false); through != next {
+		t.Errorf("the next writer's names reach %d of %d", through, next)
+	}
+	check("after the next push", []string{"docs/rest.md", "notes/x.md", "src/big.txt", "src/next.txt"}, "prices/old.txt")
+
+	// a rebuild's first push takes its lock, its second is the index
+	landUnder(2, map[string]*string{"notes/y.md": &text, "notes/x.md": nil})
+	if _, err := index.Repo().IndexRebuild(t.Context(), nil); err != nil || landed == 0 {
+		t.Fatalf("a rebuild with the phone's push at %d: %v", landed, err)
+	}
+	world.SetIntercept(nil, nil)
+	check("after the rebuild", []string{"docs/rest.md", "notes/y.md", "src/big.txt", "src/next.txt"}, "notes/x.md", "prices/old.txt")
+	if _, live := index.Indexed(t, sidecar.EvsMainRefName, false, "docs/rest.md", "notes/x.md", "notes/y.md"); !slices.Equal(live, []string{"docs/rest.md", "notes/y.md"}) {
+		t.Errorf("the rebuild holds the text of %v", live)
 	}
 }
 

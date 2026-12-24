@@ -112,17 +112,17 @@ func placesEqual(a *protocol.EvsPlace, b *protocol.EvsPlace) bool {
 type evacuateSpool struct {
 	file spoolFile
 	// where the file was made
-	directory string
+	place     spoolPlace
 	byteCount int64
 }
 
-// A new spool file in directory, the system's temporary directory when empty.
-func newEvacuateSpool(directory string) (*evacuateSpool, error) {
-	file, err := openSpoolFile(directory)
+// A new spool file in place.
+func newEvacuateSpool(place spoolPlace) (*evacuateSpool, error) {
+	file, err := openSpoolFile(place)
 	if err != nil {
 		return nil, err
 	}
-	return &evacuateSpool{file: file, directory: directory}, nil
+	return &evacuateSpool{file: file, place: place}, nil
 }
 
 // Appends recordBytes and gives where they start.
