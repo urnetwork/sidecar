@@ -14,22 +14,58 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// The existing network plans on either side of the compute tiers (§48.4).
+// What the network plans on either side of the compute tiers cost (§48.4). A zero is a
+// number the source has none of, and the answer leaves it out: it never stands for a price.
 type ComputeNetworkPlanSettings struct {
 	ProMonthNanoUsd  int64
 	ProYearNanoUsd   int64
 	TeamMonthNanoUsd int64
 	TeamYearNanoUsd  int64
+	// the seats the Team's month covers, and each further seat's month
+	TeamIncludedSeats    int64
+	TeamSeatMonthNanoUsd int64
 }
 
-// Team's first three seats are included.
+// The decided prices (owner decision 922), for tests alone. An answer's prices are the
+// server's own (RegisterComputeNetworkPlans).
 func DefaultComputeNetworkPlanSettings() *ComputeNetworkPlanSettings {
 	return &ComputeNetworkPlanSettings{
-		ProMonthNanoUsd:  5_000_000_000,
-		ProYearNanoUsd:   40_000_000_000,
-		TeamMonthNanoUsd: 10_000_000_000,
-		TeamYearNanoUsd:  80_000_000_000,
+		ProMonthNanoUsd:      5_000_000_000,
+		ProYearNanoUsd:       40_000_000_000,
+		TeamMonthNanoUsd:     10_000_000_000,
+		TeamYearNanoUsd:      80_000_000_000,
+		TeamIncludedSeats:    3,
+		TeamSeatMonthNanoUsd: 10_000_000_000,
 	}
+}
+
+// What the network plans cost now, as the server's checkout charges them. Asked for each
+// answer, so a price the server changes is the one shown.
+type ComputeNetworkPlans func() *ComputeNetworkPlanSettings
+
+var computeNetworkPlans ComputeNetworkPlans
+
+// Install the source once, before mounting the routes.
+func RegisterComputeNetworkPlans(plans ComputeNetworkPlans) {
+	computeApiStateLock.Lock()
+	defer computeApiStateLock.Unlock()
+	if plans == nil || computeNetworkPlans != nil {
+		panic("compute tiers: a single source of the network plans' prices is required")
+	}
+	computeNetworkPlans = plans
+}
+
+// Without a source the network plans have no price, and are still listed.
+func computeNetworkPlanSettings() *ComputeNetworkPlanSettings {
+	computeApiStateLock.Lock()
+	plans := computeNetworkPlans
+	computeApiStateLock.Unlock()
+	if plans != nil {
+		if settings := plans(); settings != nil {
+			return settings
+		}
+	}
+	return &ComputeNetworkPlanSettings{}
 }
 
 // Public data has no fields for a caller, account or request.
@@ -112,9 +148,10 @@ func (self *computeSheetPrice) EnclaveHourNanoUsd(env operator.Env, ctx context.
 	return 0, false, nil
 }
 
-// All six plans, with products and grants built from the same settings as checkout.
+// All six plans, with products and grants built from the same settings as checkout, and the
+// network plans at the server's prices.
 func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.ComputePriceList) (*ComputePublicTiers, error) {
-	settings := DefaultComputeNetworkPlanSettings()
+	settings := computeNetworkPlanSettings()
 	ledger := model.DefaultComputeLedgerSettings()
 	plans := []*sidecar.ComputePlan{
 		{Plan: "community", Name: "Community"},
@@ -132,7 +169,10 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 			AppStoreProductId: product.ProductId, PlayProductId: product.ProductId,
 		})
 	}
-	plans = append(plans, &sidecar.ComputePlan{Plan: "team", Name: "Team", MonthNanoUsd: settings.TeamMonthNanoUsd, YearNanoUsd: settings.TeamYearNanoUsd})
+	plans = append(plans, &sidecar.ComputePlan{
+		Plan: "team", Name: "Team", MonthNanoUsd: settings.TeamMonthNanoUsd, YearNanoUsd: settings.TeamYearNanoUsd,
+		IncludedSeats: settings.TeamIncludedSeats, SeatMonthNanoUsd: settings.TeamSeatMonthNanoUsd,
+	})
 	return &ComputePublicTiers{Plans: plans, PriceList: list}, nil
 }
 
