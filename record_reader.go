@@ -535,8 +535,9 @@ type recordReadLog struct {
 	erasedEntryIds map[Id]bool
 	// the replacements read, by the id of the first entry each stands for, and from the first of them every entry by its
 	// id (record_redacted.go)
-	redactedRows map[Id][]*recordRedactedRow
-	entryIds     map[Id]*RecordReadEntry
+	redactedRows  map[Id][]*recordRedactedRow
+	redactedParts map[recordRedactedPartKey]*recordRedactedPart
+	entryIds      map[Id]*RecordReadEntry
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
 	// each stream's ref id and verified pushes, in version order

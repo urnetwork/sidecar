@@ -12,7 +12,8 @@
 //	          kept: they only ever narrowed the scan
 //	rewrites  each entry that holds the value, in any form §37.5 decodes, by a kind-63 replacement (record_redacted.go):
 //	          its text with the marker, its hashes taken again (scrub_record.go). A session's part goes whole, its
-//	          pieces and the nodes that name it together, and a node that repeats a rewritten one after it
+//	          pieces together (record_redacted.go's parts row) and the nodes that name it after them, and a node that
+//	          repeats a rewritten one after it
 //	reasoning a provider's encrypted reasoning cannot be matched, so it goes from every entry of a run at or after the
 //	          first that held the value
 //	erases    once a replacement landed and reads back, the old body's key, under the erasure id the replacement names,
@@ -741,7 +742,8 @@ func (self *scrubRewritePass) rewriteParts() (map[[sha256.Size]byte]*protocol.Se
 				jobs = append(jobs, &scrubRewriteJob{row: self.rows[id], body: body})
 			}
 		}
-		if err := self.commit(jobs); err != nil {
+		// one unit, however many pieces a batch takes: a part stands replaced once all of them were written together
+		if err := self.replace(jobs, nil); err != nil {
 			return nil, err
 		}
 		moved[part.sha256] = &protocol.SessionPart{Sha256: sum[:], Size: uint64(len(clean))}

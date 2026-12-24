@@ -7,6 +7,9 @@
 //	withheld  from the moment a replacement is read, whether or not the ERASE of the old body's key was read too
 //	which     a replacement stands for the first entry of its kind and commitment. One a later replacement names gives
 //	          way to it; of two devices' that both name the same entry, the newest stands, a tie to the higher id
+//	parts     the pieces of a session's part are replaced together or not at all: until a replacement of each was read, the
+//	          part reads as before and none of its pieces' keys is owed an ERASE, so a device that went away between two
+//	          of them leaves the part whole for the next. A piece whose own key is gone reads its replacement anyway
 //	gone      once its replacements' own keys are gone, by a person's erasure or by expiry, the entry reads erased
 //	who       the owner's own devices and their agents' enclave, which alone open kind 63 (opensRedactions). Any other
 //	          reader sees the entry erased. A private payload generation and a vault merge keep to the erasure too
@@ -24,6 +27,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"maps"
 	"slices"
@@ -85,6 +89,34 @@ type recordRedactedRow struct {
 	// The replacement as its kind stores it: held, or a view of the entry's own blob where that is large.
 	body     []byte
 	bodyBlob BlobSource
+	// For a piece of a session's part: the part it is of now, its place in it, and, once its log's reader took it, all that
+	// were written with it; and whether it stands for its entry, which stays so once it did.
+	partKey   *recordRedactedPartKey
+	partIndex int
+	part      *recordRedactedPart
+	whole     bool
+}
+
+// The replacements of one part's pieces, written together: one erasure takes what they stand for.
+type recordRedactedPartKey struct {
+	erasureId  Id
+	partSha256 [sha256.Size]byte
+	count      int
+}
+
+type recordRedactedPart struct {
+	rows []*recordRedactedRow
+}
+
+// Whether a standing replacement of every one of count pieces was read.
+func (self *recordRedactedPart) whole(count int) bool {
+	indexes := map[int]bool{}
+	for _, row := range self.rows {
+		if row.standing() {
+			indexes[row.partIndex] = true
+		}
+	}
+	return len(indexes) == count
 }
 
 // The first entry a replacement stands for: the one it names as first, else the one it replaces.
@@ -119,6 +151,15 @@ func recordRedactedRowOf(entry *RecordReadEntry) *recordRedactedRow {
 		rootCommitment: bytes.Clone(first.GetCommitment()), kind: RecordKind(body.GetOriginalKind()),
 		originalId: recordIdOf(body.GetOriginal().GetObjectId()), erasureId: recordIdOf(body.GetErasureId()),
 		reasoningDropped: body.GetReasoningDropped(),
+	}
+	if row.kind == RecordKindSessionBlob {
+		piece := &protocol.SessionBlobBody{}
+		if proto.Unmarshal(body.GetBody(), piece) != nil || len(piece.GetPartSha256()) != sha256.Size {
+			return nil
+		}
+		clear(piece.GetContent())
+		row.partKey = &recordRedactedPartKey{erasureId: row.erasureId, partSha256: [sha256.Size]byte(piece.GetPartSha256()), count: int(piece.GetCount())}
+		row.partIndex = int(piece.GetIndex())
 	}
 	// a replacement a vault merge brought along stands for an entry of its own source alone; one written in this log
 	// may stand for any entry the log holds, a merged one too
@@ -193,6 +234,7 @@ func (self *RecordReader) applyRedactedEntry(log *recordReadLog, entry *RecordRe
 	defer self.stateLock.Unlock()
 	if log.redactedRows == nil {
 		log.redactedRows = map[Id][]*recordRedactedRow{}
+		log.redactedParts = map[recordRedactedPartKey]*recordRedactedPart{}
 		log.entryIds = map[Id]*RecordReadEntry{}
 		for _, held := range log.ordered {
 			log.noteEntryIdWithLock(held)
@@ -200,7 +242,50 @@ func (self *RecordReader) applyRedactedEntry(log *recordReadLog, entry *RecordRe
 	}
 	entry.redacts = row
 	log.redactedRows[row.rootId] = append(log.redactedRows[row.rootId], row)
-	log.showRedactedWithLock(row.rootId)
+	if row.partKey == nil {
+		log.showRedactedWithLock(row.rootId)
+		return
+	}
+	row.part = log.redactedParts[*row.partKey]
+	if row.part == nil {
+		row.part = &recordRedactedPart{}
+		log.redactedParts[*row.partKey] = row.part
+	}
+	row.part.rows = append(row.part.rows, row)
+	// the last of a part's shows them all
+	for _, piece := range row.part.rows {
+		log.showRedactedWithLock(piece.rootId)
+	}
+}
+
+// Whether row stands for its entry: at once, but for a piece of a session's part, which waits for the others written with
+// it unless what it replaces is gone.
+func (self *recordReadLog) redactedWholeWithLock(row *recordRedactedRow) bool {
+	if row.part == nil || row.whole {
+		return true
+	}
+	original := self.entryIds[row.originalId]
+	row.whole = row.part.whole(row.partKey.count) || original != nil && self.keyGoneWithLock(original)
+	return row.whole
+}
+
+// Which of two replacements of one entry is the newer, by its writer's time and then its id: of two pieces of a session's
+// part, that of the part's newest, so every piece of the part is shown by the same device's.
+func recordRedactedCompare(a *recordRedactedRow, b *recordRedactedRow) int {
+	newest := func(row *recordRedactedRow) (int64, Id) {
+		timeMillis, entryId := row.entry.Header.Header.GetTimeMillis(), row.entry.EntryId
+		if row.part != nil {
+			for _, piece := range row.part.rows {
+				if at := piece.entry.Header.Header.GetTimeMillis(); timeMillis < at || timeMillis == at && entryId.Cmp(piece.entry.EntryId) < 0 {
+					timeMillis, entryId = at, piece.entry.EntryId
+				}
+			}
+		}
+		return timeMillis, entryId
+	}
+	aMillis, aId := newest(a)
+	bMillis, bId := newest(b)
+	return cmp.Or(cmp.Compare(aMillis, bMillis), aId.Cmp(bId), a.entry.EntryId.Cmp(b.entry.EntryId))
 }
 
 // Whether entry's writer could erase in logId when it was pushed, as an admin of the log on a consented device: at the
@@ -234,19 +319,16 @@ func (self *recordReadLog) redactedTipWithLock(root *RecordReadEntry) *recordRed
 	rows := self.redactedRows[root.EntryId]
 	replaced := map[Id]bool{}
 	for _, row := range rows {
-		if row.standing() {
+		if row.standing() && self.redactedWholeWithLock(row) {
 			replaced[row.originalId] = true
 		}
 	}
 	var tip *recordRedactedRow
 	for _, row := range rows {
-		if !row.standing() || replaced[row.entry.EntryId] || !row.of(root) {
+		if !row.standing() || replaced[row.entry.EntryId] || !row.of(root) || !self.redactedWholeWithLock(row) {
 			continue
 		}
-		if tip == nil || cmp.Or(
-			cmp.Compare(tip.entry.Header.Header.GetTimeMillis(), row.entry.Header.Header.GetTimeMillis()),
-			tip.entry.EntryId.Cmp(row.entry.EntryId),
-		) < 0 {
+		if tip == nil || recordRedactedCompare(tip, row) < 0 {
 			tip = row
 		}
 	}
@@ -377,13 +459,14 @@ func (self *RecordReader) redactionsOwed(logId Id) []*recordRedactedOwed {
 			if !row.standing() || !row.of(root) {
 				continue
 			}
-			if original := log.entryIds[row.originalId]; original != nil && !log.keyGoneWithLock(original) {
+			if original := log.entryIds[row.originalId]; original != nil && log.redactedWholeWithLock(row) && !log.keyGoneWithLock(original) {
 				owe(row.erasureId, row, row.originalId, false)
 			}
 			if tip != nil && row != tip && !slices.ContainsFunc(rows, func(other *recordRedactedRow) bool {
-				return other.standing() && other.originalId == row.entry.EntryId
+				return other.standing() && other.originalId == row.entry.EntryId && log.redactedWholeWithLock(other)
 			}) {
-				// two devices replaced one entry: the one not shown goes, under an erasure of its own
+				// two devices replaced one entry, or one left a part's replacements unfinished: the one not shown goes, under an
+				// erasure of its own
 				owe(row.entry.EntryId, row, row.entry.EntryId, true)
 			}
 		}
