@@ -605,6 +605,7 @@ func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, s
 	held := &evsReseedHeld{statementBytes: statementBytes, statement: statement, pushId: pushId}
 	check := newEvsMirrorRecordCheck(statement, int(push.GetPartCount())+1, self.format2)
 	check.spool = spool
+	check.elides = true
 	check.scanPathTail = self.store.migrationReplay
 	for part := uint32(0); part <= push.GetPartCount(); part += 1 {
 		record, err := self.held(EvsMirrorRecordKey(pushId, part))
@@ -621,6 +622,10 @@ func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, s
 	}
 	if held.checked, err = check.finish(); err != nil {
 		return nil, err
+	}
+	if check.holdsElided() {
+		// evs takes no push whose entry is not the one its statement signs
+		return nil, fmt.Errorf("%w: version %d holds an entry version evs withheld after a drop", ErrEvsReseedMirrorPartial, version)
 	}
 	held.recordSha256s = check.sha256s
 	return held, nil
