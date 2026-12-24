@@ -889,6 +889,15 @@ type IndexRecordLog struct {
 }
 
 // The log logId of kind logKind, read by reader through streams.
+//
+// Nothing builds an index from it yet. Whoever connects it settles first what an ERASE this device can't vouch for does
+// (evs_erase_judged.go), since a merge that leaves its documents out makes that ERASE real under this device's name:
+//   - the buckets that hold a document it names wait, neither merged nor rolled up, until the person has answered for
+//     the device that signed it, and every other bucket goes on;
+//   - until then the document's text is found by no search and handed to no agent;
+//   - the question stands with the device's others ("Review and keep", plan/SDK-GAPS.md), not in a place of its own;
+//   - a run card with such an entry among its sources waits by itself. Taken as blocked, as it is today, one such run
+//     stops the stream's pin, and with it the index of all that comes after.
 func newIndexRecordLog(reader indexRecordLogReader, streams RecordStreams, logId Id, logKind protocol.RepoKind, settings *IndexRecordSettings, format *IndexFormatSettings) (*IndexRecordLog, error) {
 	if reader == nil || streams == nil || format == nil {
 		return nil, errIndexRecordArgs
