@@ -565,3 +565,26 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
 - `--json` answers `dir`, `jj_version`, `git_version`, `settings`, `restated_count` and `untested`, with `network_id`,
   `client_id`, `sidecar_id`, `agent` and `enclave`.
 - After it, push with `jj git push -c @`.
+
+## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
+
+```text
+ur git-host                           the name on the agents' commits, SSH keys, hosts and allowed repositories
+ur git-host name <name> <email>       the name and address on the agents' commits
+ur git-host key add [--name=<name>] [--from=<file>] [--replaces=<key>]
+                                      a new key, or one of the person's from a file, for all their devices
+ur git-host key rm <key>              takes a key, by id or name, from all of them
+ur git-host add <host> [--own-connection]
+                                      shows the key the host shows, and keeps it once the person compared it
+ur git-host rm <host>
+ur git-host allow <address> [--key=<key>]
+                                      lets agents read a repository without asking. Each push still asks
+ur git-host disallow <repository>
+```
+
+- Each takes `--network=<net>`. All but the list ask on /dev/tty and are refused to an agent's program.
+- `key add` prints the public line and each host's page for it. A private key comes from its file alone and its passphrase
+  from the terminal, never as an argument.
+- `add` on a host whose key changed is refused: the person removes the host first, after asking who runs it.
+- A host whose git port only the device's own connection reaches takes `--own-connection`, which says first that the host
+  may then see this device's own internet address.
