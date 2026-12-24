@@ -274,6 +274,8 @@ type ProgramStanding struct {
 	program    ProgramSettings
 	actions    ProgramActionSettings
 	budgets    BudgetSettings
+	// ProgramStore's
+	saver *Sidecar
 	// kind 29's Lookup's registration on its Sidecar, nil for none
 	unregister func()
 }
@@ -356,6 +358,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 		return sidecar.ProgramReviewers(ctx, program, entryId)
 	}
 	standing.schedules.app = sidecar
+	standing.saver = sidecar
 	standing.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramSchedule, standing.Lookup)
 	return standing, nil
 }
@@ -375,6 +378,7 @@ func (self *ProgramStanding) open() (*SidecarRecord, *ProgramStore, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	store.saver = self.saver
 	return record, store, nil
 }
 

@@ -240,7 +240,7 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 		return err
 	}
 
-	_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil,
+	_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil, mode,
 		safetyApprovalModeChange(mode, store.turnsApprovalsOn))
 	return err
 }
@@ -250,7 +250,8 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 // check; withReview, where set, holds a native review's signed policy across each check and signing call.
 func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope safetyApprovalScope, store *MemberHarnessConfig,
 	place *memberHarnessConfigPlace, observeSource, checkScope func(safetyApprovalScope) error,
-	withReview func(func() error) error, change MemberHarnessConfigChange) (bool, error) {
+	withReview func(func() error) error, mode string, change MemberHarnessConfigChange) (bool, error) {
+	saving := &harnessSaving{save: harnessSaveApprovals, needed: func(*MemberHarnessConfigRead) bool { return mode != safetyApprovalModeAsk }}
 	writeCtx, cancel := self.safetyApprovalOperationContext(ctx, scope)
 	defer cancel()
 	check := func() error {
@@ -294,7 +295,7 @@ func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope s
 		},
 	}
 	var edited bool
-	_, err := store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	_, err := store.updateAt(writeCtx, place, saving, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if err := check(); err != nil {
 			return nil, err
 		}

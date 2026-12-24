@@ -1,19 +1,25 @@
 //go:build !ios_extension && !sidecar_http
 
-// What a member saves that every one of their agents follows from then on: the standing instructions, a remembered
-// text, memory switched on again, and defaults that let an agent take more time or more runs. In a browser each such
-// save takes the person's presence key once (owner decision 1179), since whoever runs the page could save it otherwise:
+// What a person saves and their agents follow later, without the person seeing it then: the standing instructions, a
+// remembered text, memory switched on again, defaults that let an agent take more time or more runs, a mentor, a
+// reviewer, a version of a program, the models agents use, and a provider that work may go to. In a browser each such
+// save takes the person's presence key once (owner decisions 1179, 1183, 1185 and 1186), since whoever runs the page
+// could save it otherwise:
 //
-//	asked     over the vault, the save and its exact content, once the value it replaces was read and found to be the
-//	          editor's; a save that changes nothing, erases what is remembered, switches memory off or lowers a default
-//	          asks nothing. Another text always asks, also an empty one: the instructions and a remembered text can hold
-//	          limits that the person set for their agents, and without them an agent does more
+//	where     in the two writers all of it goes through, a member's config (MemberHarnessConfigStore) and the versions of
+//	          programs (ProgramStore), and not on the screens. A browser refuses a save there that nobody declared, so a
+//	          screen added later saves nothing until its save has a name
+//	asked     over the vault, the save and its exact content, after every other check and right before the write. A save
+//	          that changes nothing asks nothing, nor does one that only takes away: what is remembered, memory
+//	          itself, a mentor, a favorite, or a default made lower. Another text always asks, also an empty one: the
+//	          instructions and a remembered text can hold limits that the person set for their agents, and without them
+//	          an agent does more. So does a reviewer taken away, whose results then go out unread
 //	once      a save that lost a race to another write is applied again with the same content, under the same approval
 //	bound     the ceremony ends with the owner the save writes through, and the write's own checks follow it: the
 //	          identity, the config pin and the follower, before and after the signature and at each send
 //
-// An app and ur ask for none here: their own confirmation stands before the save. They are asked where they hand a
-// step over.
+// An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
+// asks the person (SetHarnessSavePresence).
 
 package sidecar
 
@@ -21,6 +27,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -39,7 +46,40 @@ const (
 	HarnessSaveParallel HarnessSave = "parallel_defaults"
 	// Defaults that let an agent work longer.
 	HarnessSaveDeadline HarnessSave = "deadline_defaults"
+	// A mentor, chosen or changed.
+	HarnessSaveMentor HarnessSave = "mentor"
+	// A reviewer, chosen, changed or taken away: results then go out unreviewed.
+	HarnessSaveReviewer HarnessSave = "reviewer"
+	// A version of a program, also one that somebody else wrote.
+	HarnessSaveProgram HarnessSave = "program"
+	// Which models agents use, and how.
+	HarnessSaveModels HarnessSave = "models"
+	// What a provider sees, accepted for every later run.
+	HarnessSaveDisclosure HarnessSave = "disclosure"
+
+	// The one approvals setting. A browser only turns it to ask, which takes no presence.
+	harnessSaveApprovals HarnessSave = "approvals"
+	// The prompt a person gave a run, which its record keeps as a program's first version: takes no presence.
+	harnessSaveRunPrompt HarnessSave = "run_prompt"
 )
+
+// What a person confirms, for the words a host tells them.
+type HarnessSaveStep struct {
+	Save HarnessSave
+	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
+	Accepts string
+}
+
+// Whom the disclosure of id lets later runs send work to, empty for one that names nobody (listeners:publish).
+func harnessSaveProvider(id string) string {
+	family, slug, _ := strings.Cut(id, ":")
+	switch ComputeDisclosureFamily(family) {
+	case ComputeDisclosureFamilySearch, ComputeDisclosureFamilyInference, ComputeDisclosureFamilyEnclave, ComputeDisclosureFamilyConnect,
+		ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan:
+		return slug
+	}
+	return ""
+}
 
 // The local domain of a save's presence check, and its body's version. Nothing signed under it leaves the device.
 const (
@@ -47,59 +87,75 @@ const (
 	harnessSaveVersion = 1
 )
 
-// One save: who confirmed it, what it is, and whether it needs the person's presence over the value it replaces, which
-// one that doesn't read always does.
+// One save: what it is, and whether it needs the person's presence over the value it replaces, which one that doesn't
+// say always does.
 type harnessSaving struct {
-	args    *MemberHarnessConfigUpdateArgs
 	save    HarnessSave
+	accepts string
 	content []byte
 	needed  func(read *MemberHarnessConfigRead) bool
 }
 
-// The save's step for the person's presence, nil where the host hands none over.
-func (self *harnessSaving) presence(ctx context.Context) SidecarPresenceCheck {
-	if self == nil || self.args == nil || self.args.Presence == nil {
+// Asks for the person's presence before a save, ending with ctx: ur.io's page Worker sets it as it opens. From then on
+// this device writes nothing that agents follow without a declaration (openHarnessSave), as every browser does.
+func (self *Sidecar) SetHarnessSavePresence(presence func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck) {
+	if presence == nil {
+		self.savePresence.Store(nil)
+		return
+	}
+	self.savePresence.Store(&presence)
+}
+
+// One save from its first check to its write. A lost race has the writer start over, and the person isn't asked again.
+type harnessSaveGate struct {
+	sidecar   *Sidecar
+	saving    *harnessSaving
+	confirmed bool
+}
+
+// The gate of a save that starts now. Both writers of what agents follow, the member's config and their programs, take
+// one for each save, so what nobody declared is refused in a browser wherever it comes from. An app and ur have the
+// person confirm a save before it reaches the core, and are asked nothing. A nil Sidecar has nobody to ask.
+func (self *Sidecar) openHarnessSave(saving *harnessSaving) (*harnessSaveGate, error) {
+	asks := harnessSavesInBrowser || self != nil && self.savePresence.Load() != nil
+	if asks && saving == nil {
+		return nil, fmt.Errorf("%w: a browser saves only what the person confirmed", ErrHarnessConfigRefused)
+	}
+	return &harnessSaveGate{sidecar: self, saving: saving, confirmed: !asks}, nil
+}
+
+// Whether the save, to a file that reads as read, waits for the person.
+func (self *harnessSaveGate) waits(read *MemberHarnessConfigRead) bool {
+	return !self.confirmed && (self.saving.needed == nil || self.saving.needed(read))
+}
+
+// Has the person confirm the save's content for vaultId, once.
+func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
+	if self.confirmed {
 		return nil
 	}
-	return self.args.Presence(ctx, self.save)
-}
-
-// Whether the host that saves has the person's presence checked: a browser always, any other where it hands a step over.
-func (self *harnessSaving) checked(browser bool) bool {
-	return browser || self != nil && self.args != nil && self.args.Presence != nil
-}
-
-// change, confirmed with the person's presence once where the save needs it. Every retry runs it again over the newest
-// value; what was confirmed is the content, which no retry changes. A save nobody declared writes nothing in a browser.
-func (self *Sidecar) confirmHarnessSave(ctx context.Context, browser bool, saving *harnessSaving, change MemberHarnessConfigChange) MemberHarnessConfigChange {
-	if !saving.checked(browser) {
-		return change
+	if self.sidecar == nil {
+		return fmt.Errorf("%w: nobody to ask", ErrSidecarActPresence)
 	}
-	confirmed := false
-	return func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
-		if saving == nil {
-			return nil, fmt.Errorf("%w: a browser saves only what the person confirmed", ErrHarnessConfigRefused)
-		}
-		edits, err := change(read)
-		if err != nil || len(edits) == 0 || confirmed || !saving.needed(read) {
-			return edits, err
-		}
-		if err := self.checkHarnessSavePresence(ctx, read.VaultId, saving); err != nil {
-			return nil, err
-		}
-		confirmed = true
-		return edits, nil
+	if err := self.sidecar.checkHarnessSavePresence(ctx, vaultId, self.saving); err != nil {
+		return err
 	}
+	self.confirmed = true
+	return nil
 }
 
 // Has a live presence key of this device's member confirm the save's bytes. ErrSidecarActPresence for everything else.
 func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, saving *harnessSaving) error {
+	var check SidecarPresenceCheck
+	if presence := self.savePresence.Load(); presence != nil {
+		check = (*presence)(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts})
+	}
 	authority, identity, own, err := (&ApprovalApprover{sidecar: self}).standing()
 	if err != nil {
 		return err
 	}
 	if _, err := self.presenceCountersignature(harnessSavePurpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
-		harnessSaveBody(identity.NetworkId, own.MemberId, vaultId, saving), saving.presence(ctx),
+		harnessSaveBody(identity.NetworkId, own.MemberId, vaultId, saving), check,
 		approverPresenceKey(authority, identity, own)); err != nil {
 		return err
 	}
@@ -117,11 +173,6 @@ func harnessSaveBody(networkId, memberId, vaultId Id, saving *harnessSaving) []b
 	body = binary.BigEndian.AppendUint32(body, uint32(len(saving.save)))
 	body = append(body, saving.save...)
 	return append(body, saving.content...)
-}
-
-// Every changed text needs the person.
-func harnessSaveAlways(read *MemberHarnessConfigRead) bool {
-	return true
 }
 
 // More runs beside each other than the stored defaults allow.

@@ -790,6 +790,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
 		Settings: settings,
+		Saver:    sidecar,
 	})
 	if err != nil {
 		return nil, err
@@ -909,6 +910,15 @@ func SetHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settin
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
 	}
 	var written *HarnessModelsKey
+	if args != nil && args.saving != nil {
+		saving := *args.saving
+		// a key that holds what the defaults hold already chooses no other model
+		saving.needed = func(config *MemberHarnessConfigRead) bool {
+			read := readHarnessModelsKey(config, settings, infer)
+			return read.Unreadable || len(harnessModelsKeyEdits(read.Key, written)) != 0
+		}
+		args = args.of(&saving)
+	}
 	_, err := store.Update(ctx, args, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return harnessModelsKeyChange(config, settings, infer, change, &written)
 	})

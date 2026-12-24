@@ -8,6 +8,8 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 )
 
@@ -57,7 +59,12 @@ func (self *Sidecar) rememberAlternate(ctx context.Context, model, name string) 
 	if err != nil {
 		return err
 	}
-	_, err = self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(key *HarnessModelsKey) error {
+	content, err := json.Marshal(change)
+	if err != nil {
+		return err
+	}
+	saving := &harnessSaving{save: HarnessSaveModels, content: content}
+	_, err = self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(key *HarnessModelsKey) error {
 		previous := key.Alternates[model]
 		if err := checked(key); err != nil {
 			return err
@@ -95,7 +102,8 @@ func (self *harnessAgent) pickProvider(ctx context.Context, names []string) (boo
 		if !ok {
 			return false, nil
 		}
-		if err := router.sidecar.rememberAlternate(ctx, model, name); err != nil {
+		// a person who chose it and then didn't confirm that it's remembered has it for this once
+		if err := router.sidecar.rememberAlternate(ctx, model, name); err != nil && !errors.Is(err, ErrSidecarActPresence) {
 			return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	default:
