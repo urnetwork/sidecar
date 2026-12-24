@@ -17256,6 +17256,9 @@ told      each live agent, local or in the person's enclaves, whose run read or 
           (Q-OPEN-7)
 attached  an attached session whose run read or wrote the file gets the same line at its next prompt, where
           its harness's hooks add context to a prompt (§7.12), and otherwise reads the file as it is
+away      a save on another of the person's devices whose file's store is away when an agent would be told waits,
+          once however often the agent read the file, for its next request; past 256 waiting saves an agent keeps
+          the newest of each file and device, and is then told of the save without a diff
 restore   restoring a run's changes restores only the run's own edits (DESIGN §16.7's RV1), so it never
           discards a save of the person's
 ```
