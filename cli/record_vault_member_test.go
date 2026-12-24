@@ -31,6 +31,10 @@ type testMemberVaultWorld struct {
 	memberId  sidecar.Id
 	anchor    *sidecar.SidecarEnrollAnchor
 	instances map[string]*sidecartest.TestInstance
+	// how many times as fast as time await lets the clock go, zero for a second at each look, and the longest that may take by it, zero for
+	// no limit
+	pace  int
+	limit time.Duration
 }
 
 // The network, and its first device's replica standing.
@@ -128,19 +132,28 @@ func (self *testMemberVaultWorld) admit(name string, by *sidecar.Sidecar, capabi
 // Moves the network's clock and the services' view of its log on until done, which says what it still sees when not.
 func (self *testMemberVaultWorld) await(what string, done func() (bool, string)) {
 	self.t.Helper()
+	began := self.net.Clock().Now()
 	for {
 		ok, seen := done()
 		if ok {
 			return
 		}
+		if took := self.net.Clock().Now().Sub(began); 0 < self.limit && self.limit < took {
+			self.t.Fatalf("%s takes longer than %s; %s", what, self.limit, seen)
+		}
 		if err := self.engines.Sync(self.ctx, self.networkId); err != nil {
 			self.t.Fatalf("%s: %v; %s", what, err, seen)
 		}
-		self.net.Clock().Advance(time.Second)
+		step := 5 * time.Millisecond
+		if self.pace == 0 {
+			self.net.Clock().Advance(time.Second)
+		} else {
+			self.net.Clock().Advance(time.Duration(self.pace) * step)
+		}
 		select {
 		case <-self.ctx.Done():
 			self.t.Fatalf("%s: %v; %s", what, self.ctx.Err(), seen)
-		case <-time.After(5 * time.Millisecond):
+		case <-time.After(step):
 		}
 	}
 }
@@ -201,11 +214,16 @@ func (self *testMemberVaultWorld) code(words string) *sidecar.RecoveryCode {
 func (self *testMemberVaultWorld) vaults(running *sidecar.Sidecar) map[sidecar.Id][]sidecar.Id {
 	self.t.Helper()
 	vaults := map[sidecar.Id][]sidecar.Id{}
-	config := running.MemberReplica().Config()
-	if config == nil {
+	// a device of ur daemon opens no replica
+	follower := running.ConfigFollower()
+	if follower == nil {
 		return vaults
 	}
-	acl, err := config.State().Acl()
+	state := follower.VerifiedState()
+	if state == nil {
+		return vaults
+	}
+	acl, err := state.Acl()
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -248,6 +266,21 @@ func (self *testMemberVaultWorld) awaitVault(devices ...*sidecar.Sidecar) sideca
 		return true, ""
 	})
 	return vaultId
+}
+
+// The first network's owner and their devices, whose clock goes pace times as fast as time does while something is awaited, which may take
+// limit by that clock.
+func (self *testUrFollowWorld) member(engines *enginenet.Engines, pace int, limit time.Duration) *testMemberVaultWorld {
+	network := self.networks[0]
+	return &testMemberVaultWorld{t: self.t, ctx: self.ctx, net: self.net, engines: engines, networkId: network.NetworkId(), memberId: network.Owner().MemberId,
+		pace: pace, limit: limit}
+}
+
+// The vault that the first network's owner has once devices of theirs stand, which make it and become its admins by themselves. A test that
+// made one of its own would have a second, whose writer files to the other.
+func (self *testUrFollowWorld) awaitVault(engines *enginenet.Engines, devices ...*sidecar.Sidecar) sidecar.Id {
+	self.t.Helper()
+	return self.member(engines, 5, 2*time.Minute).awaitVault(devices...)
 }
 
 // How many refs the vault has, through clients of the store opened for this alone.

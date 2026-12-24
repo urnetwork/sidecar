@@ -11,7 +11,10 @@
 //	nothing         standing grants, schedules and automatic decisions count again
 //
 // The children that the device had in the session may have acted meanwhile too. Their runs are read the same way, each from the point where
-// this session left the old one, once that one is over: a run ends after its children.
+// this session left the old one, once that one is over: a run ends after its children. A child that this session names already is followed by
+// itself instead, by its own record and claim (readChildActs).
+//
+// A device that is revoked may never say that it is done. What the vault has of its run by then is read, and it can do nothing more.
 //
 // A request that waits for the person meanwhile is judged again at once.
 
@@ -120,10 +123,13 @@ type harnessOldRun struct {
 	taken map[Id]bool
 	// those that ended with a result
 	done []*harnessOpenAct
+	// what its marks are about, and whether a node of it can't be read
+	markedIds map[Id]bool
+	isUnread  bool
 }
 
 func (self *harnessAgent) oldRunOf(away *harnessOpenAct) *harnessOldRun {
-	old := &harnessOldRun{runId: away.runId, after: away.after, open: &harnessOpenActs{}, taken: map[Id]bool{}}
+	old := &harnessOldRun{runId: away.runId, after: away.after, open: &harnessOpenActs{}, taken: map[Id]bool{}, markedIds: map[Id]bool{}}
 	for _, act := range self.run.openActs.all() {
 		if act.runId == away.runId && !act.isAway() && !act.isDone() {
 			own := *act
@@ -132,13 +138,12 @@ func (self *harnessAgent) oldRunOf(away *harnessOpenAct) *harnessOldRun {
 			old.taken[own.id] = true
 		}
 	}
-	old.open.heard = func(act *harnessOpenAct, message *HarnessPiMessage) {
-		ended := *act
-		ended.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE
-		if message.IsError() {
-			// the effect began, and an error that a tool answers doesn't say that nothing was done
-			ended.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
+	old.open.heard = func(act *harnessOpenAct, evidence protocol.ApprovalEarlierEvidence) {
+		if act.isAway() || act.isChild {
+			return
 		}
+		ended := *act
+		ended.evidence = evidence
 		old.done = append(old.done, &ended)
 	}
 	return old
@@ -146,7 +151,16 @@ func (self *harnessAgent) oldRunOf(away *harnessOpenAct) *harnessOldRun {
 
 // Reads on in the run. True once it is over.
 func (self *harnessOldRun) readOn(ctx context.Context, reader harnessRunFollower) (bool, error) {
-	after, err := reader.readAfter(ctx, self.runId, self.after, func(node *HarnessJournalNode) { self.open.take(self.runId, node) })
+	after, err := reader.readAfter(ctx, self.runId, self.after, func(node *HarnessJournalNode) {
+		mark := &harnessActMark{}
+		switch {
+		case node.Entry == nil:
+			self.isUnread = true
+		case harnessIsActEntry(node.Entry) && json.Unmarshal(node.Entry.Field("data"), mark) == nil:
+			self.markedIds[mark.Act] = true
+		}
+		self.open.take(self.runId, node)
+	})
 	self.after = after
 	return err == nil && self.open.over(), err
 }
@@ -156,7 +170,7 @@ func (self *harnessOldRun) readOn(ctx context.Context, reader harnessRunFollower
 func (self *harnessOldRun) left(deviceId Id, open *harnessOpenActs) []*harnessOpenAct {
 	acts := []*harnessOpenAct{}
 	for _, act := range append(self.open.all(), self.done...) {
-		if act.runId == (Id{}) && (!self.taken[act.id] || open.has(act.id)) {
+		if act.runId == (Id{}) && !open.isSettled(act.id) && (!self.taken[act.id] || open.has(act.id)) {
 			left := *act
 			left.runId, left.deviceId = self.runId, cmp.Or(act.deviceId, deviceId)
 			acts = append(acts, &left)
@@ -182,7 +196,7 @@ func harnessChildrenOf(ctx context.Context, reader harnessRunFollower, runId Id)
 
 // What the children of an old run that is over leave to this session. An act that ended after this session went on gets a mark of its own.
 // One that is open is known by its child, which this session's record names.
-func (self *harnessAgent) childrenLeft(ctx context.Context, reader harnessRunFollower, away *harnessOpenAct, childRunIds []Id) ([]*harnessOpenAct, error) {
+func (self *harnessAgent) childrenLeft(ctx context.Context, reader harnessRunFollower, away *harnessOpenAct, old *harnessOldRun, childRunIds []Id) ([]*harnessOpenAct, error) {
 	acts := []*harnessOpenAct{}
 	for _, childRunId := range childRunIds {
 		child := self.oldRunOf(&harnessOpenAct{runId: childRunId, after: away.after})
@@ -190,6 +204,12 @@ func (self *harnessAgent) childrenLeft(ctx context.Context, reader harnessRunFol
 			return nil, err
 		}
 		isNamed := false
+		if old.markedIds[childRunId] && len(child.markedIds) == 0 && !child.isUnread {
+			// a child is named before its first act, so something of this one's record isn't here
+			isNamed = true
+			acts = append(acts, &harnessOpenAct{id: childRunId, isChild: true, runId: away.runId, deviceId: away.deviceId, began: self.harness.clock.Now(),
+				evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT})
+		}
 		for _, act := range child.left(away.deviceId, &self.run.openActs) {
 			if !slices.ContainsFunc(child.done, func(done *harnessOpenAct) bool { return done.id == act.id }) {
 				act.childRunId = childRunId
@@ -205,13 +225,18 @@ func (self *harnessAgent) childrenLeft(ctx context.Context, reader harnessRunFol
 	return acts, nil
 }
 
+// The runs whose devices were away when this session went on here. A child of theirs is asked about by its own claim.
+func (self *harnessAgent) awayRuns() []*harnessOpenAct {
+	return slices.DeleteFunc(self.run.openActs.awayActs(), func(act *harnessOpenAct) bool { return act.isChild || !act.isAway() })
+}
+
 // Follows the runs whose devices were away when this session went on here, until nothing about them is unknown or the agent closes.
 func (self *harnessAgent) followAway() {
 	reader, _ := self.harness.runReader.(harnessRunFollower)
 	isOpen := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || len(self.run.openActs.awayActs()) == 0 {
+		if self.closed || len(self.awayRuns()) == 0 {
 			return false
 		}
 		self.parkedWorkers.Add(1)
@@ -225,7 +250,7 @@ func (self *harnessAgent) followAway() {
 		ctx := self.lifeCtx
 		olds := map[Id]*harnessOldRun{}
 		for {
-			aways := self.run.openActs.awayActs()
+			aways := self.awayRuns()
 			if len(aways) == 0 {
 				return
 			}
@@ -248,22 +273,26 @@ func (self *harnessAgent) followAway() {
 
 // Ends the question about a device that was away where it was revoked, or where its run is over.
 func (self *harnessAgent) lookAtAway(ctx context.Context, reader harnessRunFollower, away *harnessOpenAct, old *harnessOldRun) error {
-	if self.run.lease.isRevoked(away.deviceId) {
-		// what it did stays unknown, and it can do nothing more
-		return self.settleActs(ctx, away.id)
-	}
+	// first: what it did before that is in the vault by now, or stays unknown
+	isRevoked := self.run.lease.isRevoked(away.deviceId)
 	if reader == nil || away.runId == (Id{}) {
+		if isRevoked {
+			return self.settleActs(ctx, away.id)
+		}
 		return nil
 	}
 	isOver, err := old.readOn(ctx, reader)
-	if err != nil || !isOver {
+	if err != nil || !isOver && !isRevoked {
 		return err
 	}
 	childRunIds, err := harnessChildrenOf(ctx, reader, away.runId)
 	if err != nil {
 		return err
 	}
-	acts, err := self.childrenLeft(ctx, reader, away, childRunIds)
+	childRunIds = slices.DeleteFunc(childRunIds, func(childRunId Id) bool {
+		return self.run.openActs.has(childRunId) || self.run.openActs.isSettled(childRunId)
+	})
+	acts, err := self.childrenLeft(ctx, reader, away, old, childRunIds)
 	if err != nil {
 		return err
 	}
@@ -274,12 +303,38 @@ func (self *harnessAgent) lookAtAway(ctx context.Context, reader harnessRunFollo
 	}
 	ended := []Id{}
 	for _, act := range self.run.openActs.all() {
-		if (act.runId == away.runId || slices.Contains(childRunIds, act.runId)) && !act.isAway() && !slices.ContainsFunc(acts, func(left *harnessOpenAct) bool { return left.id == act.id }) {
+		isOfRun := act.runId == away.runId || slices.Contains(childRunIds, act.runId)
+		if act.isAway() || act.isChild || act.childRunId != (Id{}) || !isOfRun {
+			// a child that this run names says itself what it left open
+			continue
+		}
+		if !slices.ContainsFunc(acts, func(left *harnessOpenAct) bool { return left.id == act.id }) {
 			ended = append(ended, act.id)
 		}
 	}
 	// the question itself last: until then a restart reads the run again
 	return self.settleActs(ctx, append(ended, away.id)...)
+}
+
+// Ends the question about open, a device that was away and is revoked by now, or a child of its, in each run of the session tree that asks it.
+// An error leaves it to the person.
+func (self *harnessAgent) endAway(ctx context.Context, open *harnessOpenAct) error {
+	reader, _ := self.harness.runReader.(harnessRunFollower)
+	for _, agent := range self.sessionAgents() {
+		if !agent.run.openActs.isAway(open.id) {
+			continue
+		}
+		var err error
+		if open.isChild {
+			err = agent.stopAskingAway(ctx, open)
+		} else {
+			err = agent.lookAtAway(ctx, reader, open, agent.oldRunOf(open))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Settles the acts in whichever runs of the session tree have them, and lets every request of it that waits be judged again.
@@ -313,7 +368,7 @@ func (self *harnessAgent) settleActs(ctx context.Context, ids ...Id) error {
 // one. The approvals that the call had asked for are closed with it.
 func (self *harnessActStep) alreadyDone(ctx context.Context, approvalIds []Id) error {
 	done := self.open
-	self.settleOpen(ctx, done.id)
+	self.settleOpen(ctx, done.id, true)
 	if self.run.emit != nil {
 		for _, approvalId := range approvalIds {
 			self.run.emit(self.run.agentId, NewHarnessApprovalResolvedEvent(&HarnessApprovalResolved{ApprovalId: approvalId,

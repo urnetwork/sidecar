@@ -40,6 +40,8 @@ var (
 	errHarnessRunErased = errors.New("the run was erased from the record")
 	// The app ended while the run was being closed.
 	errHarnessRunClosing = errors.New("the run was being closed")
+	// Some of it was erased or has expired, and all the rest is here.
+	errHarnessRunPartGone = errors.New("a part of the run was erased from the record")
 )
 
 // One open run as the registry keeps it.

@@ -179,13 +179,11 @@ type SessionContinueArgs struct {
 
 // Continues and forks runs on this device. See the file header.
 type SessionContinue struct {
-	reader   *SessionReader
-	harness  *Harness
-	live     SessionRunLiveness
-	settings *SessionSettings
-	// whether a run's session is free, and whether writerId, another device that wrote it, never gave it up
-	// (harnessSessionClaims.available); nil where no claim is read
-	available func(ctx context.Context, runId Id, writerId Id) (free bool, isAway bool, err error)
+	reader    *SessionReader
+	harness   *Harness
+	live      SessionRunLiveness
+	settings  *SessionSettings
+	available harnessSessionAvailable
 	// takes a run's session for as long as a new run starts from it (harness_session_switch.go); nil where no claim is read
 	takeOver func(ctx context.Context, runId Id) (*harnessSessionLease, error)
 }
@@ -200,8 +198,10 @@ func NewSessionContinue(args *SessionContinueArgs) (*SessionContinue, error) {
 		settings = DefaultSessionSettings()
 	}
 	continues := &SessionContinue{reader: args.Reader, harness: args.Harness, live: args.Live, settings: settings}
+	if args.Harness != nil {
+		continues.available = args.Harness.sessionAvailable()
+	}
 	if args.Harness != nil && args.Harness.sessionClaims != nil {
-		continues.available = args.Harness.sessionClaims.available
 		continues.takeOver = args.Harness.sessionClaims.acquire
 	}
 	return continues, nil
@@ -659,13 +659,28 @@ func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinue
 	return state, isAway, err
 }
 
-// Whether another device wrote the run and may have done more than the record says: it has the session now, or never gave it up.
-func (self *SessionContinue) writerMayAct(ctx context.Context, plan *SessionContinuePlan) bool {
-	if self.available == nil {
-		return false
+// What a child of the run left open. One that is open here says so itself, and nothing says what it did to a run that goes on.
+func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAct, isSent func(runId Id) bool,
+	open func(runId Id) (*SessionRunView, error)) *harnessChildActs {
+	if self.harness != nil && self.harness.hasRun(child.id) {
+		return &harnessChildActs{isHere: true, mayDoMore: true}
 	}
-	_, isAway, _ := self.available(ctx, plan.RunId, plan.WriterSidecarId)
-	return isAway
+	// the claim first: a device that gave the session up has written all of it
+	known := &harnessChildActs{mayDoMore: self.available.mayAct(ctx, child.id, child.deviceId)}
+	known.isUnread = !isSent(child.id)
+	view, err := open(child.id)
+	if err != nil {
+		known.isUnread = known.isUnread || !harnessRecordGone(err)
+		return known
+	}
+	openActs, left, isHeld := sessionOpenActs(view, child)
+	switch {
+	case isHeld && openActs.isMarked:
+		known.acts, known.isRead = left, true
+	case !isHeld && !sessionRunPartGone(view):
+		known.isUnread = true
+	}
+	return known
 }
 
 // Plans spec: see the file header. Nothing is started.
@@ -795,16 +810,20 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 			plan.PreviousModelHere = err == nil
 		}
 	}
-	openActs := sessionTreeOpenActs(view, open)
+	isSent := func(runId Id) bool { return true }
+	if self.harness != nil {
+		isSent = self.harness.sending(ctx)
+	}
+	openActs := sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return self.childActs(ctx, child, isSent, open) })
 	work.acts, work.isOver = openActs.all(), openActs.over()
 	for _, node := range view.Nodes {
 		if node.WriterSidecarId == writerId {
 			work.lastSeq = max(work.lastSeq, node.Seq)
 		}
 	}
-	if act == SessionContinueActFork {
-		// a fork's agent knows as little of what that device did since
-		work.isAway = !work.isOver && self.writerMayAct(ctx, plan)
+	if act != SessionContinueActContinue {
+		// the agent of a fork, or of a clone, knows as little of what that device did since
+		work.isAway = !work.isOver && self.available.mayAct(ctx, plan.RunId, plan.WriterSidecarId)
 	}
 	if act == SessionContinueActContinue {
 		state, isAway, err := self.liveness(ctx, plan)

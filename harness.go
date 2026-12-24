@@ -496,7 +496,9 @@ type Harness struct {
 	// (harness_trial.go). Set before its first run.
 	trialSettings *HarnessTunedSettings
 	// Shared claims are installed on every Sidecar before activation.
-	sessionClaims   *harnessSessionClaims
+	sessionClaims *harnessSessionClaims
+	// what a Harness without them is told of a session, nil for nothing (sessionAvailable)
+	available       harnessSessionAvailable
 	cacheBursts     harnessCacheBursts
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings

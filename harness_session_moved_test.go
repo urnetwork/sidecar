@@ -43,12 +43,17 @@ func newTestKilledApp(t *testing.T) *testKilledApp {
 	}
 	<-began
 	session := newTestOfflineSession(t, agent.Run().Id())
-	lease := session.own(t)
-	// the process ends: nothing is given up, and nobody in it has the run any more
+	session.die(t)
+	return &testKilledApp{testOfflineSession: session, world: world, registry: registry, tools: tools, agentId: agent.Id(), began: began}
+}
+
+// The process that had the session ends: nothing is given up, and nobody in it has the run any more.
+func (self *testOfflineSession) die(t *testing.T) {
+	t.Helper()
+	lease := self.own(t)
 	lease.cancel()
 	<-lease.done
-	session.first.finish(lease)
-	return &testKilledApp{testOfflineSession: session, world: world, registry: registry, tools: tools, agentId: agent.Id(), began: began}
+	self.first.finish(lease)
 }
 
 // The app starts again over the register and the journal of its last life.

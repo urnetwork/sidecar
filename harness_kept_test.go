@@ -48,7 +48,14 @@ func newTestHarnessKept(t *testing.T, starts *testHarnessStarts) *testHarnessKep
 // Ends the session with reach as its network, and gives its folder's name.
 func (self *testHarnessKept) close(reach func(ctx context.Context) error) string {
 	self.t.Helper()
-	folder, harness := self.starts.registered()[self.agent.Run().Id()], self.world.harness
+	folder := self.starts.registered()[self.agent.Run().Id()]
+	self.through(self.world.harness, reach)
+	self.agent.Close()
+	return folder
+}
+
+// Has harness save with reach as its network.
+func (self *testHarnessKept) through(harness *Harness, reach func(ctx context.Context) error) {
 	registered, _, _ := harness.tools.Tool(HarnessToolGit, HarnessProfileLocal)
 	tool := registered.(*GitTool)
 	evsOf := tool.evsOf
@@ -64,8 +71,6 @@ func (self *testHarnessKept) close(reach func(ctx context.Context) error) string
 		return evsOf(ctx, call, remote)
 	}
 	harness.threads, harness.network = newHarnessThreads(harness, self.store), self.network
-	self.agent.Close()
-	return folder
 }
 
 // The one kept folder.
@@ -313,6 +318,72 @@ func TestHarnessKeptWithoutItsMark(t *testing.T) {
 	online.Store(true)
 	kept.await(nil)
 	kept.gone(folder)
+}
+
+// Another device went on with the session, while this one's app was ended or while it was open without a network. The run ends here, and what
+// is only in its folder is listed and saved by this device, as after any other end.
+func TestHarnessKeptOfASessionThatWentOnElsewhere(t *testing.T) {
+	for _, isOpen := range []bool{false, true} {
+		func() {
+			t.Log("the app is open as the other device takes the session", isOpen)
+			starts := newTestHarnessStarts(t)
+			kept := newTestHarnessKept(t, starts)
+			kept.commitNote("Kept.\n", "Add the note")
+			runId := kept.agent.Run().Id()
+			folder := starts.registered()[runId]
+			kept.writer.world.otherRef([]byte(threadRunBranch(runId)))
+			app := &testKilledApp{testOfflineSession: newTestOfflineSession(t, runId)}
+			app.die(t)
+			starts.kill(kept.world.harness)
+			if !isOpen {
+				app.take(t).release()
+			}
+			online := atomic.Bool{}
+			starts.prepare = func(harness *Harness) {
+				harness.sessionClaims = app.first
+				kept.through(harness, func(ctx context.Context) error {
+					if online.Load() {
+						return nil
+					}
+					return errors.New("offline")
+				})
+			}
+			harness, opened, err := starts.next()
+			kept.world.harness = harness
+			if err != nil || (len(opened) == 1) != isOpen {
+				t.Fatalf("%d agents, %v", len(opened), err)
+			}
+			if isOpen {
+				app.link.set(testLinkFails(errTestNoRoute))
+				app.take(t).release()
+				app.link.set(nil)
+				app.await(t, "the end of the run", opened[0].(*harnessAgent).lease, func() bool { return len(starts.registered()) == 0 })
+			}
+			if left := starts.registered(); len(left) != 0 {
+				t.Fatalf("%v are open still", left)
+			}
+			// nobody has looked at the list
+			select {
+			case <-kept.asked:
+			case <-time.After(ScaledForTest(20 * time.Second)):
+				t.Fatal("the device doesn't begin to save the folder")
+			}
+			held := kept.kept()
+			if held.Id != folder || held.RunId != runId || held.Name != "coder" || len(held.Repositories) != 1 {
+				t.Fatalf("%+v", held)
+			}
+			if row := *held.Repositories[0]; row != (HarnessKeptRepository{Directory: "work", Remote: kept.remote(), CommitCount: 1, Way: HarnessKeptSaves}) {
+				t.Errorf("%+v", row)
+			}
+			starts.holds(folder, "Add the note")
+			online.Store(true)
+			kept.await(nil)
+			kept.gone(folder)
+			if threads, err := kept.store.List(t.Context()); err != nil || len(threads) != 1 || threads[0].Thread.Where.Branch != threadRunBranch(runId) {
+				t.Errorf("%d threads: %v", len(threads), err)
+			}
+		}()
+	}
 }
 
 // Two clones of one repository in a session's folder go to the same branch. The first is saved, and what the second has

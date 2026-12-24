@@ -80,17 +80,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		}
 	}()
 	writerId, readerId := writer.Identity().SidecarId, reader.Identity().SidecarId
-	memberId := world.networks[0].Owner().MemberId
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vaultId, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vaultId := world.awaitVault(engines, writer, reader)
 	writerConfig, readerConfig := writer.ConfigFollower().Client(), reader.ConfigFollower().Client()
 	if _, err := readerConfig.WaitFor(world.ctx, writerConfig.Pin().GetVersion()); err != nil {
 		t.Fatal(err)

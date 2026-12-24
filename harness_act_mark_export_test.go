@@ -8,7 +8,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -49,11 +49,13 @@ func (self *GateForTest) Requests() []*protocol.ApprovalRequest {
 	return requests
 }
 
-// Says that every session is free, and that silentId never gave up the one it wrote, the zero Id for nobody.
-func (self *SessionContinue) SetSilentHolderForTest(silentId Id) {
+// Says that every session is free, and that silentId never gave up the ones it wrote, the zero Id for nobody. Where runIds are given,
+// those alone: it gave up the others.
+func (self *SessionContinue) SetSilentHolderForTest(silentId Id, runIds ...Id) {
 	self.available = func(ctx context.Context, runId Id, writerId Id) (bool, bool, error) {
-		return true, writerId == silentId, nil
+		return true, writerId == silentId && (len(runIds) == 0 || slices.Contains(runIds, runId)), nil
 	}
+	self.harness.available = self.available
 }
 
 // Journals the mark of an act of kind that began, as node key under parentKey.
@@ -69,19 +71,27 @@ func (self *HarnessRecordForTest) ActMark(run *SessionRun, key string, parentKey
 // The hashes of the acts that a run's record leaves open.
 func OpenActHashesForTest(view *SessionRunView) [][]byte {
 	hashes := [][]byte{}
-	for _, act := range sessionTreeOpenActs(view, func(runId Id) (*SessionRunView, error) { return nil, ErrSessionContinueUnheld }).all() {
+	for _, act := range sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return nil }).all() {
 		hashes = append(hashes, act.sha256)
 	}
 	return hashes
 }
 
-// What reads on in the old run of a device that was away, over reader.
+// Reads a run of the vault as a device's own reader does, over Reader.
 type RunFollowerForTest struct {
 	Reader *SessionReader
 }
 
 func (self *RunFollowerForTest) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
-	return nil, errors.New("no run is reopened here")
+	vaultId, err := self.Reader.VaultId()
+	if err != nil {
+		return nil, err
+	}
+	view, err := self.Reader.Open(ctx, vaultId, runId)
+	if err != nil {
+		return nil, err
+	}
+	return harnessNodesFromSessionView(view, self.Reader.record.writer.sidecarId)
 }
 
 func (self *RunFollowerForTest) readAfter(ctx context.Context, runId Id, after uint64, take func(node *HarnessJournalNode)) (uint64, error) {
@@ -91,7 +101,7 @@ func (self *RunFollowerForTest) readAfter(ctx context.Context, runId Id, after u
 // Looks once at the runs of the devices that were away when agent's session went on here, and says how many are still asked about.
 func LookAtAwayForTest(ctx context.Context, agent HarnessAgent) (int, error) {
 	own := agent.(*harnessAgent)
-	for _, away := range own.run.openActs.awayActs() {
+	for _, away := range own.awayRuns() {
 		if err := own.lookAtAway(ctx, own.harness.runReader.(harnessRunFollower), away, own.oldRunOf(away)); err != nil {
 			return 0, err
 		}
