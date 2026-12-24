@@ -49,6 +49,8 @@ type ThreadVersion struct {
 	Beside          []Id
 	WriterSidecarId Id
 	TimeMillis      int64
+	// its store took it long before the time it names, so its writer's clock ran ahead (RecordReadEntry.Skewed)
+	Skewed bool
 	// the entry's header is tainted: its words show as untrusted text, and reading them taints a run first
 	Flagged bool
 	// what this and Beside come to, which no entry holds yet where the thread is open (thread_join.go)
@@ -922,7 +924,7 @@ func (self *threadRecordLog) readForReport(ctx context.Context, settings *Thread
 		}
 		versions[entry.EntryId] = &ThreadVersion{
 			Thread: thread, EntryId: entry.EntryId, Replaces: replaces, Joins: threadJoinsOf(body), WriterSidecarId: writerId,
-			TimeMillis: entry.Header.Header.GetTimeMillis(), Flagged: entry.Flagged,
+			TimeMillis: entry.Header.Header.GetTimeMillis(), Skewed: entry.Skewed, Flagged: entry.Flagged,
 		}
 	}
 	return versions, syncErr, nil

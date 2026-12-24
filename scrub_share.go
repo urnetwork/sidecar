@@ -996,8 +996,10 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	}
 	turn, admin := scrubRewriteTurn(holders, writer.sidecarId, firstId, settings.RewriteTakeoverTimeout)
 	if !admin || 0 < turn && (len(uncovered) == 0 || now.Before(time.UnixMilli(waitedMillis).Add(turn))) {
-		// another device's to do, for now at least: what this one read of the vault is not kept up
-		self.rewrite, self.left = nil, nil
+		// another device's to do, for now at least: what this one read of the vault is not kept up, but for what it left
+		if self.left = nil; self.rewrite != nil && len(self.rewrite.unmade) == 0 {
+			self.rewrite = nil
+		}
 		return nil
 	}
 	if self.rewrite == nil {
@@ -1041,9 +1043,14 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		// the erasures are read back, and confirmed, at the next pass
 		self.pushed()
 	}
-	if !result.finished || 0 < len(self.record.reader.redactionsOwed(vault)) {
+	erasing, err := self.rewrite.erasing(made)
+	if err != nil {
+		return err
+	}
+	if !result.finished || erasing || 0 < len(self.record.reader.redactionsOwed(vault)) {
 		// what another device's replacement stands for, or left beside this one's, still opens until its writer erased it, or
-		// this device does once the writer had its time
+		// this device does once the writer had its time; and the search index lists what was erased until its files are
+		// written again
 		return ErrRedactionHistoryLeft
 	}
 	self.rewrite.log, self.rewrite.revision = self.log, self.revision

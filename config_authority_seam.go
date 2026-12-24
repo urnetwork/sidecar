@@ -278,6 +278,11 @@ func (self *ConfigAuthority) CatchUp(ctx context.Context) error {
 	return self.client.CatchUp(ctx)
 }
 
+// The verified state at the log's end, see ConfigClient.newestState.
+func (self *ConfigAuthority) newestState(ctx context.Context) (*ConfigState, error) {
+	return self.client.newestState(ctx)
+}
+
 // The IndexerSet designations naming sidecarId that stand.
 func (self *ConfigAuthority) IndexerDesignations(sidecarId Id) []SidecarIndexerDesignation {
 	state := self.client.State()

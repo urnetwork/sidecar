@@ -148,8 +148,10 @@ type testUrAdminMembersTarget struct {
 	signs   []sidecar.Id
 	loses   []bool
 	pending bool
-	// what looking for the member answers, nil for plan
-	planErr error
+	// what looking for the member answers, nil for plan, and how many looks answer so: 0 for every one
+	planErr   error
+	planErred int
+	planned   int
 	// the invites it made the links of, and what making one answers
 	issues   []*sidecar.MemberInviteIssue
 	issueErr error
@@ -164,7 +166,8 @@ func (self *testUrAdminMembersTarget) issueMemberInvite(issue *sidecar.MemberInv
 }
 
 func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
-	if self.planErr != nil {
+	self.planned += 1
+	if self.planErr != nil && (self.planErred == 0 || self.planned <= self.planErred) {
 		return nil, self.planErr
 	}
 	plan := *self.plan
@@ -175,6 +178,9 @@ func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, memb
 func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
 	self.signs = append(self.signs, memberId)
 	self.loses = append(self.loses, loseInboxes)
+	if self.planErr != nil && self.planErred == 0 {
+		return nil, self.planErr
+	}
 	if self.pending {
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
 	}
@@ -286,8 +292,23 @@ func TestAdminMembersRemoveOfOneTheLogDoesNotHoldDeniesAlone(t *testing.T) {
 	}
 	target.planErr = sidecar.ErrMemberPlanNoState
 	says("yes")
+	if code := cli.main(context.Background(), remove); code == urExitOk || len(*runs) != 2 {
+		t.Errorf("with no verified log: exit %d, %d runs", code, len(*runs))
+	}
+
+	// admitted while the person read: the yes was to no such removal, and nothing is asked of the server
+	target.plan = &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1, DeviceIds: []sidecar.Id{sidecar.NewId()}}
+	target.planErr, target.planErred, target.planned, target.signs = sidecar.ErrMemberPlanNoMember, 1, 0, nil
+	answer = `{"member_id":"x","signature_owed":true}`
+	says("yes")
 	if code := cli.main(context.Background(), remove); code == urExitOk || len(*runs) != 2 || len(target.signs) != 0 {
-		t.Errorf("with no verified log: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
+		t.Errorf("admitted before the denial: exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
+	}
+	// admitted beside the denial: the MemberRevoke is owed, and signed
+	target.planErred, target.planned = 2, 0
+	says("yes")
+	if code := cli.main(context.Background(), remove); code != urExitOk || len(*runs) != 3 || len(target.signs) != 1 || !strings.Contains(stdout.String(), "landed at 42") {
+		t.Errorf("admitted beside the denial: exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
 	}
 }
 

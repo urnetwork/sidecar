@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 )
 
 // An export's folder that tells the test of each file before it opens.
@@ -126,10 +127,12 @@ func TestAnImportsCopyHoldsNothingUp(t *testing.T) {
 			func() {
 				component.stateLock.Lock()
 				defer component.stateLock.Unlock()
-				stop := component.restored.stopCopy
-				component.restored.stopCopy = func() {
-					stop()
-					close(stopped)
+				for copying := range component.restored.copies {
+					stop := copying.stop
+					copying.stop = func() {
+						stop()
+						close(stopped)
+					}
 				}
 			}()
 			go act()
@@ -171,4 +174,52 @@ func TestAnImportsCopyHoldsNothingUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	phone.expectRestored("the next import", StorageRestoredWords)
+}
+
+// A disk that tells of each store it opens.
+type testStorageOpenRoot struct {
+	StorageFs
+	opening func()
+}
+
+// See StorageFs.
+func (self *testStorageOpenRoot) OpenStorageRoot(directory string) (StorageRoot, error) {
+	self.opening()
+	return self.StorageFs.OpenStorageRoot(directory)
+}
+
+// The import counts as under way before it opens the store it copies into, so a look at which store opens that comes just
+// then waits for no copy either.
+func TestAnImportIsUnderWayBeforeItOpensItsStore(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t)
+	phone := newStorageRestoreTestPhone(t, loss)
+	ran := false
+	phone.component.fs = &testStorageOpenRoot{StorageFs: phone.disk, opening: func() {
+		if ran || phone.sidecar.StorageStatus().Restored != StorageRestoredUnfinished {
+			return
+		}
+		ran = true
+		looked := make(chan struct{})
+		go func() {
+			defer close(looked)
+			phone.component.syncRestored()
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+		defer cancel()
+		select {
+		case <-looked:
+		case <-ctx.Done():
+			t.Error("a look at which store opens waits for the whole copy")
+		}
+	}}
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	if !ran {
+		t.Fatal("the import opened no store")
+	}
+	phone.expectRestored("a look as the import opened its store", StorageRestoredWords)
+	if service, _ := phone.component.restoredService(); service == nil {
+		t.Fatal("the restored store did not open once its copy was whole")
+	}
 }
