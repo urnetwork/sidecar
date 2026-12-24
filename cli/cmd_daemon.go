@@ -165,6 +165,26 @@ type urNetworkStatus struct {
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
 	// The optional lines of the compute policy that this build ignores, by name (attest_policy_optional.go).
 	PolicyIgnored []string `json:"policy_ignored,omitempty"`
+	// The network's first record and what an app's set-up page asks beside it (setNetworkStart): "" while its log was not
+	// read yet, absent, asked, return or started.
+	NetworkStart string `json:"network_start,omitempty"`
+	// The sidecar_id of the device that started it, where this one anchored on its first use.
+	NetworkStarter string `json:"network_starter,omitempty"`
+	// The hash of the person's recovery code that counts now, in hex; none; or "" while that isn't known here.
+	RecoveryKeyHash string `json:"recovery_key_hash,omitempty"`
+	// Where the first record would go: hosted, own, or "" while the plan isn't known or the store takes no log now.
+	NetworkStartStore string `json:"network_start_store,omitempty"`
+	// What is lost with this device alone: access, store, or "" for nothing known.
+	OnlyDevice string `json:"only_device,omitempty"`
+	// The server refused the first record this device last asked for.
+	NetworkStartRefused bool `json:"network_start_refused,omitempty"`
+	// Where this device stands with the network's log (sidecar.SidecarWaiting): no_first_device, waiting, admitted or
+	// revoked, and "" while that isn't known; who can let it in; and whether a recovery code is its way in.
+	WaitState    string `json:"wait_state,omitempty"`
+	WaitBy       string `json:"wait_by,omitempty"`
+	WaitRecovers bool   `json:"wait_recovers,omitempty"`
+	// It is set up and can't tell yet where it stands.
+	LogUnread bool `json:"log_unread,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -385,6 +405,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
 		}
+		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}

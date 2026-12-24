@@ -27,9 +27,19 @@ type networkStartWorld struct {
 	mints int
 }
 
+// A device with its files on disk: one that lives in memory starts no network (SidecarInstance.memoryOnly).
+func newUnenrolledNetworkStartWorld(t *testing.T) *networkStartWorld {
+	t.Helper()
+	backend, err := NewSidecarOsBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &networkStartWorld{testEnrollWorld: newTestEnrollWorldOn(t, backend), t: t}
+}
+
 func newNetworkStartWorld(t *testing.T) *networkStartWorld {
 	t.Helper()
-	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorld(t), t: t}
+	world := newUnenrolledNetworkStartWorld(t)
 	world.api.projection = &sidecarConfigProjectionReply{}
 	if err := world.sidecar.Enroll(t.Context(), testChildCredential(world.api.networkId, NewId(), NewId())); err != nil {
 		t.Fatal(err)
@@ -201,7 +211,7 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 // ur.io's browser runs on a client of the account's own from its sign-in on: it needs no other, and has none to go back
 // to.
 func TestABrowserStartsTheNetworkOnTheClientItHas(t *testing.T) {
-	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorld(t), t: t}
+	world := newUnenrolledNetworkStartWorld(t)
 	world.api.projection = &sidecarConfigProjectionReply{}
 	ctx, running := t.Context(), world.sidecar
 	err := running.EnrollPageClient(ctx, world.api.networkId, false, func(context.Context) (*SidecarAuthClientResult, error) {
