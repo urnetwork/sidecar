@@ -63,7 +63,7 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 	}
 	if self.ahead == nil {
 		if overflow {
-			return errHarnessNothingToCompact
+			return ErrHarnessNothingToCompact
 		}
 		_, keep := harnessWorkingBudget(self.harness.settings, selection.Entry)
 		cut := harnessCompactionCut(nodes, keep)
@@ -105,7 +105,7 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 	self.cancelAhead()
 	if pending.err != nil {
 		if overflow {
-			return errHarnessNothingToCompact
+			return ErrHarnessNothingToCompact
 		}
 		return nil
 	}
