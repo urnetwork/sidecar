@@ -90,8 +90,9 @@ type GoAppFile struct {
 	BuiltAtMillis int64  `json:"built_at_millis"`
 	// the areas of the bridge it names, without their "ur."
 	Areas []string `json:"areas"`
-	// where it is in the Go app's repo
+	// where it is in the Go app's repo, or, where that is a git repository, in the person's vault
 	Path    string `json:"path"`
+	InVault bool   `json:"in_vault,omitempty"`
 	Version string `json:"version"`
 	// the source it was built from
 	Source []*GoAppSourceFile `json:"source,omitempty"`
@@ -378,6 +379,10 @@ func parseGoAppKey(key string) (Id, string, error) {
 
 func goAppRecordPath(key string) string {
 	return goAppVaultAppDirectory + "/" + goAppFileName(key)
+}
+
+func goAppBuiltPath(key string) string {
+	return goAppVaultBuiltDirectory + "/" + goAppFileName(key)
 }
 
 func goAppStatusPath(deviceId Id, key string) string {

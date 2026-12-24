@@ -80,9 +80,9 @@ func (self *GoApps) fileBytes(ctx context.Context, repoId Id, file *GoAppFile) (
 			return content, nil
 		}
 	}
-	repo := self.network().evsRepo(repoId)
-	if repo == nil {
-		return nil, ErrGoAppUnavailable
+	repo, err := self.builtRepo(repoId, file.InVault)
+	if err != nil {
+		return nil, err
 	}
 	content, _, err := readGoAppEvsFile(ctx, repo, file.Path, self.parts.settings.FileByteCount)
 	if err != nil {
@@ -93,6 +93,18 @@ func (self *GoApps) fileBytes(ctx context.Context, repoId Id, file *GoAppFile) (
 	}
 	self.keepFile(file.Sha256, content)
 	return content, nil
+}
+
+// The repo that a built file lies in.
+func (self *GoApps) builtRepo(repoId Id, inVault bool) (goAppEvsRepo, error) {
+	if inVault {
+		return self.network().vaultRepo()
+	}
+	repo := self.network().evsRepo(repoId)
+	if repo == nil {
+		return nil, ErrGoAppUnavailable
+	}
+	return repo, nil
 }
 
 // Keeps a file on this device. One that can't be kept is read from the storage at the next start.

@@ -925,6 +925,43 @@ func TestGoAppBuildWithFaultsKeepsTheLastFile(t *testing.T) {
 	}
 }
 
+// In a folder that is a git repository a build commits what it changed, once, and leaves the file out of git. The
+// person's other device runs it all the same.
+func TestGoAppInAGitRepository(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	world.storage.git = true
+	laptop, desktop := world.addDevice("laptop", world.host()), world.addDevice("desktop", world.host())
+	program := func(program *goAppTestProgram) int {
+		wrote := program.call("evs.write", map[string]any{"path": "data/one.txt"}, "one")
+		wrote.want(t, "writing in a git repository", 0)
+		if wrote.head["version"] != "1" {
+			t.Errorf("the write answered the version %v", wrote.head["version"])
+		}
+		return 0
+	}
+	sha256 := laptop.build(goAppTestSource, program)
+	laptop.build(goAppTestSource+"// again\n", program)
+	if want := []string{": go.sum, as the build of notes-api changed it"}; !slices.Equal(world.storage.commits, want) {
+		t.Errorf("the builds committed %q, want %q", world.storage.commits, want)
+	}
+	if _, ok := world.storage.newest("notes-api/notes-api.wasm"); ok {
+		t.Error("the file is in the git repository")
+	}
+	page, err := desktop.apps.Page(t.Context(), world.key)
+	if err != nil || !page.App.File.InVault || page.App.File.Sha256 == sha256 || page.Build.SourceMoved {
+		t.Fatalf("the page elsewhere: %+v, %v", page, err)
+	}
+	if kept, ok := world.vault.newest(page.App.File.Path); !ok || goAppSha256([]byte(kept)) != page.App.File.Sha256 || !GoAppProtectedPath(page.App.File.Path) {
+		t.Errorf("the vault holds %q at %s", kept, page.App.File.Path)
+	}
+	desktop.run()
+	desktop.answer("data", &GoAppAnswer{Access: GoAppAccessReadWrite})
+	desktop.awaitState(GoAppStateFinished)
+	if want := "notes-api: one.txt, by the Go app notes-api"; len(world.storage.commits) != 2 || world.storage.commits[1] != want {
+		t.Errorf("after the run the commits are %q, want %q last", world.storage.commits, want)
+	}
+}
+
 // The log keeps the newest within its limit, cuts a line without an end, and says when something is missing.
 func TestGoAppLogKeepsTheNewest(t *testing.T) {
 	instance, _, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
