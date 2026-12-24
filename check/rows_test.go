@@ -156,6 +156,16 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
+		row: "layering", item: "goapp beyond std and golang.org/x/mod (DESIGN-COMPUTE §58.3)",
+		rule:         (*repository).goAppImportFindings,
+		plantedTests: []string{"TestLayeringFailsOnGoappImportingTheRoot"},
+	},
+	{
+		row: "layering", item: "a network extension's or a Worker's leg linking what builds Go apps (DESIGN-COMPUTE §58.3; D-WASM-8)",
+		rule:         (*repository).goAppLegFindings,
+		plantedTests: []string{"TestLayeringFailsOnTheExtensionLinkingGoapp", "TestLayeringFailsOnThePageWorkerLinkingGoapp"},
+	},
+	{
 		row: "layering", item: "a parent importing its child (R-REPO-5)",
 		rule:         (*repository).parentImportFindings,
 		plantedTests: []string{"TestLayeringFailsOnAParentImportingItsChild"},
