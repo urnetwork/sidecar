@@ -238,7 +238,7 @@ func (self *testProviderKeyWindow) Resolve(ctx context.Context, host string) ([]
 	defer self.net.stateLock.Unlock()
 	served := self.net.hosts[host]
 	if served == nil {
-		return nil, sidecarEgressRefusal(SidecarEgressCodeNoSuchHost, nil, "no such host as "+host)
+		return nil, sidecarEgressRefusal(SidecarEgressCodeNoSuchHost, nil, "no such host as %s", host)
 	}
 	answer := served.answers[0]
 	if 1 < len(served.answers) {
