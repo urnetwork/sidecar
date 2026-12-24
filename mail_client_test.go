@@ -9,14 +9,17 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func (self *mailClientTestApi) Limits(ctx context.Context) (*QuotaLimits, error) {
@@ -470,5 +473,57 @@ func TestMailClientLogsNoAlias(t *testing.T) {
 		if strings.Contains(line, "bo@") || strings.Contains(line, "acme") {
 			t.Errorf("a line names an address: %q", line)
 		}
+	}
+}
+
+// A device that joined once the member's mail stood files its own RepoAdmin of the mailbox in its component's pass, with
+// nobody turning mail on there, as soon as another device seated it, and once (§15.7).
+func TestMailClientLateDeviceAdministersItsMailbox(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	mailboxId := world.enable()
+	first := world.device
+	world.device = world.repos.fixture.device(world.member, first.Bytes())
+	late := world.device
+	world.repos.rebuild()
+	world.client = world.newClient()
+	run := &mailComponentRun{ctx: t.Context()}
+
+	administers := func() bool {
+		return slices.ContainsFunc(world.repos.state().Repo(mailboxId).GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+			return bytes.Equal(admin.GetSidecarId(), late.Bytes()) && AclRepoAdminStands(admin)
+		})
+	}
+	before := world.repos.filedCount(bridge.SignedType_SIGNED_REPO_ADMIN)
+	settings := world.client.settings
+	for _, wait := range []time.Duration{settings.UnboundCheckInterval, 2 * settings.UnboundCheckInterval} {
+		world.client.passRepoAdmin(run)
+		if administers() || world.repos.filedCount(bridge.SignedType_SIGNED_REPO_ADMIN) != before {
+			t.Fatal("a device not seated yet filed itself as an admin")
+		}
+		if run.adminWait != wait {
+			t.Fatalf("an unseated device looks again after %s, not %s", run.adminWait, wait)
+		}
+	}
+	world.repos.setKeyed(late, mailboxId, true)
+	for range 2 {
+		world.client.passRepoAdmin(run)
+		if count := world.repos.filedCount(bridge.SignedType_SIGNED_REPO_ADMIN) - before; !administers() || count != 1 {
+			t.Fatalf("the seated device administers its mailbox: %t, after %d statements", administers(), count)
+		}
+		if run.adminWait != 0 {
+			t.Fatalf("a device with nothing to wait for looks again after %s", run.adminWait)
+		}
+	}
+
+	// the member took it away again: no pass files it back, on this process or the next
+	if err := world.repos.file(first, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		RepoId: mailboxId.Bytes(), SidecarId: late.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	world.client = world.newClient()
+	world.client.passRepoAdmin(run)
+	if count := world.repos.filedCount(bridge.SignedType_SIGNED_REPO_ADMIN) - before; administers() || count != 2 {
+		t.Fatalf("a removed admin filed itself again: %t, after %d statements", administers(), count)
 	}
 }
