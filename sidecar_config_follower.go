@@ -983,6 +983,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		Clock:        self.clock,
 		Settings:     settings,
 		beforeWork:   self.sidecar.awaitWorkItem,
+		joinRead:     self.sidecar.tellWaiting,
 	}
 	if anchor.Source == SidecarAnchorStoreJoin && keepJoinedStoreFloor != nil {
 		clientArgs.keepJoinFloor = keepJoinedStoreFloor(self, anchor)
@@ -1072,6 +1073,8 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		client.Close()
 		return nil, ErrSidecarClosed
 	}
+	// its first read can have ended before it was the follower's
+	self.sidecar.tellWaiting()
 	return client, nil
 }
 
