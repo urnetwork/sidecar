@@ -251,7 +251,7 @@ func (self *testWorld) open() {
 		self.t.Fatal(err)
 	}
 	settings := DefaultSettings()
-	settings.Draws = 400
+	settings.Draws, settings.LeaveTimeout = 400, 50*time.Millisecond
 	self.tuner, err = NewTuner(&TunerArgs{Models: self.models, Store: self.store, Folder: self.folder, Tasks: tasks, Version: "1.2.3", Channel: "stable", Settings: settings, Slot: self.slot})
 	if err != nil {
 		self.t.Fatal(err)
@@ -408,6 +408,63 @@ func TestTuningStaysCareful(t *testing.T) {
 	// on the choosing tasks it costs the effort its place, so there is nothing to judge
 	if view := tune([]string{"planted-1"}, nil); view.Result.Verdict != paired.NoBetter || view.Result.Reason != ReasonNothingFound {
 		t.Fatalf("%+v", view.Result)
+	}
+}
+
+// TUNE-8. On a phone the runs under way end once the person leaves the app, no other begins, and the tuning goes on by
+// itself when they are back. A run that takes too long is cut off, and what it paid stays counted. After a stop, or once
+// the app was ended, it waits for the person.
+func TestTuningWaitsForThePersonsReturn(t *testing.T) {
+	var world *testWorld
+	left, holding := false, true
+	world = newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
+		outcome := testMediumIsBetter(arm, task, number)
+		world.models.stateLock.Lock()
+		played := len(world.models.played)
+		outcome.hold = holding && played == 19
+		leave := !left && played == 20
+		left = left || leave
+		world.models.stateLock.Unlock()
+		if leave {
+			world.tuner.Leave()
+		}
+		return outcome
+	})
+	view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := world.stands(view.Id)
+	if away.State != StatePaused || away.Pause != PauseAway || away.Runs < 19 || 23 < away.Runs || away.Tries != away.Runs+1 {
+		t.Fatalf("%+v", away)
+	}
+	// it stays paused for as long as nobody looks
+	if again, err := world.tuner.Show(view.Id); err != nil || again.State != StatePaused || again.Runs != away.Runs {
+		t.Fatalf("%+v, %v", again, err)
+	}
+	world.models.stateLock.Lock()
+	holding = false
+	world.models.stateLock.Unlock()
+	world.tuner.Return()
+	if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 || done.Tries != 289 || done.Result.Verdict != paired.Better {
+		t.Fatalf("%+v", done)
+	}
+	// a stop is the person's word, whichever way they go after it
+	world.models.stateLock.Lock()
+	world.models.played, holding = nil, true
+	world.models.stateLock.Unlock()
+	world.models.held = make(chan struct{}, 100)
+	if view, err = world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	<-world.models.held
+	if _, err := world.tuner.Stop(t.Context(), view.Id); err != nil {
+		t.Fatal(err)
+	}
+	world.tuner.Leave()
+	world.tuner.Return()
+	if stopped, err := world.tuner.Show(view.Id); err != nil || stopped.State != StatePaused || stopped.Pause != PauseStopped {
+		t.Fatalf("%+v, %v", stopped, err)
 	}
 }
 

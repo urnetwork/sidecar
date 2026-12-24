@@ -95,6 +95,9 @@ type Tuner struct {
 	// the ones that go on by themselves once a plan serves again
 	waits  map[sidecar.Id]func() (stopped bool)
 	closed bool
+	// the person left the app (Leave), and the tuning that goes on once they are back, nil for none
+	away   bool
+	awayId *sidecar.Id
 	// closed and replaced at each change a surface may show
 	changed  chan struct{}
 	revision uint64
@@ -105,6 +108,20 @@ type playing struct {
 	id   sidecar.Id
 	stop context.CancelFunc
 	done chan struct{}
+	// closed when the person leaves the app: no further run begins
+	left chan struct{}
+	// the person stopped it, so it doesn't go on when they are back
+	stopped bool
+}
+
+// Whether the person left the app while it ran.
+func (self *playing) isLeft() bool {
+	select {
+	case <-self.left:
+		return true
+	default:
+		return false
+	}
 }
 
 // A tuner over args. Folders a crash left behind go now.
@@ -293,8 +310,12 @@ func (self *Tuner) play(ready func() (*ledger, error)) (*View, error) {
 			stop()
 			delete(self.waits, id)
 		}
-		now := &playing{id: id, stop: cancel, done: make(chan struct{})}
-		self.running = now
+		now := &playing{id: id, stop: cancel, done: make(chan struct{}), left: make(chan struct{})}
+		if self.away {
+			// asked for just before they left
+			close(now.left)
+		}
+		self.running, self.awayId = now, nil
 		go self.run(ctx, kept, now)
 		return kept, nil
 	}()
@@ -307,12 +328,21 @@ func (self *Tuner) play(ready func() (*ledger, error)) (*View, error) {
 
 // Plays the tuning until it has its result or pauses, and keeps which.
 func (self *Tuner) run(ctx context.Context, kept *ledger, now *playing) {
-	result, halt := self.tune(ctx, kept)
+	result, halt := self.tune(ctx, kept, now.left)
 	now.stop()
+	back := false
 	func() {
 		// whoever sees the new state can act on it at once
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		switch {
+		case halt == nil || !now.isLeft():
+		case now.stopped && halt.pause == PauseAway:
+			halt.pause = PauseStopped
+		case !now.stopped && !self.closed && (halt.pause == PauseStopped || halt.pause == PauseOutage):
+			// cut off by the leaving, or by the system that took the app's connections
+			halt.pause = PauseAway
+		}
 		kept.halt(func(record *Record) {
 			record.Result = result
 			switch {
@@ -329,19 +359,58 @@ func (self *Tuner) run(ctx context.Context, kept *ledger, now *playing) {
 			// the person started it within a limit that still holds, so it goes on without them
 			self.waits[now.id] = self.clock.AfterFunc(max(time.UnixMilli(halt.untilMs).Sub(self.clock.Now()), time.Second), func() { self.goOn(now.id) })
 		}
+		if halt != nil && halt.pause == PauseAway {
+			self.awayId = &now.id
+			back = !self.away
+		}
 		self.args.Slot.give()
 	}()
 	close(now.done)
 	self.notify()
+	if back {
+		// they were back before the last run had ended
+		self.goOn(now.id)
+	}
 }
 
-// Goes on after a plan's limit, if the tuning still waits for that.
+// Tells that the person left the app, on a device whose system then stops it. No further run begins, those under way
+// have the settings' time to end, and the tuning pauses with all they paid for.
+func (self *Tuner) Leave() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.away = true
+	if now := self.running; now != nil && !now.isLeft() {
+		close(now.left)
+		self.clock.AfterFunc(self.settings.LeaveTimeout, now.stop)
+	}
+}
+
+// Tells that they are back. What paused as they left goes on, within the limit they gave it, and so does a tuning whose
+// plan served again meanwhile.
+func (self *Tuner) Return() {
+	self.stateLock.Lock()
+	self.away = false
+	id := self.awayId
+	self.stateLock.Unlock()
+	if id != nil {
+		self.goOn(*id)
+	}
+}
+
+// Goes on by itself after a plan's limit or the person's return, if the tuning still waits for that.
 func (self *Tuner) goOn(id sidecar.Id) {
+	self.stateLock.Lock()
+	if self.away {
+		self.awayId = &id
+		self.stateLock.Unlock()
+		return
+	}
+	self.stateLock.Unlock()
 	kept, err := self.ledger(id)
 	if err != nil {
 		return
 	}
-	if record := kept.read(); record.State == StatePaused && record.Pause == PausePlanLimit {
+	if record := kept.read(); record.State == StatePaused && (record.Pause == PausePlanLimit || record.Pause == PauseAway) {
 		// refused where another tuning runs now or the model changed, and then it waits for the person
 		_, _ = self.Go(context.Background(), id, nil)
 	}
@@ -354,7 +423,7 @@ type halt struct {
 }
 
 // Plays step after step. The result is the final one, or beside a halt the last look's, if there was one.
-func (self *Tuner) tune(ctx context.Context, kept *ledger) (*Result, *halt) {
+func (self *Tuner) tune(ctx context.Context, kept *ledger, left <-chan struct{}) (*Result, *halt) {
 	record := kept.read()
 	steps := newSearch(record.Subject, self.settings, self.args.Tasks)
 	var last *Result
@@ -375,14 +444,14 @@ func (self *Tuner) tune(ctx context.Context, kept *ledger) (*Result, *halt) {
 		if step.Result != nil {
 			last = step.Result
 		}
-		if halted := self.playAll(ctx, kept, record.Subject, step.Keys); halted != nil {
+		if halted := self.playAll(ctx, kept, record.Subject, step.Keys, left); halted != nil {
 			return last, halted
 		}
 	}
 }
 
 // Plays keys, several at once, until all are judged or one of them halts the tuning.
-func (self *Tuner) playAll(ctx context.Context, kept *ledger, subject *Subject, keys []Key) *halt {
+func (self *Tuner) playAll(ctx context.Context, kept *ledger, subject *Subject, keys []Key, left <-chan struct{}) *halt {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	next := make(chan Key)
@@ -390,6 +459,7 @@ func (self *Tuner) playAll(ctx context.Context, kept *ledger, subject *Subject, 
 	stop := make(chan struct{})
 	var once sync.Once
 	var workers sync.WaitGroup
+	away := false
 	for range subject.concurrent(self.settings) {
 		workers.Go(func() {
 			for key := range next {
@@ -411,8 +481,17 @@ func (self *Tuner) playAll(ctx context.Context, kept *ledger, subject *Subject, 
 feed:
 	for _, key := range keys {
 		select {
+		case <-left:
+			away = true
+			break feed
+		default:
+		}
+		select {
 		case next <- key:
 		case <-stop:
+			break feed
+		case <-left:
+			away = true
 			break feed
 		}
 	}
@@ -422,6 +501,9 @@ feed:
 	case first := <-halts:
 		return first
 	default:
+		if away {
+			return &halt{pause: PauseAway}
+		}
 		return nil
 	}
 }
@@ -541,6 +623,9 @@ func (self *Tuner) Stop(ctx context.Context, id sidecar.Id) (*View, error) {
 	if now == nil || now.id != id {
 		return nil, fmt.Errorf("%w: it doesn't run", ErrState)
 	}
+	self.stateLock.Lock()
+	now.stopped = true
+	self.stateLock.Unlock()
 	now.stop()
 	select {
 	case <-now.done:

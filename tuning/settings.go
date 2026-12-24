@@ -23,6 +23,8 @@ type Settings struct {
 	LocalConcurrentCount int
 	// How often a run is played again after its model gave no answer, before the tuning pauses.
 	ReplayMaxCount int
+	// How long the runs under way may still take once the person left the app, where that stops it.
+	LeaveTimeout time.Duration
 	// What a group of switches must gain in goodput on the choosing tasks to be kept, and how many tasks fewer than
 	// the best a choice may solve there.
 	ChooseGain      float64
@@ -64,6 +66,7 @@ func DefaultSettings() *Settings {
 		PlanConcurrentCount:  2,
 		LocalConcurrentCount: 1,
 		ReplayMaxCount:       2,
+		LeaveTimeout:         20 * time.Second,
 		ChooseGain:           .1,
 		ChooseLostCount:      1,
 		Looks:                []int{3, 6},

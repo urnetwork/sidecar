@@ -57,6 +57,8 @@ const (
 	PauseStopped Pause = "stopped"
 	// ur ended while it ran.
 	PauseRestarted Pause = "restarted"
+	// The app that runs it was left, on a device whose system stops an app nobody looks at.
+	PauseAway      Pause = "away"
 	PauseLimit     Pause = "limit"
 	PausePlanLimit Pause = "plan_limit"
 	PauseBalance   Pause = "balance"

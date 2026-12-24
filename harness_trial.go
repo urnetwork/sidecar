@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js
 
 // One run of a tuning (DESIGN-THIRD-PASS entry 4, §55.3): the real loop, prompts and tool code on one model, in a
 // throwaway folder, with settings on trial. It has none of the person's parts. Its Harness is its own, its journal and
