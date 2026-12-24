@@ -46,10 +46,12 @@ type ComputeBalanceAnswer struct {
 	Version          int64  `json:"version"`
 	// When the account entered its state, Unix milliseconds: what a device sets an enclave's stop against (§11.11);
 	// absent where no change of a state set it.
-	StateTimeMs      *int64                     `json:"state_time_ms,omitempty"`
-	AutoRenew        *ComputeAutoRenewBody      `json:"auto_renew"`
-	MayBuy           bool                       `json:"may_buy"`
-	SalesOpen        bool                       `json:"sales_open"`
+	StateTimeMs *int64                `json:"state_time_ms,omitempty"`
+	AutoRenew   *ComputeAutoRenewBody `json:"auto_renew"`
+	MayBuy      bool                  `json:"may_buy"`
+	SalesOpen   bool                  `json:"sales_open"`
+	// A device's, where api takes its owner's own sign-in for a purchase (OwnerSignsIn).
+	OwnerSignIn      bool                       `json:"owner_sign_in,omitempty"`
 	AtRiskEnclaveIds []operator.Id              `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                     `json:"indexer_days_left,omitempty"`
 	MonthsDue        []*ComputeMonthDueBody     `json:"months_due,omitempty"`
@@ -132,6 +134,7 @@ func (self *ComputeBalanceAnswer) forCaller(caller *ComputeApiCaller) *ComputeBa
 	self.StorageDeleteNotice = self.StorageDeleteTimeMs != nil && self.State == model.ComputeAccountStateSuspended.String() &&
 		self.StorageReserve != nil && 0 < self.StorageReserve.HeldBytes &&
 		caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN)
+	self.OwnerSignIn = caller.OwnerSignsIn()
 	return self
 }
 
