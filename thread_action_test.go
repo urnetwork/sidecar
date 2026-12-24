@@ -426,37 +426,81 @@ func TestThreadFinishRequiresTheRecordedWorktreeHead(t *testing.T) {
 	}
 }
 
-// A jj change is jj's to move: the review puts its thread away and brings it back, and finishes nothing.
-func TestThreadReviewPutsJjWorkAway(t *testing.T) {
+// The review puts a thread away and brings it back where the work itself is kept elsewhere: a change in jj, and what a
+// run left of its own in the run's record. It finishes none of them.
+func TestThreadReviewPutsAwayWhatIsKeptElsewhere(t *testing.T) {
+	oid := EvsGitOid{1}
+	for _, left := range []struct {
+		what  ThreadWhat
+		where ThreadWhere
+		line  string
+		note  string
+	}{
+		{what: ThreadWhatChange, where: ThreadWhere{Repository: "app", Message: strings.Repeat("k", 32), Oid: &oid},
+			line: "Drop only this thread. The work stays in jj. Restore the thread within 30 days.", note: ThreadNoteChangeDropped},
+		{what: ThreadWhatJobResult, where: ThreadWhere{Message: "job 1"},
+			line: "Drop only this thread. Restore the thread within 30 days.", note: ThreadNotePullDropped},
+	} {
+		store, _ := newThreadTestStore(nil)
+		h := &Harness{threads: &harnessThreads{store: store}}
+		filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: left.what, Title: "left behind", Where: left.where})
+		if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(filed.Thread.Id)}); !errors.Is(err, ErrThreadNeedsOwner) {
+			t.Fatalf("the review finished work %d: %v", left.what, err)
+		}
+		for _, step := range []struct {
+			verb  string
+			line  string
+			note  ThreadNote
+			state ThreadState
+		}{
+			{verb: ThreadDrop, line: left.line, note: ThreadNote{Id: left.note, Count: 30}, state: ThreadStateDropped},
+			{verb: ThreadRestore, line: "Reopen this thread", note: ThreadNote{Id: ThreadNoteReopened}, state: ThreadStateOpen},
+		} {
+			choice := &ThreadChoice{Verb: step.verb, Id: threadReviewId(filed.Thread.Id)}
+			preview, err := h.PreviewThread(t.Context(), choice)
+			// the note is what an app says it by: with none, an app can't show the review and never lets it be confirmed
+			if err != nil || !slices.Contains(preview.Lines, step.line) || !slices.Contains(preview.Notes, step.note) {
+				t.Fatalf("the preview is %+v, %v", preview, err)
+			}
+			if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+				t.Fatal(err)
+			}
+			versions, err := store.List(t.Context())
+			if err != nil || len(versions) != 1 || versions[0].Thread.State != step.state {
+				t.Fatalf("the thread is %+v, %v", versions, err)
+			}
+		}
+	}
+}
+
+// A waiting action is dropped in the review and let go ahead only by its request's own approval. Once dropped it is not
+// restored: its request was taken back.
+func TestThreadReviewDropsAWaitingAction(t *testing.T) {
 	store, _ := newThreadTestStore(nil)
 	h := &Harness{threads: &harnessThreads{store: store}}
-	oid := EvsGitOid{1}
-	filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatChange, Title: "kkkkkkkk: add the parser",
-		Where: ThreadWhere{Repository: "app", Message: strings.Repeat("k", 32), Oid: &oid}})
-	if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(filed.Thread.Id)}); !errors.Is(err, ErrThreadNeedsOwner) {
-		t.Fatalf("the review finished a change: %v", err)
+	filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatParkedCall, Title: "Action waiting for your decision",
+		Where: ThreadWhere{Message: NewId().String(), ApprovalIds: []Id{NewId()}}})
+	id := threadReviewId(filed.Thread.Id)
+	if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: id}); !errors.Is(err, ErrThreadNeedsOwner) {
+		t.Fatalf("the review let the action go ahead: %v", err)
 	}
-	for _, step := range []struct {
-		verb  string
-		line  string
-		note  ThreadNote
-		state ThreadState
-	}{
-		{verb: ThreadDrop, line: "Drop only this thread. The work stays in jj. Restore the thread within 30 days.", note: ThreadNote{Id: ThreadNoteChangeDropped, Count: 30}, state: ThreadStateDropped},
-		{verb: ThreadRestore, line: "Reopen this thread", note: ThreadNote{Id: ThreadNoteReopened}, state: ThreadStateOpen},
-	} {
-		choice := &ThreadChoice{Verb: step.verb, Id: threadReviewId(filed.Thread.Id)}
-		preview, err := h.PreviewThread(t.Context(), choice)
-		// the note is what an app says it by: with none, an app can't show the review and never lets it be confirmed
-		if err != nil || !slices.Contains(preview.Lines, step.line) || !slices.Contains(preview.Notes, step.note) {
-			t.Fatalf("the preview is %+v, %v", preview, err)
-		}
-		if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
-			t.Fatal(err)
-		}
-		versions, err := store.List(t.Context())
-		if err != nil || len(versions) != 1 || versions[0].Thread.State != step.state {
-			t.Fatalf("the thread is %+v, %v", versions, err)
-		}
+	choice := &ThreadChoice{Verb: ThreadDrop, Id: id}
+	preview, err := h.PreviewThread(t.Context(), choice)
+	if err != nil || preview.Blocked != "" || !slices.Equal(preview.Notes, []ThreadNote{{Id: ThreadNoteActionDropped}}) ||
+		!slices.Contains(preview.Lines, "Drop this action. An approval given later does nothing. The agent has to ask again.") {
+		t.Fatalf("the preview is %+v, %v", preview, err)
+	}
+	if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	versions, err := store.List(t.Context())
+	if err != nil || len(versions) != 1 || versions[0].Thread.State != ThreadStateDropped {
+		t.Fatalf("the thread is %+v, %v", versions, err)
+	}
+	if row := threadReviewOf(versions[0], store.Now(), store.Settings()); row == nil || row.RestoreUntilMillis != 0 || row.ClosedMillis == 0 {
+		t.Fatalf("the dropped action's row is %+v", row)
+	}
+	if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadRestore, Id: id}); !errors.Is(err, ErrThreadNotFound) {
+		t.Fatalf("a dropped action was restored: %v", err)
 	}
 }

@@ -3,7 +3,7 @@
 // uses its request names or the person's smaller count and refused a larger one (QD-1010), a request shown refused
 // never prompted, no terminal refused, a cancel, and the deciding methods Confirm ones.
 
-package main
+package cli
 
 import (
 	"context"

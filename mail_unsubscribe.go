@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Burner's one-click unsubscribe (DESIGN.md §15.9's Mail tools item 1, owner decision 918; DESIGN-UI.md B19;
 // QD-1753, the second pass's entry 26 item 6 and entry 19's 15.9.2): MailClient.Unsubscribe, which the sdk's

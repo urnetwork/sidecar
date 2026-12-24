@@ -389,7 +389,7 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 		result.Ingested += 1
 		return true, nil
 	case agentsWriteConflict(err):
-		first, readErr := self.readMessageFirst(ctx, repo, path)
+		first, readErr := self.readWholeMessageFirst(ctx, repoId, repo, path)
 		switch {
 		case readErr == nil && bytes.Equal(first.data, data):
 			// this message, written before: another device's ingest, or this one's before a crash

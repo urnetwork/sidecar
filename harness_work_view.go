@@ -30,6 +30,8 @@ type HarnessAgentState struct {
 	Strength        HarnessStrength       `json:"harness,omitempty"`
 	Run             string                `json:"run"`
 	Running         bool                  `json:"running"`
+	// its last prompt ended with the process that ran it, and nothing goes on until the person says so (harness_cut_off.go)
+	CutOff bool `json:"cut_off,omitempty"`
 	// read untrusted content, so its sends wait for the person (§7.8)
 	Tainted bool `json:"tainted"`
 	// the context's tokens and the model's window: the session pill's share and the Compact screen's figure
@@ -58,6 +60,7 @@ func (self *Harness) AgentStates(ctx context.Context) []*HarnessAgentState {
 			Strength:        HarnessAgentStrength(agent),
 			Run:             agent.Run().Id().String(),
 			Running:         agent.Running(),
+			CutOff:          HarnessAgentCutOff(agent),
 			Tainted:         agent.Run().Tainted(),
 			ContextTokens:   tokens,
 			ContextWindow:   window,

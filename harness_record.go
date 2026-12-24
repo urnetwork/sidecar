@@ -1186,7 +1186,7 @@ func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run
 		return
 	}
 	usage := receipt.usage
-	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name}, Usage: usage,
+	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name, anySeller: selected.anySeller}, Usage: usage,
 		Attestation: receipt.attestation, StartedAt: receipt.startedAt}
 	if !receipt.startedAt.IsZero() {
 		args.Duration = now.Sub(receipt.startedAt)
@@ -1436,16 +1436,32 @@ func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) 
 	return nodes, newHarnessRecordedRun(view, record.writer.sidecarId), nil
 }
 
+// Whether nothing of the run will ever read back.
+func sessionRunErased(view *SessionRunView) bool {
+	return 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() })
+}
+
+// Whether nothing is missing of the run but what will never read back.
+func sessionRunPartGone(view *SessionRunView) bool {
+	return !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool {
+		held, ok := view.itemOf(node)
+		return node.Invalid != nil || ok && held.Invalid != nil || !ok && !node.State.KeyGone()
+	})
+}
+
 // Reads live entries and keeps their original verified archive forms for the
 // next request's hash. A flagged run keeps its flag and its individual entries
 // keep their original payload provenance.
 func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*HarnessJournalNode, error) {
-	if 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() }) {
+	if sessionRunErased(view) {
 		return nil, errHarnessRunErased
 	}
 	nodes := []*HarnessJournalNode{}
 	for _, read := range view.Nodes {
 		held, ok := view.itemOf(read)
+		if !ok && sessionRunPartGone(view) {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, errHarnessRunPartGone)
+		}
 		if !ok || read.Invalid != nil || held.Invalid != nil {
 			return nil, fmt.Errorf("%w: a node is not held or did not check", ErrHarnessReopenUnread)
 		}

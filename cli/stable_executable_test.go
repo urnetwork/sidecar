@@ -1,5 +1,5 @@
 // The release layout and both Linux command paths under one fixture root.
-package main
+package cli
 
 import (
 	"bytes"

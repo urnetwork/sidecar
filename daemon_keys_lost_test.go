@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !windows
 
 // Lost keys over ur daemon (daemon_keys_lost.go), through a real socket: the person's code opens the computer's keys
 // again, and a start over ends with the app's next pairing as a new device; an agent's program, which the daemon's
@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -202,6 +204,85 @@ func TestDaemonStartsOverAndPairsAsANewDevice(t *testing.T) {
 	world.requireRemovedOnceAdmitted(t)
 }
 
+// The page before a start over reads what is lost and who lets the new device in: for the lost device's own member, by a
+// token of the same network, which the daemon never says again. Without api the rest is there still, and once nothing is
+// lost there is nothing to say.
+func TestDaemonSaysWhoLetsANewDeviceIn(t *testing.T) {
+	world := newTakeBackTestWorld(t)
+	networkId, memberId := world.api.networkId, world.signIn().MemberId
+	logged := &testLineLogger{}
+	started, _ := startTestKeysLostDaemon(t, networkId, world.sidecar, logged, nil)
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	token := testClientTokenOf(networkId, NewId())
+	bearers := []string{}
+	answer := func(status int, code string) {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.onProjection = func(bearer string) (*http.Response, error) {
+			bearers = append(bearers, bearer)
+			return testApiAnswer(status, map[string]string{"error": "synthetic refusal", "code": code})
+		}
+	}
+	said := []string{}
+	ask := func(memberId Id, token string) (*DaemonKeychainStartOverAdmissionReply, error) {
+		reply := &DaemonKeychainStartOverAdmissionReply{}
+		err := client.Call(t.Context(), DaemonMethodKeychainStartOverAdmission, &DaemonKeychainStartOverAdmissionParams{
+			DaemonRecoveryScope: DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: memberId.String()}, ByJwt: []byte(token),
+		}, false, reply)
+		if err != nil {
+			said = append(said, err.Error())
+		}
+		return reply, err
+	}
+	before := backendSnapshot(t, world.backend)
+	lost := DaemonLostKeys{SidecarId: world.oldSidecarId, RecoveryCopy: true, PassOpens: true, OtherNetworkCount: 1, OtherPass: true}
+	for _, c := range []struct {
+		name   string
+		token  string
+		status int
+		code   string
+		want   *DaemonDeviceAdmission
+	}{
+		{name: "a log that can't be judged", token: token, status: http.StatusNotFound, code: "not_found", want: &DaemonDeviceAdmission{By: string(SidecarAdmitterUnknown)}},
+		{name: "a server that fails", token: token, status: http.StatusBadGateway},
+		{name: "no token"},
+	} {
+		answer(c.status, c.code)
+		reply, err := ask(memberId, c.token)
+		if err != nil || reply.Lost != lost || !reflect.DeepEqual(reply.Admission, c.want) {
+			t.Errorf("%s: %+v, %+v, %v", c.name, reply, reply.Admission, err)
+		}
+	}
+	if !slices.Equal(bearers, []string{token, token}) {
+		t.Errorf("api was asked %d times, or with another token than the app's", len(bearers))
+	}
+	for name, c := range map[string]struct {
+		memberId Id
+		token    string
+	}{
+		"another member": {NewId(), token}, "nobody": {Id{}, token},
+		"another network's token": {memberId, testClientTokenOf(otherTestNetworkId, NewId())}, "no token at all": {memberId, "synthetic, not a token"},
+	} {
+		_, err := ask(c.memberId, c.token)
+		if err == nil {
+			t.Errorf("%s was told", name)
+			continue
+		}
+		requireTestDaemonRefusal(t, err, ErrSidecarOtherMember)
+	}
+	if len(bearers) != 2 {
+		t.Error("api was asked for somebody else")
+	}
+	requireSameBackend(t, before, world.backend)
+	if text := strings.Join(append(said, logged.text()), "\n"); strings.Contains(text, token) {
+		t.Error("the daemon said the token")
+	}
+
+	world.confirm(t)
+	_, err := ask(memberId, token)
+	requireTestDaemonRefusal(t, err, ErrSidecarStartOverNothingLost)
+}
+
 // The person takes a start over back from a desktop app. The daemon says beforehand what it kept and what opens that, and
 // hosts the network again as the old device. Nobody else does it, and no wrong code or pass is said again.
 func TestDaemonTakesAStartOverBack(t *testing.T) {
@@ -254,7 +335,18 @@ func TestDaemonTakesAStartOverBack(t *testing.T) {
 	fault := errors.New("the log is not reachable")
 	authority.fault.Store(&fault)
 	refused(ErrSidecarStartOverUnchecked, memberId, world.words, "")
+	if _, err := call(client, memberId, world.words, "", true); !errors.Is(err, ErrSidecarStartOverUnchecked) {
+		t.Errorf("an app reads %v", err)
+	}
 	authority.fault.Store(nil)
+	// the one named is taken as it is said: its keys were lost, so its id alone isn't enough
+	named := func(oldSidecarId Id) error {
+		return client.Call(t.Context(), DaemonMethodKeychainTakeBack, &DaemonKeychainTakeBackParams{
+			DaemonRecoveryScope: DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: memberId.String()}, OldSidecarId: &oldSidecarId,
+		}, true, nil)
+	}
+	requireTestDaemonRefusal(t, named(world.oldSidecarId), ErrSidecarStartOverNeedsSecret)
+	requireTestDaemonRefusal(t, named(newSidecarId), ErrSidecarStartOverNothingKept)
 	world.requireStillReplaced(t, newSidecarId)
 
 	reply, err := call(client, memberId, "", pass, true)

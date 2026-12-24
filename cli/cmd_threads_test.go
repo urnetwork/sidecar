@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -15,7 +15,7 @@ func TestUrThreadsNeedsTheReviewedChoiceOnTheTty(t *testing.T) {
 	id := strings.Repeat("1", 32)
 	attempts := 0
 	confirmed := []*sidecar.ThreadChoice{}
-	methods := []string{sidecar.ThreadDaemonPreview, sidecar.ThreadDaemonApply, sidecar.ThreadDaemonList}
+	methods := []string{sidecar.ThreadDaemonPreview, sidecar.ThreadDaemonApply, sidecar.ThreadDaemonList, sidecar.DaemonMethodKeptCount}
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, name := range methods {
 			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -24,6 +24,8 @@ func TestUrThreadsNeedsTheReviewedChoiceOnTheTty(t *testing.T) {
 					return nil, err
 				}
 				switch name {
+				case sidecar.DaemonMethodKeptCount:
+					return &sidecar.DaemonKeptReply{}, nil
 				case sidecar.ThreadDaemonList:
 					return &sidecar.ThreadReview{}, nil
 				case sidecar.ThreadDaemonPreview:

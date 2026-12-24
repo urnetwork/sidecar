@@ -89,8 +89,10 @@ type HarnessSettings struct {
 	SessionClaimMaxDuration time.Duration
 	SessionClaimTimeout     time.Duration
 	// How long a turn waits for an answer before it goes on as offline, and how often the claim is asked for while it isn't proved.
-	SessionClaimOfflineAfter     time.Duration
-	SessionClaimAskAgainAfter    time.Duration
+	SessionClaimOfflineAfter  time.Duration
+	SessionClaimAskAgainAfter time.Duration
+	// How long a session that nothing works in keeps its claim, after which another of the person's devices may go on with it at once.
+	SessionClaimRestAfter        time.Duration
 	SessionClaimByteCount        int
 	SessionClaimObservationCount int
 	// Maximum sealed payload for one enclave run's card and tool ceiling.
@@ -130,6 +132,9 @@ type HarnessSettings struct {
 	// The retries insufficient_quota with reason held takes, each at the time the broker gives (§6.6, §9.7), before the
 	// run reports the error: 3. Non-positive reports it at once.
 	HeldRetryCount int
+	// How long a call its network's own open calls hold is tried again, each time at the time the broker gives, before
+	// the run reports it (owner decision 1266): 15 minutes, past the longest call. Non-positive reports it at once.
+	HeldCallsWait time.Duration
 
 	// §7.4's compaction. The context compacts when its tokens pass the model's window less the reserve, the lesser of
 	// CompactionReserveTokenCount and CompactionReserveFraction of the window: 16,384 tokens and a quarter, so a
@@ -232,6 +237,8 @@ type HarnessSettings struct {
 	// §34.5's wait helper: the most runs whose waits the Harness keeps for their meters and cards, 256, the run first
 	// seen dropped first once none of its waits is open. Below 1 keeps one.
 	WaitRunCount int
+	// How often a run no one attends looks whether the person confirmed their model settings, at least a second. 30 s.
+	SettingsPollInterval time.Duration
 	// A completed wait longer than this appears in the run result. Non-positive uses the default.
 	LongWaitThreshold time.Duration
 	// §34.6's parked calls (D-PAR-2): whether a call that needs the person parks, answering at once while the agent
@@ -241,6 +248,10 @@ type HarnessSettings struct {
 	// A confirmation, disclosure or connection request waits up to 24 hours.
 	// An approval with its own not_after uses that deadline instead.
 	ParkedCallTimeout time.Duration
+	// How long a run nobody watches waits for the person after a call that may have been paid, before it ends: 7 days, as
+	// an outward action whose review failed (K-139). A scheduled run waits no longer than its own pause limit, and a run in
+	// an enclave, which costs while it waits, no longer than ParkedCallTimeout.
+	LostCallTimeout time.Duration
 	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
 	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
 	ParkedCallCount int
@@ -293,6 +304,9 @@ type HarnessSettings struct {
 	// How long a command bash stopped, at its limit or at a cancel, has to end with everything it started before the
 	// call fails with none of its output: 30 seconds. Non-positive refuses every call before it runs.
 	BashStopTimeout time.Duration
+	// How long a turn that was stopped may take to write what its outward calls did: 10 seconds. What isn't written by then is asked about
+	// (harness_act_mark.go).
+	ActResultTimeout time.Duration
 
 	// §7.6's delivery: the most message_update events a second the batcher passes for one agent, text, thinking and
 	// tool call deltas folded between them: 30. message_end carries the whole message, so a folded update loses
@@ -474,6 +488,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RetryCount:                   3,
 		RetryBase:                    2 * time.Second,
 		HeldRetryCount:               3,
+		HeldCallsWait:                15 * time.Minute,
 		HedgeSampleCount:             50,
 		HedgeHistoryCount:            200,
 		HedgeDelay:                   30 * time.Second,
@@ -483,6 +498,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SessionClaimTimeout:          10 * time.Second,
 		SessionClaimOfflineAfter:     3 * time.Second,
 		SessionClaimAskAgainAfter:    10 * time.Second,
+		SessionClaimRestAfter:        time.Minute,
 		SessionClaimByteCount:        1024,
 		SessionClaimObservationCount: 256,
 		SessionEnclaveRunByteCount:   16 * 1024,
@@ -529,9 +545,11 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Kept:                    DefaultHarnessKeptSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
+		SettingsPollInterval:    30 * time.Second,
 		LongWaitThreshold:       2 * time.Minute,
 		ParkCalls:               true,
 		ParkedCallTimeout:       24 * time.Hour,
+		LostCallTimeout:         7 * 24 * time.Hour,
 		ParkedCallCount:         64,
 		ParkedResultByteCount:   50 * 1024,
 
@@ -555,6 +573,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		BashMaxTimeout:      24 * time.Hour,
 		BashStreamByteCount: 256 * 1024,
 		BashStopTimeout:     30 * time.Second,
+		ActResultTimeout:    10 * time.Second,
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,

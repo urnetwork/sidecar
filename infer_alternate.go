@@ -15,12 +15,15 @@ import (
 type inferAlternate struct {
 	name string
 	once bool
+	// The run's own choice of a verified seller (infer_tee_seller_run.go), which no alternate the person named covers.
+	seller *inferTeeRunSeller
 }
 
 // Capacity includes the provider's rate refusal. A provider stop or pending
-// provider decision permits the same move. No other refusal authorizes one.
+// provider decision permits the same move. No other refusal authorizes one,
+// and no failure of a call that may have been paid.
 func inferCanFailOver(failure *InferError) bool {
-	if failure == nil {
+	if failure == nil || failure.taken {
 		return false
 	}
 	switch failure.Code {
@@ -40,6 +43,9 @@ func inferAlternateRefusal(call *InferCall, key *HarnessModelsKeyRead, settings 
 	}
 	route := call.Request.alternate
 	model := call.Request.Model
+	if route.seller != nil {
+		return route.seller.refusal(call, key, settings)
+	}
 	primary, err := InferParseModelName(model, settings)
 	if err != nil || primary.IsAlias() || primary.Provider == computeLocalProvider || model == call.Name ||
 		primary.Model != call.Entry.Model || primary.Effort != call.Effort || route.name != call.Name ||

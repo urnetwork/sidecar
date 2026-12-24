@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -208,8 +209,10 @@ func (self *HarnessTurnMeter) text(share bool) string {
 		harnessMeterTokens(self.RunOutputTokens, 0), charge, budget, elapsed)
 }
 
-var harnessMeterLinePattern = regexp.MustCompile(`(?m)(^|[\r\x{2028}\x{2029}])([ \t]*` +
-	regexp.QuoteMeta(harnessMeterLinePrefix) + `[0-9]+(?: of [0-9,]+)? \| )`)
+var harnessMeterLinePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)(^|[\r\x{2028}\x{2029}])([ \t]*` +
+		regexp.QuoteMeta(harnessMeterLinePrefix) + `[0-9]+(?: of [0-9,]+)? \| )`)
+})
 
 // Turn limits use grouped digits so the model reads the weak backstop as 1,000.
 func harnessMeterCap(cap int) string {
@@ -226,7 +229,7 @@ func harnessQuoteMeterLines(text string) string {
 	if !strings.Contains(text, harnessMeterLinePrefix) {
 		return text
 	}
-	return harnessMeterLinePattern.ReplaceAllString(text, "${1}> ${2}")
+	return harnessMeterLinePattern().ReplaceAllString(text, "${1}> ${2}")
 }
 
 // Selects the largest decimal display unit the token count reaches.

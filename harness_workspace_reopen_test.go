@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One installation's Harness over its starts: what stands between them is its registry, its record and the directory
@@ -24,6 +26,8 @@ type testHarnessStarts struct {
 	left     bool
 	// Where it is set, the installation says both.
 	device *Sidecar
+	// Called with the next start before it opens a run, nil for nothing.
+	prepare func(harness *Harness)
 }
 
 func newTestHarnessStarts(t *testing.T) *testHarnessStarts {
@@ -74,6 +78,9 @@ func (self *testHarnessStarts) next() (*Harness, []HarnessAgent, error) {
 	}
 	self.t.Cleanup(harness.Close)
 	harness.reviewSettings, harness.tools, harness.network = before.reviewSettings, before.tools, before.network
+	if self.prepare != nil {
+		self.prepare(harness)
+	}
 	reopened, err := harness.Reopen(context.Background())
 	return harness, reopened, err
 }
@@ -134,6 +141,38 @@ func (self *testHarnessStarts) unsaved(owner harnessWorkspaceOwner) string {
 	gitStock(self.t, self.parent, "clone", "-q", remote, work)
 	gitStock(self.t, work, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "Only here")
 	return name
+}
+
+// Holds a folder as a process that works in it does, until what it answers is called.
+func (self *testHarnessStarts) hold(name string) func() {
+	self.t.Helper()
+	parent, err := os.OpenRoot(self.parent)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer parent.Close()
+	lock, err := lockHarnessFolder(parent, name)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return func() { lock.release() }
+}
+
+// Marks a folder as on its way out, as an app that ended while it was being removed leaves it.
+func (self *testHarnessStarts) goes(name string) {
+	self.t.Helper()
+	parent, err := os.OpenRoot(self.parent)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer parent.Close()
+	lock, err := lockHarnessFolder(parent, name)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if err := errors.Join(lock.read(), lock.goes(), lock.release()); err != nil {
+		self.t.Fatal(err)
+	}
 }
 
 // The commit of an unsaved leftover is still there.
@@ -229,6 +268,46 @@ func TestHarnessReopenedWithoutItsFolder(t *testing.T) {
 	}
 	if content, err := os.ReadFile(filepath.Join(elsewhere, "file.txt")); err != nil || string(content) != "somebody's" {
 		t.Errorf("what the link points to: %q, %v", content, err)
+	}
+}
+
+// The app ends while the folder of a session that somebody closed is being removed. The session is over, and what is left of
+// its folder goes: on half a folder it would save the files that are gone as deleted.
+func TestHarnessClosedAsTheAppEnded(t *testing.T) {
+	starts := newTestHarnessStarts(t)
+	starts.first(newHarnessTestWorld(t, nil, nil, starts.args()))
+	agents := map[string]*harnessAgent{}
+	for _, name := range []string{"half", "but for its lock file", "open"} {
+		agent := starts.world.agent(t, &HarnessAgentSpec{Name: name}).(*harnessAgent)
+		agents[name] = agent
+		for _, file := range []string{"first.txt", "second.txt"} {
+			if err := os.WriteFile(filepath.Join(agent.workspace.HostPath(), file), []byte(file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	half, gone := agents["half"].workspace, agents["but for its lock file"].workspace
+	if err := errors.Join(half.lock.goes(), gone.lock.goes()); err != nil {
+		t.Fatal(err)
+	}
+	starts.kill(starts.world.harness)
+	if err := errors.Join(os.Remove(filepath.Join(half.HostPath(), "first.txt")), os.RemoveAll(gone.HostPath())); err != nil {
+		t.Fatal(err)
+	}
+
+	_, reopened, err := starts.next()
+	open := agents["open"]
+	if err != nil || len(reopened) != 1 || reopened[0].Id() != open.id {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	if registered := starts.registered(); len(registered) != 1 || registered[open.run.Id()] != open.workspace.folderName() {
+		t.Errorf("registered: %v", registered)
+	}
+	for name, agent := range agents {
+		folder := agent.workspace.folderName()
+		if stands := starts.stands(folder) || starts.stands(folder+harnessWorkspaceLockSuffix); stands != (agent == open) {
+			t.Errorf("%s: stands %v", name, stands)
+		}
 	}
 }
 
@@ -439,6 +518,17 @@ func TestHarnessLeftoverWorkspaces(t *testing.T) {
 	if harness.sweepWorkspaces(context.Background()); !starts.stands(late) {
 		t.Error("a folder went under a registry that doesn't read")
 	}
+	// but what a process kept is still the person's to see
+	kept, err := harness.KeptFolders(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range unsaved {
+		if !slices.ContainsFunc(kept.Folders, func(folder *HarnessKeptFolder) bool { return folder.Id == name }) {
+			t.Errorf("%s isn't listed under a registry that doesn't read", name)
+		}
+	}
+	harness.kept.interrupt()
 
 	starts.left = true
 	harness.sweepWorkspaces(context.Background())
@@ -468,6 +558,16 @@ func TestHarnessErasedRunLeaves(t *testing.T) {
 	for _, view := range []*SessionRunView{{}, {Nodes: []*SessionReadNode{node(RecordEntryErased), node(RecordEntryDeferred)}}} {
 		if _, err := harnessNodesFromSessionView(view, NewId()); errors.Is(err, errHarnessRunErased) {
 			t.Errorf("a run of %d nodes counts as erased", len(view.Nodes))
+		}
+	}
+	held := &SessionReadNode{Body: &protocol.SessionEntryBody{}}
+	for _, c := range []struct {
+		other      *SessionReadNode
+		isPartGone bool
+	}{{other: held, isPartGone: true}, {other: node(RecordEntryDeferred)}, {other: &SessionReadNode{Body: held.Body, Invalid: ErrSessionNodeInvalid}}} {
+		view := &SessionRunView{Nodes: []*SessionReadNode{node(RecordEntryErased), c.other}}
+		if _, err := harnessNodesFromSessionView(view, NewId()); !errors.Is(err, ErrHarnessReopenUnread) || errors.Is(err, errHarnessRunPartGone) != c.isPartGone {
+			t.Errorf("a run whose other node is %+v: %v", c.other, err)
 		}
 	}
 

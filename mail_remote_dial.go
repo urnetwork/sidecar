@@ -88,7 +88,7 @@ func (self *mailRemoteSidecar) Place(ctx context.Context, holdsMail bool) (*Mail
 	if remembered := self.rememberedReceiver(); remembered != nil && mailRemotePaired(paired, remembered.SidecarId) {
 		return &MailPlace{Kind: MailPlaceRemote, Receiver: remembered, Online: false}, nil
 	}
-	if self.client.Enabled() {
+	if self.client.networkHasMail() {
 		return &MailPlace{Kind: MailPlaceOnReceiver}, nil
 	}
 	return local, nil

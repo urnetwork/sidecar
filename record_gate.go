@@ -104,7 +104,8 @@ type ApprovalGate struct {
 	lookups           func(kind SidecarActionKind) SidecarEffectLookup
 	cloudCreateLookup SidecarEffectLookup
 	log               Logger
-	flights           *approvalFlights
+	// the ledger's, which every gate over it shares
+	flights *approvalFlights
 	// one automatic decision per request at a time (record_gate_auto.go)
 	autoFlights *approvalAutoFlights
 }
@@ -131,7 +132,7 @@ func NewApprovalGate(args *ApprovalArgs, inbox *ApprovalInbox, router *ApprovalR
 		auto:        gateArgs.Auto,
 		lookups:     gateArgs.Lookups,
 		log:         loggerOrDefault(args.Log),
-		flights:     newApprovalFlights(),
+		flights:     args.Ledger.flights,
 		autoFlights: newApprovalAutoFlights(),
 	}
 	if gate.auto != nil {
@@ -224,7 +225,7 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	}
 
 	// 2: a standing grant, in an untainted run alone, for an action that is no template and may repeat nothing
-	if action.earlier == nil && !tainted && !isTemplate && !self.scheduled(ctx, action) && self.standingCovers(action, stored, now) {
+	if action.earlier == nil && !action.asksPerson && !tainted && !isTemplate && !self.scheduled(ctx, action) && self.standingCovers(action, stored, now) {
 		if action.mayReserve != nil && !action.mayReserve(Id{}) {
 			return ErrApprovalRefused
 		}
@@ -342,7 +343,7 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	}
 	scheduled := self.scheduled(ctx, action)
 	// what may already have been done is the person's to decide
-	asksPerson := action.earlier != nil || action.readerTarget
+	asksPerson := action.earlier != nil || action.asksPerson || action.readerTarget
 	if scheduled && !asksPerson && !tainted && template == nil {
 		if id, decided, err := self.standingRequest(ctx, action, stored); err != nil || decided {
 			return id, err

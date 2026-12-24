@@ -63,6 +63,8 @@ type DaemonSettings struct {
 	HoldLock bool
 	// The version a hello must name. Empty is a development build's, and matches only another's.
 	Version string
+	// The daemon runs in the URnetwork app's own process, which its refusal of a hello says.
+	InApp bool
 	// --listen: the addresses the local services bind, each an IP literal (DaemonLocalListen). Empty: every interface,
 	// 0.0.0.0 and :: (owner decision 84), plaintext staying on loopback all the same (owner decision 130).
 	Listen []string
@@ -156,6 +158,8 @@ type Daemon struct {
 	personUnlock PersonUnlock
 	// its prompts, one at a time for every method that asks; made on first use
 	unlockDesk *personUnlockDesk
+	// the last unlock for each network's first set-up (daemon_network_start.go)
+	networkIdStartUnlocks map[Id]*daemonStartUnlock
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.
@@ -488,7 +492,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	if err == nil {
 		hello.setPeer(peer)
 	}
-	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code}
+	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code, InApp: code != "" && self.settings.InApp}
 	var handler DaemonModeHandler
 	if err == nil && daemonRegisteredMode(hello.Mode) {
 		var ok bool

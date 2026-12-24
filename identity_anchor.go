@@ -212,14 +212,19 @@ func (self *Sidecar) TrustFirstUse(genesisSha256 []byte) error {
 
 // Checks and records a first-use anchor within a single keychain namespace.
 func trustFirstUseInSecrets(secrets sidecarAnchorSecrets, genesisSha256 []byte) error {
+	return anchorOnceInSecrets(secrets, &SidecarAnchor{GenesisSha256: bytes.Clone(genesisSha256), Source: SidecarAnchorFirstUse})
+}
+
+// Records anchor where none is, and else holds its genesis to the recorded one, which stays.
+func anchorOnceInSecrets(secrets sidecarAnchorSecrets, anchor *SidecarAnchor) error {
 	existing, err := readSidecarAnchor(secrets)
 	switch {
 	case err == nil:
-		return existing.Check(genesisSha256, existing.Head)
+		return existing.Check(anchor.GenesisSha256, existing.Head)
 	case !errors.Is(err, ErrSidecarStoreAbsent):
 		return err
 	}
-	return persistSidecarAnchor(secrets, &SidecarAnchor{GenesisSha256: bytes.Clone(genesisSha256), Source: SidecarAnchorFirstUse})
+	return persistSidecarAnchor(secrets, anchor)
 }
 
 // Check the replacement receipt and open the corresponding keychain under the same lock as

@@ -14,7 +14,7 @@
 // values pin one generation, Ed25519 and ML-DSA-44 in either order. A note must verify under one complete pair.
 // The command exits 0 when every check passed, 1 when one failed, and 2 when the file cannot be read.
 
-package main
+package cli
 
 import (
 	"context"

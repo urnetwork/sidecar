@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // MAIL-M7-08's DKIM inside FS-121's bounds, on the kit's corpus: of 64 signatures at most 8 keys are looked up; an
 // aligned valid signature after 3 invalid ones passes DKIM and DMARC; a spoofed From with 9 aligned bogus signatures

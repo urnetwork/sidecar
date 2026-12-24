@@ -6,7 +6,7 @@
 // and the composition's head reader reads at the start's own state, from the follower's first read. The world's config
 // repo is in memory and no evs serves it, so a head over evs, and a session served past its first read, are not here.
 
-package main
+package cli
 
 import (
 	"bytes"

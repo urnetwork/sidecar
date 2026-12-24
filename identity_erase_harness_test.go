@@ -10,6 +10,12 @@ import (
 	"testing"
 )
 
+// Leaves the folders where harness keeps its own: in the device's state where that is on a disk.
+func (self *testHarnessStarts) under(harness *Harness) {
+	harness.workspaceParent = self.parent
+	self.parent = harness.workspaceArgs().parent()
+}
+
 // The account is gone at the server, and the person confirms the erase on this device. The folder of its network goes
 // with the commit nobody pushed; the one of a second network on the same device keeps its own.
 func TestErasingANetworkTakesItsSessionsFoldersAndNoOthers(t *testing.T) {
@@ -19,7 +25,7 @@ func TestErasingANetworkTakesItsSessionsFoldersAndNoOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	component.harness.workspaceParent = starts.parent
+	starts.under(component.harness)
 	otherNetworkId := NewId()
 	enrollTestNetwork(t, world.instance, otherNetworkId)
 	other := (&Sidecar{instance: world.instance, networkId: &otherNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
@@ -88,6 +94,22 @@ func TestErasingANetworkEndsAnOpenSession(t *testing.T) {
 		t.Error("a session of the erased network is still open")
 	}
 	starts.holdsItsCommit(theirs)
+}
+
+// All that is left of a network is the folder of a device that an earlier build signed out of it. That is kept of the
+// network too, so nobody's word but the server's erases it, and the question leaves it alone.
+func TestAnEarlierDevicesFolderNeedsTheServersWordToo(t *testing.T) {
+	starts, instance := newTestHarnessDeviceStarts(t)
+	waiting := newTestRunningSidecar(t, instance, nil, testSidecarSettings(newTestSidecarPlatform()))
+	networkId := NewId()
+	if err := waiting.HearNetworkDeleted(t.Context(), networkId, ""); err != nil {
+		t.Fatalf("a network of which nothing is kept: %v", err)
+	}
+	owner := (&Sidecar{instance: instance, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
+	owner.Network = workspaceOwnerName(instance.currentDocument().InstanceId, networkId)
+	folder := starts.unsaved(testEarlierDevice(owner))
+	requireError(t, waiting.HearNetworkDeleted(t.Context(), networkId, ""), ErrSidecarDeletionNoSignIn)
+	starts.holdsItsCommit(folder)
 }
 
 // Killed right after the mark: the next start names the folders from the mark alone, the network's record being gone,
@@ -173,7 +195,7 @@ func TestASignOutTakesTheFoldersWhileTheHarnessRunsOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	component.harness.workspaceParent = starts.parent
+	starts.under(component.harness)
 	otherNetworkId := NewId()
 	enrollTestNetwork(t, world.instance, otherNetworkId)
 	kept := starts.unsaved(world.sidecar.workspaceOwners().owner)

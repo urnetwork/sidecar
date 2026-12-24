@@ -230,6 +230,21 @@ func ComputeGammaMigrations() []*operator.Migration {
 			`,
 		},
 		{
+			// the open holds alone, which each reservation counts for its network's share (ComputeUsdcReserveWithin)
+			Id: "compute_usdc_request_held",
+			Sql: `
+				CREATE INDEX compute_usdc_request_held ON compute_usdc_request (provider, account_id, unit_id) WHERE state = 1
+			`,
+		},
+		{
+			// the served requests no balance has taken in yet, which each balance read asks for (ComputeUsdcUnreflected)
+			Id: "compute_usdc_request_unreflected",
+			Sql: `
+				CREATE INDEX compute_usdc_request_unreflected ON compute_usdc_request (provider, account_id, unit_id, settle_time)
+				WHERE state = 2 AND reflected_time IS NULL
+			`,
+		},
+		{
 			Id: "compute_direct_usd_account",
 			Sql: `
 				CREATE TABLE compute_direct_usd_account (

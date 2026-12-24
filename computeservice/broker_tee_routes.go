@@ -12,7 +12,8 @@
 //  3. computeTeeBroker.prepare: the caller's admission of that exact selection, the provider's authenticated instance
 //     list read through the pinned adapter within the earliest live authority, and every instance's nonces committed as
 //     grants to this caller and request, all or none. A refusal is capacity with the account's retry time: nothing was
-//     granted, and the broker does not say which authority refused;
+//     granted, and the broker does not say which authority refused. It is held, reason network_calls, where the
+//     network's own open calls fill its share of the account (owner decision 1266);
 //  4. the answer: every instance, unchosen, its key, its granted nonces and its load hint, the grants' lifetime from now
 //     rounded down, and the device's own nonce authority (a beacon fetch is teep-m12b-beacon-nonces').
 //
@@ -26,16 +27,21 @@
 //     non-canonical or oversized header refuses before it is decoded, and an oversized envelope before the stream
 //     opens;
 //  3. the caller's admission of the exact selection, one-use grant and both holds before the stream opens.
-//     A short account answers capacity with the retry time. A payment pause releases the holds before dispatch.
+//     A short account answers capacity with the retry time, and a network whose open calls fill its share held, as
+//     prepare does. A payment pause releases the holds before dispatch.
 //  4. the stream: computeTeeBroker.invoke sends the envelope unread to the
 //     signed invoke route alone, relays the provider's answer (a streamed call's frames byte for byte; a buffered
 //     call's answer read whole within AnswerMaxByteCount as one e2e_buffered event of its unpadded base64url, QD-1832)
 //     and settles from the provider's authenticated usage; then, and only then, the one ur_usage event with the
 //     booked charge (computeInferUsageData).
+//  5. a call that nothing ran for, since the provider refused it (a 4xx, a 503 or a 529) or it never went out, ends
+//     with one ur_refused event in place of an answer, its data the status: both holds are back, and the request id
+//     with them, so the device may send the same request to its next instance under that instance's own grant.
 //
-// A failure once the stream is open ends it with no ur_usage: invoke has released the call where nothing was sent, or
-// left its operation for reconciliation (§9.7), and the device's sealed answer decides what the person sees, with no
-// charge shown. No failure sends the call to another instance, route, model or provider (R-INFER-3).
+// Any other failure once the stream is open ends it with no ur_usage: invoke left its operation for reconciliation
+// (§9.7), and the device's sealed answer decides what the person sees, with no charge shown. No failure here sends the
+// call to another instance, route, model or provider (R-INFER-3). A device that leaves before the end is charged for what
+// was made of the answer, which the provider is paid for (owner decision 1283): the broker reads on for the count.
 //
 // A deployment without a TEE installation answers 503 not_built on both routes. An incomplete
 // installation refuses before any provider send. The service log line carries the call's operation key once invoke booked one, and nothing the
@@ -49,8 +55,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -109,6 +117,29 @@ func (self *computeTeeBroker) capacity() *ComputeRefusal {
 	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: self.account.settings.CapacityRetryAfter}
 }
 
+// The refusal of a call of a network whose last ones the provider couldn't use (computeTeeRefusals), nil where it need
+// not wait.
+func (self *computeTeeBroker) refusedBefore(engine *ComputeEngine, networkId sidecar.Id) *ComputeRefusal {
+	wait := engine.teeRefusals.wait(networkId, self.now(), self.settings.RefusedCallMaxCount)
+	if wait <= 0 {
+		return nil
+	}
+	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: wait}
+}
+
+// The refusal of a call that has to wait for another of its network's to end (computeChutesUsdcAccount.waits), nil
+// where it need not or the broker does not admit it anyway.
+func (self *computeTeeBroker) waits(ctx context.Context, request computeTeeRequest) *ComputeRefusal {
+	if !self.ready() {
+		return nil
+	}
+	terms, ok := self.authorized(ctx, request)
+	if !ok {
+		return nil
+	}
+	return self.account.waits(ctx, request.networkId, terms.reserveUnits)
+}
+
 // Whether the broker's newest verified policy is the version the device names.
 func (self *computeTeeBroker) policyIs(version uint64) bool {
 	policy := self.account.policy()
@@ -148,6 +179,15 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 	}
 	if !broker.policyIs(parsed.GetPolicyVersion()) {
 		request.Refuse(stale)
+		return
+	}
+	if refusal := broker.refusedBefore(engine, tee.networkId); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
+	// a call that has to wait for another of its network's is told before its device spends a nonce
+	if refusal := broker.waits(request.Ctx, tee); refusal != nil {
+		request.Refuse(refusal)
 		return
 	}
 	prepared, err := broker.prepare(request.Ctx, tee)
@@ -238,6 +278,10 @@ func serveComputeInferTee(request *ComputeRequest) {
 		request.Refuse(broker.capacity())
 		return
 	}
+	if refusal := broker.refusedBefore(engine, tee.networkId); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	ctx, cancel := context.WithTimeout(request.Ctx, broker.settings.InvokeTimeout)
 	defer cancel()
 	admitted, refusal, err := broker.admitInvocation(ctx, tee, header, parsed.GetEnvelope(), request)
@@ -263,6 +307,13 @@ func serveComputeInferTee(request *ComputeRequest) {
 		admitted = nil
 		var err error
 		charge, err = broker.invoke(ctx, attempt, stream)
+		var refusal *computeTeeRefusal
+		if errors.As(err, &refusal) {
+			if computeTeeBodyRefused(refusal.status) {
+				engine.teeRefusals.note(tee.networkId, broker.now(), broker.settings.RefusedCallWindow)
+			}
+			return stream.Send(computeInferRefusedEvent, []byte(strconv.Itoa(refusal.deviceStatus())))
+		}
 		if err != nil {
 			return err
 		}

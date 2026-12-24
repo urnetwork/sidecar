@@ -214,9 +214,11 @@ type harnessAgent struct {
 
 	// Only the owning turn changes the pending summary. Close joins its
 	// last worker after canceling the agent lifetime and settling the turn.
-	ahead     *harnessAheadSummary
-	summaries sync.WaitGroup
-	jobs      harnessJobs
+	ahead *harnessAheadSummary
+	// why the last summary was lost, where it may have been paid: none is asked for again until the person says so
+	lostSummary *InferError
+	summaries   sync.WaitGroup
+	jobs        harnessJobs
 
 	stateLock sync.Mutex
 	model     string
@@ -251,6 +253,8 @@ type harnessAgent struct {
 	stopping bool
 	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt
 	stopped bool
+	// the process ended under its last prompt, and no other ran since (harness_cut_off.go)
+	cutOff bool
 	// and a person did it
 	stoppedByPerson bool
 	// the idle of that next run, for who already waits on it
@@ -300,6 +304,8 @@ type harnessAgent struct {
 	cacheMiss harnessCacheMissState
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
+	// the root agent of the chain, which keeps its place after a parent closed; the zero Id for a root agent (harness_act_mark.go)
+	rootId Id
 	step   *harnessStepReceipt
 	depth  int
 	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
@@ -327,6 +333,8 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// what ended the last run, where its stop reason is an error a schedule can tell apart
+	lastStopCause error
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -387,6 +395,7 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 	if err != nil {
 		return nil, err
 	}
+	agent.followAway()
 	return agent, nil
 }
 
@@ -638,6 +647,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		if _, _, held := toolSet.tool(name); !held {
 			agent.headExtra = append(agent.headExtra, name)
 		}
+	}
+	if start.parent != nil {
+		agent.rootId = start.parent.treeId()
 	}
 	if newPromptProgram {
 		agent.ordinaryPrompt = true
@@ -941,6 +953,9 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 	if err := self.appendNode(ctx, node); err != nil {
 		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
 	}
+	if message := entry.Message(); message != nil && self.run != nil {
+		self.run.openActs.recorded(message)
+	}
 	return nil
 }
 
@@ -1093,13 +1108,8 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 	self.stateLock.Lock()
 	idle := self.idle
 	self.stateLock.Unlock()
-	record := self.promptProgramStart(origin, text)
-	go func() {
-		// a new session's prompt program is recorded before its run journals anything more, so the record's write
-		// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
-		self.recordPromptProgram(runCtx, record)
-		self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin})
-	}()
+	program := self.promptProgramStart(origin, text)
+	go self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin, program: program})
 	return idle, nil
 }
 
@@ -1217,6 +1227,7 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 		}
 	}
 	self.running = true
+	self.cutOff = false
 	self.workEntryAgent().workActivity.setRunning(self.id, true)
 	self.idle = self.nextIdle
 	if self.idle == nil {
@@ -1231,11 +1242,14 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 // Marks the agent idle once its run settled, and starts the next run where something waits for it: a queued text, or a
 // pause whose app came back before the paused run had ended.
 func (self *harnessAgent) endRun() {
+	self.lease.touch()
 	if self.isStopping() {
 		// what the run's last calls had started when the stop came
 		self.cancelAhead()
 		self.stopLaunched()
 	}
+	// while it still counts as running, so that no other prompt has begun
+	self.harness.openRunWorking(self, self.leavesWork())
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	if self.cancelRun != nil {
@@ -1248,7 +1262,7 @@ func (self *harnessAgent) endRun() {
 		self.attemptIdleAt = self.harness.clock.Now()
 	}
 	close(self.idle)
-	stopped, failed := self.lastStopReason, self.failedDelivery
+	stopped, cause, failed := self.lastStopReason, self.lastStopCause, self.failedDelivery
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	var stopCtx context.Context
@@ -1281,8 +1295,15 @@ func (self *harnessAgent) endRun() {
 		var outcome error
 		if stopped == HarnessStopCheckFailed && failed != nil {
 			outcome = self.run.schedule.failedDelivery(self, failed)
+		} else if stopped == HarnessStopLostCall {
+			// nobody came within the pause limit
+			outcome = ErrProgramSchedulePausedTimeout
 		} else if stopped != HarnessStopEnded {
-			outcome = ErrProgramScheduledStopped
+			if stopped == HarnessStopAborted && self.parent != nil {
+				// another agent stopped it, and not a person the whole run
+				stopped = HarnessStopError
+			}
+			outcome = &programScheduledEnd{stopReason: stopped, cause: cause}
 		}
 		self.run.schedule.leave(outcome)
 	}
@@ -1495,6 +1516,13 @@ func (self *harnessAgent) stopWork(person bool) {
 	}
 }
 
+// Whether the agent was stopped since its last prompt.
+func (self *harnessAgent) wasStopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped
+}
+
 // Whether a person stopped the agent, itself or with one that launched it.
 func (self *harnessAgent) wasStoppedByPerson() bool {
 	self.stateLock.Lock()
@@ -1673,6 +1701,10 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 		return err
 	}
 	defer self.endRun()
+	// it may have been given up between the look and the start
+	if err := self.lease.wake(runCtx); err != nil {
+		return err
+	}
 	self.workActivityChanged()
 	return self.compact(runCtx, HarnessCompactionManual, instructions)
 }
@@ -1727,8 +1759,14 @@ func (self *harnessAgent) closeAgent() bool {
 	close(done)
 	self.releaseWorkStatus()
 	outcome := self.closeOutcome(stopping)
-	if err := self.workspaceRef.leave(outcome); err != nil {
-		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
+	left := self.workspaceRef.leave(outcome)
+	if left != nil {
+		self.harness.log.Warningf("[harness]a workspace did not remove: %v", left)
+	}
+	// a closed run is not reopened (harness_reopen.go), and neither is one whose session went on on another device
+	takerId, isMoved := self.lease.loser()
+	if takerId != (Id{}) {
+		self.emit(NewHarnessSessionLeftEvent(takerId, isMoved))
 	}
 	self.subscribers.close()
 	func() {
@@ -1741,12 +1779,34 @@ func (self *harnessAgent) closeAgent() bool {
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
 	// a run that is over is not reopened (harness_reopen.go)
-	if outcome != harnessRunStays {
+	isOver := outcome != harnessRunStays
+	if isOver {
+		if outcome == harnessRunEnds && !self.lease.live() && !self.lease.isResting() {
+			// the claim can't be given up, so the record says that this device is done with the run
+			if err := self.journalEnd(&harnessActMark{State: harnessActEnded}); err != nil {
+				self.harness.log.Warningf("[harness]a closed run got no last entry: %v", err)
+			}
+		}
+		self.harness.actsClosed(self)
 		self.harness.openRunClosed(self)
+	} else if isMoved {
+		if err := self.endMoved(takerId); err != nil {
+			self.harness.log.Warningf("[harness]a run that went on elsewhere could not be ended: %v", err)
+		} else {
+			self.harness.openRunClosed(self)
+			isOver = true
+		}
+	}
+	if isOver && (left != nil || isMoved) {
+		// the device sees by itself to what the folder holds (harness_kept.go), and passes over an open run's
+		self.harness.kept.wake(self.harness)
 	}
 	// before the lease, so a reopen elsewhere in this process never meets it half freed
 	self.forgetRun()
 	self.lease.release()
+	if takerId != (Id{}) && !isMoved {
+		self.harness.followLost(self.run.Id())
+	}
 	return true
 }
 
@@ -1798,6 +1858,8 @@ type harnessInput struct {
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin
+	// the program that this prompt is of, nil for none that isn't recorded yet
+	program *ProgramPromptStart
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.

@@ -20,7 +20,7 @@
 // closing beside it took the component off its list first, so no write of the component's to the device role's posture
 // outlives the close (urBridgeWire.close).
 
-package main
+package cli
 
 import (
 	"context"
@@ -102,6 +102,10 @@ func (self *urBridgeSink) ApplyDeltas(log *sidecar.BridgeStateLog) error {
 
 func (self *urBridgeSink) SetFork(fork bool) error {
 	return self.bridge.SetFork(fork)
+}
+
+func (self *urBridgeSink) DropState(from uint64) error {
+	return self.bridge.DropState(from)
 }
 
 func (self *urBridgeSink) Decision() sidecar.BridgeSinkDecision {

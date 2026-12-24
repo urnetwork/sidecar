@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // §15.5's session (R-MAIL-1, R-MAIL-2, R-MAIL-12, R-MAIL-13, D-MAIL-3, D-MAIL-5, D-MAIL-14, D-KEYS-17, FS-23, FS-121,
 // I-2, I-5, X6, R-CTX-24; MAIL-M7-14): one sender's SMTP over one stream the receiver admitted from the router and

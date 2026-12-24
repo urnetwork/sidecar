@@ -1,4 +1,4 @@
-package main
+package cli
 
 // HTTPS_PROXY as ur reads it: the forms it takes, the ones it refuses without repeating a password, NO_PROXY, and the
 // daemon's settings it fills. Every host is a .example name.

@@ -268,7 +268,7 @@ func (self *EvsJj) run(ctx context.Context, dir string, args ...string) ([]byte,
 
 // One command, with no pager and no color, since a program reads it.
 func (self *EvsJj) command(ctx context.Context, dir string, stdout io.Writer, stderr io.Writer, args ...string) *exec.Cmd {
-	command := exec.CommandContext(ctx, self.path, append([]string{"--no-pager", "--color=never"}, args...)...)
+	command := CommandWithoutWindow(exec.CommandContext(ctx, self.path, append([]string{"--no-pager", "--color=never"}, args...)...))
 	command.Dir = dir
 	command.Env = self.environment
 	command.Stdout, command.Stderr = stdout, stderr
@@ -360,8 +360,8 @@ func (self *EvsJj) checkGit(ctx context.Context, dir string) (string, [3]int, er
 	if err != nil {
 		return "", none, fmt.Errorf("%w: it takes %s or later, and there is none", ErrEvsJjGitTooOld, evsVersionText(evsJjMinGitVersion))
 	}
-	command := exec.CommandContext(ctx, resolved, "--version")
-	command.Env = self.environment
+	command := CommandWithoutWindow(exec.CommandContext(ctx, resolved, "--version"))
+	command.Env, command.Dir = self.environment, dir
 	out, err := command.Output()
 	if err != nil {
 		return "", none, fmt.Errorf("%w: %s does not run", ErrEvsJjGitTooOld, resolved)

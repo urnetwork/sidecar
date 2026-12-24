@@ -35,12 +35,15 @@ type GoAppFault struct {
 
 // The build that is out, or how the last one here ended.
 type GoAppBuild struct {
-	// empty when none is out
+	// Empty when none is out. GoAppPhasePrepare while the Go app's Building is false: nobody builds it, and its page made
+	// the compiler begin to get ready
 	Phase      string `json:"phase,omitempty"`
 	DoneCount  int64  `json:"done_count,omitempty"`
 	TotalCount int64  `json:"total_count,omitempty"`
-	// what the first build here brings before it starts
-	ToolsByteCount int64         `json:"tools_byte_count,omitempty"`
+	// what the first build here brings before it starts, below zero while that isn't known
+	ToolsByteCount int64 `json:"tools_byte_count,omitempty"`
+	// why nothing can be built on this device, GoAppCannotBuildEngine or GoAppCannotBuildTools
+	CannotBuild    string        `json:"cannot_build,omitempty"`
 	Faults         []*GoAppFault `json:"faults,omitempty"`
 	MissingModules []string      `json:"missing_modules,omitempty"`
 	ErrorText      string        `json:"error_text,omitempty"`
@@ -102,8 +105,7 @@ func (self *goAppRecord) fileName() string {
 	return self.Name + ".wasm"
 }
 
-// Reads a source folder whole: every file but what earlier builds wrote and what git keeps. ErrGoAppUnknown where it has
-// no go.mod.
+// Reads a Go app's source and nothing else of its folder (go_app_source.go). ErrGoAppUnknown where it has no go.mod.
 func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*goAppSource, error) {
 	network := self.network()
 	if !goAppSourceKind(network.design().RepoKind(repoId)) {
@@ -122,6 +124,25 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 	}
 	source := &goAppSource{files: []*GoAppSourceFile{}, bytes: goAppFiles{}}
 	byteCount := 0
+	embeds, otherNames := []goAppEmbed{}, []string{}
+	readFile := func(name string) error {
+		if self.parts.settings.SourceFileCount <= len(source.files) {
+			return goAppRefusal(GoAppRefusedFailed, "the folder has too many files for a Go app", nil)
+		}
+		content, info, err := readGoAppEvsFile(ctx, repo, strings.Trim(folder+"/"+name, "/"), max(0, self.parts.settings.SourceByteCount-byteCount))
+		if errors.Is(err, ErrEvsReadTooLarge) {
+			return goAppRefusal(GoAppRefusedFailed, "the folder is too large for a Go app's source", err)
+		}
+		if err != nil {
+			return err
+		}
+		byteCount += len(content)
+		source.bytes[name] = content
+		source.untrusted = source.untrusted || harnessEvsTrust(info, deviceId) == harnessDesignTrustUntrusted
+		source.files = append(source.files, &GoAppSourceFile{Path: name, Version: goAppEvsVersion(info), Sha256: goAppSha256(content), ByteCount: int64(len(content))})
+		embeds = append(embeds, goAppEmbeds(name, content)...)
+		return nil
+	}
 	var read func(within string) error
 	read = func(within string) error {
 		listing, err := repo.List(ctx, &EvsReadArgs{Path: strings.Trim(folder+"/"+within, "/"), NoWait: true})
@@ -138,23 +159,17 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 				}
 				continue
 			}
+			// what earlier builds wrote
 			if strings.HasSuffix(name, ".wasm") || name == harnessEvsIndexName {
 				continue
 			}
-			if self.parts.settings.SourceFileCount <= len(source.files) {
-				return goAppRefusal(GoAppRefusedFailed, "the folder has too many files for a Go app", nil)
+			if !goAppSourceName(name) {
+				otherNames = append(otherNames, name)
+				continue
 			}
-			content, info, err := readGoAppEvsFile(ctx, repo, strings.Trim(folder+"/"+name, "/"), max(0, self.parts.settings.SourceByteCount-byteCount))
-			if errors.Is(err, ErrEvsReadTooLarge) {
-				return goAppRefusal(GoAppRefusedFailed, "the folder is too large for a Go app's source", err)
-			}
-			if err != nil {
+			if err := readFile(name); err != nil {
 				return err
 			}
-			byteCount += len(content)
-			source.bytes[name] = content
-			source.untrusted = source.untrusted || harnessEvsTrust(info, deviceId) == harnessDesignTrustUntrusted
-			source.files = append(source.files, &GoAppSourceFile{Path: name, Version: goAppEvsVersion(info), Sha256: goAppSha256(content), ByteCount: int64(len(content))})
 		}
 		return nil
 	}
@@ -166,6 +181,13 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 	}
 	if source.bytes["go.mod"] == nil {
 		return nil, ErrGoAppUnknown
+	}
+	for _, name := range otherNames {
+		if slices.ContainsFunc(embeds, func(embed goAppEmbed) bool { return embed.names(name) }) {
+			if err := readFile(name); err != nil {
+				return nil, err
+			}
+		}
 	}
 	slices.SortFunc(source.files, func(a *GoAppSourceFile, b *GoAppSourceFile) int { return strings.Compare(a.Path, b.Path) })
 	return source, nil
@@ -186,6 +208,10 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 	if builder == nil {
 		return ErrGoAppNoEngine
 	}
+	_, toolsByteCount := builder.GoAppToolchain()
+	if agent != nil && toolsByteCount != 0 {
+		return goAppRefusal(GoAppRefusedNotAllowed, "the first build here downloads Go's compiler, so the person has to make it", nil)
+	}
 	record, err := self.record(ctx, key)
 	if err != nil {
 		return err
@@ -203,7 +229,6 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 			}
 		}
 	}
-	_, toolsByteCount := builder.GoAppToolchain()
 	buildCtx, cancel := context.WithCancel(self.ctx)
 	building := &goAppBuilding{cancel: cancel, done: make(chan struct{}), runId: runId, shown: GoAppBuild{Phase: GoAppPhaseModules, ToolsByteCount: toolsByteCount}}
 	if 0 < toolsByteCount {
@@ -273,20 +298,25 @@ func (self *GoApps) build(ctx context.Context, builder GoAppBuilder, record *goA
 }
 
 // Writes the file and what the build changed beside the source, each on the version that was read, and then the Go
-// app's own file, which makes it the one to run.
+// app's own file, which makes it the one to run. In a git repository what the build changed, go.mod and go.sum, is
+// committed, and the file goes to the person's vault.
 func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *goAppSource, built *GoAppBuilt, agent *GoAppAgentRun) error {
 	repo := self.network().evsRepo(record.RepoId)
 	if repo == nil {
 		return ErrGoAppUnavailable
 	}
-	args := func(name string, content []byte, version string) *EvsWriteArgs {
-		write := &EvsWriteArgs{Path: strings.Trim(record.Folder+"/"+name, "/"), Content: bytes.NewReader(content), Size: int64(len(content))}
+	args := func(filePath string, version string) *EvsWriteArgs {
+		write := &EvsWriteArgs{Path: filePath}
 		goAppEvsBase(write, version)
 		if agent != nil {
 			agentId := agent.Run.AgentId()
 			write.AgentId, write.Tainted, write.LimitedUse = &agentId, agent.Run.Tainted(), agent.Run.LimitedUse()
 		}
 		return write
+	}
+	label := ""
+	if agent != nil {
+		label = agent.Name
 	}
 	files := []*GoAppSourceFile{}
 	for _, file := range source.files {
@@ -304,8 +334,10 @@ func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *
 		if at < 0 {
 			files = append(files, &GoAppSourceFile{Path: name})
 			at = len(files) - 1
+		} else if files[at].Sha256 == goAppSha256(content) {
+			continue
 		}
-		result, err := repo.Write(ctx, args(name, content, files[at].Version))
+		result, err := writeGoAppEvsFile(ctx, repo, args(strings.Trim(record.Folder+"/"+name, "/"), files[at].Version), content, name+", as the build of "+record.Name+" changed it", label)
 		if err != nil {
 			return err
 		}
@@ -313,19 +345,36 @@ func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *
 	}
 	slices.SortFunc(files, func(a *GoAppSourceFile, b *GoAppSourceFile) int { return strings.Compare(a.Path, b.Path) })
 
-	filePath := strings.Trim(record.Folder+"/"+record.fileName(), "/")
-	version := ""
-	if info, err := repo.ReadQueued(ctx, &EvsReadArgs{Path: filePath, NoWait: true}, discardWriter{}); err == nil {
-		version = goAppEvsVersion(info)
-	} else if !errors.Is(err, ErrEvsPathAbsent) {
-		return err
+	write := func(repo goAppEvsRepo, filePath string) (*EvsWriteResult, error) {
+		version := ""
+		if info, err := repo.ReadQueued(ctx, &EvsReadArgs{Path: filePath, NoWait: true}, discardWriter{}); err == nil {
+			version = goAppEvsVersion(info)
+		} else if !errors.Is(err, ErrEvsPathAbsent) {
+			return nil, err
+		}
+		file := args(filePath, version)
+		file.Content, file.Size = bytes.NewReader(built.File), int64(len(built.File))
+		return repo.Write(ctx, file)
 	}
-	result, err := repo.Write(ctx, args(record.fileName(), built.File, version))
+	filePath, inVault := strings.Trim(record.Folder+"/"+record.fileName(), "/"), record.File != nil && record.File.InVault
+	result, err := (*EvsWriteResult)(nil), ErrEvsGitRef
+	if !inVault {
+		result, err = write(repo, filePath)
+	}
+	if errors.Is(err, ErrEvsGitRef) {
+		// a folder that was a git repository at the last build is one for good
+		filePath, inVault = goAppBuiltPath(record.Key), true
+		vault, vaultErr := self.network().vaultRepo()
+		if vaultErr != nil {
+			return vaultErr
+		}
+		result, err = write(vault, filePath)
+	}
 	if err != nil {
 		return err
 	}
 	file := &GoAppFile{Sha256: goAppSha256(built.File), ByteCount: int64(len(built.File)), GoVersion: built.GoVersion, BuiltAtMillis: self.parts.clock.Now().UnixMilli(),
-		Path: filePath, Version: goAppEvsWritten(result), Source: files, Areas: []string{}}
+		Path: filePath, InVault: inVault, Version: goAppEvsWritten(result), Source: files, Areas: []string{}}
 	for _, module := range built.Modules {
 		if area, ok := strings.CutPrefix(module, goAppModulePrefix); ok && area != "rt" && !slices.Contains(file.Areas, area) {
 			file.Areas = append(file.Areas, area)
@@ -349,7 +398,8 @@ func (self discardWriter) Write(content []byte) (int, error) {
 	return len(content), nil
 }
 
-// Ends a build that is out. One that is over already is as wanted.
+// Ends a build that is out, and the compiler's preparation where the Go app's page shows it. One that is over already is
+// as wanted.
 func (self *GoApps) CancelBuild(ctx context.Context, key string) error {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return err
@@ -362,6 +412,7 @@ func (self *GoApps) CancelBuild(ctx context.Context, key string) error {
 	if building != nil {
 		building.cancel()
 	}
+	self.cancelPreparing(key)
 	return nil
 }
 
@@ -423,7 +474,19 @@ func (self *GoApps) buildOf(key string) *GoAppBuild {
 	} else if self.host.Builder != nil {
 		_, shown.ToolsByteCount = self.host.Builder.GoAppToolchain()
 	}
+	if preparing := self.preparing; preparing != nil && preparing.keys[key] && shown.Phase == "" {
+		shown.Phase, shown.DoneCount, shown.TotalCount = preparing.shown.Phase, preparing.shown.DoneCount, preparing.shown.TotalCount
+	}
+	if limit, ok := self.host.Builder.(GoAppBuilderLimit); ok && shown.Phase == "" {
+		shown.CannotBuild = limit.GoAppCannotBuild()
+	}
 	return shown
+}
+
+// Says that what the host's builder answers of its toolchain has changed, so that a page that shows it reads it again.
+// The builder may call it from any goroutine but the one that asked it.
+func (self *GoApps) BuilderChanged() {
+	self.notify("", false)
 }
 
 // How a file of the source differs from the one that the file before was built from.

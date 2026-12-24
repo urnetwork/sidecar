@@ -2,7 +2,7 @@
 
 // Systems with no ur controlling terminal cannot edit standing instructions.
 
-package main
+package cli
 
 import "context"
 

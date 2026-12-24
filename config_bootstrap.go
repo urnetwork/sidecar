@@ -94,6 +94,9 @@ type ConfigBootstrapArgs struct {
 	// The first head's files beside its genesis, a policy or a ServiceSettings; nil for none. A bridge/block here stands,
 	// and no block is drawn.
 	Files map[string][]byte
+	// The first head turns on no authorization feature beside those of the ServiceSettings in Files: a retry whose push
+	// is sealed already, perhaps by a build that implemented fewer. False turns on each this build implements.
+	KeepAuthFeatures bool
 	// The first bridge block's draw (the file header); nil is crypto/rand's reader.
 	BridgeBlockRandom io.Reader
 	// An island's Genesis on Community: the first head takes the network's derived block, never a draw (§17.4's
@@ -119,6 +122,10 @@ type ConfigFirstHead struct {
 	// The config kind's commit, once the repo is active (EvsClient.CommitConfigHead).
 	Commit func(ctx context.Context, push *ConfigHeadPush) error
 }
+
+// The log begins with this device's genesis, and didn't take the base that came with it: another base 1 of this device
+// may stand there, from an earlier try whose answer was lost.
+var errConfigOwnGenesisStands = errors.New("this device's genesis stands")
 
 // What BootstrapNetwork came to.
 type ConfigBootstrapResult struct {
@@ -170,6 +177,10 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	}
 	genesisChain := bridge.GenesisChain(signedGenesis)
 
+	features := AuthFeaturesImplemented()
+	if args.KeepAuthFeatures {
+		features = 0
+	}
 	files := map[string][]byte{}
 	for path, data := range args.Files {
 		files[path] = bytes.Clone(data)
@@ -197,7 +208,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 		// the features first, so the starting policy plans on the head it lands in: Team's starting document holds the
 		// rules of each feature the head turns on, whose forms its compile refuses before (AclTeamStartDocumentFor)
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, AuthFeaturesImplemented()); err != nil {
+		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		if initialize := args.First.Initialize; initialize != nil {
@@ -209,7 +220,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 				return nil, errors.New("config bootstrap: the starting policy did not preserve Genesis")
 			}
 		}
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, AuthFeaturesImplemented()); err != nil {
+		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		key, err := args.First.Draft(ctx, genesisLog.State())
@@ -220,7 +231,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 			return nil, fmt.Errorf("config bootstrap: the first head: %w", err)
 		}
 	} else {
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, AuthFeaturesImplemented()); err != nil {
+		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		if push, err = args.Heads.PrepareConfigHead(ctx, head, 0); err != nil {
@@ -266,7 +277,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 		// this device's genesis holds entry 0, so its base 1 is entry 1: retrying the same base answers it
 		if pin, publishErr = args.Publisher.PublishConfigBase(ctx, base); publishErr != nil {
-			return nil, publishErr
+			return nil, fmt.Errorf("%w: %w", errConfigOwnGenesisStands, publishErr)
 		}
 	}
 

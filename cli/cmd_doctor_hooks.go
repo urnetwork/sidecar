@@ -1,5 +1,5 @@
 // Local hook trust diagnostics only need the last observed source times, never a run's text, id or arguments.
-package main
+package cli
 
 import (
 	"context"

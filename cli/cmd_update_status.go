@@ -10,7 +10,7 @@
 //	hint      the console's hint line as ur opens, "ur 0.4.3 is out · ur update", once a HintInterval for each
 //	          release, kept in the state; the console's runner takes it (cli-bare-ur-console wires bare ur's console)
 
-package main
+package cli
 
 import (
 	"context"
@@ -34,11 +34,11 @@ func (self *urUpdater) printStatus(callErr error, lines []string) error {
 	return callErr
 }
 
-// The line for a daemon that refused this ur's hello for running another release, where both are releases and the
-// daemon restarts by itself (Linux); false for any other error.
+// The line for a daemon that refused this ur's hello for running another release, where both are releases and either the
+// URnetwork app runs it or it restarts by itself (Linux); false for any other error.
 func (self *urUpdater) skewLine(err error) (string, bool) {
 	var refusal *sidecar.DaemonHelloRefusal
-	if err == nil || !errors.As(err, &refusal) || refusal.Code != sidecar.DaemonHelloErrorVersionSkew || self.host.goos != "linux" {
+	if err == nil || !errors.As(err, &refusal) || refusal.Code != sidecar.DaemonHelloErrorVersionSkew || !refusal.InApp && self.host.goos != "linux" {
 		return "", false
 	}
 	daemonVersion := urReleaseName(refusal.Version)
@@ -47,6 +47,9 @@ func (self *urUpdater) skewLine(err error) (string, bool) {
 	}
 	if _, err := parseUrUpdateVersion(self.host.version); err != nil {
 		return "", false
+	}
+	if refusal.InApp {
+		return urAppOtherReleaseText(refusal.Version, self.host.version), true
 	}
 	return fmt.Sprintf("the daemon runs %s; ur is %s: it restarts when idle", daemonVersion, self.host.version), true
 }

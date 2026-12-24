@@ -70,6 +70,7 @@ type DaemonStorageState struct {
 	CacheCapBytes   int64  `json:"cache_cap_bytes,omitempty"`
 	Queued          int    `json:"queued,omitempty"`
 	HolderReachable bool   `json:"holder_reachable,omitempty"`
+	HolderRestored  bool   `json:"holder_restored,omitempty"`
 	MigrationBytes  int64  `json:"migration_bytes,omitempty"`
 	Migrations      int    `json:"migrations,omitempty"`
 	Migration       string `json:"migration,omitempty"`
@@ -117,6 +118,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		CacheCapBytes:   state.CacheCapBytes,
 		Queued:          state.Queued,
 		HolderReachable: state.HolderReachable,
+		HolderRestored:  state.HolderRestored,
 		MigrationBytes:  state.MigrationBytes,
 		Migrations:      state.Migrations,
 		Migration:       state.Migration,
