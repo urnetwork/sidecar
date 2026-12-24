@@ -23,6 +23,7 @@ func defaultCurveRows() map[string]string {
 		"record-log":     "The record log's checkpoints (RECORD.md §10.2)",
 		"stack-device":   "A device's key for a stack in the person's own cloud (DESIGN-COMPUTE §11.7, D-ENC-21)",
 		"passkey":        "Passkeys for outside sites (§15.8)",
+		"wallet-sign-in": "A chain wallet that signs in to its network (DESIGN-MCP.md §51.5)",
 	}
 }
 
@@ -68,6 +69,14 @@ func defaultCurveUses() map[string]curveUse {
 		"cli/cmd_enclave_daemon.go ed25519": {
 			row: "ssh-host",
 			why: "an enclave incarnation's ssh-ed25519 host key, registered from the daemon: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+		},
+		"cli/cmd_signup.go ed25519": {
+			row: "wallet-sign-in",
+			why: "an agent's Solana wallet key signs api's sign-in challenge, as Solana signs; the double key taken from its seed signs the same challenge beside it, and api admits neither alone",
+		},
+		"cli/cmd_signup_wallet.go ed25519": {
+			row: "wallet-sign-in",
+			why: "makes and keeps that wallet key, whose seed the double key beside it comes from",
 		},
 		"cli/presence_fido.go p-256": {
 			row: "presence",

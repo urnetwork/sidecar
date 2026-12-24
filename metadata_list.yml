@@ -1,4 +1,4 @@
-# metadata_list.yml v98; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v99; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -422,6 +422,8 @@
 # compute-1 names whose nonce a TEE call's evidence answers, and compute-7 the mark on such a model.
 # v98, updated 2026-12-22 for a Team invitation accepted twice (§7.5). api-3 keeps, with a member, the opaque id of the invitation they accepted
 # or showed last, so a lost answer is given again and a device joins by its own member's invitation alone.
+# v99, updated 2026-12-23 for a wallet that signs in with two signatures (§2.6; DESIGN-MCP.md §51.5), adds no row: api-1
+# keeps, with a sign-in wallet, the public half of the double key its network registered.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -496,8 +498,8 @@ connect-5:
   owner: §11.14
 api-1:
   service: api
-  store: account, sign-in and payment tables (existing); network_idp_identity
-  sees: user id, verified email or phone, sign-in methods, IdP identities (idp_id, sub), payment methods and balances, tier, verification state (network_verified, §21.7), cached as 0 or 1 in api-13's {sq_<network_id>}verified for 60 s with a 5 s in-process tier, Pro's two windows (ProCacheTtl, ProLocalCacheTtl)
+  store: account, sign-in and payment tables (existing), with network_user_auth_wallet.double_public_key; network_idp_identity
+  sees: user id, verified email or phone, sign-in methods, a sign-in wallet's address and the public half of its double key where its network registered one, IdP identities (idp_id, sub), payment methods and balances, tier, verification state (network_verified, §21.7), cached as 0 or 1 in api-13's {sq_<network_id>}verified for 60 s with a 5 s in-process tier, Pro's two windows (ProCacheTtl, ProLocalCacheTtl)
   why: sign-in, SSO, billing; the verification gate for public names and internet mail (owner decision 96)
   ttl: the account's life; IdP identities until removed (§7.11); existing tables also sit in the main dumps about 4 months (ops-2)
   owner: §7.6

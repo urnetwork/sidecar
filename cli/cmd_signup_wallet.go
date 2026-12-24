@@ -1,6 +1,7 @@
-// The wallet of the agent `ur signup --agent` signs up (cmd_signup.go), in <state>/agent. Its key is the only
-// credential of the network it creates, which a purchase may have paid for, so it is stored before the network is
-// asked for and no later failure removes it: the next run finds it here and goes on with it.
+// The wallet of the agent `ur signup --agent` signs up (cmd_signup.go), in <state>/agent. Its key is all that opens the
+// network it creates, which a purchase may have paid for, so it is stored before the network is asked for and no later
+// failure removes it: the next run finds it here and goes on with it. The double key the api asks for beside the
+// wallet's signature comes from this key's seed at each use, so it is stored nowhere and an exported wallet carries it.
 //
 // The key is kept in the host's own key store (DESIGN-MCP.md §51.5) and wallet.json names the item. Only a host that
 // has no key store, a headless Linux or a container, keeps it in wallet.json, mode 0600. A key store that is locked or
