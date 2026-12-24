@@ -48,6 +48,8 @@ type CloudPlan struct {
 type CloudCreateArgs struct {
 	StackId Id
 	Plan    *CloudPlan
+	// The account the stack record names for this create (CloudAccountAdapter), "" where its adapter names none.
+	Account string
 	// The single-use invite string, ur-authkey-<id>-<secret>#<bundle> (cloud_invite.go). A secret: the adapter writes
 	// it to the VM's metadata alone, and the wizard erases its copy once CreateStack returns.
 	Invite string
@@ -183,9 +185,22 @@ type CloudVmDeleter interface {
 
 // An adapter whose create makes a stack in parts, so one the cloud refused half way, for its quota or its billing, has
 // left some: GCP's network, disk and identities, the disk billed. It deletes them where no VM of the stack is found,
-// each already gone counting as deleted (DESIGN-UI CL6's "Delete what was made").
+// each already gone counting as deleted (DESIGN-UI CL6's "Delete what was made"), and so looks only in account, the one
+// the stack record names for the create: in another one everything is gone, and the disk bills on. "" is a record that
+// names none, whose create made nothing.
 type CloudPartialStackDeleter interface {
-	DeletePartialStack(ctx context.Context, stackId Id, region string) error
+	DeletePartialStack(ctx context.Context, stackId Id, account string, region string) error
+}
+
+// An adapter whose new stack goes to the account the person picked in a setup sign-in (GCP's project, QD-1857). A
+// sign-in for the next new stack replaces the one before it, so the wizard writes the account into the stack record
+// before the first resource is made, and every later look, create and delete of the stack names it. Where this device's
+// sign-in is to another account each answers CLOUD_SIGN_IN, naming the right one.
+type CloudAccountAdapter interface {
+	// The account a create of stackId would go to now; CLOUD_SIGN_IN without a sign-in. Asks the cloud nothing.
+	CreateAccount(stackId Id) (string, error)
+	// FindStack in account alone.
+	FindStackIn(ctx context.Context, stackId Id, account string) (*CloudStackResources, error)
 }
 
 // A place the setup sign-in lets a stack go: a GCP project, and whether billing is on there, nil where it was not read.
