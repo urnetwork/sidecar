@@ -8,6 +8,7 @@ package sidecartest
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -302,7 +303,7 @@ func TestEvsMirrorHostDropsAMirrorItMayNotRead(t *testing.T) {
 // What evs lost, put back to an earlier day or replaced by another history is on this device alone, so an ended mirror
 // stays, and goes once evs answers what it holds again.
 func TestEvsMirrorHostKeepsTheLastCopyOfWhatEvsLost(t *testing.T) {
-	world, _, _ := newMirrorWorld(t)
+	world, writer, _ := newMirrorWorld(t)
 	reader := world.device("r", nil)
 	hosted := newMirrorHostWorld(t, world, reader)
 	hosted.host.Start()
@@ -313,15 +314,28 @@ func TestEvsMirrorHostKeepsTheLastCopyOfWhatEvsLost(t *testing.T) {
 	}
 	settings := sidecar.DefaultEvsMirrorHostSettings()
 	for _, lost := range []struct {
-		what   string
-		change func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary)
+		what string
+		// what evs commits past what the mirror holds, which is synced no more
+		writeCount int
+		change     func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary)
 	}{
-		{"an earlier head", func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary) { head.Version -= 1 }},
-		{"another history", func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary) {
+		{what: "an earlier head", change: func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary) { head.Version -= 1 }},
+		{what: "another history", change: func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary) {
 			head.Chain = bytes.Repeat([]byte{1}, len(head.GetChain()))
 		}},
-		{"no such ref", func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary) { reply.Refs = nil }},
+		{what: "no such ref", change: func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary) { reply.Refs = nil }},
+		{what: "another history that went on", writeCount: 2, change: func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary) {
+			// the first of the two, whose statement the log serves and chains to another head
+			head.Version -= 1
+			head.Chain = bytes.Repeat([]byte{1}, len(head.GetChain()))
+		}},
+		{what: "a later head whose history it does not serve", change: func(reply *protocol.EvsRefsReply, head *protocol.EvsHeadSummary) { head.Version += 1 }},
 	} {
+		for i := range lost.writeCount {
+			if _, err := writer.write(fmt.Sprintf("ledger/later-%d", i), []byte("one more entry")); err != nil {
+				t.Fatal(err)
+			}
+		}
 		listed := 0
 		world.setAnswered(func(device *epochDevice, request *http.Request, response *http.Response) {
 			if device != reader || !strings.HasSuffix(request.URL.Path, "/refs") {
@@ -352,6 +366,7 @@ func TestEvsMirrorHostKeepsTheLastCopyOfWhatEvsLost(t *testing.T) {
 			t.Fatalf("with %s at evs the mirror holds %d objects, had %d", lost.what, now, held)
 		}
 	}
+	// the head is past the mirror's own, and its history goes on from it
 	world.setAnswered(nil)
 	hosted.advance(settings.SyncInterval)
 	if now := hosted.heldCount(); now != 0 {

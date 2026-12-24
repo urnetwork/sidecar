@@ -365,7 +365,7 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	}
 	importId := NewEvsImportId()
 	sourceTipRef := evsLocalImportRefPrefix + importId.String()
-	if _, err := self.mount.Git(ctx, "fetch", "--no-tags", "--quiet", args.Dir, "+"+sourceRef+":"+sourceTipRef); err != nil {
+	if err := self.mount.fetchPack(ctx, args.Dir, "+"+sourceRef+":"+sourceTipRef); err != nil {
 		return err
 	}
 	out, err := self.mount.Git(ctx, "rev-parse", "--verify", sourceTipRef+"^{commit}")
