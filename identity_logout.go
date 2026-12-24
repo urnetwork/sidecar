@@ -67,6 +67,10 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			}
 		}
 	}
+	// from here on nothing of the network stays, unsaved work in its agents' folders included, whatever cuts this short
+	if err := self.instance.eraseWorkspaces(*networkId); err != nil {
+		return err
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -139,11 +143,15 @@ type sidecarLogoutDirectoryBackend interface {
 // Wipes network networkId from this instance: its open keychain closed, what its start overs kept removed, then
 // net/<network_id>/ (the whole directory where the backend can, else every file in it), and its sidecar.json record and
 // receipts dropped, so a later enrollment there is a first one (§5.9). What was kept of a lost U goes with the last file
-// that names it. Only Logout calls this, after api has removed the client.
+// that names it. The folders its agents worked in go too (state_workspaces.go), which only an act the person confirmed
+// here may do. Only Logout calls this, after api has removed the client.
 func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	if err := self.stateError(); err != nil {
+		return err
+	}
+	if err := self.eraseWorkspacesWithLock(networkId); err != nil {
 		return err
 	}
 	var opened *keychain

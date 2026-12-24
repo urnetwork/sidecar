@@ -453,9 +453,11 @@ type recoverTestWorld struct {
 	selfId    Id
 	events    *alarmTestEvents
 	authority *recoverTestAuthority
-	api       *recoverTestApi
-	groups    *recoverTestGroups
-	heads     *recoverTestHeads
+	// the log as a client of the device's own reads it, which stands in for authority; nil for none
+	joining *codeRecoveryAuthority
+	api     *recoverTestApi
+	groups  *recoverTestGroups
+	heads   *recoverTestHeads
 }
 
 // The world on net: M is net's owner when owner is set, a personal network's member or, with a cosigner, an AdminSet
@@ -606,8 +608,47 @@ func (self *recoverTestWorld) restart() {
 	self.selfId = sidecar.currentIdentity().SidecarId
 	self.events = &alarmTestEvents{}
 	t.Cleanup(sidecar.AddEventCallback(self.events.add))
-	t.Cleanup(sidecar.InstallAuthority(self.authority))
+	authority := SidecarAuthority(self.authority)
+	if self.joining != nil {
+		authority = self.joining
+	}
+	t.Cleanup(sidecar.InstallAuthority(authority))
 	t.Cleanup(sidecar.InstallRecovery(&SidecarRecoveryArgs{Groups: self.groups, Heads: self.heads}))
+}
+
+// Restarts the device with a client of its own over what projection serves, as one that isn't in yet reads the log.
+func (self *recoverTestWorld) readByClient(projection *testConfigProjection, store *testConfigClientStore) {
+	self.t.Helper()
+	joiner := newTestConfigJoiner(false)
+	settings := DefaultConfigClientSettings()
+	settings.LogSettings, settings.Log = testConfigLogSettings(), NewNoopLogger()
+	client, err := NewConfigClient(self.ctx, &ConfigClientArgs{
+		NetworkId: self.net.networkId, GenesisChain: bridge.GenesisChain(self.net.signedGenesis), Projection: projection,
+		Heads: newTestConfigKeyedHeads(newTestConfigHeadReader(self.net), joiner), Store: store, Gkm: &testConfigGkm{},
+		Joiner: joiner, Clock: self.clock, Settings: settings,
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(client.Close)
+	self.joining = &codeRecoveryAuthority{ConfigAuthority: client.Authority()}
+	self.restart()
+}
+
+// Holds the device to a request that stands at end after each of a few looks at the log, neither let in nor removed.
+func (self *recoverTestWorld) mustStayOut(name string, end SidecarRecoveryEnd) {
+	self.t.Helper()
+	for range 3 {
+		_, readErr := self.joining.client.ReadUnconfirmedState(self.ctx)
+		result, err := self.sidecar.Recovery()
+		if err != nil || result == nil || result.Phase != SidecarRecoveryPending || result.Ended != end {
+			self.t.Fatalf("%s: %+v %v, the log's read %v", name, result, err, readErr)
+		}
+		if self.sidecar.admittedBy(self.joining) || self.sidecar.removedBy(self.joining) || slices.Contains(self.groups.calls, "anchor") {
+			self.t.Fatalf("%s: the device takes itself for let in or removed", name)
+		}
+		self.restart()
+	}
 }
 
 // RecoverWithCode with the world's words, as the person types them again.
@@ -1208,6 +1249,99 @@ func TestARecoveryOfADeviceRemovedSinceHasEnded(t *testing.T) {
 	second := world.mustRecover(SidecarRecoveryPending)
 	letIn(second.StatementId)
 	world.mustRecover(SidecarRecoveryAnchored)
+}
+
+// A server that hides what the log gained, each answer an empty page, only makes the device wait. It takes the pages for
+// the log's end, and still it is neither in nor removed before it saw the entry. The words ask again once the request's
+// 7 days are over, the log refuses that, and the first request goes by what the log says of it once the server shows it.
+func TestAServerThatHidesTheLogOnlyMakesARecoveryWait(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		world := newRecoverTestWorld(t, true)
+		projection := newTestConfigProjection(world.net)
+		world.readByClient(projection, newTestConfigClientStore())
+		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
+			t.Fatal(err)
+		}
+		filed := world.mustRecover(SidecarRecoveryPending)
+		projection.publish(world.net)
+		world.mustStayOut("a request that waits", SidecarRecoveryEndNone)
+
+		projection.withhold(world.net.n + 1)
+		world.wait(72 * testConfigHourMs)
+		if activated := world.net.activate(filed.StatementId); !activated.Accepted() {
+			t.Fatalf("the activation: %v", activated.Refusal)
+		}
+		if removed {
+			world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+				Header: world.net.header(), SidecarId: world.selfId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+			})
+		}
+		projection.publish(world.net)
+		world.mustStayOut("entries it isn't shown", SidecarRecoveryEndNone)
+		if result := world.mustRecover(SidecarRecoveryPending); !bytes.Equal(result.StatementId, filed.StatementId) || len(world.api.postsSoFar(t)) != 1 {
+			t.Fatalf("the words while the server hides the log: %+v", result)
+		}
+
+		world.wait(5 * 24 * testConfigHourMs)
+		world.mustStayOut("past the 7 days", SidecarRecoveryExpired)
+		if _, err := world.recover(); !errors.Is(err, ErrSidecarActRefused) || len(world.api.postsSoFar(t)) != 2 {
+			t.Fatalf("a request that the log refuses: %v", err)
+		}
+		world.mustStayOut("a second request refused", SidecarRecoveryExpired)
+
+		projection.withhold(0)
+		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
+			t.Fatal(err)
+		}
+		result, err := world.recover()
+		if removed {
+			if !errors.Is(err, ErrSidecarRevoked) || result.Ended != SidecarRecoveryRemoved {
+				t.Fatalf("a removal shown late: %+v %v", result, err)
+			}
+		} else if err != nil || result.Phase != SidecarRecoveryAnchored || !bytes.Equal(result.StatementId, filed.StatementId) {
+			t.Fatalf("an admission shown late: %+v %v", result, err)
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != 2 {
+			t.Fatalf("%d posts", len(posts))
+		}
+	}
+}
+
+// A server that shows a restarted device no entry at all tells it nothing of its request either, whether the device kept
+// what it read or lost it: it stays out, and the words file nothing over a log that holds no binding of them.
+func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
+	for _, kept := range []bool{false, true} {
+		world := newRecoverTestWorld(t, true)
+		projection, store := newTestConfigProjection(world.net), newTestConfigClientStore()
+		world.readByClient(projection, store)
+		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
+			t.Fatal(err)
+		}
+		world.mustRecover(SidecarRecoveryPending)
+		projection.publish(world.net)
+		world.mustStayOut("a request that waits", SidecarRecoveryEndNone)
+
+		world.joining.client.Close()
+		if !kept {
+			store = newTestConfigClientStore()
+		}
+		projection.withhold(1)
+		world.readByClient(projection, store)
+		world.mustStayOut("a log without an entry", SidecarRecoveryEndNone)
+		world.wait(8 * 24 * testConfigHourMs)
+		world.recover()
+		if posts := world.api.postsSoFar(t); len(posts) != 1 || world.sidecar.admittedBy(world.joining) || world.sidecar.removedBy(world.joining) {
+			t.Fatalf("kept %t: the words over a log without an entry: %d posts", kept, len(posts))
+		}
+
+		projection.withhold(0)
+		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
+			t.Fatalf("kept %t: the log shown again: %v", kept, err)
+		}
+		if second := world.mustRecover(SidecarRecoveryPending); second.Ended != SidecarRecoveryEndNone || len(world.api.postsSoFar(t)) != 2 {
+			t.Fatalf("kept %t: the words once the log is shown again: %+v", kept, second)
+		}
+	}
 }
 
 // FS-16's forged genesis: a server serves the device a log of its own, on another genesis for the same network id,

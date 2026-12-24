@@ -45,6 +45,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
+	"github.com/urnetwork/sidecar/storageengines"
 )
 
 // The control methods ur's commands call (§5.8). Each name is a reading: §5.8 names the mode, not the methods.
@@ -891,8 +892,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings.Instance = cli.instance
 	settings.Log = log
 	settings.Ingest.Scrub.Environment = urEnviron
-	// a Community network's held store runs evs and gkm in this process (storage_engines.go)
-	settings.Connect.StorageEngines = urStorageEngines
+	// a Community network's held store runs evs and gkm in this process (storageengines)
+	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
 	urFetchSetHostLanguage(settings, cli.getenv)
 	urlsErr := cli.serviceUrls(settings)

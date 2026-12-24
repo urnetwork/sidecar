@@ -2019,6 +2019,8 @@ Some limits stay. A phone or a browser holds storage and receives mail only whil
 - *A schedule* keeps the approval it has (DESIGN-COMPUTE.md §29.10).
 - *A save nobody declared.* In a browser the core refuses every save of these files that wasn't declared as one of these.
 - *Until it is built* the page shows the mentor and the reviewer read-only.
+- *Accepting a provider's disclosure (owner decision 1186; not in the code yet, 2026-12-24)* takes the passkey too, once for each acceptance: the disclosure says what that provider sees, and later runs go to it without asking. Withdrawing it takes none. One press that accepts and saves takes one passkey, whose sentence names both.
+- *Two acts that count as one of these saves.* "Always use this other provider" in a run counts as saving the models, and going on with a paused check of a template counts as saving a program.
 
 **After a card payment page was opened in the browser (owner decision 1184; not in the code yet, 2026-12-24),** every app's plans or credits sheet shows that payment alone. DESIGN-COMPUTE.md §48.18 holds the rule.
 

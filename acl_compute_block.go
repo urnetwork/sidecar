@@ -17,6 +17,8 @@
 //	fetch                    {enabled, egress}: §22's tool, egress auto or exits with its exit
 //	calendar                 {enabled, egress}: §23's tools, egress auto, exits with its exit, or direct
 //	connect                  {enabled, services, generic, custom, egress}: §25's connections, egress as calendar's
+//	git                      {enabled, egress}: git hosts outside URnetwork (DESIGN-THIRD-PASS.md §57), egress as
+//	                         calendar's
 //	support                  {egress, agents, logs}: FB section 5's feedback.egress, on, persons, auto_only or off, and
 //	                         whether agents write to support and attach the support log (§28.6)
 //	approvals                {auto}: one boolean for all automatic approvals, allowed by default (QD-1676)
@@ -221,6 +223,7 @@ type AclComputeBlock struct {
 	Fetch       *AclComputeRoute
 	Calendar    *AclComputeRoute
 	Connect     *AclComputeConnect
+	Git         *AclComputeRoute
 	Support     *AclComputeSupport
 	Approvals   *AclComputeApprovals
 	Disclosures []AclComputeDisclosure
@@ -247,7 +250,7 @@ type AclComputeSearch struct {
 	DayMax uint32
 }
 
-// fetch and calendar (§22.7, §23.7).
+// fetch, calendar and git (§22.7, §23.7; DESIGN-THIRD-PASS.md §57).
 type AclComputeRoute struct {
 	// Nil where left out.
 	Enabled *bool
@@ -321,7 +324,7 @@ func (self *AclComputeBlock) selectors() []AclSelector {
 	for _, budget := range self.Budgets {
 		selectors = append(selectors, budget.Subjects...)
 	}
-	for _, route := range []*AclComputeRoute{self.Fetch, self.Calendar, self.connectRoute()} {
+	for _, route := range []*AclComputeRoute{self.Fetch, self.Calendar, self.connectRoute(), self.Git} {
 		if route != nil && route.Exit != nil {
 			selectors = append(selectors, *route.Exit)
 		}
@@ -409,6 +412,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		case "connect":
 			return func() (err error) {
 				block.Connect, err = self.readComputeConnect(settings)
+				return err
+			}
+		case "git":
+			return func() (err error) {
+				block.Git, err = self.readComputeRoute(true)
 				return err
 			}
 		case "support":

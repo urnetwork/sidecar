@@ -13,6 +13,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,15 +56,17 @@ func (*testSshDeviceConn) SetWriteDeadline(time.Time) error {
 
 // Both sides see the same verified log and their own independent keys.
 type testSshDevices struct {
-	net      *testEnclaveNet
-	local    *sshDeviceIdentity
-	desktop  testConfigDevice
-	server   *SshDeviceEndpoint
-	receipts []*protocol.ReachReceipt
-	actions  [][]byte
-	refuse   bool
-	editor   testHarnessFileReceiver
-	agent    *harnessAgent
+	net     *testEnclaveNet
+	local   *sshDeviceIdentity
+	desktop testConfigDevice
+	server  *SshDeviceEndpoint
+	// guards the receipts and their actions: connections that end together append side by side, as RecordWriter allows
+	receiptLock sync.Mutex
+	receipts    []*protocol.ReachReceipt
+	actions     [][]byte
+	refuse      bool
+	editor      testHarnessFileReceiver
+	agent       *harnessAgent
 }
 
 // Record only well-formed reach receipts on the connection's server.
@@ -74,6 +77,8 @@ func (self *testSshDevices) Append(draft *RecordDraft) ([]*RecordEntryRef, error
 	if err := RecordBodyValidate(draft.Kind, draft.Body); err != nil {
 		return nil, err
 	}
+	self.receiptLock.Lock()
+	defer self.receiptLock.Unlock()
 	self.actions = append(self.actions, bytes.Clone(draft.ActionId))
 	self.receipts = append(self.receipts, draft.Body.(*protocol.ReachReceipt))
 	return nil, nil
