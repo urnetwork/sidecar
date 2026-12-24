@@ -26,18 +26,21 @@ const eraseVersionsLifeCount = 520
 // Writes path and removes it, lifeCount times, so each life has a slot of its own, then writes it once more.
 func eraseVersionsWrite(t *testing.T, repo *sidecar.EvsRepo, path string, lifeCount int) {
 	t.Helper()
-	write := func(args *sidecar.EvsWriteArgs) {
+	write := func(content string) {
 		t.Helper()
-		args.Path = path
+		args := &sidecar.EvsWriteArgs{Path: path, Remove: content == ""}
+		if !args.Remove {
+			args.Content, args.Size = strings.NewReader(content), int64(len(content))
+		}
 		if _, err := repo.Write(context.Background(), args); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for life := range lifeCount {
-		write(&sidecar.EvsWriteArgs{Content: strings.NewReader(fmt.Sprintf("synthetic life %d", life))})
-		write(&sidecar.EvsWriteArgs{Remove: true})
+		write(fmt.Sprintf("synthetic life %d", life))
+		write("")
 	}
-	write(&sidecar.EvsWriteArgs{Content: strings.NewReader("the standing version")})
+	write("the standing version")
 }
 
 // Every slot a version of path names, read on a page after a page to its first version, and how many versions those are.
