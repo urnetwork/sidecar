@@ -540,7 +540,7 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 // A mentor, a reviewer, the models, what a provider sees and the approvals setting, each through its own setter.
 func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	const config = `{"version":1,"agent_mentors":{"writer":{"model":"local:test"}},"compute":{"disclosures":{"inference:example":1}},` +
-		`"models":{"default":"local:test"}}`
+		`"models":{"default":"local:test"},"tuned":{"local-test":{}}}`
 	mentor := func(agent, model string) func(*Sidecar) error {
 		return func(core *Sidecar) error {
 			return core.saveHarnessMentor(t.Context(), &Harness{}, &HarnessMentorParams{Agent: agent, Model: model})
@@ -574,6 +574,15 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	approvals := func(core *Sidecar) error {
 		return core.SetSafetyApprovalSettings(t.Context(), testMemberConfigConfirmed, `{"mode":"ask"}`)
 	}
+	tuned := func(row *HarnessTunedRow) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			store, err := core.MemberHarnessConfig()
+			if err != nil {
+				return err
+			}
+			return setHarnessTuned(t.Context(), store, "local-test", row, testMemberConfigConfirmed)
+		}
+	}
 	same, other, longer := "local:test", "local:other", HarnessCacheLongerOff
 	for name, current := range map[string]struct {
 		save    func(*Sidecar) error
@@ -593,6 +602,9 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 		"a provider's new text":      {save: accept(2), asked: []HarnessSave{HarnessSaveDisclosure}, accepts: "example"},
 		"a provider's accepted text": {save: accept(1), still: true},
 		"every approval asked for":   {save: approvals},
+		"a tuning's settings": {save: tuned(testTunedRow(&InferCatalogEntry{Provider: "local", Model: "test"}, HarnessTunedSettings{Guards: HarnessSwitchOn})),
+			asked: []HarnessSave{HarnessSaveModels}},
+		"the release's settings again": {save: tuned(nil)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			world, server, saver := newTestHarnessSaver(t, config)
@@ -633,6 +645,7 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"disclosure_ack.go":              {"saving"},
 		"harness_mentor_config.go":       {"saving", "HarnessSaveMentor"},
 		"harness_reviewer_config.go":     {"HarnessSaveReviewer", "saving"},
+		"harness_tuned_settings.go":      {"saving"},
 		"infer_cache_longer.go":          {"saving"},
 		"safety_modes.go":                {"saving"},
 		// no browser has these

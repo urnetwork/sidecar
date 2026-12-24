@@ -5,7 +5,7 @@
 ## What was decided
 
 - **Double signatures** ([owner decision 821](DESIGN.md#od-821)). Every signed statement carries two signatures, Ed25519 and ML-DSA-65, and both must pass. The reason is the NSA's advisory of 2026-12-01, which reads as a warning about 256-bit elliptic curves. It is a version 0 requirement.
-- **The release keys** ([owner decision 822](DESIGN.md#od-822), 2026-12-04). They are RSA-4096 and ML-DSA-87, so every long-lived release key is the same kind. Everything else stays ML-DSA-65.
+- **The release keys** ([owner decision 822](DESIGN.md#od-822), 2026-12-04). They are RSA-4096 and ML-DSA-87, so every long-lived release key is the same kind. Everything else stays ML-DSA-65. Replaced for `ur`'s releases by [owner decision 1149](DESIGN.md#od-1149) (2026-12-23): the keys of the apps' releases sign them, Ed25519 and ML-DSA-87.
 - **ChatGPT and Grok login** (CO-54, [DESIGN-COMPUTE.md §30](DESIGN-COMPUTE.md#30-plans-chatgpt-and-grok-sign-in-and-where-model-calls-leave)). Sign in once, use it on your own devices. Both ship turned on, without waiting for either company's approval.
 - **Where model calls leave** (CO-55, §30.8). Each person picks: this device, or any other exit they may use.
 - **Intel's proof and our wallets** (CO-53). Intel's proof keeps its label with the risk stated. One switch stops all chain payments.

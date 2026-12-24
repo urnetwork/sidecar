@@ -20,6 +20,11 @@ type ComputeBrokerSettings struct {
 	// read only takes out, at once, a model whose cost passed its price or whose provider stopped offering it (§4.5).
 	// Non-positive rebuilds at every read.
 	CatalogRebuildInterval time.Duration
+	// How long a provider whose catalog doesn't read keeps its models at the prices they stand at, from its last good
+	// read: 48 hours, so one failed read at the daily rebuild takes nothing out, and a price the provider may have
+	// raised unseen is not sold for longer. Past it every model of the provider's leaves the catalog until it reads
+	// again. Non-positive keeps none through a rebuild.
+	CatalogStandingMaxAge time.Duration
 	// How long the version before the current one is still taken after a newer one is published: 24 hours (§6.3).
 	// Past it a request naming it is refused catalog_stale, as one naming any older version is at once. Non-positive
 	// takes the current version alone.
@@ -153,6 +158,7 @@ type ComputeBrokerSettings struct {
 func DefaultComputeBrokerSettings() *ComputeBrokerSettings {
 	return &ComputeBrokerSettings{
 		CatalogRebuildInterval:    24 * time.Hour,
+		CatalogStandingMaxAge:     48 * time.Hour,
 		CatalogPreviousGrace:      24 * time.Hour,
 		CatalogCacheMaxAge:        30 * time.Second,
 		CatalogVersionsHeld:       2,

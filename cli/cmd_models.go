@@ -269,6 +269,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params.Provider, _ = options.String("--provider")
 	params.Task, _ = options.String("--task")
 	params.All = urOptionBool(options, "--all") || urOptionBool(options, "show")
+	params.Tuned = true
 	// Keep the unqualified JSON catalog consumable by existing readers. Its
 	// picker field adds Chat rankings without replacing entries or search.
 	rawCatalog := jsonOut && params.Task == "" && !params.All
@@ -295,7 +296,15 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				}
 			}
 		}
-		return printUrPicker(cli, listing.Picker, id, jsonOut)
+		if err := printUrPicker(cli, listing.Picker, id, jsonOut); err != nil || jsonOut || id == "" {
+			return err
+		}
+		for _, entry := range listing.Entries {
+			if entry.Name == id && entry.Tuned != nil {
+				cli.printf("%s\n", urTunedLine(entry.Tuned))
+			}
+		}
+		return nil
 	}
 	if urOptionBool(options, "show") {
 		name, _ := options.String("<name>")
@@ -435,6 +444,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			if line := urHarnessSettingsLine(entry.HarnessSettings); line != "" {
 				lines = append(lines, "    "+line)
 			}
+		}
+		if entry.Tuned != nil {
+			lines = append(lines, "    "+urTunedLine(entry.Tuned))
 		}
 		if entry.Kind == sidecar.InferCatalogKindTee {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(sidecar.InferCatalogHolderLine(entry.Label, entry.Remote)))

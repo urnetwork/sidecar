@@ -65,6 +65,11 @@ const (
 	harnessMeterCompute = "compute"
 	harnessMeterLocal   = "local"
 	harnessMeterPlan    = "plan"
+	// The person's own provider key: the run's own cap counts it, and nothing of the compute balance does
+	// (DESIGN-THIRD-PASS §56.6).
+	harnessMeterKey = "key"
+	// The same, of a model whose price nobody has said.
+	harnessMeterKeyUnpriced = "key_unpriced"
 )
 
 // The meter is a member of the Harness's tool result envelope. No tool text or
@@ -84,7 +89,7 @@ func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 		return nil
 	}
 	switch meter.Billing {
-	case harnessMeterCompute, harnessMeterLocal, harnessMeterPlan:
+	case harnessMeterCompute, harnessMeterLocal, harnessMeterPlan, harnessMeterKey, harnessMeterKeyUnpriced:
 	default:
 		return nil
 	}
@@ -140,10 +145,14 @@ func (self *HarnessTurnMeter) text(share bool) string {
 		charge, budget = "local, no charge", ""
 	case harnessMeterPlan:
 		charge, budget = "on your plan", ""
-	default:
-		if left := self.BudgetLeft; left != nil {
-			budget = fmt.Sprintf(" | budget left %s (%s)", harnessMeterMoney(left.NanoUsd), left.Period)
-		}
+	case harnessMeterKey:
+		// the provider's bill is what counts, so the amount is about
+		charge, budget = "about "+charge+", on your key", ""
+	case harnessMeterKeyUnpriced:
+		charge, budget = "on your key, price unknown", ""
+	}
+	if left := self.BudgetLeft; left != nil && self.Billing != harnessMeterLocal && self.Billing != harnessMeterPlan {
+		budget = fmt.Sprintf(" | budget left %s (%s)", harnessMeterMoney(left.NanoUsd), left.Period)
 	}
 	seconds := self.ElapsedMs / 1000
 	elapsed := fmt.Sprintf("%d s", seconds)
@@ -304,13 +313,18 @@ func harnessMeterBudget(run *HarnessBudget, spent uint64, left *harnessMeterBudg
 }
 
 // The selected catalog record establishes the billing path. The plan router
-// supplies kind plan (§30.7); a zero charge does not establish a plan.
+// supplies kind plan (§30.7), and the person's own store kind key; a zero charge establishes neither.
 func harnessMeterBilling(entry *InferCatalogEntry) string {
 	switch entry.Kind {
 	case InferCatalogKindLocal:
 		return harnessMeterLocal
 	case InferCatalogKindPlan:
 		return harnessMeterPlan
+	case InferCatalogKindKey:
+		if entry.Key == nil || entry.Key.Price == nil {
+			return harnessMeterKeyUnpriced
+		}
+		return harnessMeterKey
 	default:
 		return harnessMeterCompute
 	}
@@ -536,6 +550,10 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	}
 	if !meter.started.IsZero() {
 		settled.ElapsedMs = max(0, at.Sub(meter.started).Milliseconds())
+	}
+	if response.Billing == harnessMeterKey {
+		// the run's cap alone: no budget of the compute balance counts a key
+		settled.BudgetLeft = harnessMeterBudget(self.spec.Budget, settled.RunNanoUsd, nil)
 	}
 	if response.Billing == harnessMeterCompute {
 		settled.BudgetLeft = harnessMeterBudget(self.spec.Budget, settled.RunNanoUsd, left)

@@ -122,6 +122,9 @@ func (self *programStandingRegistryModels) StandingModel(model string) (*Program
 	id := inferDisclosurePrefix + name.Provider
 	if ProgramPlanModel(model) {
 		id = PlanDisclosureId(name.Provider)
+		if programKeyModel(model) {
+			id = providerKeyDisclosureIdOfSlug(name.Provider)
+		}
 	}
 	disclosure, err := registry.Disclosure(id)
 	if err != nil {

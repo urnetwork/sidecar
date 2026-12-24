@@ -151,7 +151,7 @@ func harnessUrRefusal(words []string) error {
 		name += " " + words[1]
 	}
 	switch words[0] {
-	case "approve", "approvals", "secrets", "redact", "connect", "install", "setup", "doctor":
+	case "approve", "approvals", "secrets", "redact", "connect", "provider-key", "install", "setup", "doctor":
 		return errors.New("Only the person can run that command.")
 	case "bash":
 		return errors.New("Use the bash tool in an enclave.")

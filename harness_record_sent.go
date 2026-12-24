@@ -17,6 +17,18 @@ import (
 	"fmt"
 )
 
+// A journal that can say whether a run is in the vault.
+type harnessRunSender interface {
+	runSent(ctx context.Context, runId Id) error
+}
+
+// Lets a run's lease ask that before it gives its claim up.
+func (self *Harness) askSent(lease *harnessSessionLease) {
+	if sender, ok := self.journal.(harnessRunSender); ok && lease != nil {
+		lease.sent = func(ctx context.Context) error { return sender.runSent(ctx, lease.claim.RunId) }
+	}
+}
+
 // Answers nil once every entry the run recorded before this call is in the vault, sending what still waits, and at once,
 // with nothing sent, where nothing does. An error says that something is still to be sent or that it is not known.
 func (self *harnessSessionJournal) runSent(ctx context.Context, runId Id) error {

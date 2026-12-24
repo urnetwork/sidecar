@@ -29,8 +29,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const sidecarFirstConfigDraftName = "first_config_draft"
-
 // Whether this build can start a network (StartNetwork).
 const sidecarBootstraps = true
 
@@ -152,19 +150,14 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	if err != nil {
 		return err
 	}
+	memberId, team, ownerErr := running.firstConfigOwner(island)
+	if draft != nil && readErr == nil && len(served) == 0 && ownerErr == nil && (draft.OwnerMemberId != memberId || draft.Team != team) {
+		// nothing of it landed, and the store would refuse it for good: the network became a Team, or stopped being one
+		draft = nil
+	}
 	if draft == nil {
-		claims := parseSidecarJwt(running.sidecarApi.currentByJwt())
-		member := claims.stringClaim("member_id")
-		// Only a Team credential carries a member_id. The API authenticates this same
-		// device and verifies its owner's membership before accepting its Genesis.
-		// An island is Community's, never a Team's (Team stays hosted): it reads the user's membership alone.
-		team := member != "" && !island
-		if !team {
-			member = claims.stringClaim("user_id")
-		}
-		memberId, err := ParseId(member)
-		if err != nil || memberId == (Id{}) {
-			return errors.New("no owner membership is available for the first configuration")
+		if ownerErr != nil {
+			return ownerErr
 		}
 		draft = &sidecarFirstConfigDraft{RepoId: NewEvsRepoId(), OwnerMemberId: memberId, Team: team,
 			SidecarId: identity.SidecarId, TimeMillis: self.clock.Now().UnixMilli()}
@@ -271,6 +264,24 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 		return fmt.Errorf("the first configuration is pending: %w", err)
 	}
 	return self.trustFirstUseGenesis(source, result.SignedGenesis, clearDraft)
+}
+
+// Who a first configuration this device signs names as the network's owner, by the credential it runs on, and whether the
+// network is a Team. Only a Team credential carries a member_id. The API authenticates this same device and verifies its
+// owner's membership before accepting its Genesis. An island is Community's, never a Team's (Team stays hosted): it reads
+// the user's membership alone.
+func (self *Sidecar) firstConfigOwner(island bool) (memberId Id, team bool, err error) {
+	claims := parseSidecarJwt(self.sidecarApi.currentByJwt())
+	member := claims.stringClaim("member_id")
+	team = member != "" && !island
+	if !team {
+		member = claims.stringClaim("user_id")
+	}
+	memberId, err = ParseId(member)
+	if err != nil || memberId == (Id{}) {
+		return Id{}, false, errors.New("no owner membership is available for the first configuration")
+	}
+	return memberId, team, nil
 }
 
 // A retry of the exact already-sealed Team head. Empty table files are significant.

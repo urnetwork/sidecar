@@ -33,6 +33,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	if failure.Code == InferErrorModelRefused && failure.Reason == string(ComputeModelRuleToConfirm) {
 		return self.settingsChoice(ctx, failure)
 	}
+	if providerKeyStopped(failure) {
+		return self.providerKeyChoice(ctx, failure)
+	}
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
@@ -43,7 +46,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		options = append(options, HarnessFailureAnotherProvider)
 	}
 	message := failure.Message
-	facts := &HarnessUiFacts{Model: failure.Model, Code: failure.Code, Reason: failure.Reason}
+	facts := &HarnessUiFacts{Model: failure.Model, Code: failure.Code, Reason: failure.Reason, ProviderText: failure.ProviderText}
 	if failure.Code == InferErrorInsufficientQuota {
 		switch failure.Reason {
 		case InferQuotaReasonBalance:

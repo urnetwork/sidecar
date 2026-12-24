@@ -480,7 +480,7 @@ func TestHarnessRunSaysWhichNotesArentStored(t *testing.T) {
 	}
 
 	disabled := true
-	if _, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: world.vaultId, Disable: &disabled}, settings); err != nil {
+	if _, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: world.vaultId, Version: readTestMemory(t, store, 0).Version, Disable: &disabled}, settings); err != nil {
 		t.Fatal(err)
 	}
 	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{newTestMemoryNote("short lines")})

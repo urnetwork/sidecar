@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
@@ -173,7 +174,11 @@ func newTestCloudDaemonWorldWith(t *testing.T, adapters func(world *testCloudDae
 	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range DaemonCloudMethods(&DaemonCloudBackends{Wizard: func(*Sidecar) (*CloudWizard, error) { return wizard, nil }}) {
+	// a dispatched line has no process to look at; the sign-in's own tests look at one
+	for _, method := range DaemonCloudMethods(&DaemonCloudBackends{
+		Wizard:       func(*Sidecar) (*CloudWizard, error) { return wizard, nil },
+		UnderHarness: func(context.Context, *DaemonCall) bool { return false },
+	}) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}
@@ -327,7 +332,7 @@ func TestCloudDaemonMethodsNeedConfirmation(t *testing.T) {
 	}
 	slices.Sort(confirmed)
 	want := []string{DaemonMethodCloudCreate, DaemonMethodCloudDelete, DaemonMethodCloudEnclaveOffers, DaemonMethodCloudForget, DaemonMethodCloudRegions,
-		DaemonMethodCloudResize, DaemonMethodCloudShare, DaemonMethodCloudStart, DaemonMethodCloudStop}
+		DaemonMethodCloudResize, DaemonMethodCloudShare, DaemonMethodCloudSignIn, DaemonMethodCloudStart, DaemonMethodCloudStop}
 	slices.Sort(want)
 	if !slices.Equal(confirmed, want) {
 		t.Fatalf("confirm methods %v, want %v", confirmed, want)

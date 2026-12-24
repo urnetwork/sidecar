@@ -179,6 +179,8 @@ type harnessTestJournal struct {
 	turnEnds int
 	// called with each node before it is kept; an error fails the journal
 	gate func(node *HarnessJournalNode) error
+	// takes nothing from a turn that has ended, as the session's journal does
+	isStrict bool
 }
 
 func newHarnessTestJournal(t *testing.T) *harnessTestJournal {
@@ -193,6 +195,9 @@ func newHarnessTestJournal(t *testing.T) *harnessTestJournal {
 
 // Journals node, fsynced.
 func (self *harnessTestJournal) Journal(ctx context.Context, node *HarnessJournalNode) error {
+	if self.isStrict && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	gate := func() func(node *HarnessJournalNode) error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

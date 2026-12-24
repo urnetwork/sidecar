@@ -17,7 +17,7 @@ func TestDaemonMethodsHaveTheirRules(t *testing.T) {
 	// the bridge's, the discovery's and the tun's methods are registered where the daemon has bridges alone
 	bridges := newUrBridgeDaemon(t.Context(), &urBridgeDaemonArgs{Log: sidecar.NewNoopLogger()})
 	registered := map[string]bool{}
-	for _, method := range urDaemonMethods("default", &urDaemonNetwork{daemon: started.daemon, bridges: bridges}, osKeyStoreKeyFile, nil) {
+	for _, method := range urDaemonMethods("default", &urDaemonNetwork{daemon: started.daemon, bridges: bridges, tuning: newUrTuning(shortTestDirectory(t))}, osKeyStoreKeyFile, nil) {
 		registered[method.Name] = true
 		rule, ok := sidecar.DaemonMethodRuleOf(method.Name)
 		if !ok {
