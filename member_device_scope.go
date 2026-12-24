@@ -326,13 +326,14 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 			return nil, ErrMemberDeviceScopeUnavailable
 		}
 		device := MemberDevice{
-			SidecarId:  id,
-			Name:       names[id],
-			This:       id == actingSidecarId,
-			ReadOnly:   configRowReadOnly(row),
-			Ephemeral:  row.GetEphemeral(),
-			CanApprove: acl.ApprovalCapable(id),
-			State:      memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
+			SidecarId:    id,
+			Name:         names[id],
+			This:         id == actingSidecarId,
+			ReadOnly:     configRowReadOnly(row),
+			Ephemeral:    row.GetEphemeral(),
+			CanApprove:   acl.ApprovalCapable(id),
+			State:        memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
+			RevokeReason: memberDeviceRevokeReason(row),
 		}
 		if admittedMillis := row.GetAdmittedTimeMs(); admittedMillis > 0 {
 			device.AdmittedAt = time.UnixMilli(admittedMillis)

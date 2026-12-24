@@ -945,8 +945,11 @@ type MemberDevice struct {
 	// live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9 removed its
 	// leaf as stale from every group this device is a leaf of that seated it, at least one) or
 	// revoked.
-	State      string
-	AdmittedAt time.Time
+	State string
+	// Why a revoked one was: lost, removed, compromise, unpaired or reaped. Empty for one that stands, and where the
+	// log doesn't say.
+	RevokeReason string
+	AdmittedAt   time.Time
 	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
 	LastChange time.Time
 }

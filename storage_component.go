@@ -202,6 +202,8 @@ func (self *storageComponent) closeIslandPairings() {
 // which only a host that can hold the island does.
 func (self *storageComponent) limitsAnswered() {
 	self.reconcile()
+	// who lets a recovering device in hangs on the plan
+	self.sidecar.tellWaiting()
 	self.stateLock.Lock()
 	grace := self.grace
 	open := !self.closed && self.networkId != nil
