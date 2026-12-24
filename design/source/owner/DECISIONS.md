@@ -8256,6 +8256,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: The way back waits, with the ordinary answer that the store is busy. It never says why, as 184 asks.
     - Minutes of the write batches that wait only for a hold don’t count toward the 1,440 waiting minutes that a run of the hourly evacuation passes over, so a hold on one network holds up no other’s.
+    - Before moving storage home is switched on, 1284 takes the place of this waiting.
     - Moving storage home is switched off today, so nobody meets this yet. Not joined yet (2026-12-24).
 
 1280. **How do large files in config reach the hosts?**
@@ -8273,3 +8274,16 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: No, 1246 holds for a tuning’s runs too. On the compute balance and on the person’s own key, a run with a call that may have been paid isn’t played again by itself, neither after the person left the app on a phone nor after an outage. The tuning pauses, says what may have been charged, and waits for Go on.
     - On a plan and with a free model it goes on by itself, as in 1207.
     - Not joined yet (2026-12-24).
+
+1283. **What does a stopped answer from a private model cost?**
+    - Statement: the owner’s own, 2026-12-24. Asked what an answer from a private model costs the person who stops it halfway, since we have to pay for it and its price is known only once it has ended: “Charge what was made (Recommended)”.
+    - Answer: What was made. The server waits for the final count, within the call’s deadline, and charges it. That can include text the person never saw. The app says that a stopped answer still costs money.
+    - Private models stay closed until this is built.
+    - Not built yet (2026-12-24).
+
+1284. **Does storage that moves back wait for a legal hold?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. What a hold keeps moves aside into a folder of its own, `held/`, which no route serves and which doesn’t count toward the person’s storage. So the repo comes back to its usual place and waits no longer than for any removal.
+    - It takes the place of the waiting in 1279, and moving storage home isn’t switched on before it is built. Whoever hands out held data has to look in that folder too, and no older server process may run beside the new ones.
+    - Open: counsel hasn’t yet confirmed that a copy is as good as the original in its place. That too comes before moving home is switched on.
+    - Not built yet (2026-12-24).
