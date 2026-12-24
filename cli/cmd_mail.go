@@ -500,7 +500,7 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		notes = append(notes, "storage full: receivers defer mail")
 	}
 	if reply.Spent {
-		notes = append(notes, "spent")
+		notes = append(notes, "balance used up: mail for storage at URnetwork is put off, and senders try again for days")
 	}
 	if reply.DirectMx {
 		notes = append(notes, "direct MX")

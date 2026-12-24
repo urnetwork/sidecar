@@ -166,6 +166,40 @@ func TestDevicesListsWhatWaits(t *testing.T) {
 	}
 }
 
+// ur approve lists a computer that joined with a key and waits, though no request of it is open here: "nothing waits" would
+// leave both computers without a word. One whose item is open is listed once, by that item.
+func TestApproveListsTheDevicesThatWait(t *testing.T) {
+	laptopId, phoneId, approvalId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	devices := &testUrDevices{waiting: &sidecar.DaemonDevicesWaitingReply{Devices: []*sidecar.SidecarWaitingDevice{
+		{SidecarId: laptopId, DeviceName: "laptop", CreateTime: time.UnixMilli(1_800_000_000_000)},
+		{SidecarId: phoneId, DeviceName: "phone", CreateTime: time.UnixMilli(1_800_000_000_000)},
+	}}}
+	target := &testUrApprovalsTarget{items: []*sidecar.SidecarApprovalItem{{ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmission, SidecarId: &phoneId, Decisions: []string{sidecar.SidecarDecisionApprove}}}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range devices.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	code := cli.main(t.Context(), []string{"ur", "approve"})
+	out := stdout.String()
+	if code != urExitOk || !strings.Contains(out, approvalId.String()) || !strings.Contains(out, laptopId.String()+"  laptop  waits to be let in") ||
+		strings.Contains(out, phoneId.String()+"  phone  waits") || !strings.Contains(out, "ur approve device <sidecar_id>") || strings.Contains(out, "nothing waits") {
+		t.Errorf("exit %d: %q", code, out)
+	}
+
+	target.items, devices.waiting = nil, &sidecar.DaemonDevicesWaitingReply{}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk || !strings.Contains(stdout.String(), "nothing waits") {
+		t.Errorf("with none: exit %d: %q", code, stdout)
+	}
+}
+
 // D-CORE-13: ur devices revoke signs only after a yes typed on the terminal. With no terminal it refuses and no
 // signing call reaches the daemon, whatever stdin holds; a no changes nothing; a yes sends the confirmed call with the
 // plan the person read and the keys they left selected.
