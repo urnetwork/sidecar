@@ -212,6 +212,8 @@ type approvalComputeRenderer struct {
 	// kinds 29's and 28's bodies as renderDeviceActionCard read them back, nil where none did
 	programStanding *ProgramStandingApproval
 	programShare    *ProgramShareApproval
+	// which entry of a list the next lines belong to, from 1; 0 outside one, and where it holds one entry
+	entry int
 }
 
 // Adds a reason the action takes no approval here: its id, an ApprovalNote* one, and its English sentence.
@@ -260,6 +262,22 @@ func (self *approvalComputeRenderer) section(name string, title string, text str
 	}
 	self.compute.Sections = append(self.compute.Sections, &ApprovalComputeSection{Name: name, Title: title, Lines: ApprovalUntrustedLines(text)})
 	self.shown[name] = text
+}
+
+// The page's line, by its id, for the section just added: outside text, whole.
+func (self *approvalComputeRenderer) sectionLine(id string) {
+	section := self.compute.Sections[len(self.compute.Sections)-1]
+	line := approvalLineSaying(id, section.Name, approvalContent(id, strings.Join(section.Lines, "\n")))
+	line.Outside, line.Entry = true, self.entry
+	self.render.Lines = append(self.render.Lines, line)
+}
+
+// Adds a field of the render's own, which no field of the action holds, and its line.
+func (self *approvalComputeRenderer) fieldSaying(id string, name string, text string, value *ApprovalNoteValue) {
+	self.field(name, text)
+	line := approvalLineSaying(id, name, value)
+	line.Entry = self.entry
+	self.render.Lines = append(self.render.Lines, line)
 }
 
 // One scalar value as the render shows it, by its message and field.
@@ -317,18 +335,23 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 			return
 		}
 		if key == "DeviceActionFields.lines" || key == "DeviceActionFields.taint_reasons" {
+			values, texts := []protoreflect.Value{}, []string{}
 			for i := 0; i < list.Len(); i += 1 {
 				lineName := fmt.Sprintf("%s[%d]", name, i)
-				self.field(lineName, self.text(lineName, list.Get(i).String()))
+				text := self.text(lineName, list.Get(i).String())
+				self.field(lineName, text)
+				values, texts = append(values, list.Get(i)), append(texts, text)
 			}
+			self.render.addLine(name, field, values, texts).Entry = self.entry
 			return
 		}
 		if !nested {
-			values := make([]string, 0, list.Len())
+			values, texts := make([]protoreflect.Value, 0, list.Len()), make([]string, 0, list.Len())
 			for i := 0; i < list.Len(); i += 1 {
-				values = append(values, self.scalar(fmt.Sprintf("%s[%d]", name, i), key, field, list.Get(i)))
+				values, texts = append(values, list.Get(i)), append(texts, self.scalar(fmt.Sprintf("%s[%d]", name, i), key, field, list.Get(i)))
 			}
-			self.field(name, strings.Join(values, ", "))
+			self.field(name, strings.Join(texts, ", "))
+			self.render.addLine(name, field, values, texts).Entry = self.entry
 			return
 		}
 		first := 0
@@ -337,8 +360,12 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 			first = 1
 		}
 		for i := 0; i < list.Len(); i += 1 {
+			if 1 < list.Len() {
+				self.entry = i + 1
+			}
 			self.message(fmt.Sprintf("%s[%d]", name, first+i), list.Get(i).Message())
 		}
+		self.entry = 0
 		return
 	}
 	if nested {
@@ -346,16 +373,23 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 		return
 	}
 	if title, ok := approvalComputeSectionFields[key]; ok {
+		form, _ := approvalLineFormOf(self.render.Kind, field)
 		switch field.Kind() {
 		case protoreflect.StringKind:
 			self.section(name, title, value.String())
+			if !form.said {
+				self.sectionLine(form.id)
+			}
 			return
 		case protoreflect.BytesKind:
 			self.section(name, title, string(value.Bytes()))
+			self.sectionLine(form.id)
 			return
 		}
 	}
-	self.field(name, self.scalar(name, key, field, value))
+	text := self.scalar(name, key, field, value)
+	self.field(name, text)
+	self.render.addLine(name, field, []protoreflect.Value{value}, []string{text}).Entry = self.entry
 }
 
 // A nested message field by field, under prefix.
@@ -398,12 +432,13 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 		field := message.Descriptor().Fields().ByNumber(number)
 		renderer.value(string(field.Name()), field, message.Get(field))
 	}
+	render.addUnsetLines(message)
 	// the request's own daemon-built fields, its uses among them
 	requestMessage := request.Request.ProtoReflect()
 	for _, number := range append(slices.Clone(approvalRequestDetailFields), approvalRequestFieldUses) {
 		field := requestMessage.Descriptor().Fields().ByNumber(number)
 		if requestMessage.Has(field) {
-			renderer.field(string(field.Name()), approvalRenderValue(field, requestMessage.Get(field)))
+			render.addField(string(field.Name()), field, requestMessage.Get(field))
 		}
 	}
 	if render.Sealed {
@@ -423,14 +458,15 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 				if line == "" {
 					renderer.withhold(ApprovalNoteDisclosureMissing, "the import disclosure is unavailable")
 				} else {
-					renderer.field("import.disclosure", renderer.text("import.disclosure", line))
+					shown := renderer.text("import.disclosure", line)
+					renderer.fieldSaying("", "import.disclosure", shown, approvalContent("", shown))
 				}
 			}
 		}
 	}
 	renderer.kindChecks(request, args.Disclosures)
 	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
-	render.Meaning = renderer.meaning(args.Detail)
+	render.Meaning, render.Meanings = renderer.meaning(args.Detail), approvalMeaningNotes(request, args.Detail)
 	if approvalScheduledScope(action) {
 		render.Meaning = "This action needs your approval under the program’s schedule. " + render.Meaning
 	}
@@ -460,6 +496,7 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 			return
 		}
 		self.compute.Disclosure = self.text("disclosure", line)
+		self.render.Lines = append(self.render.Lines, approvalLineSaying("", "disclosure", approvalContent("", self.compute.Disclosure)))
 	case SidecarActionFetchUnlistedUrl, SidecarActionMailUnsubscribe:
 		host, converted := ApprovalUntrustedUrlHost(action.GetUrl())
 		switch {
@@ -470,13 +507,16 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		case host != action.GetHost():
 			self.withhold(ApprovalNoteRequestMismatch, "the action's host is not its URL's host in punycode")
 		default:
+			// the host field's line says it
 			self.field("url.host", host)
 		}
 	case SidecarActionTaintedSend:
 		if action.GetDeviceAction() != nil {
 			if err := approvalHarnessReviewCheck(action); err != nil {
 				self.withhold(ApprovalNoteRequestMismatch, "the attached task does not bind its complete review")
+				return
 			}
+			self.deviceLines(approvalHarnessPageLines(action.GetDeviceAction().GetLines()), "device_action.title", "device_action.lines")
 			return
 		}
 		send := action.GetSend()
@@ -492,9 +532,12 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 			self.withhold(ApprovalNoteSupportFiles, "a message's files are shown whole only by the support conversation's card")
 		}
 	case SidecarActionDeliveryReview:
-		if _, err := parseDeliveryReviewAction(action.GetDeviceAction()); err != nil {
+		review, err := parseDeliveryReviewAction(action.GetDeviceAction())
+		if err != nil {
 			self.withhold(ApprovalNoteRequestMismatch, "the delivery preview does not match the failed review")
+			return
 		}
+		self.deviceLines(review.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
 	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)

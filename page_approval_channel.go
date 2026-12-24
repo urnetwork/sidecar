@@ -212,6 +212,9 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 			Text: item.Render.Text(), Page: item.Render.Page(), Decisions: slices.Clone(item.Decisions),
 			Calendar: item.Calendar,
 			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
+		if !item.RaisedAt.IsZero() {
+			view.RaisedMillis = item.RaisedAt.UnixMilli()
+		}
 		switch item.Channel {
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 			// another sidecar's request for this member, signed by this device's identity

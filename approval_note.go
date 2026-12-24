@@ -51,6 +51,10 @@ const (
 	ApprovalNoteEventSourceLocation = "event_source_location"
 	// Some text of the request holds characters shown escaped.
 	ApprovalNoteRequestHidden = "request_hidden"
+	// It counts as high risk, by the network's rules or by what asks.
+	ApprovalNoteRequestHighRisk = "request_high_risk"
+	// What asks had read content from outside: a page, a mail, another member's file.
+	ApprovalNoteRequestReadOutside = "request_read_outside"
 	// A host whose name is written in punycode: host.
 	ApprovalNoteHostInternational = "host_international"
 )

@@ -66,6 +66,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -121,6 +122,8 @@ type SidecarRequestItem struct {
 	ApprovalId Id
 	LogId      Id
 	EntryId    Id
+	// When its requester filed it, by that device's clock; zero for none known.
+	RaisedAt time.Time
 	// Nil when Refused is set.
 	Render *ApprovalRender
 	// Why this device will not render it, printable; empty for none. Shown refused, never approved unseen (D-MCP-17).
@@ -451,7 +454,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		}
 	}
 	for _, waiting := range pending {
-		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, Decisions: []string{}}
+		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, RaisedAt: waiting.RaisedAt, Decisions: []string{}}
 		if waiting.Refused != nil || waiting.Request == nil {
 			item.Refused = "this device will not render it"
 			if waiting.Refused != nil {

@@ -147,6 +147,9 @@ func TestApprovalsAppMethodsCarryThePage(t *testing.T) {
 	if len(reply.Items) != 1 || reply.Items[0].Page == nil || !slices.Equal(reply.Items[0].Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("the items: %+v", reply.Items)
 	}
+	if raised := world.log.pending[0].RaisedAt; raised.IsZero() || reply.Items[0].RaisedMillis != raised.UnixMilli() {
+		t.Errorf("filed at %d, not %s", reply.Items[0].RaisedMillis, raised)
+	}
 	page := reply.Items[0].Page
 	if len(page.Reasons) != 1 || page.Reasons[0].Id != ApprovalNoteRequestLong || len(page.Warnings) != 1 || page.Warnings[0].Id != ApprovalNoteRequestHidden {
 		t.Errorf("the page: %v and %v", approvalNoteTexts(page.Reasons), approvalNoteTexts(page.Warnings))

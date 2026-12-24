@@ -51,6 +51,8 @@ type DaemonApprovalsAppItem struct {
 	// Nil for a request shown refused, which takes no decision.
 	ApprovalId *Id `json:"approval_id,omitempty"`
 	EntryId    Id  `json:"entry_id"`
+	// When its requester filed it, in unix milliseconds by that device's clock; left out for none known.
+	RaisedMillis int64 `json:"raised_ms,omitempty"`
 	// The requesting sidecar; nil for a request shown refused.
 	SidecarId *Id `json:"sidecar_id,omitempty"`
 	// The run and the agent that ask; nil for one no agent asked.
@@ -157,6 +159,9 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						Refused:   item.Refused,
 						Channel:   daemonApprovalsAppChannel(item),
 						Decisions: item.Decisions,
+					}
+					if !item.RaisedAt.IsZero() {
+						replyItem.RaisedMillis = item.RaisedAt.UnixMilli()
 					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId

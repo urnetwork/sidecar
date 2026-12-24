@@ -12,25 +12,89 @@ package sidecar
 import (
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // One request as a page draws it.
 type ApprovalPage struct {
+	// What the request is about in a few words, for a list of several: a record's name, an address, the first recipients.
+	// Content, never ours, and not cut; empty for a kind with no such thing.
+	Subject string `json:"subject,omitempty"`
 	// Why this device takes no approval of it: said where Approve would be, one the app does not know as well. Empty
 	// where the render showed it whole.
 	Reasons []*ApprovalNote `json:"reasons,omitempty"`
 	// What the person should notice, above the buttons.
 	Warnings []*ApprovalNote `json:"warnings,omitempty"`
+	// What approving does, a sentence each, under the request's name (approval_meaning.go).
+	Meanings []*ApprovalNote `json:"meanings,omitempty"`
+	// What the request holds, a line each (approval_lines.go).
+	Lines []*ApprovalLine `json:"lines,omitempty"`
 }
 
 // The page of a render. Two of its sentences that say the same in an app, with one id about one line and one value,
 // are one note there.
 func (self *ApprovalRender) Page() *ApprovalPage {
-	page := &ApprovalPage{Reasons: approvalPageNotes(self.reasons())}
+	warnings := self.asked()
 	if self.Compute != nil {
-		page.Warnings = approvalPageNotes(slices.Concat(self.Compute.Exposures, self.Compute.Flags))
+		warnings = slices.Concat(self.Compute.Exposures, self.Compute.Flags, warnings)
 	}
-	return page
+	return &ApprovalPage{Subject: self.subject(), Reasons: approvalPageNotes(self.reasons()), Warnings: approvalPageNotes(warnings), Meanings: self.Meanings, Lines: self.pageLines()}
+}
+
+// The lines that say what a kind's request is about, by their names, the first the request has.
+var approvalSubjectLines = map[SidecarActionKind][]string{
+	SidecarActionPublish:                {"host"},
+	SidecarActionMail:                   {"recipients", "alias"},
+	SidecarActionAliasCreate:            {"alias"},
+	SidecarActionAliasDelete:            {"alias"},
+	SidecarActionMailTlsUnauthenticated: {"host"},
+	SidecarActionMailUnsubscribe:        {"host"},
+	SidecarActionDnsSet:                 {"dns_name"},
+	SidecarActionDnsDelete:              {"dns_name"},
+	SidecarActionAgentConfigWrite:       {"path"},
+	SidecarActionAgentConfigDelete:      {"path"},
+	SidecarActionRestore:                {"restore_paths"},
+	SidecarActionFetchUnlistedUrl:       {"host"},
+	SidecarActionTaintedSend:            {"task.session", "enclave.name", "send.target_agent"},
+	SidecarActionServiceWrite:           {"service_call.label"},
+	SidecarActionEnclaveCreate:          {"enclave.name"},
+	SidecarActionEnclaveEgressDirect:    {"enclave.name"},
+	SidecarActionEnclaveDelete:          {"enclave.name"},
+}
+
+// What the request is about. Only text stands for it, never an id: a request about nothing a person knows by name has
+// none.
+func (self *ApprovalRender) subject() string {
+	for _, name := range approvalSubjectLines[self.Kind] {
+		for _, line := range self.Lines {
+			texts := []string{}
+			for _, value := range line.Values {
+				if line.Name == name && value.Kind == ApprovalValueContent && value.Text != "" {
+					texts = append(texts, value.Text)
+				}
+			}
+			if len(texts) != 0 {
+				return strings.Join(texts, ", ")
+			}
+		}
+	}
+	return ""
+}
+
+// What the request itself warns of, whatever it asks for: its risk, and that what asks had read content from outside,
+// by the request or by its entry's header.
+func (self *ApprovalRender) asked() []*ApprovalNote {
+	notes := []*ApprovalNote{}
+	if self.Risk == SidecarRiskHigh {
+		notes = append(notes, approvalNoteSaying(ApprovalNoteRequestHighRisk, "high risk"))
+	}
+	if self.Tainted {
+		notes = append(notes, approvalNoteSaying(ApprovalNoteRequestReadOutside, "the run read untrusted data"))
+	}
+	if self.Flagged {
+		notes = append(notes, approvalNoteSaying(ApprovalNoteRequestReadOutside, "its entry is flagged"))
+	}
+	return notes
 }
 
 // The notes, each once by what an app says of it.

@@ -1006,7 +1006,8 @@ func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramSt
 			return
 		}
 		name := fmt.Sprintf("disclosure[%d]", len(seen)-1)
-		self.field(name, fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line)))
+		shown := fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line))
+		self.fieldSaying("", name, shown, approvalContent("", shown))
 	}
 	for _, agent := range approval.Agents {
 		render(agent.DisclosureId, agent.DisclosureVersion)

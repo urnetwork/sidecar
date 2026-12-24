@@ -225,6 +225,9 @@ type CalendarActionCards struct {
 	Account string `json:"account,omitempty"`
 	// Who will see the events: field 52's sharing or publishing, else that anyone who can see the calendar will.
 	Audience string `json:"audience"`
+	// ApprovalWordCalendarViewers where Audience is that sentence of ours, which an app says in the person's language;
+	// empty where it is the provider's.
+	AudienceWord string `json:"audience_word,omitempty"`
 	// Why this device signs nothing (the link changed, or it reads none); empty where the link checked.
 	Changed string `json:"changed,omitempty"`
 	// That reason by its id, its English sentence Changed; nil where the link checked.
@@ -340,10 +343,11 @@ func NewCalendarActionCards(action *StoredCanonicalAction) *CalendarActionCards 
 	}
 	fields := action.Action
 	cards := &CalendarActionCards{
-		Label:    ApprovalUntrustedText(fields.GetCalendarLabel()),
-		Name:     ApprovalUntrustedText(fields.GetCalendarName()),
-		Audience: calendarApproveAnyone,
-		Events:   []*CalendarActionCard{},
+		Label:        ApprovalUntrustedText(fields.GetCalendarLabel()),
+		Name:         ApprovalUntrustedText(fields.GetCalendarName()),
+		Audience:     calendarApproveAnyone,
+		AudienceWord: ApprovalWordCalendarViewers,
+		Events:       []*CalendarActionCard{},
 	}
 	host, ok := ApprovalUntrustedHost(fields.GetCalendarHost())
 	cards.Host = host
@@ -351,7 +355,7 @@ func NewCalendarActionCards(action *StoredCanonicalAction) *CalendarActionCards 
 		addApprovalNote(&cards.Warnings, &cards.Flags, newApprovalNote(ApprovalNoteCalendarHost, 0, ApprovalFieldHost, approvalContent(ApprovalFieldHost, host)))
 	}
 	if audience := fields.GetCalendarAudience(); audience != "" {
-		cards.Audience = ApprovalUntrustedText(audience)
+		cards.Audience, cards.AudienceWord = ApprovalUntrustedText(audience), ""
 	}
 	for i, event := range fields.GetCalendarEvents() {
 		card := &CalendarActionCard{Index: uint32(i), On: true, Operation: calendarApproveOperations[event.GetOperation()]}

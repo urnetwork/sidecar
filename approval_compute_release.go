@@ -69,10 +69,16 @@ func (self *approvalComputeRenderer) release(request *StoredApprovalRequest, lin
 	}
 	for index, version := range versions {
 		prefix := fmt.Sprintf("release[%d]", index)
-		self.field(prefix+".writer", version.WriterId.String())
-		self.field(prefix+".tainted", "true")
+		if 1 < len(versions) {
+			self.entry = index + 1
+		}
+		self.fieldSaying(ApprovalLineDevice, prefix+".writer", version.WriterId.String(),
+			&ApprovalNoteValue{Id: ApprovalLineDevice, Kind: ApprovalValueDevice, Text: version.WriterId.String()})
+		self.fieldSaying(ApprovalLineTainted, prefix+".tainted", "true", &ApprovalNoteValue{Id: ApprovalWordYes, Kind: ApprovalValueWord, Text: "true"})
 		self.section(prefix+".text", "Held version, untrusted text", version.Text)
+		self.sectionLine(ApprovalLineFileText)
 	}
+	self.entry = 0
 }
 
 // A path version within the repository named by field 46.
