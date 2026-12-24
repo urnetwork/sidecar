@@ -62,7 +62,7 @@ func NewReseedNetworkTestDevice(t *testing.T, client *ConfigClient, sidecarId Id
 		world.ServeHTTP(writer, request)
 	})
 	reader := evsTestReaderThrough(t, world, evs, newEvsTestStore(t), world.gkm, sidecarId)
-	mirror, err := reader.client.Mirror(repoId)
+	mirror, err := NewEvsMirror(reader.client, repoId, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
