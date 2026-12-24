@@ -1615,7 +1615,7 @@ func (self *sidecarConfigFollowerProjection) readPage(ctx context.Context, after
 	if _, active := self.follower.sidecar.storeTracker().activeSelection(handle.selection, false); !active {
 		return nil, projection.finish(ErrStorageStoreUnreachable)
 	}
-	projection.sourceSelection = handle.selection
+	projection.sourceSelection, projection.byHolder = handle.selection, local
 	if served != nil && *served != self.genesisChain {
 		self.follower.refuseGenesis(self.genesisChain, *served)
 	}
