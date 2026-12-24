@@ -141,10 +141,11 @@ func TestWaitingDeviceIsAskedAboutAgainOnceItsApprovalCannotLand(t *testing.T) {
 		}
 		world.look(t, world.memberId)
 		again, events := world.pending(t), world.events.of(SidecarEventApprovalPending)
-		if len(again) != 1 || again[0].ApprovalId != items[0].ApprovalId || again[0].SafetyNumber != world.number {
+		// another id: an app goes on hiding one it decided
+		if len(again) != 1 || again[0].ApprovalId == items[0].ApprovalId || again[0].SafetyNumber != world.number {
 			t.Fatalf("lapsed %t: %d items once the approval cannot land", lapsed, len(again))
 		}
-		if len(events) != 2 || *events[1].ApprovalId != items[0].ApprovalId || *events[1].SidecarId != world.api.target {
+		if len(events) != 2 || *events[1].ApprovalId != again[0].ApprovalId || *events[1].SidecarId != world.api.target {
 			t.Fatalf("lapsed %t: %d pending events", lapsed, len(events))
 		}
 
