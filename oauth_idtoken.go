@@ -29,7 +29,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -40,7 +39,7 @@ var ErrConnectIdToken = errors.New("connect: the ID token does not hold to the s
 
 // A tenant id a template takes: letters, digits and hyphens, as Entra's GUIDs are, so a filled template names no
 // other path.
-var connectTenantIdPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z-]*$`)
+var connectTenantIdPattern = &lazyRegexp{expression: `^[0-9A-Za-z][0-9A-Za-z-]*$`}
 
 // An ID token's claims, as read.
 type ConnectIdToken struct {

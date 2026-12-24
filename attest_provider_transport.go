@@ -3,7 +3,6 @@
 package sidecar
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -28,8 +27,8 @@ type ComputePolicyTeeEndpoint struct {
 }
 
 var (
-	computePolicyTeeEnvelopePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	computePolicyTeeModelIdPattern  = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
+	computePolicyTeeEnvelopePattern = &lazyRegexp{expression: `^[a-z0-9]+(-[a-z0-9]+)*$`}
+	computePolicyTeeModelIdPattern  = &lazyRegexp{expression: `^[A-Za-z0-9._~-]+$`}
 )
 
 // Holds the transport to the one remote binding this build reads, to the

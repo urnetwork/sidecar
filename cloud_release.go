@@ -42,7 +42,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -68,13 +67,13 @@ const (
 )
 
 // The lowercase digest, two spaces and plain file name that build/all/ursums emits.
-var cloudReleaseSumLine = regexp.MustCompile(`^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+-]*$`)
+var cloudReleaseSumLine = &lazyRegexp{expression: `^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+-]*$`}
 
 // The manifest's own patterns, its tool's.
 var (
-	cloudReleaseSha256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	cloudReleaseMeasurementPattern = regexp.MustCompile(`^[0-9a-f]{96}$`)
-	cloudReleaseMachinePattern     = regexp.MustCompile(`^[a-z][a-z0-9]*\.[0-9]*[a-z]+$`)
+	cloudReleaseSha256Pattern      = &lazyRegexp{expression: `^[0-9a-f]{64}$`}
+	cloudReleaseMeasurementPattern = &lazyRegexp{expression: `^[0-9a-f]{96}$`}
+	cloudReleaseMachinePattern     = &lazyRegexp{expression: `^[a-z][a-z0-9]*\.[0-9]*[a-z]+$`}
 )
 
 // The sums do not list the manifest's exact bytes once, in ursums' form.
