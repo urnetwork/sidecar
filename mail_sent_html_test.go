@@ -110,6 +110,8 @@ func TestMailSentHtmlGivesPlainBlocks(t *testing.T) {
 			want: []string{"b{Item\u2003Price}", "Tea\u2003$2"}},
 		{name: "a table for its looks", html: "<table><tr><td><table><tr><td><h2>News</h2></td></tr></table></td><td><p>one</p><p>two</p></td></tr></table>",
 			want: []string{"## News", "one", "two"}},
+		{name: "spaces between marks", html: "<p><b>a</b> <i>b</i> <b>c </b>d <a href=https://a.example>e <b>f</b></a> <a href=https://b.example> g</a></p>",
+			want: []string{"b{a} i{b} b{c} d e (a.example)b{f}(a.example) g(b.example)"}},
 		{name: "styles", html: "<s>a</s><em>b</em><code>c</code><strong><i>d</i></strong>", want: []string{"s{a}i{b}c{c}bi{d}"}},
 		{name: "characters", html: "&lt;b&gt; &amp;nbsp;&#8238;evil&#x202c; \u202eback\u2028\x00\x07ok\xff", want: []string{"<b> &nbsp;evil back ok\ufffd"}},
 		{name: "scripts, styles and fields", html: "<style>p{}</style><script>alert('<p>x</p>')</script><form action=https://evil.example>Name <input name=a><select><option>no</select><textarea>no</textarea><button>Go</button></form><noscript><p>shown</p></noscript>",

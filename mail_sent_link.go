@@ -57,12 +57,8 @@ func mailSentHost(name string) string {
 // inside it.
 func mailSentAddress(value string) string {
 	value = strings.TrimFunc(value, func(character rune) bool { return character <= 0x20 })
-	return strings.Map(func(character rune) rune {
-		if character == '\n' || character == '\r' || character == '\t' {
-			return -1
-		}
-		return character
-	}, value)
+	// byte for byte: a byte that is no character stands as sent, and is escaped as itself (mailSentAscii)
+	return strings.NewReplacer("\n", "", "\r", "", "\t", "").Replace(value)
 }
 
 // address with each byte past ASCII as its escape: a query's stand as sent in net/url's own form.

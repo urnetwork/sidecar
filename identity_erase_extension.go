@@ -1,0 +1,15 @@
+//go:build ios_extension
+
+// The extension opens the app's instance and never erases from it: a network the app marked (identity_erase.go) does
+// not open here, and the app's next start goes on with it.
+
+package sidecar
+
+func (self *SidecarInstance) resumeNetworkErases() {}
+
+func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
+	if self.networkErasePending(networkId) {
+		return ErrSidecarErasePending
+	}
+	return nil
+}
