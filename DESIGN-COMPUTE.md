@@ -5901,7 +5901,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
 | `ur program refine <program> on [--model <id>]\|off` | §31.14.1: refined runs for that program, its owner's own act, asked on /dev/tty and refused without one; on first shows what refining adds to a run's cost and that a refined run asks before each outward action |
-| `ur import <featured-name \| owner/repo[@ref] \| url> [--harness <h>] [--model <id>] [--ref <ref>] [--name <name>] [--size <shape>] [--egress default\|none\|hosts:<h,…>] [--repo <owner/name>\|--no-repo] [--on <item>…] [--off <item>…] [--env <K>=<V>…] [--idle <minutes>] [--budget <usd>] [--dry-run]` | §43.17: detection on the device and the review; `import:enclave`, and the provider's disclosure, on /dev/tty where not yet acknowledged; then one question, which files kind 19 from an approval-capable device; refused to a caller with a harness process among its ancestors; `--dry-run` prints the review alone and files nothing |
+| `ur import <featured-name \| owner/repo[@ref] \| url> [--harness <h>] [--model <id>] [--ref <ref>] [--name <name>] [--size <shape>] [--egress default\|none\|hosts:<h,…>] [--repo <owner/name>\|--no-repo] [--on <item>…] [--off <item>…] [--env <K>=<V>…] [--idle <minutes>] [--setup-minutes <minutes>] [--budget <usd>] [--dry-run]` | §43.17: detection on the device and the review; `import:enclave`, and the provider's disclosure, on /dev/tty where not yet acknowledged; then one question, which files kind 19 from an approval-capable device; refused to a caller with a harness process among its ancestors; `--dry-run` prints the review alone and files nothing |
 | `ur import list [--json]`, `ur import show <import>` | §43.17: the person's imports, each with its state, harness, model, commit and spend this month; one import's values, source, commit, licences, branches and pull requests |
 | `ur import update <import> [--dry-run]` | §43.16: the upstream diff, then one question, kind 19 again |
 | `ur import remove <import>` | §43.16: what is deleted and what is kept, then one question, kind 22 |
@@ -6341,7 +6341,7 @@ Appended to DESIGN §5.4's `SidecarActionKind` list, each through `Sidecar.Autho
 
 | Kind | Name | When | Canonical text shows | Safety classifier (§27.4) |
 |---|---|---|---|---|
-| 19 | `enclave_create` | creating an enclave, a start that changes its shape or provider, or any start a tool or MCP asks for (§7.5, §15.2); an import's Get and each Update, which make its enclave or set it up again (§43.13, §43.16) | name, shape, provider, label, price per hour, egress mode; the provider's disclosure line, which opens its text, the request filed only once the sponsor has acknowledged it (§2.8, §11.7); for an import, `import:enclave`'s line beside it, and the import's name, the source with its full URL, the commit and tree digest, the licence of each folder that is on, the harness and model with the model's price, the setup hosts, the runtime egress, the env, the repo binding, what is on and off, the idle stop, the monthly budget and the reach line, and for an update its diff, sealed in field 38's `ImportFields` (§43.13) | never |
+| 19 | `enclave_create` | creating an enclave, a start that changes its shape or provider, or any start a tool or MCP asks for (§7.5, §15.2); an import's Get and each Update, which make its enclave or set it up again (§43.13, §43.16) | name, shape, provider, label, price per hour, egress mode; the provider's disclosure line, which opens its text, the request filed only once the sponsor has acknowledged it (§2.8, §11.7); for an import, `import:enclave`'s line beside it, and the import's name, the source with its full URL, the commit and tree digest, the licence of each folder that is on, the harness and model with the model's price, the setup hosts, the runtime egress, the env, the repo binding, what is on and off, the idle stop, the setup's minutes, the monthly budget and the reach line, and for an update its diff, sealed in field 38's `ImportFields` (§43.13) | never |
 | 20 | `enclave_egress_direct` | turning an enclave's default egress off, so its traffic leaves through the provider | the enclave, and that the miner sees the traffic's metadata | never |
 | 21 | `compute_budget_raise` | an agent asking to pass its budget (`compute_budget_raise`, §7.5), the person raising one (§7.4's choice, `ur compute budget raise`, `Compute().RaiseBudget`), or a gateway grant made or raised above the server's default (§8.6). The broker refuses this action on Community (§9.11, QD-1544) | the agent or grant, the amount, the period | never |
 | 22 | `enclave_delete` | removing an enclave, an import's Remove among them (§43.16) | the enclave, its label, what is erased; for an import, its snapshot erased, and its record, branches and open pull requests kept | never |
@@ -19858,7 +19858,7 @@ The review's reach line, under the values: "Runs in its own enclave, with your n
 
 ### 43.9 Setup: four phases
 
-Get's approval starts setup in the new enclave. Each phase is a step on the import's page, with its log (D-IMP-6):
+Get's approval starts setup in the new enclave. The four phases together have the minutes the import's values give them, `setup_minutes`: 20, or up to 60 where the person chose more (43.13, K-122). A setup that runs out of them fails, and its page says so: "It ran past its 20 minutes." Each phase is a step on the import's page, with its log (D-IMP-6):
 
 ```text
 1 fetch      the enclave fetches the pinned commit from the source's host, as an archive, and checks the tree
@@ -19872,8 +19872,7 @@ Get's approval starts setup in the new enclave. Each phase is a step on the impo
              can reach sidecar's tools or the person's data; its network is the setup hosts alone: the daemon's
              resolver answers only names under them, and the container reaches only the addresses those answers
              gave, on TCP 443 (Q-IMP-13), whatever the network's default egress, which the enclave has only
-             after setup; the log records each host reached and its bytes; 20 minutes, or the values' budget up
-             to 60 (K-122)
+             after setup; the log records each host reached and its bytes
 3 install    the container socket is mounted, and the enclave's egress becomes the network's default, `auto`
              unless the network set another mode, as any enclave's is (Q-ENC-2; Q-IMP-4), or `none` or the
              named hosts where the person narrowed it, a narrowing, which needs no approval (§11.8); `ur
@@ -20052,18 +20051,20 @@ Each import has values, which say how it runs (D-IMP-11):
 | `repo` | `ask` | `ask`, `none`, or one `owner/name` in the person's store |
 | `on` | every skill, command and agent; the pack's setup, its hooks and its MCP servers listed on the review, each off until the person turns it on (D-IMP-20) | items the pack declares, by name; one that needs a sign-in, a key or a paid account stays off (Q-IMP-17) |
 | `idle_stop` | 30 minutes | 5 to 240 (Q-IMP-18) |
+| `setup_minutes` | 20 minutes, for setup's four phases together (43.9, K-122) | 20 to 60; an import signed before this value has 20 |
 | `budget` | $20 a month, enclave time and tokens together | within the person's ceilings (§16.4) |
 
 A featured skill ships its values signed in the release's manifest (43.14). A link import's are inferred from its formats and the release's rules, and the review shows each one, where the person changes any before Get.
 
-**Get** is the one approval (D-IMP-11). It files kind 19, `enclave_create`, from an approval-capable device. Its card shows the import's name; the source with its full URL, the commit and the tree digest; the licence of each folder that is on; the harness and model, with the model's price; the size and its price per hour, and "nothing while stopped"; what setup runs, a featured skill's setup steps or a link import's own setup if it's on, and the setup hosts; the runtime network; the env; the repo binding; what is on and what is off; the idle stop; the monthly budget; and the reach line (43.8). Its `CanonicalActionDetail5` gains field 5, `import`, an `ImportFields`, sealed with the rest of that detail, so no gate reads a source or a value (§16.3):
+**Get** is the one approval (D-IMP-11). It files kind 19, `enclave_create`, from an approval-capable device. Its card shows the import's name; the source with its full URL, the commit and the tree digest; the licence of each folder that is on; the harness and model, with the model's price; the size and its price per hour, and "nothing while stopped"; what setup runs, a featured skill's setup steps or a link import's own setup if it's on, and the setup hosts; the runtime network; the env; the repo binding; what is on and what is off; the idle stop; the setup's minutes; the monthly budget; and the reach line (43.8). Its `CanonicalActionDetail5` gains field 5, `import`, an `ImportFields`, sealed with the rest of that detail, so no gate reads a source or a value (§16.3):
 
 ```text
 ImportFields{source 1, ref 2, commit 3, tree_sha256 4, formats 5 (repeated), harness 6, model 7, size 8,
              setup_hosts 9 (repeated), egress 10 (default | none | hosts), runtime_hosts 11 (repeated),
              env 12 (repeated {name 1, value 2}), repo 13, on 14 (repeated), off 15 (repeated),
              idle_stop 16 (minutes), budget_month 17 (nano-USD), featured 18 (FeaturedRef{name 1, release 2,
-             sha256 3}), licences 19 (repeated {path 1, spdx 2}), update_of 20 (the commit an update replaces)}
+             sha256 3}), licences 19 (repeated {path 1, spdx 2}), update_of 20 (the commit an update replaces),
+             setup_minutes 21 (absent from an import signed before it, which has 20)}
 ```
 
 **Reading a page.** A page is one moment's: its device looks at the import's record, enclave and charges, then looks again, and shows nothing the two looks disagree on. An import can change by itself between them (a call's charge settles, its agent goes idle, its idle stop begins), so a page is then read again whole, four times at most and only within ten seconds of the first (`ImportReadTryMaxCount`, `ImportReadRetryWindow`), after pauses that begin at 250 ms and double (`ImportReadRetryWait`), so one stop of the import does not take all four; one that never stands still says what changed, and not that the files at its commit did. An act never reads again: it is held to the page the person saw, and refuses once that changed. The device's own proofs of an import, which nobody saw a page for, read again as a page does: the last one of a Get, which binds the installed import to its device, and the one before each model call. Neither takes a moved read for a refusal, so a page open beside a Get or a turn ends neither.
@@ -20257,7 +20258,8 @@ Every import action is the person's own, as every program action is (§29.6; D-I
 ```text
 ur import <featured-name | owner/repo[@ref] | url> [--harness <h>] [--model <id>] [--ref <ref>]
           [--name <name>] [--size <shape>] [--egress default|none|hosts:<h,…>] [--repo <owner/name>|--no-repo]
-          [--on <item>…] [--off <item>…] [--env <K>=<V>…] [--idle <minutes>] [--budget <usd>] [--dry-run]
+          [--on <item>…] [--off <item>…] [--env <K>=<V>…] [--idle <minutes>] [--setup-minutes <minutes>]
+          [--budget <usd>] [--dry-run]
           detect on the device; the review printed, the pack's setup, hooks and MCP servers listed off, which
           `--on` turns on; `import:enclave`, and the provider's disclosure, on /dev/tty where not yet
           acknowledged; then one question, "Import gstack into its own enclave? [y/N]", which files kind 19
@@ -20383,7 +20385,7 @@ The source's host sees the enclave's fetch of the pinned commit, from the networ
 
 **D-IMP-10 (proposed).** In the first version an import's writes outside its own branches, and its sends, park for the person (43.12). *Why:* I-8, I-9; Q-IMP-3, decided by the owner (CO-101, item 4).
 
-**D-IMP-11 (proposed).** Import values set an import's name, harness, model, task, size, setup hosts, runtime egress, env, repo binding, what is on, idle stop and budget; featured values come signed, a link import's are inferred, and Get is the one approval, kind 19 carrying them sealed (43.13). *Why:* UI-51; R-IMP-7.
+**D-IMP-11 (proposed).** Import values set an import's name, harness, model, task, size, setup hosts, runtime egress, env, repo binding, what is on, idle stop, setup time and budget; featured values come signed, a link import's are inferred, and Get is the one approval, kind 19 carrying them sealed (43.13). *Why:* UI-51; R-IMP-7.
 
 **D-IMP-12 (proposed).** The first import of any kind needs `import:enclave`, acknowledged once; after it, a featured skill's Get is one tap (43.13). *Why:* UI-51's one tap; CO-31 and CO-34's disclosures; Q-IMP-1, decided by the owner (CO-101, item 1).
 
@@ -23652,7 +23654,7 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-IMP-8 | §43 | Talked to as a remote harness by its name; its enclave's Harness drives the harness headless, lists its commands and relays its questions and permission prompts; its messages to other agents kind 24. |
 | D-IMP-9 | §43 | The named repo through the local tier's git pipe; commits on its own branches; the Harness removes AI-attribution trailers and, after one tap, kind 26, pushes and opens a draft pull request through the person's connection. |
 | D-IMP-10 | §43 | In the first version its writes outside its own branches, and its sends, park for the person (Q-IMP-3, CO-101). |
-| D-IMP-11 | §43 | Import values: name, harness, model, task, size, setup hosts, egress, env, repo, what is on, idle stop and budget; signed for a featured skill, inferred for a link; Get the one approval, kind 19 carrying them sealed. |
+| D-IMP-11 | §43 | Import values: name, harness, model, task, size, setup hosts, egress, env, repo, what is on, idle stop, setup time and budget; signed for a featured skill, inferred for a link; Get the one approval, kind 19 carrying them sealed. |
 | D-IMP-12 | §43 | `import:enclave` acknowledged once, before the first import of any kind; after it a featured skill's Get is one tap (Q-IMP-1, CO-101). |
 | D-IMP-13 | §43 | Twenty featured skills in five categories, curated by fixed gates, re-pinned and scanned for each release and watched daily between, shipped signed with their values, ranked each quarter by dated readings with a per-star check, never by installs alone (Q-IMP-6, CO-101). |
 | D-IMP-14 | §43 | A delisting, never for a licence change (CO-102), rides the signed policy; each device matches its own imports and shows a warning on a match, the import running until the person removes, updates or keeps it; nothing reports back (Q-IMP-5, CO-101). |
@@ -24996,7 +24998,7 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 | Featured skill | one of the twenty skill repos a release reviews, pins and signs in its manifest, with a summary of what it does and the values that install it in one tap (§43.14, §43.15) |
 | Harness agent | an agent whose loop is an external harness, which the enclave's Harness drives through the harness's documented headless interface and whose events it renders as its own; an import's one agent (§43.11) |
 | Import | a program of kind `import`: a reference to a skill repo, its source, ref, pinned commit, tree digest, formats and values, whose pack runs only in an enclave of its own, which the person talks to as a remote harness (§43.5) |
-| Import values | an import's name, harness, model, task, size, setup hosts, runtime egress, env, repo binding, what is on, idle stop and budget, signed for a featured skill and inferred for a link import (§43.13) |
+| Import values | an import's name, harness, model, task, size, setup hosts, runtime egress, env, repo binding, what is on, idle stop, setup time and budget, signed for a featured skill and inferred for a link import (§43.13) |
 | Setup hosts | the hosts an import's setup may reach, named on its review and in its approval: the daemon's resolver answers only names under them, and the container reaches only the addresses it answered, on TCP 443 (§43.9) |
 | Overrun | the part of a direct call's charge past its budget reservation, charged to the network in full and booked as `overrun_nano_usd` (§44.4) |
 | Overrun question | a network's question about one direct provider, opened by its first overrun: Keep using or Stop using, asked of whoever may write the network's compute policy (§44.5) |
@@ -25863,7 +25865,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-118 | A template's next fix pull request while its last is open in that repository | §41.12 | the template's new fixes there | the program's runs bring the open one up to date and add to it within its size; the other templates' work | none: the person's review, with §36.15's reminders | — | person | new: D-TMPL-8 |
 | K-119 | A template's check paused by its not-useful marks | §41.13 | the program's fixes and reports of that check's findings | the template's other checks; the repository's CI runs the check as it stands | none: the person's Resume, or a template version that changes the rule | — | person | new: D-TMPL-9 |
 | K-121 | The restricted role for an import's enclave, which reads only the repo and branch it is handed, deferred by the owner for the first version | §43.8, §11.4 | the role's build | imports run as ordinary agents' enclaves, the review, Get's card and `import:enclave` saying what they reach; writes outside an import's own branches park for the person (Q-IMP-3) | none: a version after the first, as the owner chooses | — | outside | new: D-IMP-4 |
-| K-122 | An import's setup: its four phases, after Get or an Update, and at each start where no snapshot is kept | §43.7, §43.9 | the import's first message, or the message that woke it | the person's other work; the import's page shows each phase with its log | setup's budget: 20 minutes, or the values' own up to 60 | the import fails, its page naming the phase and why, with Retry; a failed Update keeps the old snapshot, the import running as before | job | new: D-IMP-6 |
+| K-122 | An import's setup: its four phases, after Get or an Update, and at each start where no snapshot is kept | §43.7, §43.9 | the import's first message, or the message that woke it | the person's other work; the import's page shows each phase with its log | setup's budget: the values' `setup_minutes` (§43.13), 20 or up to 60 | the import fails, its page naming the phase and why, with Retry; a failed Update keeps the old snapshot, the import running as before | job | new: D-IMP-6 |
 | K-123 | A stopped import's wake: a new incarnation, its snapshot restored and its digest checked | §43.7, §11.6 | the person's message, sent once the import is ready | the person's other work; the bot tab says the import is starting and about how long it takes | §11.6's timeouts for a start, and the restore's | the message isn't sent; the import's page says why, with Retry | provider | new: D-IMP-3 |
 | K-124 | An import's question or permission prompt, waiting for the person | §43.11, §7.12 | the import's turn | the person's other work and other imports | the prompt's limit, the harness's own where it has one (§7.12) | denied, and the import's turn goes on as its harness takes a denial | person | new: D-IMP-8 |
 | K-125 | An import's pull request waiting for its tap, kind 26 | §43.12, §16.3 | the push and the draft pull request | the import's other work on its branches; the person's own work | its request's not_after | the branch stays in EVS as an open thread (§36.7) | approval | new: D-IMP-9 |
