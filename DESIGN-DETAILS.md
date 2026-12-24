@@ -8813,6 +8813,12 @@ records    in any range of a push's or part's record that evs serves, by path, b
            holding zeros no longer hashes to parts_sha256, which alone is then not checked: the change list, every
            other entry version and every section still hash to the statement's own fields. An export writes the
            drop's stub, 100644 where the replay holds no mode for the path. Zeros no DROP covers refuse the record
+           A re-seed and a store's move send the zeros on with the DROPs that prove them (EvsReseedRequest.drops,
+           11.13's re-seed row). A re-seed from a mirror that still holds a dropped version whole zeroes its inline
+           entry itself and withholds each segment and slot no kept version of a ref names, once the mirror holds
+           every ref to its head. evs stores such a change as its entry's hash alone, folds it as an elided version,
+           and answers a read of it with the DROP's state. A record evs serves for a push so stored is the same
+           bytes, so a second move, a mirror and a check read it as the first store's
 ```
 
 evs applies `records` to each entry version of the record it serves that holds a kind-2 locator, by `DropOf`; a record with no inline record costs nothing. evs's `refused` report stays unsigned and only lets a reader show content still stored.

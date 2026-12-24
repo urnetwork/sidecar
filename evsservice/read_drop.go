@@ -259,6 +259,12 @@ func (self *readAttempt) answerDropped(path *readPath, reply *protocol.EvsReadPa
 	if version == nil || len(version.GetEntryVersion()) == 0 || !self.engine.format2Instance() {
 		return nil
 	}
+	if entry, err := parseEvsEntryVersion(version.GetEntryVersion()); err == nil {
+		if _, elided := sidecar.EvsElidedEntrySha256(entry); elided {
+			// a stand-in is no entry version to serve, whatever drop is found (evs_elided_entry.go)
+			defer func() { version.EntryVersion = nil }()
+		}
+	}
 	table, err := self.dropTable()
 	if err != nil || table == nil {
 		return err
@@ -279,7 +285,7 @@ func (self *readAttempt) answerDropped(path *readPath, reply *protocol.EvsReadPa
 		tokenPath:     path.tokens.In(epoch, EvsHeadCurrentEpoch(self.head.Head)),
 		version:       number,
 		commitVersion: version.GetCommitVersion(),
-		entrySha256:   sha256.Sum256(version.GetEntryVersion()),
+		entrySha256:   evsHeldEntrySha256(version.GetEntryVersion()),
 	}
 	verdict, err := self.dropOf(target)
 	if err != nil || verdict == nil {

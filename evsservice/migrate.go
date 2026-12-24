@@ -57,7 +57,7 @@ func (self *EvsEngine) migrateRoutes() []*EvsRoute {
 	}
 }
 
-// The re-seed request a migrate call's fields 1 to 7 make.
+// The re-seed request a migrate call's fields 1 to 7 and its proofs make.
 func migrateReseedRequest(body *protocol.EvsMigrateRequest) *protocol.EvsReseedRequest {
 	return &protocol.EvsReseedRequest{
 		Statement:  body.GetStatement(),
@@ -67,6 +67,7 @@ func migrateReseedRequest(body *protocol.EvsMigrateRequest) *protocol.EvsReseedR
 		Slot:       body.GetSlot(),
 		PartNumber: body.GetPartNumber(),
 		PartPlaces: body.GetPartPlaces(),
+		Drops:      body.GetDrops(),
 	}
 }
 

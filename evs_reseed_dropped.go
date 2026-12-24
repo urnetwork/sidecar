@@ -1,0 +1,435 @@
+//go:build !ios_extension
+
+// What a DROP took, as a re-seed and a store's move carry it on (DESIGN §11.13's re-seed row, §11.13.1's copy row,
+// §11.9's serve row; EVS2-M10-22). A store an erasure ran in serves the version's inline content as zeros and its
+// segments and slots not at all, so the store the history goes to can only have it the same way. It takes that where the
+// DROP proves it (evsservice/reseed_dropped.go), so each call names the DROPs that took what its push comes without:
+//
+//	drops     the DROPs and cancels of the ref in the history the walk itself holds, read once a ref and only when
+//	          something is found missing; a drop a later cancel names proves nothing
+//	zeros     an entry version held as zeros is listed by such a DROP, or the walk ends, ErrEvsEntryRefused: zeros no
+//	          DROP took are a store withholding content
+//	absent    a segment or slot the source did not serve, or the mirror no longer holds, is left out where every version
+//	          of its push naming it is listed by a DROP whose window passed by this device's clock. One no entry left
+//	          names was named by a version held as zeros
+//	withheld  a mirror that copied the versions before the DROP still holds their bytes: a re-seed sends the inline
+//	          content of a version such a DROP lists as zeros, and leaves out the segments and slots no kept version of
+//	          any ref names, so that no store is given back what was erased. A move copies its source as it stands, and
+//	          what a round took over before the erasure goes with it: the DROP takes that at the destination too
+//	source    while a move copies its source (evs_migration_objects.go), a DROP may commit past the head it lists: content
+//	          missing that no DROP below it took makes the copy list the source again, ErrEvsReadStale, where the head
+//	          has moved
+//
+// The DROP goes on in its own turn as every other push does, and the destination's job runs it again. Its signer was
+// held to the source's log by whoever took it from there, a mirror's sync or a move's copy.
+//
+// Not safe for concurrent use: an evsReplayDrops is one ref's walk's.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The DROPs of one ref through a version, by which a walk goes on past what they took.
+type evsReplayDrops struct {
+	now     time.Time
+	through uint64
+	// the ref's verified statement at a version, and a DROP's body as its record holds it
+	statementAt func(version uint64) (*EvsStatement, error)
+	dropAt      func(ctx context.Context, version uint64, statement *EvsStatement) (*EvsCheckedDrop, error)
+	// judges a DROP's signer; nil where whoever kept the history did
+	signedBy func(statement *EvsStatement, cancel bool) error
+
+	// nil until read
+	held   *evsHeldDrops
+	proofs map[uint64]*protocol.EvsReseedDrop
+	// whether a version was not held, so that a drop or a cancel may be unread
+	partial bool
+}
+
+// Reads the ref's DROPs and cancels, once.
+func (self *evsReplayDrops) read(ctx context.Context) error {
+	if self.held != nil {
+		return nil
+	}
+	held, proofs := newEvsHeldDrops(), map[uint64]*protocol.EvsReseedDrop{}
+	for version := uint64(1); version <= self.through; version += 1 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		statement, err := self.statementAt(version)
+		if errors.Is(err, ErrEvsReseedMirrorPartial) {
+			self.partial = true
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) == 0 {
+			continue
+		}
+		drop, err := self.dropAt(ctx, version, statement)
+		if errors.Is(err, ErrEvsReseedMirrorPartial) {
+			self.partial = true
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if drop == nil || drop.History == nil {
+			return fmt.Errorf("%w: a drop's push with no body", ErrEvsMirrorRecordInvalid)
+		}
+		if self.signedBy != nil {
+			if err := self.signedBy(statement, drop.Cancel()); errors.Is(err, ErrEvsStatementRefused) {
+				// no reader's to follow
+				continue
+			} else if err != nil {
+				return err
+			}
+		}
+		if err := held.addSigned(version, statement, drop); err != nil {
+			return err
+		}
+		proofs[version] = &protocol.EvsReseedDrop{Statement: statement.Bytes, Body: drop.Body}
+	}
+	self.held, self.proofs = held, proofs
+	return nil
+}
+
+// The DROP listing each change of the push at version that came as zeros, by the DROP's version.
+func (self *evsReplayDrops) elided(ctx context.Context, version uint64, statement *EvsStatement, walk evsChangeWalk) (map[uint64]bool, error) {
+	took := map[uint64]bool{}
+	err := walk(func(change *EvsCheckedChange) error {
+		if !change.Elided {
+			return nil
+		}
+		if err := self.read(ctx); err != nil {
+			return err
+		}
+		drop := self.held.dropOf(&EvsVerifiedStatement{Statement: statement, Version: version}, change)
+		if drop == nil {
+			return fmt.Errorf("%w: an entry version held as zeros that no DROP took", ErrEvsEntryRefused)
+		}
+		took[drop.version] = true
+		return nil
+	})
+	return took, err
+}
+
+// Whether executed DROPs took every version of the push at version that names an object, as names finds it in an entry,
+// and those DROPs, by version.
+func (self *evsReplayDrops) absent(ctx context.Context, version uint64, statement *EvsStatement, walk evsChangeWalk, names func(entry *protocol.EvsEntryVersion) bool) (map[uint64]bool, bool, error) {
+	if err := self.read(ctx); err != nil {
+		return nil, false, err
+	}
+	epoch := max(1, statement.Push.GetPathEpoch())
+	took, tookElided := map[uint64]bool{}, map[uint64]bool{}
+	named, kept := false, false
+	err := walk(func(change *EvsCheckedChange) error {
+		if kept || !change.WritesEntry() {
+			return nil
+		}
+		if change.Elided {
+			if drop := self.held.dropOf(&EvsVerifiedStatement{Statement: statement, Version: version}, change); drop != nil {
+				tookElided[drop.version] = true
+			}
+			return nil
+		}
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+			return err
+		}
+		if !names(entry) {
+			return nil
+		}
+		drop := self.executed(version, epoch, change.TokenPath, entry.GetVersion())
+		if drop == nil {
+			kept = true
+			return nil
+		}
+		took[drop.version] = true
+		named = true
+		return nil
+	})
+	switch {
+	case err != nil || kept:
+		return nil, false, err
+	case named:
+		return took, true, nil
+	}
+	return tookElided, 0 < len(tookElided), nil
+}
+
+// The DROP past commitVersion listing a path's version whose window passed by this device's clock, nil for none. The
+// DROPs are read.
+func (self *evsReplayDrops) executed(commitVersion uint64, epoch uint64, tokenPath EvsTokenPath, version uint64) *evsHeldDrop {
+	drop := self.held.listing(commitVersion, epoch, tokenPath, version)
+	if drop == nil || self.now.Before(evsTime(drop.lists.History().GetNotBeforeMs())) {
+		return nil
+	}
+	return drop
+}
+
+// The proofs of the DROPs at versions, in the order they committed.
+func (self *evsReplayDrops) proofsOf(versions map[uint64]bool) []*protocol.EvsReseedDrop {
+	proofs := []*protocol.EvsReseedDrop{}
+	for _, version := range slices.Sorted(maps.Keys(versions)) {
+		proofs = append(proofs, self.proofs[version])
+	}
+	return proofs
+}
+
+// Whether an entry names a segment.
+func evsEntryNamesSegment(segmentId []byte) func(entry *protocol.EvsEntryVersion) bool {
+	return func(entry *protocol.EvsEntryVersion) bool {
+		return slices.ContainsFunc(entry.GetChain(), func(locator *protocol.EvsLocator) bool { return bytes.Equal(locator.GetId(), segmentId) })
+	}
+}
+
+// Whether an entry names a slot.
+func evsEntryNamesSlot(slotId []byte) func(entry *protocol.EvsEntryVersion) bool {
+	return func(entry *protocol.EvsEntryVersion) bool {
+		return slices.ContainsFunc(entry.GetSlotIds(), func(id []byte) bool { return bytes.Equal(id, slotId) })
+	}
+}
+
+// The DROPs among what the mirror holds of ref, for the ref the walk is at.
+func (self *evsReseedRun) refDrops(ref *EvsReseedRef) *evsReplayDrops {
+	if self.drops == nil || self.dropsRefId != ref.RefId {
+		self.drops, self.dropsRefId = self.newRefDrops(ref), ref.RefId
+	}
+	return self.drops
+}
+
+func (self *evsReseedRun) newRefDrops(ref *EvsReseedRef) *evsReplayDrops {
+	return &evsReplayDrops{
+		now: self.repo.client.clock.Now(), through: ref.MirrorVersion,
+		statementAt: func(version uint64) (*EvsStatement, error) { return self.heldStatement(ref, version) },
+		dropAt: func(ctx context.Context, version uint64, statement *EvsStatement) (*EvsCheckedDrop, error) {
+			held, err := self.heldVersion(ref, version)
+			if err != nil {
+				return nil, err
+			}
+			return held.checked.Drop, nil
+		},
+	}
+}
+
+// The DROPs of the source's log a move copies, through the head it listed.
+func (self *evsMirrorRun) migrationDrops(log *evsMigrationLog, head *EvsVerifiedHead) *evsReplayDrops {
+	if self.replayDrops == nil {
+		self.replayDrops = self.mirror.client.Repo(self.mirror.repoId).replayDrops(head, func(version uint64) (*EvsStatement, error) {
+			statement, err := log.checked(version)
+			if err != nil {
+				return nil, err
+			}
+			return statement.Statement, nil
+		})
+	}
+	return self.replayDrops
+}
+
+// The DROPs evs serves of head's ref, statementAt giving the ref's verified statement at a version, each signer judged
+// here.
+func (self *EvsRepo) replayDrops(head *EvsVerifiedHead, statementAt func(version uint64) (*EvsStatement, error)) *evsReplayDrops {
+	return &evsReplayDrops{
+		now: self.client.clock.Now(), through: head.Version, statementAt: statementAt,
+		dropAt: func(ctx context.Context, version uint64, statement *EvsStatement) (*EvsCheckedDrop, error) {
+			// a later drop may have taken what this push itself wrote
+			content, err := self.pushContentElided(ctx, head, &EvsVerifiedStatement{Statement: statement, Version: version})
+			if err != nil {
+				return nil, err
+			}
+			defer content.Close()
+			return content.Payload.Drop, nil
+		},
+		signedBy: func(statement *EvsStatement, cancel bool) error {
+			return evsDropSignedBy(self.client.verifier, statement, self.repoId, cancel)
+		},
+	}
+}
+
+// What a move's copy answers for content its source did not serve, err unless the ref moved past the listed head: a DROP
+// that committed since may have taken it, so the copy lists the source again, ErrEvsReadStale.
+func (self *evsMirrorRun) migrationListAgain(ctx context.Context, head *EvsVerifiedHead, err error) error {
+	heads, _, listErr := self.mirror.listHeadsFrom(ctx)
+	if listErr != nil {
+		return listErr
+	}
+	for _, summary := range heads {
+		if bytes.Equal(summary.GetRefId(), head.RefId.Bytes()) && head.Version < summary.GetVersion() {
+			return fmt.Errorf("%w: %w", ErrEvsReadStale, err)
+		}
+	}
+	return err
+}
+
+// Holds what a version comes without to the DROPs that took it, answered by version: an entry version held as zeros, and
+// one the mirror still holds whose inline content an executed DROP took, which the calls then carry as zeros too.
+func (self *evsReseedRun) holdDropped(ctx context.Context, ref *EvsReseedRef, version uint64, held *evsReseedHeld, walk evsChangeWalk) (map[uint64]bool, error) {
+	drops := self.refDrops(ref)
+	took, err := drops.elided(ctx, version, held.statement, walk)
+	if err != nil || self.withheld == nil {
+		return took, err
+	}
+	if err := drops.read(ctx); err != nil {
+		return nil, err
+	}
+	held.zeroed = map[int]bool{}
+	epoch := max(1, held.statement.Push.GetPathEpoch())
+	writes := 0
+	err = walk(func(change *EvsCheckedChange) error {
+		if !change.WritesEntry() {
+			return nil
+		}
+		index := writes
+		writes += 1
+		if change.Elided {
+			return nil
+		}
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(entry.GetChain(), func(locator *protocol.EvsLocator) bool {
+			return locator.GetKind() == uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE)
+		}) {
+			return nil
+		}
+		if drop := drops.executed(version, epoch, change.TokenPath, entry.GetVersion()); drop != nil {
+			held.zeroed[index] = true
+			took[drop.version] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(held.zeroed) != 0 && held.payload != nil {
+		held.payload, _, err = held.zeroEntries(held.payload, false, 0)
+	}
+	return took, err
+}
+
+// payload, a one-part push's or a part's, with the entry versions held.zeroed names as zeros, writes the count of the
+// push's writes before it, and the count through it.
+func (self *evsReseedHeld) zeroEntries(payload []byte, part bool, writes int) ([]byte, int, error) {
+	if len(self.zeroed) == 0 {
+		return payload, writes, nil
+	}
+	payload = bytes.Clone(payload)
+	entries, err := EvsEntryVersionItems(payload, part)
+	if err != nil {
+		return nil, 0, err
+	}
+	for index, entry := range entries {
+		if self.zeroed[writes+index] {
+			clear(entry)
+		}
+	}
+	return payload, writes + len(entries), nil
+}
+
+// Reads which segments and slots the mirror may still hold that executed DROPs took: those a version such a DROP lists
+// names and no other version of any ref the mirror holds. A mirror of a store that ran no erasure reads its statements
+// alone. One the mirror holds only in part tells nothing of what a missing version names, so there everything it holds
+// is sent, and the DROP, in its turn, takes it at the destination.
+func (self *evsReseedRun) readWithheld(ctx context.Context, refs []*EvsMirrorRef) error {
+	if !self.format2 {
+		return nil
+	}
+	dropping := false
+	refDrops := make([]*evsReplayDrops, len(refs))
+	for i, ref := range refs {
+		drops := self.newRefDrops(&EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version})
+		if err := drops.read(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// the walk stops where it meets what cannot be read
+			return nil
+		}
+		if drops.partial {
+			return nil
+		}
+		dropping = dropping || 0 < len(drops.held.drops)
+		refDrops[i] = drops
+	}
+	if !dropping {
+		return nil
+	}
+	// each version's names to visit, whether an executed DROP lists it told; false where one could not be read
+	names := func(i int, visit func(id []byte, taken bool)) (bool, error) {
+		walk := &EvsReseedRef{RefId: refs[i].RefId, MirrorVersion: refs[i].Version}
+		for version := uint64(1); version <= walk.MirrorVersion; version += 1 {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			held, err := self.heldVersion(walk, version)
+			if err != nil {
+				return false, nil
+			}
+			epoch := max(1, held.statement.Push.GetPathEpoch())
+			if protocol.EvsRefMode(held.statement.Push.GetRefMode()) != protocol.EvsRefMode_EVS_REF_FILE {
+				// a git push's history segments, which no entry version names
+				for _, object := range held.checked.NewObjects {
+					visit(object.Id, false)
+				}
+			}
+			for _, change := range held.checked.Changes {
+				if !change.WritesEntry() || change.Elided {
+					continue
+				}
+				entry := &protocol.EvsEntryVersion{}
+				if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+					return false, nil
+				}
+				taken := refDrops[i].executed(version, epoch, change.TokenPath, entry.GetVersion()) != nil
+				for _, locator := range entry.GetChain() {
+					if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE) {
+						visit(locator.GetId(), taken)
+					}
+				}
+				for _, slotId := range entry.GetSlotIds() {
+					visit(slotId, taken)
+				}
+			}
+		}
+		return true, nil
+	}
+	withheld := map[string]bool{}
+	for i := range refs {
+		if len(refDrops[i].held.drops) == 0 {
+			continue
+		}
+		if whole, err := names(i, func(id []byte, taken bool) {
+			if taken {
+				withheld[string(id)] = true
+			}
+		}); err != nil || !whole {
+			return err
+		}
+	}
+	for i := range refs {
+		if whole, err := names(i, func(id []byte, taken bool) {
+			if !taken {
+				delete(withheld, string(id))
+			}
+		}); err != nil || !whole {
+			return err
+		}
+	}
+	self.withheld = withheld
+	return nil
+}
