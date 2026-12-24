@@ -145,10 +145,11 @@ func TestAclMailOwnAddressesAreTheMembersAlone(t *testing.T) {
 		own    bool
 	}{
 		{name: "the implicit document", own: true},
-		{name: "Team's starting document", policy: string(AclTeamStartDocument()), own: true},
+		{name: "Team's starting document", policy: string(AclTeamStartDocumentFor(AuthFeatureMailRules)), own: true},
 		{name: "a document without the rule", policy: withoutTheRule},
 	} {
 		world := newAclCompileWorld("own mail addresses")
+		world.authFeatures = AuthFeatureMailRules
 		dana, amir := world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER), world.member("amir@team.example", bridge.MemberRole_MEMBER_ROLE_ADMIN)
 		danaLaptop, danaPhone, amirLaptop := world.device("dana laptop", dana), world.device("dana phone", dana), world.device("amir laptop", amir)
 		agent := world.agent("agent", dana, "worker")
@@ -173,12 +174,12 @@ func TestAclMailOwnAddressesAreTheMembersAlone(t *testing.T) {
 			mailbox Id
 			own     bool
 		}{
-			{name: "dana's on her laptop", device: danaLaptop, mailbox: danaMailbox, own: true},
-			{name: "dana's on her phone", device: danaPhone, mailbox: danaMailbox, own: true},
-			{name: "amir's on his laptop", device: amirLaptop, mailbox: amirMailbox, own: true},
+			{name: "dana's on their laptop", device: danaLaptop, mailbox: danaMailbox, own: true},
+			{name: "dana's on their phone", device: danaPhone, mailbox: danaMailbox, own: true},
+			{name: "amir's on their laptop", device: amirLaptop, mailbox: amirMailbox, own: true},
 			{name: "amir's on dana's laptop", device: danaLaptop, mailbox: amirMailbox},
 			{name: "dana's on the laptop of amir, an admin", device: amirLaptop, mailbox: danaMailbox},
-			{name: "dana's on her agent", device: agent, mailbox: danaMailbox},
+			{name: "dana's on their agent", device: agent, mailbox: danaMailbox},
 			{name: "a group's inbox", device: danaLaptop, mailbox: groupInbox},
 			{name: "one that leads nowhere", device: danaLaptop},
 			{name: "one that leads to a repo nobody knows", device: danaLaptop, mailbox: NewId()},
@@ -214,13 +215,14 @@ func TestAclMailAdminNamesAreAnOwnersOrAdmins(t *testing.T) {
 		named string
 	}{
 		{name: "the implicit document"},
-		{name: "Team's starting document", policy: string(AclTeamStartDocument())},
+		{name: "Team's starting document", policy: string(AclTeamStartDocumentFor(AuthFeatureMailRules))},
 		{name: "a document that names admin for dana", named: "dana@team.example", policy: `{ "grants": [
 			{ "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
 			{ "src": ["dana@team.example"], "dst": ["mail:admin"], "allow": ["send", "listen"] },
 		] }`},
 	} {
 		world := newAclCompileWorld("admin's names")
+		world.authFeatures = AuthFeatureMailRules
 		world.tag("sidecar")
 		type person struct {
 			email   string
@@ -333,6 +335,7 @@ func TestAclMailAnAddressOutlivesTheDeviceThatMadeIt(t *testing.T) {
 		}},
 	} {
 		world := newAclCompileWorld("an address outlives its device")
+		world.authFeatures = AuthFeatureMailRules
 		olga, dana := world.member("olga@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		olgaPhone := world.device("olga phone", olga)
 		olgaLaptop, danaLaptop, danaPhone := world.device("olga laptop", olga), world.device("dana laptop", dana), world.device("dana phone", dana)
@@ -414,6 +417,7 @@ func testAclMailEngine(t *testing.T, world *aclCompileWorld, self Id) *AclEngine
 // yes: the send and the deposit both wait for a later try (MailIngestAclAuthority.MaySendAs).
 func TestAclMailSendAsAsksWhereTheAddressLeads(t *testing.T) {
 	world := newAclCompileWorld("send as")
+	world.authFeatures = AuthFeatureMailRules
 	dana, amir := world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER), world.member("amir@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	laptop := world.device("dana laptop", dana)
 	world.device("amir laptop", amir)
