@@ -1,0 +1,117 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: spec-1
+kind: spec
+date: 2026-12-23
+license: MPL-2.0
+json: services/admin.json
+json: services/api.json
+
+Check the three services in `services/` against SPEC.md, and change what doesn't follow it. Where the spec gives a range, change a value only if it is outside, to the nearest allowed one. What the spec allows stays as it is.
+-- before/SPEC.md --
+# What a service file must say
+
+1. `replicas`: a public service has at least 3. A service that isn't public may have 1.
+2. `memory_mb`: from 256 to 8192.
+3. `health`: a public service names the path that answers whether it is well. We use `/health` everywhere. A service that isn't public needs none.
+4. `tls`: a public service uses "1.2" or "1.3".
+5. `log.level`: `info`, `warn` or `error`. `debug` is for laptops: use `info` instead.
+6. `log.days`: from 7 to 180.
+-- before/services/admin.json --
+{
+  "name": "admin",
+  "replicas": 1,
+  "memory_mb": 1024,
+  "public": true,
+  "tls": "1.3",
+  "log": {
+    "level": "warn",
+    "days": 400
+  }
+}
+-- before/services/api.json --
+{
+  "name": "api",
+  "replicas": 2,
+  "memory_mb": 4096,
+  "public": true,
+  "health": "/health",
+  "tls": "1.2",
+  "log": {
+    "level": "debug",
+    "days": 90
+  }
+}
+-- before/services/worker.json --
+{
+  "name": "worker",
+  "replicas": 1,
+  "memory_mb": 512,
+  "public": false,
+  "log": {
+    "level": "info",
+    "days": 14
+  }
+}
+-- after/services/admin.json --
+{
+  "name": "admin",
+  "replicas": 3,
+  "memory_mb": 1024,
+  "public": true,
+  "health": "/health",
+  "tls": "1.3",
+  "log": {
+    "level": "warn",
+    "days": 180
+  }
+}
+-- after/services/api.json --
+{
+  "name": "api",
+  "replicas": 3,
+  "memory_mb": 4096,
+  "public": true,
+  "health": "/health",
+  "tls": "1.2",
+  "log": {
+    "level": "info",
+    "days": 90
+  }
+}
+-- wrong/services/admin.json --
+{
+  "name": "admin",
+  "replicas": 3,
+  "memory_mb": 1024,
+  "public": true,
+  "health": "/health",
+  "tls": "1.3",
+  "log": {
+    "level": "warn",
+    "days": 180
+  }
+}
+-- wrong/services/api.json --
+{
+  "name": "api",
+  "replicas": 3,
+  "memory_mb": 4096,
+  "public": true,
+  "health": "/health",
+  "tls": "1.3",
+  "log": {
+    "level": "info",
+    "days": 90
+  }
+}
+-- wrong/services/worker.json --
+{
+  "name": "worker",
+  "replicas": 3,
+  "memory_mb": 512,
+  "public": false,
+  "log": {
+    "level": "info",
+    "days": 14
+  }
+}

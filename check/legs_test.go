@@ -71,9 +71,10 @@ func (self *buildLeg) environment() []string {
 	return goEnvironment("GOOS="+self.goos, "GOARCH="+self.goarch, "CGO_ENABLED="+cgo)
 }
 
-// The packages a client links: sdk imports the root and protocol in sidecar-role files, and device
-// and protocol/bridge in device files (§18.10).
-var clientPatterns = []string{".", "./protocol", "./protocol/bridge", "./device"}
+// The packages a client links: sdk imports the root, protocol and goapp in sidecar-role files, and device
+// and protocol/bridge in device files (§18.10). The page Worker's legs and the network extensions' have lists of
+// their own, without goapp (DESIGN-COMPUTE §58.3).
+var clientPatterns = []string{".", "./protocol", "./protocol/bridge", "./device", "./goapp"}
 
 // The packages Apple's network extensions link (D-SDK-20; DESIGN-DETAILS 4.2.3): device and protocol/bridge whole, and
 // the root and protocol as the forwarding leg's list leaves them, every other file of theirs carrying !ios_extension.

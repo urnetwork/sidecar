@@ -85,3 +85,64 @@ func TestWaitSettledPassesTheStatesASidecarStartsThrough(t *testing.T) {
 		t.Fatalf("a closed sidecar: %v", err)
 	}
 }
+
+// A part of a host that waits for the identity has it at the unlock of a keychain that was locked as the sidecar
+// started, and at once from then on. It is let go when its caller ends, and when the sidecar closes.
+func TestAwaitIdentityAnswersAtTheUnlock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	ended, end := context.WithCancel(ctx)
+	end()
+	first := newTestEnrollWorld(t)
+	if err := first.enroll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.sidecar.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first.instance.Close()
+
+	instance := newInstanceOn(t, first.backend, newFakeKeyStore())
+	running := newTestRunningSidecar(t, instance, &first.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	running.sidecarApi.setTransport(first.api)
+	if err := running.WaitSettled(ctx); err != nil || running.Identity() != nil {
+		t.Fatalf("a locked instance's sidecar: %+v, %v", running.Status(), err)
+	}
+	if _, err := running.AwaitIdentity(ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a caller that ended: %v", err)
+	}
+	type answer struct {
+		identity *SidecarIdentity
+		err      error
+	}
+	wait := func() chan answer {
+		answers := make(chan answer, 1)
+		go func() {
+			identity, err := running.AwaitIdentity(ctx)
+			answers <- answer{identity: identity, err: err}
+		}()
+		return answers
+	}
+	waiting := wait()
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-waiting; got.err != nil || got.identity == nil || got.identity.NetworkId != first.api.networkId {
+		t.Fatalf("at the unlock: %+v, %v", got.identity, got.err)
+	}
+	if identity, err := running.AwaitIdentity(ctx); err != nil || identity == nil {
+		t.Fatalf("an open keychain: %v", err)
+	}
+
+	instance.Lock()
+	if err := running.WaitSettled(ctx); err != nil || running.Identity() != nil {
+		t.Fatalf("a keychain locked again: %+v, %v", running.Status(), err)
+	}
+	waiting = wait()
+	if err := running.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-waiting; !errors.Is(got.err, ErrSidecarClosed) {
+		t.Fatalf("a sidecar that closed: %v", got.err)
+	}
+}

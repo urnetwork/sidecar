@@ -87,7 +87,8 @@ func (self *SidecarLogoutStorage) refusal(args *SidecarLogoutArgs) error {
 var sidecarLogoutStorage func(ctx context.Context, sidecar *Sidecar, networkId Id) (*SidecarLogoutStorage, error)
 
 // What a sign-out would mean for the storage on this device, to show before the person decides. ErrSidecarNoIdentity
-// when nothing is enrolled.
+// when nothing is enrolled, and ErrSidecarStartOverPending while the network waits for its new device, when a sign-out is
+// refused whatever the person says of the storage.
 func (self *Sidecar) LogoutStorage(ctx context.Context) (*SidecarLogoutStorage, error) {
 	if self.instance == nil {
 		return nil, ErrSidecarClosed
@@ -95,6 +96,9 @@ func (self *Sidecar) LogoutStorage(ctx context.Context) (*SidecarLogoutStorage, 
 	networkId := self.enrolledNetworkId()
 	if networkId == nil {
 		return nil, ErrSidecarNoIdentity
+	}
+	if self.instance.startOverPending(*networkId) {
+		return nil, ErrSidecarStartOverPending
 	}
 	return self.logoutStorage(ctx, *networkId)
 }
