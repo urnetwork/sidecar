@@ -538,9 +538,9 @@ of the schedule, `sidecare2e/schedule_tables.py --into <this file>` writes them 
 adds `sidecar_testhooks` and `sidecar_native_s5`, and a row can ask for more, as `sidecar_page_console`. Most user
 tests carry `linux &&`.
 
-**Running it.** `sidecare2e/container/worker.py` runs the suite on an arm64 host with Docker, a Mac or Linux. It builds the
-test binaries and `ur` on the host and gives each shard a container of its own, with no network and its own Postgres,
-Redis and MinIO:
+**Running it.** `sidecare2e/container/worker.py` runs the suite on an arm64 host with Docker, a Mac or Linux. It builds
+the test binaries and `ur` on the host and gives each shard a container of its own, with no network and its own
+Postgres, Redis and MinIO:
 
 ```sh
 sidecare2e/container/worker.py smoke   <log-dir>
