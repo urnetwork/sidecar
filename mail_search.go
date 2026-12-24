@@ -381,6 +381,40 @@ func (self *MailClient) SearchDisplay() *SearchMailDisplay {
 	}}
 }
 
+// What a search of the mail wherever it is (mail_find.go) is held to. Every value must be positive.
+type MailFindSettings struct {
+	// The most hits of one answer: 200. More than that is Limited.
+	MaxCount int
+	// The longest a search takes where the mail is: 15 s, within a remote call's 30.
+	Timeout time.Duration
+	// The longest text: 512 bytes, the engine's own bound.
+	TextMaxByteCount int
+	// The most repos named: 256.
+	RepoMaxCount int
+	// The most of one kept message's text that is looked through: 256 KiB.
+	KeptTextMaxByteCount int
+	// The most bytes of a kept message's text around a match that a hit shows: 160.
+	SnippetByteCount int
+}
+
+func DefaultMailFindSettings() *MailFindSettings {
+	return &MailFindSettings{
+		MaxCount: 200, Timeout: 15 * time.Second, TextMaxByteCount: 512, RepoMaxCount: 256, KeptTextMaxByteCount: 256 * 1024, SnippetByteCount: 160,
+	}
+}
+
+func (self *MailFindSettings) valid() bool {
+	return self != nil && 0 < self.MaxCount && 0 < self.Timeout && 0 < self.TextMaxByteCount && 0 < self.RepoMaxCount &&
+		0 < self.KeptTextMaxByteCount && 0 < self.SnippetByteCount
+}
+
+func (self *MailClient) findSettings() *MailFindSettings {
+	if self.settings.Find == nil {
+		return DefaultMailFindSettings()
+	}
+	return self.settings.Find
+}
+
 // What a mail search asks.
 type MailSearchArgs struct {
 	// §16.10's query.

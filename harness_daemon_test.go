@@ -510,10 +510,14 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 	interval := 15 * time.Second
 	settings := DefaultHarnessSettings()
 	settings.DaemonViewWait = interval
-	starts := make(chan struct{}, 3)
+	// Every scripted call is held, so each one starts its message once and its wait for the model once, in either order.
+	starts, waits := make(chan struct{}, 3), make(chan struct{}, 3)
 	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{Settings: settings, Observer: func(_ Id, event *HarnessEvent) {
 		if event.Type == HarnessEventMessageStart && event.Message() != nil && event.Message().Role() == HarnessPiRoleAssistant {
 			starts <- struct{}{}
+		}
+		if wait := event.Wait(); wait != nil && wait.Row == "K-6" && wait.Phase == HarnessWaitPhaseStart {
+			waits <- struct{}{}
 		}
 	}})
 	world.harness.OpenView(agent.Id())
@@ -524,9 +528,11 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 		{"id":"a","title":"A","state":"done"},{"id":"b","title":"B","state":"done"},
 		{"id":"c","title":"C","state":"doing"},{"id":"d","title":"D","state":"todo"}]}`})
 	answer := &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventEnd}}, release: make(chan struct{})}
-	report.release = make(chan struct{})
+	first.release, report.release = make(chan struct{}), make(chan struct{})
+	finishFirst := sync.OnceFunc(func() { close(first.release) })
 	finishReport := sync.OnceFunc(func() { close(report.release) })
 	finishAnswer := sync.OnceFunc(func() { close(answer.release) })
+	t.Cleanup(finishFirst)
 	t.Cleanup(finishReport)
 	t.Cleanup(finishAnswer)
 	world.router.script(first, report, answer)
@@ -535,18 +541,21 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 	}
 	waitStart := func() {
 		t.Helper()
-		select {
-		case <-starts:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
+		for _, seen := range []<-chan struct{}{starts, waits} {
+			select {
+			case <-seen:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
 		}
 	}
 	waitStart()
+	finishFirst()
 	waitStart()
 	world.clock.Advance(45 * time.Second)
 	finishReport()
 	waitStart()
-	// The wait-only reply follows the last stamped event from this held call.
+	// The held call's last event is one of the two. The wait-only reply follows its stamp.
 	world.harness.stamper.lockAgent(agent.Id())()
 	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodEvents]
 	pollsDone := make(chan struct{})

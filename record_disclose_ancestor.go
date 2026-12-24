@@ -13,7 +13,49 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 )
+
+// The names harnesses run under. node runs Claude Code from npm.
+func HarnessProgramNames() []string {
+	return []string{"claude", "node", "codex", "gemini", "grok", "opencode", "cursor-agent", "agy", "qwen", "copilot"}
+}
+
+// The most ancestors looked at for a caller of a keychain that is shut.
+const daemonCallerAncestorDepthCount = 64
+
+// Whether a session may open a keychain that is shut by asking (§5.9): one that a person's app or terminal holds, for
+// whom ur unlock works. The run files, which name each harness exactly, are sealed under that keychain, so here the
+// names decide: a harness under another name passes for the person's own program, as it does for ur unlock. A caller
+// that can't be read may not.
+func (self *Daemon) mayOpenKeychains(hello *DaemonHello) bool {
+	if hello == nil || hello.Mode != DaemonModeControl || hello.Agent != "" || hello.PeerPid <= 0 {
+		return false
+	}
+	processes := self.settings.Processes
+	if processes == nil {
+		processes = SystemProcessTable()
+	}
+	ancestors, err := ProcessAncestors(processes, int(hello.PeerPid), daemonCallerAncestorDepthCount)
+	if err != nil {
+		return false
+	}
+	return !slices.ContainsFunc(ancestors, func(ancestor *ProcessInfo) bool {
+		name := processBaseName(ancestor.Name)
+		return slices.ContainsFunc(HarnessProgramNames(), func(harness string) bool {
+			return name == harness || strings.HasPrefix(name, harness+"-")
+		})
+	})
+}
+
+// A caller that may not open a keychain (DaemonCall.MayOpenKeychain) asked to.
+var ErrDaemonUnlockRefused = errors.New(
+	"only the person can open the keychain, and under an agent or an editor ur can't tell the two apart: use the URnetwork app, or ur unlock in an ordinary terminal")
+
+// Whether the call's session may open a keychain that is shut (Daemon.mayOpenKeychains).
+func (self *DaemonCall) MayOpenKeychain() bool {
+	return self.daemon != nil && self.daemon.mayOpenKeychains(self.Hello)
+}
 
 // Whether pid has a harness process of one of this network's runs among its ancestors, itself included. True too
 // when its ancestry or the run files cannot be read.

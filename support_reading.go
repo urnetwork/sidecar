@@ -172,7 +172,7 @@ func verifySupportScopeIdentity(scope supportStoreScope, encoded []byte) error {
 // Checks the installed verified log while its state lock is held.
 func supportReadingConfigCurrentWithLock(client *ConfigClient, log *ConfigLog) bool {
 	return client.ctx != nil && client.ctx.Err() == nil && client.Log() == log &&
-		client.startFork.Load() == nil && client.unconfirmed.Load() == nil && log.fork == nil && log.rederive == nil
+		!client.stoppedAtStart() && client.unconfirmed.Load() == nil && log.fork == nil && log.rederive == nil
 }
 
 // Orders publication or a prepared store rename against local enrollment and signed authority changes. The callback

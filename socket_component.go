@@ -355,11 +355,16 @@ func (self *SocketComponent) Attach(env *SidecarEnv) error {
 	return nil
 }
 
-// Whether a listener serves, which keeps the daemon up while one lives (§5.8).
+// Whether a listener serves, which keeps the daemon up while one lives (§5.8), but one that yields to the idle lock.
 func (self *SocketComponent) Active() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return 0 < len(self.listeners)
+	for listener := range self.listeners {
+		if !listener.yieldsToIdleLock {
+			return true
+		}
+	}
+	return false
 }
 
 // One live listen of the component as DESIGN-COMPUTE §26.4's sock row reads it (LSTN-M13-04): its namespace and

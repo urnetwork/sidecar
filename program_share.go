@@ -899,9 +899,10 @@ func (self *ProgramShares) writeShare(ctx context.Context, approvalId Id, canoni
 	refs, err := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
-		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		auth, device := record.writer.auth(), record.writer.sidecarId
+		vaultId, ok := recordProgramVault(auth, device)
 		if !ok {
-			return nil, ErrProgramVaultUnavailable
+			return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 		}
 		catalog, err := programShareVersions(ctx, record, vaultId)
 		if err != nil {
@@ -1048,9 +1049,10 @@ func (self *ProgramShares) Lookup(ctx context.Context, canonical []byte, effectK
 	if err != nil {
 		return nil, err
 	}
-	vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	auth, device := record.writer.auth(), record.writer.sidecarId
+	vaultId, ok := recordProgramVault(auth, device)
 	if !ok {
-		return nil, ErrProgramVaultUnavailable
+		return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 	}
 	catalog, err := programShareVersions(ctx, record, vaultId)
 	if err != nil {
@@ -1071,9 +1073,10 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 	if err != nil {
 		return nil, err
 	}
-	vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	auth, device := record.writer.auth(), record.writer.sidecarId
+	vaultId, ok := recordProgramVault(auth, device)
 	if !ok {
-		return nil, ErrProgramVaultUnavailable
+		return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 	}
 	catalog, err := programShareVersions(ctx, record, vaultId)
 	if err != nil {
@@ -1213,9 +1216,10 @@ func (self *ProgramShares) rewrite(ctx context.Context, matches func(body *proto
 	refs, rewritten, err := func() ([]*RecordEntryRef, []string, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
-		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		auth, device := record.writer.auth(), record.writer.sidecarId
+		vaultId, ok := recordProgramVault(auth, device)
 		if !ok {
-			return nil, nil, ErrProgramVaultUnavailable
+			return nil, nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 		}
 		catalog, err := programShareVersions(ctx, record, vaultId)
 		if err != nil {

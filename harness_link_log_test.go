@@ -197,7 +197,9 @@ func TestHarnessLinkLogAcrossLinks(t *testing.T) {
 	for _, link := range []struct {
 		after  uint64
 		missed int
-	}{{16, 0}, {30, 1}, {25, 1}, {60, 2}, {60, 0}, {90, 1}} {
+	}{
+		{after: 16, missed: 0}, {after: 30, missed: 1}, {after: 25, missed: 1}, {after: 60, missed: 2}, {after: 60, missed: 0}, {after: 90, missed: 1},
+	} {
 		if agent.log.Begin(link.after); agent.log.MissedCount() != link.missed {
 			t.Fatalf("a link after %d: %d missed, want %d", link.after, agent.log.MissedCount(), link.missed)
 		}
