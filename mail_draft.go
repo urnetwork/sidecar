@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension
 
 // The messages a person is writing on this device (DESIGN-UI.md B1 and B12; §18.5's mail status, AN-74): kept across
 // the app's close, in the mail component's sealed directory and nowhere else.
