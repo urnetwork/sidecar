@@ -663,6 +663,50 @@ func TestUrMailReplyStartsAsTheAppsStartOne(t *testing.T) {
 	}
 }
 
+// The question says that an answer goes elsewhere than to its sender, naming both, and says nothing where it doesn't.
+func TestUrMailReplySaysWhoAsksForTheAnswer(t *testing.T) {
+	const ask = "send this to "
+	cases := []struct {
+		from    string
+		replyTo string
+		labels  []string
+		notice  string
+	}{
+		{from: "Ada <ada@sender.example>", replyTo: "Ada <desk@other.example>", notice: "The sender is ada@sender.example, but asks for answers at desk@other.example.\n"},
+		{
+			from: "ada@sender.example", replyTo: "ada@sender.example, desk@other.example",
+			notice: "The sender is ada@sender.example, but asks for answers at ada@sender.example, desk@other.example.\n",
+		},
+		{from: testUrMailHostile + " <ada@sender.example>", replyTo: "desk@other.example", notice: "The sender's address can't be read, and answers go to desk@other.example.\n"},
+		{from: "Ada <ada@sender.example>", replyTo: "ADA@sender.example"},
+		{from: "Ada <ada@sender.example>"},
+		{from: "Bo <bo@acme.root.example>", replyTo: "desk@other.example", labels: []string{sidecar.MailLabelSent}},
+	}
+	sends := &testUrMailSends{outcomes: []string{"queued"}}
+	client := newTestUrMailTerminalClient()
+	cli, terminal := startTestUrMailTerminal(t, client, sends.methods(), slices.Repeat([]string{"n"}, len(cases))...)
+	for i, testCase := range cases {
+		client.inbox.read.From, client.inbox.read.Labels = testCase.from, testCase.labels
+		client.inbox.read.Headers = []*sidecar.MailInboxHeader{{Name: "From", Value: testCase.from}, {Name: "To", Value: "eve@third.example"}}
+		if testCase.replyTo != "" {
+			client.inbox.read.Headers = append(client.inbox.read.Headers, &sidecar.MailInboxHeader{Name: "Reply-To", Value: testCase.replyTo})
+		}
+		cli.stdin = strings.NewReader("Thanks\n")
+		before := terminal.tty.written.Len()
+		if code := testUrRun(cli, "mail", "reply", client.inbox.read.Id); code != urExitOk {
+			_, stderr := terminal.output()
+			t.Fatalf("%d: exit %d, %q", i, code, stderr)
+		}
+		question := terminal.tty.written.String()[before:]
+		if notice, _, asked := strings.Cut(question, ask); !asked || notice != testCase.notice {
+			t.Errorf("%d: the question %q", i, question)
+		}
+	}
+	if len(sends.sent()) != 0 {
+		t.Errorf("%d answers went out without a yes", len(sends.sent()))
+	}
+}
+
 // Deleting puts exactly the named messages in Trash, undoing takes them out, and with no terminal nothing changes.
 func TestUrMailDeleteAndUndo(t *testing.T) {
 	client := newTestUrMailTerminalClient()

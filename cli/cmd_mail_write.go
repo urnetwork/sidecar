@@ -10,7 +10,7 @@
 // written twice; Ctrl-C takes it back.
 //
 // An answer starts as the apps start one: to the message's Reply-To, else to its sender, from the address it arrived at,
-// with its text quoted below. Mail to a category can't be answered, since an answer from any other address would tell its
+// with its text quoted below. Where the Reply-To isn't the sender's own address, the question names both. Mail to a category can't be answered, since an answer from any other address would tell its
 // sender who the person is.
 
 package main
@@ -66,7 +66,7 @@ func runUrMailSend(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if len(draft.To)+len(draft.Cc)+len(draft.Bcc) == 0 {
 		return errUrMailNoRecipient
 	}
-	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), "")
+	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), "", "")
 }
 
 func runUrMailReply(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -86,7 +86,7 @@ func runUrMailReply(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	if subject := urOptionString(options, "--subject"); subject != "" {
 		draft.Subject = subject
 	}
-	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), urMailQuoteOf(message))
+	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), urMailQuoteOf(message), urMailReplyNotice(message, draft.To))
 }
 
 // The values of a message's header field.
@@ -113,23 +113,7 @@ func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftPara
 		// an answer to what the person sent goes to whom they sent it
 		fields = [][]string{urMailHeader(message, "To")}
 	}
-	to := []string{}
-	for _, values := range fields {
-		for _, value := range values {
-			addresses, err := mail.ParseAddressList(value)
-			if err != nil {
-				continue
-			}
-			for _, address := range addresses {
-				if !slices.Contains(to, address.Address) {
-					to = append(to, address.Address)
-				}
-			}
-		}
-		if len(to) != 0 {
-			break
-		}
-	}
+	to := urMailFirstAddresses(fields...)
 	if len(to) == 0 {
 		return nil, errUrMailNoSender
 	}
@@ -138,6 +122,48 @@ func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftPara
 		subject = strings.TrimSpace("Re: " + subject)
 	}
 	return &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: subject}, nil
+}
+
+// The addresses of the first of fields that holds any, each once. A value that doesn't read counts as none.
+func urMailFirstAddresses(fields ...[]string) []string {
+	found := []string{}
+	for _, values := range fields {
+		for _, value := range values {
+			addresses, err := mail.ParseAddressList(value)
+			if err != nil {
+				continue
+			}
+			for _, address := range addresses {
+				if !slices.Contains(found, address.Address) {
+					found = append(found, address.Address)
+				}
+			}
+		}
+		if len(found) != 0 {
+			break
+		}
+	}
+	return found
+}
+
+// What the question of an answer to message says first where the answer goes to an address that isn't its sender's: a
+// Reply-To may lead to anyone. "" where every address of to is the sender's, or the person sent the message.
+func urMailReplyNotice(message *sidecar.MailInboxRead, to []string) string {
+	if slices.Contains(message.Labels, sidecar.MailLabelSent) {
+		return ""
+	}
+	senders := urMailFirstAddresses(urMailHeader(message, "From"), []string{message.From})
+	others := slices.DeleteFunc(slices.Clone(to), func(address string) bool {
+		return slices.ContainsFunc(senders, func(sender string) bool { return strings.EqualFold(sender, address) })
+	})
+	if len(others) == 0 {
+		return ""
+	}
+	sender := sidecar.HarnessSanitizeLine(strings.Join(senders, ", "))
+	if sender == "" {
+		return fmt.Sprintf("The sender's address can't be read, and answers go to %s.", strings.Join(to, ", "))
+	}
+	return fmt.Sprintf("The sender is %s, but asks for answers at %s.", sender, strings.Join(to, ", "))
 }
 
 // message as its answer quotes it, below what the person writes.
@@ -207,8 +233,9 @@ func urMailOwnAddress(ctx context.Context, cli *urCli, network string) (string, 
 	return "", errors.New("say which address to write from with --from: " + sidecar.HarnessSanitizeLine(strings.Join(addresses, ", ")))
 }
 
-// Takes the text, asks the person and sends draft, with quote below what they wrote.
-func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams, path string, quote string) error {
+// Takes the text, asks the person and sends draft, with quote below what they wrote. notice is a sentence the question
+// starts with, "" for none.
+func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams, path string, quote string, notice string) error {
 	for _, address := range slices.Concat([]string{draft.From}, draft.To, draft.Cc, draft.Bcc) {
 		if sidecar.HarnessSanitizeLine(address) != address {
 			return errUrMailAddressHidden
@@ -245,6 +272,9 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 	}
 	if 0 < len(draft.Bcc) {
 		question += ", with a hidden copy to " + strings.Join(draft.Bcc, ", ")
+	}
+	if notice != "" {
+		question = notice + "\n" + question
 	}
 	confirmed, err := confirmOnTty(cli, question+"?")
 	if err != nil {
