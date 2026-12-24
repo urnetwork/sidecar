@@ -111,6 +111,17 @@ func TestHistoryLines(t *testing.T) {
 	if len(listed) != 2 || listed[1].State != string(sidecar.SidecarDropDone) || !strings.Contains(text, "pending, until 2026-11-25") || !strings.Contains(text, "  notes/plan.md") {
 		t.Errorf("the listing:\n%s", text)
 	}
+	waiting := &sidecar.EvsDrop{Status: &protocol.EvsDropStatus{
+		DropId: dropId.Bytes(), Version: 9, State: protocol.EvsDropState_EVS_DROP_PENDING, NotBeforeMs: notBefore.UnixMilli(),
+		Reason: protocol.EvsDropRefusal_EVS_DROP_REFUSAL_UNPROVEN,
+	}}
+	listed, listedLines = urHistoryDropsOf([]*sidecar.EvsDrop{waiting})
+	if text := strings.Join(listedLines, "\n"); listed[0].Wait != waiting.WaitText() || !strings.Contains(text, "can't tell whether this drop already ran") {
+		t.Errorf("a drop evs can't tell of:\n%s", text)
+	}
+	if text := drops[0].WaitText(); text != "" || listed[0].State != string(sidecar.SidecarDropPending) {
+		t.Errorf("a drop in its window waits for %q", text)
+	}
 	if _, empty := urHistoryDropsOf(nil); len(empty) != 1 || empty[0] != "no drops" {
 		t.Errorf("an empty listing %v", empty)
 	}
