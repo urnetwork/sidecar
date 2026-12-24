@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -69,42 +70,49 @@ func TestUrMailDraftsAreTheApps(t *testing.T) {
 	}
 }
 
-// Long drafts come in parts, the one kept last first: each draft once, none hidden by a long one, and one that is longer
-// than a part still alone in its own.
+// Long drafts come in parts, the one kept last first: each once, none hidden by a long one, and one that is longer than a
+// part still alone in its own. One kept again between two parts comes as it is now, and one let go does not come.
 func TestUrMailDraftsComeInParts(t *testing.T) {
 	client := &testUrMailInboxClient{}
 	target := &testUrMailInboxTarget{client: client, flagCalls: make(chan testUrMailFlagCall, 16)}
 	control := dialTestUrMailDaemon(t, startTestControlDaemon(t, target, nil), sidecar.DaemonModeControl)
-	want := []string{}
 	for index := range 9 {
-		// two kept in the same millisecond are told apart by their ids
-		draft := &sidecar.MailDraft{Id: sidecar.Id{15: byte(index)}, UpdatedMillis: int64(100 - index/2), Text: strings.Repeat("t", 4_000_000)}
-		client.drafts = append(client.drafts, draft)
-		want = append(want, draft.Id.String())
+		client.drafts = append(client.drafts, &sidecar.MailDraft{Id: sidecar.Id{15: byte(index)}, Text: strings.Repeat("t", 4_000_000)})
 	}
-	got, parts := []string{}, []int{}
-	for params := map[string]any{"network": "acme"}; ; {
+	parts := []string{}
+	params := map[string]any{"network": "acme"}
+	for part := 0; part < 9; part += 1 {
 		reply := &urMailDraftsReply{}
 		if err := control.Call(t.Context(), urMethodMailDrafts, params, false, reply); err != nil {
 			t.Fatal(err)
 		}
+		text := ""
 		for _, draft := range reply.Drafts {
-			got = append(got, draft.Id.String())
+			text += fmt.Sprint(draft.Id[15])
+			if draft.Subject != "" {
+				text += draft.Subject
+			}
 		}
-		if parts = append(parts, len(reply.Drafts)); reply.Next == nil || len(reply.Drafts) == 0 {
+		if parts = append(parts, text); len(reply.Rest) == 0 {
 			break
 		}
-		params["after"] = reply.Next
+		params["ids"] = reply.Rest
+		if part == 0 {
+			client.inboxLock.Lock()
+			// the last is kept again, so it is the first now, and another is let go
+			again := *client.drafts[8]
+			again.Subject = " again"
+			client.drafts = append([]*sidecar.MailDraft{&again}, slices.Delete(client.drafts[:8], 5, 6)...)
+			client.inboxLock.Unlock()
+		}
 	}
-	if !slices.Equal(got, want) || !slices.Equal(parts, []int{4, 4, 1}) {
-		t.Errorf("%d drafts came in parts of %d", len(got), parts)
+	if !slices.Equal(parts, []string{"0123", "8 again467"}) {
+		t.Errorf("the drafts came as %q", parts)
 	}
-	for _, c := range []struct {
-		maxByteCount int
-		count        int
-	}{{1, 1}, {1 << 40, 9}} {
-		if reply, err := urMailDraftsPart(client.drafts, nil, c.maxByteCount); err != nil || len(reply.Drafts) != c.count || (reply.Next == nil) != (c.count == 9) {
-			t.Errorf("within %d bytes: %+v, %v", c.maxByteCount, reply, err)
+	client.drafts = client.drafts[:3]
+	for _, c := range []struct{ maxByteCount, count int }{{1, 1}, {1 << 40, 3}} {
+		if reply, err := urMailDraftsPart(client.drafts, nil, c.maxByteCount); err != nil || len(reply.Drafts) != c.count || len(reply.Rest) != 3-c.count {
+			t.Errorf("within %d bytes: %d drafts and %d more, %v", c.maxByteCount, len(reply.Drafts), len(reply.Rest), err)
 		}
 	}
 }
