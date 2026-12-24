@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -272,6 +273,80 @@ func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
 			}
 		}()
 	}
+}
+
+// An error no rule names ends the run as failed, and the person's next resume goes on from its record to the same end,
+// wherever it came: a store whose log has left it never stays half moved.
+func TestStorageWholeMoveGoesOnAfterAnError(t *testing.T) {
+	for _, at := range []sidecar.StorageMigrateBarrier{
+		sidecar.StorageMigrateBarrierInventory,
+		sidecar.StorageMigrateBarrierHandedOver,
+		sidecar.StorageMigrateBarrierFinal,
+		sidecar.StorageMigrateBarrierVerify,
+		sidecar.StorageMigrateBarrierActivate,
+		sidecar.StorageMigrateBarrierFree,
+		sidecar.StorageMigrateBarrierSwitch,
+	} {
+		func() {
+			defer nameTestCase(t, "an error at "+string(at))()
+			world := newWholeWorld(t)
+			engine := world.wholeEngine(func(reached sidecar.StorageMigrateBarrier, repoId sidecar.Id) error {
+				if reached == at {
+					return errors.New("this device's disk takes no more")
+				}
+				return nil
+			})
+			world.proposeWhole(engine)
+			migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+			if err == nil || migration.State != sidecar.SidecarMigrationFailed || !strings.Contains(migration.Error, "takes no more") || world.switched != 0 {
+				t.Fatalf("the run an error stopped is %+v: %v", migration, err)
+			}
+			migration, err = world.wholeEngine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.checkMoved(migration, migrateWorldPaths())
+			if world.switched != 1 || migration.Error != "" {
+				t.Fatalf("the clients switched %d times, the error left is %q", world.switched, migration.Error)
+			}
+		}()
+	}
+}
+
+// A whole move leaves the network's settings nowhere: where the store's log has gone and its settings find no room, the
+// question on them offers a retry alone, a skip is refused with nothing changed, and the retry moves them.
+func TestStorageWholeMoveNeverLeavesTheSettingsBehind(t *testing.T) {
+	world := newWholeWorld(t)
+	settings := &sidecar.SidecarMigrationRepo{RepoId: world.repoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG, Admin: true}
+	world.proposed, world.listed = []*sidecar.SidecarMigrationRepo{settings}, [][]*sidecar.SidecarMigrationRepo{{settings}}
+	engine := world.wholeEngine(nil)
+	world.destination.reply = func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error) {
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/migrate") {
+			return storageMigrateRefusal(http.StatusForbidden, &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT})
+		}
+		return recorder.Result(), nil
+	}
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if err != nil || migration.State != sidecar.SidecarMigrationClashed || !migration.LogHandedOver || len(migration.Clashes) != 1 ||
+		migration.Clashes[0].Reason != sidecar.SidecarMigrationClashNoRoom {
+		t.Fatalf("settings that find no room left the move %+v: %v", migration, err)
+	}
+	if answers := migration.Clashes[0].Answers(); !slices.Equal(answers, []sidecar.SidecarMigrationResolution{sidecar.SidecarMigrationRetry}) {
+		t.Fatalf("the question on the settings offers %v", answers)
+	}
+	if _, err := engine.Resolve(world.ctx, world.migrationId, world.repoId, sidecar.SidecarMigrationSkip, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageClashChoice) {
+		t.Fatalf("leaving the settings behind: %v", err)
+	}
+	if held, err := engine.Get(world.migrationId); err != nil || held.State != sidecar.SidecarMigrationClashed || held.Repos[0].Finished() || world.switched != 0 {
+		t.Fatalf("a refused answer left the move %+v: %v", held, err)
+	}
+	world.destination.reply = nil
+	migration, err = engine.Resolve(world.ctx, world.migrationId, world.repoId, sidecar.SidecarMigrationRetry, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
 }
 
 // A store that moved away comes back whole into the tombstone it left (§11.13.1's again row), once its frees are done:

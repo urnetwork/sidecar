@@ -527,6 +527,35 @@ func TestUrStorageMigratePausesAndResumes(t *testing.T) {
 	}
 }
 
+// A move an error stopped is asked about by the wizard, with why, and goes on after a yes; resume takes it too.
+func TestUrStorageMigrateTriesAFailedMoveAgain(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	failed := scene.migration(sidecar.SidecarMigrationFailed, false, "copied", "")
+	failed.Error = "the disk takes no more"
+	migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{failed}}}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, _, tty, _ := newTestMigrateUrCli(daemon.socketPath, "n")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate"}); code != urExitOk || len(migrations.actsTaken()) != 0 ||
+		!strings.Contains(tty.written.String(), "the disk takes no more") {
+		t.Fatalf("a no: exit %d, %d acts, %q", code, len(migrations.actsTaken()), tty.written.String())
+	}
+	for i, method := range []string{sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStorageResume} {
+		migrations.acts = []*sidecar.DaemonStorageMigrateReply{{Migration: scene.migration(sidecar.SidecarMigrationDone, false, "freed", "freed")}}
+		args := []string{"ur", "storage", "migrate"}
+		if method == sidecar.DaemonMethodStorageResume {
+			args = append(args, "resume")
+		}
+		cli, _, _, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+		if code := cli.main(context.Background(), args); code != urExitOk {
+			t.Fatalf("%s: exit %d, %s", method, code, stderr.String())
+		}
+		acts := migrations.actsTaken()
+		if len(acts) != i+1 || acts[i].method != method || !acts[i].confirmed || testUrParams(t, acts[i])["migration"] != scene.migrationId.String() {
+			t.Fatalf("%s: %+v", method, acts)
+		}
+	}
+}
+
 // FS-132's CLI leg: ur storage export sends the folder absolute and plain, prints the job's progress as it changes and
 // how it ended; a refusal comes back as its code, and a failed job says it resumes.
 func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {

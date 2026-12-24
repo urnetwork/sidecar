@@ -15411,7 +15411,9 @@ inventory each repo, its size, its destination and the time it should take at th
           from QuotaLimits, which carries the hosted stored_byte_count (§20.7; QD-1581), with
           storage_overage_max on Team, or a held store's cap and disk, as its holder last reported them, read again
           while the review waits; a repo that does not fit is left out by the person, staying in its source with the
-          bar, and one the destination refuses for want of room under its copy waits as a clash, retry or skip; a migration's evs transfer debits as any evs transfer does (§20.6), its
+          bar, and one the destination refuses for want of room under its copy waits as a clash, retry or skip, the
+          config of a whole move a retry alone, since the store that goes on is not read without its settings; an answer
+          is taken only for a repo whose clash is open, and only one the clash offers; a migration's evs transfer debits as any evs transfer does (§20.6), its
           relayed traffic as relayed traffic does, and what it writes counts toward the hosted store's stored bytes
           or the held store's cap
 copy      per repo, the source's committed history in version order through the destination's migration mode, which
@@ -15442,7 +15444,11 @@ resume    each migration's state, its id and each repo's phase and cursor, lives
           destination write is create-once with equal bytes counted as done, and a rerun lists what the destination
           holds, so a kill anywhere resumes, §22.8's barriers sitting at the inventory, each object's copy,
           verification and free, and each clash's resolution; the wizard shows progress, pauses and resumes
-          (`ur storage migrate`; §18's Migrations())
+          (`ur storage migrate`; §18's Migrations()). A run an error ends is failed, says why and keeps its record: the
+          wizard asks to try again, and the person's Move or Resume goes on from the record as after a kill, a clash
+          that run left open answered first. So failed ends no migration, and a store whose log has left it is never
+          left half moved; mail repos that had left a store by then have left it for the receiver too (§15.4). The
+          record's bound is a setting, 8 MiB, about 20,000 repos
 boundary  a merged repo's history keeps its statements, chains and signatures, their auth pins in the source's log,
           and the destination takes them with no pin judged, even where a sidecar it does not admit signed them, in
           migration mode, which still checks their hash chains and the rules no right excuses, the copy staying
@@ -24546,7 +24552,7 @@ func (self *SidecarStorage) SetBackup(enabled bool, callback SidecarResultCallba
 func (self *SidecarStorage) Migrations() *SidecarMigrations
 func (self *SidecarMigrations) List(callback SidecarMigrationListCallback) // the bar's and the wizard's: each
 	// migration whose source this device holds or whose holder it drives, pending, waiting on a clash, running or
-	// paused, and each done or failed in the last 7 days; remote: storage.migrations
+	// paused, or failed until it is resumed, and each done in the last 7 days; remote: storage.migrations
 func (self *SidecarMigrations) Start(migrationId *Id, destinationId *Id, callback SidecarResultCallback) // the
 	// wizard's Move, once every clash is answered, else STORAGE_CLASH_OPEN; destinationId one of the migration's
 	// Choices where it lists them (a downgrade with no store indexer, a store indexer's removal), else nil; a device
@@ -24559,8 +24565,8 @@ func (self *SidecarMigrations) ApproveSettings(clashId *Id, itemIds *StringList,
 	// the review's answer where the clash says Review: the ReviewItems to sign, an empty list for none; remote:
 	// storage.migrate's approve, confirmed
 func (self *SidecarMigrations) Pause(migrationId *Id, callback SidecarResultCallback)  // remote: storage.pause, confirmed
-func (self *SidecarMigrations) Resume(migrationId *Id, callback SidecarResultCallback) // where it stopped; remote:
-	// storage.resume, confirmed
+func (self *SidecarMigrations) Resume(migrationId *Id, callback SidecarResultCallback) // where it stopped, by a
+	// pause, a kill or an error (failed); remote: storage.resume, confirmed
 func (self *SidecarStorage) Pairings() *SidecarPairings // a Community island's pairings with other islands of its
 	// network (owner decision 816's answer 19; D-SDK-40): each island admits the other device in its own config for
 	// reach alone, its services, bridge entries and Harness under its own policy, never its storage, once the person

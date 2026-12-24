@@ -254,9 +254,9 @@ func (self *urStorageWizard) act(ctx context.Context, method string, params any)
 	return reply.Migration, nil
 }
 
-// Whether a migration has ended.
+// Whether a migration has ended. One that failed waits to be tried again from where it stopped.
 func urStorageMigrationEnded(migration *sidecar.DaemonStorageMigration) bool {
-	return migration.State == string(sidecar.SidecarMigrationDone) || migration.State == string(sidecar.SidecarMigrationFailed)
+	return migration.State == string(sidecar.SidecarMigrationDone)
 }
 
 // The wizard: each migration not done, oldest first, until all have ended or the person stops.
@@ -302,7 +302,8 @@ func (self *urStorageWizard) walk(ctx context.Context, migration *sidecar.Daemon
 			self.printDone(migration)
 			return true, nil
 		case string(sidecar.SidecarMigrationFailed):
-			return false, fmt.Errorf("the migration failed: %s", migration.Error)
+			next, err = self.ask(ctx, fmt.Sprintf("The move stopped: %s. Try it again from where it stopped?", migration.Error), sidecar.DaemonMethodStorageMigrate,
+				&sidecar.DaemonStorageMigrateParams{Network: self.network, Migration: migration.MigrationId.String()})
 		case string(sidecar.SidecarMigrationPending):
 			next, err = self.start(ctx, migration)
 		case string(sidecar.SidecarMigrationClashed):
@@ -592,17 +593,17 @@ func (self *urStorageWizard) pauseRunning(ctx context.Context) error {
 	return nil
 }
 
-// resume: each paused migration whose review is given, going on after the person's yes.
+// resume: each paused migration whose review is given, and each an error stopped, going on after the person's yes.
 func (self *urStorageWizard) resumePaused(ctx context.Context) error {
 	migrations, err := self.list(ctx)
 	if err != nil {
 		return err
 	}
 	for _, migration := range migrations {
-		if migration.State != string(sidecar.SidecarMigrationPaused) {
+		if migration.State != string(sidecar.SidecarMigrationPaused) && migration.State != string(sidecar.SidecarMigrationFailed) {
 			continue
 		}
-		if migration.NeedsReview && !migration.Reviewed {
+		if migration.State == string(sidecar.SidecarMigrationPaused) && migration.NeedsReview && !migration.Reviewed {
 			self.cli.printf("a migration waits for the review of what moves: ur storage migrate walks it\n")
 			continue
 		}
