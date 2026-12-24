@@ -34,17 +34,7 @@ func TestMailOneAppAloneReceivesAMessage(t *testing.T) {
 				t.Fatalf("%d deposits of one mail", len(deposits))
 			}
 
-			mailbox := newMailIngestTestWorld(t)
-			mailbox.receiverId = testMailSessionReceiverId
-			mailbox.repo.deposit(mailbox.receiverId, mailbox.receiverId, testMailIngestPlaintext(t, deposits[0].message, deposits[0].trailer))
-			mailbox.ingest(mailbox.ingestor(nil))
-			if len(mailbox.messages) != 1 || len(mailbox.messagePaths()) != 1 {
-				t.Fatalf("%d messages at %q", len(mailbox.messages), mailbox.messagePaths())
-			}
-			message := mailbox.messages[0]
-			if message.ByteCount != uint64(len(sent)) || !message.ReceiverDeposit || !message.Untrusted || message.Entry.GetSubject() != "alone" {
-				t.Errorf("the message in the mailbox: %+v", message)
-			}
+			testMailIntoItsMailbox(t, deposits[0], "alone", sent)
 		})
 	}
 }
