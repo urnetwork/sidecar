@@ -246,6 +246,12 @@ type EvsClient struct {
 	witnessCursors evsWitnessCursors
 	// the local tier's mount registry, an *EvsMounts on desktop legs (evs_local_mount.go), nil in head mode
 	localTier any
+	// The write queue and the mirror cache, an *evsQueue and an *evsMirrorCache made at first use (evs_queue.go,
+	// evs_mirror_cache.go), of no type since the extension's legs link neither. The client holds its own and no table of
+	// the process does: each leads back to the client or its Sidecar, so a table would keep every closed one.
+	partsLock sync.Mutex
+	queue     any
+	cache     any
 	// each repo's sealed mirror, one per repo so its puts serialize (evs_mirror_layout.go)
 	repoIdMirrors      map[Id]*EvsMirrorStore
 	mirrorSegmentCache *evsClientSegmentCache

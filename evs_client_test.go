@@ -12,11 +12,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	"google.golang.org/protobuf/proto"
 
@@ -1178,5 +1180,31 @@ func TestEvsTransportRefusesAnEndpointBoundByAnotherClient(t *testing.T) {
 	call := &evsCall{method: http.MethodPost, path: "/push", body: &protocol.EvsPushRequest{}}
 	if err := second.client.http.callMessage(ctx, call, nil); !errors.Is(err, errEvsQueueStoreChanged) || calls != 0 {
 		t.Fatalf("another client accepted a bound endpoint: %v, %d calls", err, calls)
+	}
+}
+
+// A client that was closed and dropped is let go with its queue and its cache, both of which lead back to it: the queue
+// holds it, and the cache asks its Sidecar, which holds it too, for the cap.
+func TestEvsClosedClientIsLetGo(t *testing.T) {
+	args := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client.args
+	dropped := func() weak.Pointer[EvsClient] {
+		own := *args
+		owner := struct{ client *EvsClient }{}
+		own.CacheCap = func() (int64, error) { return owner.client.settings.CacheByteCount, nil }
+		client, err := NewEvsClient(&own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner.client = client
+		if queue, cache := client.writeQueue(), client.mirrorCache(); queue != client.writeQueue() || cache != client.mirrorCache() {
+			t.Fatal("a client's queue or cache changed between two uses")
+		}
+		client.Close()
+		return weak.Make(client)
+	}()
+	runtime.GC()
+	runtime.GC()
+	if dropped.Value() != nil {
+		t.Error("a closed client stays for the rest of the process")
 	}
 }
