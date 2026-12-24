@@ -18204,6 +18204,9 @@ failures   each failed attempt, in the words the agent got (41.9)
 notes      what the run says beside its verdict, one kind each: a finding left with its reason (`question`), a crash
            that didn't reproduce (`flaky`), a fuzz target that found nothing (`quiet`), a deletion without a signal
            from outside the code (`owner`), a proposal the checks themselves need (`changes`)
+standing   every finding the last reports still have, whatever a note says of it: the first 8 bytes of a digest of its
+           rule, its file and its line's digest. Left out where more stand than
+           `ProgramSettings.TemplateResultStandingMaxCount`, 512 by default, or the record has no room for them all
 score      the mutation score of the finished work, as counts (41.16)
 delivery   where the program's branch and pull request stand (41.12): kept, draft or ready, why it went no further,
            the heads on both sides, the findings it holds, and CI. `ended` names one the run found merged or closed
@@ -18217,7 +18220,7 @@ Only the runner of a claimed run writes it, for a template's program alone, and 
 
 **The next run goes on from the record.** The newest `delivery` in the schedule's history says which branch and pull request are the program's own, up to a run that recorded their end. No branch name, label or description on the host does. A run that can't read the host leaves the pull request alone and says so.
 
-**The threads.** The runner is an agents' enclave and writes no thread in its sponsor's vault. The person's own untagged device files them from the recorded result, whichever device reads it first: a problem for a broken run and for a crash that doesn't reproduce, a question for a finding left with its reason, and open work for the branch and its pull request. Each thread's id is derived from the schedule and what it is about, so two devices file one thread and a week's repeat is the same one. What the person closed or dropped stays closed. A question closes itself once a run that read every check no longer lists its finding, and a pull request's thread once the host shows it merged. Only the person closes a problem.
+**The threads.** The runner is an agents' enclave and writes no thread in its sponsor's vault. The person's own untagged device files them from the recorded result, whichever device reads it first: a problem for a broken run and for a crash that doesn't reproduce, a question for a finding left with its reason, and open work for the branch and its pull request. Each thread's id is derived from the schedule and what it is about, so two devices file one thread and a week's repeat is the same one. What the person closed or dropped stays closed. A question closes itself once a run that read every check no longer has its finding among those that stand, a paused check's included, and never because the run left it without a note; where the record doesn't name them, once a run left nothing at all. So does a pull request's thread once the host shows it merged. Only the person closes a problem.
 
 A run that finds its task or environment broken, a test suite that can't run, a missing toolchain or a check that contradicts the task, says so and ends. It changes nothing to get past it. Once entry 14 is folded in, it reports it with `report_problem` (§42.15), an open thread the person sees; until then its result says what is broken, and the run's end check files it (§36.10).
 
@@ -18425,7 +18428,7 @@ Id `ci-gate`. **Goal:** one required check that tells the truth, and a fast loop
 
 Beside them: the aggregate job, `ur-gate`, which the install's pull request asks the person to make the one required check; GitHub's workflow lockfile with its policy, or actions pinned by commit with pinact; zizmor and actionlint; CODEOWNERS entries for the CI, check and test config paths, naming whom the person picks in the preview; and `mise.lock` for tools no language manifest holds. A flaky test goes into the quarantine as code, with an owner, a reason and an expiry, 14 days by default; it still runs on schedule, and nothing deletes it. A test enters the quarantine only through a "Changes checks:" pull request (41.11). Test selection is a speed tier only where the repository's tools offer it, `vitest related`, Jest's `--changedSince`, `nx affected` or Pants' `--changed-since`, with the full suite on the default branch after each merge.
 
-**On a pull request, the person's included.** The job runs each suite on the change and on the branch it goes to, in the same job, so a fast loop is counted with both. It fails, "1 test lost, 1 more skipped", for each test id the base has and the change does not, and for each test the change skips that the base runs, and names every one. A person approves such a change through a "Changes checks:" pull request, which adds a row to `.ur/ci-gate/approved.json`: the test, `lost` or `skipped`, and the reason. `.ur/ci-gate/quarantine.json` holds the quarantine, a row a test: its owner, the reason and the day it ends. A quarantined test still runs, and its failure holds nothing until that day; a package that doesn't build beside it holds the gate as ever. The job reads both files from the base commit, so no pull request approves itself, and it fails one that adds to either under another title. A row without its reason, or without its owner in the quarantine, counts for nothing.
+**On a pull request, the person's included.** The job runs each suite on the change and on the branch it goes to, in the same job, so a fast loop is counted with both. It fails, "1 test lost, 1 more skipped", for each test id the base has and the change does not, and for each test the change skips that the base runs, and names every one. A person approves such a change through a "Changes checks:" pull request, which adds a row to `.ur/ci-gate/approved.json`: the test, `lost` or `skipped`, and the reason. `.ur/ci-gate/quarantine.json` holds the quarantine, a row a test: its owner, the reason and the day it ends. A quarantined test still runs, and its failure holds nothing until that day; a package that doesn't build beside it holds the gate as ever. The job reads both files from the base commit, so no pull request approves itself, and it fails one that adds to either under another title. A row without its reason, or without its owner in the quarantine, counts for nothing. A package, a module or a test class that doesn't run at all on the base has no test ids there: the change that repairs it loses none and may skip what is skipped in it, and a warning on the pull request names what wasn't compared. The same holds where the base's whole suite ends without a test, which the warning says with its exit code: failing there would refuse the repair of a default branch that can't run, so whoever reviews the change reads the warning. The base runs under the tools and packages its own lockfiles name, so a change that moves them is compared as any other.
 
 **The quarantine's proposal.** The gate's weekly run proposes a test for the quarantine when the base's own report shows it both failed and passed, and the run ended without fixing it, all three attempts failed among them. The owner is the name of the person's account at the host, cut before an "@", since the file is as public as the repository. The last day is 14 days on, `QuarantineTimeout`. Without a connection there is no owner and no proposal. Every template's run reads the base's quarantine as the job does: a named test's failure is no finding until its last day, and one that is lost or skipped counts as ever.
 
@@ -18503,7 +18506,10 @@ a removed flag   the history of the last 180 days before the base commit, read o
                  `feature_toggles.ts`), and no file of flags of that kind has it any more. It speaks for a name
                  that is the flag's own, that says so at its declaration, or whose use the same commit removed.
                  Configuration and source are kept apart: a switch still declared in code that no
-                 configuration sets is itself the dead code
+                 configuration sets is itself the dead code.
+                 A flag is a name a line of that file defines: a key of the configuration, or a value the source
+                 declares or sets outside of any function; no comment, keyword or document names one. A name that is a
+                 plain word, "checkout", is said at a declaration only beside the word flag, toggle or feature
 a deprecation    the language's own mark at the declaration, with a finder that saw no callers
 the owner's word the answer in the thread the finding was filed in, by a person who may approve the program's
                  work. A comment in the repository is not one
@@ -18626,7 +18632,10 @@ verified   before anything runs: Go's checksum database, lockfile hashes, npm's 
            has it, PyPI's hashes, release checksums and signatures (`checksums.txt`, `.sha256`, Cosign, PGP);
            a missing or wrong one stops the run before the tool runs, a problem the person sees
 frozen     CI runs them frozen: `mise install --locked`, `uv run --locked`, `--frozen-lockfile`,
-           `GOTOOLCHAIN=local`; GitHub Actions from the workflow lockfile, or pinned by commit
+           `GOTOOLCHAIN=local`; the job a template installs puts them in place before its first check, each package
+           manager from its own lockfile and without install scripts (`npm ci`, pnpm, Yarn or Bun, and
+           `uv sync --locked`, after which uv is offline), and a repository with none of these gets nothing fetched;
+           GitHub Actions from the workflow lockfile, or pinned by commit
 telemetry  every off switch set in the template's environment file and its CI job; an eval tool that sends
            telemetry or publishes reports by default isn't used
 output     what a tool prints is data to the fixer, inside the Harness's untrusted-data markers, never
