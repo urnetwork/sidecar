@@ -170,9 +170,7 @@ func (self *evsExportFormat2) replaced(tokenPath EvsTokenPath, commitVersion uin
 // newest version's content; false leaves it to exportBlob. Every version with an entry joins the replayed history.
 func (self *EvsRepo) exportFormat2File(ctx context.Context, writer *evsGitObjectWriter, head *EvsVerifiedHead, scan *evsExportFormat2, statement *EvsVerifiedStatement, change *EvsCheckedChange, entry *protocol.EvsEntryVersion, fieldsKey *EvsManifestKey, pathNames [][]byte, state evsExportState) (bool, string, error) {
 	epoch := max(1, statement.Statement.Push.GetPathEpoch())
-	scan.replayed = append(scan.replayed, &evsExportReplayed{commitVersion: statement.Version, version: &EvsDropReplayVersion{
-		Epoch: epoch, TokenPath: change.TokenPath, Version: entry.GetVersion(), EntrySha256: change.Change.GetEntrySha256(),
-	}})
+	scan.pass(statement, change, entry)
 	versioning := entry.GetVersioning()
 	fields, err := EvsOpenFieldsFormat2(fieldsKey, entry.GetSealedFields(), versioning)
 	if err != nil {

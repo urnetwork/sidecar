@@ -208,6 +208,9 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				for _, refusal := range ref.Refused {
 					lines = append(lines, fmt.Sprintf("  version %d refused: %s", refusal.Version, refusal.Reason))
 				}
+				if ref.LoginsLeftOut {
+					lines = append(lines, urEvsExportLoginsLine(ref.Logins))
+				}
 			}
 			return lines, nil
 		}),
@@ -439,4 +442,15 @@ func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part str
 		cli.printf("%s\n", line)
 	}
 	return nil
+}
+
+// An export's line for the saved logins a mailbox's version left out, count of them standing.
+func urEvsExportLoginsLine(count int) string {
+	switch count {
+	case 0:
+		return "Saved logins aren't in this export."
+	case 1:
+		return "Saved logins aren't in this export (1 left out)."
+	}
+	return fmt.Sprintf("Saved logins aren't in this export (%d left out).", count)
 }

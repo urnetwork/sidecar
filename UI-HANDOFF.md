@@ -581,7 +581,7 @@ UI direction handoff: the apps and ur.io
   |----------------------|--------------------------------------------------------------------------------------------------------------------------------|--------------------------------|
   | Categories           | One address with its inbox, category notes, and a card per site: password with history, one-time code, passkey, notes. VaultEntry becomes per site | UI-6, UI-11, UI-13; Q-UI-3, Q-UI-4 |
   | Address rotation     | A new label; the old address receives for 30 days, then burns; mail is kept                                                     | UI-6; Q-UI-33                  |
-  | Passkeys             | At launch, one per site                                                                                                        | UI-11; Q-UI-10                 |
+  | Passkeys             | At launch, one per site; on Apple's apps shown, not filled (Q-UI-10, amended 2026-12-23)                                        | UI-11; Q-UI-10                 |
   | Per-use addresses    | Unlimited on every plan, with no daily creation limit                                                                          | Q-UI-23, Q-UI-41               |
   | Groups               | Created and managed in Burner; network members only                                                                            | UI-10; Q-UI-38                 |
   | Mail tools           | Unsubscribe (RFC 8058), model spam detection, spam reports, events to the calendar; run on the indexer, or on a phone with the app open; any model the person picks, a direct one after its disclosure | UI-12; Q-UI-42 to Q-UI-44 |

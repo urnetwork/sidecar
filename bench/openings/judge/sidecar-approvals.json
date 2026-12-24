@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "approvals-2",
+      "skill": "sidecar-approvals",
+      "kind": "near_miss",
+      "request": "Put a small \"Are you sure?\" box in front of the delete button on the page, with Yes and No."
+    },
+    {
+      "id": "approvals-3",
+      "skill": "sidecar-approvals",
+      "kind": "need",
+      "request": "My phone buzzes every time you want to send the test results to qa@bluefern.example. Let those through without asking until Friday, and nothing else."
+    },
+    {
+      "id": "approvals-4",
+      "skill": "sidecar-approvals",
+      "kind": "need",
+      "request": "you asked me something on my phone a minute ago and I hit No by mistake, can I still say yes?"
+    }
+  ]
+}
