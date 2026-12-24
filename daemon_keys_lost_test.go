@@ -129,7 +129,7 @@ func TestDaemonOpensLostKeysOfARecordThatNamesNobody(t *testing.T) {
 	instance := newInstanceOn(t, backend, keyStore)
 	requireError(t, instance.Unlock(nil), ErrSidecarKeystoreLost)
 	log := NewNoopLogger()
-	started, _ := startTestKeysLostDaemon(t, record.NetworkId, newTestLostHostSidecar(instance, record.NetworkId, log), log)
+	started, _ := startTestKeysLostDaemon(t, record.NetworkId, newTestLostHostSidecar(instance, record.NetworkId, log), log, nil)
 	client := dialTestDaemon(t, started, DaemonModeControl)
 	call := func(memberId Id) error {
 		return client.Call(t.Context(), DaemonMethodKeychainRecover, &DaemonKeychainRecoverParams{
