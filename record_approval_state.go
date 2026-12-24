@@ -680,7 +680,7 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 				return false, fmt.Errorf("%w: completion requires a person's decision", ErrApprovalRefused)
 			}
 		}
-		if request.Request.GetEarlier() != nil && !approvalPersonDecided(decision) {
+		if request.Request.GetEarlier() != nil && !approvalPersonChannel(protocol.ApprovalChannel(decision.Decision.GetChannel())) {
 			return false, fmt.Errorf("%w: an act that may already have been done needs a person's decision", ErrApprovalRefused)
 		}
 		if approvalChannelUnlock(decision) {

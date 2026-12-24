@@ -16,6 +16,7 @@ import (
 	"maps"
 	"math"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1000,6 +1001,50 @@ func TestApprovalLinesOfDeviceActions(t *testing.T) {
 	got := slices.DeleteFunc(testApprovalLinesOfCompute(t, task), func(line string) bool { return strings.HasPrefix(line, "(auto.") })
 	if !slices.Equal(got, want) {
 		t.Errorf("a task for an attached session:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// What may already have been done stands before every other warning: by whom, when, how it is known, and whether it is this same act. The app
+// has words for each, and the text of ur approve says the same.
+func TestApprovalPageSaysWhatMayBeDone(t *testing.T) {
+	device, began := NewId(), time.UnixMilli(1762387200000)
+	want := map[protocol.ApprovalEarlierEvidence][2]string{
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT:   {"act_unconfirmed_similar", "act_unconfirmed"},
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN:   {"act_uncertain_similar", "act_uncertain"},
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE:        {"act_done_similar", "act_done"},
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY: {"act_offline", "act_offline"},
+	}
+	for value, name := range protocol.ApprovalEarlierEvidence_name {
+		evidence := protocol.ApprovalEarlierEvidence(value)
+		if value == 0 {
+			continue
+		}
+		for i, id := range want[evidence] {
+			if id == "" {
+				t.Fatalf("%s has no note", name)
+			}
+			earlier := &ApprovalEarlierAct{SidecarId: device, Began: began, Evidence: evidence, Same: i == 1}
+			values := []*ApprovalNoteValue{{Id: "device", Kind: "device", Text: device.String()}, {Id: "time", Kind: "time", Number: 1762387200000}}
+			if evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY {
+				earlier.Began, earlier.Same = time.Time{}, false
+				values = values[:1]
+			}
+			requested := testRecordRequest(t, buildTestAction(t, testBuildableActions()["alias_create"]).Bytes)
+			requested.Version, requested.Uses, requested.Earlier = 4, 1, earlier.proto(device)
+			requested.Risk = uint32(protocol.SidecarRisk_SIDECAR_RISK_HIGH)
+			request, err := ParseStoredApprovalRequest(testRecordStored(t, requested))
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			render := RenderApprovalRequest(request)
+			page := render.Page()
+			if len(page.Warnings) != 2 || page.Warnings[0].Id != id || !reflect.DeepEqual(page.Warnings[0].Values, values) ||
+				page.Warnings[1].Id != ApprovalNoteRequestHighRisk || !page.Worded(nil) {
+				t.Errorf("%s: %+v", name, page.Warnings)
+			} else if !strings.Contains(render.Text(), "\n"+page.Warnings[0].Text+"\n") {
+				t.Errorf("%s: the text is without %q", name, page.Warnings[0].Text)
+			}
+		}
 	}
 }
 
