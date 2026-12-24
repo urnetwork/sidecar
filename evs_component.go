@@ -182,6 +182,10 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	if runTeamRepos := self.client.args.runTeamRepos; runTeamRepos != nil {
 		go runTeamRepos(env.Ctx, self.client)
 	}
+	// the merged repos whose EvsMoved a device that is gone signed (sidecar_moved_again.go)
+	if runMovedAgain := self.client.args.runMovedAgain; runMovedAgain != nil {
+		go runMovedAgain(env.Ctx, self.client)
+	}
 	// a reconnect: the owned refs' queues held for want of an enrolled client build on this generation (DESIGN-DETAILS
 	// 8.2.8's offline row; evs_local_receive.go)
 	localTier := func() interface{ reconnected() } {
@@ -394,6 +398,21 @@ func (self *Sidecar) fileMailboxAdmin(ctx context.Context, kind bridge.SignedTyp
 	return runStatementAct(ctx, client, act, nil, kind, body)
 }
 
+// Files this device as an admin of a merged repo that lost its last one, to sign for what was moved in there: §11.13.1's
+// vouch row has it do so with nobody asked, the removal's review having said so to whoever confirmed that.
+func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+	client := self.followedConfigClient()
+	if client == nil {
+		return ErrEvsNoConfig
+	}
+	act, err := self.newAct(SidecarActUnconfirmed)
+	if err != nil {
+		return err
+	}
+	act.movedAdmin = true
+	return runStatementAct(ctx, client, act, nil, kind, body)
+}
+
 // Files the RepoCreate of a repo the island of a device that a store left starts with (DESIGN 11.13.1's move row): the
 // review of the removal said so to the person who confirmed it, and the log is this device's own. It takes no other
 // statement, and none on a store another device holds.
@@ -455,6 +474,8 @@ func runStatementAct(ctx context.Context, client *ConfigClient, act *sidecarAct,
 func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.fileAgentRepo = self.fileAgentRepo
 	args.runTeamRepos = self.runTeamRepos
+	args.runMovedAgain = self.runMovedAgain
+	args.fileMovedAdmin = self.fileMovedAdmin
 	args.PrivateCreate = self.readyPrivateRepo
 	args.QueueChanged = self.StorageChanged
 	args.QueueRepoName = func(repoId Id) string {

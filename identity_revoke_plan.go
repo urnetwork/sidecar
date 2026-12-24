@@ -44,6 +44,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,6 +89,8 @@ const (
 	DeviceRevokeKindCloudAccess  = "cloud_access"
 	DeviceRevokeKindCloudSignIn  = "cloud_sign_in"
 	DeviceRevokeKindInbox        = "inbox"
+	// A repo that loses what the device moved into it, the same effect (config_inbox_keys.go's moved rows).
+	DeviceRevokeKindMoved = "moved"
 )
 
 const deviceRevokePlanIdLabel = "urnetwork-sidecar-v1/revoke-plan"
@@ -502,6 +505,12 @@ func (self *Sidecar) previewInboxKeys(ctx context.Context, plan *DeviceRevokePla
 	}
 	items := []DeviceRevokeItem{}
 	for _, inbox := range inboxes {
+		if inbox.Moved {
+			items = append(items, DeviceRevokeItem{
+				Effect: DeviceRevokeEffectLose, Kind: DeviceRevokeKindMoved, Id: inbox.RepoId.Bytes(), Name: strings.TrimSpace(inbox.Keys + " " + inbox.Name),
+			})
+			continue
+		}
 		items = append(items, DeviceRevokeItem{
 			Effect: DeviceRevokeEffectLose, Kind: DeviceRevokeKindInbox, Id: inbox.RepoId.Bytes(), Name: inbox.Kind() + " " + inbox.Keys,
 		})
