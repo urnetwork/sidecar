@@ -376,7 +376,7 @@ func (self *Sidecar) touchOpen() bool {
 	if self.instance == nil {
 		return true
 	}
-	self.instance.touch()
+	self.instance.touchAsked()
 	state, _ := self.instance.State()
 	return state == SidecarInstanceOpen && self.lifecycleState() != SidecarStateLocked
 }

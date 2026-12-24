@@ -234,3 +234,83 @@ func TestTheWaitForTheClientEndsOffline(t *testing.T) {
 	// would wait for good
 	sidecar.AwaitResumed(context.Background())
 }
+
+// The tests' receiver has listened once.
+func awaitMailListen(t *testing.T, receivers *mailReceiverTestWorld) {
+	t.Helper()
+	for {
+		count, changed := receivers.listenCalls.Get()
+		if 0 < count {
+			return
+		}
+		select {
+		case <-changed:
+		case <-t.Context().Done():
+			t.Fatal("mail never listened")
+		}
+	}
+}
+
+// Mail is on and receiving on a phone that nobody touches. Its own reads don't prolong the idle time: after ten minutes the
+// keys are gone and its listener has ended, and the person's next touch starts it again.
+func TestAPhonesMailEndsWithTheIdleLock(t *testing.T) {
+	mail := newMailClientTestWorld(t)
+	ApplyMobileMailSettings(mail.client.settings, MailHostProfileAndroid)
+	mail.enable()
+	first, second := newMailReceiverTestWorld(t, nil), newMailReceiverTestWorld(t, nil)
+	next := make(chan *MailReceiver, 2)
+	next <- first.newReceiver(nil)
+	next <- second.newReceiver(nil)
+	mail.client.componentSeams = &mailComponentSeams{
+		mayReceive: func() bool { return true },
+		factory: func(args *mailReceiverFactoryArgs) (*MailReceiver, func(), error) {
+			if !args.YieldsToIdleLock {
+				t.Error("a phone's listener holds off the idle lock")
+			}
+			return <-next, func() {}, nil
+		},
+	}
+
+	clock, settings := newTestClock(), idleLockSettings()
+	settings.KeychainSettings.AutoLockIgnoresReads = true
+	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), settings, clock)
+	enrollTestInstanceIn(t, instance, testNetworkId)
+	awaitTimer(t, clock)
+	platform := newTestSidecarPlatform()
+	platform.connected.Set(true)
+	networkId := testNetworkId
+	sidecar := newTestRunningSidecar(t, instance, &networkId, testSidecarSettings(platform), mail.client)
+	awaitMailListen(t, first)
+
+	clock.advance(5 * time.Minute)
+	if err := instance.secrets(testNetworkId, mailComponentName).Put("read", []byte("by itself")); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(5 * time.Minute)
+	fireTimer(clock)
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked && status.IdleLocked })
+	for name, ended := range map[string]<-chan struct{}{"listener": first.listener.closed, "receiver": first.receiver.done} {
+		select {
+		case <-ended:
+		case <-t.Context().Done():
+			t.Fatalf("the %s outlived the keys", name)
+		}
+	}
+
+	if err := sidecar.Use(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitMailListen(t, second)
+}
+
+// A computer that runs ur goes on receiving. The page's Worker keeps its mail's keys too: its profile is a daemon's.
+func TestMailHoldsOffTheIdleLockButOnAPhone(t *testing.T) {
+	mail := newMailClientTestWorld(t)
+	mail.enable()
+	for profile, active := range map[MailHostProfile]bool{MailHostProfileDaemon: true, MailHostProfileAndroid: false, MailHostProfileIos: false} {
+		mail.client.settings.Profile = profile
+		if mail.client.Active() != active {
+			t.Errorf("mail on with the profile %q counts as at work: %t", profile, !active)
+		}
+	}
+}
