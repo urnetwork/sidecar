@@ -24,7 +24,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -187,12 +186,12 @@ func recordRefusedParse(logId Id, name string, text string, byteCount int64) *Re
 	if err != nil {
 		return nil
 	}
-	depositorId, ok := recordRefusedIdParse(parts[1])
-	if !ok {
+	depositorId, err := ParseId(parts[1])
+	if err != nil {
 		return nil
 	}
-	entryId, ok := recordRefusedIdParse(parts[2])
-	if !ok {
+	entryId, err := ParseId(parts[2])
+	if err != nil {
 		return nil
 	}
 	return &RecordRefusedEntry{
