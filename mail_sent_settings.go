@@ -125,6 +125,9 @@ type MailSentWebSettings struct {
 	Timeout time.Duration
 	// The longest a load lasts, after which what has not come is not waited for: 60 s.
 	Duration time.Duration
+	// The longest a load waits for the next picture to be asked for: 10 s. A page asks for one as the one before comes, so
+	// past it nobody looks at the message any more, and the exit is let go.
+	IdleTimeout time.Duration
 	// The most pictures asked for at once: 4, so what is held of them stays under 20 MiB beside the one being written
 	// anew.
 	AtOnceMaxCount int
@@ -141,6 +144,7 @@ func DefaultMailSentWebSettings() *MailSentWebSettings {
 	return &MailSentWebSettings{
 		Timeout:          15 * time.Second,
 		Duration:         60 * time.Second,
+		IdleTimeout:      10 * time.Second,
 		AtOnceMaxCount:   4,
 		RedirectMaxCount: 3,
 		MaxByteCount:     20 * 1024 * 1024,
@@ -150,5 +154,5 @@ func DefaultMailSentWebSettings() *MailSentWebSettings {
 
 // Whether every value is in range.
 func (self *MailSentWebSettings) valid() bool {
-	return 0 < self.Timeout && 0 < self.Duration && 0 < self.AtOnceMaxCount && 0 < self.RedirectMaxCount && 0 < self.MaxByteCount && 0 < self.LoadMaxCount
+	return 0 < self.Timeout && 0 < self.Duration && 0 < self.IdleTimeout && 0 < self.AtOnceMaxCount && 0 < self.RedirectMaxCount && 0 < self.MaxByteCount && 0 < self.LoadMaxCount
 }

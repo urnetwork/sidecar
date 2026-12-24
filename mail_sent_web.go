@@ -6,9 +6,10 @@
 //	asked     LoadSentPictures begins one load of one message, and ReadLoadedPicture gives its pictures by their numbers.
 //	          Neither remembers that it was asked, and neither is behind an agent's call: a program names no picture
 //	address   read from the message here, so no app and no paired device can name one
-//	way       the network's exit, as a fetch leaves (MailClient.unsubscribeEgress; fetch_egress.go), one for the whole
-//	          load: a sender's server sees the exit's address. Where there is none, ErrMailSentPicturesOff, and nothing
-//	          falls back to a direct connection. For a paired device the receiver asks, by its exit
+//	way       the network's exit (MailClient.picturesEgress; fetch_egress.go), one for the whole load: a sender's server
+//	          sees the exit's address. Where there is none, and on an enclave whose way out is direct,
+//	          ErrMailSentPicturesOff: nothing leaves by a direct connection. For a paired device the receiver asks, by
+//	          its exit
 //	hosts     looked up by the exit, and every address checked before the request and again after each redirect: this
 //	          device's own, a private network's and the network's are refused
 //	https     alone. An http address is asked by https, as browsers ask for a picture on a secure page, so whoever
@@ -16,7 +17,8 @@
 //	tells     the address itself, which can say to its sender that this message was opened, and when. No cookie, no
 //	          referrer, no language and no name of this app go with it
 //	bounds    MailSentWebSettings': a few at once, a few redirects, a time for each and for them all, and the bytes of them
-//	          all. A load ends once each picture was answered, at its time, or as the client's mailbox changes
+//	          all. A load ends once each picture was answered, at its time, once nobody asks for the next one, or as the
+//	          client's mailbox changes
 //	bytes     a stranger's: each is written anew as one inside a message is (mail_sent_picture.go), and kept nowhere here
 //
 // Nothing here logs an address or a host, and no error names one. Safe for concurrent use.
@@ -34,6 +36,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -70,6 +73,9 @@ type mailSentLoad struct {
 	// the pictures nobody has yet, by number, and how many have no answer yet
 	addresses map[int]string
 	pending   int
+	// the pictures asked for now; with none, idle ends the load
+	readCount int
+	idle      *time.Timer
 }
 
 // Begins to load the message's pictures from the web, which the person asked for, and answers what ReadLoadedPicture
@@ -101,7 +107,7 @@ func (self *MailClient) LoadSentPictures(ctx context.Context, ref MailMessageRef
 	if len(addresses) == 0 {
 		return Id{}, errMailSentPictureAbsent
 	}
-	fetcher, open, err := self.unsubscribeEgress()
+	fetcher, open, err := self.picturesEgress()
 	if err != nil {
 		return Id{}, ErrMailSentPicturesOff
 	}
@@ -129,6 +135,7 @@ func (self *MailClient) LoadSentPictures(ctx context.Context, ref MailMessageRef
 		load.transport.CloseIdleConnections()
 		session.Close()
 	})
+	load.idle = time.AfterFunc(settings.Web.IdleTimeout, load.endIdle)
 	self.keepSentLoad(load)
 	return load.id, nil
 }
@@ -213,8 +220,34 @@ func (self *mailSentLoad) end() {
 	self.cancel()
 }
 
+// Ends a load that nobody asks a picture of.
+func (self *mailSentLoad) endIdle() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.readCount == 0 {
+		self.end()
+	}
+}
+
+// Notes that a picture is asked for, and gives what notes its end.
+func (self *mailSentLoad) enter() func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.readCount += 1
+	self.idle.Stop()
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.readCount -= 1
+		if self.readCount == 0 && self.ctx.Err() == nil {
+			self.idle.Reset(self.settings.IdleTimeout)
+		}
+	}
+}
+
 // The picture of that number as copyOf writes it.
 func (self *mailSentLoad) read(ctx context.Context, number int, copyOf func(ctx context.Context, data []byte) (*MailSentImage, error)) (*MailSentImage, error) {
+	defer self.enter()()
 	address, ok := self.take(number)
 	if !ok {
 		return nil, errMailSentPictureAbsent

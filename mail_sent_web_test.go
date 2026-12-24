@@ -426,6 +426,69 @@ func TestMailSentWebPicturesAreBounded(t *testing.T) {
 	}
 }
 
+// Once the page is left nobody asks for the next picture, and the exit is let go long before the load's time. A picture
+// that takes longer to come does not count as nobody asking.
+func TestMailSentWebPicturesOfAPageThatIsLeft(t *testing.T) {
+	world, ref, web := newTestMailSentWebWorld(t, "https://img.example.com/held/1", "https://img.example.com/logo")
+	settings := DefaultMailSentSettings()
+	settings.Web.IdleTimeout = 100 * time.Millisecond
+	world.client.settings.Sent = settings
+	ctx := t.Context()
+	load, err := world.client.LoadSentPictures(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(5*settings.Web.IdleTimeout, func() { close(web.release) })
+	if _, err := world.client.ReadLoadedPicture(ctx, ref, load, 1); err != nil {
+		t.Errorf("a picture that took its time: %v", err)
+	}
+	select {
+	case <-web.closed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the exit is still held")
+	}
+	if _, err := world.client.ReadLoadedPicture(ctx, ref, load, 2); !errors.Is(err, errMailSentPictureUnread) {
+		t.Errorf("a load that was left: %v", err)
+	}
+	if lookups, _, requests := web.seen(); len(requests) != 1 {
+		t.Errorf("it asked %v, %v", lookups, requests)
+	}
+}
+
+// On a person's own computer in the cloud whose way out is direct, a sender would see that computer's address: the way
+// out for pictures is refused as where there is none, before a direct route is even built. An unsubscribe's stays.
+func TestMailSentWebPicturesTakeNoDirectWayOut(t *testing.T) {
+	sidecar, _, _ := newIdentityTestSidecar(t)
+	enclave := &testFetchEnclaveEgress{route: &WebFetchEnclaveRoute{Mode: WebFetchEnclaveModeDirect}}
+	remove, err := sidecar.InstallWebFetchEnclaveEgress(enclave)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	component, err := sidecarComputeComponent[fetchEnclaveComponent](sidecar, fetchEnclaveComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directs := 0
+	refused := errors.New("the direct route was asked for")
+	component.newDirect = func() (ServiceEgressDialer, error) {
+		directs += 1
+		return nil, refused
+	}
+	route := testFetchEnclavePolicyRoute()
+	if _, err := sidecar.fetchExitOpener(route)(t.Context()); SidecarEgressCodeOf(err) != SidecarEgressCodeUnavailable || errors.Is(err, refused) || directs != 0 {
+		t.Errorf("a direct way out: %v, asked for %d times", err, directs)
+	}
+	if _, err := sidecar.fetchSessionOpener(route)(t.Context()); !errors.Is(err, refused) || directs != 1 {
+		t.Errorf("an unsubscribe's way out: %v, asked for %d times", err, directs)
+	}
+	// by an exit it goes on to the Sidecar's own egress, which knows no network here
+	enclave.set(&WebFetchEnclaveRoute{Mode: WebFetchEnclaveModeAuto}, nil)
+	if _, err := sidecar.fetchExitOpener(route)(t.Context()); SidecarEgressCodeOf(err) != SidecarEgressCodeNetworkUnknown || directs != 1 {
+		t.Errorf("an enclave's exits: %v, the direct route asked for %d times", err, directs)
+	}
+}
+
 // Without a way out there are no pictures, and nothing is asked in another way.
 func TestMailSentWebPicturesNeedAWayOut(t *testing.T) {
 	world, ref, web := newTestMailSentWebWorld(t, "https://img.example.com/logo")
