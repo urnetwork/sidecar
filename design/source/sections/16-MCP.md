@@ -270,7 +270,9 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
                    the own-resource filings, and the RepoCreate of an agents or an agent repo above, are signed
                    from any mode, an outward action's only through §5.4's gate
                    (§5.8); a Team's directory and team record get their RepoCreate from the config writer's device
-                   that §7.5 names, unasked and for no tool, hook or control call (owner decision 303); CLI admin commands also need §7.8's one-command admin token; a member's revocation
+                   that §7.5 names, unasked and for no tool, hook or control call (owner decision 303);
+                   so do, on the island of a device its store left, the general repos its waiting changes go into
+                   (§11.13.1's move row); CLI admin commands also need §7.8's one-command admin token; a member's revocation
                    of another of its own devices is signed the same way and takes §5.6's presence check
                    wherever the member holds a live presence key whose KeyRegister this sidecar signed; and
                    every act that signs a statement §7.9's presence row covers, §7.10's stale revocations in
