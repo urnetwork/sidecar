@@ -22,6 +22,8 @@ type testGitHostDevice struct {
 	// how often a worktree was marked, and the run tainted for an object no history reaches
 	markCount  int
 	taintCount int
+	// the host's default branch as the last push made was told it
+	defaultRef string
 }
 
 func newTestGitHostDevice(t *testing.T, lazy bool) *testGitHostDevice {

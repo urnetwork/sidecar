@@ -27,6 +27,9 @@ import (
 var (
 	// A ref on the host isn't where the approval says: nothing was sent.
 	ErrGitHostRefMoved = errors.New("git: the branch on the host has changed since; fetch first")
+	// The push's refs stand where the approval says, and what else the host has by now makes it another push than the
+	// approved one: nothing was sent.
+	ErrGitHostPushDiffers = errors.New("git: the host has changed since the person approved the push")
 	// A branch or tag of this worktree isn't where it was when the person approved its push.
 	ErrGitHostSourceMoved = errors.New("git: the branch has changed here since the person approved the push")
 	// The push went out and the host's answer didn't arrive.

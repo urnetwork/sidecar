@@ -155,9 +155,9 @@ func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) erro
 	}
 }
 
-// Sends a push of refs once the person approved it. Each push is a card of its own. One that is word for word an earlier
+// Sends the push asked for once the person approved it. Each push is a card of its own. One that is word for word an earlier
 // one of the session, which has had its answer, says so, unless the host has it by now.
-func (self *gitHostCall) push(ctx context.Context, repository *GitRepository, made *GitHostPush, refs []gitHostPushRef) error {
+func (self *gitHostCall) push(ctx context.Context, repository *GitRepository, made *GitHostPush, ask *gitHostPushAsk) error {
 	if self.away {
 		return ErrGitHostNone
 	}
@@ -175,7 +175,7 @@ func (self *gitHostCall) push(ctx context.Context, repository *GitRepository, ma
 				return ErrGitHostRefMoved
 			}
 		}
-		answered, err := self.pushOnce(ctx, repository, &push, refs)
+		answered, err := self.pushOnce(ctx, repository, &push, ask)
 		if !answered {
 			return err
 		}
@@ -193,13 +193,13 @@ func (self *gitHostCall) pushed(push *GitHostPush) error {
 }
 
 // Asks for one push and sends it. True where the answer to exactly this one was used by an earlier call.
-func (self *gitHostCall) pushOnce(ctx context.Context, repository *GitRepository, push *GitHostPush, refs []gitHostPushRef) (bool, error) {
+func (self *gitHostCall) pushOnce(ctx context.Context, repository *GitRepository, push *GitHostPush, ask *gitHostPushAsk) (bool, error) {
 	action, err := NewGitPushAction(push)
 	if err != nil {
 		return false, err
 	}
 	effect := &gitHostPushEffect{args: &repository.host.open, push: push, makePack: func(ctx context.Context, listed *gitHostRefs) (gitHostPackWriter, error) {
-		return repository.prepareHostPush(ctx, push, refs, listed)
+		return repository.prepareHostPush(ctx, push, ask, listed)
 	}}
 	outcome, err := self.Authorize(ctx, &HarnessAuthorizeRequest{
 		Kind: SidecarActionGitPush, Action: action, PolicyRisk: SidecarRiskHigh, AgentAskedRisk: SidecarRiskHigh, Uses: 1, Effect: effect,

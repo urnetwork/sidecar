@@ -478,7 +478,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 		committer = &GitCommitter{ClientId: *clientId, Name: name}
 	}
-	outside, connectHost, pushHost := (*gitHostCall)(nil), (func(string) (*GitHostRemoteArgs, error))(nil), (func(context.Context, *GitRepository, *GitHostPush, []gitHostPushRef) error)(nil)
+	outside, connectHost, pushHost := (*gitHostCall)(nil), (func(string) (*GitHostRemoteArgs, error))(nil), (func(context.Context, *GitRepository, *GitHostPush, *gitHostPushAsk) error)(nil)
 	hosts, personOf := self.outside()
 	if hosts != nil {
 		// what a child's run publishes by itself goes to its parent's remote alone, never to an outside host

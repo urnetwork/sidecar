@@ -122,17 +122,18 @@ func gitRunHostPush(ctx context.Context, args *GitRunArgs, repository *GitReposi
 	if err != nil {
 		return err
 	}
+	ask := &gitHostPushAsk{Refs: refs, DefaultRef: listed.Head}
 	read, err := repository.host.read()
 	if err != nil {
 		return err
 	}
-	push, err := repository.makeHostPush(ctx, repository.host.name, refs, listed, read)
+	push, err := repository.makeHostPush(ctx, repository.host.name, ask, listed, read)
 	if err == nil && push == nil {
 		out.err("Everything up-to-date")
 		return repository.hostPushed(ctx, refs, pushArgs.SetUpstream)
 	}
 	if err == nil {
-		err = args.pushHost(ctx, repository, push, refs)
+		err = args.pushHost(ctx, repository, push, ask)
 	}
 	reason, hint := "", ""
 	refused := &GitHostRefusedError{}
@@ -143,6 +144,8 @@ func gitRunHostPush(ctx context.Context, args *GitRunArgs, repository *GitReposi
 		return repository.hostPushed(ctx, refs, pushArgs.SetUpstream)
 	case errors.Is(err, ErrGitHostFetchFirst), errors.Is(err, ErrGitHostRefMoved):
 		reason, hint = GitPushFetchFirst, "hint: The host has commits this worktree doesn't have. Fetch, merge them, and push again."
+	case errors.Is(err, ErrGitHostPushDiffers):
+		reason, hint = "the host changed since the approval", "hint: Something else on the host has changed since the person approved the push, so nothing was sent. Push again to ask about it as it is now. There is nothing to fetch or merge first."
 	case errors.Is(err, ErrGitHostNotForward):
 		reason, hint = GitPushNonFastForward, "hint: This push would replace commits on the host. Merge them first, or push with --force and the person sees what it replaces."
 	case errors.Is(err, ErrGitHostSourceMoved):

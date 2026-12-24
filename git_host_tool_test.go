@@ -262,6 +262,32 @@ func TestGitToolOutsideHostChangedAfterTheApproval(t *testing.T) {
 	}
 }
 
+// A new branch's card is made against the host's default branch. Where that moves while the card is up, nothing is sent,
+// and the agent hears what helps: to push again, since there is nothing to fetch.
+func TestGitToolOutsideHostDefaultMovedAfterTheApproval(t *testing.T) {
+	world, person, source := newTestGitHostTool(t)
+	hosted := filepath.Join(person.world.server.root, "acme/app.git")
+	world.git("clone", "git@code.example:acme/app.git")
+	world.write("app/README.md", "two\n")
+	world.git("-C", "app", "commit", "-am", "Second")
+	person.onCard = func() {
+		source.write(".github/workflows/build.yml", "on: push\n")
+		source.commit("Theirs")
+		gitStock(t, hosted, "fetch", "-q", source.dir, "main:main")
+	}
+	text, details := world.git("-C", "app", "push", "origin", "main:mine")
+	if details.ExitCode != 1 || !strings.Contains(text, "the host changed since the approval") || !strings.Contains(text, "Push again") || strings.Contains(text, "Fetch, merge") {
+		t.Errorf("%s", text)
+	}
+	if refs := gitStock(t, hosted, "for-each-ref", "--format=%(refname)"); refs != "refs/heads/main\n" {
+		t.Errorf("%q", refs)
+	}
+	person.onCard = nil
+	if text, details := world.git("-C", "app", "push", "origin", "main:mine"); details.ExitCode != 0 || len(person.cards) != 2 {
+		t.Errorf("%s\n%q", text, person.cards)
+	}
+}
+
 // Each push has an answer of its own: after one that was cut off, and where the host lost what it had taken, the same
 // push asks again and says so. Nothing is ever said to be pushed by an earlier answer.
 func TestGitToolOutsideHostEachPushAsks(t *testing.T) {

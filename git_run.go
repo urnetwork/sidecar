@@ -48,7 +48,7 @@ type GitRunArgs struct {
 	// What reaches a repository on an outside host by the address given (git_host_remote.go); nil reaches none.
 	connectHost func(address string) (*GitHostRemoteArgs, error)
 	// Sends a push to an outside host once the person approved it; its error says what became of it.
-	pushHost func(ctx context.Context, repository *GitRepository, push *GitHostPush, refs []gitHostPushRef) error
+	pushHost func(ctx context.Context, repository *GitRepository, push *GitHostPush, ask *gitHostPushAsk) error
 	// The directories worktree add, list and remove may reach; nil refuses them.
 	Worktrees *GitWorktreeDirectories
 	// Makes a new repo for init where the policy lets this agent; nil refuses.

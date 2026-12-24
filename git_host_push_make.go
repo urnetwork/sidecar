@@ -11,8 +11,10 @@
 //	             on the host at the clone is there, and never read back to be sent
 //	approved     the approval is of every commit, the listed and the counted. Before it's sent, the push is made once
 //	             more from the worktree's refs and the host's list as they are by then: any difference sends nothing
-//	runs         the files that tell a host what to run, where they changed from what the branch had, or from what a
-//	             new branch stands on
+//	runs         the files that tell a host what to run, of a branch and of a tag, which runs those of its own commit.
+//	             They are held against the commit a ref stood on, and for a new ref against the host's default branch.
+//	             Where that isn't here, against each commit of the host's the new ones stand on, and a file that
+//	             differs from any of them is said: one too many is no harm, and one too few is
 
 package sidecar
 
@@ -48,25 +50,35 @@ type gitHostPushRef struct {
 	Force bool
 }
 
+// What an agent asked to push.
+type gitHostPushAsk struct {
+	Refs []gitHostPushRef
+	// The host's default branch as its fetching program listed it, "" for none: the program that takes a push never
+	// names one, and the push made again before it's sent needs the same.
+	DefaultRef string
+}
+
 // A push's making.
 type gitHostPushMaker struct {
 	repository *GitRepository
 	settings   *GitHostSettings
 	source     *gitPushSource
-	// the commits of the host's refs that are here
-	listed []EvsGitOid
+	defaultRef string
+	// the commits of the host's refs that are here, and its default branch's where it is
+	listed        []EvsGitOid
+	defaultCommit *EvsGitOid
 }
 
-// The push of refs against what the host listed, nil where the host has it all already. read names the outside
+// The push asked for, against what the host listed, nil where the host has it all already. read names the outside
 // repositories the session has opened.
-func (self *GitRepository) makeHostPush(ctx context.Context, name string, refs []gitHostPushRef, listed *gitHostRefs, read []string) (*GitHostPush, error) {
-	maker := &gitHostPushMaker{repository: self, settings: self.host.open.Settings, source: newGitPushSource(self.objects)}
+func (self *GitRepository) makeHostPush(ctx context.Context, name string, ask *gitHostPushAsk, listed *gitHostRefs, read []string) (*GitHostPush, error) {
+	maker := &gitHostPushMaker{repository: self, settings: self.host.open.Settings, source: newGitPushSource(self.objects), defaultRef: ask.DefaultRef}
 	if err := maker.see(ctx, listed); err != nil {
 		return nil, err
 	}
 	push := &GitHostPush{Repository: name, AlsoRead: gitHostAlsoRead(read, name)}
 	runs := []string{}
-	for _, ref := range refs {
+	for _, ref := range ask.Refs {
 		old := listed.Oid(ref.Ref)
 		if gitOidEqual(old, ref.Source) {
 			continue
@@ -104,6 +116,9 @@ func (self *gitHostPushMaker) see(ctx context.Context, listed *gitHostRefs) erro
 		}
 		if !slices.Contains(self.listed, commit) {
 			self.listed = append(self.listed, commit)
+		}
+		if ref.Name == self.defaultRef {
+			self.defaultCommit = &commit
 		}
 	}
 	return nil
@@ -186,15 +201,34 @@ func (self *gitHostPushMaker) update(ctx context.Context, ref gitHostPushRef, ol
 		_, message, _ := strings.Cut(string(content), "\n\n")
 		update.Commits = append(update.Commits, GitHostCommit{Oid: oid.String(), Subject: gitHostLine(message, self.settings.PushLineByteCount)})
 	}
-	if !branch {
-		return update, nil, nil
+	changed := []string{}
+	for _, base := range self.runBases(oldCommit, bounds) {
+		differ, err := self.runs(ctx, base, *newCommit)
+		if err != nil {
+			return nil, nil, err
+		}
+		changed = append(changed, differ...)
 	}
-	before := oldCommit
-	if before == nil && 0 < len(bounds) {
-		before = &bounds[0]
+	return update, changed, nil
+}
+
+// The commits a ref's files are held against to say what the host will run (the file header's runs), nil for none:
+// old is where the ref stood, bounds what a new one's commits stand on.
+func (self *gitHostPushMaker) runBases(old *EvsGitOid, bounds []EvsGitOid) []*EvsGitOid {
+	if old != nil {
+		return []*EvsGitOid{old}
 	}
-	changed, err := self.runs(ctx, before, *newCommit)
-	return update, changed, err
+	if self.defaultCommit != nil {
+		return []*EvsGitOid{self.defaultCommit}
+	}
+	if len(bounds) == 0 {
+		return []*EvsGitOid{nil}
+	}
+	bases := []*EvsGitOid{}
+	for at := range bounds {
+		bases = append(bases, &bounds[at])
+	}
+	return bases
 }
 
 // The files that tell a host what to run and differ between two commits, none for the first.
@@ -267,10 +301,11 @@ func (self *gitHostPushMaker) runs(ctx context.Context, before *EvsGitOid, after
 	return changed, walk("", oldTree, newTree)
 }
 
-// Answers what writes the pack of an approved push of refs, where the worktree's refs still stand where they stood, and
-// the push made from what the host lists now is the approved one, word for word.
-func (self *GitRepository) prepareHostPush(ctx context.Context, push *GitHostPush, refs []gitHostPushRef, listed *gitHostRefs) (gitHostPackWriter, error) {
-	for _, ref := range refs {
+// Answers what writes the pack of an approved push, where the worktree's refs still stand where they stood, and the push
+// made from what the host lists now is the approved one, word for word. ErrGitHostRefMoved where a ref of the push
+// stands elsewhere on the host, ErrGitHostPushDiffers where something else there makes it another push.
+func (self *GitRepository) prepareHostPush(ctx context.Context, push *GitHostPush, ask *gitHostPushAsk, listed *gitHostRefs) (gitHostPackWriter, error) {
+	for _, ref := range ask.Refs {
 		if ref.Local == "" {
 			continue
 		}
@@ -282,7 +317,7 @@ func (self *GitRepository) prepareHostPush(ctx context.Context, push *GitHostPus
 			return nil, ErrGitHostSourceMoved
 		}
 	}
-	made, err := self.makeHostPush(ctx, push.Repository, refs, listed, push.AlsoRead)
+	made, err := self.makeHostPush(ctx, push.Repository, ask, listed, push.AlsoRead)
 	if errors.Is(err, ErrGitHostFetchFirst) || err == nil && made == nil {
 		return nil, ErrGitHostRefMoved
 	}
@@ -295,7 +330,7 @@ func (self *GitRepository) prepareHostPush(ctx context.Context, push *GitHostPus
 		return nil, err
 	}
 	if current, err := programActionCanonical(made); err != nil || !bytes.Equal(current, approved) {
-		return nil, errors.Join(ErrGitHostRefMoved, err)
+		return nil, errors.Join(ErrGitHostPushDiffers, err)
 	}
 	return func(ctx context.Context, out io.Writer) error { return self.writeHostPack(ctx, push, listed, out) }, nil
 }
