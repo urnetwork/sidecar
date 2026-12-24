@@ -6,7 +6,8 @@
 //	       names; a network's hold and the turn-on queue a scan of each metadata cluster
 //	scan   one page of a cluster's repo/ objects: each repo of the hold's network, or each at format 2 for the
 //	       turn-on, gets its run, and the next page its own scan
-//	repo   one repo's pass on its cluster: HoldEndPass or TurnOnPass
+//	repo   one repo's pass on its cluster: HoldEndPass or TurnOnPass; what it left for readers in flight gets another
+//	       over the same window, once their allowance is over
 //
 // Every run is once-keyed by what it covers, so a start asked twice, or a scan rerun after a crash, queues each repo's
 // pass once while it is pending. A pass that cannot finish (ErrSweepRetry, a store that did not answer) returns its
@@ -275,9 +276,22 @@ func RunSweepTask(ctx context.Context, host *sidecar.ServiceHost, deps *SweepDep
 		}
 		result.Swept, err = sweep.HoldEndPass(ctx, parsed.clusterId, repoId, time.UnixMilli(parsed.placeMs), endTime)
 	} else {
-		result.Swept, err = sweep.TurnOnPass(ctx, parsed.clusterId, repoId, time.Time{})
+		if parsed.endMs == 0 {
+			parsed.endMs = sweep.clock.Now().UnixMilli()
+		}
+		result.Swept, err = sweep.turnOnPass(ctx, parsed.clusterId, repoId, time.Time{}, time.UnixMilli(parsed.endMs))
 	}
-	return result, err
+	if err != nil || result.Swept.ReadableUntil.IsZero() {
+		return result, err
+	}
+	// The same window again, so the passes end: what is replaced from now on is its own commit's purge's.
+	request := parsed.request()
+	request.RunAt = result.Swept.ReadableUntil
+	if err := host.Tasks.Schedule(ctx, request); err != nil {
+		return result, err
+	}
+	result.QueuedCount += 1
+	return result, nil
 }
 
 // One page of the cluster's repo/ objects: each repo the pass covers gets its run, and a next page its scan.

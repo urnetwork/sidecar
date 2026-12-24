@@ -27,7 +27,9 @@
 // evacuated): at a hold's end, those whose minute falls from 26 h before its placement to its end, deleting what the
 // hold kept (HoldEndPass); and when the purge turns on from observe, those since the repo's migration, deleting what
 // observe mode kept (TurnOnPass). Both need SettlePassed and delete with the header, as the sweep does; taskworker
-// runs them as evs.sweep jobs (sweep_task.go).
+// runs them as evs.sweep jobs (sweep_task.go). Neither takes what a reader in flight may still read: a version replaced
+// under the readers' allowance ago, by the time the read route answers it `collected` from (read_collected.go), stays,
+// and the result says until when, for the job to pass once more.
 //
 // The deletes series names the pass that judged each candidate (QD-855): pass="evacuation" for evacuation's sweep of
 // a record before its batch goes (SweepList), "hold_end" and "turn_on" for the two passes. What observe mode keeps
@@ -151,6 +153,8 @@ type SweepResult struct {
 	RecordCount int
 	// marked lists recomputed
 	RecomputedCount int
+	// When the last of the versions a pass left for readers leaves their allowance (read_collected.go's T). Zero for none.
+	ReadableUntil time.Time
 }
 
 func (self *SweepResult) add(other *SweepResult) {
@@ -163,6 +167,9 @@ func (self *SweepResult) add(other *SweepResult) {
 	self.FreedByteCount += other.FreedByteCount
 	self.RecordCount += other.RecordCount
 	self.RecomputedCount += other.RecomputedCount
+	if self.ReadableUntil.Before(other.ReadableUntil) {
+		self.ReadableUntil = other.ReadableUntil
+	}
 }
 
 // See the file header.
@@ -534,7 +541,12 @@ func (self *Sweep) HoldEndPass(ctx context.Context, clusterId string, repoId sid
 // format 2, each record's list swept, deleting what observe mode kept. A zero migrationTime takes every flagged
 // version, which only format 2 sets. Its DELETEs count under pass="turn_on", which §19.8's turn-on row looks for.
 func (self *Sweep) TurnOnPass(ctx context.Context, clusterId string, repoId sidecar.Id, migrationTime time.Time) (*SweepResult, error) {
-	return self.pass(ctx, clusterId, repoId, migrationTime, self.clock.Now(), versionlessSweepPassTurnOn)
+	return self.turnOnPass(ctx, clusterId, repoId, migrationTime, self.clock.Now())
+}
+
+// TurnOnPass over what was replaced through a time.
+func (self *Sweep) turnOnPass(ctx context.Context, clusterId string, repoId sidecar.Id, migrationTime time.Time, through time.Time) (*SweepResult, error) {
+	return self.pass(ctx, clusterId, repoId, migrationTime, through, versionlessSweepPassTurnOn)
 }
 
 // The batch minute of at, minute 0 for a time before the Unix epoch, such as the zero time.
@@ -633,6 +645,12 @@ func (self *Sweep) pass(ctx context.Context, clusterId string, repoId sidecar.Id
 				continue
 			}
 			if minute := entry.Place.GetMinute(); minute < fromMinute || toMinute < minute {
+				continue
+			}
+			if until := collectedFrom(entry.Place, self.evsSettings.ReadCollectedAfter); self.clock.Now().Before(until) {
+				if result.ReadableUntil.Before(until) {
+					result.ReadableUntil = until
+				}
 				continue
 			}
 			// the version's push or seal record, which alone lists its candidates: a seal's over every part, a part's
