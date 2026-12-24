@@ -139,6 +139,23 @@ func EvsHeadWindowFirstVersion(head *protocol.EvsHead) uint64 {
 	return head.GetVersion() + 1 - uint64(len(head.GetWindow())/sidecar.EvsWindowEntryByteCount)
 }
 
+// The change counts of the versions past the head's horizon that its window holds, oldest first; nil for a window that
+// does not decode.
+func evsHeadUnfoldedChangeCounts(head *protocol.EvsHead) []uint16 {
+	window, err := EvsHeadWindow(head)
+	if err != nil {
+		return nil
+	}
+	if unfoldedCount := head.GetVersion() - min(head.GetVersion(), head.GetFoldedThrough()); unfoldedCount < uint64(len(window)) {
+		window = window[uint64(len(window))-unfoldedCount:]
+	}
+	changeCounts := make([]uint16, 0, len(window))
+	for _, entry := range window {
+		changeCounts = append(changeCounts, uint16(entry.ChangeCount()))
+	}
+	return changeCounts
+}
+
 // A copy of a head to build the next write on.
 func CloneEvsHead(head *protocol.EvsHead) *protocol.EvsHead {
 	if head == nil {

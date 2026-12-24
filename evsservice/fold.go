@@ -144,7 +144,9 @@ type foldRefState struct {
 	// Whether runPageAhead runs for the ref, and the SHA-256 of the page it last wrote, nil for none.
 	pagingAhead bool
 	aheadPage   *[sha256.Size]byte
-	// the versions it holds unfolded, as its cluster's sum counts them
+	// the changes of each version up to seenVersion that it holds unfolded, oldest first
+	unfoldedChangeCounts []uint16
+	// their sum, as its cluster's sum counts them
 	unfoldedCount uint64
 	// not in the map, FoldRefStateCount keeping none, so no sum counts it
 	unkept bool
@@ -173,7 +175,7 @@ type Folder struct {
 
 	stateLock sync.Mutex
 	refStates map[foldRef]*foldRefState
-	// by cluster, the versions its refs' states hold unfolded, which the backlog declared to the budget prices
+	// by cluster, the changes its refs' states hold unfolded, which the backlog declared to the budget prices
 	clusterUnfoldedCounts map[string]uint64
 	// background folds finished, for a test to wait on before it reads what they wrote
 	backgroundCount *sidecar.MonitorValue[int]
@@ -296,8 +298,9 @@ func (self *Folder) finished(ref foldRef, clusterId string, epoch uint64, from u
 	state.foldedThrough = through
 }
 
-// Recounts the versions the ref's state holds unfolded into its cluster's sum: its newest committed version past
-// the horizon its last commit carried, or past this process's folds where they reach it.
+// Recounts the changes the ref's state holds unfolded into its cluster's sum: those of its versions up to the newest
+// committed one, past the horizon its last commit carried, or past this process's folds where they reach it. A version
+// counts at least one, and one whose changes the state does not hold counts one.
 func (self *Folder) countUnfoldedWithLock(state *foldRefState) {
 	if state.unkept {
 		return
@@ -309,6 +312,14 @@ func (self *Folder) countUnfoldedWithLock(state *foldRefState) {
 	unfoldedCount := uint64(0)
 	if horizon < state.seenVersion {
 		unfoldedCount = state.seenVersion - horizon
+		if unfoldedCount < uint64(len(state.unfoldedChangeCounts)) {
+			state.unfoldedChangeCounts = state.unfoldedChangeCounts[uint64(len(state.unfoldedChangeCounts))-unfoldedCount:]
+		}
+		for _, changeCount := range state.unfoldedChangeCounts {
+			unfoldedCount += uint64(max(1, changeCount)) - 1
+		}
+	} else {
+		state.unfoldedChangeCounts = nil
 	}
 	self.clusterUnfoldedCounts[state.clusterId] -= state.unfoldedCount
 	self.clusterUnfoldedCounts[state.clusterId] += unfoldedCount
@@ -1283,12 +1294,16 @@ func (self *RecordPushSource) pushAt(ctx context.Context, version uint64, entry 
 func (self *Folder) NoteCommit(clusterId string, repoId sidecar.Id, refId sidecar.Id, committed *protocol.EvsHead) {
 	ref := foldRef{repoId: repoId, refId: refId}
 	now := self.clock.Now()
+	changeCounts := evsHeadUnfoldedChangeCounts(committed)
 	trigger := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		state := self.refStateWithLock(ref, clusterId)
-		state.seenVersion = max(state.seenVersion, committed.GetVersion())
+		if state.seenVersion < committed.GetVersion() {
+			state.seenVersion = committed.GetVersion()
+			state.unfoldedChangeCounts = changeCounts
+		}
 		state.seenFoldedThrough = max(state.seenFoldedThrough, committed.GetFoldedThrough())
 		self.countUnfoldedWithLock(state)
 		if state.stopIdle != nil {
@@ -1399,7 +1414,8 @@ func (self *Folder) runBackgroundFold(ref foldRef, clusterId string, rank sideca
 }
 
 // Declares to the budget the folds the cluster's refs owe this process, in priced bytes: one entry overwrite a
-// version not yet folded, an estimate the wallet clamps against (§11.13's wallet row; plan-EVSB-nvb-fields).
+// change not yet folded, an estimate the wallet clamps against (§11.13's wallet row; plan-EVSB-nvb-fields). A push
+// pays for its folds by its changes, so an estimate by versions would let the credit of a push of many paths lapse.
 func (self *Folder) declareBacklog(clusterId string) {
 	var unfoldedCount uint64
 	func() {
