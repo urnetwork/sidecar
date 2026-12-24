@@ -108,22 +108,46 @@ func TestHarnessWorkspaceWatchPassesItsOwnWritesOver(t *testing.T) {
 	if err := workspace.rescanNames("."); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]bool{
-		"a.md": false, "repo": false, "gone.md": false, "repo/.git/index": false, "repo/.git": true,
-	} {
-		if changed := workspace.changedOutside(name); changed != want {
-			t.Errorf("%s changed outside: %t, want %t", name, changed, want)
+	for name, want := range map[string]string{"a.md": "", "repo": "", "gone.md": "", "repo/.git": "."} {
+		if dir := workspace.changedOutside([]string{name}, false); dir != want {
+			t.Errorf("%s has %q scanned, want %q", name, dir, want)
 		}
 	}
 	if err := workspace.root.WriteFile("a.md", []byte("another program's"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := workspace.root.WriteFile("b.md", []byte("new"), 0600); err != nil {
+	if err := workspace.root.WriteFile("repo/b.md", []byte("new"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"a.md", "b.md"} {
-		if !workspace.changedOutside(name) {
-			t.Errorf("%s was changed by another program and starts no scan", name)
+	for _, step := range []struct {
+		names []string
+		all   bool
+		want  string
+	}{
+		{names: []string{"a.md"}, want: "."}, {names: []string{"repo/b.md", "gone.md"}, want: "repo"},
+		{names: []string{"repo/b.md", "a.md"}, want: "."}, {all: true, want: "."},
+	} {
+		if dir := workspace.changedOutside(step.names, step.all); dir != step.want {
+			t.Errorf("%v, all %t, has %q scanned, want %q", step.names, step.all, dir, step.want)
 		}
+	}
+
+	// git's own files are nobody's event, and more names than are kept stand for everything
+	events := &harnessWorkspaceEvents{limit: 2, pending: make(chan struct{}, 1)}
+	events.changed("repo/.git/index")
+	if len(events.pending) != 0 {
+		t.Error("git's own file asks for a scan")
+	}
+	events.changed("one")
+	events.changed("one")
+	events.changed("two")
+	if names, all := events.take(); len(names) != 2 || all || len(events.pending) != 0 {
+		t.Errorf("two names were taken as %v, all %t", names, all)
+	}
+	for _, name := range []string{"one", "two", "three"} {
+		events.changed(name)
+	}
+	if names, all := events.take(); len(names) != 0 || !all {
+		t.Errorf("three names past the bound were taken as %v, all %t", names, all)
 	}
 }

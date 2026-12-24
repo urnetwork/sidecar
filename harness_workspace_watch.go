@@ -10,9 +10,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -50,19 +53,14 @@ func (self *harnessWorkspace) followFiles(watch func(string, func(string)) (func
 		return
 	}
 	settings := DefaultFileFindSettings()
-	batch := &fileFolderBatch{pending: make(chan struct{}, 1)}
-	changed := func(name string) {
-		if name == "" || self.changedOutside(name) {
-			batch.changed(name)
-		}
-	}
+	events := &harnessWorkspaceEvents{limit: settings.ChangedNameCount, pending: make(chan struct{}, 1)}
 	var stop func()
 	if native != nil && store != nil {
 		key := sha256.Sum256([]byte(folder))
-		stop, _, _ = native(store, hex.EncodeToString(key[:]), folder, settings, changed)
+		stop, _, _ = native(store, hex.EncodeToString(key[:]), folder, settings, events.changed)
 	}
 	if stop == nil && watch != nil {
-		stop, _ = watch(folder, changed)
+		stop, _ = watch(folder, events.changed)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -87,13 +85,15 @@ func (self *harnessWorkspace) followFiles(watch func(string, func(string)) (func
 				return
 			case <-repair:
 				repair = nil
-			case <-batch.pending:
+			case <-events.pending:
 				select {
 				case <-ctx.Done():
 					return
 				case <-clock.After(settings.FolderRefreshDelay):
 				}
-				dir = batch.take()
+				if dir = self.changedOutside(events.take()); dir == "" {
+					continue
+				}
 			}
 			// a file gone as the scan met it, or a folder gone whole, leaves the wider scan to say what stands; one that
 			// fails too waits for the event of what it met, or for the next repair
@@ -104,16 +104,67 @@ func (self *harnessWorkspace) followFiles(watch func(string, func(string)) (func
 	}()
 }
 
-// Whether the file at name is not as the index has it: a change the Harness did not make, or has not published yet. What
-// git keeps in its own folder is no name of the index's, and a new repository's folder changes the ignore rules.
-func (self *harnessWorkspace) changedOutside(name string) bool {
-	if !indexNameAllowed(name) {
-		return strings.EqualFold(path.Base(name), ".git")
+// The names the host reported since the last scan: all of them where it dropped some, or named more than limit.
+type harnessWorkspaceEvents struct {
+	limit   int
+	pending chan struct{}
+
+	stateLock sync.Mutex
+	names     map[string]bool
+	all       bool
+}
+
+// One event of the host's, by the name relative to the workspace, empty where it dropped some. What git keeps in its own
+// folder is no name of the index's, and a new repository's folder changes the ignore rules.
+func (self *harnessWorkspaceEvents) changed(name string) {
+	if name != "" && !indexNameAllowed(name) && !strings.EqualFold(path.Base(name), ".git") {
+		return
 	}
-	row := self.names.row(name)
-	info, err := self.root.Lstat(harnessWorkspaceHostName(name))
-	if err != nil {
-		return row != nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.names == nil {
+		self.names = map[string]bool{}
 	}
-	return !row.unchanged(info)
+	self.names[name] = true
+	if name == "" || self.limit < len(self.names) {
+		self.all, self.names = true, nil
+	}
+	select {
+	case self.pending <- struct{}{}:
+	default:
+	}
+}
+
+// What was reported, and whether that is only part of what changed. A report from here on is the next scan's.
+func (self *harnessWorkspaceEvents) take() (names []string, all bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	names, all = slices.Collect(maps.Keys(self.names)), self.all
+	self.names, self.all = nil, false
+	select {
+	case <-self.pending:
+	default:
+	}
+	return names, all
+}
+
+// The folder that holds every name that is not as the index has it, empty where each is: the Harness's own writes were
+// published by the time their events are looked at, and need no scan.
+func (self *harnessWorkspace) changedOutside(names []string, all bool) string {
+	if all {
+		return "."
+	}
+	batch := &fileFolderBatch{pending: make(chan struct{}, 1)}
+	for _, name := range names {
+		row := self.names.row(name)
+		info, err := self.root.Lstat(harnessWorkspaceHostName(name))
+		if err != nil && row == nil || err == nil && row.unchanged(info) {
+			continue
+		}
+		batch.changed(name)
+	}
+	if batch.directory == "" {
+		return ""
+	}
+	return batch.take()
 }
