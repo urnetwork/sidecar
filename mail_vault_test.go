@@ -23,6 +23,7 @@ import (
 // One version of a path in the test store: the slot its chain's key sits in, or a removal.
 type mailVaultTestVersion struct {
 	version uint64
+	pushId  Id
 	slotId  Id
 	removed bool
 }
@@ -36,6 +37,11 @@ type mailVaultTestStore struct {
 	*mailTestStore
 	chainLength int
 	slotless    bool
+	// the most keys an ERASE of a portion takes, and the most versions a page of History lists
+	portionKeyCount int
+	pageCount       int
+	// evs reads nothing below this version, 0 for none
+	withheldBelow uint64
 
 	vaultLock   sync.Mutex
 	versions    map[string][]*mailVaultTestVersion
@@ -44,6 +50,8 @@ type mailVaultTestStore struct {
 	erasures    []*EvsErasure
 	// runs once, with no lock held, before the next removal checks its version
 	beforeRemove func()
+	// runs with no lock held before each ERASE, which its error loses
+	beforeErase func(args *EvsEraseArgs) error
 	// the next removal fails with this, once, after its check: a crash between the ERASE and the removal
 	failRemove   error
 	tamperReads  int
@@ -54,11 +62,12 @@ type mailVaultTestStore struct {
 
 func newMailVaultTestStore() *mailVaultTestStore {
 	return &mailVaultTestStore{
-		mailTestStore: newMailTestStore(),
-		chainLength:   4,
-		versions:      map[string][]*mailVaultTestVersion{},
-		chainCounts:   map[string]int{},
-		heldSlotIds:   map[Id]bool{},
+		mailTestStore:   newMailTestStore(),
+		chainLength:     4,
+		portionKeyCount: 256,
+		versions:        map[string][]*mailVaultTestVersion{},
+		chainCounts:     map[string]int{},
+		heldSlotIds:     map[Id]bool{},
 	}
 }
 
@@ -97,7 +106,7 @@ func (self *mailVaultTestStore) Write(ctx context.Context, writes []*mailStoreWr
 	for index, write := range writes {
 		self.writtenPaths = append(self.writtenPaths, write.Path)
 		pathVersions := self.versions[write.Path]
-		version := &mailVaultTestVersion{version: versions[index]}
+		version := &mailVaultTestVersion{version: versions[index], pushId: NewId()}
 		switch {
 		case self.slotless:
 		case 0 < len(pathVersions) && !pathVersions[len(pathVersions)-1].removed && self.chainCounts[write.Path] < self.chainLength:
@@ -113,6 +122,50 @@ func (self *mailVaultTestStore) Write(ctx context.Context, writes []*mailStoreWr
 	return versions, nil
 }
 
+func (self *mailVaultTestStore) ErasePortion() (int, int) {
+	return self.portionKeyCount, 1000
+}
+
+// A page of Versions as History cuts it: each list is whole, and goes on below its last where the page is short of it.
+func (self *mailVaultTestStore) History(ctx context.Context, path string, args *EvsReadArgs) (*EvsHistory, error) {
+	versions, err := self.Versions(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	func() {
+		self.vaultLock.Lock()
+		defer self.vaultLock.Unlock()
+		self.pageCount += 1
+	}()
+	history, err := testMailHistoryPage(path, versions, args)
+	if err == nil && self.withheldBelow != 0 && history.Versions[len(history.Versions)-1].Version <= self.withheldBelow {
+		history.Whole, history.BelowUnknown, history.next = false, true, nil
+	}
+	return history, err
+}
+
+// The page args asks of versions, all of path's, newest first.
+func testMailHistoryPage(path string, versions []*EvsHistoryVersion, args *EvsReadArgs) (*EvsHistory, error) {
+	first := args.Version
+	if args.After != nil {
+		first = args.After.next.version
+	}
+	if first != 0 {
+		at := slices.IndexFunc(versions, func(version *EvsHistoryVersion) bool { return version.Version == first })
+		if at < 0 {
+			return nil, ErrEvsPathAbsent
+		}
+		versions = versions[at:]
+	}
+	history := &EvsHistory{Path: path, Versions: versions, Whole: true}
+	if count := args.VersionCount; 0 < count && count < len(versions) {
+		history.Versions, history.Whole = versions[:count], false
+		history.next = &evsHistoryStep{version: versions[count].Version}
+	}
+	return history, nil
+}
+
+// Every retained version of path, newest first.
 func (self *mailVaultTestStore) Versions(ctx context.Context, path string) ([]*EvsHistoryVersion, error) {
 	self.vaultLock.Lock()
 	defer self.vaultLock.Unlock()
@@ -123,7 +176,10 @@ func (self *mailVaultTestStore) Versions(ctx context.Context, path string) ([]*E
 	history := []*EvsHistoryVersion{}
 	for index := len(pathVersions) - 1; 0 <= index; index -= 1 {
 		version := pathVersions[index]
-		entry := &EvsHistoryVersion{Version: version.version, Removed: version.removed, State: "kept", SlotIds: []Id{}}
+		entry := &EvsHistoryVersion{
+			Version: version.version, PushId: version.pushId, Removed: version.removed, State: "kept", SlotIds: []Id{},
+			Created: !version.removed && (index == 0 || pathVersions[index-1].removed),
+		}
 		if !version.removed && !self.slotless {
 			entry.SlotIds = []Id{version.slotId}
 		}
@@ -162,13 +218,18 @@ func (self *mailVaultTestStore) Remove(ctx context.Context, path string, ifVersi
 		defer self.mailTestStore.stateLock.Unlock()
 		delete(self.mailTestStore.files, path)
 	}()
-	self.versions[path] = append(self.versions[path], &mailVaultTestVersion{version: ifVersion + 1, removed: true})
+	self.versions[path] = append(self.versions[path], &mailVaultTestVersion{version: ifVersion + 1, pushId: NewId(), removed: true})
 	return nil
 }
 
 func (self *mailVaultTestStore) Erase(ctx context.Context, args *EvsEraseArgs) error {
 	if len(args.Keys) == 0 {
 		return fmt.Errorf("%w: an ERASE of no key", ErrEvsWriteInvalid)
+	}
+	if self.beforeErase != nil {
+		if err := self.beforeErase(args); err != nil {
+			return err
+		}
 	}
 	self.vaultLock.Lock()
 	defer self.vaultLock.Unlock()
@@ -183,7 +244,7 @@ func (self *mailVaultTestStore) Erase(ctx context.Context, args *EvsEraseArgs) e
 	}
 	self.erasures = append(self.erasures, &EvsErasure{
 		Version: uint64(len(self.erasures) + 1), ErasureId: args.ErasureId, Complete: args.Complete,
-		Keys: slices.Clone(args.Keys), Note: bytes.Clone(args.Note),
+		Keys: slices.Clone(args.Keys), Note: bytes.Clone(args.Note), stretch: args.stretch,
 	})
 	self.erasedPaths = append(self.erasedPaths, string(args.Note))
 	return nil

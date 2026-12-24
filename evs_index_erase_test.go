@@ -228,12 +228,12 @@ func (self *testEraseEvs) versions() map[string][]*testEraseVersion {
 }
 
 // See indexEraseStore: every slot any version of each path named.
-func (self *testEraseStore) KeysOf(ctx context.Context, paths []string) ([]*EvsErasedKey, error) {
+func (self *testEraseStore) KeysOf(ctx context.Context, erasureId Id, paths []string) ([]*EvsErasedKey, int, error) {
 	self.evs.stateLock.Lock()
 	slotKeyed := self.evs.slotKeyed
 	self.evs.stateLock.Unlock()
 	if !slotKeyed {
-		return nil, nil
+		return nil, 0, nil
 	}
 	versions := self.evs.versions()
 	keys := []*EvsErasedKey{}
@@ -246,17 +246,16 @@ func (self *testEraseStore) KeysOf(ctx context.Context, paths []string) ([]*EvsE
 			}
 		}
 	}
-	return keys, nil
+	return keys, 0, nil
 }
 
 // See indexEraseStore.
-func (self *testEraseStore) Retained(ctx context.Context) (*indexRetained, error) {
+func (self *testEraseStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, error) {
 	self.evs.stateLock.Lock()
 	hold, reportCollected, incomplete := self.evs.hold, self.evs.reportCollected, self.evs.retainedIncomplete
 	self.evs.stateLock.Unlock()
-	retained := &indexRetained{complete: !incomplete}
 	if !hold && !reportCollected {
-		return retained, nil
+		return !incomplete, nil
 	}
 	for _, versions := range self.evs.versions() {
 		for _, version := range versions {
@@ -264,12 +263,14 @@ func (self *testEraseStore) Retained(ctx context.Context) (*indexRetained, error
 				continue
 			}
 			file := *version.file
-			retained.versions = append(retained.versions, &indexRetainedVersion{
+			if _, err := args.take(&indexRetainedVersion{
 				file: &file, readable: hold, replacedVersion: version.endedAt, replacedMs: version.endedMs,
-			})
+			}); err != nil {
+				return false, err
+			}
 		}
 	}
-	return retained, nil
+	return !incomplete, nil
 }
 
 // See indexEraseStore.

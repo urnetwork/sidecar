@@ -508,9 +508,9 @@ func (self *searchTestEraseStore) Read(ctx context.Context, file *indexFileVersi
 }
 
 // See indexEraseStore: every slot any version of each path named, each once; none in a general world.
-func (self *searchTestEraseStore) KeysOf(ctx context.Context, paths []string) ([]*EvsErasedKey, error) {
+func (self *searchTestEraseStore) KeysOf(ctx context.Context, erasureId Id, paths []string) ([]*EvsErasedKey, int, error) {
 	if !self.erasure.settings.SlotKeyed {
-		return []*EvsErasedKey{}, nil
+		return []*EvsErasedKey{}, 0, nil
 	}
 	history := self.erasure.history()
 	keys := []*EvsErasedKey{}
@@ -523,34 +523,41 @@ func (self *searchTestEraseStore) KeysOf(ctx context.Context, paths []string) ([
 			}
 		}
 	}
-	return keys, nil
+	return keys, 0, nil
 }
 
 // See indexEraseStore: every version beside each standing one, removed paths' included, served while held.
-func (self *searchTestEraseStore) Retained(ctx context.Context) (*indexRetained, error) {
-	retained := &indexRetained{complete: true}
+func (self *searchTestEraseStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, error) {
 	history := self.erasure.history()
-	self.erasure.stateLock.Lock()
-	defer self.erasure.stateLock.Unlock()
-	for _, versions := range history {
-		for _, version := range versions {
-			if version.endedAt == 0 {
-				continue
+	retained := []*indexRetainedVersion{}
+	func() {
+		self.erasure.stateLock.Lock()
+		defer self.erasure.stateLock.Unlock()
+		for _, versions := range history {
+			for _, version := range versions {
+				if version.endedAt == 0 {
+					continue
+				}
+				file := *version.file
+				retained = append(retained, &indexRetainedVersion{
+					file: &file, readable: self.erasure.heldWithLock(version), replacedVersion: version.endedAt,
+					replacedMs: version.endedMs,
+				})
 			}
-			file := *version.file
-			retained.versions = append(retained.versions, &indexRetainedVersion{
-				file: &file, readable: self.erasure.heldWithLock(version), replacedVersion: version.endedAt,
-				replacedMs: version.endedMs,
-			})
 		}
-	}
-	slices.SortFunc(retained.versions, func(a *indexRetainedVersion, b *indexRetainedVersion) int {
+	}()
+	slices.SortFunc(retained, func(a *indexRetainedVersion, b *indexRetainedVersion) int {
 		if a.file.path != b.file.path {
 			return bytes.Compare([]byte(a.file.path), []byte(b.file.path))
 		}
 		return int(a.file.version) - int(b.file.version)
 	})
-	return retained, nil
+	for _, version := range retained {
+		if _, err := args.take(version); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // See indexEraseStore.
@@ -791,7 +798,7 @@ func (self *SearchTestErasure) ForgeClosure(ctx context.Context, signer Id, eras
 	base := head.head.version
 	ref.stateLock.Unlock()
 	store := self.store(signer)
-	keys, err := store.KeysOf(ctx, paths)
+	keys, _, err := store.KeysOf(ctx, erasureId, paths)
 	if err != nil {
 		return err
 	}

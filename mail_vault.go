@@ -31,7 +31,9 @@
 //	          first, so a crash between leaves no version openable and only the removal to finish, which
 //	          ResumeVaultDeletions, or the delete called again, finishes from evs's erasures on any of the owner's
 //	          devices (§11.12's reconcile row); deletion needs a complete history through every earlier life
-//	          and the slots its versions name (QD-1109)
+//	          and the slots its versions name (QD-1109). An entry of more versions than one ERASE takes goes in
+//	          portions, newest first (evs_erase_versions.go): the first already ends its reading, and only the last
+//	          says complete, so a crash between leaves the erasure open and the next call goes on below it
 //	erased    an entry a committed vault ERASE names is never read again, since a version whose slot key is gone
 //	          reads as tamper; its id never takes a new entry
 //	never     no index covers vault/ (D-MAIL-16, D-EVS-43), since a mailbox's other readers may not read it, and this
@@ -40,7 +42,8 @@
 //	          reaches no answer either: every read and write answers the entry without it (mailVaultAnswerOf)
 //
 // The note an ERASE of this file carries (the caller's part of evs_erase.go's note) is the erased entry's path, one
-// per line: each path whose every key the ERASE destroys, so a reader tells a vault erasure from mail's by the path.
+// per line: each path whose keys the erasure destroys, by this ERASE or the ones after it, so a reader tells a vault
+// erasure from mail's by the path.
 //
 // mailVaultEvsStore is the store over the mailbox's EvsRepo. Its writes are mailEvsStore's (QD-721, question
 // mail-m7-06-evs-path-precondition): each path names evs's EvsPathWrite.IfVersion, the CAS from the caller's read to
@@ -149,12 +152,20 @@ type MailVaultAuthority interface {
 	Consented(sidecarId Id, memberId Id) bool
 }
 
+// A path's versions, as an eraser walks them. Implementations are safe for concurrent use.
+type mailVersionStore interface {
+	// One page of path's retained versions as EvsRepo.History gives it, newest first, a removal at the head included, each
+	// with the slots its records name: from args.Version, below args.After, or from the newest. ErrEvsPathAbsent where the
+	// path never stood.
+	History(ctx context.Context, path string, args *EvsReadArgs) (*EvsHistory, error)
+	// The most keys, and the most versions, an erasure's walk goes between two ERASEs (evs_erase_versions.go).
+	ErasePortion() (keyCount int, versionCount int)
+}
+
 // What MailVault needs of the mailbox's main ref beyond mailStore. Implementations are safe for concurrent use.
 type mailVaultStore interface {
 	mailStore
-	// Every retained version of path, newest first, a removal at the head included, each with the slots its records
-	// name; ErrEvsPathAbsent where the path never stood.
-	Versions(ctx context.Context, path string) ([]*EvsHistoryVersion, error)
+	mailVersionStore
 	// Removes path, held to the version it stands at: a *MailStoreConflictError where it stands at another,
 	// ErrEvsPathAbsent where it stands no more.
 	Remove(ctx context.Context, path string, ifVersion uint64) error
@@ -638,8 +649,8 @@ func (self *MailVault) shred(ctx context.Context, path string, erasureId Id, era
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		versions, err := self.store.Versions(ctx, path)
-		if errors.Is(err, ErrEvsPathAbsent) || (err == nil && len(versions) == 0) {
+		newest, err := self.shredKeys(ctx, path, erasureId, erased)
+		if errors.Is(err, ErrEvsPathAbsent) {
 			if erased {
 				return nil
 			}
@@ -648,42 +659,7 @@ func (self *MailVault) shred(ctx context.Context, path string, erasureId Id, era
 		if err != nil {
 			return err
 		}
-		keys := []*EvsErasedKey{}
-		for _, version := range versions {
-			if version.Removed {
-				continue
-			}
-			if len(version.SlotIds) == 0 {
-				return ErrMailVaultNotShreddable
-			}
-			for _, slotId := range version.SlotIds {
-				if !slices.ContainsFunc(keys, func(key *EvsErasedKey) bool { return key.SlotId == slotId }) {
-					keys = append(keys, &EvsErasedKey{SlotId: slotId, KeyIndex: mailVaultSlotKeyIndex})
-				}
-			}
-		}
-		newest := versions[0]
-		if len(keys) == 0 {
-			// only a removal: done when this vault's ERASE went before it, else versions no walk reached, which no
-			// erasure named and none can, so nothing claims them shredded
-			if newest.Removed && erased {
-				self.forgetEntry(path)
-				return nil
-			}
-			return ErrMailVaultNotShreddable
-		}
-		testHookBarrier("mail.vault.erase.before", "")
-		err = self.store.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: true, Note: []byte(path)})
-		testHookBarrier("mail.vault.erase.after", "")
-		if err != nil {
-			return err
-		}
 		erased = true
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.erasedPathIds[path] = erasureId
-		}()
 		if newest.Removed {
 			self.forgetEntry(path)
 			return nil
@@ -696,11 +672,78 @@ func (self *MailVault) shred(ctx context.Context, path string, erasureId Id, era
 			self.forgetEntry(path)
 			return nil
 		case mailStoreConflictOn(err, path) && attempt < self.settings.WriteRetryCount:
-			// a version written since History read: the next round names its slots too
+			// a version written since the walk began: the next round destroys its keys too
 		default:
 			return err
 		}
 	}
+}
+
+// Destroys the keys of every version of path under erasureId, newest first, and gives the path's newest version. Each
+// ERASE names the path, so no device reads the entry from the first one on, and only the last says complete. The
+// versions stand as the walk found them: one written since is the next call's.
+func (self *MailVault) shredKeys(ctx context.Context, path string, erasureId Id, erased bool) (*EvsHistoryVersion, error) {
+	walk := newMailEraseWalk(self.store, path, ErrMailVaultNotShreddable, newEvsErasedStretches(erasureId, self.sidecarId, self.store.Erasures))
+	send := func(keys []*EvsErasedKey, stretch *evsErasedStretch, complete bool) error {
+		testHookBarrier("mail.vault.erase.before", "")
+		err := self.store.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: complete, Note: []byte(path), stretch: stretch})
+		testHookBarrier("mail.vault.erase.after", "")
+		if err != nil {
+			return err
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.erasedPathIds[path] = erasureId
+		return nil
+	}
+	portions := newMailErasePortions(self.store, func(keys []*EvsErasedKey, stretch *evsErasedStretch) error { return send(keys, stretch, false) })
+	for {
+		version, err := walk.next(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if version == nil {
+			break
+		}
+		if _, err := portions.add(walk, version); err != nil {
+			return nil, err
+		}
+	}
+	if len(portions.keys) == 0 {
+		// only a removal, or versions an ERASE before took: done when this vault's ERASE went before, else versions no
+		// walk reached, which no erasure named and none can, so nothing claims them shredded
+		if 0 < walk.passedCount || walk.newest.Removed && erased {
+			return walk.newest, nil
+		}
+		return nil, ErrMailVaultNotShreddable
+	}
+	if err := send(portions.keys, walk.stretch(), true); err != nil {
+		return nil, err
+	}
+	return walk.newest, nil
+}
+
+// A walk of path's versions over store, which a version naming no slot ends with notShreddable.
+func newMailEraseWalk(store mailVersionStore, path string, notShreddable error, stretches func(ctx context.Context) ([]*evsErasedStretch, error)) *evsEraseWalk {
+	keyCount, _ := store.ErasePortion()
+	return &evsEraseWalk{
+		path: path, pageVersionCount: max(keyCount, 1), stretches: stretches,
+		read: func(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+			return store.History(ctx, path, args)
+		},
+		check: func(version *EvsHistoryVersion) error {
+			if len(version.SlotIds) == 0 {
+				return notShreddable
+			}
+			return nil
+		},
+	}
+}
+
+// The portions of an erasure over store, each sent by send.
+func newMailErasePortions(store mailVersionStore, send func(keys []*EvsErasedKey, stretch *evsErasedStretch) error) *evsErasePortions {
+	keyCount, versionCount := store.ErasePortion()
+	return &evsErasePortions{keyCount: keyCount, versionCount: versionCount, send: send}
 }
 
 // The vault's view of the erasure ref, read on from where it last read: each vault path a committed ERASE named, with
@@ -1000,9 +1043,15 @@ type mailVaultEvsStore struct {
 	*mailEvsStore
 }
 
-// The complete slot inventory for vault deletion and mail erasure, including versions below removals (QD-1109).
-func (self *mailVaultEvsStore) Versions(ctx context.Context, path string) ([]*EvsHistoryVersion, error) {
-	return self.repo.erasureVersions(ctx, self.refName, path)
+// EvsRepo.History, whose walk goes on below removals (QD-1109).
+func (self *mailVaultEvsStore) History(ctx context.Context, path string, args *EvsReadArgs) (*EvsHistory, error) {
+	args.RefName, args.Path = self.refName, path
+	return self.repo.History(ctx, args)
+}
+
+// EvsSettings' portion.
+func (self *mailVaultEvsStore) ErasePortion() (int, int) {
+	return self.repo.client.settings.ErasePortionKeyCount, self.repo.client.settings.HistoryVersionCount
 }
 
 // A removal through evs, held to ifVersion.
