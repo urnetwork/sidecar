@@ -57,6 +57,46 @@ func testApprovalsAppCall(t *testing.T, daemon *Daemon, mode string, method stri
 	return nil
 }
 
+// The app's decision over the daemon's control channel names the request its item showed: a request changed under the
+// same id between the list and the call, and a call that names none, are refused with that reason and sign nothing.
+func TestApprovalsAppMethodsNameTheRequestShown(t *testing.T) {
+	world := newTestApproverWorld(t)
+	daemon := newTestApprovalsAppDaemon(t, world)
+	shown := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+	list := func() *DaemonApprovalsAppItem {
+		reply := &DaemonApprovalsAppReply{}
+		if refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequests, &DaemonApprovalsAppParams{}, false, reply); refusal != nil {
+			t.Fatal(refusal)
+		}
+		if len(reply.Items) != 1 || reply.Items[0].RequestSha256 == "" {
+			t.Fatalf("the list: %+v", reply.Items)
+		}
+		return reply.Items[0]
+	}
+	item := list()
+	changed := world.replace(shown.ApprovalId(), testApproverDnsSet(t, "198.51.100.8"))
+	for _, params := range []any{
+		&DaemonApprovalsAppDecideParams{ApprovalId: shown.ApprovalId(), RequestSha256: item.RequestSha256, Decision: SidecarDecisionApprove},
+		&DaemonApprovalsAppDecideParams{ApprovalId: shown.ApprovalId(), Decision: SidecarDecisionApprove},
+		map[string]any{"approval_id": shown.ApprovalId(), "decision": SidecarDecisionApprove},
+	} {
+		refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequest, params, true, nil)
+		if refusal == nil || !strings.Contains(refusal.Message, ErrApprovalNotShown.Error()) {
+			t.Errorf("params %+v: %+v", params, refusal)
+		}
+	}
+	if world.decisionCount() != 0 {
+		t.Fatalf("%d decisions filed", world.decisionCount())
+	}
+	approve := &DaemonApprovalsAppDecideParams{ApprovalId: shown.ApprovalId(), RequestSha256: list().RequestSha256, Decision: SidecarDecisionApprove}
+	if refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequest, approve, true, nil); refusal != nil {
+		t.Fatal(refusal)
+	}
+	if !world.lastDecision().Binds(changed) {
+		t.Error("the app's approval binds another request")
+	}
+}
+
 // The list and the decisions as the remote-mode row gives them.
 func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 	world := newTestApproverWorld(t)
@@ -94,7 +134,7 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 	decide := func(mode string, confirmed bool, params any) *DaemonRpcError {
 		return testApprovalsAppCall(t, daemon, mode, DaemonMethodApprovalsAppRequest, params, confirmed, nil)
 	}
-	approveOther := &DaemonApprovalsAppDecideParams{ApprovalId: other.ApprovalId(), Decision: SidecarDecisionApprove}
+	approveOther := &DaemonApprovalsAppDecideParams{ApprovalId: other.ApprovalId(), RequestSha256: other.Sha256Hex(), Decision: SidecarDecisionApprove}
 	for _, call := range []struct {
 		mode      string
 		confirmed bool
@@ -105,7 +145,7 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 	}
 	for _, params := range []any{
 		map[string]any{"approval_id": other.ApprovalId(), "decision": "approve", "uses": 2},
-		&DaemonApprovalsAppDecideParams{ApprovalId: other.ApprovalId(), Decision: SidecarDecisionRevoke},
+		&DaemonApprovalsAppDecideParams{ApprovalId: other.ApprovalId(), RequestSha256: other.Sha256Hex(), Decision: SidecarDecisionRevoke},
 		&DaemonApprovalsAppDecideParams{Decision: SidecarDecisionApprove},
 	} {
 		if refusal := decide(DaemonModeControl, true, params); refusal == nil || refusal.Code != DaemonRpcFailed {
@@ -113,7 +153,7 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 		}
 	}
 	for _, decision := range []string{SidecarDecisionApprove, SidecarDecisionDeny} {
-		refusal := decide(DaemonModeControl, true, &DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: decision})
+		refusal := decide(DaemonModeControl, true, &DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), RequestSha256: own.Sha256Hex(), Decision: decision})
 		if refusal == nil || !strings.Contains(refusal.Message, ErrSidecarApprovalNotEligible.Error()) {
 			t.Errorf("the app's %s of the daemon's own request: %+v", decision, refusal)
 		}
@@ -187,7 +227,7 @@ func TestApprovalsAppMethodsApproveATemplateAsRequested(t *testing.T) {
 			}
 		}
 	}
-	approve := &DaemonApprovalsAppDecideParams{ApprovalId: templated.ApprovalId(), Decision: SidecarDecisionApprove}
+	approve := &DaemonApprovalsAppDecideParams{ApprovalId: templated.ApprovalId(), RequestSha256: templated.Sha256Hex(), Decision: SidecarDecisionApprove}
 	if refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequest, approve, true, nil); refusal != nil {
 		t.Fatal(refusal)
 	}
