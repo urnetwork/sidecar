@@ -196,32 +196,6 @@ func TestMailSentPictureRefusals(t *testing.T) {
 	}
 }
 
-// The memory a photo's decoder holds is counted from its own segments: how its parts are sampled, and whether it is
-// stored in passes.
-func TestMailSentPictureCountsAJpegsMemory(t *testing.T) {
-	frame := func(marker byte, samplings ...byte) []byte {
-		data := []byte{0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, marker, 0, byte(8 + 3*len(samplings)), 8, 0, 16, 0, 16, byte(len(samplings))}
-		for index, sampling := range samplings {
-			data = append(data, byte(index+1), sampling, 0)
-		}
-		return data
-	}
-	for name, c := range map[string]struct {
-		data []byte
-		want int64
-	}{
-		"usual photo": {frame(0xc0, 0x22, 0x11, 0x11), 1500},
-		"full color":  {frame(0xc0, 0x11, 0x11, 0x11), 3000},
-		"gray":        {frame(0xc0, 0x11), 1000},
-		"in passes":   {frame(0xc2, 0x22, 0x11, 0x11), 7500},
-		"unsaid":      {[]byte{0xff, 0xd8, 0xff, 0xda}, 4000},
-	} {
-		if count := mailSentJpegNoteOf(c.data).decodeByteCount(1000); count != c.want {
-			t.Errorf("%s: %d bytes, want %d", name, count, c.want)
-		}
-	}
-}
-
 // A picture written into an address: base64 alone, however a sender breaks it.
 func TestMailSentDataPicture(t *testing.T) {
 	encoded := base64.StdEncoding.EncodeToString([]byte("a picture's"))
@@ -252,6 +226,8 @@ func FuzzMailSentPicture(f *testing.F) {
 	f.Add(photo.Bytes())
 	f.Add([]byte("RIFF\x10\x00\x00\x00WEBPVP8L\x00\x00\x00\x00"))
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;"))
+	f.Add(testMailSentWebp(testMailSentWebpHeader(9, 9, false), append([]byte("VP8L"), testMailSentLossless(9, 9)...)))
+	f.Add(append(append([]byte{0xff, 0xd8, 0}, testMailSentFrame(0xc2, 9, 9, "RGB", 0x11, 0x22, 0x11)...), testMailSentScans(true, 9, 9, "RGB")...))
 	settings := DefaultMailSentPictureSettings()
 	settings.DecodeMaxByteCount, settings.PixelMaxCount, settings.SidePixelMaxCount = 1<<20, 32*32, 64
 	f.Fuzz(func(t *testing.T, data []byte) {

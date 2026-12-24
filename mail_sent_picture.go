@@ -6,9 +6,9 @@
 //
 //	read      PNG, JPEG, GIF and WebP, by the picture's own first bytes, whatever its sender calls it. Of a moving one the
 //	          first frame
-//	memory    what the decoder will hold is counted from the header first (mailSentDecodeByteCount), and a picture past
-//	          MailSentPictureSettings.DecodeMaxByteCount is refused unread, so a small file that says it is vast takes
-//	          nothing. One at a time on the device (MailClient.takeSentTurn)
+//	memory    the most its decoder can hold is counted first (mail_sent_picture_memory.go), and a picture past
+//	          MailSentPictureSettings.DecodeMaxByteCount is refused undecoded, so a small file that says it is vast
+//	          takes nothing. One at a time on the device (MailClient.takeSentTurn)
 //	shrink    to PixelMaxCount and SidePixelMaxCount, keeping its proportions, each pixel the average of those it stands
 //	          for; then turned as a camera's note says (EXIF's orientation), since the copy has no note
 //	paper     what a picture lets through is white, as in the mail its sender drew it for: a dark logo on nothing would be
@@ -23,7 +23,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/binary"
 	"image"
 	"image/color"
 	"image/gif"
@@ -118,30 +117,19 @@ func mailSentImageCopy(ctx context.Context, data []byte, settings *MailSentPictu
 	decodeByteCount := int64(math.MaxInt64)
 	orientation := 1
 	photo := false
-	pixels := func() int64 { return int64(config.Width) * int64(config.Height) }
+	// each side bounds a product of them, which then fits
+	const sideMaxCount = 1 << 20
+	sized := func() bool {
+		return 0 < config.Width && 0 < config.Height && config.Width <= sideMaxCount && config.Height <= sideMaxCount
+	}
 	switch {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
 		if config, err = png.DecodeConfig(reader()); err != nil {
 			return nil, err
 		}
 		decode = png.Decode
-		perPixel := int64(4)
-		switch config.ColorModel {
-		case color.GrayModel:
-			perPixel = 1
-		case color.Gray16Model:
-			perPixel = 2
-		case color.RGBA64Model, color.NRGBA64Model:
-			perPixel = 8
-		default:
-			if _, ok := config.ColorModel.(color.Palette); ok {
-				perPixel = 1
-			}
-		}
-		decodeByteCount = perPixel * pixels()
-		if len(data) < 29 || data[28] != 0 {
-			// an interlaced one holds its passes beside the picture
-			decodeByteCount *= 2
+		if sized() {
+			decodeByteCount = mailSentPngByteCount(data, config.ColorModel, int64(config.Width), int64(config.Height))
 		}
 	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
 		if config, err = jpeg.DecodeConfig(reader()); err != nil {
@@ -150,30 +138,29 @@ func mailSentImageCopy(ctx context.Context, data []byte, settings *MailSentPictu
 		decode, photo = jpeg.Decode, true
 		note := mailSentJpegNoteOf(data)
 		orientation = note.orientation
-		decodeByteCount = note.decodeByteCount(pixels())
+		if sized() {
+			decodeByteCount = note.decodeByteCount(int64(config.Width), int64(config.Height))
+		}
 	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
 		if config, err = gif.DecodeConfig(reader()); err != nil {
 			return nil, err
 		}
 		decode = gif.Decode
-		decodeByteCount = 2 * pixels()
+		if sized() {
+			decodeByteCount = mailSentGifByteCount(int64(config.Width), int64(config.Height))
+		}
 	case 12 <= len(data) && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
 		if config, err = webp.DecodeConfig(reader()); err != nil {
 			return nil, err
 		}
 		decode = webp.Decode
-		// a lossless one holds its pixels, and each step it undoes, as four bytes
-		photo = config.ColorModel == color.YCbCrModel
-		decodeByteCount = 12 * pixels()
-		if photo {
-			decodeByteCount = 3 * pixels()
+		if sized() {
+			decodeByteCount, photo = mailSentWebpByteCount(data, int64(config.Width), int64(config.Height))
 		}
 	default:
 		return nil, ErrMailSentPicture
 	}
-	// each side bounds the product, which then fits
-	const sideMaxCount = 1 << 20
-	if config.Width <= 0 || config.Height <= 0 || sideMaxCount < config.Width || sideMaxCount < config.Height || settings.DecodeMaxByteCount < decodeByteCount {
+	if settings.DecodeMaxByteCount < decodeByteCount {
 		return nil, ErrMailSentPicture
 	}
 	source, err := decode(reader())
@@ -285,101 +272,4 @@ func mailSentImageTurned(x int, y int, width int, height int, orientation int) (
 		return y, width - 1 - x
 	}
 	return x, y
-}
-
-// What a JPEG's own segments say before its pixels: how it is stored, and how a camera held it.
-type mailSentJpegNote struct {
-	progressive bool
-	// the samples of all its parts to one pixel, 3 where it says none
-	samples     float64
-	orientation int
-}
-
-// The memory its decoder holds for pixels: a byte a sample, and in a progressive one four more for each.
-func (self *mailSentJpegNote) decodeByteCount(pixelCount int64) int64 {
-	perSample := 1.0
-	if self.progressive {
-		perSample = 5
-	}
-	return int64(self.samples * perSample * float64(pixelCount))
-}
-
-// Reads the segments of data up to its pixels. What does not parse says nothing.
-func mailSentJpegNoteOf(data []byte) *mailSentJpegNote {
-	note := &mailSentJpegNote{samples: 4, orientation: 1}
-	for index := 2; index+4 <= len(data); {
-		if data[index] != 0xff {
-			return note
-		}
-		marker := data[index+1]
-		if marker == 0xff {
-			// a filling byte before a marker
-			index += 1
-			continue
-		}
-		if marker == 0xda || marker == 0xd9 {
-			return note
-		}
-		end := index + 2 + int(binary.BigEndian.Uint16(data[index+2:]))
-		if end < index+4 || len(data) < end {
-			return note
-		}
-		segment := data[index+4 : end]
-		switch {
-		case marker == 0xe1 && bytes.HasPrefix(segment, []byte("Exif\x00\x00")):
-			note.orientation = mailSentExifOrientation(segment[6:])
-		case marker == 0xc0 || marker == 0xc1 || marker == 0xc2:
-			note.progressive = marker == 0xc2
-			// precision, two sizes, the count, then each part's id, sampling and table
-			if 6 <= len(segment) && 6+3*int(segment[5]) <= len(segment) {
-				highest, total := 0, 0
-				horizontal, vertical := 0, 0
-				for part := range int(segment[5]) {
-					sampling := segment[6+3*part+1]
-					horizontal, vertical = max(horizontal, int(sampling>>4)), max(vertical, int(sampling&15))
-					total += int(sampling>>4) * int(sampling&15)
-				}
-				if highest = horizontal * vertical; 0 < highest {
-					note.samples = float64(total) / float64(highest)
-				}
-			}
-			return note
-		}
-		index = end
-	}
-	return note
-}
-
-// The orientation a camera's note gives, 1 for none (EXIF's tag 0x0112 in its first directory).
-func mailSentExifOrientation(note []byte) int {
-	if len(note) < 8 {
-		return 1
-	}
-	var order binary.ByteOrder
-	switch string(note[:4]) {
-	case "II*\x00":
-		order = binary.LittleEndian
-	case "MM\x00*":
-		order = binary.BigEndian
-	default:
-		return 1
-	}
-	offset := int64(order.Uint32(note[4:]))
-	if int64(len(note)) < offset+2 {
-		return 1
-	}
-	entries := note[offset+2:]
-	for range int(order.Uint16(note[offset:])) {
-		if len(entries) < 12 {
-			return 1
-		}
-		if order.Uint16(entries) == 0x0112 {
-			if orientation := int(order.Uint16(entries[8:])); 1 <= orientation && orientation <= 8 {
-				return orientation
-			}
-			return 1
-		}
-		entries = entries[12:]
-	}
-	return 1
 }
