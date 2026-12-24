@@ -111,7 +111,7 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 	for _, id := range testApprovalConstants(t, "approval_lines.go", "ApprovalWord") {
 		words = append(words, id)
 	}
-	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordYes: true, ApprovalWordNo: true, ApprovalWordNoEnd: true}, map[string]bool{}
+	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordYes: true, ApprovalWordNo: true, ApprovalWordNoEnd: true, ApprovalWordOtherText: true}, map[string]bool{}
 	for _, row := range canonicalActionKindRows {
 		for _, field := range testApprovalLineFields(row) {
 			key := string(field.ContainingMessage().Name()) + "." + string(field.Name())
@@ -157,7 +157,8 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 	for _, id := range lineIds {
 		// the page's own lines are of no field
 		if !used[id] && !slices.Contains([]string{ApprovalLineAgentReason, ApprovalLinePreview, ApprovalLineAnswerBy, ApprovalLineRunId, ApprovalLineAgentId,
-			ApprovalLineSubject, ApprovalLineConversation, ApprovalLineFiles, ApprovalLineFileNames, ApprovalLineFilesUnnamed}, id) {
+			ApprovalLineSubject, ApprovalLineConversation, ApprovalLineFiles, ApprovalLineFileNames, ApprovalLineFilesUnnamed,
+			ApprovalLineAnswersTo, ApprovalLineUnshown}, id) {
 			t.Errorf("no field stands under %s", id)
 		}
 	}
@@ -308,8 +309,12 @@ func testApprovalLinesOf(t *testing.T, stored *StoredCanonicalAction) []string {
 
 // The mail_send action of testBuildableActions with the preview its daemon makes of args.
 func testApprovalMailPreview(args *MailSendArgs) *protocol.CanonicalAction {
+	return testApprovalMailParts(mailSendPreviewOf(args))
+}
+
+func testApprovalMailParts(parts *mailSendPreviewParts) *protocol.CanonicalAction {
 	action := testBuildableActions()["mail_send"]
-	action.Preview = mailSendPreviewOf(args).preview(DefaultMailSendSettings().PreviewMaxByteCount)
+	action.Preview = parts.preview(DefaultMailSendSettings().PreviewMaxByteCount)
 	return action
 }
 
@@ -319,7 +324,7 @@ func TestApprovalLinesMail(t *testing.T) {
 	actions := testBuildableActions()
 	endless := testBuildableActions()["mail_tls_unauthenticated"]
 	endless.ExpiresMillis = 0
-	many := slices.Repeat([]*MailDraftFile{{Name: strings.Repeat("n", 508) + ".pdf", ByteCount: 1}}, 4)
+	many := slices.Repeat([]*MailDraftFile{{Name: strings.Repeat("n", 316) + ".pdf", ByteCount: 1}}, 4)
 	for name, each := range map[string]struct {
 		action *protocol.CanonicalAction
 		want   []string
@@ -339,6 +344,10 @@ func TestApprovalLinesMail(t *testing.T) {
 			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "files | count 4 | size 4", "file_names outside | content " + many[0].Name,
 				"files_unnamed | count 3"}},
+		"mail_send of a mail program": {testApprovalMailParts(&mailSendPreviewParts{subject: "Hi", answersTo: "bo@y.example", textUnshown: true, text: "Hi"}),
+			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
+				"from | content ops", "subject outside | content Hi", "answers_to outside | content bo@y.example", "unshown | word other_text",
+				"content outside | content Hi"}},
 		"mail_send of words alone": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Text: "Files: 1, 2 bytes: a.pdf"}),
 			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "content outside | content Files: 1, 2 bytes: a.pdf"}},

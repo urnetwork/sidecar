@@ -170,7 +170,7 @@ func (self *MailClient) mailSubmitAction(message BlobSource, plan *mailSendPlan)
 		Kind:       uint32(SidecarActionMail),
 		Recipients: slices.Clone(plan.recipients),
 		BodySha256: bodySha256,
-		Preview:    mailSendPreviewOfSubmitted(parsed).preview(self.sendSettings().PreviewMaxByteCount),
+		Preview:    mailSendPreviewOfSubmitted(parsed, plan.fromAddress).preview(self.sendSettings().PreviewMaxByteCount),
 		Alias:      plan.fromAddress,
 	})
 }

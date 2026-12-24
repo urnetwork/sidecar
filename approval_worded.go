@@ -111,7 +111,8 @@ var approvalWordedLines = map[string]bool{
 	ApprovalFieldAddress: true, ApprovalFieldUrl: true, ApprovalLineAgentReason: true, ApprovalLinePreview: true,
 	ApprovalLineAnswerBy: true, ApprovalLineRunId: true, ApprovalLineAgentId: true, ApprovalLineTo: true,
 	ApprovalLineFrom: true, ApprovalLineGroup: true, ApprovalLineSubject: true, ApprovalLineConversation: true,
-	ApprovalLineFiles: true, ApprovalLineFileNames: true, ApprovalLineFilesUnnamed: true, ApprovalLineMailDomain: true, ApprovalLineUntil: true,
+	ApprovalLineFiles: true, ApprovalLineFileNames: true, ApprovalLineFilesUnnamed: true, ApprovalLineAnswersTo: true, ApprovalLineUnshown: true,
+	ApprovalLineMailDomain: true, ApprovalLineUntil: true,
 	ApprovalLineContentHash: true, ApprovalLineRepositoryId: true, ApprovalLinePath: true, ApprovalLineVersion: true,
 	ApprovalLineWhy: true, ApprovalLineContent: true, ApprovalLineInput: true, ApprovalLineTool: true,
 	ApprovalLineMember: true, ApprovalLineDevice: true, ApprovalLineMode: true, ApprovalLineWhenBusy: true,
@@ -145,7 +146,7 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordInternetNone: true, ApprovalWordInternetStraight: true, ApprovalWordPerDay: true,
 	ApprovalWordPerMonth: true, ApprovalWordPerRun: true, ApprovalWordGoesOn: true, ApprovalWordCrosses: true,
 	ApprovalWordOwnData: true, ApprovalWordReaches: true, ApprovalWordMajor: true, ApprovalWordBlocker: true,
-	ApprovalWordCalendarViewers: true, ApprovalWordNobody: true, ApprovalWordNotRead: true,
+	ApprovalWordCalendarViewers: true, ApprovalWordNobody: true, ApprovalWordNotRead: true, ApprovalWordOtherText: true,
 }
 
 // The kinds of value.

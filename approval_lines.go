@@ -68,13 +68,16 @@ const (
 	ApprovalLineTo    = "to"
 	ApprovalLineFrom  = "from"
 	ApprovalLineGroup = "group"
-	// A mail's subject, the conversation it goes into, by the subject of the message it answers, and its files: how many
-	// and how large together, their names, and how many more there are than are named. Its text is content.
+	// A mail's subject, the conversation it goes into, by the subject of the message it answers, where answers to it go,
+	// and its files: how many and how large together, their names, and how many more there are than are named. Its text is
+	// content, and what of it no line shows is unshown.
 	ApprovalLineSubject      = "subject"
 	ApprovalLineConversation = "conversation"
+	ApprovalLineAnswersTo    = "answers_to"
 	ApprovalLineFiles        = "files"
 	ApprovalLineFileNames    = "file_names"
 	ApprovalLineFilesUnnamed = "files_unnamed"
+	ApprovalLineUnshown      = "unshown"
 	// The domain mail goes to.
 	ApprovalLineMailDomain = "mail_domain"
 	// When what the approval allows ends.
@@ -228,6 +231,8 @@ const (
 	ApprovalWordNobody          = "nobody"
 	// What this device has no copy of.
 	ApprovalWordNotRead = "not_read"
+	// Another version of a mail's text, as mail programs send one with its formatting
+	ApprovalWordOtherText = "other_text"
 )
 
 // How one field stands on the page.
@@ -525,6 +530,7 @@ func approvalMailLines(preview string) []*ApprovalLine {
 	}
 	content(ApprovalLineSubject, "preview.subject", parts.subject)
 	content(ApprovalLineConversation, "preview.reply", parts.reply)
+	content(ApprovalLineAnswersTo, "preview.answers_to", parts.answersTo)
 	if parts.fileCount != 0 {
 		lines = append(lines, &ApprovalLine{Id: ApprovalLineFiles, Name: "preview.files", Values: []*ApprovalNoteValue{
 			{Id: ApprovalLineFiles, Kind: ApprovalValueCount, Number: parts.fileCount},
@@ -535,6 +541,10 @@ func approvalMailLines(preview string) []*ApprovalLine {
 			lines = append(lines, approvalLineSaying(ApprovalLineFilesUnnamed, "preview.files_unnamed",
 				&ApprovalNoteValue{Id: ApprovalLineFilesUnnamed, Kind: ApprovalValueCount, Number: parts.fileUnnamedCount}))
 		}
+	}
+	if parts.textUnshown {
+		lines = append(lines, approvalLineSaying(ApprovalLineUnshown, "preview.unshown",
+			&ApprovalNoteValue{Id: ApprovalWordOtherText, Kind: ApprovalValueWord, Text: "another version of the text, which can say something else"}))
 	}
 	content(ApprovalLineContent, "preview.text", parts.text)
 	return lines

@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -55,10 +56,10 @@ func TestMailSendPreviewParts(t *testing.T) {
 	// a list with no room for every name says how many more there are, and no name can say it for them
 	many[0].Name = "a, 1 not named here: b.pdf"
 	parts := mailSendPreviewOf(&MailSendArgs{Subject: "s", Files: many})
-	if named := int64(strings.Count(parts.fileNames, ".pdf")); mailSendPreviewFilesMaxByteCount < len(parts.fileNames) || named != 4 || parts.fileUnnamedCount != 50-named {
+	if named := int64(strings.Count(parts.fileNames, ".pdf")); mailSendPreviewFilesMaxByteCount < len(parts.fileNames) || named != 3 || parts.fileUnnamedCount != 50-named {
 		t.Errorf("%d of 50 files are named, in %d bytes, and %d are not", named, len(parts.fileNames), parts.fileUnnamedCount)
 	}
-	if preview := parts.preview(maxByteCount); !strings.HasPrefix(preview, "Subject: s\nFiles: 50, 52428800 bytes, 46 not named here: a, 1 not named here: b.pdf, nnn") {
+	if preview := parts.preview(maxByteCount); !strings.HasPrefix(preview, "Subject: s\nFiles: 50, 52428800 bytes, 47 not named here: a, 1 not named here: b.pdf, nnn") {
 		t.Errorf("50 files: %q", preview[:120])
 	}
 }
@@ -99,21 +100,73 @@ func TestMailSendPreviewOfSubmitted(t *testing.T) {
 		settings *MailParseSettings
 		want     string
 	}{
-		"words alone":  {message(""), DefaultMailParseSettings(), "Subject: s\n\nt"},
-		"an answer":    {message("In-Reply-To: <2@x.example>\r\n"), DefaultMailParseSettings(), "Subject: s\nReply in the conversation: <2@x.example>\n\nt"},
-		"files":        {message("", "\r\nt", file("a.pdf"), file("b.pdf")), DefaultMailParseSettings(), "Subject: s\nFiles: 2, 10 bytes: a.pdf, b.pdf\n\nt"},
-		"past a bound": {message("", "\r\nt", file("a.pdf"), file("b.pdf")), &short, "Subject: s\nFiles: at least 1, 5 bytes: a.pdf\n\nt"},
+		"words alone": {message(""), DefaultMailParseSettings(), "Subject: s\n\nt"},
+		"an answer":   {message("In-Reply-To: <2@x.example>\r\n"), DefaultMailParseSettings(), "Subject: s\nReply in the conversation: <2@x.example>\n\nt"},
+		"files":       {message("", "\r\nt", file("a.pdf"), file("b.pdf")), DefaultMailParseSettings(), "Subject: s\nFiles: 2, 10 bytes: a.pdf, b.pdf\n\nt"},
+		"a second version of the text": {message("", "Content-Type: text/plain\r\n\r\nt", "Content-Type: text/html\r\n\r\n<p>pay here</p>"), DefaultMailParseSettings(),
+			"Subject: s\nNot shown here: another version of the text, which can say something else\n\nt"},
+		"a second text": {message("", "\r\nt", "\r\nand more"), DefaultMailParseSettings(),
+			"Subject: s\nNot shown here: another version of the text, which can say something else\n\nt"},
+		"HTML alone": {message("", "Content-Type: text/html\r\n\r\n<a href=https://y.example>x.example</a>"), DefaultMailParseSettings(),
+			"Subject: s\nNot shown here: another version of the text, which can say something else\n\nx.example"},
+		"answers to its own address": {message("Reply-To: Ann <ANN@acme.root.example>\r\n"), DefaultMailParseSettings(), "Subject: s\n\nt"},
+		"answers to another address": {message("Reply-To: \"ann@acme.root.example\" <bo@y.example>\r\n"), DefaultMailParseSettings(), "Subject: s\nAnswers go to: bo@y.example\n\nt"},
+		"answers to more than one":   {message("Reply-To: ann@acme.root.example\r\nReply-To: bo@y.example\r\n"), DefaultMailParseSettings(), "Subject: s\nAnswers go to: ann@acme.root.example, bo@y.example\n\nt"},
+		"answers to nobody can tell": {message("Reply-To: <bo@\r\n"), DefaultMailParseSettings(), "Subject: s\nAnswers go to: <bo@\n\nt"},
+		"a file without a name":      {message("", "\r\nt", "Content-Type: text/calendar\r\n\r\nx"), DefaultMailParseSettings(), "Subject: s\nFiles: 1, 1 bytes: text/calendar\n\nt"},
+		"past a bound":               {message("", "\r\nt", file("a.pdf"), file("b.pdf")), &short, "Subject: s\nFiles: at least 1, 5 bytes: a.pdf\n\nt"},
 	} {
 		parsed, err := MailParseMessage(strings.NewReader(c.message), c.settings)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if preview := mailSendPreviewOfSubmitted(parsed).preview(2048); preview != c.want {
+		if preview := mailSendPreviewOfSubmitted(parsed, "ann@acme.root.example").preview(2048); preview != c.want {
 			t.Errorf("%s: %q, cut %d", name, preview, parsed.Cut)
 		}
 	}
 	listed := &MailParsed{Subject: "s", Cut: MailParseCutAttachments, Attachments: []*protocol.MailAttachment{{Name: "a.pdf", Size: 1}}}
-	if preview := mailSendPreviewOfSubmitted(listed).preview(2048); preview != "Subject: s\nFiles: at least 1, 1 bytes: a.pdf\n\n" {
+	if preview := mailSendPreviewOfSubmitted(listed, "").preview(2048); preview != "Subject: s\nFiles: at least 1, 1 bytes: a.pdf\n\n" {
 		t.Errorf("more than is listed: %q", preview)
+	}
+}
+
+// The longest lines a message can have still leave the text some room, and none of them is cut.
+func TestMailSendPreviewLongest(t *testing.T) {
+	maxByteCount := DefaultMailSendSettings().PreviewMaxByteCount
+	parsed := &MailParsed{Subject: strings.Repeat("s", DefaultMailSendSettings().SubjectMaxByteCount), ThreadMessageId: strings.Repeat("i", 1000), TextUnshown: true,
+		ReplyTo: []string{strings.Repeat("a", 1000) + "@x.example"}, Text: strings.Repeat("t", 4096)}
+	for range mailIndexAttachmentMaxCount {
+		parsed.Attachments = append(parsed.Attachments, &protocol.MailAttachment{Name: strings.Repeat("n", 319), Size: 1 << 40})
+	}
+	built := mailSendPreviewOfSubmitted(parsed, "ann@acme.root.example")
+	read := parseMailSendPreview(built.preview(maxByteCount))
+	if read == nil {
+		t.Fatalf("%q doesn't read", built.preview(maxByteCount))
+	}
+	if len(read.text) < 100 {
+		t.Errorf("%d bytes of the text are left", len(read.text))
+	}
+	if read.text = built.text; *read != *built {
+		t.Errorf("read %+v of %+v", read, built)
+	}
+}
+
+// What a terminal prints has one line for each thing the message has, and no value makes a line of its own.
+func TestMailSendPreviewTexts(t *testing.T) {
+	args := &MailSendArgs{Subject: "Files: 9, 9 bytes: x\u202e", InReplyTo: "2@x.example", ReplySubject: "Lease", Text: "Hi\nfiles: 3",
+		Files: []*MailDraftFile{{Name: "a.pdf", ByteCount: 1}, {Name: "b.pdf", ByteCount: 2}}}
+	parts := parseMailSendPreview(mailSendPreviewOf(args).preview(2048))
+	parts.answersTo, parts.textUnshown = "bo@y.example", true
+	want := []string{"subject: Files: 9, 9 bytes: x\\u{202e}", "reply in the conversation: Lease", "answers go to: bo@y.example", "files: 2, 3 bytes",
+		"file names: a.pdf, b.pdf", "not shown here: another version of the text, which can say something else", "text, each line after a bar:", "  | Hi", "  | files: 3"}
+	if texts := parts.texts(); !slices.Equal(texts, want) {
+		t.Errorf("%q", texts)
+	}
+	if texts := parseMailSendPreview("Subject: \n\n").texts(); len(texts) != 0 {
+		t.Errorf("nothing at all: %q", texts)
+	}
+	render := &ApprovalRender{Preview: ApprovalPrintable(mailSendPreviewOf(args).preview(2048)), mailPreview: mailSendPreviewOf(args).preview(2048)}
+	if text := render.Text(); !strings.Contains(text, "\n  subject: Files: 9") || !strings.Contains(text, "\n  files: 2, 3 bytes\n") || strings.Contains(text, "preview:") {
+		t.Errorf("a terminal prints %q", text)
 	}
 }

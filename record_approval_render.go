@@ -470,7 +470,11 @@ func (self *ApprovalRender) Text() string {
 		if self.Summary != "" {
 			lines = append(lines, "  summary: "+self.Summary)
 		}
-		if self.Preview != "" {
+		if parts := parseMailSendPreview(self.mailPreview); parts != nil {
+			for _, line := range parts.texts() {
+				lines = append(lines, "  "+line)
+			}
+		} else if self.Preview != "" {
 			lines = append(lines, "  preview: "+self.Preview)
 		}
 	}
