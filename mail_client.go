@@ -288,6 +288,8 @@ type MailClient struct {
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
 	imapHints *MonitorValue[uint64]
+	// the unsubscribe requests on their way (Unsubscribing)
+	unsubscribing *MonitorValue[MailUnsubscribing]
 	// held across one registration of the mailcfg reader's Lookups on its gate, so a reader the client no longer
 	// keeps never registers after the one that replaced it (registerConfigLookups); never taken with stateLock held
 	configLookupLock sync.Mutex
@@ -362,6 +364,20 @@ type MailClient struct {
 	pairedWake any
 }
 
+// The unsubscribe requests this device sends (mail_unsubscribe.go).
+type MailUnsubscribing struct {
+	// on their way now
+	Running int
+	// ever begun by this client: one that ended between two looks is seen by it
+	Started uint64
+}
+
+// The unsubscribe requests on their way, and a channel that closes at the next change. One that waits to be tried again
+// is on no way.
+func (self *MailClient) Unsubscribing() (MailUnsubscribing, chan struct{}) {
+	return self.unsubscribing.Get()
+}
+
 // A client over args, bound to nothing yet.
 func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 	if args == nil || args.Store == nil {
@@ -379,19 +395,20 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log = NewNoopLogger()
 	}
 	return &MailClient{
-		networkId:  args.NetworkId,
-		sidecarId:  args.SidecarId,
-		store:      args.Store,
-		secrets:    args.Secrets,
-		settings:   settings,
-		clock:      clockOrReal(args.Clock),
-		log:        log,
-		imapHints:  NewMonitorValue(uint64(0)),
-		views:      map[Id]*MailView{},
-		keptReads:  newMailKeptReads(settings.AgentRead, args.Clock),
-		imapStores: map[Id]*MailImapStore{},
-		vaults:     map[Id]*MailVault{},
-		changed:    make(chan struct{}),
+		networkId:     args.NetworkId,
+		sidecarId:     args.SidecarId,
+		store:         args.Store,
+		secrets:       args.Secrets,
+		settings:      settings,
+		clock:         clockOrReal(args.Clock),
+		log:           log,
+		imapHints:     NewMonitorValue(uint64(0)),
+		unsubscribing: NewMonitorValue(MailUnsubscribing{}),
+		views:         map[Id]*MailView{},
+		keptReads:     newMailKeptReads(settings.AgentRead, args.Clock),
+		imapStores:    map[Id]*MailImapStore{},
+		vaults:        map[Id]*MailVault{},
+		changed:       make(chan struct{}),
 	}, nil
 }
 
