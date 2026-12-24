@@ -122,15 +122,12 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	if moved && reusedDigest {
 		// The public recovery encryption key can change while the Ed25519 digest stays the same. A later
 		// generation may still serve ciphertext to the earlier encryption key under this prefix.
-		if rotate.GetGeneration() > form.generation {
-			return waits("the group was turned past the form under a binding filed twice")
-		}
-		isNewest, err := self.migrationRecoveryFloorIsNewest(ctx, repoId, form)
+		shown, err := self.migrationRecoveryFloorShows(ctx, repoId, form, rotate, bindingAt)
 		if err != nil {
 			return 0, "", err
 		}
-		if !isNewest {
-			return waits("the form's generation is not the newest under a binding filed twice")
+		if !shown {
+			return waits("a generation past the form may serve another key under a binding filed twice")
 		}
 	}
 	if moved {
@@ -175,7 +172,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	receipt := fmt.Sprintf("%s/%d", identity, bindingAt)
 	draftName := gkmMigrationRecoveryDraftName(repoId, identity)
 	if moved {
-		settled, err := self.deliverMovedMigrationRecovery(ctx, repoId, form, key, args, draftName, bindingAt, reusedDigest, receipt == completed)
+		settled, err := self.deliverMovedMigrationRecovery(ctx, repoId, form, key, args, draftName, bindingAt, reusedDigest, receipt == completed, rotate)
 		if err != nil {
 			return 0, "", err
 		}
@@ -220,7 +217,7 @@ const gkmMovedRecoveryReplayHeaderByteCount = 1 + 1 + 8
 // A moved wrap can become current again after a different binding retired it. Its exact ciphertext is one
 // sealed replay record, outside the keychain. The pending-to-confirmed change is a single file replacement.
 // A second client in this process must use the same draft even while the upload's outcome is unknown.
-func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, repoId Id, form *gkmVerifiedForm, key *EvsRepoKey, args *GkmRecoveryArgs, draftName string, bindingAt uint64, reusedDigest bool, completed bool) (bool, error) {
+func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, repoId Id, form *gkmVerifiedForm, key *EvsRepoKey, args *GkmRecoveryArgs, draftName string, bindingAt uint64, reusedDigest bool, completed bool, newest *protocol.GenRotate) (bool, error) {
 	defer lockGkmRepoRecords(repoId)()
 	if err := self.records.checkForgotten(repoId); err != nil {
 		return false, err
@@ -276,8 +273,8 @@ func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, r
 			return accepted, err
 		}
 		if reusedDigest {
-			isNewest, err := self.migrationRecoveryFloorIsNewest(ctx, repoId, form)
-			if err != nil || !isNewest {
+			shown, err := self.migrationRecoveryFloorShows(ctx, repoId, form, newest, bindingAt)
+			if err != nil || !shown {
 				return false, err
 			}
 		}
@@ -299,9 +296,21 @@ func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, r
 	return true, nil
 }
 
-// A wrap can shadow the floor only after its generation wins.
-func (self *GkmGroupClient) migrationRecoveryFloorIsNewest(ctx context.Context, repoId Id, form *gkmVerifiedForm) (bool, error) {
-	later, err := self.movedLadderPage(ctx, repoId, form.groupId, form.generation)
+// Whether a recovery read at a binding filed twice opens the form's generation: a later generation's wrap answers before
+// the floor's, so none may stand past the form but newest, held here and signed at or past the binding, whose rotator
+// wrapped it to that binding's key and whose ladder opens the floor. A wrap can shadow the floor only after its
+// generation wins.
+func (self *GkmGroupClient) migrationRecoveryFloorShows(
+	ctx context.Context, repoId Id, form *gkmVerifiedForm, newest *protocol.GenRotate, bindingAt uint64,
+) (bool, error) {
+	since := form.generation
+	if since < newest.GetGeneration() {
+		if newest.GetAuth().GetVersion() < bindingAt {
+			return false, nil
+		}
+		since = newest.GetGeneration()
+	}
+	later, err := self.movedLadderPage(ctx, repoId, form.groupId, since)
 	return err == nil && len(later.GetGenerations()) == 0, err
 }
 
