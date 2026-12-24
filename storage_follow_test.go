@@ -64,9 +64,13 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 	body, _ := io.ReadAll(request.Body)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	// the device's own asks for the move and for the store's status, which no client's call is
 	if request.URL.Path == StorageStoreMigrateRoute {
-		// the device's own ask for the move, which no client's call is
 		writeStorageMigrateDriverAnswer(w, http.StatusOK, &StorageMigrateDriverAnswer{Migrations: self.migrations})
+		return
+	}
+	if strings.HasPrefix(request.URL.Path, "/evs/v1/store/") {
+		http.NotFound(w, request)
 		return
 	}
 	self.calls = append(self.calls, request.Method+" "+request.URL.Path)
@@ -308,7 +312,7 @@ func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		held, err := driver.Migrations(ctx)
+		held, err := driver.Migrations(WithHolderWait(ctx))
 		return device.noteHeldMigrations(held, err), err
 	}
 	world.left.stateLock.Lock()
@@ -332,8 +336,23 @@ func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
 	world.left.migrations = []*SidecarMigration{done}
 	world.left.stateLock.Unlock()
 	world.listen(SocketStoreAppModeMoved)
-	if held, err := list(); err != nil || len(held) != 1 || held[0].State != SidecarMigrationDone {
-		t.Fatalf("the move's end: %+v, %v", held, err)
+	// a holder that was away is redialed a second on while somebody waits
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
+	deadline := time.After(testSocketAwaitTimeout)
+	for {
+		held, err := list()
+		if err == nil && len(held) == 1 && held[0].State == SidecarMigrationDone {
+			break
+		}
+		if len(held) != 1 {
+			t.Fatalf("the move is not listed at its end: %+v, %v", held, err)
+		}
+		select {
+		case <-poll.C:
+		case <-deadline:
+			t.Fatalf("the move's end: %+v, %v", held, err)
+		}
 	}
 	if _, followed := device.storeFollowed(); followed {
 		t.Fatal("the store is followed after its move ended")

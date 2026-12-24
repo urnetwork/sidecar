@@ -215,7 +215,7 @@ func (self *StorageMigrationJobs) List(ctx context.Context, running *Sidecar) (*
 	}
 	if err == nil && driver != nil {
 		var held []*SidecarMigration
-		held, err = driver.Migrations(ctx)
+		held, err = driver.Migrations(WithHolderWait(ctx))
 		held = running.noteHeldMigrations(held, err)
 		running.NameStorageMigrations(held)
 		for _, migration := range held {
