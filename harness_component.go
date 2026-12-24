@@ -385,6 +385,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		RunReader:       &harnessSidecarRunReader{sidecar: sidecar},
 		Left:            sidecar.leftNetwork,
 		WorkspaceOwners: sidecar.workspaceOwners,
+		WorkspaceState:  sidecar.instance.workspaceDirectory(),
 		Untaken:         sources.Untaken,
 		SkillSettings:   sidecar.settings.Skill,
 		Programs:        sources.Programs,
@@ -403,9 +404,8 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if hasObserver {
 		observed.bind(harness)
 	}
-	if owners := sidecar.workspaceOwners(); !harnessLegHosted() && owners != nil && 0 < len(owners.erased) {
-		// a sign-out that a kill cut short is finished here, since no session of that network ever opens again. A phone's
-		// waits for the app to say where the folders are (Reopen)
+	if owners := sidecar.workspaceOwners(); harness.workspacesPlaced() && owners != nil && 0 < len(owners.erased) {
+		// a sign-out that a kill cut short is finished here, since no session of that network ever opens again
 		go harness.sweepWorkspacesOf(sidecar.ctx, true)
 	}
 	// Resume the desktop's registered folders even if the person never opens the review.
