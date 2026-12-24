@@ -935,11 +935,13 @@ func TestStorageMigrateWholeGoesOnPastARepoItsStoreNeverHeld(t *testing.T) {
 	test := newStorageClashTest(t)
 	unplaced := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_GENERAL, "listeners", 1)
 	placed := false
+	never := &evsTestRefusal{
+		status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
+	}
+	answer := never
 	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if !placed && strings.Contains(request.URL.Path, evsUrlId(unplaced.RepoId)) {
-			evsTestRefuse(writer, &evsTestRefusal{
-				status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
-			})
+			evsTestRefuse(writer, answer)
 			return
 		}
 		test.source.ServeHTTP(writer, request)
@@ -962,6 +964,22 @@ func TestStorageMigrateWholeGoesOnPastARepoItsStoreNeverHeld(t *testing.T) {
 	unplaced.Step = next
 	if err := run.checkUnplaced(t.Context()); err != nil || !unplaced.Finished() {
 		t.Fatalf("asked again, the store still holds nothing: %+v, %v", unplaced, err)
+	}
+	// an answer that says nothing of the repo lets no client switch: its device may have pushed there meanwhile
+	for _, silent := range []*evsTestRefusal{
+		{status: http.StatusServiceUnavailable, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE}},
+		{status: http.StatusForbidden, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}},
+	} {
+		answer = silent
+		if err := run.checkUnplaced(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || !unplaced.Unplaced || !unplaced.Finished() {
+			t.Fatalf("a store that answers %d was read as holding nothing: %+v, %v", silent.status, unplaced, err)
+		}
+	}
+	answer = &evsTestRefusal{
+		status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED},
+	}
+	if err := run.checkUnplaced(t.Context()); err != nil || !unplaced.Finished() {
+		t.Fatalf("a repo deleted there since holds up the switch: %+v, %v", unplaced, err)
 	}
 	placed = true
 	if err := run.checkUnplaced(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || unplaced.Finished() || unplaced.Unplaced || unplaced.ObjectCount == 0 {

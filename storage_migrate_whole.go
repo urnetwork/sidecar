@@ -313,7 +313,8 @@ func (self *storageMigrationRun) handOverLog(ctx context.Context) error {
 }
 
 // Asks the source again for each repo it did not hold, since its device may have reached the store after the move asked:
-// one that is there by now moves as any other, on the next run.
+// one that is there by now moves as any other, on the next run. Only the source's own word that it holds nothing of a
+// repo lets the clients switch without it.
 func (self *storageMigrationRun) checkUnplaced(ctx context.Context) error {
 	if self.source == nil {
 		return nil
@@ -324,20 +325,19 @@ func (self *storageMigrationRun) checkUnplaced(ctx context.Context) error {
 			continue
 		}
 		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
-		if storageMigrateUnkeyed(err) {
+		if err != nil {
 			empty, err := self.emptyAtSource(ctx, repo.RepoId, err)
-			if err != nil {
-				return errors.Join(errStorageMigrateRetryPending, err)
-			}
-			if empty {
+			if empty || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) {
+				// still not there or without a key, or deleted since, and so with nothing in it
 				continue
+			}
+			if err != nil {
+				// no word on what the source holds, which may be what its device pushed there meanwhile
+				return errors.Join(errStorageMigrateRetryPending, err)
 			}
 			if objectCount, byteCount, err = storageMigrateCountObjects(ctx, self.source, repo.RepoId); err != nil {
 				return errors.Join(errStorageMigrateRetryPending, err)
 			}
-		} else if err != nil {
-			// still not there, and so with nothing in it
-			continue
 		}
 		repo.Unplaced, repo.Step = false, SidecarMigrationStepInventoried
 		repo.ObjectCount, repo.ByteCount = objectCount, byteCount
