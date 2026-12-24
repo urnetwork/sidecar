@@ -23,7 +23,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
-	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
 const (
@@ -125,16 +124,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 			t.Errorf("the writer did not close: %v", err)
 		}
 	}()
-	memberId := world.networks[0].Owner().MemberId
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	world.memberVault(engines).awaitVault(writer)
 	// the fixture's sequencer takes the device's signed agent repository declarations, and its record writes directly
 	prepare := func(device *sidecar.Sidecar) {
 		t.Helper()
