@@ -189,7 +189,8 @@ func (self *EvsGitSyncEngine) followed(ctx context.Context) ([]Id, error) {
 }
 
 // Runs the engine until ctx ends (the externally driven loop): the restart steps, a replay of every followed ref, then
-// a replay of each ref a change, a push's answer or a wake names, and of every followed ref each SyncResyncInterval;
+// a replay of each ref a change, a push's answer or a wake names, and of every followed ref each SyncResyncInterval and
+// when the first key of the repo comes;
 // git gc between rounds when its thresholds pass. A replay's failure is logged and tried again at the next wake.
 func (self *EvsGitSyncEngine) Run(ctx context.Context) error {
 	if err := self.Start(ctx); err != nil {
@@ -217,6 +218,8 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 			self.Wake(refId)
 		}
 	}
+	// armed before the first look: a mount made before the device was given the repo's key replays once it is
+	keyTaken := self.firstKeyTaken()
 	wakeAll()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -226,6 +229,12 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 		case <-self.wakeup:
+		case <-keyTaken:
+			if ctx.Err() == nil {
+				keyTaken = self.firstKeyTaken()
+				wakeAll()
+				continue
+			}
 		case <-resync:
 			// a resync's timer taken as ctx ended wakes nothing
 			if ctx.Err() == nil {
