@@ -81,8 +81,9 @@ func TestAnOutwardToolsMethodsRefuseAnAgentsShell(t *testing.T) {
 	if !sidecar.DaemonMethodRefusesAgents("compute.budget.raise") {
 		t.Error("an agent's shell may raise a budget")
 	}
-	// a call outside the agent's run carries none of its marks, so it would reach models that the run may not (COMPUTE 25.10)
-	if !sidecar.DaemonMethodRefusesAgents(sidecar.DaemonMethodInferRun) {
-		t.Error("an agent's shell may ask a model outside its run")
+	// its handler refuses an agent any model but one on this device, which a text may have to stay on (COMPUTE 25.10;
+	// the root's TestDaemonInferRunGivesAnAgentLocalModelsAlone)
+	if sidecar.DaemonMethodRefusesAgents(sidecar.DaemonMethodInferRun) {
+		t.Error("an agent's shell can't ask a model on this device")
 	}
 }

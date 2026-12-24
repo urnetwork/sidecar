@@ -20,9 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/mail"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -225,28 +223,10 @@ func urMailQuoteOf(message *sidecar.MailInboxRead) string {
 
 // The text the person writes: path's, "-" naming stdin, else stdin's.
 func readUrMailText(cli *urCli, path string) (string, error) {
-	reader := cli.stdin
-	if path != "" && path != "-" {
-		file, err := os.Open(path)
-		if err != nil {
-			return "", err
-		}
-		defer file.Close()
-		reader = file
-	} else if path == "" && cli.stdinIsTerminal() {
+	if path == "" && cli.stdinIsTerminal() {
 		fmt.Fprintf(cli.stderr, "Write the message. End it with Ctrl-D on a line of its own, or with Ctrl-Z and Enter on Windows.\n")
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, urMailTextMaxByteCount+1))
-	if err != nil {
-		return "", err
-	}
-	if urMailTextMaxByteCount < len(data) {
-		return "", errUrMailTextLong
-	}
-	if !utf8.Valid(data) {
-		return "", errors.New("the text is not UTF-8")
-	}
-	return string(data), nil
+	return readUrTextInput(cli, path, urMailTextMaxByteCount, errUrMailTextLong)
 }
 
 // The address to write from where the person names none: the only one they have.
