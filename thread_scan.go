@@ -1325,11 +1325,19 @@ func (self *threadScan) commitPatchId(oid EvsGitOid) ([]byte, error) {
 func (self *threadScan) treePatchId(from *EvsGitOid, to EvsGitOid) ([]byte, error) {
 	hash := sha256.New()
 	changed := false
+	tally := &evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}
 	var walk func(prefix string, one *EvsGitOid, two *EvsGitOid) error
 	walk = func(prefix string, one *EvsGitOid, two *EvsGitOid) error {
 		if one != nil && two != nil && *one == *two {
 			return nil
 		}
+		if err := self.ctx.Err(); err != nil {
+			return err
+		}
+		if err := tally.enter(len(prefix)); err != nil {
+			return err
+		}
+		defer tally.leave()
 		entries := map[string][2]*EvsGitRawEntry{}
 		for side, tree := range []*EvsGitOid{one, two} {
 			if tree == nil {
@@ -1381,6 +1389,9 @@ func (self *threadScan) treePatchId(from *EvsGitOid, to EvsGitOid) ([]byte, erro
 				continue
 			}
 			changed = true
+			if err := tally.file(len(full)); err != nil {
+				return err
+			}
 			if err := self.filePatch(hash, full, pair[0], pair[1]); err != nil {
 				return err
 			}

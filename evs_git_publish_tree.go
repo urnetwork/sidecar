@@ -81,7 +81,13 @@ func evsGitEntryKind(entry EvsGitRawEntry) protocol.EvsEntryKind {
 // (8.2.2's kinds row), what stood below a replaced directory removed. The root takes a delta when a top-level name
 // comes, goes or changes kind; stood nil is the empty tree. It descends only where oids differ.
 func evsGitNetChange(ctx context.Context, source EvsGitObjectSource, stood *EvsGitOid, next EvsGitOid) ([]*EvsGitPathChange, error) {
-	walk := &evsGitNetWalk{ctx: ctx, source: source}
+	// a replay built both trees from the paths its pushes listed, so they hold no more than was read
+	return evsGitNetChangeWithin(ctx, source, stood, next, nil)
+}
+
+// evsGitNetChange over trees nobody listed yet, a push's own: ErrEvsGitTreeTooLarge past settings, nil for no limit.
+func evsGitNetChangeWithin(ctx context.Context, source EvsGitObjectSource, stood *EvsGitOid, next EvsGitOid, settings *EvsGitTreeSettings) ([]*EvsGitPathChange, error) {
+	walk := &evsGitNetWalk{ctx: ctx, source: source, tally: evsGitTreeTally{settings: settings}}
 	if stood != nil && *stood == next {
 		return nil, nil
 	}
@@ -93,8 +99,10 @@ func evsGitNetChange(ctx context.Context, source EvsGitObjectSource, stood *EvsG
 
 // One net change's walk.
 type evsGitNetWalk struct {
-	ctx     context.Context
-	source  EvsGitObjectSource
+	ctx    context.Context
+	source EvsGitObjectSource
+	// both trees' folders and files at the paths walked
+	tally   evsGitTreeTally
 	changes []*EvsGitPathChange
 }
 
@@ -104,6 +112,10 @@ func (self *evsGitNetWalk) directory(path string, a *EvsGitOid, b *EvsGitOid, ro
 	if err := self.ctx.Err(); err != nil {
 		return err
 	}
+	if err := self.tally.enter(len(path)); err != nil {
+		return err
+	}
+	defer self.tally.leave()
 	aEntries, err := evsGitSortedEntries(self.ctx, self.source, a)
 	if err != nil {
 		return err
@@ -178,6 +190,9 @@ func (self *evsGitNetWalk) gone(path string, entry EvsGitRawEntry) error {
 		self.changes = append(self.changes, &EvsGitPathChange{Path: path, Stood: protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY})
 		return self.directory(path, &entry.Oid, nil, false)
 	}
+	if err := self.tally.file(len(path)); err != nil {
+		return err
+	}
 	self.changes = append(self.changes, &EvsGitPathChange{Path: path, Stood: protocol.EvsEntryKind_EVS_ENTRY_FILE, StoodOid: entry.Oid})
 	return nil
 }
@@ -195,6 +210,9 @@ func (self *evsGitNetWalk) come(path string, entry EvsGitRawEntry, stood protoco
 		}
 		return nil
 	}
+	if err := self.tally.file(len(path)); err != nil {
+		return err
+	}
 	self.changes = append(self.changes, &EvsGitPathChange{
 		Path: path, Stood: stood, Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE, Mode: entry.CanonMode, Oid: entry.Oid,
 	})
@@ -211,6 +229,9 @@ func (self *evsGitNetWalk) both(path string, a EvsGitRawEntry, b EvsGitRawEntry)
 	case aDirectory && bDirectory:
 		return self.directory(path, &a.Oid, &b.Oid, false)
 	case !aDirectory && !bDirectory:
+		if err := self.tally.file(len(path)); err != nil {
+			return err
+		}
 		self.changes = append(self.changes, &EvsGitPathChange{
 			Path: path, Stood: protocol.EvsEntryKind_EVS_ENTRY_FILE, Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE,
 			Mode: b.CanonMode, Oid: b.Oid, StoodOid: a.Oid,

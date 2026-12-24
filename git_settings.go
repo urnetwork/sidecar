@@ -31,6 +31,13 @@ type GitSettings struct {
 	// §13.7's file count: the most entries a worktree's index holds, and so the most files a checkout writes:
 	// 100,000. A tree past it is refused before anything is written. Non-positive refuses every non-empty tree.
 	FileCount int
+	// The most folders inside one another a tree is read through: 2,048, stock git's core.maxTreeDepth. A deeper tree is
+	// refused before anything is written, as one past the two numbers below is.
+	TreeDepthCount int
+	// The most folders of one tree, a folder counted once for each path to it: 1,000,000, ten for each file FileCount
+	// allows. The paths of a tree's files together are held to IndexByteCount, which an index of them must fit, and so
+	// are its folders'.
+	TreeFolderCount int
 	// The largest tree, commit or tag the store reads into memory: 16 MiB, room for a directory of the 100,000 files
 	// FileCount allows and a long imported message. Blobs are FileByteCount's. Non-positive refuses every such object.
 	ObjectByteCount int64
@@ -216,6 +223,8 @@ func DefaultGitSettings() *GitSettings {
 	settings := &GitSettings{
 		FileByteCount:         50 * 1024 * 1024,
 		FileCount:             100000,
+		TreeDepthCount:        2048,
+		TreeFolderCount:       1000000,
 		ObjectByteCount:       16 * 1024 * 1024,
 		ObjectHeaderByteCount: 32,
 		IndexByteCount:        64 * 1024 * 1024,

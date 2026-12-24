@@ -24,8 +24,9 @@
 //	unchanged   a file is taken as unchanged by the index's stat values, never read, unless it is racy: its mtime not
 //	            before the index's own, git's rule. A racy file is hashed, and one found changed is marked in the index
 //	            the next command writes, as git marks it, since that index's time is past the file's
-//	limits      GitSettings.FileCount entries and FileByteCount bytes a file, checked before anything is written; the
-//	            workspace's cap by the file system's budget (git_fs.go)
+//	limits      GitSettings.FileCount entries and FileByteCount bytes a file, and how deep and how many a tree's folders
+//	            are (gitTreeTally), checked before anything is written; the workspace's cap by the file system's budget
+//	            (git_fs.go)
 //
 // Checkout makes the worktree and index match a tree, removing what the index held that the tree does not; it does
 // not ask whether a file held changes first, which the porcelain's commands check before they call it (GIT-M13-05).
@@ -323,6 +324,36 @@ type GitCheckoutResult struct {
 	WrittenCount int
 }
 
+// The tally of one walk of a tree by its paths, held to the settings: a refusal is ErrGitFileTooLarge.
+type gitTreeTally struct {
+	evsGitTreeTally
+}
+
+// A tally of nothing yet.
+func newGitTreeTally(settings *GitSettings) *gitTreeTally {
+	return &gitTreeTally{evsGitTreeTally{settings: &EvsGitTreeSettings{
+		DepthCount: settings.TreeDepthCount, FileCount: settings.FileCount, FolderCount: settings.TreeFolderCount, PathByteCount: settings.IndexByteCount,
+	}}}
+}
+
+// See evsGitTreeTally.enter.
+func (self *gitTreeTally) enter(pathByteCount int) error {
+	return gitTreeRefusal(self.evsGitTreeTally.enter(pathByteCount))
+}
+
+// See evsGitTreeTally.file.
+func (self *gitTreeTally) file(pathByteCount int) error {
+	return gitTreeRefusal(self.evsGitTreeTally.file(pathByteCount))
+}
+
+// A tally's refusal as the bundled git says it, nil for none.
+func gitTreeRefusal(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrGitFileTooLarge, err)
+}
+
 // One file a tree holds.
 type gitTreeFile struct {
 	path string
@@ -330,14 +361,19 @@ type gitTreeFile struct {
 	oid  EvsGitOid
 }
 
-// Every file of a tree, in git's index order, refused past FileCount.
+// Every file of a tree, in git's index order, refused past what the settings let a tree hold (gitTreeTally).
 func (self *GitWorktree) treeFiles(ctx context.Context, tree EvsGitOid) ([]gitTreeFile, error) {
 	files := []gitTreeFile{}
+	tally := newGitTreeTally(self.settings)
 	var walk func(prefix string, oid EvsGitOid) error
 	walk = func(prefix string, oid EvsGitOid) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if err := tally.enter(len(prefix)); err != nil {
+			return err
+		}
+		defer tally.leave()
 		entries, err := self.objects.ReadTree(ctx, oid)
 		if err != nil {
 			return err
@@ -350,8 +386,8 @@ func (self *GitWorktree) treeFiles(ctx context.Context, tree EvsGitOid) ([]gitTr
 				}
 				continue
 			}
-			if self.settings.FileCount <= len(files) {
-				return fmt.Errorf("%w: a tree of more than %d files", ErrGitFileTooLarge, self.settings.FileCount)
+			if err := tally.file(len(name)); err != nil {
+				return err
 			}
 			files = append(files, gitTreeFile{path: name, mode: gitIndexMode(entry.CanonMode), oid: entry.Oid})
 		}

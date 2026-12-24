@@ -496,7 +496,11 @@ func newEvsGitPublishUpdate(ctx context.Context, args *EvsGitPublishArgs, refId 
 			}
 			stoodTree = &tree
 		}
-		if self.changes, err = evsGitNetChange(ctx, objects, stoodTree, nextTree); err != nil {
+		self.changes, err = evsGitNetChangeWithin(ctx, objects, stoodTree, nextTree, DefaultEvsGitTreeSettings())
+		if errors.Is(err, ErrEvsGitTreeTooLarge) {
+			return nil, fmt.Errorf("%w: commit %x: %w", ErrEvsGitUpdateInvalid, peeled[:], err)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if err := self.markReuses(ctx); err != nil {
@@ -632,12 +636,21 @@ func (self *evsGitPublishUpdate) changedFiles() iter.Seq[string] {
 }
 
 // Every file of the tree at root, each path its raw names joined by /, drawn in the tree reader's order: names sorted
-// by their bytes, depth first, a tree read only as the drawing reaches it. A read that fails ends the sequence and is
-// set in walkErr, which the caller must take as a refusal.
+// by their bytes, depth first, a tree read only as the drawing reaches it. A read that fails, and a tree past
+// DefaultEvsGitTreeSettings, ends the sequence and is set in walkErr, which the caller must take as a refusal.
 func evsGitTreeFiles(ctx context.Context, source EvsGitObjectSource, root EvsGitOid, walkErr *error) iter.Seq[string] {
 	return func(yield func(string) bool) {
+		tally := &evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}
+		refused := func(err error) bool {
+			*walkErr = fmt.Errorf("%w: %w", ErrEvsGitUpdateInvalid, err)
+			return false
+		}
 		var walk func(prefix string, tree EvsGitOid) bool
 		walk = func(prefix string, tree EvsGitOid) bool {
+			if err := tally.enter(len(prefix)); err != nil {
+				return refused(err)
+			}
+			defer tally.leave()
 			entries, err := evsGitSortedEntries(ctx, source, &tree)
 			if err != nil {
 				*walkErr = err
@@ -653,6 +666,9 @@ func evsGitTreeFiles(ctx context.Context, source EvsGitObjectSource, root EvsGit
 						return false
 					}
 					continue
+				}
+				if err := tally.file(len(path)); err != nil {
+					return refused(err)
 				}
 				if !yield(path) {
 					return false
