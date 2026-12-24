@@ -238,8 +238,12 @@ func TestHarnessKeptSavedOnceOnline(t *testing.T) {
 	other := newTestHarnessGitDevice(t, kept.writer.otherDevice(t, "second device"), nil)
 	events := other.prompt("What was saved?",
 		testHarnessGitCall(t, "clone", "clone", other.remote(), "copy"),
+		// a clone holds the default branch alone
+		testHarnessGitCall(t, "fetch", "-C", "copy", "fetch", "origin", branch),
 		testHarnessGitCall(t, "switch", "-C", "copy", "switch", branch),
 		[3]string{"note", "read", `{"path":"copy/note.txt"}`})
+	other.answered(events, "fetch", branch)
+	other.answered(events, "switch", branch)
 	other.answered(events, "note", "Kept.")
 	if left, err := kept.world.harness.KeptFolders(t.Context()); err != nil || len(left.Folders) != 0 {
 		t.Errorf("%+v, %v", left, err)
