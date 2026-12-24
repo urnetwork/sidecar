@@ -249,6 +249,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if !ok {
 		return answer(daemonRpcMethodNotFound, "method not found")
 	}
+	defer self.answerRequest()()
 	self.reopenKeychain(request.Method)
 	confirmed := hello.Mode == DaemonModeControl && request.UrConfirmed
 	if method.Confirm && !confirmed {
