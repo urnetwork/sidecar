@@ -173,6 +173,9 @@ type StorageServiceArgs struct {
 	States AclContractStateSource
 	// Whether a state makes this store the network store; nil reads every store as an island (storage_peer.go).
 	NetworkStore func(state *ConfigState) bool
+	// This device's id, the only one an upload of its own log run is taken for when the store waits for its log after
+	// a restore (ConfigLogRouteSettings.HolderId). Nil takes none from inside the process.
+	HolderId func() Id
 	// The holder's own current designation and api's word on this joining client. Missing refuses.
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
@@ -448,7 +451,13 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	if tip, err := self.sequencer.Tip(self.ctx, self.networkId); err == nil && tip != nil {
 		self.hints.HintTeam(tip.GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
 	}
-	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
+	logRouteSettings := DefaultConfigLogRouteSettings()
+	if tuning.LogRoutes != nil {
+		copied := *tuning.LogRoutes
+		logRouteSettings = &copied
+	}
+	logRouteSettings.HolderId = args.HolderId
+	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, logRouteSettings)
 	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
 	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
