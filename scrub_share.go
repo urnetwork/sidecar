@@ -1043,9 +1043,14 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		// the erasures are read back, and confirmed, at the next pass
 		self.pushed()
 	}
-	if !result.finished || 0 < len(self.record.reader.redactionsOwed(vault)) {
+	erasing, err := self.rewrite.erasing(made)
+	if err != nil {
+		return err
+	}
+	if !result.finished || erasing || 0 < len(self.record.reader.redactionsOwed(vault)) {
 		// what another device's replacement stands for, or left beside this one's, still opens until its writer erased it, or
-		// this device does once the writer had its time
+		// this device does once the writer had its time; and the search index lists what was erased until its files are
+		// written again
 		return ErrRedactionHistoryLeft
 	}
 	self.rewrite.log, self.rewrite.revision = self.log, self.revision

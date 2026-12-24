@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // When the history rewrite may say that a value is gone (DESIGN-COMPUTE §37.9; RECORD.md section 6.4): not while an
-// erasure of it this device began has yet to take its keys, whatever became of the pass that began it. Every value is
-// made up.
+// erasure of it this device began has yet to take its keys, whatever became of the pass that began it, nor while the
+// vault's search index still lists what it erased. Every value is made up.
 
 package sidecar_test
 
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A device whose erasure stopped before its first push counts the entry's key as gone, since from then on it takes no
@@ -118,4 +119,64 @@ func TestRedactionIsNotDoneBeforeItsStoppedErasureIsMade(t *testing.T) {
 		}
 		world.requireGone("violet key", laptop, phone)
 	}
+}
+
+// The vault's search index still lists what an erasure took until its files are written again, which waits where the
+// index's list of erasures is full. Neither the device whose erasure waits says that the value is gone before that, nor
+// one that goes on in its place, which reads it from the erasure's newest ERASE.
+func TestRedactionIsNotDoneWhileTheIndexListsWhatItErased(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device, _ := world.eraserDevice()
+	list, err := sidecar.NewRedactionList(&sidecar.RedactionListArgs{Clock: world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop := world.shareDevice(2, nil)
+	world.admit(desktop.testRecordDevice)
+	index := sidecar.NewRecordEraseTestIndex(t, protocol.RepoKind_REPO_KIND_VAULT, device.sidecarId, desktop.sidecarId)
+	testEraseIndexTapOn(device, index)
+	laptop := &testShareDevice{testRecordDevice: device, list: list, record: testEraseIndexOpen(device, index)}
+	laptop.share = sidecar.NewScrubShareForTest(laptop.record, list, func() error { return nil })
+	desktop.record.SetEraseIndex(index.Open(desktop.sidecarId))
+	for _, joins := range []*testShareDevice{laptop, desktop} {
+		if err := joins.list.JoinKeysForTest(list); err != nil {
+			t.Fatal(err)
+		}
+	}
+	laptop.write(testRecordNote(nil, "the violet key"))
+	laptop.redact("violet key")
+	index.FailNext("cut", sidecar.ErrIndexErasureSetFull)
+	attempt := func(when string) {
+		t.Helper()
+		for range 6 {
+			for _, device := range []*testShareDevice{laptop, desktop} {
+				device.attempt(1)
+				if len(device.view().Entries) != 0 && device.done() {
+					t.Fatalf("%s the value reads as gone while the index waits to list it no more: %+v", when, device.progress())
+				}
+			}
+		}
+	}
+	attempt("in the laptop's turn")
+	if !slices.Equal(index.Calls(), []string{"cut"}) {
+		t.Fatalf("the erasure asked the index for %v", index.Calls())
+	}
+	world.requireGone("violet key", laptop)
+	world.clock.Advance(sidecar.DefaultScrubSettings().RewriteTakeoverTimeout)
+	attempt("in the desktop's turn")
+	// the index has room again, and the laptop's record goes on
+	if err := laptop.record.Eraser().Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(index.Calls(), "rewrite") {
+		t.Fatalf("the index was not written again: %v", index.Calls())
+	}
+	for range 6 {
+		laptop.attempt(1)
+		desktop.attempt(1)
+	}
+	if !laptop.done() || !desktop.done() {
+		t.Fatalf("the redaction ends as %+v", desktop.progress())
+	}
+	testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice)
 }

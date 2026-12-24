@@ -210,7 +210,7 @@ func scrubRewriteTurn(holders []scrubHolder, self Id, firstId Id, timeout time.D
 // or process of it began among them, another's once it had its time. Answers the erasures it made.
 func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *ScrubSettings) ([]Id, error) {
 	made := []Id{}
-	begun, err := self.record.Eraser().redactionsBegun(self.vault)
+	begun, _, err := self.record.Eraser().redactionsBegun(self.vault)
 	if err != nil {
 		return made, err
 	}
@@ -244,6 +244,18 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 		}
 	}
 	return made, nil
+}
+
+// Whether an erasure of a redaction in the vault has more to do, those of made aside where this device finished them: its
+// entries may still open, or the search index still list them.
+func (self *scrubRewrite) erasing(made []Id) (bool, error) {
+	begun, waits, err := self.record.Eraser().redactionsBegun(self.vault)
+	if err != nil {
+		return true, err
+	}
+	return waits || 0 < len(begun) || slices.ContainsFunc(self.record.reader.redactionsOpen(self.vault), func(id Id) bool {
+		return !slices.Contains(made, id)
+	}), nil
 }
 
 // Whether the last finished scan looked for all of values in log as it stands at revision.
