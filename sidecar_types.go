@@ -1025,3 +1025,15 @@ type HarnessSaveStep struct {
 	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
 	Accepts string
 }
+
+// A migration's state (§18's SidecarMigration.state).
+type SidecarMigrationState string
+
+const (
+	SidecarMigrationPending SidecarMigrationState = "pending"
+	SidecarMigrationClashed SidecarMigrationState = "clash"
+	SidecarMigrationRunning SidecarMigrationState = "running"
+	SidecarMigrationPaused  SidecarMigrationState = "paused"
+	SidecarMigrationDone    SidecarMigrationState = "done"
+	SidecarMigrationFailed  SidecarMigrationState = "failed"
+)
