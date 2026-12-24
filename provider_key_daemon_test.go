@@ -54,7 +54,7 @@ func TestProviderKeyMethodsAreThePersons(t *testing.T) {
 	for name, test := range tests {
 		args := &ProviderKeyDaemonArgs{UnderHarness: test.under, Processes: testProviderKeyProcesses()}
 		methods := args.Methods()
-		if len(methods) != 10 {
+		if len(methods) != 11 {
 			t.Fatalf("%d methods", len(methods))
 		}
 		for _, method := range methods {
