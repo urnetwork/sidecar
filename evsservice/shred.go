@@ -15,7 +15,8 @@
 //	           and the keys are gone (owner decision 133)
 //	         5 delete idx/ head/ log/ pmap/ pidx/ spidx/ hp/ drops/ on the repo's cluster, its Redis families
 //	           {evsq_} {evsl_} {evsh_}, and seg/ pack/ dropscan/ on the segment cluster; its records in shared
-//	           batches go with their batches, at most 26 h on (§11.13). Step 4's read of hold/ is held to its bound at
+//	           batches go with their batches, at most 26 h on (§11.13), a moved repo's once its heads are gone.
+//	           Step 4's read of hold/ is held to its bound at
 //	           each of these deletes (owner decision 629): once it has aged past the bound it is read again
 //	           (HoldSet.CoveringAtDelete), and a hold placed since stops the step there as step 4 would, the rest of
 //	           the ciphertext kept and the job queued again at the hold's end

@@ -424,6 +424,8 @@ type evacuateRun struct {
 	repos   map[sidecar.Id]*evacuateRepo
 	// each ref's head as the run last read or fenced it
 	refHeads map[string]*EvsStoredHead
+	// whether a moved repo's frees have passed its heads, as the run first listed them (movedRepoFreed)
+	movedFreed map[evacuateMove]bool
 	// a committed seal's parts, by the seal's place
 	sealParts map[string]map[string]bool
 	// repos already alarmed this run, so a repo's thousand records alarm once
@@ -453,17 +455,18 @@ func (self *Evacuator) Run(ctx context.Context, clusterId string) (*EvacuationRe
 	}
 	defer spool.close()
 	run := &evacuateRun{
-		evacuator: self,
-		ctx:       ctx,
-		cluster:   cluster,
-		clusterId: clusterId,
-		now:       self.clock.Now(),
-		spool:     spool,
-		repos:     map[sidecar.Id]*evacuateRepo{},
-		refHeads:  map[string]*EvsStoredHead{},
-		sealParts: map[string]map[string]bool{},
-		alarmed:   map[string]bool{},
-		result:    &EvacuationResult{ClusterId: clusterId},
+		evacuator:  self,
+		ctx:        ctx,
+		cluster:    cluster,
+		clusterId:  clusterId,
+		now:        self.clock.Now(),
+		spool:      spool,
+		repos:      map[sidecar.Id]*evacuateRepo{},
+		refHeads:   map[string]*EvsStoredHead{},
+		sealParts:  map[string]map[string]bool{},
+		movedFreed: map[evacuateMove]bool{},
+		alarmed:    map[string]bool{},
+		result:     &EvacuationResult{ClusterId: clusterId},
 
 		rank:            sidecar.WriteP2RankEvacuation,
 		funded:          true,
@@ -937,16 +940,17 @@ func (self *Evacuator) PackIdleRepo(ctx context.Context, clusterId string, repoI
 		return nil, err
 	}
 	run := &evacuateRun{
-		evacuator: self,
-		ctx:       ctx,
-		cluster:   cluster,
-		clusterId: clusterId,
-		now:       self.clock.Now(),
-		repos:     map[sidecar.Id]*evacuateRepo{},
-		refHeads:  map[string]*EvsStoredHead{},
-		sealParts: map[string]map[string]bool{},
-		alarmed:   map[string]bool{},
-		result:    &EvacuationResult{ClusterId: clusterId},
+		evacuator:  self,
+		ctx:        ctx,
+		cluster:    cluster,
+		clusterId:  clusterId,
+		now:        self.clock.Now(),
+		repos:      map[sidecar.Id]*evacuateRepo{},
+		refHeads:   map[string]*EvsStoredHead{},
+		sealParts:  map[string]map[string]bool{},
+		movedFreed: map[evacuateMove]bool{},
+		alarmed:    map[string]bool{},
+		result:     &EvacuationResult{ClusterId: clusterId},
 
 		rank:            sidecar.WriteP2RankPack,
 		funded:          false,
@@ -1020,10 +1024,15 @@ func RunEvacuation(ctx context.Context, host *sidecar.ServiceHost, deps *Evacuat
 	return result, err
 }
 
-// Whether a repo/ object's state lets a move's write issue: active or deleted, or shredding under a hold.
+// Whether a repo/ object's state lets a move's write issue: active or deleted, or shredding under a hold. A repo that
+// is moving, arriving or sealed counts as active: its records are read through pidx/ as any repo's, a fence raised on
+// it ends only attempts as old as the record, and a move that nobody finishes keeps no minute of other repos waiting.
+// repoState decides a moved repo.
 func evacuateStateMoves(state protocol.EvsRepoState, held bool) bool {
 	switch state {
-	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_DELETED:
+	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_DELETED, protocol.EvsRepoState_EVS_REPO_MOVING,
+		protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		return true
 	case protocol.EvsRepoState_EVS_REPO_SHREDDING:
 		return held

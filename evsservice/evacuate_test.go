@@ -462,6 +462,137 @@ func TestEvacuationDropsAnUnheldShreddingReposRecordsAndKeepsADeletedRepos(t *te
 	deleted.requireRecord(place, recordBytes)
 }
 
+// repo/ of repoId rewritten to state as a migration leaves it.
+func (self *evacuateFixture) putMigratedRepo(repoId sidecar.Id, state protocol.EvsRepoState) {
+	self.t.Helper()
+	object := &protocol.EvsRepoObject{
+		RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: state, StateMs: self.clock.Now().UnixMilli(), Format: 1,
+		NetworkId: self.check.networkId.Bytes(), MigrationId: testId("migration").Bytes(),
+	}
+	switch state {
+	case protocol.EvsRepoState_EVS_REPO_MOVED:
+		object.MovedTo = protocol.EvsStoreMode_EVS_STORE_ISLAND
+	case protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+		object.MigrationSourceGenesis = bytes.Repeat([]byte{2}, 32)
+	case protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
+		object.MovedGkmFloor = 1
+		object.MigrationGroupForms = bytes.Repeat([]byte{4}, sidecar.GkmWholeFormsInventoryByteCount)
+	}
+	objectBytes, err := sidecar.MarshalEvsRepoObject(object)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	info, err := self.cluster.Head(self.ctx, RepoKey(repoId))
+	if err == nil {
+		_, err = self.cluster.PutIfMatch(self.ctx, RepoKey(repoId), info.Etag, objectBytes, nil)
+	} else {
+		_, err = self.cluster.PutIfNoneMatch(self.ctx, RepoKey(repoId), objectBytes, nil)
+	}
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.engine.repos.Forget(repoId)
+}
+
+// A moved repo's records go once its frees have passed its heads, with nothing written for it, and another repo's
+// record of the same minute leaves with it. While a head stands the minute waits: a repo that moves back up then goes
+// on with the versions its heads name.
+func TestEvacuationDropsAMovedReposRecordsOnceItsHeadsAreGone(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	movedId := testId("moved repo")
+	place, recordBytes := fixture.commit("a")
+	pending := fixture.plan()
+	pending.RepoId = movedId
+	fixture.create(pending, "b")
+	fixture.putBatch(1, fixture.unposted(pending))
+	fixture.putMigratedRepo(movedId, protocol.EvsRepoState_EVS_REPO_MOVED)
+	headKey := HeadKey(movedId, fixture.check.refId)
+	if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, headKey, []byte("the moved repo's head"), nil); err != nil {
+		t.Fatal(err)
+	}
+	fixture.age()
+	result := fixture.mustRun()
+	if result.KeptCount != 1 || result.ShreddedCount != 0 || result.WaitingCount != 1 || result.BatchDeletedCount != 0 {
+		t.Fatalf("before its heads went: %+v", result)
+	}
+
+	if err := fixture.cluster.Delete(fixture.ctx, headKey); err != nil {
+		t.Fatal(err)
+	}
+	fixture.clock.Advance(time.Hour)
+	result = fixture.mustRun()
+	if result.ShreddedCount != 1 || result.WaitingCount != 0 || result.FenceCount != 0 || result.BatchDeletedCount != 2 || result.HasBatches {
+		t.Fatalf("once its heads went: %+v", result)
+	}
+	fixture.requireRecord(place, recordBytes)
+	for key := range fixture.host.Blobs.Dump() {
+		if strings.Contains(key, sidecar.EvsKeyId(movedId)) && !strings.HasSuffix(key, "/"+RepoKey(movedId)) {
+			t.Errorf("an object of the moved repo: %s", key)
+		}
+	}
+}
+
+// Under a hold, which stops a moved repo's frees, its records are moved as a held shredding repo's are, and stay to be
+// read. A hold placed after the frees keeps the records where they are.
+func TestEvacuationMovesAHeldMovedReposRecords(t *testing.T) {
+	for _, freed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("freed %t", freed), func(t *testing.T) {
+			fixture := newEvacuateFixture(t, nil)
+			place, recordBytes := fixture.commit("a")
+			fixture.putMigratedRepo(fixture.check.repoId, protocol.EvsRepoState_EVS_REPO_MOVED)
+			if freed {
+				if err := fixture.cluster.Delete(fixture.ctx, HeadKey(fixture.check.repoId, fixture.check.refId)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixture.age()
+			if err := sidecartest.PlaceHold(fixture.ctx, fixture.host.Blobs, &sidecar.HoldRecord{
+				NetworkId: fixture.check.networkId, CaseId: testId("hold case"), Kind: sidecar.HoldKindPreserve2703f,
+				Scope: sidecar.HoldScopeNetwork(), PlaceTime: fixture.clock.Now(), ExpireTime: fixture.clock.Now().Add(90 * 24 * time.Hour),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			result := fixture.mustRun()
+			if freed {
+				if result.WaitingCount != 1 || result.DeadCount != 0 || result.ShreddedCount != 0 || result.BatchDeletedCount != 0 {
+					t.Fatalf("result %+v", result)
+				}
+				return
+			}
+			if result.KeptCount != 1 || result.ParcelCount != 1 || result.WaitingCount != 0 || result.BatchDeletedCount != 1 {
+				t.Fatalf("result %+v", result)
+			}
+			fixture.requireRecord(place, recordBytes)
+		})
+	}
+}
+
+// A repo that is moving, arriving or sealed keeps no minute waiting, however long its move takes: a committed record is
+// moved and an attempt that never committed is fenced and dropped, as an active repo's.
+func TestEvacuationMovesTheRecordsOfARepoInTheMiddleOfAMove(t *testing.T) {
+	for _, state := range []protocol.EvsRepoState{
+		protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_ARRIVING,
+		protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED,
+	} {
+		t.Run(state.String(), func(t *testing.T) {
+			fixture := newEvacuateFixture(t, nil)
+			place, recordBytes := fixture.commit("a")
+			pending := fixture.plan()
+			fixture.create(pending, "b")
+			fixture.putBatch(1, fixture.unposted(pending))
+			fixture.putMigratedRepo(fixture.check.repoId, state)
+			fixture.age()
+			result := fixture.mustRun()
+			if result.KeptCount != 1 || result.ParcelCount != 1 || result.FenceCount != 1 || result.DeadCount != 1 ||
+				result.WaitingCount != 0 || result.BatchDeletedCount != 2 || result.HasBatches {
+				t.Fatalf("result %+v", result)
+			}
+			fixture.requireRecord(place, recordBytes)
+		})
+	}
+}
+
 // A held network's records, a shredding repo's included, are moved as usual and nothing of the repo is deleted
 // while the hold stands: a dead push's slot stays, and a parcel a pack replaced stays with its entries.
 func TestEvacuationMovesAHeldReposRecordsAndDeletesNothingOfIt(t *testing.T) {
