@@ -67,6 +67,19 @@ func storageLimitsStoreLocal(limits *QuotaLimits) (local bool, known bool) {
 	}
 }
 
+// Where limits put the network's current store, for an app that asks with no Sidecar (the page that deletes an account):
+// hosted, or island for one on the network's own devices, whichever of them holds it. "" while limits don't say.
+func StorageModeOfLimits(limits *QuotaLimits) StorageMode {
+	switch local, known := storageLimitsStoreLocal(limits); {
+	case !known:
+		return ""
+	case local:
+		return StorageModeIsland
+	default:
+		return StorageModeHosted
+	}
+}
+
 // The tier as the store's rules read it: Community's for any network whose store is local (storageLimitsStoreLocal),
 // so each rule owner decision 816 gave Community binds a local Pro network too; else the tier api named. "" for nil.
 func storageLimitsStoreTier(limits *QuotaLimits) string {
