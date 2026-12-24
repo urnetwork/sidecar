@@ -22,9 +22,9 @@ func (self *osSpoolFile) Close() error {
 	return errors.Join(self.File.Close(), os.Remove(self.File.Name()))
 }
 
-// A new spool file in directory, the system's temporary directory when empty.
-func openSpoolFile(directory string) (spoolFile, error) {
-	file, err := os.CreateTemp(directory, "evs-evacuate-*.spool")
+// A new spool file in place's directory, the system's temporary one when empty.
+func openSpoolFile(place spoolPlace) (spoolFile, error) {
+	file, err := os.CreateTemp(place.directory, "evs-evacuate-*.spool")
 	if err != nil {
 		return nil, err
 	}

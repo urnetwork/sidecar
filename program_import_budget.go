@@ -85,6 +85,21 @@ func (self *ProgramImportCharges) admits(budget *ProgramImportBudget) bool {
 		self.HeldNanoUsd < budget.LimitNanoUsd-budget.SpentNanoUsd
 }
 
+// Refuses a message to an import whose month does not pay for a turn, as importBudget read it with err. Only charges that
+// came to the budget stop its machine too, since a stop keeps nothing of its container but the snapshot of the Get. A
+// month that could not be read, what a call under way holds and another cap of the device start no turn and stop nothing.
+func (self *ProgramImportCharges) admitMessage(budget *ProgramImportBudget, err error, stop func() error) error {
+	switch {
+	case err != nil:
+		return err
+	case budget.reached():
+		return errors.Join(ErrProgramImportBudget, stop())
+	case !self.admits(budget):
+		return ErrProgramImportBudget
+	}
+	return nil
+}
+
 // Whether the month's charges came to the limit. What a call under way holds is not charged yet, so it stops nothing.
 func (self *ProgramImportBudget) reached() bool {
 	return self.LimitNanoUsd <= self.SpentNanoUsd

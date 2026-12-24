@@ -181,6 +181,41 @@ func TestThreadWaitingQuestionAnsweredDaysLaterContinuesTheRun(t *testing.T) {
 	}
 }
 
+// An answer that comes after the run's time was up restarts its clock, not its originals: a test the agent changed
+// before it asked is still a changed one.
+func TestThreadWaitingQuestionAnsweredLateKeepsTheOriginalTests(t *testing.T) {
+	world := newHarnessQuestionThreadWorld(t)
+	for _, text := range []string{"package p", "package q"} {
+		if _, err := world.agent.workspace.WriteFile("base_test.go", []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		if text == "package p" {
+			// as the run's own prompt pinned it
+			if err := world.agent.freezeChecks(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	world.clock.Advance(48 * time.Hour)
+	world.router.script(harnessTextCall("Sent as text."))
+	if err := world.agent.deliverLater(t.Context(), "The person answered: Text", true); err != nil {
+		t.Fatal(err)
+	}
+	world.log.until(t, HarnessEventAgentSettled)
+	if reading := world.agent.deadlineSnapshot(world.clock.Now()); !reading.Requested.Equal(world.clock.Now()) {
+		t.Fatalf("the answer started the clock %+v", reading)
+	}
+	if checks := world.agent.deliveryChecks(t.Context(), "Sent as text."); checks.status != "failed" || !strings.Contains(checks.detail, "An original test changed") {
+		t.Fatalf("the answered run's changed test came to %+v", checks)
+	}
+	if _, err := world.agent.workspace.WriteFile("base_test.go", []byte("package p")); err != nil {
+		t.Fatal(err)
+	}
+	if checks := world.agent.deliveryChecks(t.Context(), "Sent as text."); strings.Contains(checks.detail, "An original test changed") {
+		t.Fatalf("the restored test came to %+v", checks)
+	}
+}
+
 // The agent settles the question itself later: its thread closes as withdrawn, with why.
 func TestThreadWaitingQuestionClosesWhenWithdrawn(t *testing.T) {
 	world := newHarnessQuestionThreadWorld(t)

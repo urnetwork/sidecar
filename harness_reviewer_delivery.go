@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -495,6 +496,78 @@ func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
 	}
 	return self.retry(ctx, review, messages)
+}
+
+// What a later item came to whose change of the first pass's own work the
+// reviewer didn't pass, or couldn't read.
+const harnessLaterReviewFailed = "Didn't pass review."
+
+// Whether what the run delivers still passes its review with a later item in
+// it, for an item that changed the first pass's own work and before that item is
+// kept (§49.6). It takes a check of the hold in force (§49.12). Where none is
+// left, or the reviewer has no answer, the delivery it passed stands and the
+// item stays on its own branch. A prompt whose delivery is still to come is
+// reviewed there, with the item in it.
+func (self *harnessAgent) reviewLater(ctx context.Context, checks harnessOutcome) bool {
+	reviewer := self.reviewer
+	if reviewer == nil || !reviewer.judged {
+		return true
+	}
+	if !reviewer.budget.room() {
+		return false
+	}
+	guard := &self.amplifier
+	files, before := guard.files, guard.checks
+	defer func() { guard.files, guard.checks = files, before }()
+	guard.files, guard.checks = map[string]bool{}, checks
+	maps.Copy(guard.files, files)
+	// the result is the first pass's files with the item's, less what the item removed
+	if workspace := self.checkingWorkspace(); workspace != nil {
+		for name := range self.delivery.first {
+			if _, _, err := workspace.ReadFile(name, workspace.CapByteCount()); err == nil {
+				guard.files[name] = true
+			}
+		}
+	}
+	last, fingerprint, reviewed, tree := reviewer.last, reviewer.fingerprint, reviewer.files, reviewer.tree
+	review, err := reviewer.later(ctx)
+	if err != nil {
+		self.harness.log.Infof("[harness]a later item was not reviewed: %v", err)
+		return false
+	}
+	if !review.Verdict.Pass {
+		// the delivery stays what the verdict before this one judged
+		reviewer.last, reviewer.fingerprint, reviewer.files, reviewer.tree = last, fingerprint, reviewed, tree
+		return false
+	}
+	return true
+}
+
+// The verdict on the delivery with the later item in hand, against what the
+// person asked. The item's title says what the change is for, and is evidence
+// alone, since an agent wrote it.
+func (self *harnessDeliveryReviewer) later(ctx context.Context) (*HarnessReview, error) {
+	input, err := self.input(ctx, self.agent.delivery.report, nil)
+	if err != nil {
+		return nil, err
+	}
+	if self.request != "" {
+		input.Task.Request = self.request
+	}
+	item := harnessReviewEvidence{Source: "a later item agreed for this run, which changed files of the first pass", Output: self.agent.delivery.laterStep.Title}
+	input.Evidence.Checks = append([]harnessReviewEvidence{item}, input.Evidence.Checks...)
+	previous := self.last
+	review, err := self.check(ctx, input, self.agent.amplifier.attempts)
+	if err != nil {
+		return nil, err
+	}
+	if review != previous {
+		if err := self.record(ctx, review); err != nil {
+			self.blocked = true
+			return nil, err
+		}
+	}
+	return review, nil
 }
 
 // At most one repair after a valid delivery failure. Declining, dismissing

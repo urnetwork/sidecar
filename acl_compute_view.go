@@ -116,6 +116,19 @@ func (self *Sidecar) computePolicySnapshot() (*ConfigState, *aclEngineInstall, e
 	return state, installed, nil
 }
 
+// computePolicySnapshot for a model call, which waits out the installing of this device's head (settledPolicy).
+func (self *Sidecar) settledPolicySnapshot(ctx context.Context) (state *ConfigState, installed *aclEngineInstall, returnErr error) {
+	var settings *ModelsKeySettings
+	if self.settings != nil {
+		settings = self.settings.ModelsKey
+	}
+	returnErr = self.settledPolicy(ctx, settings, func() (err error) {
+		state, installed, err = self.computePolicySnapshot()
+		return err
+	})
+	return state, installed, returnErr
+}
+
 // Read the view and the policy for automatic approvals together. A new base takes effect before its local policy
 // is installed, so withhold the previous head's switch until the installed policy matches the verified head.
 func (self *Sidecar) computePolicy() (*ComputePolicyView, *AclLocalPolicy, error) {
@@ -425,9 +438,10 @@ type sidecarComputeBlockSource struct {
 }
 
 // See InferComputeBlockSource: ErrComputePolicyUnread until the device has read its head, which refuses every remote
-// call and never a local one.
+// call and never a local one. A statement moves the head a moment before its policy is installed, and a call made in
+// that moment waits for the policy.
 func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context) (*ComputeNetworkModels, error) {
-	state, installed, err := self.sidecar.computePolicySnapshot()
+	state, installed, err := self.sidecar.settledPolicySnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}

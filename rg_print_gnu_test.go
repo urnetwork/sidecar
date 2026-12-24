@@ -43,7 +43,7 @@ func rgPrintGnuTestProgram(t *testing.T, ctx context.Context, args *rgGnuArgs, p
 			t.Fatal(err)
 		}
 	}
-	return newRgPrintGnuOutput(ctx, args, patterns, program, contextRequested, defaultRgGnuSettings(), visit)
+	return newRgPrintGnuOutput(ctx, args, patterns, program, contextRequested, defaultRgGnuSettings(), func(text []byte) ([]byte, error) { return text, nil }, visit)
 }
 
 // Checks all rendered bytes and the per-file counts and independently checks each record's byte cost.

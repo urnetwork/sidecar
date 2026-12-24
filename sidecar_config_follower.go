@@ -112,6 +112,16 @@ type SidecarConfigFollowerStatus struct {
 	Reason string
 	// The client's verified pin, nil before its first state.
 	Pin *bridge.AuthPin
+	// Since when K_sock has been due to rotate, on a member device whose socket_key_overdue stands (§9.4); zero while
+	// none does. It stands until a head rotates the key, where the event is raised once.
+	SocketKeyOverdueSince time.Time
+}
+
+// What a person reads while K_sock's rotation is overdue: the devices that were taken away still hold the key, and
+// only an Owner's or Admin's device can change it.
+func SocketKeyOverdueNotice(since time.Time) string {
+	return fmt.Sprintf("the network's connection key should have changed on %s and has not, so a device removed before then still holds it; an Owner or Admin should open sidecar on their device",
+		since.UTC().Format(time.RFC3339))
 }
 
 // Tunables of a network's config follower, each with its default in DefaultSidecarConfigFollowerSettings.
@@ -199,6 +209,9 @@ type SidecarConfigFollower struct {
 	gkm *sidecarConfigFollowerGkm
 	// what WaitStanding watches; it moves under stateLock, and never out of refused or closed
 	state *MonitorValue[SidecarConfigFollowerState]
+
+	// when K_sock fell due, unix milliseconds, while socket_key_overdue stands; else 0 (socket_key_watch.go)
+	socketKeyOverdueMs atomic.Int64
 
 	stateLock sync.Mutex
 	reason    string
@@ -416,6 +429,9 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	status := SidecarConfigFollowerStatus{State: self.state.Value(), Reason: self.reason}
+	if overdueMs := self.socketKeyOverdueMs.Load(); overdueMs != 0 && status.State == SidecarConfigFollowerStanding {
+		status.SocketKeyOverdueSince = time.UnixMilli(overdueMs)
+	}
 	if self.client != nil {
 		status.Pin = self.client.Pin()
 		if unconfirmed := self.client.UnconfirmedPin(); unconfirmed != nil && status.State == SidecarConfigFollowerCatchingUp {

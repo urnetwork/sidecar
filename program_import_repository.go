@@ -246,9 +246,12 @@ func (self *programImportStoreRepository) branch(ctx context.Context, run Progra
 	if err != nil {
 		return nil, Id{}, nil, err
 	}
-	if !gitOidEqual(scratch.tips[ref], &tip) {
+	if at := scratch.tips[ref]; !gitOidEqual(at, &tip) {
 		scratch.release()
-		return nil, Id{}, nil, errProgramPullParked
+		if at == nil {
+			return nil, Id{}, nil, errProgramPullParked
+		}
+		return nil, Id{}, nil, &programImportBranchMovedError{tip: *at}
 	}
 	branch := &programImportBranch{Run: run.RunId, Repository: self.name, Target: main, Branch: ref, Tip: tip, Objects: scratch.objects, release: scratch.release}
 	if err := self.commits(ctx, scratch, branch); err != nil {
