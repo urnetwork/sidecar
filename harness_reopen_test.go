@@ -68,8 +68,8 @@ func (self *harnessTestRunReader) Nodes(ctx context.Context, runId Id) ([]*Harne
 }
 
 // A daemon that stops with a run open takes it up at its restart: the same agent and run, its session tree restored,
-// its next call carrying the conversation before the restart, the run's downtime counted as its gap; a closed run is
-// not reopened.
+// its next call carrying the conversation before the restart and a note that its folder is gone, the run's downtime
+// counted as its gap; a closed run is not reopened.
 func TestHarnessRunReopenedAfterDaemonRestart(t *testing.T) {
 	openRuns := newHarnessTestOpenRuns()
 	router := newHarnessScriptedRouter(t)
@@ -120,7 +120,7 @@ func TestHarnessRunReopenedAfterDaemonRestart(t *testing.T) {
 	}
 	joined := strings.Join(texts, "\n")
 	if !strings.Contains(joined, "the question before the restart") || !strings.Contains(joined, "the answer before the restart") ||
-		!strings.HasSuffix(joined, "the question after the restart") {
+		!strings.HasSuffix(joined, "the question after the restart\n"+harnessWorkspaceGoneNote) {
 		t.Fatalf("the reopened run's call: %q", joined)
 	}
 	if err := again.WaitForIdle(context.Background()); err != nil {

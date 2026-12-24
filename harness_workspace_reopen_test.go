@@ -217,6 +217,9 @@ func TestHarnessReopenedWithoutItsFolder(t *testing.T) {
 		}
 		starts.world.router.script(harnessTextCall("Done."))
 		harnessPromptIdle(t, agent, "Go on.")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 		if count := starts.heard(harnessWorkspaceGoneNote); count != 1 {
 			t.Errorf("%s heard %d times that its files are gone", agent.Name(), count)
 		}

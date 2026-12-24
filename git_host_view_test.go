@@ -120,7 +120,9 @@ func TestGitHostViewSuggestsAName(t *testing.T) {
 	if view := phone.view(t); view.Suggested != nil || *view.Person != *suggested {
 		t.Errorf("after they saved it: %+v", view)
 	}
-	phone.setup.suggest = func(ctx context.Context) *GitPerson { return &GitPerson{Name: "two\nlines", Email: "git@ada.users.example"} }
+	phone.setup.suggest = func(ctx context.Context) *GitPerson {
+		return &GitPerson{Name: "two\nlines", Email: "git@ada.users.example"}
+	}
 	if err := phone.setup.changeRow(t.Context(), gitHostPersonFileName, func(memberId Id, content []byte) (any, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}

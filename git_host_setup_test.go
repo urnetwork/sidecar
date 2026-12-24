@@ -248,7 +248,7 @@ func TestGitHostSetupAllow(t *testing.T) {
 	if held := phone.allows(t, second); held == nil || held.KeyId != key.KeyId {
 		t.Errorf("%+v", held)
 	}
-	elsewhere := &GitHostAddress{User: "git", Host: "git.own.example", Path: "srv/app"}
+	elsewhere := &GitHostAddress{User: "git", Host: "git.own.example", Port: 2222, Path: "srv/app"}
 	if err := phone.setup.ConfirmHost(ctx, true, elsewhere, testGitHostPin(newTestGitHostKey(t).PublicKey()), false); err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestGitHostSetupAllow(t *testing.T) {
 // repository, the host and the name are asked again, and the next yes writes them anew.
 func TestGitHostSetupOfARemovedDevice(t *testing.T) {
 	world, member, phone, laptop := newTestGitHostSetup(t)
-	ctx, address := t.Context(), &GitHostAddress{User: "git", Host: "git.own.example", Path: "srv/app"}
+	ctx, address := t.Context(), &GitHostAddress{User: "git", Host: "git.own.example", Port: 2222, Path: "srv/app"}
 	pin := testGitHostPin(newTestGitHostKey(t).PublicKey())
 	key := phone.makeKey(t, "")
 	laptop.sync(key.KeyId)

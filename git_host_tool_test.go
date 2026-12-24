@@ -160,7 +160,7 @@ func TestGitToolOutsideHostOtherRepository(t *testing.T) {
 	world, person, _ := newTestGitHostTool(t)
 	world.git("clone", "git@code.example:acme/app.git")
 	person.says = func(SidecarActionKind, string) bool { return false }
-	person.world.server.noted()
+	person.world.server.forget()
 	for _, address := range []string{
 		"git@code.example:acme/private.git", "git@code.example:acme/private", "ssh://git@code.example/acme/private.git", "https://code.example/acme/private",
 		"git@code.example:acme/app/../private.git", "git@code.example:'acme/private.git'", "git@CODE.example:acme/private.git",
@@ -228,7 +228,7 @@ func TestGitToolOutsideHostRemoteChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	person.says = func(SidecarActionKind, string) bool { return false }
-	person.world.server.noted()
+	person.world.server.forget()
 	if text, details := world.git("-C", "app", "fetch"); details.ExitCode == 0 {
 		t.Error(text)
 	}
