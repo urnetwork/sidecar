@@ -69,17 +69,20 @@ func TestErasingAStateThatNobodyHasOpen(t *testing.T) {
 	failing := func(backend *osStoreBackend) SidecarStoreBackend {
 		return &testNetworkEraseFailingBackend{osStoreBackend: backend}
 	}
-	// something is still at work in a folder, and in one of the other network, which holds up nothing
-	held, beside := starts.hold(mine), starts.hold(theirs)
-	defer beside()
-	if err := erase(failing, world.networkId, person, SidecarActConfirmed); !errors.Is(err, ErrSidecarErasePending) || !errors.Is(err, errHarnessFolderHeld) {
+	if err := erase(failing, world.networkId, person, SidecarActConfirmed); !errors.Is(err, ErrSidecarErasePending) {
 		t.Fatalf("an erase that could not finish answers %v", err)
 	}
-	starts.holdsItsCommit(mine)
-	held()
 	if world.exists(t, keychainWrapPath(world.networkId)) {
 		t.Error("the key stayed after an erase that could not finish")
 	}
+	// something still works in a folder, and in one of the other network, which holds up nothing
+	held, beside := starts.hold(mine), starts.hold(theirs)
+	defer beside()
+	if err := erase(nil, world.networkId, person, SidecarActConfirmed); !errors.Is(err, ErrSidecarErasePending) || !errors.Is(err, errHarnessFolderHeld) {
+		t.Fatalf("an erase while something works in a folder answers %v", err)
+	}
+	starts.holdsItsCommit(mine)
+	held()
 	for range 2 {
 		if err := erase(nil, world.networkId, person, SidecarActConfirmed); err != nil {
 			t.Fatal(err)
