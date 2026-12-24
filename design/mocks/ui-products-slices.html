@@ -140,7 +140,9 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
 .container { max-width: 1280px; margin: 0 auto; padding: 0 40px 8px; overflow-y: clip; }
 
 /* ————— stage row ————— */
-.stageRow { position: relative; margin-top: 4px; }
+.stageRow { position: sticky; top: var(--pin, 0px); margin-top: 4px; }
+.hold::after { content: ""; display: block; height: var(--hold, 0px); }
+.far { position: absolute; left: 50%; top: 0; transform: translateX(-50%); pointer-events: none; z-index: 0; }
 .leaders { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 6; overflow: visible; }
 .stage { position: relative; margin: 0 342px 0 296px; min-height: 900px; }
 .scaler { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(var(--s, 0.76)); transform-origin: 50% 50%; }
@@ -587,7 +589,7 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
   .hero { padding: 72px 20px 40px; }
   .stageRow { display: flex; flex-direction: column; }
   .netMini { display: block; padding: 14px 4px 6px; border-top: 1px solid var(--hair); }
-  .sat, .mesh, .links { display: none; }
+  .sat, .mesh, .links, .far { display: none; }
   .controls { gap: 10px; }
   .scrub { display: none; }
   .capcard h3 { font-size: 30px; }
@@ -663,7 +665,9 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
 
   <div class="container">
     <!-- the diagram is directional artwork: keep it LTR in RTL locales -->
+    <div class="hold">
     <div class="stageRow" dir="ltr">
+      <canvas class="far" aria-hidden="true"></canvas>
       <svg class="leaders" aria-hidden="true"></svg>
 
       <div class="stage">
@@ -800,8 +804,8 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
           <i class="ui-route-skirt"></i>
           <div class="row"><div class="m"><div class="t">This device</div><div class="s">100.72.0.2</div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
           <div class="row"><i class="ui-route-hl ui-route-h1"></i><div class="m"><div class="t">laptop</div><div class="s">100.72.0.3 · <b>Codex, Claude Code</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
-          <div class="row"><div class="m"><div class="t">desktop</div><div class="s">100.72.0.4</div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
-          <div class="row"><i class="ui-route-hl ui-route-h2"></i><div class="m"><div class="t">home-server</div><div class="s">100.72.0.5 · <b>photos.bitprecipice.ur.network</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row"><div class="m"><div class="t">desktop</div><div class="s">100.72.0.4 · <b>myapp.bitprecipice.ur.network</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row"><i class="ui-route-hl ui-route-h2"></i><div class="m"><div class="t">home-server</div><div class="s">100.72.0.5 · <b>myapi.bitprecipice.ur.network</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
           <div class="row"><i class="ui-route-hl ui-route-h3"></i><div class="m"><div class="t">build-box</div><div class="s">100.72.0.6 · <b>Enclave</b></div></div><div class="e"><span class="dot"></span>Running<svg class="i"><use href="#i-chev"/></svg></div></div>
           <div class="row ui-route-new"><div class="m"><div class="t">build-box-2</div><div class="s ui-route-swap"><span class="ui-route-was"><b>Enclave</b></span><span class="ui-route-now">100.72.0.7 · <b>Enclave</b></span></div></div><div class="e"><span class="ui-route-swap"><span class="ui-route-was"><span class="dot blue"></span>Starting</span><span class="ui-route-now"><span class="dot"></span>Running</span></span><svg class="i"><use href="#i-chev"/></svg></div></div>
         </div>
@@ -831,7 +835,7 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
         <div class="sec">Public names</div>
         <div class="card">
           <div class="row ui-route-pub">
-            <div class="ui-route-name">https://photos.bitprecipice.ur.network</div>
+            <div class="ui-route-name">https://myapi.bitprecipice.ur.network</div>
             <div class="ui-route-to"><span>→ :8080</span><span class="go">Open</span></div>
             <div class="ui-route-hint">Anyone on the internet<b>The key stays on home-server</b></div>
           </div>
@@ -875,7 +879,7 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
                       </g>
                       <g font-family="PP NeueBit Bold, monospace" font-size="12" letter-spacing="0.5">
                         <rect x="14" y="76" width="30" height="24" rx="4" fill="#181818" stroke="rgba(135,251,103,0.65)"/><text x="21" y="92" fill="rgba(135,251,103,0.95)">ur</text>
-                        <rect x="50" y="76" width="64" height="24" rx="4" fill="#181818" stroke="rgba(248,248,248,0.34)"/><text x="58" y="92" fill="#d9d9d9">indexer</text>
+                        <rect x="50" y="76" width="52" height="24" rx="4" fill="#181818" stroke="rgba(248,248,248,0.34)"/><text x="58" y="92" fill="#d9d9d9">myapp</text>
                       </g>
                     </svg>
                   </div>
@@ -904,7 +908,7 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
                       <g fill="rgba(135,251,103,0.9)"><circle cx="24" cy="20" r="2"/><circle cx="24" cy="38" r="2"/><circle cx="24" cy="56" r="2"/></g>
                       <g font-family="PP NeueBit Bold, monospace" font-size="12" letter-spacing="0.5">
                         <rect x="14" y="76" width="30" height="24" rx="4" fill="#181818" stroke="rgba(135,251,103,0.65)"/><text x="21" y="92" fill="rgba(135,251,103,0.95)">ur</text>
-                        <rect x="50" y="76" width="86" height="24" rx="4" fill="#181818" stroke="rgba(248,248,248,0.34)"/><text x="58" y="92" fill="#d9d9d9">your.name</text>
+                        <rect x="50" y="76" width="86" height="24" rx="4" fill="#181818" stroke="rgba(248,248,248,0.34)"/><text x="58" y="92" fill="#d9d9d9">myapi</text>
                       </g>
                     </svg>
                   </div>
@@ -1955,7 +1959,7 @@ Either side may end it with
             <h3 data-draft>Your own private cloud</h3>
           </button>
           <div class="capBody"><div class="capBodyIn">
-            <p data-draft>Your devices, enclaves, remote harnesses and TLS endpoints, working as one. Each one is a private island with its own address, and every link between them is encrypted.</p>
+            <p data-draft>Simple to use and scales with you. Your devices, enclaves, remote harnesses and TLS endpoints, working as one. Each one is a private island with its own address, and every link between them is encrypted.</p>
             <div class="srcRow">
               <a class="srcLink" href="https://github.com/urnetwork/sidecar/blob/main/device/bridge_route.go" target="_blank" rel="noopener noreferrer" title="View the routing source" aria-label="View the routing source"><svg><use href="#g-github"/></svg></a>
             </div>
@@ -1968,7 +1972,7 @@ Either side may end it with
         </div>
 
       <!-- phones: the same network, drawn flat, as the list's last row -->
-      <div class="netMini" role="img" aria-label="Privacy with no bounds. Your own private cloud: this phone, a laptop, a desktop, a home server and an enclave, each with its own private address, joined by encrypted links, and each with its own exit to the internet, in a country or through another of the devices">
+      <div class="netMini" role="img" aria-label="Privacy with no bounds. Your own private cloud: this phone, a laptop, a desktop, a home server and an enclave, each with its own private address, joined by encrypted links, and each with its own exit to the internet, in a country or through another of the devices. Visitors reach an API on the home server and an app on the desktop, each at its own name, by TLS that ends on that device">
         <svg viewBox="-8 -166 356 508" aria-hidden="true">
           <!-- the beam, simpler: five flat rings round the whole network (a quarter larger than the nodes'
                own spread, with room all round), rising behind it -->
@@ -1988,8 +1992,9 @@ Either side may end it with
             <g><rect x="199" y="167" width="110" height="58" rx="15" fill="#101010" stroke="#87fb67" stroke-width="1.5" stroke-dasharray="4 3"/><rect x="206" y="174" width="96" height="44" rx="9" fill="#101010" stroke="rgba(239,247,187,0.55)"/><text x="254" y="194" fill="#eff7bb">ENCLAVE</text><text x="254" y="210" fill="#87fb67">100.72.0.6</text></g>
           </g>
           <text x="170" y="328" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="12" letter-spacing="1.2" fill="#989898" data-draft>PRIVATE ISLANDS · ENCRYPTED LINKS</text>
-        <g data-exits><path d="M254 27 L278 -26" stroke="#101010" stroke-width="8"/><path d="M254 27 L278 -26" stroke="#f56e48" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="254" cy="27" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><circle cx="278" cy="-26" r="12" fill="#f56e48" opacity=".22"/><circle cx="278" cy="-26" r="6.5" fill="#f56e48"/><text x="278" y="-43" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">NETHERLANDS</text><path d="M86 225 L62 272" stroke="#101010" stroke-width="8"/><path d="M86 225 L62 272" stroke="#449dd1" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="86" cy="225" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><circle cx="62" cy="272" r="12" fill="#449dd1" opacity=".22"/><circle cx="62" cy="272" r="6.5" fill="#449dd1"/><text x="62" y="297" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">CANADA</text><path d="M254 225 L278 272" stroke="#101010" stroke-width="8"/><path d="M254 225 L278 272" stroke="#ffcb68" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="254" cy="225" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><circle cx="278" cy="272" r="12" fill="#ffcb68" opacity=".22"/><circle cx="278" cy="272" r="6.5" fill="#ffcb68"/><text x="278" y="297" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">AUSTRIA</text><path d="M231 109 H284 V94" stroke="#101010" stroke-width="8" fill="none"/><path d="M231 109 H284 V94" stroke="#f8f8f8" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="231" cy="109" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><path d="M278 95 L284 86 L290 95 Z" fill="#f8f8f8"/><text x="304" y="113" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">EXIT</text><path d="M60 85 V158" stroke="#101010" stroke-width="8" fill="none"/><path d="M60 85 V158" stroke="#f8f8f8" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="60" cy="85" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><path d="M54 157 L60 166 L66 157 Z" fill="#f8f8f8"/><text x="38" y="130" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">EXIT</text></g></svg>
+        <g data-exits><path d="M254 27 L278 -26" stroke="#101010" stroke-width="8"/><path d="M254 27 L278 -26" stroke="#f56e48" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="254" cy="27" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><circle cx="278" cy="-26" r="12" fill="#f56e48" opacity=".22"/><circle cx="278" cy="-26" r="6.5" fill="#f56e48"/><text x="278" y="-43" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">NETHERLANDS</text><path d="M86 225 L62 272" stroke="#101010" stroke-width="8"/><path d="M86 225 L62 272" stroke="#449dd1" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="86" cy="225" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><circle cx="62" cy="272" r="12" fill="#449dd1" opacity=".22"/><circle cx="62" cy="272" r="6.5" fill="#449dd1"/><text x="62" y="297" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">CANADA</text><path d="M254 225 L278 272" stroke="#101010" stroke-width="8"/><path d="M254 225 L278 272" stroke="#ffcb68" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="254" cy="225" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><circle cx="278" cy="272" r="12" fill="#ffcb68" opacity=".22"/><circle cx="278" cy="272" r="6.5" fill="#ffcb68"/><text x="278" y="297" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">AUSTRIA</text><path d="M231 109 H284 V94" stroke="#101010" stroke-width="8" fill="none"/><path d="M231 109 H284 V94" stroke="#f8f8f8" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="231" cy="109" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><path d="M278 95 L284 86 L290 95 Z" fill="#f8f8f8"/><text x="304" y="113" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">EXIT</text><path d="M60 85 V158" stroke="#101010" stroke-width="8" fill="none"/><path d="M60 85 V158" stroke="#f8f8f8" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><circle cx="60" cy="85" r="3.6" fill="#101010" stroke="#87fb67" stroke-width="1.6"/><path d="M54 157 L60 166 L66 157 Z" fill="#f8f8f8"/><text x="38" y="130" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="11.5" letter-spacing="1" fill="#f8f8f8">EXIT</text><path d="M170 262 L134 232" stroke="#ff8fd0" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><path d="M128 227 L141 229 L133 238 Z" fill="#ff8fd0"/><g transform="translate(170 274)" fill="none" stroke="#ff8fd0" stroke-width="1.6"><rect x="-17" y="-12" width="34" height="24" rx="4" fill="#141414"/><path d="M-17 -5 H17"/></g><text x="170" y="307" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="12.5" letter-spacing=".4" fill="#ff8fd0">myapi.bitprecipice.ur.network</text><path d="M170 -4 L207 22" stroke="#101010" stroke-width="8"/><path d="M170 -4 L207 22" stroke="#ff8fd0" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/><path d="M213 27 L200 25 L208 16 Z" fill="#ff8fd0"/><g transform="translate(170 -12)" fill="none" stroke="#ff8fd0" stroke-width="1.6"><rect x="-17" y="-12" width="34" height="24" rx="4" fill="#141414"/><path d="M-17 -5 H17"/></g><text x="150" y="-32" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="12.5" letter-spacing=".4" fill="#ff8fd0">myapp.bitprecipice.ur.network</text></g></svg>
       </div>
+    </div>
     </div>
   </div>
 </section>
@@ -2870,8 +2875,8 @@ Either side may end it with
           <i class="ui-route-skirt"></i>
           <div class="row"><div class="m"><div class="t">This device</div><div class="s">100.72.0.2</div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
           <div class="row"><i class="ui-route-hl ui-route-h1"></i><div class="m"><div class="t">laptop</div><div class="s">100.72.0.3 · <b>Codex, Claude Code</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
-          <div class="row"><div class="m"><div class="t">desktop</div><div class="s">100.72.0.4</div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
-          <div class="row"><i class="ui-route-hl ui-route-h2"></i><div class="m"><div class="t">home-server</div><div class="s">100.72.0.5 · <b>photos.bitprecipice.ur.network</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row"><div class="m"><div class="t">desktop</div><div class="s">100.72.0.4 · <b>myapp.bitprecipice.ur.network</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row"><i class="ui-route-hl ui-route-h2"></i><div class="m"><div class="t">home-server</div><div class="s">100.72.0.5 · <b>myapi.bitprecipice.ur.network</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
           <div class="row"><i class="ui-route-hl ui-route-h3"></i><div class="m"><div class="t">build-box</div><div class="s">100.72.0.6 · <b>Enclave</b></div></div><div class="e"><span class="dot"></span>Running<svg class="i"><use href="#i-chev"/></svg></div></div>
           <div class="row ui-route-new"><div class="m"><div class="t">build-box-2</div><div class="s ui-route-swap"><span class="ui-route-was"><b>Enclave</b></span><span class="ui-route-now">100.72.0.7 · <b>Enclave</b></span></div></div><div class="e"><span class="ui-route-swap"><span class="ui-route-was"><span class="dot blue"></span>Starting</span><span class="ui-route-now"><span class="dot"></span>Running</span></span><svg class="i"><use href="#i-chev"/></svg></div></div>
         </div>
@@ -2901,7 +2906,7 @@ Either side may end it with
         <div class="sec">Public names</div>
         <div class="card">
           <div class="row ui-route-pub">
-            <div class="ui-route-name">https://photos.bitprecipice.ur.network</div>
+            <div class="ui-route-name">https://myapi.bitprecipice.ur.network</div>
             <div class="ui-route-to"><span>→ :8080</span><span class="go">Open</span></div>
             <div class="ui-route-hint">Anyone on the internet<b>The key stays on home-server</b></div>
           </div>
@@ -3111,6 +3116,17 @@ function mountStack(root, box) {
     { from: "server", du: 240, dv: 112, name: "CANADA", color: "#449dd1" },
     { from: "enclave", du: 215, dv: -120, name: "AUSTRIA", color: "#ffcb68" },
   ];
+  // visitors from the internet, to private devices at their names: TLS all the way in (UI-149 to UI-151).
+  // at: the browser; in: where it meets the device's ring; both from the device's middle; lock: how far along its padlock is
+  const INGRESS = [
+    { to: "server", lock: 0.6, at: { du: 118, dv: 272 }, in: { du: 74, dv: 92 }, name: "myapi.bitprecipice.ur.network", role: "Your API · TLS ends on your server", glyph: "api" },
+    { to: "desktop", lock: 0.42, at: { du: 78, dv: 332 }, in: { du: 98, dv: 80 }, name: "myapp.bitprecipice.ur.network", role: "Your app · TLS ends on your desktop", glyph: "app" },
+  ];
+  const INK = "#ff8fd0";
+  const GLYPH = {
+    api: '<path d="M-14 -9 q-9 0 -9 9 v4 q0 8 -8 8 q8 0 8 8 v4 q0 9 9 9 M14 -9 q9 0 9 9 v4 q0 8 8 8 q-8 0 -8 8 v4 q0 9 -9 9" stroke-width="4" stroke-linecap="round"/>',
+    app: '<rect x="-48" y="-8" width="28" height="40" rx="4"/><rect x="-10" y="-8" width="58" height="17" rx="4"/><rect x="-10" y="18" width="58" height="14" rx="4"/>',
+  };
   // side: how far beside the link; along: where the label stands
   const VIAS = [
     { from: "base", to: "desktop", side: 62, along: 0.56, name: "DESKTOP" },
@@ -3188,10 +3204,22 @@ function mountStack(root, box) {
   const cardOpen = {}; // each callout's openness
   for (const k of KEYS) { open[k] = 0; cardOpen[k] = 0; }
   let parX = 0, parZ = 0, parTX = 0, parTZ = 0;
+  // The low camera the hold ends on: its tilt and turn in degrees (no turn, so that every island's edge is level with the horizon), its perspective and how far it stands back in object px, and,
+  // in window heights, where the horizon is under the window's top and the phone under the horizon.
+  const LOW = { rx: 72, rz: 0, d: 1200, back: 430, horizon: 0.13, base: 0.42, hold: 1.1, rate: 9 };
+  const tiltHeld = Q.has("tilt") ? clamp(Number(Q.get("tilt")) || 0, 0, 1) : null; // ?tilt=0.5 holds it, for captures
+  let tilt = tiltHeld ?? 0; // how far the hold has gone, 0 to 1
+  let holdPx = 0, baseY0 = 0, tiltAt = 0;
+  let cam = null; // this frame's camera, for the canvas
+  const hold = $(".hold"), far = $(".far");
+  const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+  const lowered = () => (isPhone() ? 0 : smooth(tilt) * easeOutCubic(open.route) * explodeOf(T));
+  const heldBy = () => stageRow.getBoundingClientRect().top - hold.getBoundingClientRect().top - 4; // how far the row has been held back
   let raf = 0;
   let stale = false; // something changed by hand: draw a frame whatever else is still
   let spread = 1; // how far the other devices stand out, for the room the page has
   let reveal = 0; // how far the network has opened
+  let routeZ = 0; // the plane it lies on
   let sc = 0.75; // the stack's scale
   let oy = 0; // the object's shift down the stage, in scene px
   let oyAsm = 0; // its shift assembled: the phone rides 24px under the stage top
@@ -3257,16 +3285,24 @@ function mountStack(root, box) {
   // the object's own transform, and the camera's place over it, for the shift oy
   function shift(E) {
     const phone = Math.max(open.dialogs, open.drawer, open.canvas);
-    const rx = lerp(58, 54, E) + parX;
-    const rz = lerp(-31, -25, E) + parZ;
-    object.style.transform = `translateY(${oy.toFixed(1)}px) rotateX(${rx}deg) rotateZ(${rz}deg)`;
+    const e = lowered(), h = stage.clientHeight, vh = Math.min(window.innerHeight, h);
+    const rx = lerp(lerp(58, 54, E), LOW.rx, e) + parX * (1 - 0.6 * e);
+    const rz = lerp(lerp(-31, -25, E), LOW.rz, e) + parZ;
+    const d = lerp(1900, LOW.d, e), back = LOW.back * e;
+    object.style.transform = `translate3d(0, ${oy.toFixed(1)}px, ${(-back).toFixed(1)}px) rotateX(${rx.toFixed(3)}deg) rotateZ(${rz.toFixed(3)}deg)`;
     // The camera keeps its place over the phone: in the live component the open phone sits 190px under
     // the scene's top third (perspective-origin 50% 30% of 684). While a phone layer is selected the
     // vanishing point holds that place, so the phone is drawn as it is today; when a deck is selected
     // the eye follows it down (VP_DROP), or the decks would crowd under the phone. The vanishing point
-    // moves with the object, so a shift moves the picture rigidly.
+    // moves with the object, so a shift moves the picture rigidly. Lowered, it puts the plane's horizon
+    // just under the window's top instead.
     const drop = VP_DROP * E * (1 - phone);
-    scene.style.perspectiveOrigin = `50% ${(205.2 + oy - 190 + drop).toFixed(1)}px`;
+    const sky = h - vh + LOW.horizon * vh; // px down the stage
+    const low = 342 + (sky - h / 2) / sc + d / Math.tan((rx * Math.PI) / 180);
+    const eye = lerp(205.2 + oy - 190 + drop, low, e);
+    scene.style.perspective = `${d.toFixed(1)}px`;
+    scene.style.perspectiveOrigin = `50% ${eye.toFixed(1)}px`;
+    cam = { rx: (rx * Math.PI) / 180, rz: (rz * Math.PI) / 180, d, back, eye, oy, h, sky, e };
   }
   // every transform for the explode amount E and the current openness
   function place(E) {
@@ -3334,16 +3370,17 @@ function mountStack(root, box) {
 
     // IP routing selected: the routing deck opens into the person's own network
     reveal = easeOutCubic(open.route) * es.route;
-    mesh.style.opacity = reveal.toFixed(3);
+    mesh.style.opacity = (reveal * (1 - smooth(lowered() * 3))).toFixed(3);
     linksSvg.style.opacity = reveal.toFixed(3);
     layerEl.route.style.setProperty("--bh", (BOX_H[1] * reveal).toFixed(1));
     for (const S of SATS) {
       const el = satEl[S.key];
-      el.style.transform = `translate3d(${(S.u * spread * reveal).toFixed(1)}px, ${(S.v * spread * reveal).toFixed(1)}px, 12px) scale(${lerp(0.5, 1, reveal).toFixed(3)})`;
+      el.style.transform = `translate3d(${(satAt(S).u * reveal).toFixed(1)}px, ${(satAt(S).v * reveal).toFixed(1)}px, 0) scale(${lerp(0.5, 1, reveal).toFixed(3)})`;
       el.style.opacity = clamp(reveal * 1.6, 0, 1).toFixed(3);
       el.style.visibility = reveal < 0.02 ? "hidden" : "visible";
     }
 
+    routeZ = zs.route;
     ground.style.opacity = String(0.75 + 0.25 * E);
     ground.style.transform = `translate(-50%, -50%) translateZ(${(Math.min(-60, zs.route - 30)).toFixed(1)}px) scale(${1 + E * 0.2})`;
   }
@@ -3361,11 +3398,16 @@ function mountStack(root, box) {
   function placeCards(E) {
     const on = E > 0.5;
     pline.classList.toggle("capOn", on);
+    const gone = isWide() ? smooth(lowered() * 2) : 0;
+    pline.style.opacity = gone ? (1 - gone).toFixed(3) : "";
     for (const k of KEYS) {
       const el = capEl[k];
       const o = cardOpen[k];
       el.classList.toggle("capOn", on);
       el.classList.toggle("capHot", o > 0.5);
+      const out = isWide() && k !== "route" ? smooth(lowered() * 2) : 0;
+      el.style.opacity = out ? (1 - out).toFixed(3) : "";
+      el.style.visibility = out > 0.98 ? "hidden" : "";
       el.style.setProperty("--o", o.toFixed(3));
       capBody[k].style.height = `${(capBodyH[k] * o).toFixed(1)}px`;
       el.querySelector(".capMain").setAttribute("aria-expanded", o > 0.5 ? "true" : "false");
@@ -3397,11 +3439,24 @@ function mountStack(root, box) {
       if (oy !== oyAsm) { oy = oyAsm; shift(E); }
       return;
     }
-    const err = wantTop(E) - stackTop();
-    if (Math.abs(err) < 0.2) return;
-    oy += err / sc;
-    shift(E);
+    const e = lowered();
+    if (!e) {
+      const err = wantTop(E) - stackTop();
+      if (Math.abs(err) < 0.2) return;
+      oy += err / sc;
+      shift(E);
+      return;
+    }
+    const vh = Math.min(window.innerHeight, stage.clientHeight);
+    const want = lerp(baseY0, stage.clientHeight - vh + (LOW.horizon + LOW.base) * vh, e);
+    for (let i = 0; i < 4; i++) {
+      const err = want - baseY();
+      if (Math.abs(err) < 0.3) break;
+      oy += err / (sc * 0.7);
+      shift(E);
+    }
   }
+  const baseY = () => layerEl.route.querySelector("[data-anch-c]").getBoundingClientRect().top - stage.getBoundingClientRect().top;
   // ————— the beam —————
   // Rings in the connect button's shape, a step apart, rising from the base to the top of the page (or
   // of the frame the page is in). One ring is a small svg holding the squircle, drawn in the base's
@@ -3507,7 +3562,7 @@ function mountStack(root, box) {
     for (const beam of beams) beam.style.setProperty("--fade", want > 0 ? "120px" : "0px");
     for (const beam of beams) {
       beam.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-      beam.style.setProperty("--bo", clamp((reveal - 0.08) / 0.4, 0, 1).toFixed(3));
+      beam.style.setProperty("--bo", (clamp((reveal - 0.08) / 0.4, 0, 1) * (1 - smooth(tilt * 6 * open.route))).toFixed(3));
       beam.style.setProperty("--g", easeOutCubic(clamp((reveal - 0.12) / 0.88, 0, 1)).toFixed(3));
     }
   }
@@ -3523,12 +3578,133 @@ function mountStack(root, box) {
   // one frame: the stack, its place, the beam, the callouts and their leaders
   function frame() {
     const E = explodeOf(T);
+    if (Math.abs(lowered() - linksE) > 0.0004) buildLinks();
     place(E);
     anchor(E);
     placeBeam();
     placeCards(E);
     layoutCallouts();
     drawLeaders();
+    drawFar(performance.now());
+  }
+
+  // ————— the horizon: many more devices and harnesses on the same plane, drawn by the same camera —————
+  // a place on the plane, u and v in object px from the phone's middle, on the stage
+  function project(u, v) {
+    const { rx, rz, d, back, eye, oy, h } = cam;
+    const x = u * Math.cos(rz) - v * Math.sin(rz), y = u * Math.sin(rz) + v * Math.cos(rz), z = farZ;
+    const y2 = y * Math.cos(rx) - z * Math.sin(rx) + oy, z2 = y * Math.sin(rx) + z * Math.cos(rx) - back;
+    const k = d / Math.max(60, d - z2);
+    return { x: x * k * sc, y: (eye + (342 + y2 - eye) * k - 342) * sc + h / 2, k: k * sc };
+  }
+  let farZ = 0;
+  const FAR_COLORS = ["#f56e48", "#449dd1", "#ffcb68", "#a864dc", "#cc3363", "#a4c4f4", "#7ee081"];
+  const FAR = (() => {
+    const rnd = mulberry32(42), rz = (LOW.rz * Math.PI) / 180, nodes = [], rows = [];
+    const put = (a, D) => ({ u: a * Math.cos(rz) - D * Math.sin(rz), v: -a * Math.sin(rz) - D * Math.cos(rz), D, a });
+    for (let D = 430, i = 0; D < 30000; D *= D < 2600 ? 1.27 : 1.21, i++) {
+      const k = LOW.d / (LOW.d + LOW.back + 220 + 0.95 * D), half = 1000 / k, pitch = (D < 9000 ? 104 + 30 * rnd() : 62) / k;
+      const row = [];
+      for (let a = -half + pitch * rnd(); a < half; a += pitch * (0.75 + 0.5 * rnd())) {
+        if (Math.abs(a) < 330 && D < 1100) continue; // the stack stands there
+        const r = rnd();
+        const n = put(a, D * (0.93 + 0.14 * rnd()));
+        n.kind = r < 0.34 ? "harness" : r < 0.5 ? "laptop" : r < 0.62 ? "desktop" : r < 0.75 ? "server" : r < 0.86 ? "phone" : "enclave";
+        n.dot = rnd() < 0.2 ? FAR_COLORS[Math.floor(rnd() * FAR_COLORS.length)] : null;
+        n.s = rnd();
+        row.push(n);
+      }
+      // each is linked to the nearest one of the row before it, and to its neighbour
+      for (const [j, n] of row.entries()) {
+        n.to = [];
+        if (rows.length) n.to.push(rows[rows.length - 1].reduce((p, q) => (Math.abs(q.a - n.a) < Math.abs(p.a - n.a) ? q : p)));
+        if (j && rnd() < 0.6) n.to.push(row[j - 1]);
+      }
+      rows.push(row); nodes.push(...row);
+    }
+    const names = ["Claude Code", "Codex", "Harness", "Gemini", "Grok", "Copilot"];
+    nodes.filter((n) => n.kind === "harness" && n.D < 1300).forEach((n, i) => { n.name = names[i % names.length]; });
+    return nodes.reverse(); // the furthest first
+  })();
+  // standing pictures, in a box 48 wide and 40 high whose foot is on the plane
+  const FAR_ART = {
+    harness: [["rect", -24, -38, 48, 36, 5], ["line", -24, -28, 24, -28], ["line", -15, -20, -8, -14, -15, -8], ["line", -3, -8, 9, -8]],
+    laptop: [["rect", -18, -32, 36, 23, 3], ["line", -25, -3, 25, -3, 20, -9, -20, -9, -25, -3]],
+    desktop: [["rect", -23, -38, 32, 23, 3], ["line", -7, -15, -7, -4], ["line", -14, -4, 0, -4], ["rect", 14, -38, 12, 34, 2]],
+    server: [["rect", -20, -39, 40, 11, 2], ["rect", -20, -26, 40, 11, 2], ["rect", -20, -13, 40, 11, 2]],
+    phone: [["rect", -10, -40, 20, 37, 5], ["line", -3, -8, 3, -8]],
+    enclave: [["line", -20, -30, 0, -40, 20, -30, 20, -10, 0, 0, -20, -10, -20, -30, 0, -20, 20, -30], ["line", 0, -20, 0, 0]],
+  };
+  function drawFar(now) {
+    const e = cam ? cam.e : 0;
+    if (e < 0.01 || isPhone()) { if (far.width) { far.width = 0; far.height = 0; } return; }
+    const W = root.clientWidth, H = stage.clientHeight, q = Math.min(1.5, window.devicePixelRatio || 1);
+    const cw = Math.round(W * q), ch = Math.round(H * q);
+    if (far.width !== cw || far.height !== ch) { far.width = cw; far.height = ch; far.style.width = `${W}px`; far.style.height = `${H}px`; }
+    farZ = routeZ;
+    const g = far.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cw, ch);
+    const sr = stage.getBoundingClientRect(), rr = root.getBoundingClientRect();
+    g.setTransform(q, 0, 0, q, (sr.left + sr.width / 2 - rr.left) * q, (sr.top - stageRow.getBoundingClientRect().top) * q);
+    const near = smooth(e * 1.5);
+    // the light on the horizon
+    const sky = cam.eye - cam.d / Math.tan(cam.rx), sy = (sky - 342) * sc + cam.h / 2;
+    if (sy > -200) {
+      const gl = g.createLinearGradient(0, sy - 110, 0, sy + 170);
+      gl.addColorStop(0, "rgba(99,139,252,0)"); gl.addColorStop(0.36, `rgba(99,139,252,${0.13 * near})`); gl.addColorStop(0.4, `rgba(135,251,103,${0.13 * near})`); gl.addColorStop(1, "rgba(135,251,103,0)");
+      g.fillStyle = gl; g.fillRect(-W, sy - 110, 2 * W, 280);
+    }
+    // the floor's dots, sparser as they recede
+    const c = Math.cos((LOW.rz * Math.PI) / 180), sn = Math.sin((LOW.rz * Math.PI) / 180);
+    for (const [step, d0, d1] of [[52, -1000, 700], [104, 700, 2000], [208, 2000, 4600], [416, 4600, 9500]]) {
+      for (let D = Math.ceil(d0 / step) * step; D < d1; D += step) {
+        const p0 = project(-D * sn, -D * c); if (p0.y > H + 10) continue;
+        const half = Math.min(W, 1700) / 2 / p0.k + step;
+        g.fillStyle = `rgba(99,139,252,${(0.5 * near * clamp(1.05 - D / 9500, 0.12, 1)).toFixed(3)})`;
+        const r = Math.max(0.55, 1.8 * p0.k);
+        for (let a = -Math.ceil(half / step) * step; a <= half; a += step) { const p = project(a * c - D * sn, -a * sn - D * c); g.fillRect(p.x - r, p.y - r * 0.5, 2 * r, r); }
+      }
+    }
+    // the devices and harnesses: the nearest rise first, the horizon last
+    for (const n of FAR) {
+      n.p = project(n.u, n.v);
+      n.o = smooth((e - 0.12 - 0.4 * Math.min(1, n.D / 6000)) / 0.4) * clamp(1.08 - n.D / 10500, 0.42, 1);
+    }
+    g.lineCap = "round"; g.lineJoin = "round";
+    for (const n of FAR) {
+      if (n.o < 0.01 || Math.abs(n.p.x) > W) continue;
+      for (const m of n.p.k < 0.06 ? [] : n.to) {
+        g.strokeStyle = `rgba(135,251,103,${(0.34 * n.o).toFixed(3)})`; g.lineWidth = Math.max(0.6, 2.6 * n.p.k);
+        g.beginPath(); g.moveTo(n.p.x, n.p.y); g.lineTo(m.p.x, m.p.y); g.stroke();
+        const f = prefersReduced ? 0.5 : (now / 3200 + n.s) % 1; // what moves between them
+        g.fillStyle = `rgba(164,196,244,${(0.9 * n.o).toFixed(3)})`; g.beginPath(); g.arc(lerp(n.p.x, m.p.x, f), lerp(n.p.y, m.p.y, f), Math.max(0.8, 4.4 * n.p.k), 0, 7); g.fill();
+      }
+    }
+    for (const n of FAR) {
+      if (n.o < 0.01 || Math.abs(n.p.x) > W) continue;
+      const k = n.p.k, o = n.o;
+      if (k < 0.075) { // too far to make out: a light
+        g.fillStyle = n.dot || (n.s < 0.5 ? "#87fb67" : "#f8f8f8"); g.globalAlpha = o; g.fillRect(n.p.x - 1, n.p.y - 2, 2, 2); g.globalAlpha = 1;
+        continue;
+      }
+      // its privacy ring, on the plane
+      const R = [[-84, -66], [84, -66], [84, 66], [-84, 66]].map(([x, y]) => project(n.u + x, n.v + y));
+      g.beginPath(); R.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.closePath();
+      g.fillStyle = `rgba(16,18,16,${(0.9 * o).toFixed(3)})`; g.fill();
+      g.setLineDash(k > 0.22 ? [6 * k + 1, 4 * k + 1] : []); g.strokeStyle = `rgba(135,251,103,${(0.9 * o).toFixed(3)})`; g.lineWidth = Math.max(0.7, 2.4 * k); g.stroke(); g.setLineDash([]);
+      // and the thing itself, standing in it
+      const z = 1.75 * k, foot = n.p.y + 6 * k;
+      g.save(); g.translate(n.p.x, foot); g.scale(z, z);
+      g.lineWidth = Math.max(0.75 / z, 1.9); g.strokeStyle = n.kind === "enclave" ? `rgba(239,247,187,${o})` : `rgba(248,248,248,${o})`; g.fillStyle = `rgba(20,20,20,${o})`;
+      for (const [t, ...v] of FAR_ART[n.kind]) {
+        g.beginPath();
+        if (t === "rect") { g.roundRect(v[0], v[1], v[2], v[3], v[4]); g.fill(); } else { for (let i = 0; i < v.length; i += 2) (i ? g.lineTo(v[i], v[i + 1]) : g.moveTo(v[i], v[i + 1])); }
+        if (n.kind === "harness" && t === "line" && v.length === 6) { g.save(); g.strokeStyle = `rgba(135,251,103,${o})`; g.stroke(); g.restore(); } else g.stroke();
+      }
+      g.restore();
+      if (n.dot) { g.fillStyle = n.dot; g.globalAlpha = o; g.beginPath(); g.arc(n.p.x + 62 * k, foot - 74 * k, Math.max(1.4, 9 * k), 0, 7); g.fill(); g.globalAlpha = 1; }
+      if (n.name && k > 0.26) { g.font = `${Math.max(9, 25 * k).toFixed(1)}px "PP NeueBit Bold", monospace`; g.textAlign = "center"; g.lineWidth = 4; g.strokeStyle = `rgba(16,16,16,${o})`; g.strokeText(n.name, n.p.x, foot - 80 * k); g.fillStyle = `rgba(216,216,216,${o})`; g.fillText(n.name, n.p.x, foot - 80 * k); }
+    }
   }
   const pads = () => ({ top: isWide() ? 26 : 16, bottom: isPhone() ? 70 : 78 });
 
@@ -3550,22 +3726,34 @@ function mountStack(root, box) {
     }
   }
 
+  // where each thing is in the low view: devices from the phone's middle, exits and visitors from their device's
+  const LOWLY = {
+    sat: { desktop: { u: -650, v: 90 }, laptop: { u: -350, v: 540 }, server: { u: 200, v: 655 }, enclave: { u: 600, v: 330 } },
+    exit: { desktop: { du: -150, dv: -170 }, server: { du: 250, dv: -8 }, enclave: { du: 200, dv: -170 } },
+    in: { server: { at: { du: 235, dv: 165 }, in: { du: 106, dv: 76 }, lock: 0.56 }, desktop: { at: { du: -110, dv: 300 }, in: { du: -92, dv: 82 }, lock: 0.5 } },
+    lock: { "base-desktop": 0.56, "base-laptop": 0.76, "base-server": 0.72, "base-enclave": 0.58, "desktop-laptop": 0.55, "laptop-server": 0.5, "server-enclave": 0.5 },
+  };
+  const mix = (a, b, e) => Object.fromEntries(Object.keys(b).map((k) => [k, lerp(a[k], b[k], e)]));
+  const satAt = (S) => { const p = mix(S, LOWLY.sat[S.key], lowered()); return { u: p.u * spread, v: p.v * spread }; };
+  let linksE = -1; // the view the links were last drawn for
   // the encrypted links between the person's devices, on the mesh plane
   function buildLinks() {
     const at = { base: MESH_O };
-    for (const S of SATS) at[S.key] = { x: MESH_O.x + S.u * spread, y: MESH_O.y + S.v * spread };
+    for (const S of SATS) at[S.key] = { x: MESH_O.x + satAt(S).u, y: MESH_O.y + satAt(S).v };
+    const e = lowered();
     let out = "";
     for (const [a, b] of LINKS) {
       const A = at[a], B = at[b];
       const d = `M${A.x.toFixed(1)} ${A.y.toFixed(1)} L${B.x.toFixed(1)} ${B.y.toFixed(1)}`;
       out += `<path class="tube" d="${d}"/><path class="link" d="${d}"/>`;
       // the providers a link routes over
-      const mid = a === "base" ? { server: 0.76, enclave: 0.8 }[b] || 0.66 : b === "enclave" ? 0.38 : 0.5; // the stack stands on the near half
+      const mid = lerp(a === "base" ? { server: 0.76, enclave: 0.8 }[b] || 0.66 : b === "enclave" ? 0.38 : 0.5, LOWLY.lock[`${a}-${b}`], e); // the stack stands on the near half
       for (const tt of [mid - 0.14, mid + 0.14]) out += `<circle cx="${lerp(A.x, B.x, tt).toFixed(1)}" cy="${lerp(A.y, B.y, tt).toFixed(1)}" r="5" fill="rgba(99,139,252,0.75)"/>`;
       out += `<g transform="translate(${lerp(A.x, B.x, mid).toFixed(1)} ${lerp(A.y, B.y, mid).toFixed(1)})"><circle r="21" fill="#101010" stroke="#87fb67" stroke-width="2.5"/>` +
         `<rect x="-9" y="-2" width="18" height="13" rx="2.5" fill="#87fb67"/><path d="M-5.5 -2 V-6 a5.5 5.5 0 0 1 11 0 V-2" fill="none" stroke="#87fb67" stroke-width="3"/></g>`;
     }
-    for (const X of EXITS) {
+    for (const X0 of EXITS) {
+      const X = { ...X0, ...mix(X0, LOWLY.exit[X0.from], e) };
       const C = at[X.from], [hw, hh] = X.from === "base" ? [226, 406] : [110, 86]; // the ring's half sizes, the phone's as seen past its raised plate
       const t = Math.min(hw / Math.abs(X.du), hh / Math.abs(X.dv)); // where the link leaves the ring
       const k = X.from === "base" ? 1 : Math.max(spread, 0.8);
@@ -3587,7 +3775,25 @@ function mountStack(root, box) {
         `<path d="M-20 -13 L4 0 L-20 13 Z" fill="#f8f8f8" transform="translate(${B.x.toFixed(1)} ${B.y.toFixed(1)}) rotate(${turn})"/>` +
         `<circle data-via="${V.from}" cx="${lerp(A.x, B.x, V.along).toFixed(1)}" cy="${lerp(A.y, B.y, V.along).toFixed(1)}" r="1" fill="none"/>`;
     }
-    linksG.innerHTML = out;
+    for (const I0 of INGRESS) {
+      const L = LOWLY.in[I0.to], I = { ...I0, at: mix(I0.at, L.at, e), in: mix(I0.in, L.in, e), lock: lerp(I0.lock, L.lock, e) };
+      const C = at[I.to], c = INK, k = Math.max(spread, 0.8);
+      const A = { x: C.x + I.at.du * k, y: C.y + I.at.dv * k }, B = { x: C.x + I.in.du, y: C.y + I.in.dv };
+      const d = `M${A.x.toFixed(1)} ${A.y.toFixed(1)} L${B.x.toFixed(1)} ${B.y.toFixed(1)}`, turn = (Math.atan2(B.y - A.y, B.x - A.x) * 180 / Math.PI).toFixed(1);
+      out += `<path class="tube" d="${d}" style="stroke:${c};opacity:.24"/><path class="link" d="${d}" style="stroke:${c}"/>` +
+        `<path d="M-20 -13 L4 0 L-20 13 Z" fill="${c}" transform="translate(${B.x.toFixed(1)} ${B.y.toFixed(1)}) rotate(${turn})"/>` +
+        `<g transform="translate(${lerp(A.x, B.x, I.lock).toFixed(1)} ${lerp(A.y, B.y, I.lock).toFixed(1)})"><circle r="21" fill="#101010" stroke="${c}" stroke-width="2.5"/>` +
+        `<rect x="-9" y="-2" width="18" height="13" rx="2.5" fill="${c}"/><path d="M-5.5 -2 V-6 a5.5 5.5 0 0 1 11 0 V-2" fill="none" stroke="${c}" stroke-width="3"/></g>` +
+        `<g data-ingress="${I.to}" transform="translate(${A.x.toFixed(1)} ${A.y.toFixed(1)}) scale(.72)" fill="none" stroke="${c}" stroke-width="3"><rect x="-62" y="-44" width="124" height="88" rx="10" fill="#141414"/><path d="M-62 -20 H62"/>` +
+        `<rect x="-34" y="-37" width="86" height="10" rx="5" stroke-width="2"/><circle cx="-48" cy="-32" r="3.5" fill="${c}" stroke="none"/>${GLYPH[I.glyph]}</g>`;
+    }
+    // moved in place, so that what flows along them doesn't start over
+    const now = linksG.querySelectorAll("*"), next = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    next.innerHTML = out;
+    const then = next.querySelectorAll("*");
+    if (now.length !== then.length) linksG.innerHTML = out;
+    else then.forEach((el, i) => { for (const { name, value } of el.attributes) if (now[i].getAttribute(name) !== value) now[i].setAttribute(name, value); });
+    linksE = e;
   }
 
   // ————— callouts beside the stack: each card follows its layer —————
@@ -3687,9 +3893,11 @@ function mountStack(root, box) {
     let spineX = Math.min(...DECKS.map((k) => TL[k].x)) - 18;
     spineX = Math.min(spineX, planDlg.getBoundingClientRect().left - rr.left - 12);
     let out = "";
-    const fade = clamp((E - 0.5) / 0.4, 0, 1);
+    const high = 1 - smooth(lowered() * 2);
+    let fade = clamp((E - 0.5) / 0.4, 0, 1);
     for (const L of LAYERS) {
       const k = L.key;
+      if (k !== "route" && high < 0.02) continue;
       const a = A[k];
       const cr = capEl[k].getBoundingClientRect();
       const o = cardOpen[k];
@@ -3698,13 +3906,14 @@ function mountStack(root, box) {
       const cy = cr.top - rr.top + TICK;
       const mx = left ? Math.max(spineX - 10, cx + 8) : Math.min(a.x + 26, cx - 4);
       // the selected layer's line is lime; the others step back
-      const col = o > 0.5 ? `rgba(135, 251, 103, ${(0.9 * fade).toFixed(2)})` : `rgba(248, 248, 248, ${(0.3 * fade).toFixed(2)})`;
+      const col = o > 0.5 ? `rgba(135, 251, 103, ${(0.9 * fade).toFixed(2)})` : `rgba(248, 248, 248, ${(0.3 * fade * high).toFixed(2)})`;
       out += `<circle cx="${a.x}" cy="${a.y}" r="2.6" fill="${col}"/>` +
         `<path d="M${a.x} ${a.y} L${mx} ${a.y} L${cx} ${cy}" fill="none" stroke="${col}" stroke-width="1"/>` +
         `<path d="M${cx} ${cy - 4} L${cx} ${cy + 4}" stroke="${col}" stroke-width="1"/>`;
     }
+    fade *= high;
     // the privacy line runs on from its rule in the rail to the ring under the phone
-    {
+    if (high > 0.02) {
       const a = A.pline;
       const pr = pline.querySelector(".plineRule").getBoundingClientRect();
       const cx = pr.right - rr.left;
@@ -3712,9 +3921,9 @@ function mountStack(root, box) {
       const mx = Math.max(spineX - 10, cx + 8);
       out += `<path d="M${cx} ${cy} L${mx} ${a.y} L${a.x} ${a.y}" fill="none" stroke="rgba(135, 251, 103, ${(0.85 * fade).toFixed(2)})" stroke-width="1.5" stroke-dasharray="5 4"/>`;
     }
-    if (E > 0.85) {
+    if (E > 0.85 && high > 0.02) {
       // every layer of the stack; dotted past the two sealed decks, which are other people's hardware
-      const col = "rgba(152, 152, 152, 0.55)";
+      const col = `rgba(152, 152, 152, ${(0.55 * high).toFixed(2)})`;
       let top = Infinity;
       for (const el of dlgs) top = Math.min(top, el.getBoundingClientRect().top - rr.top);
       const s1 = TL.tee.y - 12;
@@ -3758,22 +3967,29 @@ function mountStack(root, box) {
       for (const X of EXITS) {
         const r = linksG.querySelector(`[data-exit="${X.from}"]`).getBoundingClientRect();
         const half = (X.name.length + 5) * 4.4 + 4; // the label stays on the page, and off its own link
-        const x = clamp((r.left + r.right) / 2 - rr.left, half, rr.width - half), y = X.dv < -100 ? r.top - rr.top - 14 : r.bottom - rr.top + 24;
+        const x = clamp((r.left + r.right) / 2 - rr.left, half, rr.width - half), y = X.dv < -100 ? r.top - rr.top - 14 : r.bottom - rr.top + lerp(24, 18, lowered());
         out += `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="13.5" letter-spacing="1.2" fill="#989898" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">EXIT <tspan fill="#f8f8f8">${X.name}</tspan></text>`;
       }
       for (const V of VIAS) {
         const r = linksG.querySelector(`[data-via="${V.from}"]`).getBoundingClientRect(), slope = V.from === "base"; // beside a sloping line, under a level one
-        out += `<text x="${(r.left - rr.left + (slope ? 12 : 0)).toFixed(1)}" y="${(r.top - rr.top + (slope ? 20 : 27)).toFixed(1)}" text-anchor="${slope ? "start" : "middle"}" font-family="PP NeueBit Bold, monospace" font-size="13.5" letter-spacing="1.2" fill="#989898" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">EXIT <tspan fill="#f8f8f8">${V.name}</tspan></text>`;
+        out += `<text x="${(r.left - rr.left + (slope ? 12 - 26 * lowered() : 0)).toFixed(1)}" y="${(r.top - rr.top + (slope ? 20 : 27)).toFixed(1)}" text-anchor="${slope ? "start" : "middle"}" font-family="PP NeueBit Bold, monospace" font-size="13.5" letter-spacing="1.2" fill="#989898" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">EXIT <tspan fill="#f8f8f8">${V.name}</tspan></text>`;
+      }
+      for (const I of INGRESS) {
+        const r = linksG.querySelector(`[data-ingress="${I.to}"]`).getBoundingClientRect(), half = I.name.length * 4.2 + 6;
+        const x = clamp((r.left + r.right) / 2 - rr.left, half, rr.width - half).toFixed(1), y = r.bottom - rr.top + 22;
+        out += `<text x="${x}" y="${y.toFixed(1)}" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="15" letter-spacing=".8" fill="${INK}" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${I.name}</text>` +
+          (!isWide() && lowered() > 0.3 ? "" : `<text x="${x}" y="${(y + 18).toFixed(1)}" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="12.5" fill="#989898" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${I.role}</text>`);
       }
       for (const S of SATS) {
         const r = satEl[S.key].querySelector(".satPlate").getBoundingClientRect();
-        out += label((r.left + r.right) / 2 - rr.left, r.bottom - rr.top + 27, S.name, S.addr, S.role);
+        out += label((r.left + r.right) / 2 - rr.left, r.bottom - rr.top + lerp(27, 21, lowered()), S.name, S.addr, lowered() < 0.3 ? S.role : "");
       }
       const b = anchorPoint(layerEl.route.querySelector("[data-anch-bl]"));
       const lap = satEl.laptop.querySelector(".satPlate").getBoundingClientRect(), srv = satEl.server.querySelector(".satPlate").getBoundingClientRect(), half = (BASE.name.length + BASE.addr.length + 1) * 3.7 + 7;
       if (b.y + 25 < lap.bottom - rr.top && b.y + 67 > lap.top - rr.top && (b.x - half < lap.right - rr.left || b.x + half > srv.left - rr.left)) b.x = (lap.right + srv.left) / 2 - rr.left;
-      out += label(b.x, b.y + 40, BASE.name, BASE.addr, "", beamBox ? labels.beam : "");
-      if (beamBox) out += `<text x="${b.x.toFixed(1)}" y="${(b.y + 60).toFixed(1)}" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="14" fill="#87fb67" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${xmlText(labels.beam)}</text>`;
+      { const c = anchorPoint(layerEl.route.querySelector("[data-anch-c]")); b.x = lerp(b.x, c.x - 62, lowered()); }
+      out += label(b.x, b.y + lerp(40, 30, lowered()), BASE.name, BASE.addr, "", beamBox && lowered() < 0.3 ? labels.beam : "");
+      if (beamBox && lowered() < 0.3) out += `<text x="${b.x.toFixed(1)}" y="${(b.y + 60).toFixed(1)}" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="14" fill="#87fb67" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${xmlText(labels.beam)}</text>`;
       out += "</g>";
     }
     return out;
@@ -3910,7 +4126,7 @@ function mountStack(root, box) {
       animateTo(0);
       // the stage is taller than the window: assembling from far down it would leave nothing in view
       const top = stage.getBoundingClientRect().top;
-      if (top < -40) window.scrollTo({ top: window.scrollY + top - 96, behavior: prefersReduced ? "auto" : "smooth" });
+      if (top < -40) window.scrollTo({ top: window.scrollY + top - heldBy() - 96, behavior: prefersReduced ? "auto" : "smooth" });
     } else {
       // explode to where the scroll stands, or to the top of the stack; reduced motion has one open
       // state, the default
@@ -3957,8 +4173,8 @@ function mountStack(root, box) {
     // The stage is as tall as the tallest state of the accordion needs: each layer selected in turn,
     // and each tab's group. Measured from the layout, because the camera has perspective.
     const keepOpen = { ...open };
-    const keepPar = [parX, parZ];
-    parX = 0; parZ = 0;
+    const keepPar = [parX, parZ, tilt];
+    parX = 0; parZ = 0; tilt = 0;
     let tallest = 0;
     for (const sel of KEYS.map((k) => [k]).concat(Object.values(TAB_FOCUS))) {
       for (const k of KEYS) open[k] = sel.includes(k) ? 1 : 0;
@@ -3989,6 +4205,15 @@ function mountStack(root, box) {
     place(1);
     anchor(1);
     buildBeam();
+    baseY0 = baseY();
+    // the hold: none for phones, whose network is a flat drawing, or where motion is reduced
+    holdPx = isPhone() || prefersReduced ? 0 : Math.round(LOW.hold * window.innerHeight);
+    hold.style.setProperty("--hold", `${holdPx}px`);
+    const foot = stage.getBoundingClientRect().bottom - stageRow.getBoundingClientRect().top;
+    stageRow.style.setProperty("--pin", `${Math.min(24, window.innerHeight - foot).toFixed(1)}px`);
+    stageRow.style.position = holdPx ? "" : "relative";
+    if (!holdPx) stageRow.style.setProperty("--pin", "0px");
+    tilt = keepPar[2];
     Object.assign(open, keepOpen);
     root.classList.remove("measuring");
     settle();
@@ -4002,11 +4227,11 @@ function mountStack(root, box) {
     if (y <= 2) return 0;
     const r = stage.getBoundingClientRect();
     const vh = window.innerHeight;
-    const top = r.top + y;
+    const top = r.top + y - heldBy();
     // from where the stage's top is 62% down the window (or the top of the page, if it starts higher)
     // to where its foot comes into view; never less than a short step of scroll for each layer
     const from = Math.max(0, top - 0.62 * vh);
-    const to = Math.max(from + 40 * KEYS.length, top + r.height - 0.92 * vh);
+    const to = Math.max(from + 40 * KEYS.length, Math.min(top + r.height - (holdPx ? 1.02 : 0.92) * vh, holdPx ? top - 24 : Infinity));
     return clamp((y - from) / (to - from), 0, 1);
   }
   const FOLLOW = 7.2;
@@ -4052,8 +4277,19 @@ function mountStack(root, box) {
       parZ = lerp(parZ, parTZ, 0.08);
       dirty = true;
     }
+    if (tiltHeld === null) {
+      const at = holdPx ? clamp(heldBy() / (0.9 * holdPx), 0, 1) : 0;
+      const d = at - tilt;
+      if (Math.abs(d) > 0.0008) { tilt = Math.abs(d) < 0.002 ? at : tilt + d * (1 - Math.exp(-LOW.rate * dt)); if (open.route > 0.01) dirty = true; }
+      // scrolling on into the hold takes the wheel back from a layer opened by hand
+      if (!interacted && !pinned.size) tiltAt = at;
+      else if (at < tiltAt) tiltAt = at;
+      else if (at > tiltAt + 0.1 && !animating) { interacted = false; pinned = new Set(); dirty = true; }
+    }
     if (dirty) { frame(); syncControls(); }
-    raf = dirty || animating ? requestAnimationFrame(tick) : 0;
+    const alive = lowered() > 0.02;
+    if (alive && !dirty) drawFar(now);
+    raf = dirty || animating || alive ? requestAnimationFrame(tick) : 0;
     if (!raf) lastT = 0;
   }
   const wake = () => { if (!raf && !asleep && !prefersReduced) raf = requestAnimationFrame(tick); };

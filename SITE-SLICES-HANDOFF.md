@@ -40,7 +40,15 @@ The source of each screen is one small file in [design/mocks/slices](design/mock
 2. Two plates change size, so each plate is still at least as wide as the one above it: `tee` takes the small size, and `evs` the next one.
 3. Whatever names `tls` as the top plate (the gap over it, the privacy ring) must name the first plate instead.
 4. The numbers run from L8 to L1. **The callouts are one list in the stack's order,** left, right, left, right, the privacy line last: `rail` alternates in `LAYERS`, and each layer's anchor moves to its callout's side. `left_to_right()` has the rows' layout (`rows` in `layoutCallouts`). A tablet lays the list in rows of two and a phone in one column, so the five `.rail` groups go.
-   **The privacy ring** (`.membrane`) moves into L1's deck, under its plate, and shows as the stack opens. The other devices' rings match it, and each link between devices is a tube with a padlock. `islands()` has it all, with the phone's flat drawing. From each ring an exit link runs: to a dot in a country's color (`EXITS`; take the colors from `sdk/color_hex.go`), or by a white arrow to another of the devices (`VIAS`). Only a desktop or a server may be the target of an arrow, since only those run as exits. Keep the labels clear of the links at 1440 and 1024.
+   **The privacy ring** (`.membrane`) moves into L1's deck, under its plate, and shows as the stack opens. The other devices' rings match it, and each link between devices is a tube with a padlock. `islands()` has it all, with the phone's flat drawing. From each ring an exit link runs: to a dot in a country's color (`EXITS`; take the colors from `sdk/color_hex.go`), or by a white arrow to another of the devices (`VIAS`). Only a desktop or a server may be the target of an arrow, since only those run as exits. Two links come in (`INGRESS`): a visitor to an API on the home server, `myapi`, and one to an app on the desktop, `myapp`, at the same names the Bridge screen lists. Each ends at that device's ring, never at an edge of ours: TLS ends on the device.
+
+   **The horizon** (UI-153, UI-154) is `horizon()` in the builder. It is a trial, so build it last and keep it separable:
+   - **The hold.** `.stageRow` is sticky in `.hold`, which is taller by `--hold` (1.1 windows). `--pin` stops the row where its stage's foot meets the window's. No ancestor may have `overflow: hidden`, or it won't stick: use `clip`.
+   - **One camera.** `shift()` moves it from today's place to `LOW`, by how far the hold has gone. `project()` uses the same numbers for the canvas behind the stack, so near and far lie on one plane. Change both together. It ends with no turn (`rz: 0`), so that every ring's edge is level with the horizon.
+   - **Two arrangements.** `SATS`, `EXITS` and `INGRESS` place things for the high view, `LOWLY` for the low one, and each frame is between them. The islands are at the links' own height: a raised island looks tilted from the side.
+   - **The canvas** draws only while the camera is lowered and the section is in view. While the camera moves, the links are redrawn too: a frame's drawing took about 6 ms in the middle case and 14 ms at the slowest, on a busy Mac. Measure it again on the real page.
+   - **Opening a layer by hand** works during the hold. Scrolling on by a tenth of it gives the network back.
+   - **Reduced motion and phones** have no hold. `?tilt=0.5` holds the camera there, for pictures. Keep the labels clear of the links at 1440 and 1024.
 5. The dotted part of the span at the left now runs past the models alone.
 6. Words change, in all six languages:
 
@@ -52,7 +60,7 @@ The source of each screen is one small file in [design/mocks/slices](design/mock
    | L5 | Private models, verified | Private models run in sealed hardware from verified sellers that compete on price. Local models are included, free, and fully run the app’s sandboxes on your own device. |
    | L3 | Quickly use your data | Search all of it in an instant. Files are linked to the conversations about them, so you can find one by what was said. All of it is fully encrypted: private to you, and accessible to all your devices, and the models and harnesses you choose. |
    | L2 | 100% open source and encrypted | Every layer runs on the same open-source SDK, free for anyone to read, audit or embed. Everything you store has full post-quantum encryption, and only you hold the keys. Then the link "Audited by Cure53, November 2026" |
-   | L1 | Your own private cloud | Your devices, enclaves, remote harnesses and TLS endpoints, working as one. Each one is a private island with its own address, and every link between them is encrypted. |
+   | L1 | Your own private cloud | Simple to use and scales with you. Your devices, enclaves, remote harnesses and TLS endpoints, working as one. Each one is a private island with its own address, and every link between them is encrypted. |
 
    L4 keeps its own. On the plates, storage's note becomes "fully encrypted", and L2's name "open source".
 7. The phone's tab bar takes the approved Bot and Burner icons.
