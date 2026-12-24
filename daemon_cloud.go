@@ -68,6 +68,14 @@ type DaemonCloudStackParams struct {
 	StackId Id     `json:"stack_id"`
 }
 
+// cloud.stacks' params.
+type DaemonCloudStacksParams struct {
+	DaemonCloudStackParams
+	// Only the enclaves this device made that can no longer be finished, from the network's records alone, calling no
+	// cloud (CloudWizard.UnfinishedStacks).
+	UnfinishedOnly bool `json:"unfinished_only,omitempty"`
+}
+
 // cloud.resize's params.
 type DaemonCloudResizeParams struct {
 	Network     string `json:"network,omitempty"`
@@ -90,6 +98,8 @@ type DaemonCloudDeleteParams struct {
 	Cloud       string `json:"cloud,omitempty"`
 	DeleteStore bool   `json:"delete_store,omitempty"`
 	FactsSha256 string `json:"facts_sha256,omitempty"`
+	// The person says they removed the stack in the cloud's own console (CloudWizard.DeleteRemoved).
+	Removed bool `json:"removed,omitempty"`
 }
 
 // cloud.sign_in_begin's params.
@@ -213,7 +223,10 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudStatus, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Status(ctx, params.StackId)
 		}),
-		daemonCloudMethod(DaemonMethodCloudStacks, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
+		daemonCloudMethod(DaemonMethodCloudStacks, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStacksParams) (any, error) {
+			if params.UnfinishedOnly {
+				return wizard.UnfinishedStacks(ctx)
+			}
 			return wizard.Stacks(ctx)
 		}),
 		daemonCloudMethod(DaemonMethodCloudFacts, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudFactsParams) (any, error) {
@@ -240,7 +253,7 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 			return wizard.Resize(ctx, params.StackId, params.Shape, params.DataDiskGiB)
 		}),
 		daemonCloudMethod(DaemonMethodCloudDelete, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudDeleteParams) (any, error) {
-			args := &CloudDeleteArgs{CloudFactsArgs: CloudFactsArgs{StackId: params.StackId, Cloud: params.Cloud}, DeleteStore: params.DeleteStore, FactsSha256: params.FactsSha256}
+			args := &CloudDeleteArgs{CloudFactsArgs: CloudFactsArgs{StackId: params.StackId, Cloud: params.Cloud}, DeleteStore: params.DeleteStore, FactsSha256: params.FactsSha256, Removed: params.Removed}
 			return &DaemonCloudDoneReply{Done: true}, wizard.DeleteConfirmed(ctx, args)
 		}),
 		daemonCloudMethod(DaemonMethodCloudForget, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {

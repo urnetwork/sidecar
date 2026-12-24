@@ -337,6 +337,10 @@ type SidecarLocalSettings struct {
 	// of `ur` commands reuses one daemon. Zero never exits. A unit-run daemon and one that mail,
 	// sockets, bridge or an indexer keeps busy never idle out (§5.8).
 	IdleExitTimeout time.Duration `settings:"zero"`
+	// How long an enclave made in the person's own cloud, verified and waiting to be admitted, holds off a restart for an
+	// update, which would lose it (Sidecar.EndingLosesEnclave): 24 h, so an Owner or Admin has a day to answer and no
+	// older release runs on for good. Zero never holds one off. The idle exit waits for as long as it takes.
+	UnfinishedEnclaveHold time.Duration `settings:"zero"`
 	// The most one local request may hold: 4 MiB, above §16.7's 1 MiB body once JSON escapes it. A
 	// larger one closes its session.
 	RequestByteCount int64
@@ -1349,6 +1353,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		LocalSettings: &SidecarLocalSettings{
 			AppGroupLookInterval:   time.Minute,
 			IdleExitTimeout:        10 * time.Minute,
+			UnfinishedEnclaveHold:  24 * time.Hour,
 			RequestByteCount:       4 * 1024 * 1024,
 			RequestTimeout:         30 * time.Second,
 			FirstPort:              17000,
