@@ -250,10 +250,11 @@ func testBrowserApproval(t *testing.T, mode string, dropped bool) {
 		if err := running.ConfirmBrowserAdmission(t.Context(), target, *preview, nil); !errors.Is(err, ErrSidecarActPending) {
 			t.Fatalf("a lost answer: %v", err)
 		}
-		if err := running.PostPendingStatements(t.Context()); err != nil {
-			t.Fatal(err)
+		// what follows that admission waits for it, and goes once another one stands
+		if err := running.PostPendingStatements(t.Context()); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("the follow-up of a refused admission: %v", err)
 		}
-		if pendings, err := running.pendingStatements(); err != nil || len(pendings) != 0 {
+		if pendings, err := running.pendingStatements(); err != nil || len(pendings) != 1 || len(api.delta.postsSoFar()) != 2 {
 			t.Fatalf("%d statements pending after the refusal: %v", len(pendings), err)
 		}
 		if events := world.events.of(SidecarEventApprovalPending); len(events) != 0 {
