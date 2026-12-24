@@ -841,8 +841,15 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed
 		heard, _ := ctx.Value(evsCallHeardKey{}).(func())
+		progressed := workProgressed(ctx)
 		if heard == nil {
-			heard = func() {}
+			heard = progressed
+		} else {
+			told := heard
+			heard = func() {
+				told()
+				progressed()
+			}
 		}
 		heard()
 		response.Body = &evsHttpBody{ReadCloser: response.Body, heard: heard, done: func() { stop(); cancel() }}

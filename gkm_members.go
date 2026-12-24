@@ -415,6 +415,11 @@ func (self *gkmGroupManager) runPendingInFlow(ctx context.Context) error {
 		lost := false
 		if group != nil {
 			removes, adds := GkmMayCommit(state, self.repoId, client.args.SidecarId, group.Roster(), pending)
+			if client.authForked() {
+				// a device to be added again keeps its leaf, as one with no KeyPackage does
+				removes = slices.DeleteFunc(slices.Clone(removes), func(member MlsMember) bool { return slices.Contains(adds, member.SidecarId) })
+				adds = nil
+			}
 			if 0 < len(removes) || 0 < len(adds) {
 				outcome, err := self.commitMembersInFlow(ctx, state, pins, group, removes, adds)
 				if err != nil {

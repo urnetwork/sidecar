@@ -160,6 +160,10 @@ type GkmGroupClientArgs struct {
 	// after its commits and rotations, since the witness stop never holds a Remove, a rotation or a revocation
 	// (owner decision 129). Nil allows.
 	SealAllowed func(groupId Id) error
+	// The fork at which the log behind this client's states stopped, nil while it follows. Meanwhile nobody is added to
+	// a group and nobody is handed a key, since a newer entry may have revoked them; removes and rotations go on
+	// (owner decision 129). Nil never stops.
+	AuthFork func() error
 	// HeadStopState.ReportFork: a pin this client refuses stops sealing there as a fork HeadCheck finds does
 	// (§6.4). It must not block. Nil reports none.
 	ReportFork func(fork HeadFork)
@@ -433,6 +437,11 @@ func (self *GkmGroupClient) currentState() (GkmAuthView, error) {
 		return nil, fmt.Errorf("%w: no verified state yet", ErrGkmUnavailable)
 	}
 	return self.state, nil
+}
+
+// Whether a fork stops the log behind this client's states.
+func (self *GkmGroupClient) authForked() bool {
+	return self.args.AuthFork != nil && self.args.AuthFork() != nil
 }
 
 // The state a join of the config group runs at (QD-817): the newest verified state, else the newest unconfirmed one the
@@ -1082,9 +1091,12 @@ func (self *gkmGroupManager) dropOwedWelcome(epoch uint64) error {
 // 6.2.4's welcome step, and its resumption after a kill: each Welcome this device owes is written, with its
 // pointers, if its own commit holds the epoch; one whose commit lost the epoch, or never landed, is dropped, since a
 // staged commit that dies is made again. gkm writes welcome/<n> and each pointer If-None-Match, equal bytes
-// answering success, so a repeat finishes what a crash left.
+// answering success, so a repeat finishes what a crash left. While a fork stops the log each stays owed.
 func (self *gkmGroupManager) writeOwedWelcomes(ctx context.Context, groupId Id) error {
 	client := self.client
+	if client.authForked() {
+		return nil
+	}
 	record, err := self.pendingRecord()
 	if err != nil {
 		return err

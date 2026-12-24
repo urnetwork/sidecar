@@ -18,9 +18,14 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// Creates a query view over this test's verified record.
+// Creates a query view over this test's verified record. With no settings of its own a search has a minute: a loaded
+// machine passes the usual half second, which these tests do not ask about.
 func testSessionSearchStorage(t *testing.T, record *sidecar.SidecarRecord, settings *sidecar.SessionSettings) *sidecar.SessionStorage {
 	t.Helper()
+	if settings == nil {
+		settings = sidecar.DefaultSessionSettings()
+		settings.SearchTimeout = time.Minute
+	}
 	storage, err := sidecar.NewSessionStorage(&sidecar.SessionStorageArgs{Record: record, Settings: settings})
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +141,7 @@ func TestSessionSearchNamesUnheldRunsWithoutReadingStreams(t *testing.T) {
 	result, err = storage.Search(t.Context(), query)
 	if err != nil || len(result.Runs) != 1 || result.Runs[0].RunId != unheld.run.RunId ||
 		result.Incomplete != nil || streams.reads.Load() != before {
-		t.Fatalf("held part: %+v, %v, %d stream reads", result, err, streams.reads.Load()-before)
+		t.Fatalf("held part: %+v, incomplete %+v, %v, %d stream reads", result, result.Incomplete, err, streams.reads.Load()-before)
 	}
 }
 

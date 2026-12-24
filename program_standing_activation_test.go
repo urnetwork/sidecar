@@ -233,7 +233,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode, setup sta
 	if !slices.Equal(disclosures, []string{"disclosure[0] inference:directtest version 2: Not in a TEE: a test provider reads everything in this conversation."}) {
 		t.Fatalf("unexpected disclosures on the phone: %q", disclosures)
 	}
-	approve := &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove}
+	approve := &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove, RequestSha256: items[0].RequestSha256}
 	own, err := requester.ApprovalApprover()
 	if err != nil {
 		t.Fatal(err)

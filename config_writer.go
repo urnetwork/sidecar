@@ -523,6 +523,10 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	if state == nil {
 		return nil, ErrConfigWriterNotWriter
 	}
+	// before a kept plan too: a base over a state that a newer entry may have changed is signed by nobody
+	if fork := self.args.Client.Fork(); fork != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
+	}
 	if err := CheckConfigHeadWriter(state, self.args.SidecarId); err != nil {
 		if previous != nil {
 			// the head it pushed stands on the ref, and the next writer publishes what of it readers take
@@ -594,7 +598,7 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			// publish catches up and plans again, as after api's 409
 			return fmt.Errorf("%w: the log moved past %d while the base was planned", ErrConfigTipMoved, state.n)
 		}
-		if fork := log.Fork(); fork != nil {
+		if fork := self.args.Client.Fork(); fork != nil {
 			return fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
 		}
 		// the ledger at the fold, which can stop it below a body this writer could not open

@@ -30,8 +30,9 @@ func TestConfigClientStoreLegacyJSONMatchesTypedDecoder(t *testing.T) {
         "bridge_block_record_sha256":"BQ=="},null],
       "verified_heads":[{"recovery":[{"body":[1,null]}]},null],
       "entries":[[null,8,null],[7,null]],"auth_features":4294967295,
-      "left_out":[{"record":"service_settings","config_version":3,"left_out_version":4,"signer_id":"%s","member_id":"%s"},null]
-    }`, NewId(), NewId(), NewId(), NewId())
+      "left_out":[{"record":"service_settings","config_version":3,"left_out_version":4,"signer_id":"%s","member_id":"%s"},null],
+      "refused_base":{"n":5,"chain":"vA=="}, "refused_base":{"signer_id":"%s","reason":"YmFzZTogcm93cw=="}
+    }`, NewId(), NewId(), NewId(), NewId(), NewId())
 	want := &configClientDocument{}
 	if err := json.Unmarshal([]byte(raw), want); err != nil {
 		t.Fatal(err)

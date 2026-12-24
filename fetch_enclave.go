@@ -175,12 +175,22 @@ func (self *Sidecar) webFetchEnclave() bool {
 // on an enclave's daemon, the mode its incarnation applies, route's egress aside; elsewhere route's, the policy's auto
 // or exits through the Sidecar's egress (the file header's egress row).
 func (self *Sidecar) fetchSessionOpener(route *ComputeRoutePolicy) FetchSessionOpener {
+	return self.fetchOpenerBy(route, (*fetchEnclaveComponent).open)
+}
+
+// fetchSessionOpener for a request whose server must see an exit's address: refused as egress_unavailable on an enclave
+// whose mode is direct, where it would see the person's own computer's.
+func (self *Sidecar) fetchExitOpener(route *ComputeRoutePolicy) FetchSessionOpener {
+	return self.fetchOpenerBy(route, (*fetchEnclaveComponent).openExit)
+}
+
+func (self *Sidecar) fetchOpenerBy(route *ComputeRoutePolicy, open func(component *fetchEnclaveComponent, ctx context.Context, route *ComputeRoutePolicy) (FetchSession, error)) FetchSessionOpener {
 	return func(ctx context.Context) (FetchSession, error) {
 		component, err := sidecarComputeComponent[fetchEnclaveComponent](self, fetchEnclaveComponentName)
 		if err != nil {
 			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no way out on this device")
 		}
-		return component.open(ctx, route)
+		return open(component, ctx, route)
 	}
 }
 
@@ -280,6 +290,23 @@ func (self *fetchEnclaveComponent) open(ctx context.Context, route *ComputeRoute
 	if err != nil {
 		return nil, err
 	}
+	return self.openBy(ctx, route, enclaveRoute)
+}
+
+// open, but never by the direct route (Sidecar.fetchExitOpener).
+func (self *fetchEnclaveComponent) openExit(ctx context.Context, route *ComputeRoutePolicy) (FetchSession, error) {
+	enclaveRoute, err := self.enclaveRoute()
+	if err != nil {
+		return nil, err
+	}
+	if enclaveRoute != nil && enclaveRoute.Mode == WebFetchEnclaveModeDirect {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "this enclave's way out is direct, and the request leaves by an exit or not at all")
+	}
+	return self.openBy(ctx, route, enclaveRoute)
+}
+
+// A session by enclaveRoute, read once for one open, or by route where it is nil.
+func (self *fetchEnclaveComponent) openBy(ctx context.Context, route *ComputeRoutePolicy, enclaveRoute *WebFetchEnclaveRoute) (FetchSession, error) {
 	if enclaveRoute == nil {
 		egress, err := self.sidecarEgress()
 		if err != nil {

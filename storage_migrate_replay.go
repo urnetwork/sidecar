@@ -14,7 +14,8 @@
 //	paths     file by file: every path the source's head lists, then every path the destination's lists that the
 //	          source removed past the fork; for each, the source's versions committed past the fork, oldest first,
 //	          each written held to the destination's path version (EvsPathWrite.IfVersion), starting from the
-//	          version the path stood at at the fork, which both stores share
+//	          version the path stood at at the fork, which both stores share; however many they are
+//	          (storage_migrate_versions.go), since anybody who may write the path adds to them
 //	conflict  a version check that fails is a path the destination changed past the fork: a diverged repo's merge
 //	          (KeepBoth) writes the source's newest beside it under its name suffixed with the source's, "report
 //	          (Pixel).txt", and goes on; a repo that extended the destination at its detection stops,
@@ -34,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"path"
 	"slices"
 	"strings"
@@ -113,7 +115,7 @@ func storageMigrateReplayRef(ctx context.Context, args *StorageMergeArgs, ref *s
 		return err
 	}
 	return storageMergeWalk(ctx, args.Destination, ref.name, func(filePath string) error {
-		history, err := args.Source.History(ctx, &EvsReadArgs{RefName: ref.name, Path: filePath})
+		history, err := args.Source.History(ctx, &EvsReadArgs{RefName: ref.name, Path: filePath, VersionCount: 1})
 		if errors.Is(err, ErrEvsPathAbsent) {
 			return nil
 		}
@@ -130,51 +132,40 @@ func storageMigrateReplayRef(ctx context.Context, args *StorageMergeArgs, ref *s
 
 // One path's versions past the fork (see the file header's paths, conflict and resume rows).
 func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *storageMigrateReplayed, filePath string, result *StorageMergeResult) error {
-	history, err := args.Source.History(ctx, &EvsReadArgs{RefName: ref.name, Path: filePath})
+	later, err := storageMigrateVersionsPast(ctx, args.Source, ref.name, filePath, ref.since, 0)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	later := []*EvsHistoryVersion{}
-	reachedFork := false
-	atFork := uint64(0)
-	for _, version := range history.Versions {
-		if version.CommitVersion <= ref.since {
-			reachedFork = true
-			if !version.Removed {
-				atFork = version.Version
-			}
-			break
-		}
-		if version.Ignored || version.State == "collected" || version.State == "dropped" {
-			continue
-		}
-		later = append(later, version)
-	}
-	if len(later) == 0 {
+	if later.count == 0 {
 		return nil
 	}
-	if !reachedFork && !history.Whole {
-		return fmt.Errorf("%w: a path whose history past the fork is longer than one walk reads", ErrStorageMergeRefused)
+	if !later.isWhole {
+		return fmt.Errorf("%w: a path whose history the source does not show down to the fork", ErrStorageMergeRefused)
 	}
-	slices.Reverse(later)
-	start, expected, conflict, err := storageMigrateReplayResume(ctx, args, ref, filePath, atFork, later)
+	replayedCount, expected, conflict, err := storageMigrateReplayResume(ctx, args, ref, filePath, later)
 	if err != nil {
 		return err
 	}
-	for i := start; !conflict && i < len(later); i += 1 {
-		version := later[i]
-		if version.Removed && expected == 0 {
+	for version, isRemoval := range later.oldestFirst() {
+		if conflict {
+			break
+		}
+		if 0 < replayedCount {
+			replayedCount -= 1
 			continue
 		}
-		write := &EvsPathWrite{Path: filePath, Remove: version.Removed}
+		if isRemoval && expected == 0 {
+			continue
+		}
+		write := &EvsPathWrite{Path: filePath, Remove: isRemoval}
 		held := expected
 		write.IfVersion = &held
 		var content *Blob
-		if !version.Removed {
-			blob, info, err := storageMergeReadBlob(ctx, args.Source, args.Store, ref.name, filePath, version.Version)
+		if !isRemoval {
+			blob, info, err := storageMergeReadBlob(ctx, args.Source, args.Store, ref.name, filePath, version)
 			if err != nil {
 				return err
 			}
@@ -194,7 +185,7 @@ func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *
 		}
 		result.Written += 1
 		expected = written.PathVersions[0]
-		if version.Removed {
+		if isRemoval {
 			expected = 0
 		}
 	}
@@ -205,50 +196,47 @@ func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *
 		return fmt.Errorf("%w: a path the destination changed", ErrStorageMergeConflict)
 	}
 	// both changed it: the source's newest beside the destination's, a removal leaving the destination's alone
-	newest := later[len(later)-1]
-	if newest.Removed {
+	newest, isRemoval := later.newest()
+	if isRemoval {
 		return nil
 	}
-	return storageMergeWriteBeside(ctx, args, ref.name, filePath, newest.Version, result)
+	return storageMergeWriteBeside(ctx, args, ref.name, filePath, newest, result)
 }
 
-// Where a rerun goes on for a path: past the prefix it already replayed, held to the destination's newest version.
-func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref *storageMigrateReplayed, filePath string, atFork uint64, later []*EvsHistoryVersion) (int, uint64, bool, error) {
-	history, err := args.Destination.History(ctx, &EvsReadArgs{RefName: ref.name, Path: filePath})
+// Where a rerun goes on for a path: how many of later it already replayed, and the destination's newest version, which
+// the next write is held to.
+func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref *storageMigrateReplayed, filePath string,
+	later *storageMigrateVersions) (replayedCount int, expected uint64, conflict bool, err error) {
+	// more versions than the source has to give are the destination's own
+	held, err := storageMigrateVersionsPast(ctx, args.Destination, ref.name, filePath, ref.since, later.count)
 	if errors.Is(err, ErrEvsPathAbsent) {
-		return 0, 0, atFork != 0, nil
+		return 0, 0, later.atFork != 0, nil
 	}
 	if err != nil {
 		return 0, 0, false, err
 	}
-	if len(history.Versions) == 0 || history.Versions[0].CommitVersion <= ref.since {
+	if held.count == 0 && held.passedOverCount == 0 {
 		// the destination holds the path as both did at the fork
-		return 0, atFork, false, nil
+		return 0, later.atFork, false, nil
 	}
-	replayed := 0
-	for _, held := range history.Versions {
-		if held.CommitVersion <= ref.since {
-			break
-		}
-		replayed++
-	}
-	if len(later) < replayed || replayed == len(history.Versions) && !history.Whole {
+	if later.count < held.count || held.passedOverCount != 0 || !held.isWhole {
 		return 0, 0, true, nil
 	}
-	for i, sourceVersion := range later[:replayed] {
-		destinationVersion := history.Versions[replayed-1-i]
-		if destinationVersion.Ignored || destinationVersion.State == "collected" || destinationVersion.State == "dropped" ||
-			sourceVersion.Removed != destinationVersion.Removed {
+	nextSource, stop := iter.Pull2(later.oldestFirst())
+	defer stop()
+	for version, isRemoval := range held.oldestFirst() {
+		sourceVersion, sourceIsRemoval, _ := nextSource()
+		if sourceIsRemoval != isRemoval {
 			return 0, 0, true, nil
 		}
-		if sourceVersion.Removed {
+		if isRemoval {
 			continue
 		}
-		source, err := storageMergeFileInfo(ctx, args.Source, ref.name, filePath, sourceVersion.Version)
+		source, err := storageMergeFileInfo(ctx, args.Source, ref.name, filePath, sourceVersion)
 		if err != nil {
 			return 0, 0, false, err
 		}
-		destination, err := storageMergeFileInfo(ctx, args.Destination, ref.name, filePath, destinationVersion.Version)
+		destination, err := storageMergeFileInfo(ctx, args.Destination, ref.name, filePath, version)
 		if err != nil {
 			return 0, 0, false, err
 		}
@@ -256,11 +244,11 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 			return 0, 0, true, nil
 		}
 	}
-	newest := history.Versions[0]
-	if newest.Removed {
-		return replayed, 0, false, nil
+	newest, isRemoval := held.newest()
+	if isRemoval {
+		newest = 0
 	}
-	return replayed, newest.Version, false, nil
+	return held.count, newest, false, nil
 }
 
 // Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path.

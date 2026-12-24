@@ -108,7 +108,8 @@ func (self *storageJoinVerifier) verifyPage(ctx context.Context, page *ConfigPro
 			if err := self.prefix.append(body); err != nil {
 				return nil, err
 			}
-			// A retained start uses the newest base of the page and its exact rows.
+			// A retained start uses the newest base of the page and its exact rows, as it finds them: only the
+			// bases after it have rows to be compared with (checkBaseLogPart).
 			if entry.GetKind() == bridge.AuthEntryKindBase {
 				if err := entry.loadBody(); err != nil {
 					return nil, err
