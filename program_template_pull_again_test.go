@@ -117,6 +117,25 @@ func TestTemplateInstallDeliversOnceAcrossARestart(t *testing.T) {
 	}
 }
 
+// A vault out of reach between the question and its answer ends neither: the runner reads again whether its run stands,
+// and the yes is delivered under the one request. One that stays away ends the run, which has sent nothing.
+func TestTemplateDeliveryOutlivesAVaultAway(t *testing.T) {
+	world, install := newTestTemplateInstallPull(t)
+	reads := install.VaultAway(2)
+	pull, request, err := install.Start(func(stop func()) { install.Answer(true) })
+	if err != nil || pull != "1" || install.Asked() != 1 || !install.Spent(request) || reads.Load() < 3 {
+		t.Fatalf("their yes came to %q %v after %d questions and %d reads", pull, err, install.Asked(), reads.Load())
+	}
+	world.installed(1)
+
+	world, install = newTestTemplateInstallPull(t)
+	reads = install.VaultAway(3)
+	if pull, _, err := install.Start(func(stop func()) { t.Error("the run waits for its person with no vault") }); err == nil || install.Asked() != 1 || reads.Load() != 3 {
+		t.Fatalf("a vault that stayed away came to %q %v after %d questions and %d reads", pull, err, install.Asked(), reads.Load())
+	}
+	world.installed(0)
+}
+
 // A connection lost in the middle of the yes leaves its use uncertain. The next start finds the draft whose answer was
 // lost. One that never arrived can't be told from it by the runner's own record, so it is not sent again: the install
 // ends without a pull request, and its person isn't asked twice.
