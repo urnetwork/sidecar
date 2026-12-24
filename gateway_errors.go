@@ -13,9 +13,10 @@
 //	           context_length_exceeded and Messages' "prompt is too long" (gatewayMessagesOverflow); tee_unverified a
 //	           503 naming the model; disclosure_required a 403 naming the disclosure, its summary line and the fix
 //	           (Messages' permission_error); model_refused and service_model 403s; capacity a 503 with Retry-After where
-//	           the router gave a time; engine_failed a 502. A person's own key that reached a limit answers as a quota
-//	           does, and one refused as a model does, never as a 401, which a harness takes for its own login's. Nothing here sends a call to another model, provider or
+//	           the router gave a time; engine_failed a 502. Nothing here sends a call to another model, provider or
 //	           label (R-GW-5)
+//	own key    a person's own provider key that reached a limit answers as a quota does, and one its provider refused as
+//	           a model that may not be used: never a 401, which a harness takes for its own login's (THIRD-PASS §56.10)
 //	in stream  once a stream has carried any of the model's output, a failure is its terminal event with a code
 //	           Codex does not retry (insufficient_quota, context_length_exceeded, else invalid_prompt), so a harness
 //	           never re-runs a call that ran, and was charged, on its own; before any output it keeps the router's code
