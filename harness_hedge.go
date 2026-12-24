@@ -94,8 +94,8 @@ func (self *harnessTokenTimes) record(key harnessTimingKey, elapsed time.Duratio
 	self.recent[key] = append(times, elapsed)
 }
 
-// Use the catalog until enough local samples exist for a measured percentile.
-func (self *harnessTokenTimes) delay(key harnessTimingKey, entry *InferCatalogEntry, settings *HarnessSettings) time.Duration {
+// This device's own percentile once it has enough samples, else the figure the signed policy gives; 0 for neither.
+func (self *harnessTokenTimes) measured(key harnessTimingKey, entry *InferCatalogEntry, settings *HarnessSettings) time.Duration {
 	self.stateLock.Lock()
 	times := slices.Clone(self.recent[key])
 	self.stateLock.Unlock()
@@ -109,6 +109,14 @@ func (self *harnessTokenTimes) delay(key harnessTimingKey, entry *InferCatalogEn
 				return time.Duration(ms) * time.Millisecond
 			}
 		}
+	}
+	return 0
+}
+
+// Use the catalog until enough local samples exist for a measured percentile.
+func (self *harnessTokenTimes) delay(key harnessTimingKey, entry *InferCatalogEntry, settings *HarnessSettings) time.Duration {
+	if measured := self.measured(key, entry, settings); 0 < measured {
+		return measured
 	}
 	if entry.Remote != nil && entry.Remote.FirstTokenP95 != nil {
 		figure := entry.Remote.FirstTokenP95

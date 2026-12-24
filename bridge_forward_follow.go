@@ -616,6 +616,37 @@ func (self *Forwarder) handDeltas(from uint64, through uint64, at time.Time) {
 	}
 }
 
+// WitnessRefused on run's goroutine. A stored log that holds another digest at the base's position is another chain, which
+// witness's own alarm tells.
+func (self *Forwarder) dropRefused(refused *bridge.AuthPin) error {
+	from := refused.GetVersion()
+	if from == 0 {
+		return nil
+	}
+	if held, err := self.records.pinAt(from); err == nil && !bytes.Equal(held.GetChain(), refused.GetChain()) {
+		return nil
+	}
+	if err := self.args.Sink.DropState(from); err != nil {
+		self.log.Warningf("[forward]%s the device role kept a state past the refused base at %d: %v", self.args.NetworkId, from, err)
+		return err
+	}
+	self.readDecision()
+	self.stateLock.Lock()
+	compiled := self.compiled
+	self.stateLock.Unlock()
+	if compiled == nil || compiled.PinVersion < from {
+		return nil
+	}
+	// its block is one the next compile would keep without judging it
+	if err := self.records.store.Remove(forwarderCompiledName); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return err
+	}
+	self.stateLock.Lock()
+	self.compiled = nil
+	self.stateLock.Unlock()
+	return nil
+}
+
 // DESIGN-DETAILS 4.2.5's Witness: follows up to the app's pin, raises head_alarm where that pin is off this chain
 // (fork, with both pins) or past what api serves (withheld), and sets the sink's fork. Each is raised once while it
 // stands: the app's sidecar role witnessing again while api still serves less, or while its chain and this one still

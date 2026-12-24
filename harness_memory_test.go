@@ -241,11 +241,11 @@ func TestHarnessMemoryOfAVaultThatDoesNotOpen(t *testing.T) {
 	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigUnreadable) {
 		t.Errorf("a file that does not read: %+v, %v", memory, err)
 	}
-	// more versions than the store reads, none by a device it takes from
+	// more versions than the store reads, none by a device it takes from: what is older isn't known yet, and isn't empty
 	for range world.settings.ConfigReadVersionMaxCount + 1 {
 		world.vault.put(world.tagged, []byte("{}"))
 	}
-	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigUnreadable) {
+	if memory, err := world.memory(t); err != nil || !memory.isNotRead || memory.OlderBelow == 0 || len(memory.Entries) != 0 {
 		t.Errorf("past the versions it reads: %+v, %v", memory, err)
 	}
 	world.authority.consented[world.phone] = false

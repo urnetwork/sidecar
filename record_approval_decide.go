@@ -579,7 +579,7 @@ func (self *ApprovalApprover) find(ctx context.Context, approvalId Id) (*RecordP
 // person's confirmation; check is the presence check this sidecar's own request takes, asked over the countersigned
 // bytes of the decision's act of one, nil where the host holds no presence key, which refuses an own request.
 func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decision *SidecarRequestDecision, origin SidecarActOrigin, check SidecarPresenceCheck) error {
-	if origin != SidecarActConfirmed {
+	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return ErrSidecarActMode
 	}
 	if decision == nil || (decision.Decision != SidecarDecisionApprove && decision.Decision != SidecarDecisionDeny) {
@@ -750,7 +750,7 @@ func approverPresenceKey(authority SidecarAuthority, identity *SidecarIdentity, 
 // approval logs holds it, after the person's confirmation alone. A use reserved before it still completes (§16.6's
 // cancel row).
 func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin SidecarActOrigin) error {
-	if origin != SidecarActConfirmed {
+	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return ErrSidecarActMode
 	}
 	if _, _, _, err := self.standing(); err != nil {

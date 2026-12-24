@@ -123,6 +123,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	message := self.userMessage(input)
 	harnessStampPerson(message, input.origin)
+	harnessStampResultOf(message, input.resultOf)
 	message.object.set(harnessQuestionStartsPrompt, true)
 	// text from an origin that is not trusted tainted the run before it started, and the model reads it fenced
 	untrusted, sender := !input.origin.Trusted(), ""
@@ -187,8 +188,8 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 
 // Takes up a run paused at an item boundary when the app left the foreground.
 func (self *harnessAgent) Resume(ctx context.Context) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
-		return ErrSessionClaimUnavailable
+	if err := self.lease.work(ctx); err != nil {
+		return err
 	}
 	runCtx, paused, err := func() (context.Context, *harnessPause, error) {
 		self.stateLock.Lock()
@@ -369,6 +370,7 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 	for i, item := range queued {
 		message := self.userMessage(&harnessInput{text: item.text, images: item.images})
 		harnessStampPerson(message, item.origin)
+		harnessStampResultOf(message, item.resultOf)
 		startsPrompt := followUp && i == 0
 		if startsPrompt {
 			message.object.set(harnessQuestionStartsPrompt, true)
@@ -452,7 +454,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	for {
 		hasMoreToolCalls := true
 		for hasMoreToolCalls || 0 < len(pending) {
-			if ctx.Err() != nil || !self.lease.live() {
+			if ctx.Err() != nil || !self.lease.open() {
 				self.harness.questions.stopPaused(ctx, self.questionPrompt, paused)
 				return self.aborted()
 			}
@@ -995,8 +997,8 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 // callOnce, taking a pending model change first only where applyPending: a retry of a call whose selection changed
 // before admission stays on its model, and a later change waits for the next call.
 func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*HarnessPiMessage, *InferError, error) {
-	if self.lease != nil && !self.lease.verify(ctx) {
-		return nil, nil, ErrSessionClaimUnavailable
+	if err := self.lease.work(ctx); err != nil {
+		return nil, nil, err
 	}
 	if applyPending {
 		if err := self.applyPendingModel(ctx); err != nil {
@@ -1101,8 +1103,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		if observed != nil {
 			*observed = winner.observed
 		}
+		move = route.notice(winner)
 		if winner.hedge || winner.selection.Name != resolution.Name {
-			move = route.moveNotice(winner.hedge, winner.selection.Entry.Provider, resolution.Entry.Provider)
 			resolution = winner.selection
 			model = resolution.Name
 			stream.model, stream.provider = model, resolution.Entry.Provider
@@ -1176,7 +1178,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	stream.start()
 	message := stream.message(stopReason, "")
 	message.object.set(harnessResponseUsageMember, response)
-	if response.Plan != "" && stream.actualUsage.planReasoning != nil {
+	if resolution.Entry.Kind.personal() && stream.actualUsage != nil && stream.actualUsage.planReasoning != nil {
 		message.object.set(harnessPlanReasoningMember, stream.actualUsage.planReasoning)
 	}
 	asksPerson := slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return call.Name == HarnessToolAskPerson })

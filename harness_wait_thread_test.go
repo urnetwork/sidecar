@@ -214,6 +214,9 @@ func testHarnessParkedThreadDropAfterRestart(t *testing.T, drop string) {
 	log = harnessCollect(t, agent)
 	harnessPromptIdle(t, agent, "send the same note")
 	if drop == "" {
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
 		if _, effects := approval.effect.counts(); effects != 1 {
 			t.Fatalf("not dropped, approved and asked again: %d effects", effects)
 		}

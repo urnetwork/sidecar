@@ -166,10 +166,15 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	if err != nil {
 		return nil, err
 	}
-	if loopCall != nil {
-		action.mayReserve = loopCall.mayReserve
-	} else if call, ok := HarnessCallFromContext(ctx); ok && call.run == self {
-		action.mayReserve = call.mayReserve
+	call := loopCall
+	if inner, ok := HarnessCallFromContext(ctx); call == nil && ok && inner.run == self {
+		call = inner
+	}
+	payloadSha256 := request.Action.PayloadSha256()
+	step := self.actStep(action, payloadSha256[:], call)
+	action.mayReserve = func(approvalId Id) bool {
+		// the mark comes last, right before the effect
+		return (call == nil || call.mayReserve(approvalId)) && step.begin(ctx, approvalId)
 	}
 	action.readerTarget = self.readerTarget(request.Action.Action)
 	action.Detail = request.Detail
@@ -212,11 +217,17 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	defer func() { resumeWork() }()
 	for {
 		resumeWork()
-		if err := ctx.Err(); err != nil {
-			// a stop took back what the call asked for, which woke it: it asks for nothing more
+		if err := self.callStopped(ctx); err != nil {
+			// it asks for nothing more
 			return nil, err
 		}
+		if !self.lease.admitsAction(ctx) {
+			return nil, ErrSessionActionWaits
+		}
+		action.earlier = step.look(ctx)
+		action.asksPerson = step.asksPerson
 		err := self.gate.Authorize(ctx, action, nil)
+		step.end(ctx, action.Outcome)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			if err == nil {
@@ -235,6 +246,10 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		if !slices.Contains(announcedIds, approvalId) {
 			announcedIds = append(announcedIds, approvalId)
 			self.emitPending(approvalId)
+		}
+		if err := self.callStopped(ctx); err != nil {
+			self.withdrawStopped(approvalId)
+			return nil, err
 		}
 		status, err := self.approvals.Status(approvalId)
 		if err != nil {
@@ -274,17 +289,55 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 				wait.Deadline = owner.clock.Now().Add(owner.settings.ParkedCallTimeout)
 			}
 			if err := owner.Wait(ctx, wait, changed, func() error { return ErrHarnessApprovalRefused }); err != nil {
+				self.withdrawStopped(approvalId)
 				return nil, err
 			}
 			now, err := self.approvals.Status(approvalId)
 			if err != nil {
 				return nil, err
 			}
+			if now.State == ApprovalStatusCancelled {
+				// taken back, by the call's own agent or an approver: the gate would ask for the same action anew
+				if err := self.callStopped(ctx); err != nil {
+					return nil, err
+				}
+				self.emitResolved(approvalId)
+				return nil, fmt.Errorf("%w: %w: approval %s", ErrHarnessApprovalRefused, ErrApprovalCancelled, approvalId)
+			}
 			moved = harnessApprovalMoved(status, now)
 			presentedWith = now
 		}
 		// the gate may be able to spend the approval and run the effect now
 		setWaiting(false)
+	}
+}
+
+// Why a call asks for nothing more: its context ended, or its agent was stopped. A call's context can end a moment after
+// the stop, which by then took back what the call asked for and so woke it (runJobCall).
+func (self *HarnessRun) callStopped(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if self.harness != nil {
+		if agent, ok := self.harness.agentOf(self.agentId); ok && agent.run.Id() == self.runId && agent.isStopping() {
+			return context.Canceled
+		}
+	}
+	return nil
+}
+
+// Takes back what a call asked for while its agent's stop went through: the stop only took back what it found.
+func (self *HarnessRun) withdrawStopped(approvalId Id) {
+	runId, agentId := self.commandOrigin()
+	if self.harness == nil || runId == nil || agentId == nil {
+		return
+	}
+	agent, ok := self.harness.agentOf(self.agentId)
+	if !ok || agent.run.Id() != self.runId || !agent.wasStopped() {
+		return
+	}
+	if err := self.approvals.Withdraw(*runId, *agentId, approvalId, agent.wasStoppedByPerson()); err != nil {
+		self.harness.log.Warningf("[harness]what a stopped agent asked for last was not taken back: %v", err)
 	}
 }
 
@@ -359,6 +412,7 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 			pending.Text = render.Text()
 			pending.Page = render.Page()
 			pending.Tainted = render.Tainted
+			pending.Earlier = render.Earlier
 		}
 	}
 	self.emit(self.agentId, NewHarnessApprovalPendingEvent(pending))

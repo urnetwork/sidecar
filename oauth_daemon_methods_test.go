@@ -211,3 +211,25 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 		t.Fatalf("a fault answered a refusal: %+v", reply)
 	}
 }
+
+// Who asked, as the connection methods take it: only a person's app or terminal that says its person confirmed. A session
+// that acts as an agent, one of a hosted machine's container, a hook and MCP are nobody's word, whatever they say.
+func TestDaemonConnectionOriginIsAPersonsAlone(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		hello     *DaemonHello
+		confirmed bool
+		want      SidecarActOrigin
+	}{
+		{name: "a person", hello: &DaemonHello{Mode: DaemonModeControl}, confirmed: true, want: SidecarActConfirmed},
+		{name: "a person who confirmed nothing", hello: &DaemonHello{Mode: DaemonModeControl}, want: SidecarActUnconfirmed},
+		{name: "an agent", hello: &DaemonHello{Mode: DaemonModeControl, Agent: "coder"}, confirmed: true, want: SidecarActUnconfirmed},
+		{name: "a container", hello: &DaemonHello{Mode: DaemonModeControl, fromContainer: true}, confirmed: true, want: SidecarActUnconfirmed},
+		{name: "a hook", hello: &DaemonHello{Mode: DaemonModeHook}, confirmed: true, want: SidecarActHook},
+		{name: "mcp", hello: &DaemonHello{Mode: DaemonModeMcp}, confirmed: true, want: SidecarActMcp},
+	} {
+		if got := daemonConnectionOrigin(&DaemonCall{Hello: c.hello, Confirmed: c.confirmed}); got != c.want {
+			t.Errorf("%s is %v, want %v", c.name, got, c.want)
+		}
+	}
+}

@@ -75,6 +75,9 @@ type DaemonStorageState struct {
 	Migration       string `json:"migration,omitempty"`
 	Paired          int    `json:"paired,omitempty"`
 	PairingPending  bool   `json:"pairing_pending,omitempty"`
+	Switching       bool   `json:"switching,omitempty"`
+	SwitchingWaits  bool   `json:"switching_waits,omitempty"`
+	FinishingWrites bool   `json:"finishing_writes,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -119,6 +122,9 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		Migration:       state.Migration,
 		Paired:          state.Paired,
 		PairingPending:  state.PairingPending,
+		Switching:       state.Switching,
+		SwitchingWaits:  state.SwitchingWaits,
+		FinishingWrites: state.FinishingWrites,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId

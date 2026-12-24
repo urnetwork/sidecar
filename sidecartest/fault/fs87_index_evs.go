@@ -522,12 +522,12 @@ func Fs87IndexOnEvsOf(net *Net, settings *Fs87IndexSettings) *Schedule {
 			if err != nil {
 				return err
 			}
-			keys, err := erasure.CardKeys(ctx, world.DirectoryId, []string{state.cardPath(fs87IndexWriterB)})
+			left, err := erasure.CardKeys(ctx, world.DirectoryId, sidecar.NewId(), nil, []string{state.cardPath(fs87IndexWriterB)})
 			if err != nil {
 				return err
 			}
 			standing := 0
-			for _, key := range keys {
+			for _, key := range left.Keys {
 				held, err := world.KeyHeld(ctx, net, key)
 				if err != nil {
 					return err

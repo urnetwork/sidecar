@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"time"
 )
 
 // The repositories in a folder.
@@ -70,8 +72,8 @@ func threadFindFolderRepositories(ctx context.Context, folder string) (*threadFo
 	return found, err
 }
 
-// How many commits the git directory at path takes with it: those its branches, tags, stash and HEAD name that no remote
-// has. since is ThreadScanArgs.AloneSince.
+// How many commits the git directory at path takes with it: those its HEAD and its refs name that no remote has. since is
+// ThreadScanArgs.AloneSince.
 func threadGitDirectoryAlone(ctx context.Context, path string, since int64, settings *ThreadSettings) (int, error) {
 	settings = threadSettingsOr(settings)
 	fileSystem, err := openThreadGitFileSystemOver(path, path, settings.Scan)
@@ -106,15 +108,25 @@ func threadGitDirectoryAlone(ctx context.Context, path string, since int64, sett
 	return scan.alone(append(own, threadRefOids(refs[GitBranchPrefix])...), refs[GitTagPrefix], remotes, 0 < len(remotes), since)
 }
 
-// How many commits own and tags name that no remote has, as far as was read here. A remote's tags stand beside a
-// clone's own and nothing says which is which, so of a repository with a remote those count that stand in a file of their
-// own, as git writes each new one while a clone packs the remote's, and those whose commit was made since the folder
-// was. A remote's tag that a later fetch brought counts too, where no branch of the remote reaches it: the folder then
-// stays for the person to delete. The bundled git fetches none, so all of its are the clone's own.
+// How many commits own, tags and the repository's other refs (otherRefs) name that no remote has, as far as was read here.
+// A remote's tags stand beside a clone's own and nothing says which is which, so of a repository with a remote those count
+// that stand in a file of their own, as git writes each new one while a clone packs the remote's, all of them once git
+// packed the refs again (packedSinceClone), and those whose commit was made since the folder was. A remote's tag counts
+// too then, or where a later fetch brought it, unless a branch of the remote reaches it: the folder stays for the person
+// to delete. The bundled git fetches none, so all of its are the clone's own.
 func (self *threadScan) alone(own []EvsGitOid, tags []GitRef, remotes []EvsGitOid, hasRemote bool, since int64) (int, error) {
-	own = slices.Clone(own)
-	_, err := self.fileSystem.Lstat(gitStateName)
+	others, err := self.otherRefs()
+	if err != nil {
+		return 0, err
+	}
+	own = slices.Concat(own, others)
+	_, err = self.fileSystem.Lstat(gitStateName)
 	every := err == nil || !hasRemote
+	if !every && 0 < len(tags) {
+		if every, err = self.packedSinceClone(); err != nil {
+			return 0, err
+		}
+	}
 	for _, tag := range tags {
 		tips, err := self.peelAll([]EvsGitOid{tag.Oid})
 		if err != nil {
@@ -140,4 +152,49 @@ func (self *threadScan) alone(own []EvsGitOid, tags []GitRef, remotes []EvsGitOi
 	}
 	outside, _, err := self.revList(own, remotes)
 	return len(outside), err
+}
+
+// What the scans read by themselves, or what isn't the person's: the branches, the tags, the stash, what fetches brought,
+// what jj keeps for itself, the changes it dropped among it (thread_jj_scan.go reads the others), and what a store keeps
+// for all of its worktrees (git_store.go), which stays when one of them goes.
+var threadReadRefs = []string{GitBranchPrefix, GitTagPrefix, "refs/remotes/", "refs/prefetch/", "refs/jj/", "refs/ur/"}
+
+// The commits that refs of any other name hold: notes, and what a tool or an agent named by itself.
+func (self *threadScan) otherRefs() ([]EvsGitOid, error) {
+	refs, err := self.refs.List(gitRefsPrefix)
+	if err != nil {
+		return nil, err
+	}
+	refs = slices.DeleteFunc(refs, func(ref GitRef) bool {
+		// the stash is one ref, and one whose name only begins like it is another
+		return ref.Name == gitStashRef || slices.ContainsFunc(threadReadRefs, func(prefix string) bool { return strings.HasPrefix(ref.Name, prefix) })
+	})
+	return self.peelAll(threadRefOids(refs))
+}
+
+// Whether git packed a clone's refs again since the clone was made, as its gc does, so that a packed tag may be the clone's
+// own. A clone packs the remote's right before it writes which branch the remote's HEAD is, a ref that is never packed.
+// True where there is none to tell by.
+func (self *threadScan) packedSinceClone() (bool, error) {
+	packed, err := self.fileSystem.Lstat(gitPackedRefsName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	const remotes = ".git/refs/remotes"
+	entries, err := self.fileSystem.ReadDir(remotes)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	cloned := time.Time{}
+	for _, entry := range entries {
+		// of several remotes the first one is the clone's
+		info, err := self.fileSystem.Lstat(remotes + "/" + entry.Name() + "/HEAD")
+		if err == nil && (cloned.IsZero() || info.ModTime().Before(cloned)) {
+			cloned = info.ModTime()
+		}
+	}
+	return cloned.Before(packed.ModTime()), nil
 }

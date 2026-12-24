@@ -653,10 +653,12 @@ func (self *DirEvsWorld) Note(ctx context.Context, net *Net, device string, path
 	}
 	noted := &DirEvsNoted{Keys: map[string][]*sidecar.EvsErasedKey{}, Etags: map[sidecar.Id]string{}}
 	for _, path := range paths {
-		keys, err := erasure.CardKeys(ctx, self.DirectoryId, []string{path})
+		// one portion's worth at most in these worlds, so nothing is destroyed for the id
+		left, err := erasure.CardKeys(ctx, self.DirectoryId, sidecar.NewId(), nil, []string{path})
 		if err != nil {
 			return nil, fmt.Errorf("the keys of a cards ref path: %w", err)
 		}
+		keys := left.Keys
 		if len(keys) == 0 {
 			return nil, errors.New("a cards ref path whose versions name no slot key")
 		}

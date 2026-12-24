@@ -151,6 +151,9 @@ type testConfigNet struct {
 	verdicts map[uint64]ConfigVerdict
 	// the presence key each device registered last, which countersigns its next covered statement in a helper
 	presenceKeys map[Id]*testPresenceKey
+	// how many of its bases a new device started at, and whether a test made the rows of one by hand (newDeviceStarts)
+	startCount int
+	rowsByHand bool
 }
 
 // A network at base 1: its owner a member with role OWNER and its first device the genesis device, base 1 signed by
@@ -280,12 +283,14 @@ func (self *testConfigNet) push(entryBytes []byte) ConfigVerdict {
 	}
 	self.n, self.chain, self.timeMs = entry.GetN(), chain, entry.GetTimeMs()
 	self.entries = append(self.entries, entryBytes)
+	self.noteRowsByHand(entry)
 	verdict, err := self.log.Apply(entryBytes, self.source)
 	if err != nil {
 		self.t.Fatalf("entry %d: %v", entry.GetN(), err)
 	}
 	self.statesAt[entry.GetN()] = self.log.State()
 	self.verdicts[entry.GetN()] = verdict
+	self.newDeviceStarts(entry)
 	return verdict
 }
 
