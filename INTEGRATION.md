@@ -2446,7 +2446,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
-| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-143) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-150) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
 | UI-117 | On a computer ur.io/app suggests the desktop app first and can still be used; "Remember my choice" ends the question | [SITE-1](#site-1) |
 | UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
 | UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
@@ -21756,7 +21756,7 @@ model that caches by itself.
 
 1. Remove the first network’s wrap and reopen the phone. Show recovery first, explain the loss and require confirmation. A healthy, locked, revoked or harness-originated attempt changes no file.
 2. Stop once after moving the old files and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
-3. Enroll a new device in the first network. Only then do its old sealed files disappear. The old ID is still listed on the second phone, which can revoke it.
+3. Enroll a new device in the first network. Only then do its old sealed files disappear. (With owner decision 1175, built and not joined yet, they stay until the network's log shows the new device admitted; this step changes with it.) The old ID is still listed on the second phone, which can revoke it.
 
 <a id="dec-2"></a>
 

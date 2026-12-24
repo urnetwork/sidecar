@@ -91,8 +91,10 @@ func (self *testConfigNet) chain0() []byte {
 // position asked, pageSize entries a page; or the refusal set.
 type storageJoinTestStore struct {
 	pageSize int
-	padding  []byte
-	sample   func()
+	// the entries it no longer holds, before the first it serves
+	missing uint64
+	padding []byte
+	sample  func()
 
 	stateLock     sync.Mutex
 	signedGenesis []byte
@@ -137,7 +139,7 @@ func (self *storageJoinTestStore) publishThrough(net *testConfigNet, n uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.signedGenesis = bytes.Clone(net.signedGenesis)
-	self.entries = entries
+	self.entries, self.missing = entries, 0
 	self.rows = rows
 	self.tip = tip
 	self.log = nil
@@ -179,6 +181,7 @@ func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request 
 	if after == 0 {
 		projection.SignedGenesis = self.signedGenesis
 	}
+	after -= min(after, self.missing)
 	if after < uint64(len(self.entries)) {
 		end := min(after+uint64(self.pageSize), uint64(len(self.entries)))
 		projection.Entries = self.entries[after:end]

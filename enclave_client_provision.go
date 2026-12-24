@@ -157,6 +157,27 @@ func (self *EnclaveClient) provisionHost(device *Sidecar) error {
 	return nil
 }
 
+// Asks a daemon for NoEnclaveProvider of the network's device.
+const DaemonMethodEnclaveProvider = "enclave.provider"
+
+// The params and the answer of DaemonMethodEnclaveProvider.
+type EnclaveProviderParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+type EnclaveProviderAnswer struct {
+	// nobody provides an enclave yet
+	None bool `json:"none"`
+}
+
+// Whether nobody provides an enclave to this device yet: exactly while EnclaveClientSettings.Provision is nil. A template
+// and an import run in an enclave of their own, so until then neither can be installed, and an app says so in place of
+// the review (DESIGN-UI D-UI-131). It contacts no one, and says nothing of whether a provider answers.
+func (self *Sidecar) NoEnclaveProvider() bool {
+	return self == nil || self.settings == nil || self.settings.Enclave == nil || self.settings.Enclave.Client == nil ||
+		self.settings.Enclave.Client.Provision == nil
+}
+
 // Disarm the device's launch and effect-lookup registration on close.
 func (self *EnclaveClient) close() {
 	self.sourceLock.Lock()

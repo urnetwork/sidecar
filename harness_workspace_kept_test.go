@@ -111,6 +111,58 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 	}
 }
 
+// Makes a lost installation a new one, as its start over will once it is built (D-CORE-15).
+func testNewInstallation(t *testing.T, instance *SidecarInstance) {
+	t.Helper()
+	instance.operationLock.Lock()
+	defer instance.operationLock.Unlock()
+	instance.forgetWrap(unlockWrapPath)
+	instanceId := NewId()
+	for _, step := range []func() error{
+		func() error { return instance.removeTreeWithLock(networkTreeName + "/") },
+		func() error { return instance.backend.Remove(unlockWrapPath) },
+		instance.keepFormerWorkspacesWithLock,
+		func() error {
+			return instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
+				document.InstanceId, document.MachineIdHash = instanceId, stateMachineIdHash(instanceId, instance.machineId)
+				document.NetworkRecords = []SidecarNetworkRecord{}
+				return nil
+			})
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	instance.state.Set(SidecarInstanceLocked)
+}
+
+// The whole installation's keys are lost and the person confirms it as a new device: what its agents hadn't saved is
+// still told to be theirs, and stays.
+func TestHarnessNewDeviceKeepsUnsavedWork(t *testing.T) {
+	instance, backend, keyStore := enrolledInstance(t)
+	starts := newTestHarnessStartsOn(t, instance, testNetworkId)
+	owner := starts.device.workspaceOwners().owner
+	unsaved, saved := starts.unsaved(owner), starts.leftover(owner)
+	instance.Close()
+	keyStore.lose()
+	reopened := newInstanceOn(t, backend, keyStore)
+	requireError(t, reopened.Unlock(nil), ErrSidecarKeystoreLost)
+	testNewInstallation(t, reopened)
+	if err := reopened.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, reopened, otherTestNetworkId)
+	owners := (&Sidecar{instance: reopened, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners()
+	if owners.owner.Instance == owner.Instance || !owners.former[owner.Instance] {
+		t.Fatalf("the installation is %+v, and was %+v", owners, owner)
+	}
+	starts.nextIn(reopened, otherTestNetworkId)
+	if starts.holdsItsCommit(unsaved); starts.stands(saved) {
+		t.Error("a folder with nothing unsaved stayed")
+	}
+}
+
 // A context that ends once it was asked a number of times.
 type testCutContext struct {
 	context.Context

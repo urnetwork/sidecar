@@ -3003,10 +3003,12 @@ type HarnessToolResult struct {
 
 **The workspace.** Each local agent gets a temp directory: the OS temp dir on desktops, the app's cache directory on phones, memory (with an OPFS spill, later) in the browser. Caps: 1 GiB desktop, 256 MiB phone, 64 MiB browser, counted across the agent's files and `git` worktrees but not the device's shared git store (§52.2), as the tools write, and again after a command that writes by itself (§53.5). A writer child in a git repository works in a copy of its parent's worktree in its own workspace, and a child with no write tool reads its parent's (§34.8). It is removed when the run ends, once its repositories' uncommitted changes and unpushed commits are pushed to EVS on the run's own branch, `ur/<run>/open`, and filed as an open thread (§36.7); anything kept goes to EVS, through `git push` or `evs_write` (CO-6: "uses our EVS/git for file storage"). Nothing in the local profile opens a path outside it, starts a process, or opens a socket other than the sidecar's own transports.
 
-**A workspace after the app is gone. Decided, not in the code yet ([owner decisions 1168](DESIGN.md#od-1168) and [1169](DESIGN.md#od-1169), taken under CO-188, 2026-12-24).**
-- *An open session* keeps its workspace when the app was closed or killed, and takes it back when it is opened again on that device. Closing the app or stopping the daemon in the ordinary way ends no open session.
+**A workspace after the app is gone. Built, not joined yet, but for its rows under Left open ([owner decisions 1168](DESIGN.md#od-1168), [1169](DESIGN.md#od-1169) and [1177](DESIGN.md#od-1177), taken under CO-188, 2026-12-24).**
+- *An open session* keeps its workspace when the app was closed or killed, and takes it back when it is opened again on that device. The agent hears in one line that its files are still there, or that what it hadn't pushed is gone. Nothing lists the lost commits.
+- *An ordinary stop* of the app or the daemon ends no open session. Two kinds of run do end with it, since nobody would take them up again: a scheduled run and a step's candidate. Their unsaved work goes to Left open like any closed run's.
 - *A session that is over* leaves nothing: a workspace still there is deleted at the next start.
-- *Unless its work couldn't be saved.* Then the workspace stays, with no time limit, and stands under Left open (§36) with Push, where the work belongs on a git host outside URnetwork, and Delete. The device saves the work by itself when it is online again. Nothing is deleted without the person's word.
+- *Unless its work couldn't be saved.* Then the workspace stays, with no time limit, and stands under Left open (§36) with Push, where the work belongs on a git host outside URnetwork, and Delete. The device saves the work by itself when it is online again. Neither the rows nor their two buttons are built.
+- *What deletes unsaved work* is only an act that the person confirmed on that device: signing out there, Erase from this device, deleting the account there, or Delete under Left open. It stays when another device removed this one, when the keys were lost or the person started over, when the network isn't known any more, and when the account ended elsewhere.
 - *The workspace belongs to its device.* A device that takes the session over starts with an empty one and says so. The first device deletes its own at its next start, once it finds that the session went on elsewhere, but for work it couldn't save.
 
 **Templates** (CO-93). A template program's agents take the enclave profile alone, since its checks run commands: linters, tests, mutation tools and fuzzers. The local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one; nothing in it starts a process or reaches a repository's host for one (CO-6, Q-GIT-2; §41.6).
@@ -11899,7 +11901,7 @@ Each person's vault keeps a Harness memory (Q-AMP-7) of three kinds of entry: a 
 
 - **What gets in.** An entry is written only from a run whose check passed, or whose result the person approved, and never from a tainted run, so no planted instruction becomes a standing rule. No entry keeps a credential: an entry passes the redactor as any record entry does, and a value asked about and not yet kept is written as its marker, so no token is ever remembered (§37.7). The paired mentor writes it where the run had one; otherwise the Harness fills a template from the record. A cheap model's own free summary never becomes an entry.
 - **How it is used.** A strong-harness run gets the 3 entries most like its task, between markers naming them as memory, within its working budget. Models in a weak harness get none unless the bench shows they gain from it.
-- **Where it lives.** Entries are versioned in the person's vault, sealed like session entries (D-CTXH-10), each naming the run it came from, and only the member's devices read them (§24.11). The person sees them in Settings › Memory, each with its run, and can erase any or all of them, or turn memory off.
+- **Where it lives.** Entries are versioned in the person's vault, sealed like session entries (D-CTXH-10), each naming the run it came from, and only the member's devices read them (§24.11). The person sees them in Settings › Memory, each with its run, and can erase any or all of them, or turn memory off. On ur.io saving a changed one, or switching memory on again, is to take their passkey ([owner decision 1179](DESIGN.md#od-1179); not in the code yet, 2026-12-24).
 
 ### 31.13 Wave 3: targets, readers and injection tasks (M14)
 
@@ -12929,7 +12931,8 @@ expires   with its approval request's not_after (DESIGN §16.8), or after 24 hou
 own model a disclosure the agent's own model needs holds that agent alone, which has nothing to run on;
           every other agent of the run goes on
 stopped   Stop takes back what the stopped agents still ask approval for, as a Drop does (§36.13), and a
-          support message they wrote that still waits for approval becomes "not sent" (built, not joined yet,
+          support message they wrote that still waits for approval becomes "not sent"; a cancel that is in the
+          log before the asking device took up a decision wins over that decision (built, not joined yet,
           2026-12-24)
 never     nothing runs before its approval, as today; a parked call is evidence for no other approval; its
           result keeps the trust it would have had, a tainting result tainting the run
@@ -14295,7 +14298,8 @@ default   the remote's HEAD, else `main`, then `master`; the person may name ano
 harness   the Harness's own leftovers come from the run's state, not git: its later list (§35.9); a parked
           call still waiting when the run ends (§34.6); a job whose result the run never read (§34.6); a
           checkpoint never delivered (§35.7); and children's `ur/<parent>/<child>` branches not merged back
-          (§34.8)
+          (§34.8); where the app ends while an action waits, its thread stays open as long as its request can
+          still be answered, and closes once the request ends (built, not joined yet, 2026-12-24)
 workspace a local workspace is removed at its run's end (§7.5) only after its repositories' uncommitted
           changes and unpushed commits are pushed to EVS on a branch of the run's own, `ur/<run>/open`, which
           is filed, so nothing in a workspace is lost unseen; later work reverted as "tried, not kept" is
@@ -14349,6 +14353,9 @@ evidence  a thread closes by itself only on evidence, which its close records: f
           call decided, a job's result read, a later list's items done in a later run
 cleared   record evidence 12 when work is committed, a stash cleared, a worktree cleaned or removed or
           a repository readable again (QD-1929). The close stays under Recently closed.
+elsewhere of a waiting action dropped on another device than the one that asked, the asking device records what
+          became of it: 13, its request is taken back, or 14, the action had already started (36.13; built, not
+          joined yet, 2026-12-24)
 one       each close is the thread's own: a merge closes the threads whose work it holds, never the run's
           other threads, so a later list, a planned follow-up or another branch of the same run stays open
 never     nothing else closes a thread: not an agent's word that it is done, not the end of a run or a
@@ -14513,7 +14520,18 @@ leftovers dropping a later list or a job's result discards it; dropping a parked
           thread names them, so a Drop takes them back also after a restart, which ended the wait and not the
           request. The thread of a tainted run is dropped like any other, since a Drop only takes away, and
           only what that thread's own agent asked in that run. A request that another waiting call shares
-          stays (built, not joined yet, 2026-12-24)
+          stays. Nothing of a dropped action is archived, so it can't be restored: the agent has to ask again
+          (built, not joined yet, 2026-12-24)
+elsewhere an action waits on the device that runs its agent, and the person can drop it on any of their own. The
+          device where they press Drop writes the Drop into the thread, then signs and files the cancel of each
+          request itself, only for the person's own confirmed press and never for an agent, a program or a
+          deadline. If filing fails, the thread is open again, because the action may still run. The asking
+          device reads the Drop with its next sync, checks it against its own ledger and writes into the thread
+          what became of it (36.9); until then the review says that the other device hasn't confirmed it. Its
+          ledger decides the order: a use reserved before the cancel stands, and none is reserved after it
+          (built, not joined yet, 2026-12-24)
+not yet   a child's branch can't be dropped: the core has no archive for one, so the apps offer only Finish there
+          (2026-12-24)
 draft     dropping a draft of `open`'s editor discards it, kept 30 days for Restore as every drop is (§39.16)
 ```
 
@@ -21252,6 +21270,7 @@ A charge’s kinds gain 7, `storage` (48.11), and 8, `x402_topup` (§9.6, QD-190
 
 - **The sdk.** `Compute()` gains `Tiers() json`, `Subscribe(tier) url`, `BuyCredits(usd, method) json`, `Paygo() json`, `Reserve(enclave, on) json`, `Request(action) error` and `Upsell(action) json`, and `Packs` and `AutoRenew` go.
 - **The apps.** The sheets T63 to T66, the start sheet T67, the first suggestions T68, and T3, T7, B10's and ST3's changes (DESIGN-UI.md).
+- **After a card payment page was opened in the browser** ([owner decision 1184](DESIGN.md#od-1184), taken under CO-188; not in the code yet, 2026-12-24). In every app the plans or credits sheet then shows that payment alone, until the server knows of it, the page has expired, or the person presses "Choose another plan". That reads the plans again first, and says that the page still open counts. Otherwise somebody could pay, come back and buy a second plan before the server had heard of the first.
 - **Storage's reserve** (amended 2026-12-16). `ur compute status` and `Compute().Balance()` list it beside each enclave's reserve; before a push, copy or upload that would raise it by more than 1 credit, `ur` and the apps show the estimate once, and refuse the write at once where the balance can't fund it (48.11). Each store build sells the tiers through its store and reports them through `Compute().StorePurchase` as now.
 - **MCP and the bot.** Nothing new: `compute_balance` shows the balance and a run's cost, and no tool buys, but x402 (48.8).
 

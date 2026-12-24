@@ -7591,10 +7591,74 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes, until the network's log shows the new device admitted. Up to then the old sealed keys stay on the device, and the recovery code or the old pass brings the old device back.
     - Once the new device is admitted, the old one can't be brought back. Deleting the account still erases the old keys.
     - It holds in every app and for `ur`'s start over in the terminal.
-    - Not in the code yet (2026-12-24). Until it is, a start over is final at once, and `ur` is to say so: “This can't be undone.”
+    - Built, not joined yet (2026-12-24). Until it is, nothing brings the old device back, and `ur` is to say so: “This can't be undone.”
 
 1176. **May a person make a new git repository in URnetwork from the apps and from `ur`?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes: from the Storage page of every app, with “New repository”, and from `ur`. Until now nothing could make one.
     - It is the person's own act, as owner decision 1171 says of other calls. A program below an agent's is refused, and so is an agent, in the first version.
+    - Not in the code yet (2026-12-24).
+
+1177. **What may delete a session's folder that holds unsaved work?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only an act that the person confirmed on that device: signing out there, “Erase from this device”, deleting the account there, or Delete under “Left open”.
+    - It stays when another device removed this one, when the keys were lost or the person started over, when the network isn't known any more, and when the account ended elsewhere.
+    - It narrows owner decisions 1168 and 1169.
+    - Built, not joined yet (2026-12-24), but for “Left open” itself.
+
+1178. **Who may set `ur`'s first pass, and which more calls of its daemon need the person's own yes?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The first pass is guarded as making a recovery code is: the person's own yes, and the computer's unlock where it has one. It never works below an agent's program.
+    - Four more calls join owner decision 1171's: `share.add`, `socket.listen`, `socket.dial` and `bridge.discovery`.
+    - Not in the code yet (2026-12-24).
+
+1179. **What does ur.io ask before it saves what every agent follows?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The person's passkey, once for each save: for their instructions, a changed memory, switching memory on again, and a default for agents that raises a limit. A changed text takes it even when it is emptied, because it can hold limits the person set.
+    - Switching memory off, erasing an entry, lowering a limit and a save that changes nothing take none.
+    - Not in the code yet (2026-12-24): until it is, the core refuses these saves from a page.
+
+1180. **How does a device that was let in, but lacks the vault's key, open the vault?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: With the person's 12 words, at once: another device, or the network's own rule, has let it in already. The 72 hours stay for a device that isn't let in yet (owner decision 1162).
+    - Not in the code yet (2026-12-24).
+
+1181. **When an Owner deletes a Team, what happens to the Team's data on the members' devices?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The device where the Owner confirmed it erases that Team's data and keys, once the server has confirmed the deletion. It extends owner decision 1170.
+    - Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
+    - Not in the code yet (2026-12-24).
+
+1182. **What does ur.io/app show in a narrow window?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with a name that screen readers say.
+    - What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px.
+    - People without Sidecar keep today's menu.
+    - Not in the code yet (2026-12-24).
+
+1183. **Does ur.io also ask before it saves a mentor, a reviewer or a program?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, with the person's passkey, once for each save: choosing or changing a mentor or a reviewer, taking a reviewer away, and saving any version of a program, be it its text, agents, models, limits, reviewer or an import.
+    - Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. A schedule keeps the approval it has.
+    - It extends owner decision 1179.
+    - Not in the code yet (2026-12-24): until it is, the page shows the mentor and the reviewer read-only.
+
+1184. **What does the plans or credits sheet show after a card payment page was opened in the browser?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: That payment alone, in every app, until the server knows of it, the page has expired, or the person presses “Choose another plan”.
+    - “Choose another plan” reads the plans again first, and says that the page still open counts.
+    - Why: somebody could pay, come back and buy a second plan before the server had heard of the first.
+    - Not in the code yet (2026-12-24).
+
+1185. **Does ur.io also ask before it saves which models the person's agents use?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, with the person's passkey, once for each save, under owner decision 1183's rule. A save that changes nothing takes none.
+    - Not in the code yet (2026-12-24).
+
+1186. **Does ur.io also ask before it accepts what a provider sees, for the person's later runs?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. Accepting a provider's disclosure on ur.io takes the person's passkey, once for each acceptance. The disclosure says what that provider sees, and later runs go to it without asking.
+    - Withdrawing it takes none.
+    - One press that accepts and saves takes one passkey, whose sentence names both.
+    - “Always use this other provider” in a run counts as saving the models (owner decision 1185). Going on with a paused check of a template counts as saving a program (owner decision 1183).
     - Not in the code yet (2026-12-24).

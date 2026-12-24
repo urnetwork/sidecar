@@ -6,7 +6,8 @@
 //	                landing below the pin
 //	full tail       a member device on §18.4's desktop and CLI hosts (ConfigClientSettings.RetainFullTail): every
 //	                entry from the retention point and the rows of the current and previous bases, from which a restart
-//	                stands again with no read, its newest base's head taken as verified before
+//	                stands again with no read, its newest base's head taken as verified before; and any device while it
+//	                is stopped at a base it refused, with that refusal (config_client_refused.go)
 //
 // The file is the device's own, sealed by its store; a restart refuses a lower n wherever it reads one, the persisted
 // pin included. A file that does not decode keeps nothing, and the first follow reads from api with no floor but what
@@ -65,6 +66,9 @@ type configClientDocument struct {
 	// the records this device's writer left out of its heads (config_records_in_force.go)
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 
+	// the base this device refused and stopped at (config_client_refused.go)
+	RefusedBase *configRefusedBase `json:"refused_base,omitempty"`
+
 	// A save borrows the log's entry slice under followLock.
 	kept []*configKeptEntry
 }
@@ -112,7 +116,11 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			return err
 		}
 	}
-	if store == nil || log == nil {
+	if log == nil {
+		return nil
+	}
+	self.noteRefusedBase(log)
+	if store == nil {
 		return nil
 	}
 	state := log.State()
@@ -122,9 +130,10 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 		SignedGenesis: log.signedGenesis,
 		Pin:           &sidecarConfigPinReply{N: state.n, Chain: bytes.Clone(state.chain[:])},
 		AuthFeatures:  uint32(log.authFeatures),
+		RefusedBase:   self.refusedBase.Load(),
 	}
 	first := 0
-	if self.settings.RetainFullTail {
+	if self.settings.RetainFullTail || document.RefusedBase != nil {
 		for _, rows := range log.baseRows {
 			document.Rows = append(document.Rows, rows)
 		}
@@ -234,6 +243,12 @@ func (self *ConfigClient) restoreFromStore() error {
 			defer self.stateLock.Unlock()
 			self.floor = &bridge.AuthPin{Version: document.Pin.N, Chain: bytes.Clone(document.Pin.Chain)}
 		}()
+	}
+	if refused := document.RefusedBase; refused != nil {
+		if len(refused.Chain) != sha256.Size {
+			return fmt.Errorf("%w: a refused base's digest of %d bytes", errConfigClientDocument, len(refused.Chain))
+		}
+		self.refusedBase.Store(refused)
 	}
 	for _, record := range document.VerifiedHeads {
 		if record == nil || len(record.ConfigHeadSha256) != sha256.Size {
