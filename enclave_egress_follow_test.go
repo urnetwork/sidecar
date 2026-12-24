@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,7 +30,7 @@ type testEnclaveEgressModeTun struct {
 	moved bool
 	fails error
 	// runs as a mode opens, before it fails or holds, as the bridge's change callbacks do; nil for nothing
-	opening func()
+	opening func() error
 }
 
 func (self *testEnclaveEgressModeTun) SetDefaultEgress(ctx context.Context, on bool) error {
@@ -40,7 +41,9 @@ func (self *testEnclaveEgressModeTun) SetDefaultEgress(ctx context.Context, on b
 func (self *testEnclaveEgressModeTun) SetEgressMode(ctx context.Context, mode EnclaveEgressMode) error {
 	opens := mode == EnclaveEgressAuto || mode == EnclaveEgressExits
 	if opens && self.opening != nil {
-		self.opening()
+		if err := self.opening(); err != nil {
+			return err
+		}
 	}
 	if self.fails != nil && opens {
 		return self.fails
@@ -111,8 +114,8 @@ func (self *testEnclaveEgressFollow) pass(t *testing.T, when string, want Enclav
 	if installed, err := self.firewall.Installed(); err != nil || installed.Mode != want {
 		t.Fatalf("%s: the table: %+v, %v", when, installed, err)
 	}
-	if on := want == EnclaveEgressAuto || want == EnclaveEgressExits; self.tun.on != on || self.tun.mode != want {
-		t.Fatalf("%s: the tun's default routes on %t at %s, want %s", when, self.tun.on, self.tun.mode, want)
+	if on := want == EnclaveEgressAuto || want == EnclaveEgressExits; self.tun.isOn() != on || self.tun.mode != want {
+		t.Fatalf("%s: the tun's default routes on %t at %s, want %s", when, self.tun.isOn(), self.tun.mode, want)
 	}
 }
 
@@ -226,8 +229,8 @@ func TestEnclaveEgressFollowerRuns(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if applied, ok := test.plan.Applied(); !ok || applied.Mode != EnclaveEgressNone || test.tun.on {
-		t.Fatalf("in force once it ended: %+v, routes on %t", applied, test.tun.on)
+	if applied, ok := test.plan.Applied(); !ok || applied.Mode != EnclaveEgressNone || test.tun.isOn() {
+		t.Fatalf("in force once it ended: %+v, routes on %t", applied, test.tun.isOn())
 	}
 }
 
@@ -237,23 +240,28 @@ func TestEnclaveEgressFollowerPacesItsRetries(t *testing.T) {
 	test := newTestEnclaveEgressFollow(t, NewEnclaveId(), NewId(), false)
 	synctest.Test(t, func(t *testing.T) {
 		args := *test.follower.args
+		var file atomic.Pointer[EnclaveSettingsFile]
+		file.Store(test.file)
+		args.File = func(ctx context.Context) (*EnclaveSettingsFile, error) { return file.Load(), nil }
 		follower, err := NewEnclaveEgressFollower(&args)
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		// written by the follower alone, and read while it waits
 		const tries = 4
-		passes := 0
-		test.tun.fails = errors.New("no such device")
-		test.tun.opening = func() {
-			passes += 1
-			if tries < passes {
+		var passes atomic.Int64
+		var applies atomic.Bool
+		test.tun.opening = func() error {
+			if applies.Load() {
+				return nil
+			}
+			if tries < passes.Add(1) {
 				// a follower that never waits would keep the bubble's clock from moving
 				cancel()
 			}
 			follower.Wake()
+			return errors.New("no such device")
 		}
 		start, done := time.Now(), make(chan struct{})
 		go func() {
@@ -262,21 +270,21 @@ func TestEnclaveEgressFollowerPacesItsRetries(t *testing.T) {
 		}()
 		for try := 1; try <= tries; try += 1 {
 			synctest.Wait()
-			if passes != try || follower.Failure() == nil || test.tun.on {
-				t.Fatalf("%d tries within %s, %v", passes, time.Since(start), follower.Failure())
+			if passes.Load() != int64(try) || follower.Failure() == nil || test.tun.isOn() {
+				t.Fatalf("%d tries within %s, %v", passes.Load(), time.Since(start), follower.Failure())
 			}
 			if try < tries {
 				<-RealClock{}.After(follower.settings.RetryInterval)
 			}
 		}
-		test.tun.opening, test.tun.fails = nil, nil
+		applies.Store(true)
 		<-RealClock{}.After(follower.settings.RetryInterval)
 		synctest.Wait()
 		if applied, ok := test.plan.Applied(); !ok || applied.Mode != EnclaveEgressAuto || follower.Failure() != nil {
 			t.Fatalf("once it applies: %+v, %v", applied, follower.Failure())
 		}
 		at := time.Now()
-		test.file = &EnclaveSettingsFile{Version: 1, EnclaveId: args.EnclaveId, Role: "agents", Egress: "none"}
+		file.Store(&EnclaveSettingsFile{Version: 1, EnclaveId: args.EnclaveId, Role: "agents", Egress: "none"})
 		follower.Wake()
 		synctest.Wait()
 		if applied, ok := test.plan.Applied(); !ok || applied.Mode != EnclaveEgressNone || time.Since(at) != 0 {

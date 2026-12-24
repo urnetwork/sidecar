@@ -333,6 +333,27 @@ func TestMailRecordsReceiverRechecksBinding(t *testing.T) {
 	if _, err := client.MailRecords(t.Context(), request); !errors.Is(err, ErrMailRecordsApproval) || reads != 3 || len(world.publisher.publishes()) != before+1 {
 		t.Fatal("receiver published across a binding change", err)
 	}
+	// a later attempt holds to whom the first was begun for, and over what, whatever is bound as it begins
+	approver := client.mailRecordsApproverOf(client.binding)
+	reads = 3
+	if _, _, err := client.mailRecordsUnderBinding(t.Context(), request, approver); err != nil || len(world.publisher.publishes()) != before+2 {
+		t.Fatal("the same person's attempt under the same routes was refused", err)
+	}
+	stranger := *approver
+	stranger.memberId = evsTestId("another member")
+	if _, takenUnder, err := client.mailRecordsUnderBinding(t.Context(), request, &stranger); !errors.Is(err, ErrMailRecordsApproval) || takenUnder != nil {
+		t.Fatal("an approval passed to another member", err)
+	}
+	if stranger.boundAgain(client, approver) || approver.boundAgain(client, approver) {
+		t.Fatal("an approval is taken up for another member, or under the binding that refused it")
+	}
+	client.Bind(&other)
+	if _, takenUnder, err := client.mailRecordsUnderBinding(t.Context(), request, approver); !errors.Is(err, ErrMailRecordsApproval) || takenUnder != nil {
+		t.Fatal("an approval passed to other routes, bound as its next attempt began", err)
+	}
+	if len(world.publisher.publishes()) != before+2 {
+		t.Fatalf("%d publishes, want 2", len(world.publisher.publishes())-before)
+	}
 }
 
 // Return a fresh server reply on every call to expose role changes independently.

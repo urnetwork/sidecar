@@ -14,7 +14,8 @@
 //   - Each TCP connection, and each UDP source, dials the target's overlay address through the backend's userspace
 //     stack, a connect.Tun whose packets run through Bridge.RouteBurst, so a forward needs no tun and no root. The
 //     target's own hook admits or refuses each flow by the grant (§17.6): the listener enforces nothing the target
-//     does not.
+//     does not. The grant takes effect on each device as its own network log moves, so in a forward's first moment the
+//     target may not hold it yet: a TCP connection refused then is dialed again and waits (ForwardSettleTimeout).
 //   - A forward stops at its grant's expiry, by the clock, and when a reread of the grant finds it no longer active
 //     (DaemonBridges.GrantsChanged), which is how a GrantRevoke closes its listener. Stopping closes the listener
 //     and resets every connection it carries.
@@ -88,6 +89,8 @@ type daemonBridgeForward struct {
 	udpLocal []net.PacketConn
 	ctx      context.Context
 	cancel   context.CancelFunc
+	// when it opened, by the clock
+	openedAt time.Time
 
 	stateLock sync.Mutex
 	expiresAt time.Time
@@ -175,6 +178,7 @@ func (self *DaemonBridges) Forward(ctx context.Context, networkId Id, running *S
 		address:   netip.AddrPortFrom(route.Address, uint16(params.Port)),
 		ctx:       forwardCtx,
 		cancel:    cancel,
+		openedAt:  self.clock.Now(),
 		conns:     map[net.Conn]bool{},
 		udpFlows:  map[netip.AddrPort]*daemonBridgeUdpFlow{},
 	}
@@ -460,6 +464,29 @@ func (self *daemonBridgeForward) dial() (net.Conn, error) {
 	return self.backend.DialForward(dialCtx, self.protocol, self.address)
 }
 
+// dial, again while the target may not hold the grant yet (the file's comment).
+func (self *daemonBridgeForward) dialSettled() (net.Conn, error) {
+	clock, settings := self.bridges.clock, self.bridges.settings
+	settledAt := self.openedAt.Add(settings.ForwardSettleTimeout)
+	for refused := 0; ; refused += 1 {
+		remote, err := self.dial()
+		if err == nil {
+			if 0 < refused {
+				self.bridges.log.Infof("[bridge]forward %s reached its target %s after it opened, refused %d times before", self.id, clock.Now().Sub(self.openedAt), refused)
+			}
+			return remote, nil
+		}
+		if self.ctx.Err() != nil || !clock.Now().Before(settledAt) {
+			return nil, err
+		}
+		select {
+		case <-self.ctx.Done():
+			return nil, err
+		case <-clock.After(settings.ForwardSettleInterval):
+		}
+	}
+}
+
 // Accepts until the listener closes, each connection spliced to a dial of the target.
 func (self *daemonBridgeForward) runTcp() {
 	for {
@@ -486,7 +513,7 @@ func (self *daemonBridgeForward) serveTcp(conn net.Conn) {
 		return
 	}
 	defer self.untrack(conn)
-	remote, err := self.dial()
+	remote, err := self.dialSettled()
 	if err != nil {
 		(&daemonSocketTcpEnd{conn: conn}).Abort()
 		return

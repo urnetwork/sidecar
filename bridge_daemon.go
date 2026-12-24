@@ -84,6 +84,11 @@ type DaemonBridgeSettings struct {
 	ForwardMaxCount int
 	// How long a forward's dial over the userspace stack may take: 30 s.
 	ForwardDialTimeout time.Duration
+	// How long after a forward opened a connection that its target refuses is dialed again, a ForwardSettleInterval
+	// apart, before it is reset: 3 s and 100 ms, readings. The grant takes effect on each device as its own network log
+	// moves, so the target may hold it a moment after this device does. Nonpositive resets it at once.
+	ForwardSettleTimeout  time.Duration
+	ForwardSettleInterval time.Duration
 	// A TCP splice's buffer, each direction: 32 KiB.
 	ForwardSpliceBufferByteCount int
 	// The largest datagram a UDP forward relays: 65,535 B, UDP's own.
@@ -100,6 +105,8 @@ func DefaultDaemonBridgeSettings() *DaemonBridgeSettings {
 	return &DaemonBridgeSettings{
 		ForwardMaxCount:              64,
 		ForwardDialTimeout:           30 * time.Second,
+		ForwardSettleTimeout:         3 * time.Second,
+		ForwardSettleInterval:        100 * time.Millisecond,
 		ForwardSpliceBufferByteCount: 32 * 1024,
 		ForwardUdpPacketByteCount:    65535,
 		ForwardUdpFlowMaxCount:       256,
