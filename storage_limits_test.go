@@ -73,6 +73,25 @@ func TestStorageShowsAHostedCopyOnlyWhereThePlanHasOne(t *testing.T) {
 	}
 }
 
+// A place that was shown stays: a read of the plan that failed changes nothing, and after a restart without a network the page
+// shows the one that was kept, never "not known yet".
+func TestStorageKeepsThePlaceItShowed(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	id := NewId()
+	sidecar := newTestStorageSidecar(t, instance, id)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	shown := func(sidecar *Sidecar) {
+		t.Helper()
+		if state := sidecar.StorageStatus(); state.ShownMode() != string(StorageModeIsland) || !state.HolderThis {
+			t.Fatalf("shown %q, held here %v", state.ShownMode(), state.HolderThis)
+		}
+	}
+	shown(sidecar)
+	sidecar.setStorageLimits(nil)
+	shown(sidecar)
+	shown(newTestStorageSidecar(t, instance, id))
+}
+
 func TestStorageModeFollowsTheTier(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId, indexerId := NewId(), NewId()
