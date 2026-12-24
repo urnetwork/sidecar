@@ -82,6 +82,15 @@ type harnessOpenRun struct {
 
 	// Slots spent before their reminder messages reach the vault.
 	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
+
+	// The run may write nothing before its person's Go to a plan, nil while it waits for none.
+	Planning *harnessOpenPlanning `json:"planning,omitempty"`
+}
+
+// The plan a run waits with, as harnessPlanning holds it.
+type harnessOpenPlanning struct {
+	// The plan's revision as the wait began: only a later one is put to the person.
+	Revision uint64 `json:"revision"`
 }
 
 // Only the original redacted definition travels through the sealed retry slot. The agent
@@ -273,6 +282,26 @@ func (self *harnessStoreOpenRuns) mentorUpdate(runId Id, mentor string, standIn 
 	return err
 }
 
+// Keeps whether the run waits for its person's Go, so a reopened run writes nothing ahead of it.
+func (self *harnessStoreOpenRuns) planningUpdate(runId Id, planning *harnessOpenPlanning) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if err != nil {
+		return err
+	}
+	if run.RunId != runId {
+		return fmt.Errorf("%w: the open run changed", ErrHarnessRunInvalid)
+	}
+	run.Planning = planning
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
 // Reads and authenticates the complete sealed record before decoding it.
 func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {
 	reader, err := store.Open(name)
@@ -372,6 +401,26 @@ func (self *Harness) openRunMentorUpdate(agent *harnessAgent) {
 	mentor, standIn := agent.recordedMentor()
 	if err := store.mentorUpdate(agent.run.Id(), mentor, standIn, agent.spec.MentorLabelAcknowledged); err != nil {
 		self.log.Warningf("[harness]an open run's mentor was not updated: %v", err)
+	}
+}
+
+// Records with agent's open run whether it waits for its person's Go to a plan.
+func (self *Harness) openRunPlanningUpdate(agent *harnessAgent, planning harnessPlanning) {
+	if agent.spec.attemptDir != "" || agent.spec.itemDir != "" {
+		return
+	}
+	store, ok := self.openRuns.(interface {
+		planningUpdate(runId Id, planning *harnessOpenPlanning) error
+	})
+	if !ok {
+		return
+	}
+	var held *harnessOpenPlanning
+	if planning.required {
+		held = &harnessOpenPlanning{Revision: planning.revision}
+	}
+	if err := store.planningUpdate(agent.run.Id(), held); err != nil {
+		self.log.Warningf("[harness]an open run's wait for a plan's Go was not recorded: %v", err)
 	}
 }
 
@@ -708,6 +757,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		toolsLoad:             toolsLoad,
 	}
 	agent.workspaceRef.finish = agent.closeThreadWorkspace
+	if open.Planning != nil {
+		agent.planning = harnessPlanning{required: true, revision: open.Planning.Revision}
+	}
 	// the head's tools past the set, which a change in strength never declares again
 	for _, name := range allDeclared.names {
 		if _, _, held := toolSet.tool(name); !held {

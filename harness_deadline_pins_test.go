@@ -212,3 +212,36 @@ func TestHarnessRunStartedByAMessagePinsItsTests(t *testing.T) {
 		}
 	}
 }
+
+// A restart lifts no wait for the person's Go: the reopened run still writes nothing, and once Go was given it waits for
+// none.
+func TestHarnessRestartKeepsThePlansWaitForGo(t *testing.T) {
+	const plan = `{"goal":"Go","done":"Report saved","deadline":"in an hour","first_pass":["files"],"steps":[{"id":"files","title":"Create the report","state":"doing"}]}`
+	tools := map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], "write": harnessToolSpecs["write"]}
+	for _, choice := range []string{"Stop", "Go"} {
+		store := newTestAgentsStore()
+		world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}})
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
+		agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
+		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.run.Id()))
+		log := harnessCollect(t, agent)
+		world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}), harnessTextCall("Ready."), harnessTextCall("Ready."))
+		if err := agent.Prompt(t.Context(), "/plan Make a report", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventUiRequest)
+		if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: events[len(events)-1].UiRequest().Id, Value: &choice}); err != nil {
+			t.Fatal(err)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		held := agent.planning
+
+		reopened := testPinsRestart(t, world, tools, nil, nil)
+		if reopened.planning.required != (choice == "Stop") || reopened.planning.required != held.required || reopened.planning.revision != held.revision {
+			t.Errorf("after %s the reopened run's plan waits as %+v, want %+v", choice, reopened.planning, held)
+		}
+	}
+}
