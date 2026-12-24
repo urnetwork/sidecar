@@ -238,6 +238,13 @@ The edge cannot queue: with no key holder online, no TLS session exists (owner d
 - *What stays:* the addresses, the saved logins and the mail already received. All of it works again when mail is turned on.
 - *The permission to receive* that a device holds lasts until mail is turned off (owner decision 1152), so turning mail on again asks for it anew.
 
+**Mail that another device began to turn on and never finished (written, no test of it has run, 2026-12-24).** Turning mail on files the network's `mailcfg` repository, or a member's mailbox, and makes its first key. Where the device broke off in between, only that device could go on with it, and where it was gone, mail stayed off for good.
+
+- *Unfinished* is a repository of which gkm gave this device no key and which evs says never became active. evs takes no write before that, so nothing was ever kept in it. While the network's storage moves, or a downgrade's grace runs, nothing counts as unfinished.
+- *The device that began it* goes on by itself.
+- *Another device may start again in its place:* an Owner's or Admin's, or for a mailbox another device of the same member. It takes a person's yes to that very repository. The device makes itself its admin, looks once more, deletes it, which can be undone for 7 days, and then turns mail on as ever. Without that yes, turning mail on answers that another device began it.
+- `mail.status` names it, `unfinished {repo_id, device, may_replace}`, and `mail.enable` takes it as `over`. `ur mail enable` asks on /dev/tty. In the apps it is B21's "Start again here".
+
 ### 15.7 The mailbox in evs
 
 **Links and Trash (QD-1745, QD-1746).** Keep remote images off by default. Tapping an HTTP or HTTPS address in a message asks before opening. Show the host in ASCII, including the encoded form of an internationalized name, with the full address below. Offer Open link, Copy and Cancel. Fetch nothing until Open link hands the address to the browser. Leave an address with a user name hiding its host as plain text.
