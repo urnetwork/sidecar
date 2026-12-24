@@ -127,26 +127,34 @@ func (self *EvsLocalRepo) Git(ctx context.Context, args ...string) ([]byte, erro
 	return self.git.Run(ctx, self.BareDir, args...)
 }
 
-// Fetches refspec of the repository at dir as one pack, whatever its size. git leaves the pack of a fetch that failed
-// half written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once.
-// The bound follows the work: only a fetch that says nothing new for GitCommandTimeout ends, and the next may be silent
-// for twice as long, so a repository that takes longer than any bound comes over too.
+// Fetches refspec of the repository at dir as one pack, whatever its size. The bound follows the work: only a fetch
+// that says nothing new for GitCommandTimeout ends, and the next may be silent for twice as long, so a repository that
+// takes longer than any bound comes over too.
 func (self *EvsLocalRepo) fetchPack(ctx context.Context, dir string, refspec string) error {
 	silence := max(time.Duration(self.fetchSilence.Load()), self.git.settings.GitCommandTimeout)
-	err := func() error {
-		self.locks.packLock.RLock()
-		defer self.locks.packLock.RUnlock()
+	err := self.writePack(func() error {
 		_, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, SilentTimeout: silence,
 			Args: []string{"-c", "fetch.unpackLimit=1", "fetch", "--no-tags", "--progress", dir, refspec}})
 		return err
-	}()
-	if err != nil {
-		self.removePartialPacks()
-	}
+	})
 	if exit := (*EvsGitExitError)(nil); errors.As(err, &exit) && exit.TimedOut {
 		self.fetchSilence.Store(int64(min(2*silence, max(self.git.settings.GitFetchSilentMaxTimeout, silence))))
 	} else if err == nil {
 		self.fetchSilence.Store(0)
+	}
+	return err
+}
+
+// Runs write, one git command that writes a pack in the bare repository. git leaves the pack of one that failed half
+// written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once.
+func (self *EvsLocalRepo) writePack(write func() error) error {
+	err := func() error {
+		self.locks.packLock.RLock()
+		defer self.locks.packLock.RUnlock()
+		return write()
+	}()
+	if err != nil {
+		self.removePartialPacks()
 	}
 	return err
 }
@@ -158,12 +166,17 @@ func (self *EvsLocalRepo) removePartialPacks() {
 		return
 	}
 	defer self.locks.packLock.Unlock()
-	names, err := filepath.Glob(filepath.Join(self.BareDir, "objects", "pack", "tmp_*"))
+	// tmp_ as each command names what it writes, .tmp- as git gc names a pack until it takes its place. Listed, not
+	// matched: a pattern would take the brackets of a folder's name for its own
+	dir := filepath.Join(self.BareDir, "objects", "pack")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
-	for _, name := range names {
-		os.Remove(name)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "tmp_") || strings.HasPrefix(entry.Name(), ".tmp-") {
+			os.Remove(filepath.Join(dir, entry.Name()))
+		}
 	}
 }
 
