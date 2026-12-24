@@ -63,7 +63,10 @@ func newDevicesTestWorld(t *testing.T) *devicesTestWorld {
 	proposals := &devicesTestAuthority{revokeTestAuthority: world.authority, proposals: map[[sha256.Size]byte]*bridge.ProposalRow{}}
 	t.Cleanup(world.sidecar.InstallAuthority(proposals))
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(NewId(), world.sidecar); err != nil {
+	// as every device a daemon hosts: without its network it keeps no runs, and the guard takes each caller for an agent's
+	networkId := world.sidecar.currentIdentity().NetworkId
+	world.sidecar.networkId = &networkId
+	if err := daemon.AddSidecar(networkId, world.sidecar); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonDevicesMethods(daemon) {

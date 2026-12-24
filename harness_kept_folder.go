@@ -30,8 +30,9 @@ type harnessKeptAct struct {
 type harnessKept struct {
 	stateLock sync.Mutex
 	acts      map[string]*harnessKeptAct
-	// The folders whose save was refused for good, by name: another try would end the same.
-	stuck map[string]bool
+	// The folders whose last save was refused, by name: whether for good, so that another try would end the same. One that
+	// the network's rules refused is tried again, since rights come back.
+	refused map[string]bool
 	// Ends the saves with the Harness; nil while none waits, and closed once they ended.
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -94,24 +95,36 @@ func (self *harnessKept) marks() map[string]*harnessFolderMark {
 	return marks
 }
 
-// Whether a folder is in an act now, and whether its save was refused for good.
+// Whether a folder is in an act now, and whether its last save was refused.
 func (self *harnessKept) state(name string) (bool, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.acts[name] != nil, self.stuck[name]
+	_, refused := self.refused[name]
+	return self.acts[name] != nil, refused
 }
 
-func (self *harnessKept) setStuck(name string, stuck bool) {
+// Whether no other try is made for a folder.
+func (self *harnessKept) stuck(name string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if !stuck {
-		delete(self.stuck, name)
-		return
+	return self.refused[name]
+}
+
+// Says what a save came to that ended with left: whether a later one may do better.
+func (self *harnessKept) ended(name string, left []error) bool {
+	again := slices.ContainsFunc(left, func(err error) bool { return !harnessKeptStuck(err) })
+	saves := slices.ContainsFunc(left, func(err error) bool { return !harnessKeptStuck(err) && !harnessKeptUnallowed(err) })
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if saves {
+		delete(self.refused, name)
+		return true
 	}
-	if self.stuck == nil {
-		self.stuck = map[string]bool{}
+	if self.refused == nil {
+		self.refused = map[string]bool{}
 	}
-	self.stuck[name] = true
+	self.refused[name] = !again
+	return again
 }
 
 // Has the device save what it can, now and until nothing waits for it. A save that waits for its next try begins it.
@@ -204,19 +217,21 @@ func (self *Harness) saveKeptFolders(ctx context.Context, done chan struct{}, ag
 	}
 }
 
-// Tries each kept folder of this network once: whether one is left that a later try may save.
+// Tries each kept folder of this network once: whether one is left that a later try may save. First it marks what a
+// session left whose mark couldn't be written, as on a full disk, or that nobody looked after.
 func (self *Harness) saveKeptOnce(ctx context.Context) bool {
 	sweep := self.folderSweep(false)
 	if sweep == nil || self.threads == nil {
 		return false
 	}
-	waits, removed := false, false
+	count, err := sweep.run(ctx)
+	waits, removed := err != nil, 0 < count
 	for _, name := range sweep.names(ctx) {
 		mark, err := sweep.mark(name)
 		if err != nil || !sweep.keeps(name, mark) || sweep.fate(mark) != harnessFolderMayBeOpen {
 			continue
 		}
-		if _, stuck := self.kept.state(name); stuck {
+		if self.kept.stuck(name) {
 			continue
 		}
 		gone, left := self.saveKept(ctx, sweep, name)
@@ -224,9 +239,7 @@ func (self *Harness) saveKeptOnce(ctx context.Context) bool {
 		if gone || ctx.Err() != nil {
 			continue
 		}
-		again := slices.ContainsFunc(left, func(err error) bool { return !harnessKeptStuck(err) })
-		self.kept.setStuck(name, !again)
-		waits = waits || again
+		waits = self.kept.ended(name, left) || waits
 	}
 	if removed {
 		self.foldersRemoved(ctx)
@@ -234,11 +247,17 @@ func (self *Harness) saveKeptOnce(ctx context.Context) bool {
 	return waits && ctx.Err() == nil
 }
 
-// Whether no later try would save what this error kept: the work itself, or the network's own rules, are in the way.
+// Whether the network's own rules kept it, which can change.
+func harnessKeptUnallowed(err error) bool {
+	return errors.Is(err, errHarnessDesignNotAllowed) || errors.Is(err, errGitToolRepoUnlisted)
+}
+
+// Whether no later try would save what this error kept: the work itself is in the way, or its branch on the server, which
+// another clone of the session has filled or nobody can write any more.
 func harnessKeptStuck(err error) bool {
 	for _, stuck := range []error{
 		errThreadWorkAlone, ErrThreadInvalid, ErrGitHostUnpushed, ErrGitBranchExists, ErrGitSwitchMerging, ErrGitNoRepository,
-		ErrGitRemoteInvalid, errHarnessDesignNotAllowed, errGitToolRepoUnlisted, fs.ErrNotExist,
+		ErrGitRemoteInvalid, ErrGitPushRejected, ErrGitPushRefStopped, fs.ErrNotExist,
 	} {
 		if errors.Is(err, stuck) {
 			return true
@@ -279,7 +298,8 @@ func (self *Harness) saveKept(ctx context.Context, sweep *harnessFolderSweep, na
 	}
 	for _, directory := range found.gitDirectories {
 		if count, err := threadGitDirectoryAlone(ctx, directory, workspace.lock.madeSeconds(), settings); err != nil || 0 < count {
-			errs = append(errs, errThreadWorkAlone)
+			// a look that ran out of time says nothing of the work
+			errs = append(errs, cmp.Or(ctx.Err(), errThreadWorkAlone))
 		}
 	}
 	if slices.ContainsFunc(errs, func(err error) bool { return !harnessKeptStuck(err) }) {
@@ -287,6 +307,9 @@ func (self *Harness) saveKept(ctx context.Context, sweep *harnessFolderSweep, na
 		return false, errs
 	}
 	removed, err := self.removeSaved(ctx, workspace)
+	if err == nil && !removed {
+		err = ctx.Err()
+	}
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -317,7 +340,7 @@ func (self *Harness) openKept(ctx context.Context, sweep *harnessFolderSweep, na
 		if err := lock.read(); err != nil {
 			return err
 		}
-		if !sweep.keeps(name, &lock.mark) {
+		if !sweep.shows(name, &lock.mark) {
 			return ErrHarnessKeptNotFound
 		}
 		return nil
@@ -364,26 +387,10 @@ func (self *harnessFolderSweep) mark(name string) (*harnessFolderMark, error) {
 		return nil, err
 	}
 	defer parent.Close()
-	info, err := parent.Lstat(name + harnessWorkspaceLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || !harnessFolderOurs(info) {
-		return nil, fs.ErrNotExist
-	}
 	if _, err := statHarnessFolder(parent, name); err != nil {
 		return nil, err
 	}
-	file, err := parent.Open(name + harnessWorkspaceLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	lock := &harnessFolderLock{file: file}
-	if err := lock.read(); err != nil {
-		return nil, err
-	}
-	return &lock.mark, nil
+	return readHarnessFolderMark(parent, name)
 }
 
 // The kept folders of this device, each with what in it isn't saved, and has the device save what it can. One that can't
@@ -399,20 +406,20 @@ func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
 		if mark == nil {
 			mark, err = sweep.mark(name)
 		}
-		if err != nil || !sweep.keeps(name, mark) {
+		if err != nil || !sweep.shows(name, mark) {
 			continue
 		}
 		folder := &HarnessKeptFolder{Id: name, Path: filepath.Join(sweep.parent, name), KeptMs: mark.KeptMs, Former: sweep.fate(mark) == harnessFolderOver}
 		if mark.Session != nil {
 			folder.RunId, folder.AgentId, folder.Name = mark.Session.RunId, mark.Session.AgentId, mark.Session.Name
 		}
-		stuck := false
-		folder.Busy, stuck = self.kept.state(name)
+		refused := false
+		folder.Busy, refused = self.kept.state(name)
 		folder.Repositories, folder.Unread = self.keptRepositories(ctx, folder.Path, mark.MadeMs/1000)
 		for _, repository := range folder.Repositories {
 			switch {
 			case folder.Former || repository.Remote == "" || mark.Session == nil:
-			case repository.Host == "" && !stuck:
+			case repository.Host == "" && !refused:
 				repository.Way = HarnessKeptSaves
 			case repository.Host != "" && 0 < repository.CommitCount:
 				repository.Way = HarnessKeptPushes
@@ -429,8 +436,9 @@ func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
 	if len(kept.Folders) != 0 {
 		free, known := harnessKeptFreeByteCount(sweep.parent)
 		kept.DiskLow = known && free < harnessKeptSettingsOr(self.settings.Kept).DiskLowByteCount
-		self.kept.wake(self)
 	}
+	// also where none is listed: one whose mark couldn't be written isn't, until the device marks it
+	self.kept.wake(self)
 	return kept, nil
 }
 
