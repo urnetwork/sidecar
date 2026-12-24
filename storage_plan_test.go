@@ -13,6 +13,8 @@ import (
 
 // Distinguish Pro from a compute plan using the hosted quota.
 func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
+	// QuotaLimits.StorageHosted's two answers
+	told := struct{ local, hosted bool }{local: false, hosted: true}
 	cases := []struct {
 		name   string
 		limits *QuotaLimits
@@ -31,6 +33,12 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 		{name: "Team", limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: -1}}, local: false, known: true, tier: storageTierTeam},
 		{name: "a Team whose storage a row sets to 0", limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{storageLimitsHostedKey: 0}}, local: false, known: true, tier: storageTierTeam},
 		{name: "a tier this build does not know", limits: &QuotaLimits{Tier: "enterprise"}, local: false, known: false, tier: "enterprise"},
+		// api says it outright, whatever the tier and `storage` read
+		{name: "Community, told", limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &told.local}, local: true, known: true, tier: storageTierCommunity},
+		{name: "Pro, told", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &told.local}, local: true, known: true, tier: storageTierCommunity},
+		{name: "a compute plan, told", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierPro},
+		{name: "a compute plan whose payment is retried past Pro's grace, told", limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierPro},
+		{name: "Team, told", limits: &QuotaLimits{Tier: storageTierTeam, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierTeam},
 	}
 	for _, c := range cases {
 		local, known := storageLimitsStoreLocal(c.limits)
