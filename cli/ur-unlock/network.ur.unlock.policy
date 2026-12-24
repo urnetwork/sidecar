@@ -107,4 +107,24 @@
       <allow_active>auth_self</allow_active>
     </defaults>
   </action>
+
+  <action id="network.ur.unlock.first-pass">
+    <description>Set the first pass over ur's keys</description>
+    <message>ur was asked to set a pass that opens all of ur's keys on this computer. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.recovery-code">
+    <description>Make a recovery code</description>
+    <message>ur was asked to make a recovery code for the network $(network), in the place of any older one. Whoever has the code can sign a device in as you. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

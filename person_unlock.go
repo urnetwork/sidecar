@@ -64,6 +64,10 @@ const (
 	PersonUnlockApproveOutside PersonUnlockPurpose = "approve_outside"
 	// The one request that lasts: this computer receives its person's mail until they turn it off (owner decision 1152).
 	PersonUnlockMailReceive PersonUnlockPurpose = "mail_receive"
+	// The first pass over all of ur's keys on this computer (owner decision 1178).
+	PersonUnlockFirstPass PersonUnlockPurpose = "first_pass"
+	// A recovery code of the network that the prompt names, which takes the place of the one before it (owner decision 1151).
+	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it.
@@ -83,6 +87,8 @@ type PersonUnlockPrompt struct {
 	Act   string
 	Agent string
 	Code  string
+	// PersonUnlockRecoveryCode's: the network's name.
+	Network string
 }
 
 // Whether the prompt is for a request, which takes Act and Code.
@@ -101,6 +107,8 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Device) != "" && (self.DeviceShortId == "" || personUnlockShortId(self.DeviceShortId))
 	case self.request():
 		return promptLine(self.Act) != "" && self.Code != ""
+	case self.Purpose == PersonUnlockRecoveryCode:
+		return mailSecretLine(self.Network) != ""
 	}
 	return true
 }
@@ -142,6 +150,13 @@ func (self *PersonUnlockPrompt) Words() string {
 			return "approve: " + request + ". The agent had read content from outside"
 		}
 		return "approve: " + request
+	}
+	switch self.Purpose {
+	case PersonUnlockFirstPass:
+		return "set a pass that opens all of ur's keys on this computer"
+	case PersonUnlockRecoveryCode:
+		return "make a recovery code for the network \"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") +
+			"\", in the place of any older one. Whoever has the code can sign a device in as you"
 	}
 	words := "show a password"
 	switch self.Purpose {

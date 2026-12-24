@@ -139,6 +139,11 @@ type urPassChangeParams struct {
 	NewPass []byte `json:"new_pass"`
 }
 
+// Its reply: why no first pass was set, empty once the pass stands.
+type urPassChangeReply struct {
+	Refused sidecar.PersonUnlockReason `json:"refused,omitempty"`
+}
+
 // An enrollment's request: the auth key it spends, once, and the hosted network it re-enrolls, empty for whichever the
 // daemon picks (urDaemonNetwork.enroll).
 type urEnrollParams struct {
@@ -172,6 +177,7 @@ type urDaemonTarget interface {
 	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error)
 	// Logs the hosted network networkId out, leaving the others running.
 	logout(ctx context.Context, networkId sidecar.Id) error
+	passSet() (bool, error)
 	changePass(oldPass []byte, newPass []byte) error
 	rotateKeychain(ctx context.Context, pass []byte) error
 }
@@ -506,6 +512,10 @@ func (self *urDaemonNetwork) stopHosting(networkId sidecar.Id) error {
 	return nil
 }
 
+func (self *urDaemonNetwork) passSet() (bool, error) {
+	return self.instance.PassSet()
+}
+
 func (self *urDaemonNetwork) changePass(oldPass []byte, newPass []byte) error {
 	return self.instance.ChangePass(oldPass, newPass)
 }
@@ -685,7 +695,23 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				}
 				defer clear(params.OldPass)
 				defer clear(params.NewPass)
-				return nil, target.changePass(params.OldPass, params.NewPass)
+				if len(params.OldPass) == 0 {
+					// a first pass, which has no older one to ask the person for. One that is set asks nobody and is refused below
+					set, err := target.passSet()
+					if err != nil {
+						return nil, err
+					}
+					if !set {
+						if err := call.AskFirstPass(ctx); err != nil {
+							var refusal *sidecar.PersonUnlockRefusal
+							if errors.As(err, &refusal) {
+								return &urPassChangeReply{Refused: refusal.Reason}, nil
+							}
+							return nil, err
+						}
+					}
+				}
+				return &urPassChangeReply{}, target.changePass(params.OldPass, params.NewPass)
 			},
 		},
 		{

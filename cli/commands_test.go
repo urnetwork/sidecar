@@ -386,6 +386,10 @@ func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id
 	return nil
 }
 
+func (self *testUrDaemonTarget) passSet() (bool, error) {
+	return true, nil
+}
+
 func (self *testUrDaemonTarget) changePass(oldPass []byte, newPass []byte) error {
 	return nil
 }

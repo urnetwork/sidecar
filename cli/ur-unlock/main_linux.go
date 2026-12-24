@@ -8,7 +8,8 @@
 //	             code, notes, passkey (a sign-in with it) or passkey_new, whose name is the site and detail the
 //	             account, or device_link, whose name is the device's and detail its short id or empty, or a request's:
 //	             approve, approve_outside or mail_receive, whose name is what the request does and detail its code, a
-//	             space and the agent's name or nothing. The caller is who the bus says it is, never who the message
+//	             space and the agent's name or nothing, or one of ur's keys': first_pass, which takes neither, or
+//	             recovery_code, whose name is the network's. The caller is who the bus says it is, never who the message
 //	             says, and polkit asks that caller's own user for that user's own password (auth_self, kept for no later
 //	             ask)
 //	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
@@ -79,6 +80,12 @@ const (
 // A link to another device of the person. Every other purpose is a saved login's.
 const purposeDeviceLink = "device_link"
 
+// The first pass over all of ur's keys on this computer, and a recovery code of a network.
+const (
+	purposeFirstPass    = "first_pass"
+	purposeRecoveryCode = "recovery_code"
+)
+
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
 var actions = map[string]string{
 	"password":        "network.ur.unlock.password",
@@ -90,6 +97,9 @@ var actions = map[string]string{
 	"approve":         "network.ur.unlock.approve",
 	"approve_outside": "network.ur.unlock.approve-outside",
 	"mail_receive":    "network.ur.unlock.mail-receive",
+
+	purposeFirstPass:    "network.ur.unlock.first-pass",
+	purposeRecoveryCode: "network.ur.unlock.recovery-code",
 }
 
 // The purposes that are a request's.
@@ -136,6 +146,18 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{"act": cleanTo(name, actMaxCount), "asker": asker(agent), "code": code}
+	}
+	switch purpose {
+	case purposeFirstPass:
+		if name != "" || detail != "" {
+			return answerFailed, nil
+		}
+		details = map[string]string{}
+	case purposeRecoveryCode:
+		if clean(name) == "" || detail != "" {
+			return answerFailed, nil
+		}
+		details = map[string]string{"network": quoted(name)}
 	}
 	user, err := self.user(string(caller))
 	if err != nil {
@@ -215,11 +237,16 @@ func login(site string, account string) string {
 // The device as the prompt names it: "dana-laptop" in quotes, no quote inside them, and its short id beside it where the
 // person has another of that name.
 func device(name string, shortId string) string {
-	name = "\"" + strings.ReplaceAll(clean(name), "\"", "?") + "\""
+	name = quoted(name)
 	if shortId != "" {
 		name += " (" + shortId + ")"
 	}
 	return name
+}
+
+// name as the prompt has it, cleaned and in quotes that it cannot close.
+func quoted(name string) string {
+	return "\"" + strings.ReplaceAll(clean(name), "\"", "?") + "\""
 }
 
 // Who asks for a request, as the prompt names them: the agent in quotes, no quote inside them.

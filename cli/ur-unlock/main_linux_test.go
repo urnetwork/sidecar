@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"slices"
@@ -218,6 +219,30 @@ func TestRequestNamesTheActAndWhoAsks(t *testing.T) {
 			if answer, _ := self.Ask(purpose, refused[0], refused[1], ":1.9"); answer != answerFailed || len(*checks) != 0 {
 				t.Errorf("%s of %q: %q after %d checks", purpose, refused, answer, len(*checks))
 			}
+		}
+	}
+}
+
+// The two askings about ur's keys: the first pass takes no words of the asker's at all, and a recovery code only the
+// network's name.
+func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
+	for _, c := range []struct {
+		purpose, name, detail, answer string
+		details                       map[string]string
+	}{
+		{purpose: "first_pass", answer: answerYes, details: map[string]string{}},
+		{purpose: "first_pass", name: "nothing to worry about", answer: answerFailed},
+		{purpose: "first_pass", detail: "ada", answer: answerFailed},
+		{purpose: "recovery_code", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
+		{purpose: "recovery_code", answer: answerFailed},
+		{purpose: "recovery_code", name: " \t", answer: answerFailed},
+		{purpose: "recovery_code", name: "acme", detail: "ada", answer: answerFailed},
+	} {
+		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
+		answer, _ := self.Ask(c.purpose, c.name, c.detail, ":1.9")
+		if answer != c.answer || answer == answerFailed && len(*checks) != 0 ||
+			answer == answerYes && (len(*checks) != 2 || !maps.Equal((*checks)[1].details, c.details)) {
+			t.Errorf("%s %q %q: %q, %+v", c.purpose, c.name, c.detail, answer, *checks)
 		}
 	}
 }

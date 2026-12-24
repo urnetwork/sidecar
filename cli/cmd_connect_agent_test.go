@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -246,4 +247,65 @@ func TestAnAgentsShellSignsNothingOutAndSetsNoPass(t *testing.T) {
 			t.Errorf("below %q a pass was set: %v", c.starters, err)
 		}
 	}
+}
+
+// A computer whose unlock answers each asking with answer, and keeps what it was asked.
+type testUrUnlock struct {
+	stateLock sync.Mutex
+	answer    error
+	prompts   []sidecar.PersonUnlockPrompt
+}
+
+func (self *testUrUnlock) Unlock(ctx context.Context, prompt *sidecar.PersonUnlockPrompt) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.prompts = append(self.prompts, *prompt)
+	return self.answer
+}
+
+// The first pass over ur's keys asks for the computer's unlock (owner decision 1178), and one that the person turned
+// down sets none. A later change needs the older pass and asks for no unlock.
+func TestTheFirstPassNeedsTheComputersUnlock(t *testing.T) {
+	machine := newTestConnectMachine(t, "bash")
+	unlock := &testUrUnlock{answer: &sidecar.PersonUnlockRefusal{Reason: sidecar.PersonUnlockDeclined}}
+	machine.daemon.SetPersonUnlock(unlock)
+	set := func(oldPass string, newPass string) (sidecar.PersonUnlockReason, error) {
+		t.Helper()
+		client, err := sidecar.DialDaemon(t.Context(), machine.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		reply := &urPassChangeReply{}
+		err = client.Call(t.Context(), urMethodKeychainPass, &urPassChangeParams{OldPass: []byte(oldPass), NewPass: []byte(newPass)}, true, reply)
+		return reply.Refused, err
+	}
+	asked := func(want int) {
+		t.Helper()
+		if len(unlock.prompts) != want {
+			t.Errorf("asked %d times, want %d: %+v", len(unlock.prompts), want, unlock.prompts)
+		}
+	}
+	if refused, err := set("", "a first pass"); err != nil || refused != sidecar.PersonUnlockDeclined {
+		t.Errorf("turned down: %q, %v", refused, err)
+	}
+	asked(1)
+	if there, err := machine.instance.PassSet(); there || err != nil {
+		t.Fatalf("a pass stands after a prompt that was turned down: %t, %v", there, err)
+	}
+	unlock.answer = nil
+	if refused, err := set("", "a first pass"); err != nil || refused != "" {
+		t.Errorf("unlocked: %q, %v", refused, err)
+	}
+	asked(2)
+	if there, err := machine.instance.PassSet(); !there || err != nil {
+		t.Fatalf("no pass stands after the unlock: %t, %v", there, err)
+	}
+	if _, err := set("", "another pass"); err == nil {
+		t.Error("a pass was changed without the older one")
+	}
+	if refused, err := set("a first pass", "another pass"); err != nil || refused != "" {
+		t.Errorf("a change: %q, %v", refused, err)
+	}
+	asked(2)
 }

@@ -387,18 +387,9 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 // Approves item, which the terminal shows, once the person unlocked this computer for it. A network the daemon shares
 // with others is the one the request methods act on, its only one.
 func urApproveWithUnlock(ctx context.Context, cli *urCli, item *urRequestItem, events *[]uint32) error {
-	// the prompt stands outside a call's own timeout
-	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+cli.settings.CallTimeout)
-	defer cancel()
-	client, err := cli.connectDaemon(callCtx, cli.hello(sidecar.DaemonModeControl), nil)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	defer urUnlockOnTerminal(callCtx, client.DaemonPid())()
 	reply := &sidecar.DaemonApprovalsUnlockReply{}
 	params := &sidecar.DaemonApprovalsUnlockParams{ApprovalId: *item.ApprovalId, Review: item.Review, Selected: events}
-	if err := client.Call(callCtx, sidecar.DaemonMethodApprovalsUnlock, params, true, reply); err != nil {
+	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodApprovalsUnlock, params, reply); err != nil {
 		return err
 	}
 	if !reply.Approved {
