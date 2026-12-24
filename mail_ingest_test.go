@@ -35,10 +35,12 @@ const (
 
 // One standing deposit of the test repo.
 type mailIngestTestDeposit struct {
-	id        Id
-	version   uint64
-	signerId  Id
-	plaintext []byte
+	id Id
+	// the slots of the versions its depositor wrote over, oldest first
+	olderSlotIds []Id
+	version      uint64
+	signerId     Id
+	plaintext    []byte
 	// its slot's key is gone, so it does not open
 	slotGone bool
 	// the slot its key sits in

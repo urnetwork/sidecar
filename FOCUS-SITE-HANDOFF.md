@@ -14,7 +14,7 @@ Built on a local branch since 2026-12-23, not published. The spec is DESIGN-UI.m
 
 1. **The headline:** "Get more from your AI".
 2. **Nine points:**
-   - "36× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16), and off the page until the owner has approved its record
+   - "36× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16). The owner approved its record for this page on 2026-12-24, "Show it as projected" (DESIGN.md owner decision 1222)
    - "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number
    - "Zero lock-in: mix and match any model and coordinate across machines, including private inference in verified hardware"
    - "Zero extra charge for privacy: end-to-end encryption tools built in: file storage, email, private models"

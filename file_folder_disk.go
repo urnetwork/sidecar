@@ -1,4 +1,4 @@
-//go:build (darwin || linux) && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build ((darwin && (!ios || macos)) || (linux && !android && !sdk_mobile_bind)) && !ios_extension && !sidecar_http
 
 // Keep native filesystem identities with a watched folder's snapshots.
 package sidecar

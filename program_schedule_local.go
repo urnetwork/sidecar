@@ -1,32 +1,27 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
-// The daemon checks the approved model on the actual running host.
+// The host checks the approved model on the device that runs it.
 // A schedule cannot switch to a different machine, account or model.
 
 package sidecar
 
 import (
 	"context"
-	"strings"
 )
 
-// Register after the network enters the daemon. A previously detached
-// network cannot replace the provider during installation.
-func (self *Daemon) HostLocalProgramSchedules(networkId Id) (func(), error) {
-	local, ok := self.SidecarForNetwork(networkId)
-	if !ok || local == nil {
+// Hosts the schedules of the network this Sidecar is enrolled in, for an
+// app that runs it itself with no daemon (§18.4; owner decision 1227), until
+// the answer is called or the Sidecar closes. Refused before its config
+// follower runs.
+func (self *Sidecar) HostLocalProgramSchedules() (func(), error) {
+	if self == nil || self.ctx == nil {
 		return nil, ErrProgramScheduleRefused
 	}
-	host := local.localProgramScheduleHost()
-	remove, err := self.HostProgramSchedules(networkId, host)
-	if err != nil {
-		return nil, err
-	}
-	if current, ok := self.SidecarForNetwork(networkId); !ok || current != local {
-		remove()
+	identity := self.Identity()
+	if identity == nil {
 		return nil, ErrProgramScheduleRefused
 	}
-	return remove, nil
+	return self.hostProgramSchedules(self.ctx, identity.NetworkId, self.localProgramScheduleHost(), func() bool { return !self.isClosed() })
 }
 
 // Notify the local UI without passing an opaque error, any model text or
@@ -63,9 +58,7 @@ func (self *Sidecar) checkProgramScheduledModel(ctx context.Context, model Progr
 		return ErrProgramScheduleRefused
 	}
 	ctx = origin.modelContext(ctx, model.Model)
-	provider, _, _ := strings.Cut(model.Model, "-")
-	switch provider {
-	case "chatgpt", "grok", "google":
+	if ProgramPlanModel(model.Model) {
 		return self.checkProgramScheduledPlan(ctx, model)
 	}
 	router, err := self.InferRouter()

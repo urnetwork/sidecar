@@ -169,6 +169,37 @@ func TestSafetyHistoryNamesTheDeviceNeverThePerson(t *testing.T) {
 	}
 }
 
+// A vault that keeps entries apart whose writer's right was not judged.
+type testSafetyApartReader struct {
+	*testSafetyVaultReader
+	apart []*RecordReadEntry
+}
+
+func (self *testSafetyApartReader) EntriesApart(logId Id) []*RecordReadEntry { return self.apart }
+
+// The automatic decisions a removed device wrote are none of the history's items, and it says how many there are.
+func TestSafetyHistoryCountsTheDecisionsItCouldNotCheck(t *testing.T) {
+	judged, removed := &testSafetyVaultReader{logId: NewId()}, &testSafetyVaultReader{}
+	reader := &testSafetyApartReader{testSafetyVaultReader: judged}
+	vault := &SafetyVault{Reader: reader, LogId: judged.logId, MemberId: NewId()}
+	add := func(reader *testSafetyVaultReader, millis int64) {
+		_, _, request := testSafetyFetchRequest(t, "docs.example")
+		reader.add(RecordKindApprovalDecision, millis, true, testSafetyAutoDecision(t, request, NewId(), vault.MemberId, make([]byte, sha256.Size)))
+	}
+	add(judged, 1000)
+	add(removed, 1001)
+	add(removed, 1002)
+	_, _, person := testSafetyFetchRequest(t, "person.example")
+	removed.add(RecordKindApprovalDecision, 1003, true, testSafetyDecision(t, person, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE))
+	reader.apart = removed.entries
+	for since, want := range map[int64][2]int{0: {1, 2}, 1002: {0, 1}} {
+		history, err := ReadSafetyHistory(t.Context(), vault, &SafetyHistoryArgs{SinceMillis: since}, "", nil)
+		if err != nil || len(history.Items) != want[0] || history.UncheckedCount != want[1] {
+			t.Errorf("since %d: %+v, %v", since, history, err)
+		}
+	}
+}
+
 // The ask reason a card shows on the running device is the one this device's own newest ask verdict names; another
 // device's, an allow and another approval's are none.
 func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {

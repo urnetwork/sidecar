@@ -65,6 +65,20 @@ func TestLoginOfAnotherMemberNamesLogout(t *testing.T) {
 	}
 }
 
+// The Sidecar of a further network is made as its key arrives, and is Locked until its run loop has passed: the key waits
+// for that, and isn't refused as under a locked keychain. Regression test for ur login on a busy computer.
+func TestDaemonEnrollsIntoASidecarItJustMade(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	network := world.start()
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: world.net.DefaultNetworkId()})
+	if reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, ""); err != nil || reply.Generation != 1 {
+		t.Fatalf("%+v, %v", reply, err)
+	}
+}
+
 // Refuses every key as another person's.
 type testUrOtherMemberTarget struct {
 	testUrDaemonTarget
@@ -81,7 +95,7 @@ func TestLoginAndConnectSayWhoseComputerThisIs(t *testing.T) {
 	daemon := startTestControlDaemon(t, &testUrOtherMemberTarget{}, nil)
 	for command, saysKey := range map[string]bool{"login": false, "connect --token=ur-authkey-synthetic": true} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 			return "ur-authkey-synthetic", func() {}, nil
 		}
 		if code := cli.main(t.Context(), append([]string{"ur"}, strings.Fields(command)...)); code != urExitFailed {

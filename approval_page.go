@@ -51,6 +51,10 @@ func (self *ApprovalRender) Page() *ApprovalPage {
 			warnings = append(warnings, self.Compute.Auto.Notes...)
 		}
 	}
+	if self.Earlier != nil {
+		// before all others: approving may do it a second time
+		warnings = slices.Insert(warnings, 0, self.Earlier.note(self.KindName))
+	}
 	return &ApprovalPage{
 		Subject:  self.subject(),
 		Reasons:  approvalPageNotes(self.reasons()),

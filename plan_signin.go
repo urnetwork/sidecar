@@ -749,6 +749,10 @@ func (self *planSigninCore) confirmReplace(ctx context.Context, origin SidecarAc
 	if standing == nil || standing.RepoId != repoId {
 		return nil, ErrPlanAccountMismatch
 	}
+	// The standing login cannot be given back once it is ended, so from here the new one is saved though the person
+	// leaves: else they would have neither.
+	ctx, done := store.connections.saveContext(ctx)
+	defer done()
 	ender := &planEnder{store: store, http: self.signin.http, clock: self.signin.clock}
 	ended, err := ender.end(ctx, standing, self.start.me, false)
 	if err != nil {

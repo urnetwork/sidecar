@@ -316,6 +316,12 @@ type SidecarRecordSettings struct {
 	DepositInterval time.Duration
 	// The most one deposit batch carries, unless one entry alone passes it: 1 MiB (section 5.4).
 	DepositByteCount int
+	// How many of the entries its ingest refused a device keeps, a log (section 5.4's refused row): 1,024. 0 keeps none.
+	RefusedEntryCount int
+	// The most those entries hold together, a log: 64 MiB. An entry past a quarter of it is not kept.
+	RefusedByteCount int64
+	// How long one of them is kept: 30 days.
+	RefusedAge time.Duration
 	// A reader holds an opened body in RecordReadEntry.Body up to this; past it the body stays in
 	// RecordReadEntry.BodyBlob, streamed through its open, its commitment and an agent signature's hash and never held
 	// whole: 1 MiB (owner decision 815's follow-up 17; D-RECORD-17; §11.15's working set).
@@ -339,6 +345,9 @@ type SidecarRecordSettings struct {
 	// A depositing writer's chain gap stays open this long before it alarms, since one ingester's push can
 	// land before another's: 1 h (section 5.5's chain step).
 	ChainGapTimeout time.Duration
+	// A device admitted after another was removed says what it judged of that one's entries once it is this old: 14
+	// days (section 5.5's old pin row).
+	JudgedWordAge time.Duration
 	// A run card is re-projected this often: 5 min (§16.10's re-index).
 	CardInterval time.Duration
 	// The expiry pass runs this often on a log admin's daemon: 24 h (section 8).
@@ -492,6 +501,9 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		TeamRecordSearchableDays:   90,
 		DepositInterval:            5 * time.Minute,
 		DepositByteCount:           1024 * 1024,
+		RefusedEntryCount:          1024,
+		RefusedByteCount:           64 * 1024 * 1024,
+		RefusedAge:                 30 * 24 * time.Hour,
 		ReadBodyByteCount:          1024 * 1024,
 		ReadBodyWholeByteCount:     2 * 1024 * 1024,
 		ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
@@ -499,6 +511,7 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		SignatureCheckCount:        defaultSignatureCheckCount(),
 		TimeSkewTimeout:            10 * time.Minute,
 		ChainGapTimeout:            1 * time.Hour,
+		JudgedWordAge:              14 * 24 * time.Hour,
 		CardInterval:               5 * time.Minute,
 		ExpiryInterval:             24 * time.Hour,
 		ExpiryDelay:                10 * time.Minute,

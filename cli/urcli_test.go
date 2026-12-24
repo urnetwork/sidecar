@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,13 @@ type testUrcliServer struct {
 	// the command's answer: a key, or a refusal's status
 	refuseStatus int
 	authKey      string
+	// the one command it takes, v0's until a test sets another: its path, canonical body, scope and the header beside them,
+	// and its answer
+	commandPath   string
+	commandBody   string
+	scope         string
+	commandHeader http.Header
+	answer        any
 }
 
 // A synthetic auth key in §7.8's form: a 16-byte id and a 32-byte secret, lowercase base32 with no padding.
@@ -66,6 +74,8 @@ func newTestUrcliServer(t *testing.T) *testUrcliServer {
 		proofJtis: map[string]bool{},
 		authKey:   newTestUrcliAuthKey(t),
 	}
+	self.commandPath, self.commandBody, self.scope = "/network/auth-keys", `{"duration_seconds":300,"max_uses":1}`, "auth_keys"
+	self.answer = map[string]any{"auth_key_id": "00000000-0000-0000-0000-00000000f001", "auth_key": self.authKey}
 	self.server = httptest.NewTLSServer(http.HandlerFunc(self.serve))
 	t.Cleanup(self.server.Close)
 	return self
@@ -146,18 +156,21 @@ func (self *testUrcliServer) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"invalid_dpop_proof"}`, http.StatusBadRequest)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"access_token": testUrcliAccessToken, "token_type": "DPoP", "expires_in": 3600, "scope": "auth_keys"})
-	case "/network/auth-keys":
+		json.NewEncoder(w).Encode(map[string]any{"access_token": testUrcliAccessToken, "token_type": "DPoP", "expires_in": 3600, "scope": self.scope})
+	case self.commandPath:
 		self.commandCount += 1
 		body, _ := io.ReadAll(r.Body)
 		if r.Header.Get("Authorization") != "DPoP "+testUrcliAccessToken {
 			self.t.Errorf("the command's authorization")
 		}
-		if err := self.checkProof(r.Header.Get("DPoP"), "POST", origin+"/network/auth-keys", testUrcliAccessToken); err != nil {
+		if err := self.checkProof(r.Header.Get("DPoP"), "POST", origin+self.commandPath, testUrcliAccessToken); err != nil {
 			self.t.Errorf("the command's proof: %v", err)
 		}
-		if canonical, err := sidecar.CanonicalJson(body); err != nil || string(canonical) != `{"duration_seconds":300,"max_uses":1}` {
+		if canonical, err := sidecar.CanonicalJson(body); err != nil || string(canonical) != self.commandBody {
 			self.t.Errorf("the command's body %s", body)
+		}
+		if bearer := r.Header.Values("X-UR-Invite-Bearer"); !slices.Equal(bearer, self.commandHeader.Values("X-UR-Invite-Bearer")) {
+			self.t.Errorf("the command came with %d invite bearers, or another's", len(bearer))
 		}
 		if self.commandCount <= self.dropCommandCount {
 			// the answer is lost on the way back
@@ -170,7 +183,7 @@ func (self *testUrcliServer) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"refused"}`, self.refuseStatus)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"auth_key_id": "00000000-0000-0000-0000-00000000f001", "auth_key": self.authKey})
+		json.NewEncoder(w).Encode(self.answer)
 	default:
 		http.NotFound(w, r)
 	}
@@ -193,10 +206,10 @@ func (self *testUrcliServer) browser(terminal *bytes.Buffer, approve bool) func(
 		if !strings.Contains(terminal.String(), details.ConsentCode) {
 			self.t.Errorf("the terminal does not show the page's code")
 		}
-		if query.Get("client_id") != urcliClientId || query.Get("response_type") != "code" || query.Get("scope") != "auth_keys" ||
+		if query.Get("client_id") != urcliClientId || query.Get("response_type") != "code" || query.Get("scope") != self.scope ||
 			query.Get("code_challenge_method") != "S256" || query.Get("resource") != self.server.URL ||
 			!strings.HasPrefix(query.Get("redirect_uri"), "http://127.0.0.1:") || details.Method != "POST" ||
-			details.Path != "/network/auth-keys" {
+			details.Path != self.commandPath {
 			self.t.Errorf("the authorization request %v", query)
 		}
 		func() {
@@ -256,7 +269,7 @@ func TestUrcliLoginGetsAKeyThroughOneAdminCommand(t *testing.T) {
 	fake := newTestUrcliServer(t)
 	fake.dropCommandCount = 1
 	terminal := installTestUrcliEnv(t, fake, true)
-	authKey, drop, err := urcliLogin(context.Background(), &urCli{}, "")
+	authKey, drop, err := urcliLogin(context.Background(), &urCli{}, nil)
 	if drop != nil {
 		defer drop()
 	}
@@ -281,7 +294,7 @@ func TestUrcliLoginRefusals(t *testing.T) {
 	fake := newTestUrcliServer(t)
 	fake.refuseStatus = http.StatusForbidden
 	installTestUrcliEnv(t, fake, true)
-	_, drop, err := urcliLogin(context.Background(), &urCli{}, "")
+	_, drop, err := urcliLogin(context.Background(), &urCli{}, nil)
 	if drop != nil {
 		drop()
 	}
@@ -292,15 +305,11 @@ func TestUrcliLoginRefusals(t *testing.T) {
 
 	denied := newTestUrcliServer(t)
 	installTestUrcliEnv(t, denied, false)
-	if _, _, err := urcliLogin(context.Background(), &urCli{}, ""); !errors.As(err, &httpErr) || httpErr.Code != "access_denied" {
+	if _, _, err := urcliLogin(context.Background(), &urCli{}, nil); !errors.As(err, &httpErr) || httpErr.Code != "access_denied" {
 		t.Fatalf("a denied consent: %v", err)
 	}
 	if denied.commandCount != 0 {
 		t.Fatal("a denied consent ran the command")
-	}
-
-	if _, _, err := urcliLogin(context.Background(), &urCli{}, "https://invite.example/invite#synthetic"); err == nil {
-		t.Fatal("an invite login ran before Team invitations exist")
 	}
 }
 

@@ -161,6 +161,8 @@ Only a committed self-account deletion that removed a personal network may retur
 
 **Invitations.** `POST /network/member-invite {email, role, expire_days ≤30}` stores a hashed token for a sign-in with that email; the link's fragment, never sent to the server, carries the genesis hash and authorization pin (7.9), the inviter's device key and a one-time secret MACing the join request an admin device admits; api and that device refuse an ephemeral client's join, so the invite stays unspent and the member's first device from it is never ephemeral (§8.5's invited clause). A token names one network (server/IDP.md §2); `POST /auth/network-switch` honors the target's sign-in rule.
 
+**An invite ends with the right it was made by (in the server, not tested to the end and not joined yet, 2026-12-24).** Accepting one asks whether its maker may invite people at that moment: the signed log first, then the membership, locked against a removal. A role that may invite nobody ends the invites its person made, and a role given back revives none. Joining by one invite ends the Team's other open invites to that person. While the maker has to sign in through the Team's provider again, the invite waits, and the invited person is told so. A log that can't be read lets nobody in and spends no invite. Somebody who joined before the maker's removal stays a member.
+
 ```text
 invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                    (owner decision 324)
   bearer    <invite_id> and <secret>, each lowercase RFC 4648 base32 with no padding, as an auth key's are
@@ -800,6 +802,8 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 **Enclave readers (QD-1890, QD-2124, owner decision 817).** Register `enclaves` with `acl_compute_implicit_enclaves.hujson`. Only a network with both `enclaves` and `compute_policy` active and no explicit document gains the implicit `compute:enclave` create rule for `autogroup:member`. Require the current untagged device of the personal network’s owner or a Team member, live permission, the signed shape restrictions and matching local rule, the applicable floor (QD-2123), disclosure and outward approval. Check spend, SSH, tag claims and administration separately. The rule grants none of them (DESIGN-COMPUTE §§16.5–16.6). Before shipping cloud enclaves at M8, verify that api, gates and evs enforce bit-3 admissions, claimed tags, `IndexerSet.enclave_id` and SSH-purpose `KeyRegister`. Verify that mxedge routes by SNI and reads no authorization log. Existing networks need a base that turns the feature on. FS-145 with test hooks alone cannot establish product admission.
 
 **Authorization features** (owner decisions 744, 750, 770, 775; DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
+
+**`mail_rules`, bit 32 (owner decision 1241; written, not joined yet, 2026-12-24).** The default policies' mail rules (owner decisions 1151, 1152, 1224) are a feature of their own, with an implicit fragment of its own. The implicit document stays, byte for byte, what every earlier build compiled, since a device stops at a base whose rows it compiles otherwise. A new network's first head turns the feature on. In a network made before, nothing changes until an Owner or an Admin turns it on: no member holds an address of their own, and a device asks for a network's mail a week at a time. With it on, each member has the addresses that lead to their own mailbox, a device's permission to receive lasts until it is taken back, and an Owner's and Admin's devices have the groups' addresses. Every server runs this release before an app that makes networks goes out.
 
 **Enclave admission (QD-1533, QD-1243).** Under `enclaves` a named member's `config_signer` device may propose an agents' enclave's bit-3 SidecarAdmit with proposal kind 5. Require one cosign from an Owner's, Admin's or IT admin's device, never the incarnation. The enclave rule still checks both signatures. A sidecar registers its own SSH key under key purpose 3. This purpose is distinct from its member's SSHSIG key (2).
 
@@ -1753,6 +1757,8 @@ removal    a signed revocation binds the holder and every device, never api, whi
            revoking device also removes the revoked client at api (7.10)
 ```
 
+**Keys at a merge (owner decision 1259; not built yet, 2026-12-24).** When one storage's log is merged into another, a repository's keys move only on the word of a device that the old log too allowed to form that repository's group, or of the device itself where it runs the move. Nothing calls the merge until this is read and tested. Until then a device refuses every statement that brings keys over from another log, unless it made the statement itself (owner decision 1263; not joined yet).
+
 **Recovery** (owner decisions 3, 62, 112, 126-128, 592; D-TEAM-21). A member M's recovery key (`RecoveryBind`) admits M's new untagged device:
 
 ```text
@@ -1858,6 +1864,9 @@ api      tokens, keys, auth codes, listeners, publishes and certificates end, an
          codes answer nothing, while what the person pays with its own network or for another team stands;
          these two hold for member-remove, SCIM active=false and DELETE, a deleted account, the log's
          MemberRevoke and a deleted team (built in the server, not joined yet, 2026-12-24);
+         a member's removal also ends the invites the person made, the one they accepted, and the open ones
+         to their addresses: the one they joined with and every verified one they sign in with (7.5;
+         in the server, not tested to the end and not joined yet, 2026-12-24);
          clients deactivated, each one's push-token row
          tombstoned in that write (§18.7); rev/ objects (7.8); tombstones; admin event; connect closes
          in <= 90 s (a denial: unsigned); each effect is idempotent, so after a restore §19.10
@@ -1869,6 +1878,7 @@ role     a signed AdminSet or role change that leaves a key's creator a role wit
          role makes, stand, and a removal ends them all as the api row says (7.8; owner decision 701);
          one that takes the right to approve applications ends the member's applications in the same
          transaction, as a removal does (owner decision 1131; built in the server, not joined yet, 2026-12-24);
+         one that may invite nobody ends the invites the member made (7.5; the same);
          one ends no charge the member agreed to, since every role, Auditor included, may let the team pay
          at a site (owner decision 1145)
 signer   an admin device, or the member's for its own devices, signs MemberRevoke or SidecarRevoke{reason}

@@ -4,9 +4,15 @@
 // repo, Genesis time and exact first push until EVS activates the config repo and accepts that push,
 // with the first head's files a retry cannot draw again: the network's first bridge block, a Team's
 // starter, whose atom and rule ids are random, and the settings, whose authorization features are those
-// of the build that sealed the push: base 1 is compiled from the sealed head, whatever an update adds. It keeps each statement the bootstrap signed too, the
-// Genesis and base 1 among them: the identity key's double signature is hedged (§6.9; owner decision
-// 821), so a retry that signed the same body again would post another Genesis and another base 1.
+// of the build that sealed the push: base 1 is compiled from the sealed head, whatever an update adds. It
+// keeps each statement the bootstrap signed too, the Genesis and base 1 among them: the identity key's
+// double signature is hedged (§6.9; owner decision 821), so a retry that signed the same body again would
+// post another Genesis and another base 1.
+//
+// A set-up that is held up before its base 1 lands, by a phone put away or a network that is gone, signs its first push
+// again: evs takes no push signed over 10 minutes ago (EvsSettings.PushTimeBound). Only the push and the base that names it
+// are new; the Genesis, the repo and the head's files stay. The base before may still be on its way to the log, so the
+// push it names is kept, and taken back where that base turns out to be the log's first entry.
 //
 // On Community the same bootstrap makes an island's own Genesis (storage_island.go; D-EVS-73, D-TEAM-34): the log it
 // reads and posts to is the island's handle.Log(), this device's own storage service in process, and never api; an
@@ -22,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -31,10 +38,16 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const sidecarFirstConfigDraftName = "first_config_draft"
-
 // Whether this build can start a network (StartNetwork).
 const sidecarBootstraps = true
+
+// How far the kept push's time may be from now while the log holds no start: half of what evs takes, so that a push
+// signed again has the other half to land in.
+const sidecarFirstPushAge = 5 * time.Minute
+
+// The most earlier pushes a draft keeps. A push goes there sidecarFirstPushAge after its signing at the earliest, so the
+// one dropped is far older than any request that could still carry its base.
+const sidecarFirstPushEarlierCount = 4
 
 // Each owner's candidate stays private to its sidecar. Its first push includes randomized sealed payload bytes.
 type sidecarFirstConfigDraft struct {
@@ -56,12 +69,80 @@ type sidecarFirstConfigDraft struct {
 	// retry that signs the same body again takes back the same bytes (sign). One of each kind: a retry draws another
 	// bridge block, which replaces the last, so retries do not grow the draft.
 	Signed map[string][]byte `json:",omitempty"`
+	// The pushes of the same head that signAgain dropped, oldest first.
+	Earlier []sidecarFirstConfigPush `json:",omitempty"`
+}
+
+// A first head's push and the header of the base that names it, none where the bootstrap was cut before it signed one.
+type sidecarFirstConfigPush struct {
+	Chain        [sha256.Size]byte
+	SignedPush   []byte
+	Payload      []byte
+	SignedHeader []byte `json:",omitempty"`
+}
+
+// The key a draft keeps its Signed of a kind under.
+func sidecarFirstConfigSignedName(purpose string, signedType bridge.SignedType) string {
+	return fmt.Sprintf("%s/%d", purpose, signedType)
+}
+
+var sidecarFirstConfigHeaderName = sidecarFirstConfigSignedName(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER)
+
+// Whether a push sealed the draft's head, so that a retry takes back its files.
+func (self *sidecarFirstConfigDraft) sealed() bool {
+	return len(self.SignedPush) != 0 || len(self.Earlier) != 0
+}
+
+// Drops the kept push where its time is too far from now, for the bootstrap to sign the same head again. Only for a log
+// that was read and holds no start.
+func (self *sidecarFirstConfigDraft) signAgain(now time.Time) error {
+	if len(self.SignedPush) == 0 {
+		return nil
+	}
+	statement, err := ParseEvsStatement(self.SignedPush)
+	if err != nil {
+		return ErrSidecarStoreFailed
+	}
+	if now.Sub(time.UnixMilli(statement.Push.GetTimeMs())).Abs() <= sidecarFirstPushAge {
+		return nil
+	}
+	self.Earlier = append(self.Earlier, sidecarFirstConfigPush{Chain: self.Chain, SignedPush: self.SignedPush, Payload: self.Payload,
+		SignedHeader: self.Signed[sidecarFirstConfigHeaderName]})
+	self.Earlier = self.Earlier[max(0, len(self.Earlier)-sidecarFirstPushEarlierCount):]
+	self.Chain, self.SignedPush, self.Payload = [sha256.Size]byte{}, nil, nil
+	delete(self.Signed, sidecarFirstConfigHeaderName)
+	return nil
+}
+
+// Takes back the earlier push that the log's first entry names, whose base landed after signAgain had dropped it. The
+// entry isn't judged here: it picks among this device's own pushes, and the bootstrap then holds the log to that base.
+func (self *sidecarFirstConfigDraft) takeNamed(first []byte) {
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(first, entry); err != nil {
+		return
+	}
+	_, header, err := configParseBase(entry)
+	if err != nil {
+		return
+	}
+	index := slices.IndexFunc(self.Earlier, func(push sidecarFirstConfigPush) bool {
+		return bytes.Equal(push.Chain[:], header.GetConfigHeadSha256())
+	})
+	if index < 0 {
+		return
+	}
+	named := self.Earlier[index]
+	self.Chain, self.SignedPush, self.Payload = named.Chain, named.SignedPush, named.Payload
+	delete(self.Signed, sidecarFirstConfigHeaderName)
+	if len(named.SignedHeader) != 0 {
+		self.Signed[sidecarFirstConfigHeaderName] = named.SignedHeader
+	}
 }
 
 // The identity key's Signed over body, as signedType under purpose: the one this draft kept of that kind when it signed
 // the same body, or a new one kept in its place before it is answered.
 func (self *sidecarFirstConfigDraft) sign(sign ConfigSignFunction, secrets SidecarSecrets, purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-	name := fmt.Sprintf("%s/%d", purpose, signedType)
+	name := sidecarFirstConfigSignedName(purpose, signedType)
 	if kept, found := self.Signed[name]; found {
 		signed := &bridge.Signed{}
 		if err := proto.Unmarshal(kept, signed); err != nil || signed.GetType() != uint32(signedType) {
@@ -106,7 +187,7 @@ func (self *sidecarFirstConfigDraft) sealedSettings() ([]byte, error) {
 		return self.ServiceSettings, nil
 	}
 	purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_SERVICE_SETTINGS)
-	kept, found := self.Signed[fmt.Sprintf("%s/%d", purpose, bridge.SignedType_SIGNED_SERVICE_SETTINGS)]
+	kept, found := self.Signed[sidecarFirstConfigSignedName(purpose, bridge.SignedType_SIGNED_SERVICE_SETTINGS)]
 	if !found {
 		return nil, nil
 	}
@@ -119,11 +200,12 @@ func (self *sidecarFirstConfigDraft) sealedSettings() ([]byte, error) {
 }
 
 // Puts the draft between BootstrapNetwork and args' signer and first head, whose Prepare is evs's: what an earlier run
-// signed and sealed is taken back, and what this one does is kept in secrets before it is used. starter plans a Team's
-// starting policy on its first head.
+// signed and sealed is taken back, and what this one does is kept in secrets before it is used. Every push of a draft
+// seals one head, the one signAgain has signed again too, since takeNamed may take an earlier one back. starter plans a
+// Team's starting policy on its first head.
 func (self *sidecarFirstConfigDraft) attach(args *ConfigBootstrapArgs, secrets SidecarSecrets,
 	starter func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error)) error {
-	if len(self.SignedPush) != 0 {
+	if self.sealed() {
 		// before anything signs: sign keeps the last record of a kind alone
 		settings, err := self.sealedSettings()
 		if err != nil {
@@ -145,7 +227,7 @@ func (self *sidecarFirstConfigDraft) attach(args *ConfigBootstrapArgs, secrets S
 		return self.sign(sign, secrets, purpose, signedType, body)
 	}
 	args.First.Initialize = func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error) {
-		if len(self.SignedPush) != 0 {
+		if self.sealed() {
 			return self.restoreHead(head)
 		}
 		// kept with the push Prepare seals it in
@@ -198,8 +280,9 @@ func (self *sidecarFirstConfigDraft) keep(secrets SidecarSecrets) error {
 
 // Completes an existing winning draft's repo and first head even if a prior process published base 1.
 // The verified winner becomes the anchor only while this selection remains in use.
-func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, source *storageFirstUse, served []byte, readErr error) error {
+func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, source *storageFirstUse, projection *ConfigProjection, readErr error) error {
 	running := self.sidecar
+	served := projection.SignedGenesis
 	identity := source.identity
 	networkId := identity.NetworkId
 	secrets := source.secrets
@@ -220,6 +303,9 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 			genesis := log.State().Genesis()
 			if !bytes.Equal(genesis.GetOwnerSidecarId(), identity.SidecarId.Bytes()) || !bytes.Equal(genesis.GetConfigRepoId(), draft.RepoId.Bytes()) {
 				return self.trustFirstUseGenesis(source, served, clearDraft)
+			}
+			if len(projection.Entries) > 0 {
+				draft.takeNamed(projection.Entries[0])
 			}
 		}
 	case errors.Is(err, ErrSidecarStoreAbsent):
@@ -244,19 +330,19 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	if err != nil {
 		return err
 	}
-	if draft == nil {
-		claims := parseSidecarJwt(running.sidecarApi.currentByJwt())
-		member := claims.stringClaim("member_id")
-		// Only a Team credential carries a member_id. The API authenticates this same
-		// device and verifies its owner's membership before accepting its Genesis.
-		// An island is Community's, never a Team's (Team stays hosted): it reads the user's membership alone.
-		team := member != "" && !island
-		if !team {
-			member = claims.stringClaim("user_id")
+	memberId, team, ownerErr := running.firstConfigOwner(island)
+	if draft != nil && readErr == nil && len(served) == 0 && ownerErr == nil && (draft.OwnerMemberId != memberId || draft.Team != team) {
+		// nothing of it landed, and the store would refuse it for good: the network became a Team, or stopped being one
+		draft = nil
+	}
+	if draft != nil && readErr == nil && len(served) == 0 {
+		if err := draft.signAgain(self.clock.Now()); err != nil {
+			return err
 		}
-		memberId, err := ParseId(member)
-		if err != nil || memberId == (Id{}) {
-			return errors.New("no owner membership is available for the first configuration")
+	}
+	if draft == nil {
+		if ownerErr != nil {
+			return ownerErr
 		}
 		draft = &sidecarFirstConfigDraft{RepoId: NewEvsRepoId(), OwnerMemberId: memberId, Team: team,
 			SidecarId: identity.SidecarId, TimeMillis: self.clock.Now().UnixMilli()}
@@ -337,6 +423,24 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 		return fmt.Errorf("the first configuration is pending: %w", err)
 	}
 	return self.trustFirstUseGenesis(source, result.SignedGenesis, clearDraft)
+}
+
+// Who a first configuration this device signs names as the network's owner, by the credential it runs on, and whether the
+// network is a Team. Only a Team credential carries a member_id. The API authenticates this same device and verifies its
+// owner's membership before accepting its Genesis. An island is Community's, never a Team's (Team stays hosted): it reads
+// the user's membership alone.
+func (self *Sidecar) firstConfigOwner(island bool) (memberId Id, team bool, err error) {
+	claims := parseSidecarJwt(self.sidecarApi.currentByJwt())
+	member := claims.stringClaim("member_id")
+	team = member != "" && !island
+	if !team {
+		member = claims.stringClaim("user_id")
+	}
+	memberId, err = ParseId(member)
+	if err != nil || memberId == (Id{}) {
+		return Id{}, false, errors.New("no owner membership is available for the first configuration")
+	}
+	return memberId, team, nil
 }
 
 // A retry of the exact already-sealed Team head. Empty table files are significant. A file the draft doesn't name is one

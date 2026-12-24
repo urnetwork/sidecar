@@ -187,21 +187,25 @@ func TestNoStartBeginsPastARefusedBase(t *testing.T) {
 	world.projection.retainedFrom = refusedAt + 1
 	world.projection.stateLock.Unlock()
 
-	// the control: a device that refused nothing starts there and believes the forged roles
+	// a device that refused nothing finds no such roles in the records of that base's head, and names who signed it
 	fresh := world.store
 	world.store = newTestConfigClientStore()
 	stranger := world.client(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
-	if err := stranger.CatchUp(ctx); err != nil || stranger.State().Member(world.itAdmin.memberId).GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
+	err = stranger.CatchUp(ctx)
+	if refused := testConfigRefusedStart(err); refused == nil || refused.BaseSignerId == nil || *refused.BaseSignerId != world.itAdmin.sidecarId || stranger.State() != nil {
 		t.Fatalf("a new device at the later base: %v", err)
+	}
+	if named := world.namedByAlarms(); len(named) != 2 || named[1] == nil || *named[1] != world.itAdmin.sidecarId {
+		t.Errorf("after the new device the alarms name %v", named)
 	}
 	stranger.Close()
 	world.store = fresh
 
 	for i, label := range []string{"the first restart", "the second restart"} {
 		client = world.client(nil)
-		world.expectStopped(label, client, held, i+1)
+		world.expectStopped(label, client, held, i+2)
 		client.Close()
 	}
 }

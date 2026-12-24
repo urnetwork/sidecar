@@ -85,7 +85,7 @@ func (self *mailVaultWorldTransport) requests() [][]byte {
 
 // A device of the owner with a fresh store, as depositWorld.deviceWith makes one, its waits answered at once, on
 // transport.
-func mailVaultWorldClient(t *testing.T, world *depositWorld, transport http.RoundTripper) *sidecar.EvsClient {
+func mailVaultWorldClient(t *testing.T, world *depositWorld, transport http.RoundTripper, settings *sidecar.EvsSettings) *sidecar.EvsClient {
 	t.Helper()
 	signer := world.owner
 	gkmClient := world.gkm.Client(signer.SidecarId, signer.Sign)
@@ -109,7 +109,7 @@ func mailVaultWorldClient(t *testing.T, world *depositWorld, transport http.Roun
 		Config:   func() sidecar.GkmAuthView { return world.view },
 		Clock:    &epochDeviceClock{clock: world.clock},
 		Log:      sidecar.NewNoopLogger(),
-		Settings: sidecar.DefaultEvsSettings(),
+		Settings: settings,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -121,8 +121,14 @@ func mailVaultWorldClient(t *testing.T, world *depositWorld, transport http.Roun
 // The owner's vault over a device of its own, its transport capturing.
 func mailVaultWorldVault(t *testing.T, world *depositWorld) (*sidecar.MailVault, *sidecar.EvsRepo, *mailVaultWorldTransport) {
 	t.Helper()
+	return mailVaultWorldVaultOf(t, world, sidecar.DefaultEvsSettings())
+}
+
+// The same with settings for its evs client.
+func mailVaultWorldVaultOf(t *testing.T, world *depositWorld, settings *sidecar.EvsSettings) (*sidecar.MailVault, *sidecar.EvsRepo, *mailVaultWorldTransport) {
+	t.Helper()
 	transport := &mailVaultWorldTransport{world: world}
-	repo := mailVaultWorldClient(t, world, transport).Repo(world.repoId)
+	repo := mailVaultWorldClient(t, world, transport, settings).Repo(world.repoId)
 	vault, err := sidecar.NewMailVault(&sidecar.MailVaultArgs{
 		Repo: repo, OwnerMemberId: sidecar.NewId(), SidecarId: world.owner.SidecarId,
 		Authority: mailVaultWorldConsent{ownerId: world.owner.SidecarId}, Clock: &epochDeviceClock{clock: world.clock},

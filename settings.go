@@ -192,9 +192,19 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How long a change of the admins' roles waits for their signatures (identity_role_change.go), at most
+	// StatementTimeout: 3 days.
+	RoleChangeTimeout time.Duration
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
+	// How often a device that waits to be let in sends its join again (identity_member_invite.go): 6 h after one api
+	// took. api takes 20 a day of a person, a new invite's among them, and counts none it refuses. Non-positive is the
+	// default.
+	MemberJoinInterval time.Duration
+	// The same after a join that api did not take: 1 min, which doubles up to 1 h while nobody looks (JoinState).
+	// Non-positive is the default.
+	MemberJoinRetryInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -294,7 +304,7 @@ type SidecarKeychainSettings struct {
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
 	// On a phone the idle time runs from the person's last touch or request (SidecarInstance.Use), so what the core reads by
-	// itself, as mail does every few minutes, doesn't prolong it. Elsewhere every read does.
+	// itself, as mail does every few minutes, doesn't prolong it. Elsewhere this is off, its zero, and every read does.
 	AutoLockIgnoresReads bool `settings:"zero"`
 	// How long work that a person started and watches keeps an unlocked keychain open without getting on: 10 min. The
 	// idle time begins then, or a copy whose other device went away would keep the keys in memory for days.
@@ -1491,7 +1501,10 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		RoleChangeTimeout:          3 * 24 * time.Hour,
 		PendingRemoveRetryInterval: 30 * time.Second,
+		MemberJoinInterval:         6 * time.Hour,
+		MemberJoinRetryInterval:    1 * time.Minute,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

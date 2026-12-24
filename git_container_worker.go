@@ -56,6 +56,8 @@ func serveGitPipe(files GitFileSystem, stores func(name string, create bool) (gi
 			reply.Code = "absent"
 		case errors.Is(err, fs.ErrExist):
 			reply.Code = "exists"
+		case gitOsDiskFull(err):
+			reply.Code = "full"
 		case err == io.EOF:
 			reply.Code = "eof"
 		case err == errGitPipeHeld:

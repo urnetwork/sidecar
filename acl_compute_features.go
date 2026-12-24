@@ -264,7 +264,7 @@ func (self *ConfigState) RequireAuthFeature(feature AuthFeature, position uint64
 	switch {
 	case feature == 0 || feature&^authFeaturesKnown != 0:
 		return fmt.Errorf("%w: %d names no feature", ErrAuthFeatureOff, feature)
-	case !self.AuthFeatureOn(feature):
+	case !self.recordedFeatureOn(feature):
 		return fmt.Errorf("%w: %s is not on at position %d", ErrAuthFeatureOff, feature, position)
 	case position <= self.base.n:
 		return fmt.Errorf("%w: position %d is not past the base at %d", ErrAuthFeatureOff, position, self.base.n)

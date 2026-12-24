@@ -457,6 +457,8 @@ type MailIngestArgs struct {
 	ReachGrant func(address string, depositorId Id) *MailIngestGrant
 	// MailVault.NoteUsedAt on a consented device of the mailbox's owner, nil elsewhere.
 	UsedAt func(ctx context.Context, address string, domain string, at time.Time) error
+	// Goes on with the owner's vault deletions left open, at the start of each pass that writes. Nil for a group's inbox.
+	ResumeDeletions func(ctx context.Context) error
 	// Called with each message this device's push wrote, on the pass's goroutine.
 	Message func(message *MailMessage)
 	// Called with each alarm, on the pass's goroutine. MAIL-M7-25 raises them as mail_receiver_alarm events.
@@ -467,6 +469,8 @@ type MailIngestArgs struct {
 	Waits func() bool
 	// Nil is real time.
 	Clock Clock
+	// What dates the flags a pass writes, a blocked sender's trash (MailClient.flagClock); nil is Clock.
+	FlagClock Clock
 	// Nil logs nothing.
 	Log Logger
 	// Nil takes DefaultMailIngestSettings.
@@ -519,7 +523,10 @@ func NewMailIngestor(args *MailIngestArgs) (*MailIngestor, error) {
 	if !ok {
 		authority = &mailIngestEvsRepo{repo: args.Repo}
 	}
-	eraser, err := NewMailEraser(&MailEraserArgs{Repo: args.Repo, SidecarId: args.SidecarId, Authority: authority, Clock: args.Clock, Log: args.Log})
+	eraser, err := NewMailEraser(&MailEraserArgs{
+		Repo: args.Repo, SidecarId: args.SidecarId, Authority: authority, Progress: args.Repo.client.erasureProgress(args.Repo.RepoId()),
+		Clock: args.Clock, Log: args.Log,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -545,8 +552,12 @@ func newMailIngestor(repoId Id, repo mailIngestRepo, store mailStore, args *Mail
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	flagClock := args.FlagClock
+	if flagClock == nil {
+		flagClock = args.Clock
+	}
 	return &MailIngestor{
-		blockFlags: NewMailFlagWriter(store, NewMailHlc(args.Clock), args.SidecarId, storeSettings),
+		blockFlags: NewMailFlagWriter(store, NewMailHlc(flagClock), args.SidecarId, storeSettings),
 		repoId:     repoId,
 		sidecarId:  args.SidecarId,
 		root:       args.Root,
@@ -671,6 +682,12 @@ func (self *MailIngestor) Ingest(ctx context.Context) (*MailIngestPass, error) {
 	if err := self.reconcileErased(ctx); err != nil {
 		return pass, err
 	}
+	if self.args.ResumeDeletions != nil {
+		if err := self.args.ResumeDeletions(ctx); err != nil && ctx.Err() == nil {
+			// mail goes on coming in: the next pass tries again
+			self.log.Warningf("[mail]ingest %s: a deletion stays open: %v", self.repoId, err)
+		}
+	}
 	depositorIds, err := self.repo.Depositors(ctx)
 	if err != nil {
 		return pass, err
@@ -745,8 +762,9 @@ func (self *MailIngestor) ingestRef(ctx context.Context, depositorId Id, pass *M
 }
 
 // A deposit that did not open. One an erasure names is consumed with no message (FS-13): settled. One whose slot or
-// key is gone with no erasure naming it stands, with an alarm, and the read goes on past it. Any other failure, a
-// transport's among them, is not passable: the read stops there.
+// key is gone with no erasure naming it stands, with an alarm, and the read goes on past it; without one where an
+// ERASE names it that nobody here can vouch for. Any other failure, a transport's among them, is not passable: the
+// read stops there.
 func (self *MailIngestor) unopened(depositorId Id, openError *EvsDepositOpenError, pass *MailIngestPass) (settled bool, passable bool) {
 	messageId := Id(openError.Deposit.EntryId)
 	if _, erased := self.erased.erased(messageId); erased {
@@ -754,7 +772,9 @@ func (self *MailIngestor) unopened(depositorId Id, openError *EvsDepositOpenErro
 		return true, true
 	}
 	if errors.Is(openError.Err, ErrEvsSealInvalid) || errors.Is(openError.Err, ErrEvsObjectMissing) || errors.Is(openError.Err, ErrEvsEntryRefused) {
-		self.alarm(MailIngestAlarmUnopened, depositorId, messageId)
+		if _, named := self.erased.uncheckedMessage(messageId); !named {
+			self.alarm(MailIngestAlarmUnopened, depositorId, messageId)
+		}
 		return false, true
 	}
 	return false, false

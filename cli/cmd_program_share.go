@@ -333,6 +333,8 @@ func urProgramShareWho(share *sidecar.ProgramListShare) string {
 		who = "any URnetwork account"
 	}
 	switch {
+	case share.State == sidecar.ProgramStateOffUnchecked:
+		return fmt.Sprintf("%s, closed to everyone since %s changed it, which was removed. Share the program again for a new link", who, share.UncheckedDevice)
 	case share.AudienceNow == "":
 		return who + ", closed to everyone while your network's sharing is off or unread"
 	case share.AudienceNow != share.Audience:

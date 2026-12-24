@@ -429,7 +429,7 @@ func (self *indexEvsStore) Commit(ctx context.Context, push *indexPush) (*indexC
 
 // The eraser's seam over EvsRepo (indexEraseStore; SEARCH-M10-17): a CLOSURE through EvsRepo.Closure, each file the
 // index's reserved writer's, held to the version its eraser read and padded already to that version's length; an
-// ERASE through EvsRepo.Erase; the keys through SlotKeysOf, which fails closed past a path's walked history; the
+// ERASE through EvsRepo.Erase; the keys through EraseOlderVersions, which fails closed on a path it can't walk whole; the
 // erasure's progress from the ref's CLOSUREs and the erasure ref's ERASEs, by their notes. Retained finds removed
 // index paths in the ref's signed directory deltas and holds every path's walk to the signed writes at one head.
 // A version whose every slot a committed ERASE named opens under no key, its staged bytes with it, and evs still lists
@@ -494,47 +494,80 @@ func (self *indexEvsStore) Erase(ctx context.Context, erase *indexErasePush) err
 	return nil
 }
 
-// See indexEraseStore.
-func (self *indexEvsStore) KeysOf(ctx context.Context, paths []string) ([]*EvsErasedKey, error) {
-	return self.repo.SlotKeysOf(ctx, self.refName, paths)
+// See indexEraseStore. A path of more versions than one page is held to the signed writes too, since Retained leaves such
+// a path once it is decided.
+func (self *indexEvsStore) KeysOf(ctx context.Context, erasureId Id, paths []string, end *evsEraseEnd) (*EvsEraseOlderResult, error) {
+	var signed map[string]map[uint64]bool
+	left, err := self.repo.EraseOlderVersions(ctx, &EvsEraseOlderArgs{
+		ErasureId: erasureId, RefName: self.refName, Paths: paths, end: end, isPartial: true,
+		writes: func(ctx context.Context, path string, first *EvsHistory) (*evsEraseWrites, error) {
+			if signed == nil {
+				head, err := self.repo.readHeadAlone(ctx, first.RefId, true)
+				if err != nil {
+					return nil, err
+				}
+				if signed, err = self.retainedFileWrites(ctx, head); err != nil {
+					return nil, err
+				}
+			}
+			return newEvsEraseWrites(signed[path], first.Versions[0].CommitVersion), nil
+		},
+	})
+	if err != nil {
+		return nil, indexEraseRefusalOfEvs(err)
+	}
+	return left, nil
 }
 
 // See indexEraseStore. Each path's history includes its newest removal, where it no longer stands.
-func (self *indexEvsStore) Retained(ctx context.Context) (*indexRetained, error) {
+func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, bool, error) {
 	refId, err := self.refId(ctx)
 	if err != nil {
-		return nil, err
+		return false, false, err
 	}
 	head, err := self.repo.readHeadAlone(ctx, refId, true)
 	if err != nil {
-		return nil, err
+		return false, false, err
 	}
-	writes, err := self.retainedFileWrites(ctx, head)
+	if args.headVersion != 0 && args.headVersion != head.Version {
+		return false, false, indexEvsMoved(args.headVersion, head.Version)
+	}
+	signed, err := self.retainedFileWrites(ctx, head)
 	if err != nil {
-		return nil, err
+		return false, false, err
 	}
 	row, err := self.repo.repoRow()
 	if err != nil {
-		return nil, err
+		return false, false, err
 	}
-	retained := &indexRetained{
-		headVersion: head.Version,
-		complete:    self.repo.client.format2Reader() != nil && evsRepoSlotKeyed(row) && head.Head.GetBase() == nil,
+	unreached := false
+	complete := self.repo.client.format2Reader() != nil && evsRepoSlotKeyed(row) && head.Head.GetBase() == nil
+	// the committed ERASEs, read once a path shows a version beside its newest
+	var erasures []*EvsErasure
+	readErasures := func(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
+		if erasures == nil {
+			read, err := self.repo.ReadErasures(ctx, 0)
+			if err != nil {
+				return nil, err
+			}
+			erasures = append([]*EvsErasure{}, read...)
+		}
+		return erasures, nil
 	}
-	// the slots a committed ERASE names a key of, read once a path shows a version beside its newest: a version whose
-	// every slot is among them opens under no key, its staged bytes with it, so it is none the ref still stores
+	// the slots a committed ERASE names a key of: a version whose every slot is among them opens under no key, its staged
+	// bytes with it, so it is none the ref still stores
 	var erasedSlots map[Id]bool
 	keyErased := func(version *EvsHistoryVersion) (bool, error) {
 		if len(version.SlotIds) == 0 {
 			return false, nil
 		}
 		if erasedSlots == nil {
-			erasures, err := self.repo.ReadErasures(ctx, 0)
+			read, err := readErasures(ctx, 0)
 			if err != nil {
 				return false, err
 			}
 			erasedSlots = map[Id]bool{}
-			for _, erasure := range erasures {
+			for _, erasure := range read {
 				if erasure.Completion {
 					continue
 				}
@@ -552,46 +585,44 @@ func (self *indexEvsStore) Retained(ctx context.Context) (*indexRetained, error)
 		}
 		return true, nil
 	}
-	for _, path := range slices.Sorted(maps.Keys(writes)) {
-		history, err := self.repo.History(ctx, &EvsReadArgs{RefId: &refId, Path: path, Fresh: true})
-		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsOverlayBase) {
-			retained.complete = false
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if history.HeadVersion != head.Version {
-			return nil, indexEvsMoved(head.Version, history.HeadVersion)
-		}
-		if !history.Whole || history.BelowUnknown {
-			retained.complete = false
-		}
-		expected := writes[path]
-		for _, version := range history.Versions {
+	stretches := newEvsErasedStretches(args.erasureId, self.repo.client.args.Identity().SidecarId, readErasures)
+	for _, path := range slices.Sorted(maps.Keys(signed)) {
+		writes := newEvsEraseWrites(signed[path], head.Version)
+		walk := self.repo.eraseWalk(self.refName, path, stretches)
+		walk.accounted = writes
+		for {
+			version, err := walk.next(ctx)
+			if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsOverlayBase) || errors.Is(err, ErrEvsSlotKeysIncomplete) {
+				complete, unreached = false, unreached || errors.Is(err, ErrEvsSlotKeysIncomplete)
+				break
+			}
+			if err != nil {
+				return false, false, err
+			}
+			if walk.headVersion != head.Version {
+				return false, false, indexEvsMoved(head.Version, walk.headVersion)
+			}
+			if version == nil {
+				complete = complete && writes.whole()
+				break
+			}
 			if version.Removed {
 				continue
 			}
-			if !expected[version.CommitVersion] || len(version.SlotIds) == 0 {
-				retained.complete = false
+			if len(version.SlotIds) == 0 {
+				complete = false
 			}
-			delete(expected, version.CommitVersion)
-		}
-		if len(expected) != 0 {
-			retained.complete = false
-		}
-		// newest first: each version past the live one, replaced by the version before it in the list
-		for index := 1; index < len(history.Versions); index += 1 {
-			version, replacer := history.Versions[index], history.Versions[index-1]
-			if version.Removed {
+			// newest first: each version past the live one, replaced by the version above it
+			replacer := walk.above
+			if replacer == nil {
 				continue
 			}
 			if erased, err := keyErased(version); err != nil {
-				return nil, err
+				return false, false, err
 			} else if erased {
 				continue
 			}
-			retained.versions = append(retained.versions, &indexRetainedVersion{
+			decided, err := args.take(&indexRetainedVersion{
 				file: &indexFileVersion{
 					path: path, version: version.Version, commitVersion: version.CommitVersion,
 					signerSidecarId: version.SignerSidecarId, signedTimeMs: version.Time.UnixMilli(),
@@ -600,9 +631,17 @@ func (self *indexEvsStore) Retained(ctx context.Context) (*indexRetained, error)
 				replacedVersion: replacer.CommitVersion,
 				replacedMs:      replacer.Time.UnixMilli(),
 			})
+			if err != nil {
+				return false, false, err
+			}
+			if decided && walk.isLong {
+				// KeysOf walks it to its first version, held to the signed writes, before anything says complete
+				complete = complete && !writes.mismatched
+				break
+			}
 		}
 	}
-	return retained, nil
+	return complete, unreached, nil
 }
 
 // See indexEraseStore.
@@ -620,11 +659,11 @@ func (self *indexEvsStore) Progress(ctx context.Context, erasureId Id) (*indexEr
 		return erased.ErasureId, erased.Keys
 	})
 	for _, closure := range closures {
-		if closure.ErasureId == erasureId {
+		if closure.ErasureId == erasureId && !closure.Unchecked {
 			progress.closures = append(progress.closures, &indexEraseClosed{version: closure.Version, keys: closure.Keys})
 		}
 	}
-	for _, erasure := range erasures {
+	for _, erasure := range evsErasuresJudged(erasures) {
 		if erasure.ErasureId == erasureId && (!erasure.Completion || erasure.Complete) {
 			progress.erases = append(progress.erases, &indexEraseErased{keys: erasure.Keys, complete: erasure.Complete, timeMs: erasure.Time.UnixMilli()})
 		}

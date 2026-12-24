@@ -38,7 +38,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -222,6 +221,11 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	}
 	plan.notAfterMillis = budget.NotAfterMillis
 
+	if _, exact := action.Effect.(approvalToolLaunch); !exact && !approvalAnswersEarlier(action, request, self.args.SidecarId) {
+		// a tool's machine launch spends a private request of its own, which a person answers each time
+		return nil, fmt.Errorf("%w: a decision on a request that does not name what may already have been done", ErrApprovalRefused)
+	}
+
 	// 2: the retry path
 	if existing != nil {
 		return plan, nil
@@ -390,71 +394,4 @@ func storageStateHolderAway(state *SidecarStorageState) error {
 		away.HolderId = *state.HolderId
 	}
 	return away
-}
-
-// One spend in flight per effect key, which every caller of the same action joins (§16.6's retry row).
-type approvalFlights struct {
-	stateLock  sync.Mutex
-	keyFlights map[string]*approvalFlight
-	// called, in tests alone, as a caller joins a flight already running
-	onJoin func(key string)
-}
-
-// One flight, and its answer once done is closed.
-type approvalFlight struct {
-	done    chan struct{}
-	outcome *SidecarOutcome
-	err     error
-}
-
-// No flight.
-func newApprovalFlights() *approvalFlights {
-	return &approvalFlights{keyFlights: map[string]*approvalFlight{}}
-}
-
-// Runs run once for key while callers wait on it: the first caller runs it, each that comes while it runs waits for
-// its answer or its own ctx, and a caller after it ends runs it again, which finds the recorded outcome. Each caller
-// gets its own copy of the outcome.
-func (self *approvalFlights) do(ctx context.Context, key string, run func() (*SidecarOutcome, error)) (*SidecarOutcome, error) {
-	flight, leader, onJoin := func() (*approvalFlight, bool, func(string)) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if flight, ok := self.keyFlights[key]; ok {
-			return flight, false, self.onJoin
-		}
-		flight := &approvalFlight{done: make(chan struct{}), err: errors.New("the spend ended without an answer")}
-		self.keyFlights[key] = flight
-		return flight, true, nil
-	}()
-	if leader {
-		func() {
-			defer func() {
-				func() {
-					self.stateLock.Lock()
-					defer self.stateLock.Unlock()
-					delete(self.keyFlights, key)
-				}()
-				close(flight.done)
-			}()
-			flight.outcome, flight.err = run()
-		}()
-	} else {
-		if onJoin != nil {
-			onJoin(key)
-		}
-		select {
-		case <-flight.done:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	if flight.outcome == nil {
-		return nil, flight.err
-	}
-	outcome := *flight.outcome
-	if !leader {
-		outcome.automatic = nil
-	}
-	outcome.EffectRef = bytes.Clone(flight.outcome.EffectRef)
-	return &outcome, flight.err
 }

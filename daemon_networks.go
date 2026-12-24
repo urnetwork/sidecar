@@ -100,6 +100,29 @@ func (self *Daemon) stopEnclaveKeepers() {
 	}
 }
 
+// Tells the daemon which Sidecar is in no network and waits for the next login; nil once it joined one, or for none. The
+// host owns it. A request is a use of its keychain too, or a daemon that nobody signed in to yet would refuse a login
+// under the idle lock (§5.9).
+func (self *Daemon) SetWaitingSidecar(sidecar *Sidecar) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.waitingSidecar = sidecar
+}
+
+// Every hosted network's Sidecar in network id order, then the one that waits for a login.
+func (self *Daemon) runningSidecars() []*Sidecar {
+	sidecars := []*Sidecar{}
+	for _, network := range self.Sidecars() {
+		sidecars = append(sidecars, network.Sidecar)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.waitingSidecar != nil {
+		sidecars = append(sidecars, self.waitingSidecar)
+	}
+	return sidecars
+}
+
 // Every hosted network, in network id order.
 func (self *Daemon) Sidecars() []DaemonNetwork {
 	networks := func() []DaemonNetwork {

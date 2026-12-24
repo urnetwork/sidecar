@@ -389,8 +389,8 @@ func supportEraseEntriesOf(reader *RecordReader, logId Id, entry string) ([]Id, 
 	bodies := []*opened{}
 	seen := map[Id]bool{}
 	unread := 0
-	for _, read := range reader.Entries(logId) {
-		if read.Kind() != RecordKindSupportMessage || seen[read.EntryId] || read.State.KeyGone() || reader.Erased(logId, read.EntryId) {
+	for _, read := range reader.shownEntriesOfKinds(logId, RecordKindSupportMessage) {
+		if seen[read.EntryId] || read.State.KeyGone() || reader.Erased(logId, read.EntryId) {
 			continue
 		}
 		seen[read.EntryId] = true

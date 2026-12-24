@@ -1,0 +1,6 @@
+# Written by `go run ./cmd/gotoolchain sum -out cmd/gotoolchain/toolchain.sum`; see sums.go. Reviewed with every new Go release.
+copy h1:SoZWTzWOTLrg2svbBXUxeYHmQEQILXy3lSq7b5i+Gnk=
+go-tool.wasm 832505a1ff7e3e7d3e54a0d6778c2ebb52702c4296ef4c33cd3db8ae5d6804a1
+library 0ef7767421ab35c26557a2a830a1705f7cdd7ed125351d919cd98e86583929ae
+library-changes h1:FXDoIOnjoqw9rJK1TyjcDnrCNzdOIUo05n2MQEekGaI=
+source h1:f/6Q2y6d392u9bK9lTb+th5d9y7Izt7t3/uzv1uSzLw=

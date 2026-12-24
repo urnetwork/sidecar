@@ -596,5 +596,5 @@ func (self *MailClient) ChooseReceiverHere(ctx context.Context, origin SidecarAc
 	if 0 < len(mailCommunityOthers(listing.Listeners, self.sidecarId)) {
 		return nil, fmt.Errorf("%w: another device of the network receives; move the mail repos through the wizard", ErrMailReceiverChoice)
 	}
-	return self.enable(ctx, true)
+	return self.enable(ctx, true, nil)
 }

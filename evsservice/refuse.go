@@ -5,6 +5,8 @@
 // time_ms plus P's bound and 1 s, and sets refused_ms. Then no attempt of P commits, however late it reaches evs: one
 // that read an older head fails step 7 on the new ETag, one that reads the record gets it from 5a, and one that
 // reads the head after the record lapsed fails 5b's time check, the dropping writer's clock being within 50 ms.
+// One push has no time check and so may commit once its record lapsed: the first config head that the network's log
+// names, whose place no other push can take (check_first_head.go).
 //
 //	limit    with 8 records live, or a refusal fence under RefusalFenceInterval old by refused_ms, the push gets 429
 //	         WAIT with retry_after_ms instead, refusing nothing: a stream of failing pushes records one a second and
