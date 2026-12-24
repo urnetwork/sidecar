@@ -20,6 +20,7 @@ import (
 const (
 	storageRemovalRefusedHere = "the network's storage goes back into the own storage of a computer that runs ur daemon: ask for it on that computer"
 	storageRemovalRefusedNone = "this device uses no storage that the network shares"
+	storageRemovalRefusedAway = "the device that holds the network's storage does not answer: turn it on, and ask again"
 	storageRemovalRefusedPlan = "Pro and Team keep their storage with URnetwork: there is no device's storage to take back"
 	storageRemovalRefusedOwn  = "only an Owner's own device, confirmed as theirs, takes the network's storage back into its own"
 	storageRemovalRefusedTags = "a server or an agent's sidecar uses this storage and can have none of its own: remove it from the network first"
@@ -130,7 +131,14 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 	if follower == nil || follower.Client() == nil {
 		return nil, ErrSidecarActNoAuthority
 	}
-	// judged on the newest entry the log's holder answers; one that is away is asked again as the move starts
+	// the store is counted at its holder, which a device that did not need it lately may still take for away
+	if err := self.RetryStoreHolder(ctx); err != nil {
+		if _, away := EvsHolderOfflineOf(err); away {
+			return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRemovalRefusedAway}
+		}
+		return nil, err
+	}
+	// judged on the newest entry the log's holder answers; one that does not is asked again as the move starts
 	if err := follower.Client().CatchUp(ctx); err != nil && ctx.Err() != nil {
 		return nil, err
 	}
@@ -170,6 +178,9 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 		proposal.Count = self.EvsClient() != nil
 	}
 	migration, err := storageMoveProposeOnce(ctx, engine, proposal, true)
+	if _, away := EvsHolderOfflineOf(err); away {
+		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRemovalRefusedAway}
+	}
 	if err != nil {
 		return nil, err
 	}
