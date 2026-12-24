@@ -169,6 +169,9 @@ func TestListenersViewAloneWritesNothingToTheLog(t *testing.T) {
 	}
 	closeView()
 	end()
+	if _, err := component.AppList(ctx, nil); !errors.Is(err, ErrListenersViewOver) {
+		t.Fatalf("a list after the view: %v", err)
+	}
 	if count, _ := files.count(); count != 0 || team.n != entryCount || len(testListenersRepos(team.log.State())) != 0 {
 		t.Fatalf("%d writes and %d entries in the log", count, team.n-entryCount)
 	}
@@ -197,5 +200,74 @@ func TestListenersHostWritesWhereAViewAloneDoesNot(t *testing.T) {
 	}
 	if count, err := files.count(); count == 0 || err != nil || team.n == entryCount || len(testListenersRepos(team.log.State())) != 1 {
 		t.Fatalf("%d writes, %v, and %d entries in the log", count, err, team.n-entryCount)
+	}
+}
+
+// A page that still shows the list hears when the view ends, and reads that it is over instead of the list it has: at
+// the end itself, at the component's close, and where the end comes while it reads. Another view shows the list again.
+func TestListenersViewAloneEndIsToldToAnOpenView(t *testing.T) {
+	ctx := context.Background()
+	open := func(t *testing.T, component *ListenersComponent) (chan error, func()) {
+		viewer, err := component.Viewer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads := make(chan error, 16)
+		closeView, err := viewer.Open(func() {
+			_, err := component.AppList(ctx, nil)
+			reads <- err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := component.AppList(ctx, nil); err != nil {
+			t.Fatalf("the list while the view stands: %v", err)
+		}
+		// a device's answer or file may have told it already
+		for {
+			select {
+			case <-reads:
+				continue
+			default:
+			}
+			return reads, closeView
+		}
+	}
+	over := func(t *testing.T, reads chan error) {
+		timeout := time.After(30 * time.Second)
+		for {
+			select {
+			case err := <-reads:
+				if errors.Is(err, ErrListenersViewOver) {
+					return
+				}
+			case <-timeout:
+				t.Fatal("the open view still shows the last list")
+			}
+		}
+	}
+
+	_, component, _, _ := newTestListenersAloneWorld(t, &testListenersPersonAcks{}, false)
+	end, err := component.ViewAlone(testListenersAloneReach)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads, closeView := open(t, component)
+	end()
+	over(t, reads)
+	end()
+	if _, err := component.ViewAlone(testListenersAloneReach); err != nil {
+		t.Fatalf("another view: %v", err)
+	}
+	if _, err := component.AppList(ctx, nil); err != nil {
+		t.Fatalf("another view's list: %v", err)
+	}
+	closeView()
+
+	reads, _ = open(t, component)
+	component.Close()
+	over(t, reads)
+	if _, err := component.AppList(ctx, nil); !errors.Is(err, ErrListenersViewOver) {
+		t.Fatalf("a list after the close: %v", err)
 	}
 }
