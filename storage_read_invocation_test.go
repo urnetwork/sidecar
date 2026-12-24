@@ -18,7 +18,7 @@ func TestStorageReadInvocationQueue(t *testing.T) {
 // invocation cannot inherit the sealed observation.
 func TestStorageReadInvocationHead(t *testing.T) {
 	wire := testStorageAttemptTransport(t, []string{testStorageFixed, testStorageChunked})
-	lookup := &testStorageReadLookup{transport: &storageRemoteTransport{store: &storageRemoteStore{}, transport: wire}, err: errors.New("lookup stopped")}
+	lookup := &testStorageReadLookup{transport: &storageRemoteTransport{store: testStorageReadStore(t), transport: wire}, err: errors.New("lookup stopped")}
 	repo := newEvsTestWriter(t).repo
 	repo.client.args.Gkm = lookup
 	args := &EvsReadArgs{Version: 1, Path: "p", NoWait: true}
