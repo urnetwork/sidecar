@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// record_batch.go's waits where a person answers an approval: the attempts that failed before it do not hold it back, and
-// while it has not reached evs its log goes again within AnswerRetryInterval, not DepositInterval. Internal, the loop
-// stepped by hand on a still clock.
+// record_batch.go's waits where a person asks for or answers an approval: the attempts that failed before it do not hold
+// it back, and while it has not reached evs its log goes again within AnswerRetryInterval, not DepositInterval.
+// Internal, the loop stepped by hand on a still clock.
 
 package sidecar
 
@@ -55,6 +55,22 @@ func newTestAnswerWriter(t *testing.T) (*testSessionWriter, *testAnswerStreams) 
 	session.writer.bind(streams, nil)
 	session.pump()
 	return session, streams
+}
+
+// Queues a person's request, as a device files one.
+func (self *testSessionWriter) request() {
+	self.t.Helper()
+	stored, err := proto.Marshal(&protocol.ApprovalRequest{ApprovalId: NewId().Bytes()})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	sealed, err := RecordSeal(&RecordSealEnv{Chain: self.writer.chain, Sign: self.writer.sign}, &RecordSealArgs{
+		LogId: self.logId, Kind: RecordKindApproval, Source: RecordSourceObserved, TimeMillis: self.clock.now.UnixMilli(), StoredBody: stored,
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.writer.enqueue(&recordRoute{logId: self.logId}, sealed, RecordKindApproval)
 }
 
 // Queues an approver's decision, signed as a device stores it.
@@ -119,6 +135,39 @@ func TestRecordAnswerGoesAtOnceAfterEvsWasAway(t *testing.T) {
 	}
 	if entryCount != 2 {
 		t.Fatalf("evs holds %d of the entry that waited and the answer", entryCount)
+	}
+}
+
+// A computer was out of reach until its log waits five minutes between attempts. It is back, and its person asks for
+// something: the request, whose card shows on no device before evs holds it, goes with the loop's next pass, and is no
+// answer of this device's that the list of requests would call sent.
+func TestRecordARequestGoesAtOnceAfterEvsWasAway(t *testing.T) {
+	session, streams := newTestAnswerWriter(t)
+	streams.down = true
+	session.append(RecordKindModelCall, &protocol.ModelCallBody{Model: "local-gemma-3n-e4b-low"})
+	session.clock.now = session.clock.now.Add(session.args.Settings.PushCoalesce)
+	session.failToTheLongestWait()
+	session.request()
+	if err := session.writer.pump(t.Context(), false); err == nil {
+		t.Fatal("a push committed while evs is away")
+	}
+	if wakeAt, ok := session.writer.nextWake(); !ok || session.args.Settings.AnswerRetryInterval < wakeAt.Sub(session.clock.now) {
+		t.Fatalf("the request waits %s", wakeAt.Sub(session.clock.now))
+	}
+	if unsent := session.writer.unsentAnswers(); len(unsent) != 0 {
+		t.Fatalf("a request reads as %d unsent answers", len(unsent))
+	}
+	streams.down = false
+	session.clock.now, _ = session.writer.nextWake()
+	if err := session.writer.pump(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	entryCount := 0
+	for _, push := range streams.taken() {
+		entryCount += len(push.Entries)
+	}
+	if entryCount != 2 {
+		t.Fatalf("evs holds %d of the entry that waited and the request", entryCount)
 	}
 }
 

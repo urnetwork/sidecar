@@ -275,6 +275,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// RECORD.md section 18
 				DepositInterval:            5 * time.Minute,
 				AnswerRetryInterval:        15 * time.Second,
+				HoldNoticeAfter:            15 * time.Second,
+				HoldNoticeInterval:         1 * time.Hour,
+				HoldReasonByteCount:        240,
 				DepositByteCount:           1024 * 1024,
 				ReadBodyByteCount:          1024 * 1024,
 				ReadBodyWholeByteCount:     2 * 1024 * 1024,
