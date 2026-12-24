@@ -15394,7 +15394,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           device back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
-          act, for text leaves the sealed store. A merge of
+          act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
+          with why, and the command says how many there are. A merge of
           other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
@@ -15758,9 +15759,11 @@ between   a device takes the hosted store with the first repo that moved, and th
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
           the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
-          its cut, and its moved answer sends the call back to the hosted store. A new repo is placed in the hosted
-          store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
-          is not there
+          its cut, and its moved answer sends the call back to the hosted store. The hosted evs says where a key
+          group's repo is, before each of the group's calls until it serves the repo: the hosted gkm refuses the
+          group of a repo it does not hold with the 403 of any other refusal, and answers for an arriving one from
+          the keys that came so far. A new repo is placed in the hosted store. While the old holder is away such a
+          call says so, for a repo the log names, and never that the repo is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -15819,8 +15822,12 @@ again     a store that moved down and whose plan comes back moves up whole again
           stop is not. The stop ends with the run's write even where the other store appended nothing
 unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
           verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
-          that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It is due
-          once the device saw the plan name another store, or api refuse an entry with local_store
+          that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It keeps
+          that tip in its storage.state until the repo is open again, and opens it first at the next try, since the
+          log can have gone on meanwhile. Another Owner's device that saw the log stop opens what a device that never
+          came back left stopped, under the id of an entry below its own tip: api sequences none past it before it
+          has answered. It is due once the device saw the plan name another store, or api refuse an entry with
+          local_store
 local Pro a Pro network with no compute plan moves down the same way while its Pro is paid (QD-1933). api takes entries
           up to the stop, so a log that moved past the tip read is read and verified again; from the stop its log is
           its own store's as Community's is, whatever Pro does. The move ends the plan-change window (20.7). api keeps
