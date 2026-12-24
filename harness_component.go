@@ -313,12 +313,12 @@ func (self *harnessSidecarApprovals) WithdrawRun(runId Id, agentId Id, person bo
 }
 
 // See WithdrawRun.
-func (self *harnessSidecarApprovals) Withdraw(approvalId Id, person bool) error {
+func (self *harnessSidecarApprovals) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
 	approvals, err := self.approvals()
 	if err != nil {
 		return nil
 	}
-	return approvals.Withdraw(approvalId, person)
+	return approvals.Withdraw(runId, agentId, approvalId, person)
 }
 
 // The Harness's compute component on a Sidecar.

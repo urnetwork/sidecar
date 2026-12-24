@@ -40,10 +40,10 @@ func (self *harnessTestApprovals) WithdrawRun(runId Id, agentId Id, person bool)
 	return nil
 }
 
-func (self *harnessTestApprovals) Withdraw(approvalId Id, person bool) error {
+func (self *harnessTestApprovals) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.withdrawn = append(self.withdrawn, harnessTestWithdrawal{approvalId: approvalId, person: person})
+	self.withdrawn = append(self.withdrawn, harnessTestWithdrawal{approvalId: approvalId, runId: runId, agentId: agentId, person: person})
 	return nil
 }
 

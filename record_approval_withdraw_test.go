@@ -149,7 +149,7 @@ func TestWithdrawalIsToldOnce(t *testing.T) {
 	world.log.stateLock.Lock()
 	world.log.refuseWithdrawal = errors.New("away")
 	world.log.stateLock.Unlock()
-	if err := world.inbox.Withdraw(request.ApprovalId(), true); err != nil {
+	if err := world.inbox.Withdraw(world.runId, world.agentId, request.ApprovalId(), true); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.inbox.Poll(t.Context()); err == nil {

@@ -636,6 +636,10 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 		merged.Where.Fingerprint = bytes.Clone(where.Fingerprint)
 		changed = true
 	}
+	if approvalIds := threadApprovalIds(merged.Where.ApprovalIds, where.ApprovalIds); !agent && !slices.Equal(approvalIds, merged.Where.ApprovalIds) {
+		merged.Where.ApprovalIds = approvalIds
+		changed = true
+	}
 	if where.Count != 0 && where.Count != merged.Where.Count {
 		merged.Where.Count = where.Count
 		changed = true

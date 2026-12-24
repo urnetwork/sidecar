@@ -262,15 +262,17 @@ type harnessParkedCall struct {
 	cancel    context.CancelFunc
 	threadId  Id
 	executing bool
-	tier      string
-	dialog    *HarnessUiRequest
-	answer    *harnessDialogAnswer
-	view      HarnessParkedCall
-	agent     *harnessAgent
-	spec      *HarnessToolSpec
-	tool      HarnessTool
-	toolCall  *HarnessPiToolCall
-	human     *harnessHumanPrompt
+	// every request the call waited on, the newest last
+	approvalIds []Id
+	tier        string
+	dialog      *HarnessUiRequest
+	answer      *harnessDialogAnswer
+	view        HarnessParkedCall
+	agent       *harnessAgent
+	spec        *HarnessToolSpec
+	tool        HarnessTool
+	toolCall    *HarnessPiToolCall
+	human       *harnessHumanPrompt
 }
 
 // Every agent's parked calls.
@@ -403,6 +405,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn, Need: need, NeedOf: needOf,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
 		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, human: call.human, tier: call.tier,
+		approvalIds: threadApprovalIds(nil, []Id{parked.ApprovalId}),
 	}
 	if call.run.schedule != nil && parked.Kind == SidecarActionDeliveryReview && call.reviewRequired &&
 		call.review != nil && call.review.review != nil && parked.ApprovalId != (Id{}) {
@@ -738,6 +741,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			entry.view.ChangedFrom = &was
 		}
 		entry.view.ApprovalId = parked.ApprovalId
+		entry.approvalIds = threadApprovalIds(entry.approvalIds, []Id{parked.ApprovalId})
+		filed := entry.threadId != (Id{})
 		entry.view.WaitingOn = waitingOn
 		entry.view.Need, entry.view.NeedOf = parked.need()
 		if !parked.NotAfter.IsZero() && parked.NotAfter.Before(entry.view.Expires) {
@@ -757,6 +762,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) changed what it would do since the person saw it, "+
 			"so it did not run: it waits on a new approval showing what changed, %s.", entry.toolCall.Id, entry.toolCall.Name,
 			view.WaitingOn), nil)
+		if filed {
+			// its Drop takes the new request back too
+			entry.agent.fileParkedThreads(ctx)
+		}
 		return false
 	case err != nil:
 		if !entry.timer.available() {

@@ -63,9 +63,11 @@ func (self *ApprovalInbox) WithdrawRun(runId Id, agentId Id, person bool) error 
 	})
 }
 
-// Takes one request back. See WithdrawRun.
-func (self *ApprovalInbox) Withdraw(approvalId Id, person bool) error {
-	return self.withdrawWhere(person, func(id Id, indexed *approvalIndexed) bool { return id == approvalId })
+// Takes back one request of agentId of runId, none where that agent asked for no such thing. See WithdrawRun.
+func (self *ApprovalInbox) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
+	return self.withdrawWhere(person, func(id Id, indexed *approvalIndexed) bool {
+		return id == approvalId && indexed.runId == runId && indexed.agentId == agentId
+	})
 }
 
 // Withdraws each request that named answers.

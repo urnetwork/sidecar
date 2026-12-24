@@ -958,6 +958,7 @@ message ThreadWhere {
   bool at_risk = 9;                         // a worktree under a temporary folder
   int64 refs_read_ms = 10;                  // the remote-tracking refs' age where the host was not read; 0 where it was
   bytes fingerprint = 11;                   // SHA-256 of uncommitted state, or the problem digest above
+  repeated bytes approval_ids = 12;         // a parked call's requests, the newest last: its Drop takes them back
 }
 
 message ThreadClose {
