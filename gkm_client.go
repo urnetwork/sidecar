@@ -15,6 +15,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -30,6 +31,12 @@ var (
 	// or its drop key has lapsed, and a writer's rotation must come first (§10.5's depositor rule).
 	ErrGkmWait = errors.New("gkm: waiting for a covering generation")
 )
+
+// The end of a call sent as often as its settings allow, none of whose answers came: ErrGkmUnavailable, which other
+// causes give too, and ErrGkmNoAnswer, by which a caller knows that what it sent may go again later.
+func gkmUnanswered(format string, args ...any) error {
+	return fmt.Errorf("%w: %s: %w", ErrGkmUnavailable, fmt.Sprintf(format, args...), ErrGkmNoAnswer)
+}
 
 // The drop key of a repo's newest generation, which a depositor seals to and cannot read back (D-KEYS-8,
 // D-KEYS-17).
