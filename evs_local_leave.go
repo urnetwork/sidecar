@@ -23,6 +23,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 )
 
@@ -97,7 +100,7 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 	}
 	stays := errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || errors.Is(err, ErrEvsLfsObjectsMissing)
 	if !stays && evsGitRefused(err) {
-		damaged, checkErr := self.damaged(ctx)
+		damaged, checkErr := self.damaged(ctx, name, *tip)
 		if checkErr != nil {
 			return errors.Join(err, checkErr)
 		}
@@ -114,17 +117,46 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 	return err
 }
 
-// Whether git finds an object of the bare repository missing or broken. git ends with the same code where the system
-// ended a program of its own, or a file may not be opened just now, as where it cannot read a history, so its refusal
-// is the branch's only where this holds.
-func (self *EvsLocalRepo) damaged(ctx context.Context) (bool, error) {
-	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{
-		Dir: self.BareDir, Args: []string{"fsck", "--no-dangling", "--progress"}, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
-	})
-	if evsGitRefused(err) {
-		return true, nil
+// git fsck ends with a set of what it found, by bit. This one is an object that is missing or does not read, though what
+// it was asked about needs it. The others name an odd commit of a time before git checked them, a pack, a ref or an index
+// of git's own, none of which says that the branch cannot be read, and not every git gives them the same bits.
+const evsGitFsckUnreadable = 2
+
+// The first exit code that is no such set: git gave up, or something else answered in its place.
+const evsGitFsckEnd = 64
+
+// Whether the history of tip, the branch name's, is not whole in the bare repository: git finds an object it needs
+// missing or broken. git ends a fetch with the same code where the system ended a program of its own, or a file may not
+// be opened just now, so its refusal is the branch's only where this holds.
+func (self *EvsLocalRepo) damaged(ctx context.Context, name string, tip EvsGitOid) (bool, error) {
+	// a gc takes packs away while git reads them
+	release, err := self.locks.LockUpkeepShared(ctx)
+	if err != nil {
+		return false, err
 	}
-	return false, err
+	defer release()
+	_, err = self.git.RunWith(ctx, &EvsGitRunArgs{
+		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
+		Args: []string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "fsck", "--no-dangling", "--progress", tip.String()},
+	})
+	if !evsGitRefused(err) {
+		return false, err
+	}
+	if code, _ := EvsGitExitCode(err); evsGitFsckEnd <= code {
+		// as at a tip that does not read, and for want of memory
+		if _, err := self.localRef(ctx, name); err != nil {
+			return false, err
+		}
+		if _, err := self.Git(ctx, "cat-file", "commit", tip.String()); !evsGitRefused(err) {
+			return false, err
+		}
+	} else if code&evsGitFsckUnreadable == 0 {
+		return false, nil
+	}
+	if err := self.openObjectFiles(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Whether this repo's mount has replayed branch to tip.
