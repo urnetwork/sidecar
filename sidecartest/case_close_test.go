@@ -989,6 +989,35 @@ func TestCaseCloseRecordTakesOnlySomeOfAKindOnTheirOwnTime(t *testing.T) {
 	}
 }
 
+// A case that states an approval still has a device's approval of itself come on its own time beside it, by the same
+// device or not, and takes that one for the stated where no other came.
+func TestCaseCloseRecordTellsAStatedEntryFromOneOnItsOwnTime(t *testing.T) {
+	verified := func(ctx context.Context) error { return nil }
+	own := &CaseRecordEntry{Kind: "approval", Key: "by phone", MayKind: "approval of itself", Of: "phone", Verify: verified}
+	other := &CaseRecordEntry{Kind: "approval", Key: "by phone", Verify: verified}
+	for _, check := range []struct {
+		name    string
+		entries []*CaseRecordEntry
+		wants   []string
+	}{
+		{"the stated one alone", []*CaseRecordEntry{other}, nil},
+		{"its own after the stated one", []*CaseRecordEntry{other, own}, nil},
+		{"its own before the stated one", []*CaseRecordEntry{own, other}, nil},
+		{"its own was the stated one", []*CaseRecordEntry{own}, nil},
+		{"two of its own beside the stated one", []*CaseRecordEntry{other, own, own}, []string{"holds [approval by phone, approval by phone], want [approval by phone]"}},
+		{"two that are not its own", []*CaseRecordEntry{other, other}, []string{"holds [approval by phone, approval by phone], want [approval by phone]"}},
+		{"none", nil, []string{"holds [], want [approval by phone]"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckRecord, func(caseClose *CaseClose) {
+			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, nil })
+			record.Holds("approval", "by phone")
+			record.MayHold("approval of itself", "a device approves itself once it is seated")
+			caseClose.TurnOn(CaseCheckRecord)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseRecordHoldsNothingOnlyWhereTheCaseSaysWhy(t *testing.T) {
 	verified := func(ctx context.Context) error { return nil }
 	run := &CaseRecordEntry{Kind: "run", Key: "1", Verify: verified}

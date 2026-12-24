@@ -2882,6 +2882,7 @@ type ImportFields struct {
 	Featured      *FeaturedRef           `protobuf:"bytes,18,opt,name=featured,proto3" json:"featured,omitempty"`
 	Licences      []*ImportLicence       `protobuf:"bytes,19,rep,name=licences,proto3" json:"licences,omitempty"`
 	UpdateOf      string                 `protobuf:"bytes,20,opt,name=update_of,json=updateOf,proto3" json:"update_of,omitempty"`
+	SetupMinutes  uint32                 `protobuf:"varint,21,opt,name=setup_minutes,json=setupMinutes,proto3" json:"setup_minutes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3054,6 +3055,13 @@ func (x *ImportFields) GetUpdateOf() string {
 		return x.UpdateOf
 	}
 	return ""
+}
+
+func (x *ImportFields) GetSetupMinutes() uint32 {
+	if x != nil {
+		return x.SetupMinutes
+	}
+	return 0
 }
 
 type ImportEnv struct {
@@ -10814,7 +10822,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x04role\x18\x02 \x01(\rR\x04role\x12\x18\n" +
 	"\aharness\x18\x03 \x01(\tR\aharness\x12\x19\n" +
 	"\bgrant_id\x18\x04 \x01(\fR\agrantId\x127\n" +
-	"\x06import\x18\x05 \x01(\v2\x1f.urnetwork.sidecar.ImportFieldsR\x06import\"\xea\x04\n" +
+	"\x06import\x18\x05 \x01(\v2\x1f.urnetwork.sidecar.ImportFieldsR\x06import\"\x8f\x05\n" +
 	"\fImportFields\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x16\n" +
@@ -10838,7 +10846,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\fbudget_month\x18\x11 \x01(\x04R\vbudgetMonth\x12:\n" +
 	"\bfeatured\x18\x12 \x01(\v2\x1e.urnetwork.sidecar.FeaturedRefR\bfeatured\x12<\n" +
 	"\blicences\x18\x13 \x03(\v2 .urnetwork.sidecar.ImportLicenceR\blicences\x12\x1b\n" +
-	"\tupdate_of\x18\x14 \x01(\tR\bupdateOf\"5\n" +
+	"\tupdate_of\x18\x14 \x01(\tR\bupdateOf\x12#\n" +
+	"\rsetup_minutes\x18\x15 \x01(\rR\fsetupMinutes\"5\n" +
 	"\tImportEnv\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"7\n" +

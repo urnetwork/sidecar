@@ -226,6 +226,45 @@ func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
 	}
 }
 
+// What an enclave has set aside is its one open month's rest: nothing without one, and an answer that isn't a list of
+// months, or a refusal, is never read as nothing.
+func TestComputeEnclaveMonthLeft(t *testing.T) {
+	enclave := NewId()
+	open := func(id Id, left int64) string {
+		return fmt.Sprintf(`{"enclave_id":%q,"open":true,"left_nano_usd":%d}`, id, left)
+	}
+	for _, step := range []struct {
+		status int
+		body   string
+		left   int64
+		known  bool
+	}{
+		{status: 200, body: `{"reserves":[` + open(NewId(), 7) + `,` + open(enclave, 9) + `]}`, left: 9, known: true},
+		{status: 200, body: fmt.Sprintf(`{"reserves":[{"enclave_id":%q,"open":false,"left_nano_usd":9}]}`, enclave), known: true},
+		{status: 200, body: `{"reserves":[]}`, known: true},
+		{status: 200, body: `{"reserves":[` + open(enclave, -9) + `]}`},
+		{status: 200, body: `{}`},
+		{status: 403, body: `{"error":{"code":"role_required"}}`},
+	} {
+		transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+			"GET /compute/reserve": func(request *http.Request, body []byte) (int, string) {
+				if got := request.URL.Query().Get("enclave_id"); got != enclave.String() {
+					t.Errorf("asked for the month of %q", got)
+				}
+				return step.status, step.body
+			},
+		})
+		client, _, _ := newTestRecentComputeClient(t, transport)
+		if left, err := client.EnclaveMonthLeft(t.Context(), enclave); left != step.left || (err == nil) != step.known {
+			t.Errorf("%d %s: %d, %v", step.status, step.body, left, err)
+		}
+	}
+	client, _, _ := newTestRecentComputeClient(t, testComputeApi(nil))
+	if _, err := client.EnclaveMonthLeft(t.Context(), Id{}); err == nil {
+		t.Error("asked for no enclave's month")
+	}
+}
+
 // The client's actual wire paths, including a new catalog field kept for
 // the CLI and SDK, the storage reserve, expiry and the crypto amount.
 func TestComputePlanClientWire(t *testing.T) {

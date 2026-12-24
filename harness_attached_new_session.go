@@ -830,8 +830,22 @@ func (self *AttachedHarnessHost) sealWithLock(ctx context.Context, row *attached
 		return
 	}
 	card, _, err := held.latest(ctx, vault)
-	if err != nil && !errors.Is(err, errAttachedStale) {
-		return
+	if !errors.Is(err, errAttachedStale) {
+		held.staleAt = time.Time{}
+		if err != nil {
+			return
+		}
+	} else {
+		// A read the store left halfway does not verify either, since the cards that
+		// vouch for the senders are read beside the thread. Only one that stays so is
+		// given up.
+		now := self.clock.Now()
+		if held.staleAt.IsZero() {
+			held.staleAt = now
+		}
+		if now.Before(held.staleAt.Add(vault.agents.settings.Attached.WatchTimeout)) {
+			return
+		}
 	}
 	if err == nil && !card.finished() {
 		if !self.holdsRegistration(ctx, vault, row) {

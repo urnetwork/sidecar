@@ -293,23 +293,29 @@ func (self *EvsVerifier) vouchMovedStatements(ctx context.Context, boundary *Evs
 // Proves that chain is boundary's history's C at version, the end of a walk that stopped below the boundary: the
 // kept chain there, or the log folded on from it to the next kept one.
 func (self *EvsVerifier) vouchMovedChain(ctx context.Context, boundary *EvsMovedBoundary, version uint64, chain [sha256.Size]byte) error {
+	holds, err := self.movedChainHolds(ctx, boundary, version, chain)
+	if err != nil || holds {
+		return err
+	}
+	self.client.alarm(boundary.RepoId, boundary.RefId, SidecarEvsAlarmTamper, "", nil)
+	return fmt.Errorf("%w: a walk below the EvsMoved that its history does not hold", ErrEvsChainBroken)
+}
+
+// Whether chain is boundary's history's C at version, for one who asks and has not taken the walk for that history.
+func (self *EvsVerifier) movedChainHolds(ctx context.Context, boundary *EvsMovedBoundary, version uint64, chain [sha256.Size]byte) (bool, error) {
 	if boundary == nil || boundary.Version < version {
-		return fmt.Errorf("%w: a walk no EvsMoved vouches for", ErrEvsStatementRefused)
+		return false, fmt.Errorf("%w: a walk no EvsMoved vouches for", ErrEvsStatementRefused)
 	}
 	stride, chains, err := self.movedChains(ctx, boundary)
 	if err != nil {
-		return err
+		return false, err
 	}
 	through := version
 	if _, kept := chains[version]; !kept {
 		through = min((version/stride+1)*stride, boundary.Version)
 		if chain, err = self.foldMoved(ctx, boundary.RepoId, boundary.RefId, version, chain, through, nil); err != nil {
-			return err
+			return false, err
 		}
 	}
-	if chain != chains[through] {
-		self.client.alarm(boundary.RepoId, boundary.RefId, SidecarEvsAlarmTamper, "", nil)
-		return fmt.Errorf("%w: a walk below the EvsMoved that its history does not hold", ErrEvsChainBroken)
-	}
-	return nil
+	return chain == chains[through], nil
 }

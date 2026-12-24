@@ -173,6 +173,11 @@ func TestProgramImportUpdateHosts(t *testing.T) {
 	if err != nil || !same.Items["setup"] || !slices.Contains(same.SetupHosts, added) {
 		t.Fatalf("an unchanged setup lost its host: %v %v", same.SetupHosts, err)
 	}
+	slow := kept.After.Reference.clone()
+	slow.Fields.SetupMinutes = 45
+	if same, err := checkout.updateOptions(t.Context(), slow, host.files, host, nil); err != nil || same.SetupMinutes != 45 {
+		t.Fatalf("an update gave its setup %d minutes: %v", same.SetupMinutes, err)
+	}
 	off := kept.After.Reference.clone()
 	off.Fields.On = slices.DeleteFunc(off.Fields.On, func(item string) bool { return item == "setup" })
 	if closed, err := checkout.updateOptions(t.Context(), off, host.files, host, nil); err != nil || closed.SetupHosts != nil {

@@ -201,7 +201,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		"1 name string", "2 role uint32", "3 harness string", "4 grant_id bytes", "5 import ImportFields",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "ImportFields", 1, protowire.MaxValidNumber, []string{
-		"1 source string", "2 ref string", "3 commit string", "4 tree_sha256 bytes", "5 formats repeated string", "6 harness string", "7 model string", "8 size string", "9 setup_hosts repeated string", "10 egress string", "11 runtime_hosts repeated string", "12 env repeated ImportEnv", "13 repo string", "14 on repeated string", "15 off repeated string", "16 idle_stop uint32", "17 budget_month uint64", "18 featured FeaturedRef", "19 licences repeated ImportLicence", "20 update_of string",
+		"1 source string", "2 ref string", "3 commit string", "4 tree_sha256 bytes", "5 formats repeated string", "6 harness string", "7 model string", "8 size string", "9 setup_hosts repeated string", "10 egress string", "11 runtime_hosts repeated string", "12 env repeated ImportEnv", "13 repo string", "14 on repeated string", "15 off repeated string", "16 idle_stop uint32", "17 budget_month uint64", "18 featured FeaturedRef", "19 licences repeated ImportLicence", "20 update_of string", "21 setup_minutes uint32",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "ImportEnv", 1, protowire.MaxValidNumber, []string{"1 name string", "2 value string"})
 	testComputeMessageFields(t, testRecordProtoPath, "ImportLicence", 1, protowire.MaxValidNumber, []string{"1 path string", "2 spdx string"})

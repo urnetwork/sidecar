@@ -70,16 +70,23 @@ func runUrEnclaveKeeper(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if review.CommitmentKnown {
 		commitment = sidecar.EnclavePriceText(uint64(review.CommitmentNanoUsd))
 	}
+	month := ""
+	if 0 < review.MonthNanoUsd {
+		month = fmt.Sprintf("A month costs %s. ", sidecar.EnclavePriceText(uint64(review.MonthNanoUsd)))
+	}
 	future := "pay as you go"
 	if review.ReserveDefault {
 		future = "reserve 30 days"
 	}
-	description := fmt.Sprintf("%s (%s, %s, incarnation %d). Keeper %s to %s. %s Existing commitment %s, unchanged. Next start defaults to %s. No machine starts now.",
+	description := fmt.Sprintf("%s (%s, %s, incarnation %d). Keeper %s to %s. %s %sExisting commitment %s, unchanged. Next start defaults to %s. No machine starts now.",
 		sidecar.HarnessSanitizeLine(name), id, sidecar.HarnessSanitizeLine(review.Role), review.Incarnation,
-		sidecar.HarnessSanitizeLine(review.Current), sidecar.HarnessSanitizeLine(choice), sidecar.HarnessSanitizeLine(review.Terms), commitment, future)
+		sidecar.HarnessSanitizeLine(review.Current), sidecar.HarnessSanitizeLine(choice), sidecar.HarnessSanitizeLine(review.Terms), month, commitment, future)
 	if !review.Eligible {
 		cli.printf("%s\n", description)
-		return sidecar.ErrEnclaveKeeperUnavailable
+		if review.Refusal == "" {
+			return sidecar.ErrEnclaveKeeperUnavailable
+		}
+		return fmt.Errorf("%w. %s", sidecar.ErrEnclaveKeeperUnavailable, sidecar.HarnessSanitizeLine(review.Refusal))
 	}
 	confirmed, err := confirmOnTty(cli, description+" Save this keeper setting?")
 	if err != nil {
