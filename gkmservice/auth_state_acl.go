@@ -25,12 +25,12 @@
 // member reads, so gkm and the members apply one rule to one state.
 //
 // Every doubt answers GkmAuthUnknown, which gkm answers 503: a network the cache holds nothing of or holds with
-// nothing loaded, no gate, and a state whose holders cannot be computed. Only a loaded state allows or denies. A
-// network with no loaded state is asked for at each request's standing check, the first a guard makes: that starts
-// the load of one the cache had not heard of, and of one whose first load failed or whose state the cache's byte
-// budget evicted, which no event or poll would load again; while a load runs it costs one more, of nothing new, and
-// a source that keeps failing is read once a FailureBackoff. CheckRevocation with no rev/ reader is an error that is
-// not ErrGkmTokenRevoked, 503.
+// nothing loaded, a refusal by a state older than the token's proj_v, no gate, and a state whose holders cannot be
+// computed. Only a loaded state allows or denies. A network with no loaded state is asked for at each request's
+// standing check, the first a guard makes: that starts the load of one the cache had not heard of, and of one whose
+// first load failed or whose state the cache's byte budget evicted, which no event or poll would load again; while a
+// load runs it costs one more, of nothing new, and a source that keeps failing is read once a FailureBackoff.
+// CheckRevocation with no rev/ reader is an error that is not ErrGkmTokenRevoked, 503.
 //
 // Safe for concurrent use. CheckRevocation does I/O under ctx; the rest answer from memory. HonorScope and Reads
 // allocate nothing on a loaded network; the lists and the holder answers walk the network's sidecars, on routes that
@@ -135,7 +135,7 @@ func (self *AclGkmAuthState) Sidecar(principal *sidecar.Principal, sidecarId sid
 	}
 	standing := sidecar.GkmSidecarStandingAt(snapshot.Config, sidecarId, self.clock.Now())
 	if standing == nil {
-		return nil, GkmAuthDenied
+		return nil, self.refusal(principal, snapshot)
 	}
 	return &GkmSidecarFacts{
 		IdentityPublicKey:    standing.IdentityPublicKey,
@@ -160,7 +160,25 @@ func (self *AclGkmAuthState) HonorScope(principal *sidecar.Principal, repoId sid
 	if principal.SidecarId == nil {
 		return self.honorApiDeposit(principal, repoId, rights)
 	}
-	return gkmAclScopeAnswer(self.gate.HonorScope(sidecar.Id(principal.NetworkId), sidecar.Id(*principal.SidecarId), repoId, rights, sidecar.AclTokenAudienceGkm, now))
+	networkId := sidecar.Id(principal.NetworkId)
+	// read before the gate is asked, so a refusal of a state that arrives between the two is only asked again
+	snapshot, _ := self.gate.State(networkId)
+	answer := gkmAclScopeAnswer(self.gate.HonorScope(networkId, sidecar.Id(*principal.SidecarId), repoId, rights, sidecar.AclTokenAudienceGkm, now))
+	if answer == GkmAuthDenied && snapshot != nil {
+		return self.refusal(principal, snapshot)
+	}
+	return answer
+}
+
+// What snapshot's refusal of the token says: Denied, or Unknown where the state is behind the one the token was scoped
+// from, whose load it asks for: a device admitted or a repo created a moment ago may reach a gkm that has not heard of
+// it yet.
+func (self *AclGkmAuthState) refusal(principal *sidecar.Principal, snapshot *sidecar.AclGateSnapshot) GkmAuthAnswer {
+	if !snapshot.Behind(principal) {
+		return GkmAuthDenied
+	}
+	self.gate.Changed(sidecar.Id(principal.NetworkId))
+	return GkmAuthUnknown
 }
 
 // HonorScope for a token naming no sidecar, which the guard passes only as api's own deposit token at the drop-key
