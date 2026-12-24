@@ -13,6 +13,11 @@
 //	                                   removes an approved recipient, asked on /dev/tty (cmd_mail_recipients.go)
 //	ur mail place [--network=<net>]    where this device's mail is on a Community network: its own store, the
 //	                                   receiver it is paired with, or a receiver it is not (cmd_mail_place.go)
+//	ur mail address add, ls, rm        the network's addresses; add turns mail on first (cmd_mail_address.go)
+//	ur mail ls, unread, read, search   a mailbox's or category's messages (cmd_mail_read.go)
+//	ur mail send, reply                writes one (cmd_mail_write.go)
+//	ur mail delete, block, blocked, unblock
+//	                                   puts messages in Trash, and refuses a sender's mail (cmd_mail_change.go)
 //
 // `ur status` prints a mail line from the same method for each hosted network, and the prompt while it holds. The
 // design names the commands' flags nowhere: --network is this file's, as cli/UI.md records (plan-CORE-cli-ui-missing).
@@ -26,6 +31,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -43,13 +49,27 @@ func init() {
 		name: "mail",
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
-			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]",
-		summary: "turn mail on for the network, check its records, show its status, make its IMAP credential, remove an approved recipient, review placement or manage mailbox indexing",
-		run:     runUrMail,
+			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
+			urMailAddressUsage + "\n" + urMailMessagesUsage,
+		examples: urMailExamples,
+		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
+		run:      runUrMail,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailMethods)
 	urStatusSections = append(urStatusSections, printUrStatusMail)
 }
+
+// ur mail --help's examples. <id> is what ls and search show first on each line.
+const urMailExamples = "  ur mail address add bo                          make the address bo, and turn mail on\n" +
+	"  ur mail ls                                      the newest messages, each with its id\n" +
+	"  ur mail read <id>                               one message\n" +
+	"  ur mail search \"invoice march\"                 recent messages with these words; --older for all\n" +
+	"  ur mail send --to=ada@example.com --subject=Hi  write a message and send it after a yes\n" +
+	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
+	"  ur mail block <id>                              refuse mail from this message's sender\n" +
+	"  ur mail delete <id>                             put a message in Trash; --undo takes it out\n" +
+	"  ur mail address rm bo                           remove the address bo\n" +
+	"  ur mail status                                  whether mail arrives and goes out, and why not"
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
@@ -92,20 +112,22 @@ type urMailEnableReply struct {
 // mail.status's reply: the status, ids and flags only. Receiving to Problem are this device's receiver; Sender is its
 // sender, nil from a daemon that says nothing of one, whose status then prints no sender line.
 type urMailStatusReply struct {
-	Enabled          bool               `json:"enabled"`
-	NetworkKnown     bool               `json:"network_known"`
-	StorageFull      bool               `json:"storage_full,omitempty"`
-	Spent            bool               `json:"spent,omitempty"`
-	DirectMx         bool               `json:"direct_mx,omitempty"`
-	Receiving        bool               `json:"receiving"`
-	Listening        bool               `json:"listening"`
-	Serving          bool               `json:"serving"`
-	ApprovalId       *sidecar.Id        `json:"approval_id,omitempty"`
-	Problem          string             `json:"problem,omitempty"`
-	Sender           *urMailSenderReply `json:"sender,omitempty"`
-	MailIndexer      bool               `json:"mail_indexer"`
-	MailIndexerKnown bool               `json:"mail_indexer_known"`
-	Prompt           string             `json:"prompt,omitempty"`
+	Enabled      bool               `json:"enabled"`
+	NetworkKnown bool               `json:"network_known"`
+	StorageFull  bool               `json:"storage_full,omitempty"`
+	Spent        bool               `json:"spent,omitempty"`
+	DirectMx     bool               `json:"direct_mx,omitempty"`
+	Receiving    bool               `json:"receiving"`
+	Listening    bool               `json:"listening"`
+	Serving      bool               `json:"serving"`
+	ApprovalId   *sidecar.Id        `json:"approval_id,omitempty"`
+	Problem      string             `json:"problem,omitempty"`
+	Sender       *urMailSenderReply `json:"sender,omitempty"`
+	// Whether the network may mail the internet: nil where its standing could not be read.
+	Internet         *urMailInternetReply `json:"internet,omitempty"`
+	MailIndexer      bool                 `json:"mail_indexer"`
+	MailIndexerKnown bool                 `json:"mail_indexer_known"`
+	Prompt           string               `json:"prompt,omitempty"`
 }
 
 // mail.status's sender part (sidecar.MailClientSenderStatus): whether this device's sender runs, and why not where it
@@ -113,6 +135,53 @@ type urMailStatusReply struct {
 type urMailSenderReply struct {
 	Running bool   `json:"running"`
 	Problem string `json:"problem,omitempty"`
+}
+
+// Whether the network may mail the internet (§14.7, §21.7).
+type urMailInternetReply struct {
+	Allowed  bool                  `json:"allowed"`
+	Standing sidecar.AbuseStanding `json:"standing"`
+	// The person's account has a payment, or a verified email address or phone number.
+	Verified bool `json:"verified"`
+	// When it may, in milliseconds since the epoch, where time alone is in the way and the api says so.
+	StartTimeMillis int64 `json:"start_time_ms,omitempty"`
+}
+
+// What standing lets the network mail, at now.
+func urMailInternetReplyOf(standing *sidecar.AbuseStatus, now time.Time) *urMailInternetReply {
+	if standing == nil {
+		return nil
+	}
+	reply := &urMailInternetReply{Standing: standing.Standing, Verified: standing.Verified}
+	if now.UnixMilli() < standing.InternetMailTimeMs {
+		reply.StartTimeMillis = standing.InternetMailTimeMs
+	}
+	switch standing.Standing {
+	case sidecar.AbuseStandingStandard, sidecar.AbuseStandingTrusted, sidecar.AbuseStandingRestricted:
+		reply.Allowed = standing.Verified && reply.StartTimeMillis == 0
+	}
+	return reply
+}
+
+// When the network can mail the internet, in one sentence, "" where it can now.
+func urMailInternetWords(reply *urMailInternetReply) string {
+	const (
+		subject = "mail to addresses outside the network "
+		verify  = "once your account has a verified email address or phone number, or a payment"
+	)
+	switch {
+	case reply == nil || reply.Allowed:
+		return ""
+	case reply.StartTimeMillis != 0 && !reply.Verified:
+		return subject + "can go out from " + urMailTime(uint64(reply.StartTimeMillis)) + ", " + verify
+	case reply.StartTimeMillis != 0:
+		return subject + "can go out from " + urMailTime(uint64(reply.StartTimeMillis))
+	case !reply.Verified:
+		return subject + "can go out " + verify
+	case reply.Standing == sidecar.AbuseStandingProbation:
+		return subject + "can go out once the network is 7 days old and its mail has been on for 24 hours"
+	}
+	return subject + "is stopped"
 }
 
 // The reply of status.
@@ -126,6 +195,7 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		Problem:          status.Receiver.Problem,
 		Sender:           &urMailSenderReply{Running: status.Sender.Running, Problem: status.Sender.Problem},
 		MailIndexer:      status.MailIndexer,
+		Internet:         urMailInternetReplyOf(status.Standing, time.Now()),
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
 	}
@@ -145,8 +215,18 @@ func (self *urDaemonNetwork) startMail() {
 	}
 }
 
+// The settings each network's mail starts on, nil for the defaults. No release sets it; a test's build of ur does, since
+// its DNS isn't the internet's.
+var urMailSettings func() *sidecar.MailSettings
+
 // Attaches mail to the existing network at startup or to a newly enrolled or paired network.
 func startUrHostedMail(running *sidecar.Sidecar) {
+	if urMailSettings != nil {
+		if _, err := running.MailWith(urMailSettings()); err != nil {
+			fmt.Fprintf(os.Stderr, "ur: a network's mail did not start: %v\n", err)
+			return
+		}
+	}
 	if _, err := running.StartMail(); err != nil {
 		fmt.Fprintf(os.Stderr, "ur: a network's mail did not start: %v\n", err)
 	}
@@ -202,7 +282,28 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
+// Runs a mail command and says what it means for mail that no ur was running to take it, or that none could be started.
 func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.daemonStarted = func() {
+		fmt.Fprintf(cli.stderr, "ur wasn't running on this computer, so it was started. Mail sent meanwhile arrives when its senders try again.\n")
+	}
+	defer func() { cli.daemonStarted = nil }()
+	err := runUrMailCommand(ctx, cli, options)
+	var noDaemon *urNoDaemonError
+	if errors.As(err, &noDaemon) {
+		return fmt.Errorf("ur isn't running on this computer, so no mail arrives here. Senders try again later. %w", err)
+	}
+	return err
+}
+
+func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	// before the messages' own ls
+	if options["address"] == true {
+		return runUrMailAddress(ctx, cli, options)
+	}
+	if ran, err := runUrMailMessages(ctx, cli, options); ran {
+		return err
+	}
 	network := urOptionString(options, "--network")
 	switch {
 	case options["records"] == true:
@@ -232,7 +333,7 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes enable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, enable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
 // The status as a person reads it.
@@ -281,6 +382,9 @@ func formatUrMailStatus(reply *urMailStatusReply) []string {
 			sender += ": " + reply.Sender.Problem
 		}
 		lines = append(lines, "sender:     "+sender)
+	}
+	if words := urMailInternetWords(reply.Internet); words != "" {
+		lines = append(lines, "internet:   "+words)
 	}
 	if reply.Prompt != "" {
 		lines = append(lines, "note:       "+reply.Prompt)
