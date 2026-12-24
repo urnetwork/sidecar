@@ -148,6 +148,8 @@ type testUrAdminMembersTarget struct {
 	signs   []sidecar.Id
 	loses   []bool
 	pending bool
+	// what looking for the member answers, nil for plan
+	planErr error
 	// the invites it made the links of, and what making one answers
 	issues   []*sidecar.MemberInviteIssue
 	issueErr error
@@ -162,6 +164,9 @@ func (self *testUrAdminMembersTarget) issueMemberInvite(issue *sidecar.MemberInv
 }
 
 func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+	if self.planErr != nil {
+		return nil, self.planErr
+	}
 	plan := *self.plan
 	plan.MemberId = memberId
 	return &plan, nil
@@ -243,6 +248,46 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", memberId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "its post goes again") {
 		t.Fatalf("a pending MemberRevoke: exit %d: %s", code, stdout.String())
+	}
+}
+
+// A member the verified log does not hold, as an invited one no admin device admitted yet: a yes runs the server's denial,
+// which is the whole removal, and nothing is signed. One the server does not hold either is refused in its words, and a
+// plan that can't be read for any other cause asks the server for nothing.
+func TestAdminMembersRemoveOfOneTheLogDoesNotHoldDeniesAlone(t *testing.T) {
+	target := &testUrAdminMembersTarget{planErr: sidecar.ErrMemberPlanNoMember}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	answer := `{"member_id":"x","signature_owed":true,"deactivated_client_count":1}`
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return answer })
+	remove := []string{"ur", "admin", "members", "remove", sidecar.NewId().String()}
+	says := func(line string) *testTty {
+		tty := &testTty{lines: []string{line}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		return tty
+	}
+
+	says("n")
+	if code := cli.main(context.Background(), remove); code != urExitOk || len(*runs) != 0 {
+		t.Fatalf("a no: exit %d, %d runs: %s", code, len(*runs), stderr.String())
+	}
+	tty := says("yes")
+	if code := cli.main(context.Background(), remove); code != urExitOk || len(*runs) != 1 || (*runs)[0].command.Path != "/network/member-remove" {
+		t.Fatalf("a yes: exit %d, %d runs: %s", code, len(*runs), stderr.String())
+	}
+	if !strings.Contains(tty.written.String(), "nothing is signed") || !strings.Contains(stdout.String(), "1 client(s) deactivated") {
+		t.Errorf("the removal reads:\n%s\n%s", tty.written.String(), stdout.String())
+	}
+
+	answer = `{"error":{"message":"` + urAdminNoSuchMember + `"}}`
+	says("yes")
+	if code := cli.main(context.Background(), remove); code == urExitOk || !strings.Contains(stderr.String(), urAdminNoSuchMember) {
+		t.Errorf("a member nobody holds: exit %d: %s", code, stderr.String())
+	}
+	target.planErr = sidecar.ErrMemberPlanNoState
+	says("yes")
+	if code := cli.main(context.Background(), remove); code == urExitOk || len(*runs) != 2 || len(target.signs) != 0 {
+		t.Errorf("with no verified log: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
 	}
 }
 

@@ -582,7 +582,9 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 	return lines
 }
 
-// ur admin members remove: the plan on the terminal; on a yes, the server's denial, then the MemberRevoke.
+// ur admin members remove: the plan on the terminal; on a yes, the server's denial, then the MemberRevoke. A member the
+// verified log does not hold, as an invited one no admin device admitted yet, has no plan and no MemberRevoke: the denial
+// is the whole removal.
 func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	text, _ := options.String("<member_id>")
 	memberId, err := sidecar.ParseId(text)
@@ -591,14 +593,22 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	}
 	params := &urMemberRevokeParams{MemberId: memberId}
 	plan := &urMemberRevokePlanReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan); err != nil {
+	err = cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan)
+	// the daemon's refusal carries the core's error as its words alone
+	rpcErr := &sidecar.DaemonRpcError{}
+	unlogged := errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrMemberPlanNoMember.Error()
+	if err != nil && !unlogged {
 		return err
+	}
+	lines := urMemberRevokePlanLines(plan)
+	if unlogged {
+		lines = []string{fmt.Sprintf("remove member %s: the team's log holds nothing of them, so no device is revoked and nothing is signed; the server ends what it gave them", memberId)}
 	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	for _, line := range urMemberRevokePlanLines(plan) {
+	for _, line := range lines {
 		fmt.Fprintln(tty, line)
 	}
 	tty.Close()
@@ -634,7 +644,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	err = urAdminRun(ctx, cli, options, command, denied)
 	refusal := &urAdminRefusal{}
 	switch {
-	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember:
+	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember && !unlogged:
 		// denied already, by an earlier removal or SCIM's active=false: the signature is what is owed
 		cli.printf("the server had denied member %s already\n", memberId)
 	case err != nil:
@@ -650,6 +660,9 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		if denied.BundleStillAdmits {
 			cli.printf("%s\n", urAdminMemberRemoveBundleNote)
 		}
+	}
+	if unlogged {
+		return nil
 	}
 	act := &urMemberRevokeActReply{}
 	if err := cli.callDaemon(ctx, urMethodAdminMemberAct, params, true, act); err != nil {
