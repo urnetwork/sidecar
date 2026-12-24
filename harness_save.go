@@ -20,6 +20,9 @@
 //	bound     the ceremony ends with the owner the save writes through, and the write's own checks follow it: the
 //	          identity, the config pin and the follower, before and after the signature and at each send
 //
+// An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
+// though no agent follows it.
+//
 // An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
 // asks the person (SetHarnessSavePresence).
 
@@ -57,6 +60,8 @@ const (
 	HarnessSaveModels HarnessSave = "models"
 	// What a provider sees, accepted for every later run.
 	HarnessSaveDisclosure HarnessSave = "disclosure"
+	// The rule that opens a blocked endpoint, added to the network's policy.
+	HarnessSaveAccessRule HarnessSave = "access_rule"
 
 	// The one approvals setting. A browser only turns it to ask, which takes no presence.
 	harnessSaveApprovals HarnessSave = "approvals"
