@@ -167,6 +167,9 @@ func aclAllowRule(rule *aclRule) AclDecision {
 	return AclDecision{Allowed: true, Reason: AclReasonRule, Rule: rule.row}
 }
 
+// The receiver socket of a network's mail, and the prefix of a Team scope's (§9.4: smtp/25/mx.<scope>).
+const aclMailReceiverName = "smtp/25/mx"
+
 // One socket as a check names it: an application socket by §9.4's token path, t_1 || ... || t_n, or a
 // tls/ or smtp/ name in clear. Exactly one is set.
 type AclSocketName struct {

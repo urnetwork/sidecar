@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && !ios && !android && !sdk_mobile_bind && !windows
 
 // An agent's one sign-in (daemon_first_sign_in.go; owner decision 1173): the empty machine that may have it, everything
 // that makes a machine not empty, and a key that would make a lasting device, whatever the call says.
