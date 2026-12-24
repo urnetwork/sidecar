@@ -14,7 +14,9 @@
 //	          itself, a mentor, a favorite, or a default made lower. Another text always asks, also an empty one: the
 //	          instructions and a remembered text can hold limits that the person set for their agents, and without them
 //	          an agent does more. So does a reviewer taken away, whose results then go out unread
-//	once      a save that lost a race to another write is applied again with the same content, under the same approval
+//	once      a save that lost a race to another write is applied again with the same content, under the same approval.
+//	          Any other save asks again, also for the same content: the question holds random bytes made here for it alone,
+//	          so whoever runs the page can't use an answer again, to bring back older instructions say
 //	bound     the ceremony ends with the owner the save writes through, and the write's own checks follow it: the
 //	          identity, the config pin and the follower, before and after the signature and at each send
 //
@@ -25,9 +27,11 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -85,7 +89,12 @@ func harnessSaveProvider(id string) string {
 const (
 	harnessSavePurpose = "harness-save"
 	harnessSaveVersion = 1
+	// How long a question waits for its answer.
+	harnessSaveWait = 2 * time.Minute
 )
+
+// Random bytes of one question, which no other question's answer is over.
+type harnessSaveNonce [16]byte
 
 // One save: what it is, and whether it needs the person's presence over the value it replaces, which one that doesn't
 // say always does.
@@ -146,6 +155,12 @@ func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
 
 // Has a live presence key of this device's member confirm the save's bytes. ErrSidecarActPresence for everything else.
 func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, saving *harnessSaving) error {
+	saveCtx := ctx
+	ctx, cancel := context.WithCancel(saveCtx)
+	defer cancel()
+	// forgotten as this returns, whatever the answer
+	var nonce harnessSaveNonce
+	rand.Read(nonce[:])
 	var check SidecarPresenceCheck
 	if presence := self.savePresence.Load(); presence != nil {
 		check = (*presence)(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts})
@@ -154,19 +169,27 @@ func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, s
 	if err != nil {
 		return err
 	}
+	stop := self.clock.AfterFunc(harnessSaveWait, cancel)
+	defer stop()
 	if _, err := self.presenceCountersignature(harnessSavePurpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
-		harnessSaveBody(identity.NetworkId, own.MemberId, vaultId, saving), check,
+		harnessSaveBody(nonce, identity.NetworkId, own.MemberId, vaultId, saving), check,
 		approverPresenceKey(authority, identity, own)); err != nil {
 		return err
 	}
-	// an answer can overtake the end of what it was asked for
-	return ctx.Err()
+	// an answer can overtake the end of what it was asked for, and of its time
+	if err := saveCtx.Err(); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: the answer came too late", ErrSidecarActPresence)
+	}
+	return nil
 }
 
-// The version, the network, the member and the vault, each fixed in size, then the save's name after its size, then the
-// content.
-func harnessSaveBody(networkId, memberId, vaultId Id, saving *harnessSaving) []byte {
-	body := []byte{harnessSaveVersion}
+// The version, the question's own bytes, the network, the member and the vault, each fixed in size, then the save's name
+// after its size, then the content.
+func harnessSaveBody(nonce harnessSaveNonce, networkId, memberId, vaultId Id, saving *harnessSaving) []byte {
+	body := append([]byte{harnessSaveVersion}, nonce[:]...)
 	body = append(body, networkId.Bytes()...)
 	body = append(body, memberId.Bytes()...)
 	body = append(body, vaultId.Bytes()...)
