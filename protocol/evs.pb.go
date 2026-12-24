@@ -6011,7 +6011,8 @@ type EvsListedObject struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	ByteCount     uint64                 `protobuf:"varint,2,opt,name=byte_count,json=byteCount,proto3" json:"byte_count,omitempty"`
-	Sha256        []byte                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"` // SHA-256 of its bytes as served
+	Sha256        []byte                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`                           // SHA-256 of its bytes as served
+	EntryState    string                 `protobuf:"bytes,4,opt,name=entry_state,json=entryState,proto3" json:"entry_state,omitempty"` // an idx/ entry's state while its head lists path-epoch sources, as its object
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6065,6 +6066,13 @@ func (x *EvsListedObject) GetSha256() []byte {
 		return x.Sha256
 	}
 	return nil
+}
+
+func (x *EvsListedObject) GetEntryState() string {
+	if x != nil {
+		return x.EntryState
+	}
+	return ""
 }
 
 type EvsMoveRequest struct {
@@ -9185,12 +9193,14 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x05moved\x18\b \x01(\fR\x05moved\"e\n" +
 	"\x0fEvsObjectsReply\x12<\n" +
 	"\aobjects\x18\x01 \x03(\v2\".urnetwork.sidecar.EvsListedObjectR\aobjects\x12\x14\n" +
-	"\x05after\x18\x02 \x01(\tR\x05after\"Z\n" +
+	"\x05after\x18\x02 \x01(\tR\x05after\"{\n" +
 	"\x0fEvsListedObject\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1d\n" +
 	"\n" +
 	"byte_count\x18\x02 \x01(\x04R\tbyteCount\x12\x16\n" +
-	"\x06sha256\x18\x03 \x01(\fR\x06sha256\"\xa0\x01\n" +
+	"\x06sha256\x18\x03 \x01(\fR\x06sha256\x12\x1f\n" +
+	"\ventry_state\x18\x04 \x01(\tR\n" +
+	"entryState\"\xa0\x01\n" +
 	"\x0eEvsMoveRequest\x12!\n" +
 	"\fmigration_id\x18\x01 \x01(\fR\vmigrationId\x12/\n" +
 	"\x02to\x18\x02 \x01(\x0e2\x1f.urnetwork.sidecar.EvsRepoStateR\x02to\x12:\n" +

@@ -68,7 +68,7 @@ var testStorageEvsFields = map[protoreflect.Name][]string{
 		"6 part_number uint32", "7 part_places repeated EvsPlace", "8 moved bytes",
 	},
 	"EvsObjectsReply":      {"1 objects repeated EvsListedObject", "2 after string"},
-	"EvsListedObject":      {"1 key string", "2 byte_count uint64", "3 sha256 bytes"},
+	"EvsListedObject":      {"1 key string", "2 byte_count uint64", "3 sha256 bytes", "4 entry_state string"},
 	"EvsMoveRequest":       {"1 migration_id bytes", "2 to EvsRepoState", "3 moved_to EvsStoreMode"},
 	"EvsStoreObjectsReply": {"1 objects repeated EvsListedObject", "2 after string"},
 }
@@ -181,6 +181,7 @@ func TestStorageMessagesRoundTrip(t *testing.T) {
 	migrationId := testStorageBytes(0x4d, 16)
 	listed := []*EvsListedObject{
 		{Key: "seg/" + strings.Repeat("ab", 32), ByteCount: 8 * 1024 * 1024, Sha256: testStorageBytes(0x51, 32)},
+		{Key: "idx/" + strings.Repeat("cd", 16) + "/" + strings.Repeat("ef", 16) + "/00000000000000000002.e", ByteCount: 700, Sha256: testStorageBytes(0x53, 32), EntryState: "carried:1"},
 		{Key: "stmt/" + strings.Repeat("cd", 16) + "/00000000000000000007", ByteCount: 900, Sha256: testStorageBytes(0x52, 32)},
 	}
 	messages := []proto.Message{

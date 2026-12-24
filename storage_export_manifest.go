@@ -10,7 +10,9 @@
 //	             any file system and every name one key. Both ids are in their 36-character form
 //	  objects    the object list: one line an object, "<key> <size> <sha256>\n", the key as stored, the size in decimal
 //	             with no leading zero, the SHA-256 in lowercase hex, single spaces, sorted by the key's bytes, each key
-//	             once. A line is read from its end, so a key may hold a space; one holding a line feed is refused
+//	             once. An index entry with a state (EvsEntryStateMetadataKey) has it after the hash, " <state>": the
+//	             one metadata an export carries. A line is read from its end, so a key may hold a space; one holding a
+//	             line feed is refused
 //	  manifest   the Signed EvsStoreManifest (SIGNED_EVS_STORE_MANIFEST, purpose store-export) by the exporting device,
 //	             written last: format 1, network_id, the Genesis's SHA-256, the export id, the time, the log's tip,
 //	             every repo by repo_id with each ref's (version, C_v) by ref_id, and the list's SHA-256 and line count
@@ -18,8 +20,8 @@
 // Every object key holds a '/' and starts with a family, so the top-level objects and manifest collide with no object.
 //
 // Both directions stream: the writer hashes each line as it writes it and the reader as it reads it, holding one line
-// at a time (LineMaxByteCount). An object's metadata and stamp are the holder's, and no part of an export: the list is
-// what the store routes list, and a restore writes each object as a migration's re-seed does (storage_import.go).
+// at a time (LineMaxByteCount). An object's stamp and other metadata are the holder's, and no part of an export: the
+// list is what the store routes list, and a restore writes each object as the list names it (storage_import.go).
 
 package sidecar
 
@@ -72,6 +74,9 @@ type StorageExportSettings struct {
 	LineMaxByteCount int
 	// The longest repo/ or head/ object the manifest's repos are read from: 64 KiB.
 	HeadMaxByteCount int
+	// The longest index entry with a state, which a restore holds whole to write both at once: 512 KiB, §11.8's bound
+	// on an entry.
+	EntryMaxByteCount int
 	// The names a resumed export removes in one pass over its folder: 256.
 	StaleCount int
 	// The pages of another device's store kept while its export reads them (storage_export_remote.go): 8, each of at
@@ -89,6 +94,7 @@ func DefaultStorageExportSettings() *StorageExportSettings {
 		ManifestMaxByteCount: 1024 * 1024,
 		LineMaxByteCount:     2 * 1024,
 		HeadMaxByteCount:     64 * 1024,
+		EntryMaxByteCount:    512 * 1024,
 		StaleCount:           256,
 		RemotePageCount:      8,
 		RemoteObjectTimeout:  10 * time.Minute,
@@ -116,6 +122,9 @@ func storageExportSettingsOrDefault(settings *StorageExportSettings) *StorageExp
 	}
 	if copied.HeadMaxByteCount <= 0 {
 		copied.HeadMaxByteCount = defaults.HeadMaxByteCount
+	}
+	if copied.EntryMaxByteCount <= 0 {
+		copied.EntryMaxByteCount = defaults.EntryMaxByteCount
 	}
 	if copied.StaleCount <= 0 {
 		copied.StaleCount = defaults.StaleCount
@@ -200,13 +209,27 @@ func StorageExportListLine(object *StorageObject) (string, error) {
 	if object.ByteCount < 0 || len(object.Sha256) != sha256.Size {
 		return "", fmt.Errorf("%w: %s has no size or no SHA-256", ErrStorageExportInvalid, object.Key)
 	}
-	return object.Key + " " + strconv.FormatInt(object.ByteCount, 10) + " " + hex.EncodeToString(object.Sha256) + "\n", nil
+	line := object.Key + " " + strconv.FormatInt(object.ByteCount, 10) + " " + hex.EncodeToString(object.Sha256)
+	if object.EntryState != "" {
+		if _, ok := ParseEvsEntryStateValue(object.EntryState); !ok || !strings.HasPrefix(object.Key, storageExportEntryKeyPrefix) {
+			return "", fmt.Errorf("%w: %s has the state %q", ErrStorageExportInvalid, object.Key, object.EntryState)
+		}
+		line += " " + object.EntryState
+	}
+	return line + "\n", nil
 }
 
 // The object a line of the list names, the line without its line feed. One spelling a line: anything else is refused.
 func ParseStorageExportListLine(line string) (*StorageObject, error) {
 	invalid := func(what string) (*StorageObject, error) {
 		return nil, fmt.Errorf("%w: a list line with %s", ErrStorageExportInvalid, what)
+	}
+	entryState := ""
+	if stateAt := strings.LastIndexByte(line, ' '); 0 <= stateAt {
+		// no SHA-256 spells a state, so a line's last field says which it is
+		if _, ok := ParseEvsEntryStateValue(line[stateAt+1:]); ok {
+			line, entryState = line[:stateAt], line[stateAt+1:]
+		}
 	}
 	shaAt := strings.LastIndexByte(line, ' ')
 	if shaAt < 0 {
@@ -228,7 +251,10 @@ func ParseStorageExportListLine(line string) (*StorageObject, error) {
 	if _, err := storageKeyPath(key, DefaultStorageFormatSettings()); err != nil || strings.IndexByte(key, '\n') != -1 || !EvsStoreObjectExportable(key) {
 		return invalid("no object key")
 	}
-	return &StorageObject{Key: key, ByteCount: byteCount, Sha256: objectSha256}, nil
+	if entryState != "" && !strings.HasPrefix(key, storageExportEntryKeyPrefix) {
+		return invalid("a state for an object that is no index entry")
+	}
+	return &StorageObject{Key: key, ByteCount: byteCount, Sha256: objectSha256, EntryState: entryState}, nil
 }
 
 // Writes an export's object list, hashing it as it goes.

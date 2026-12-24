@@ -299,6 +299,16 @@ func awaitStoreHold(t *testing.T, fixture *storeSnapshotFixture) (*sidecar.Stora
 // snapshot, while the store goes on.
 func TestStorageExportReadsAStoreAnotherDeviceHolds(t *testing.T) {
 	fixture := newStoreSnapshotFixture(t, nil)
+	// a removed path's entry in the current epoch, whose state is in its metadata alone
+	removedKey := IndexEntryKey(sidecar.NewId(), sidecar.NewId(), 2, sidecar.EvsTokenPath{{1}})
+	cluster, err := fixture.backend.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cluster.PutIfNoneMatch(fixture.ctx, removedKey, []byte("removed"), &sidecar.BlobPutOptions{Metadata: EvsEntryStateValue{State: EvsEntryStateRemoved}.Metadata()}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.stood[removedKey] = "removed"
 	remote, err := fixture.remote(fixture.device)
 	if err != nil {
 		t.Fatal(err)
@@ -356,6 +366,9 @@ func TestStorageExportReadsAStoreAnotherDeviceHolds(t *testing.T) {
 	defer reader.Close()
 	exported := map[string]string{}
 	if err := reader.Objects(fixture.ctx, func(object *sidecar.StorageObject) error {
+		if want := map[bool]string{true: "removed"}[object.Key == removedKey]; object.EntryState != want {
+			t.Errorf("the export lists %s with the state %q, not %q", object.Key, object.EntryState, want)
+		}
 		body, err := reader.Open(fixture.ctx, object)
 		if err != nil {
 			return err

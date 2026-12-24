@@ -24,10 +24,40 @@ import (
 	"hash"
 	"io"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// The object metadata key an index entry's state rides under while its head lists source epochs (§11.7's epochs row;
+// EVS-FORMAT.md's entry state), read by the store's own service and carried by a store's export.
+const EvsEntryStateMetadataKey = "entry-state"
+
+// The values an entry's state has: carried from a source epoch, new to the current epoch, or removed.
+const (
+	EvsEntryStateCarriedPrefix = "carried:"
+	EvsEntryStateFreshValue    = "fresh"
+	EvsEntryStateRemovedValue  = "removed"
+)
+
+// The source epoch a state's value names, 0 for one that names none, and whether value is a state at all:
+// carried:<epoch, in decimal with no leading zero>, fresh or removed.
+func ParseEvsEntryStateValue(value string) (sourceEpoch uint64, ok bool) {
+	if value == EvsEntryStateFreshValue || value == EvsEntryStateRemovedValue {
+		return 0, true
+	}
+	epochText, ok := strings.CutPrefix(value, EvsEntryStateCarriedPrefix)
+	if !ok {
+		return 0, false
+	}
+	epoch, err := strconv.ParseUint(epochText, 10, 64)
+	if err != nil || epoch == 0 || strconv.FormatUint(epoch, 10) != epochText {
+		return 0, false
+	}
+	return epoch, true
+}
 
 // path_map_sha256 over a map's parts as they are read or built, one part at a time in part order, so neither the copy
 // nor a mapper holds more than one part to hash a map, and a reader that streams each part (AddFrom) holds none.

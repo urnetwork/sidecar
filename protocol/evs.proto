@@ -725,6 +725,9 @@ message EvsListedObject {               // one object of a list route's page
   string key = 1;
   uint64 byte_count = 2;
   bytes sha256 = 3;                     // SHA-256 of its bytes as served
+  string entry_state = 4;               // an idx/ entry's state while its head lists path-epoch sources, as its object
+                                        // metadata holds it; empty: none. In a store snapshot's pages alone, which an
+                                        // export lists it from (11.13.1)
 }
 message EvsMoveRequest {                // POST .../move (11.12's cut row; admin, source); a 200 carries no body
   bytes migration_id = 1;               // the migration repo/ is moving under, or for the cut-over the one it starts
