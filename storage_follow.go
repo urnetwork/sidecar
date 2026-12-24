@@ -65,8 +65,10 @@ type storageFollow struct {
 	// the move as the holder said that it ended, which the wizard shows until the app closes
 	done     *SidecarMigration
 	holderId Id
-	// how long the holder has been asked in vain
+	// the wait before the holder is asked again
 	retry time.Duration
+	// since when it has given no answer, zero after one
+	silentSince time.Time
 }
 
 // This Sidecar's, made at first use.
@@ -303,7 +305,7 @@ func (self *storageFollow) followWithLock(store StorageStoreRef) {
 	}
 	self.store = store.clone()
 	self.behind, self.landed = map[string]bool{}, map[Id]bool{}
-	self.held, self.done, self.retry = nil, nil, 0
+	self.held, self.done, self.retry, self.silentSince = nil, nil, 0, time.Time{}
 	if store.HolderId != nil {
 		self.holderId = *store.HolderId
 	}
@@ -443,8 +445,8 @@ func cloneStorageMigrations(migrations []*SidecarMigration) []*SidecarMigration 
 	return copied
 }
 
-// The move this device followed is over: every call is the hosted store's from here on. done is the move as its holder
-// said that it ended, nil where the hosted store alone showed it.
+// The move this device followed is over: every call is the hosted store's from here on. done is the move as its holder said
+// that it ended, or as the hosted store shows it (landedMove); nil where neither is known.
 func (self *Sidecar) endStoreFollowed(store StorageStoreRef, done *SidecarMigration) {
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		if record.StoreFollowed != nil && StorageStoreRef(*record.StoreFollowed).Equal(store) {
@@ -500,25 +502,62 @@ func (self *Sidecar) followStoreMove(ctx context.Context, least time.Duration, m
 		self.endStoreFollowed(store, nil)
 		return 0, false
 	}
-	if !answered {
+	follow := self.storageFollow()
+	now := self.clock.Now()
+	first, silent := func() (bool, bool) {
+		follow.stateLock.Lock()
+		defer follow.stateLock.Unlock()
+		follow.followWithLock(store)
+		if answered {
+			follow.silentSince = time.Time{}
+			return false, false
+		}
+		first := follow.silentSince.IsZero()
+		if first {
+			follow.silentSince = now
+		}
+		return first, least <= now.Sub(follow.silentSince)
+	}()
+	if silent {
+		// a holder that ends the move is away for a moment between its two listeners, and says itself how it ended
 		over, err := self.followedStoreLanded(askCtx, store)
 		if err != nil && ctx.Err() == nil {
 			self.log.Infof("[storage]whether the store's move is over is not known yet: %s", err)
 		}
 		if over {
-			self.endStoreFollowed(store, nil)
+			self.endStoreFollowed(store, follow.landedMove(store))
 			return 0, false
 		}
 	}
-	follow := self.storageFollow()
 	follow.stateLock.Lock()
 	defer follow.stateLock.Unlock()
-	if answered {
+	if answered || first {
 		follow.retry = least
 	} else {
 		follow.retry = min(max(2*follow.retry, least), most)
 	}
 	return follow.retry, true
+}
+
+// The move of store as its holder last listed it, over now that the hosted store holds every repo; nil where none was listed.
+func (self *storageFollow) landedMove(store StorageStoreRef) *SidecarMigration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.followWithLock(store)
+	for _, migration := range self.held {
+		if !migration.movesUp(store) {
+			continue
+		}
+		done := migration.clone()
+		done.State = SidecarMigrationDone
+		for _, repo := range done.Repos {
+			if repo.Step != SidecarMigrationStepSkipped {
+				repo.Step = SidecarMigrationStepFreed
+			}
+		}
+		return done
+	}
+	return nil
 }
 
 // Whether the network's verified log no longer has the device that held the followed store.
