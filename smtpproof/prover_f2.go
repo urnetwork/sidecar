@@ -94,17 +94,6 @@ func (self *f2PartProver) hashCommitments() bool {
 	return true
 }
 
-// A backend that proves over the hash commitments of PROOF-V2.md section 8 says so; every other proves
-// over the Pedersen ones of the old circuits, until those go (12.3c).
-type hashCommitter interface {
-	hashCommitments() bool
-}
-
-func proverUsesHashCommitments(backend partProver) bool {
-	committer, ok := backend.(hashCommitter)
-	return ok && committer.hashCommitments()
-}
-
 // A Prover of the new proof: every part through vole, no key set to load or check. Its KeySet is the
 // proof version (PROOF-V2.md section 2). voleSettings nil is vole's defaults.
 func NewProverF2(settings *ProverSettings, voleSettings *vole.ProveSettings) *Prover {

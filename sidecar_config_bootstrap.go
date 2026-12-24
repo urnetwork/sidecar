@@ -2,8 +2,9 @@
 
 // The first CLI device runs §7.9's bootstrap from its config follower. A sealed draft retains the
 // repo, Genesis time and exact first push until EVS activates the config repo and accepts that push,
-// with the first head's files a retry cannot draw again: the network's first bridge block and a Team's
-// starter, whose atom and rule ids are random. It keeps each statement the bootstrap signed too, the
+// with the first head's files a retry cannot draw again: the network's first bridge block, a Team's
+// starter, whose atom and rule ids are random, and the settings, whose authorization features are those
+// of the build that sealed the push: base 1 is compiled from the sealed head, whatever an update adds. It keeps each statement the bootstrap signed too, the
 // Genesis and base 1 among them: the identity key's double signature is hedged (§6.9; owner decision
 // 821), so a retry that signed the same body again would post another Genesis and another base 1.
 //
@@ -20,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sync/atomic"
 	"time"
 
@@ -45,9 +47,11 @@ type sidecarFirstConfigDraft struct {
 	// The first head's bridge/block as BootstrapNetwork drew it, kept with the push that seals it; none beside a push
 	// kept before the bootstrap drew one, whose head holds no block.
 	BridgeBlock []byte `json:",omitempty"`
-	Chain       [sha256.Size]byte
-	SignedPush  []byte
-	Payload     []byte
+	// The first head's ServiceSettings, kept with the push that seals it (sealedSettings).
+	ServiceSettings []byte `json:",omitempty"`
+	Chain           [sha256.Size]byte
+	SignedPush      []byte
+	Payload         []byte
 	// The last Signed the bootstrap made of each kind, by its purpose and type, kept before the bootstrap uses it, so a
 	// retry that signs the same body again takes back the same bytes (sign). One of each kind: a retry draws another
 	// bridge block, which replaces the last, so retries do not grow the draft.
@@ -56,7 +60,7 @@ type sidecarFirstConfigDraft struct {
 
 // The identity key's Signed over body, as signedType under purpose: the one this draft kept of that kind when it signed
 // the same body, or a new one kept in its place before it is answered.
-func (self *sidecarFirstConfigDraft) sign(running *Sidecar, secrets SidecarSecrets, purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
+func (self *sidecarFirstConfigDraft) sign(sign ConfigSignFunction, secrets SidecarSecrets, purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 	name := fmt.Sprintf("%s/%d", purpose, signedType)
 	if kept, found := self.Signed[name]; found {
 		signed := &bridge.Signed{}
@@ -67,7 +71,7 @@ func (self *sidecarFirstConfigDraft) sign(running *Sidecar, secrets SidecarSecre
 			return signed, nil
 		}
 	}
-	signed, err := running.Sign(purpose, signedType, body, nil)
+	signed, err := sign(purpose, signedType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +97,94 @@ func (self *sidecarFirstConfigDraft) restoreHead(head *ConfigHead) (*ConfigHead,
 	}
 	// Its randomized atom and rule ids are already in the signed push.
 	return restoreFirstAclFiles(head, self.PolicyFiles)
+}
+
+// The ServiceSettings the kept push sealed, nil for a head that held none. A draft from before it kept them has them as
+// the last this device signed: a build signs one body alone, so until an update signs another they are the sealed ones.
+func (self *sidecarFirstConfigDraft) sealedSettings() ([]byte, error) {
+	if self.ServiceSettings != nil {
+		return self.ServiceSettings, nil
+	}
+	purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_SERVICE_SETTINGS)
+	kept, found := self.Signed[fmt.Sprintf("%s/%d", purpose, bridge.SignedType_SIGNED_SERVICE_SETTINGS)]
+	if !found {
+		return nil, nil
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(kept, signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_SERVICE_SETTINGS) {
+		return nil, ErrSidecarStoreFailed
+	}
+	// as configSignRecord wrote it into the head
+	return proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+}
+
+// Puts the draft between BootstrapNetwork and args' signer and first head, whose Prepare is evs's: what an earlier run
+// signed and sealed is taken back, and what this one does is kept in secrets before it is used. starter plans a Team's
+// starting policy on its first head.
+func (self *sidecarFirstConfigDraft) attach(args *ConfigBootstrapArgs, secrets SidecarSecrets,
+	starter func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error)) error {
+	if len(self.SignedPush) != 0 {
+		// before anything signs: sign keeps the last record of a kind alone
+		settings, err := self.sealedSettings()
+		if err != nil {
+			return err
+		}
+		self.ServiceSettings = settings
+		args.Files = maps.Clone(args.Files)
+		if args.Files == nil {
+			args.Files = map[string][]byte{}
+		}
+		if settings != nil {
+			args.Files[ConfigHeadServiceSettingsPath] = settings
+		}
+		args.KeepAuthFeatures = true
+	}
+	sign, prepare := args.Sign, args.First.Prepare
+	// what a retry signs again it takes back from the draft, so it posts the same Genesis and base 1
+	args.Sign = func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
+		return self.sign(sign, secrets, purpose, signedType, body)
+	}
+	args.First.Initialize = func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error) {
+		if len(self.SignedPush) != 0 {
+			return self.restoreHead(head)
+		}
+		// kept with the push Prepare seals it in
+		block, err := head.ReadFile(ConfigHeadBridgeBlockPath)
+		if err != nil {
+			return nil, err
+		}
+		self.BridgeBlock = block
+		if !self.Team {
+			return head, nil
+		}
+		if head, err = starter(ctx, genesis, head); err != nil {
+			return nil, err
+		}
+		self.PolicyFiles = make(map[string][]byte, len(aclSaveHeadPaths))
+		for _, path := range aclSaveHeadPaths {
+			if self.PolicyFiles[path], err = head.ReadFile(path); err != nil {
+				return nil, err
+			}
+		}
+		return head, nil
+	}
+	args.First.Prepare = func(ctx context.Context, key *EvsRepoKey, genesis *ConfigState, head *ConfigHead) (*ConfigHeadPush, error) {
+		if len(self.SignedPush) != 0 {
+			return &ConfigHeadPush{Head: head, Version: 1, Chain: self.Chain, SignedPush: self.SignedPush, Payload: self.Payload}, nil
+		}
+		settings, err := head.ReadFile(ConfigHeadServiceSettingsPath)
+		if err != nil {
+			return nil, err
+		}
+		push, err := prepare(ctx, key, genesis, head)
+		if err != nil {
+			return nil, err
+		}
+		self.ServiceSettings = settings
+		self.Chain, self.SignedPush, self.Payload = push.Chain, push.SignedPush, push.Payload
+		return push, self.keep(secrets)
+	}
+	return nil
 }
 
 // Keeps the candidate before any POST that may win the race at the API.
@@ -197,46 +289,16 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 		return err
 	}
 	defer evs.Close()
-	result, err := BootstrapNetwork(ctx, &ConfigBootstrapArgs{
+	args := &ConfigBootstrapArgs{
 		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
 		OwnerMemberId: draft.OwnerMemberId, ConfigRepoId: draft.RepoId, GenesisTime: time.UnixMilli(draft.TimeMillis),
-		// what a retry signs again it takes back from the draft, so it posts the same Genesis and base 1
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-			return draft.sign(running, secrets, purpose, signedType, body)
+			return running.Sign(purpose, signedType, body, nil)
 		},
 		Publisher: logClient, Projection: logClient,
 		// an island's first head takes the network's derived block (bridge_address_policy.go)
 		Community: island,
 		First: &ConfigFirstHead{
-			Initialize: func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error) {
-				if len(draft.SignedPush) != 0 {
-					return draft.restoreHead(head)
-				}
-				// kept with the push Prepare seals it in
-				block, err := head.ReadFile(ConfigHeadBridgeBlockPath)
-				if err != nil {
-					return nil, err
-				}
-				draft.BridgeBlock = block
-				if !draft.Team {
-					return head, nil
-				}
-				quota, err := running.sidecarApi.Limits(ctx)
-				if err != nil {
-					return nil, err
-				}
-				plan, err := planFirstTeamAcl(ctx, genesis, head, quota, running.aclWriterSettings(), self.clock.Now())
-				if err != nil {
-					return nil, err
-				}
-				draft.PolicyFiles = make(map[string][]byte, len(aclSaveHeadPaths))
-				for _, path := range aclSaveHeadPaths {
-					if draft.PolicyFiles[path], err = plan.Head.ReadFile(path); err != nil {
-						return nil, err
-					}
-				}
-				return plan.Head, nil
-			},
 			Draft: func(ctx context.Context, genesis *ConfigState) (*EvsRepoKey, error) {
 				// The tentative state serves only to draft the candidate's local config group.
 				if joiner, ok := gkm.(GkmConfigJoiner); ok {
@@ -244,18 +306,8 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 				}
 				return drafter.DraftGroup(ctx, &GkmCreateGroupArgs{NetworkId: networkId, RepoId: draft.RepoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG})
 			},
-			Prepare: func(ctx context.Context, key *EvsRepoKey, genesis *ConfigState, head *ConfigHead) (*ConfigHeadPush, error) {
-				if len(draft.SignedPush) > 0 {
-					return &ConfigHeadPush{Head: head, Version: 1, Chain: draft.Chain, SignedPush: draft.SignedPush, Payload: draft.Payload}, nil
-				}
-				push, err := evs.PrepareConfigHead(ctx, key, genesis, head)
-				if err != nil {
-					return nil, err
-				}
-				draft.Chain, draft.SignedPush, draft.Payload = push.Chain, push.SignedPush, push.Payload
-				return push, draft.keep(secrets)
-			},
-			Commit: evs.CommitConfigHead,
+			Prepare: evs.PrepareConfigHead,
+			Commit:  evs.CommitConfigHead,
 		},
 		BaseLanded: func(ctx context.Context, state *ConfigState) error {
 			landed.Store(state)
@@ -266,7 +318,21 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 			_, err := evs.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_CONFIG, ResumeRepoId: &draft.RepoId})
 			return err
 		},
-	})
+	}
+	if err := draft.attach(args, secrets, func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error) {
+		quota, err := running.sidecarApi.Limits(ctx)
+		if err != nil {
+			return nil, err
+		}
+		plan, err := planFirstTeamAcl(ctx, genesis, head, quota, running.aclWriterSettings(), self.clock.Now())
+		if err != nil {
+			return nil, err
+		}
+		return plan.Head, nil
+	}); err != nil {
+		return err
+	}
+	result, err := BootstrapNetwork(ctx, args)
 	if err != nil {
 		return fmt.Errorf("the first configuration is pending: %w", err)
 	}

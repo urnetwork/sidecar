@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net"
 	"slices"
-
-	"github.com/mjl-/adns"
 )
 
 // MockResolver is a Resolver used for testing.
@@ -17,7 +15,7 @@ type MockResolver struct {
 	AAAA         map[string][]string
 	TXT          map[string][]string
 	MX           map[string][]*net.MX
-	TLSA         map[string][]adns.TLSA // Keys are e.g. _25._tcp.<host>.
+	TLSA         map[string][]TLSA // Keys are e.g. _25._tcp.<host>.
 	CNAME        map[string]string
 	Fail         []string // Records of the form "type name", e.g. "cname localhost." that will return a servfail.
 	AllAuthentic bool     // Default value for authentic in responses. Overridden with Authentic and Inauthentic
@@ -36,8 +34,8 @@ func (mr mockReq) String() string {
 
 var _ Resolver = MockResolver{}
 
-func (r MockResolver) result(ctx context.Context, mr mockReq) (string, adns.Result, error) {
-	result := adns.Result{Authentic: r.AllAuthentic}
+func (r MockResolver) result(ctx context.Context, mr mockReq) (string, Result, error) {
+	result := Result{Authentic: r.AllAuthentic}
 
 	if err := ctx.Err(); err != nil {
 		return "", result, err
@@ -55,7 +53,7 @@ func (r MockResolver) result(ctx context.Context, mr mockReq) (string, adns.Resu
 	for {
 		if slices.Contains(r.Fail, mr.String()) {
 			updateAuthentic(mr.String())
-			return mr.Name, adns.Result{}, r.servfail(mr.Name)
+			return mr.Name, Result{}, r.servfail(mr.Name)
 		}
 
 		cname, ok := r.CNAME[mr.Name]
@@ -73,7 +71,7 @@ func (r MockResolver) result(ctx context.Context, mr mockReq) (string, adns.Resu
 }
 
 func (r MockResolver) nxdomain(s string) error {
-	return &adns.DNSError{
+	return &DNSError{
 		Err:        "no record",
 		Name:       s,
 		Server:     "mock",
@@ -82,7 +80,7 @@ func (r MockResolver) nxdomain(s string) error {
 }
 
 func (r MockResolver) servfail(s string) error {
-	return &adns.DNSError{
+	return &DNSError{
 		Err:         "temp error",
 		Name:        s,
 		Server:      "mock",
@@ -97,7 +95,7 @@ func (r MockResolver) LookupPort(ctx context.Context, network, service string) (
 	return net.LookupPort(network, service)
 }
 
-func (r MockResolver) LookupCNAME(ctx context.Context, name string) (string, adns.Result, error) {
+func (r MockResolver) LookupCNAME(ctx context.Context, name string) (string, Result, error) {
 	mr := mockReq{"cname", name}
 	name, result, err := r.result(ctx, mr)
 	if err != nil {
@@ -110,7 +108,7 @@ func (r MockResolver) LookupCNAME(ctx context.Context, name string) (string, adn
 	return cname, result, nil
 }
 
-func (r MockResolver) LookupAddr(ctx context.Context, ip string) ([]string, adns.Result, error) {
+func (r MockResolver) LookupAddr(ctx context.Context, ip string) ([]string, Result, error) {
 	mr := mockReq{"ptr", ip}
 	_, result, err := r.result(ctx, mr)
 	if err != nil {
@@ -123,7 +121,7 @@ func (r MockResolver) LookupAddr(ctx context.Context, ip string) ([]string, adns
 	return l, result, nil
 }
 
-func (r MockResolver) LookupNS(ctx context.Context, name string) ([]*net.NS, adns.Result, error) {
+func (r MockResolver) LookupNS(ctx context.Context, name string) ([]*net.NS, Result, error) {
 	mr := mockReq{"ns", name}
 	_, result, err := r.result(ctx, mr)
 	if err != nil {
@@ -132,7 +130,7 @@ func (r MockResolver) LookupNS(ctx context.Context, name string) ([]*net.NS, adn
 	return nil, result, r.servfail("ns not implemented")
 }
 
-func (r MockResolver) LookupSRV(ctx context.Context, service, proto, name string) (string, []*net.SRV, adns.Result, error) {
+func (r MockResolver) LookupSRV(ctx context.Context, service, proto, name string) (string, []*net.SRV, Result, error) {
 	xname := fmt.Sprintf("_%s._%s.%s", service, proto, name)
 	mr := mockReq{"srv", xname}
 	name, result, err := r.result(ctx, mr)
@@ -142,7 +140,7 @@ func (r MockResolver) LookupSRV(ctx context.Context, service, proto, name string
 	return name, nil, result, r.servfail("srv not implemented")
 }
 
-func (r MockResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, adns.Result, error) {
+func (r MockResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, Result, error) {
 	// todo: make closer to resolver, doing a & aaaa lookups, including their error/(in)secure status.
 	mr := mockReq{"ipaddr", host}
 	_, result, err := r.result(ctx, mr)
@@ -165,7 +163,7 @@ func (r MockResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAd
 	return ips, result, nil
 }
 
-func (r MockResolver) LookupHost(ctx context.Context, host string) ([]string, adns.Result, error) {
+func (r MockResolver) LookupHost(ctx context.Context, host string) ([]string, Result, error) {
 	// todo: make closer to resolver, doing a & aaaa lookups, including their error/(in)secure status.
 	mr := mockReq{"host", host}
 	_, result, err := r.result(ctx, mr)
@@ -181,7 +179,7 @@ func (r MockResolver) LookupHost(ctx context.Context, host string) ([]string, ad
 	return addrs, result, nil
 }
 
-func (r MockResolver) LookupIP(ctx context.Context, network, host string) ([]net.IP, adns.Result, error) {
+func (r MockResolver) LookupIP(ctx context.Context, network, host string) ([]net.IP, Result, error) {
 	mr := mockReq{"ip", host}
 	name, result, err := r.result(ctx, mr)
 	if err != nil {
@@ -206,7 +204,7 @@ func (r MockResolver) LookupIP(ctx context.Context, network, host string) ([]net
 	return ips, result, nil
 }
 
-func (r MockResolver) LookupMX(ctx context.Context, name string) ([]*net.MX, adns.Result, error) {
+func (r MockResolver) LookupMX(ctx context.Context, name string) ([]*net.MX, Result, error) {
 	mr := mockReq{"mx", name}
 	name, result, err := r.result(ctx, mr)
 	if err != nil {
@@ -219,7 +217,7 @@ func (r MockResolver) LookupMX(ctx context.Context, name string) ([]*net.MX, adn
 	return l, result, nil
 }
 
-func (r MockResolver) LookupTXT(ctx context.Context, name string) ([]string, adns.Result, error) {
+func (r MockResolver) LookupTXT(ctx context.Context, name string) ([]string, Result, error) {
 	mr := mockReq{"txt", name}
 	name, result, err := r.result(ctx, mr)
 	if err != nil {
@@ -232,7 +230,7 @@ func (r MockResolver) LookupTXT(ctx context.Context, name string) ([]string, adn
 	return l, result, nil
 }
 
-func (r MockResolver) LookupTLSA(ctx context.Context, port int, protocol string, host string) ([]adns.TLSA, adns.Result, error) {
+func (r MockResolver) LookupTLSA(ctx context.Context, port int, protocol string, host string) ([]TLSA, Result, error) {
 	var name string
 	if port == 0 && protocol == "" {
 		name = host

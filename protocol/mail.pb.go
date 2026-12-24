@@ -752,8 +752,8 @@ const (
 	MailOutcomeKind_MAIL_OUTCOME_REFUSED          MailOutcomeKind = 5
 	MailOutcomeKind_MAIL_OUTCOME_TLS_REFUSED      MailOutcomeKind = 6
 	MailOutcomeKind_MAIL_OUTCOME_FAILED           MailOutcomeKind = 7
-	// 8 is a send a person took back while it waited
-	MailOutcomeKind_MAIL_OUTCOME_UNCONFIRMED MailOutcomeKind = 9 // the MX had the whole message and its answer never came: it may have taken it
+	MailOutcomeKind_MAIL_OUTCOME_CANCELLED        MailOutcomeKind = 8 // a person took it back while it waited, before a prover host started it
+	MailOutcomeKind_MAIL_OUTCOME_UNCONFIRMED      MailOutcomeKind = 9 // the MX had the whole message and its answer never came: it may have taken it
 )
 
 // Enum value maps for MailOutcomeKind.
@@ -767,6 +767,7 @@ var (
 		5: "MAIL_OUTCOME_REFUSED",
 		6: "MAIL_OUTCOME_TLS_REFUSED",
 		7: "MAIL_OUTCOME_FAILED",
+		8: "MAIL_OUTCOME_CANCELLED",
 		9: "MAIL_OUTCOME_UNCONFIRMED",
 	}
 	MailOutcomeKind_value = map[string]int32{
@@ -778,6 +779,7 @@ var (
 		"MAIL_OUTCOME_REFUSED":          5,
 		"MAIL_OUTCOME_TLS_REFUSED":      6,
 		"MAIL_OUTCOME_FAILED":           7,
+		"MAIL_OUTCOME_CANCELLED":        8,
 		"MAIL_OUTCOME_UNCONFIRMED":      9,
 	}
 )
@@ -4043,7 +4045,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\fMailSendMode\x12\x1e\n" +
 	"\x1aMAIL_SEND_MODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eMAIL_SEND_BDAT\x10\x01\x12\x12\n" +
-	"\x0eMAIL_SEND_DATA\x10\x02*\x8a\x02\n" +
+	"\x0eMAIL_SEND_DATA\x10\x02*\xa6\x02\n" +
 	"\x0fMailOutcomeKind\x12!\n" +
 	"\x1dMAIL_OUTCOME_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11MAIL_OUTCOME_SENT\x10\x01\x12\x17\n" +
@@ -4052,7 +4054,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\x16MAIL_OUTCOME_TOO_LARGE\x10\x04\x12\x18\n" +
 	"\x14MAIL_OUTCOME_REFUSED\x10\x05\x12\x1c\n" +
 	"\x18MAIL_OUTCOME_TLS_REFUSED\x10\x06\x12\x17\n" +
-	"\x13MAIL_OUTCOME_FAILED\x10\a\x12\x1c\n" +
+	"\x13MAIL_OUTCOME_FAILED\x10\a\x12\x1a\n" +
+	"\x16MAIL_OUTCOME_CANCELLED\x10\b\x12\x1c\n" +
 	"\x18MAIL_OUTCOME_UNCONFIRMED\x10\tB'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
 
 var (

@@ -1,10 +1,12 @@
-//go:build !sidecar_http && !ios_extension && !js
+//go:build !sidecar_http && !ios_extension
 
-// The desktop sender the mail component starts on a consented prover host (§14, §15.10's step 4; MAIL-M9-01): its
+// The sender the mail component starts on a consented prover host (§14, §15.10's step 4; MAIL-M9-01): its
 // prover host, the member's outbox runner and an SmtpSender over the generation's ur/smtpedge socket, the API's HTTPS
 // transport for MTA-STS policies, the device's DKIM keys and the member's encrypted mailbox, with every DNS lookup it
 // makes from the device over a resolver of its own (mail_sender_resolver.go; CODESTYLE's DoH rule: one owner, one
 // cache): TL2's _mta-sts lookup, TL3's MX lookup and the DKIM domain answers, and the anchors TL1 validates to.
+//
+// A page Worker composes the same sender with the few parts a browser needs of its own (mail_component_smtp_js.go).
 //
 // The resolver is what MailSendSettings.ResolverFactory builds, else a DohCache over connect's default resolvers,
 // public ones (§2.8 ext-3), under the DNS root's keys. In a test binary that default is refused before any part is
@@ -22,8 +24,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/urnetwork/connect"
-
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -33,8 +33,8 @@ func init() {
 	mailSidecarSenderFactory = newMailSidecarSender
 }
 
-// The resolver a sender on settings asks: settings' ResolverFactory's, else a DohCache of the sender's own over
-// connect's default resolvers, under the DNS root's keys. inTest, a test binary's, refuses that default with
+// The resolver a sender on settings asks: settings' ResolverFactory's, else one of the sender's own over the leg's public
+// resolvers (newMailSenderDoh), under the DNS root's keys. inTest, a test binary's, refuses that default with
 // ErrMailSenderPublicResolver before anything is built. A factory's error comes back as it was given, and a resolver
 // without its Doh is refused, released first.
 func newMailSenderResolver(settings *MailSendSettings, inTest bool) (*MailSenderResolver, error) {
@@ -54,8 +54,7 @@ func newMailSenderResolver(settings *MailSendSettings, inTest bool) (*MailSender
 	if inTest {
 		return nil, ErrMailSenderPublicResolver
 	}
-	cache := connect.NewDohCache(connect.DefaultDohSettings())
-	return &MailSenderResolver{Doh: cache, Close: cache.Close}, nil
+	return newMailSenderDoh(), nil
 }
 
 // Builds the desktop sender over the generation's actual socket, own DNS and HTTPS transports, and encrypted mailbox:
@@ -124,11 +123,11 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 		return nil, err
 	}
 	pins := NewSmtpPinStore(store, settings, clock, client.log)
-	policy := NewSmtpTlsPolicy(NewSmtpDane(resolver.Anchors, clock, nil), NewSmtpMtaSts(resolver.Doh, env.SidecarApi.Transport(), store, settings, clock),
+	policy := NewSmtpTlsPolicy(NewSmtpDane(resolver.Anchors, clock, nil), NewSmtpMtaSts(resolver.Doh, mailSenderMtaStsTransport(sidecar, env.SidecarApi), store, settings, clock),
 		pins, NewSmtpTlsAllowanceStore(store, settings, clock), sidecar, resolver.Doh, nil, settings, clock)
 	dkim := NewSmtpDkimKeys(sidecar.instance.secrets(client.networkId, SmtpDkimSecretsNamespace), env.SidecarApi, settings, clock, client.log)
-	authority := newMailAuthority(root, resolver.Doh, clock, settings.DkimAnswerLookupTimeout)
-	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: root, authority: authority.lookup, event: sidecar.emitEvent, zone: network.Label + "." + root,
+	authority := mailSenderRecordLookup(root, resolver.Doh, clock, settings.DkimAnswerLookupTimeout)
+	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: root, authority: authority, event: sidecar.emitEvent, zone: network.Label + "." + root,
 		watch: func(owner, value string) {
 			if watch := sidecar.mailDnsWatch(); watch != nil {
 				var err error
@@ -218,7 +217,20 @@ func (self *MailClient) smtpReachGrant(outbound *SmtpOutboundMessage) *SmtpReach
 	if !ok {
 		return nil
 	}
-	decision := binding.Engine.AllowAlias(AclSidecarSubject(self.sidecarId), protocol.AclAction_ACL_ACTION_SEND, local, self.clock.Now())
+	// where the address leads as last read: a receipt's grant waits on no read
+	sendAs := AclMailAddress{Alias: dnsAsciiLower(local)}
+	if config, err := self.mailConfig(); err == nil {
+		row := self.networkRow()
+		address, err := ParseMailRecipient(row.Root, from)
+		if err != nil {
+			// a custom domain's From is the network's own alias (mailVerifiedCustomFrom)
+			address, err = ParseMailRecipient(row.Root, local+"@"+row.Label+"."+row.Root)
+		}
+		if err == nil {
+			sendAs = AclMailAddress{Alias: address.LocalPart, MailboxRepoId: config.heldMailbox(address), InScope: address.Zone.Scope != ""}
+		}
+	}
+	decision := binding.Engine.AllowAlias(AclSidecarSubject(self.sidecarId), protocol.AclAction_ACL_ACTION_SEND, sendAs, self.clock.Now())
 	if !decision.Allowed || state != binding.Engine.State() || len(decision.Rule.GetRuleId()) != sha256.Size {
 		return nil
 	}

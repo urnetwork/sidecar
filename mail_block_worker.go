@@ -130,7 +130,7 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 			// an unconfirmed reply may have arrived, and is not sent twice
 			record.State = "sent"
 			return nil
-		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused:
+		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeCancelled:
 			record.fail("delivery")
 			return nil
 		}

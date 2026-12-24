@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // MAIL-M7-09's ARC inside FS-121's bounds, on the kit's sealer (written from RFC 8617 apart from this code), its
 // corpus, FakeMailZone and a fake clock: a chain of 8 sets verifies its newest AMS and every seal; 12 sets are
