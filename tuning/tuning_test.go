@@ -445,7 +445,9 @@ func TestTuningWaitsForThePersonsReturn(t *testing.T) {
 	world.models.stateLock.Lock()
 	holding = false
 	world.models.stateLock.Unlock()
+	_, returned := world.tuner.Changes()
 	world.tuner.Return()
+	<-returned
 	if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 || done.Tries != 289 || done.Result.Verdict != paired.Better {
 		t.Fatalf("%+v", done)
 	}

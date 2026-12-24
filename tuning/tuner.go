@@ -386,14 +386,14 @@ func (self *Tuner) Leave() {
 }
 
 // Tells that they are back. What paused as they left goes on, within the limit they gave it, and so does a tuning whose
-// plan served again meanwhile.
+// plan served again meanwhile. Doesn't wait for it, since an app tells this as it opens.
 func (self *Tuner) Return() {
 	self.stateLock.Lock()
 	self.away = false
 	id := self.awayId
 	self.stateLock.Unlock()
 	if id != nil {
-		self.goOn(*id)
+		go self.goOn(*id)
 	}
 }
 

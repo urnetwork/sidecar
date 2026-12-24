@@ -69,12 +69,29 @@ func (self *Service) Busy() bool {
 
 // Stops what runs, keeping what it paid for.
 func (self *Service) Close() {
-	self.stateLock.Lock()
-	tuners := slices.Collect(maps.Values(self.tuners))
-	self.stateLock.Unlock()
-	for _, tuner := range tuners {
+	for _, tuner := range self.all() {
 		tuner.Close()
 	}
+}
+
+// Tells every tuner that the person left the app or is back in it (Tuner.Leave, Tuner.Return), on a device whose system
+// stops an app nobody looks at.
+func (self *Service) Leave() {
+	for _, tuner := range self.all() {
+		tuner.Leave()
+	}
+}
+
+func (self *Service) Return() {
+	for _, tuner := range self.all() {
+		tuner.Return()
+	}
+}
+
+func (self *Service) all() []*Tuner {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Collect(maps.Values(self.tuners))
 }
 
 // The tuner of a Sidecar, made at its first call.
