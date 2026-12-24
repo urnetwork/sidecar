@@ -43,7 +43,7 @@
 // only checks, a read of the domain's allowance at TL4 and one pin write. Nothing here logs, and no
 // error names a host or domain (I-13).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 
