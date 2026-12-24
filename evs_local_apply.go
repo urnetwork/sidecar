@@ -819,6 +819,8 @@ type evsGitSettled struct {
 	conflictRef    []byte
 	conflictCommit *EvsGitOid
 	conflictFrom   *Id
+	// a tainted run made one of the updates the branch took
+	conflictTainted bool
 }
 
 // The test hook at each of settle's kill points, nil outside tests: an error stops settle there, as a kill would,
@@ -894,7 +896,7 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 			// the bound: the local ref is left alone and applied_tip does not move
 			return errEvsSettleStopped
 		}
-		settled.conflictRef, settled.conflictCommit, settled.conflictFrom = made.name, made.commit, made.from
+		settled.conflictRef, settled.conflictCommit, settled.conflictFrom, settled.conflictTainted = made.name, made.commit, made.from, made.tainted
 		return nil
 	}
 	err = func() error {

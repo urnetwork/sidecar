@@ -81,6 +81,7 @@ type daemonContentRuns interface {
 	HarnessAncestorOrNamed(ctx context.Context, pid int) bool
 	taintProcessRuns(ctx context.Context, processes []runProcess) error
 	markProcessRuns(ctx context.Context, processes []runProcess, mark string) error
+	processRunsProvenance(ctx context.Context, processes []runProcess) (known bool, tainted bool, limitedUse bool)
 }
 
 var _ daemonCallGuard = (*daemonContentGuard)(nil)
@@ -298,6 +299,25 @@ func (self *daemonContentGuard) taintContent(ctx context.Context) error {
 	}
 	self.tainted = true
 	return nil
+}
+
+// See evsContentGuard. An agent no run is known of, by its harness's name alone or by programs that do not read, is
+// tainted, since nobody wrote down what it read. The limited_use mark is never guessed: a git push is refused for it.
+func (self *daemonContentGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
+	if !self.harness(ctx) {
+		return false, false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.pid <= 0 || self.ancestorsErr != nil {
+		return true, false
+	}
+	known := false
+	for _, runs := range self.sidecars() {
+		runsKnown, runsTainted, runsLimitedUse := runs.processRunsProvenance(ctx, self.ancestors)
+		known, tainted, limitedUse = known || runsKnown, tainted || runsTainted, limitedUse || runsLimitedUse
+	}
+	return tainted || !known, limitedUse
 }
 
 // Whether nothing is left to taint: done, or a caller that is no run.

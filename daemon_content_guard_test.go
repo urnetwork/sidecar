@@ -36,6 +36,10 @@ type testContentRuns struct {
 	refuse error
 	taints int
 	marks  []string
+	// what those runs say of a push: a run nobody knows of, a tainted one, one with the limited_use mark
+	unknown    bool
+	tainted    bool
+	limitedUse bool
 	// how much of what the caller asked for had reached it when the first taint came
 	out        *bytes.Buffer
 	heldAtMark int
@@ -56,6 +60,10 @@ func (self *testContentRuns) taintProcessRuns(ctx context.Context, processes []r
 func (self *testContentRuns) markProcessRuns(ctx context.Context, processes []runProcess, mark string) error {
 	self.marks = append(self.marks, mark)
 	return self.refuse
+}
+
+func (self *testContentRuns) processRunsProvenance(ctx context.Context, processes []runProcess) (bool, bool, bool) {
+	return !self.unknown, self.tainted, self.limitedUse
 }
 
 // A call's guard over runs and a network that holds the repos of kinds.
