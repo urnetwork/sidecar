@@ -27,12 +27,19 @@ type testMemberConfigVersion struct {
 	signer  Id
 	removed bool
 	data    []byte
+	// the authorization pin it was signed at, 0 for one nobody can tell
+	authVersion uint64
 }
 
-// A vault holding harness/config.json's versions, oldest first, as an EvsRepo serves them: History newest first and
-// whole, ReadHead by version, WritePaths held to its base version.
+// A vault holding harness/config.json's versions, oldest first, as an EvsRepo serves them: History newest first, a
+// round with evs for each version, whole or as far as its caller's bound, ReadHead by version, WritePaths held to its
+// base version.
 type testMemberConfigVault struct {
 	versions []*testMemberConfigVersion
+	// the pin the next versions are signed at
+	authVersion uint64
+	// the rounds History and ReadHead took
+	roundCount int
 	// the sidecar each write is signed by
 	writer Id
 	// runs once, before the next write lands: another device's write in between
@@ -54,6 +61,7 @@ func (self *testMemberConfigVault) put(signer Id, data []byte) uint64 {
 	version := self.newest() + 1
 	self.versions = append(self.versions, &testMemberConfigVersion{
 		version: version, pushId: testConfigId(fmt.Sprintf("push %d", version)), signer: signer, removed: data == nil, data: bytes.Clone(data),
+		authVersion: self.authVersion,
 	})
 	return version
 }
@@ -69,20 +77,44 @@ func (self *testMemberConfigVault) History(ctx context.Context, args *EvsReadArg
 	if len(self.versions) == 0 {
 		return nil, ErrEvsPathAbsent
 	}
-	history := &EvsHistory{Path: args.Path, HeadVersion: self.newest(), Whole: true}
-	for i := len(self.versions) - 1; 0 <= i; i -= 1 {
-		version := self.versions[i]
-		history.Versions = append(history.Versions, &EvsHistoryVersion{
+	versions := []*EvsHistoryVersion{}
+	for _, version := range self.versions {
+		versions = append(versions, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
+			AuthVersion: version.authVersion,
 		})
 	}
+	history := testVaultHistory(versions, args)
+	self.roundCount += len(history.Versions)
 	return history, nil
+}
+
+// The history an EvsRepo answers args with over a path's versions, oldest first and numbered from 1 with none missing.
+func testVaultHistory(versions []*EvsHistoryVersion, args *EvsReadArgs) *EvsHistory {
+	history := &EvsHistory{Path: args.Path, HeadVersion: uint64(len(versions))}
+	next := len(versions)
+	switch {
+	case args.After != nil:
+		next = int(args.After.next.version)
+	case args.Version != 0:
+		next = min(next, int(args.Version))
+	}
+	for ; 0 < next; next -= 1 {
+		if 0 < args.VersionCount && args.VersionCount <= len(history.Versions) {
+			history.next = &evsHistoryStep{version: uint64(next), newer: history.Versions[len(history.Versions)-1]}
+			return history
+		}
+		history.Versions = append(history.Versions, versions[next-1])
+	}
+	history.Whole = true
+	return history
 }
 
 // One version's content.
 func (self *testMemberConfigVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	for _, version := range self.versions {
 		if version.version == args.Version && !version.removed {
+			self.roundCount += 1
 			if _, err := out.Write(version.data); err != nil {
 				return nil, err
 			}
@@ -122,6 +154,22 @@ type testMemberConfigAuthority struct {
 	approvalCapable map[Id]bool
 	enclaves        map[Id]bool
 	vaults          map[Id]Id
+	// where each was admitted; none where no test asks
+	admittedAt map[Id]uint64
+}
+
+// The earliest admission among memberId's devices whose versions count, 0 where one's is not known.
+func (self *testMemberConfigAuthority) ConfigWritersSince(memberId Id) uint64 {
+	since := uint64(0)
+	for sidecarId := range self.members {
+		if self.ConfigWriter(sidecarId, memberId) && (since == 0 || self.admittedAt[sidecarId] < since) {
+			since = self.admittedAt[sidecarId]
+			if since == 0 {
+				return 0
+			}
+		}
+	}
+	return since
 }
 
 func (self *testMemberConfigAuthority) Member(sidecarId Id) (Id, bool) {
@@ -495,8 +543,13 @@ func TestHarnessConfigPassesOverAtMostItsBound(t *testing.T) {
 		world.vault.put(world.tagged, []byte(`{"version":1}`))
 	}
 	read, err := world.store.Read(t.Context())
-	if err != nil || read.Source != MemberHarnessConfigSourceUnreadable || read.Gap != MemberHarnessConfigGapUnreadable {
+	if err != nil || read.Source != MemberHarnessConfigSourceNotReadToEnd || read.OlderBelow != 2 || read.Bytes() != nil {
 		t.Fatalf("past the bound: %+v, %v", read, err)
+	}
+	// the next read goes on below them
+	read, err = world.store.Read(t.Context())
+	if err != nil || read.Source != MemberHarnessConfigSourceFile || read.Version != 1 || read.OlderBelow != 0 {
+		t.Fatalf("the next read: %+v, %v", read, err)
 	}
 	// nothing at all from a member's device: the defaults
 	only := newTestMemberConfigWorld(t)

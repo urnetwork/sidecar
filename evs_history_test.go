@@ -299,3 +299,122 @@ func TestEvsReadVersionOfANumberThePathHoldsNoneAt(t *testing.T) {
 		}
 	}
 }
+
+// A walk taken a few versions at a time lists what one walk lists, ends as it ends and raises the alarms it raises, in no
+// more reads: across lives, below a creation evs won't read, and past a file or a removal evs hides.
+func TestEvsHistoryGoesOnWhereItsBoundEndedIt(t *testing.T) {
+	ctx := t.Context()
+	worlds := map[string]func() *evsTestWorld{
+		"three lives": func() *evsTestWorld { return newEvsTestThreeLives(t) },
+		"below refused": func() *evsTestWorld {
+			world := newEvsTestThreeLives(t)
+			world.belowRefused = true
+			return world
+		},
+		"hidden removal": func() *evsTestWorld {
+			world := newEvsTestWorld(t)
+			world.push(&evsTestChange{path: "a.txt", content: []byte("one")})
+			world.push(&evsTestChange{path: "a.txt"})
+			world.nextBaseVersion = 1
+			world.push(&evsTestChange{path: "a.txt", content: []byte("again")})
+			world.exactNumbers = true
+			return world
+		},
+		"hidden file": func() *evsTestWorld {
+			world := newEvsTestWorld(t)
+			for _, content := range []string{"one", "two", ""} {
+				change := &evsTestChange{path: "a.txt"}
+				if content != "" {
+					change.content = []byte(content)
+				}
+				world.push(change)
+			}
+			delete(world.paths["a.txt"].versions, 2)
+			return world
+		},
+		"repeated removal": func() *evsTestWorld {
+			world := newEvsTestWorld(t)
+			world.push(&evsTestChange{path: "a.txt", content: []byte("one")})
+			world.push(&evsTestChange{path: "a.txt"})
+			world.repeatRemoval = true
+			return world
+		},
+	}
+	for label, build := range worlds {
+		world := build()
+		reader := world.reader(t, evsTestId("reader"))
+		readsBefore := world.reads
+		whole, err := reader.client.Repo(world.repoId).History(ctx, &EvsReadArgs{Path: "a.txt"})
+		if err != nil || whole.More() {
+			t.Fatalf("%s: %v", label, err)
+		}
+		reads, alarms := world.reads-readsBefore, len(reader.eventsOf(SidecarEventEvsAlarm))
+		for _, versionCount := range []int{1, 2, 3} {
+			world := build()
+			reader := world.reader(t, evsTestId("reader"))
+			repo := reader.client.Repo(world.repoId)
+			readsBefore := world.reads
+			listed := &EvsHistory{}
+			for args := (&EvsReadArgs{Path: "a.txt", VersionCount: versionCount}); ; {
+				page, err := repo.History(ctx, args)
+				if err != nil || versionCount < len(page.Versions) {
+					t.Fatalf("%s, %d at a time: %d listed, %v", label, versionCount, len(page.Versions), err)
+				}
+				listed.Versions = append(listed.Versions, page.Versions...)
+				listed.Whole, listed.BelowUnknown = page.Whole, page.BelowUnknown
+				if !page.More() {
+					break
+				}
+				args.After = page
+			}
+			if got, want := evsTestHistoryVersions(listed), evsTestHistoryVersions(whole); got != want || listed.Whole != whole.Whole || listed.BelowUnknown != whole.BelowUnknown {
+				t.Errorf("%s, %d at a time: %s, whole %t, not %s, whole %t", label, versionCount, got, listed.Whole, want, whole.Whole)
+			}
+			if got := len(reader.eventsOf(SidecarEventEvsAlarm)); got != alarms {
+				t.Errorf("%s, %d at a time: %d alarms, not %d", label, versionCount, got, alarms)
+			}
+			if got := world.reads - readsBefore; got != reads {
+				t.Errorf("%s, %d at a time: %d reads, not %d", label, versionCount, got, reads)
+			}
+		}
+	}
+}
+
+// The first version of a page is held to what the last page's last one says it replaced, and an answer that did not end
+// at its bound, or is another path's, goes on nowhere.
+func TestEvsHistoryHoldsAPageToTheOneAbove(t *testing.T) {
+	ctx := t.Context()
+	world := newEvsTestWorld(t)
+	for _, content := range []string{"one", "two", "three"} {
+		world.push(&evsTestChange{path: "a.txt", content: []byte(content)})
+	}
+	world.push(&evsTestChange{path: "b.txt", content: []byte("b")})
+	reader := world.reader(t, evsTestId("reader"))
+	repo := reader.client.Repo(world.repoId)
+	page, err := repo.History(ctx, &EvsReadArgs{Path: "a.txt", VersionCount: 1})
+	if err != nil || evsTestHistoryVersions(page) != "[3]" || !page.More() {
+		t.Fatalf("the first page: %+v, %v", page, err)
+	}
+	// the pin the stand-in signs every push at
+	if page.Versions[0].AuthVersion != 1 {
+		t.Errorf("version 3 signed at %d", page.Versions[0].AuthVersion)
+	}
+	if _, err := repo.History(ctx, &EvsReadArgs{Path: "b.txt", After: page}); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("after another path's page: %v", err)
+	}
+	forged := *page
+	forged.next = &evsHistoryStep{}
+	*forged.next = *page.next
+	forged.next.expectPushId = bytes.Clone(page.next.expectPushId)
+	forged.next.expectPushId[0] ^= 1
+	if _, err := repo.History(ctx, &EvsReadArgs{Path: "a.txt", After: &forged}); err == nil {
+		t.Fatal("a version its successor does not name goes on")
+	}
+	rest, err := repo.History(ctx, &EvsReadArgs{Path: "a.txt", After: page})
+	if err != nil || evsTestHistoryVersions(rest) != "[2 1/created]" || !rest.Whole || rest.More() {
+		t.Fatalf("the rest: %+v, %v", rest, err)
+	}
+	if _, err := repo.History(ctx, &EvsReadArgs{Path: "a.txt", After: rest}); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("after the whole path: %v", err)
+	}
+}
