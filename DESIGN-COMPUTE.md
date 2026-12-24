@@ -307,6 +307,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - [50. The prompt cache: every call where its prefix is warm](#50-the-prompt-cache-every-call-where-its-prefix-is-warm)
 - [52. jj beside git, and one packed store per repo](#52-jj-beside-git-and-one-packed-store-per-repo)
 - [53. The bundled tools under many agents](#53-the-bundled-tools-under-many-agents)
+- [54. Skills: opened, and helping](#54-skills-opened-and-helping)
 - [57. Git on outside hosts, with the person's own SSH key](#57-git-on-outside-hosts-with-the-persons-own-ssh-key)
 - [58. Go apps: built and run on every app](#58-go-apps-built-and-run-on-every-app)
 - [Appendix A. Decision register](#appendix-a-decision-register)
