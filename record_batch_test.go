@@ -17,6 +17,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Waits for a commit's notice, failing the test when the test's context ends first.
@@ -69,6 +70,65 @@ func TestRecordBatchCutsAt64EntriesAndAfterTheCoalesceWait(t *testing.T) {
 	stored = world.storedEntries(device.sidecarId)
 	if len(stored) != 65 || stored[64].version != 2 || stored[64].header.GetSeq() != 65 {
 		t.Fatalf("after the wait the stream holds %d entries", len(stored))
+	}
+}
+
+// A person's device seals on while it sends, as an agent's run does. An entry sealed once its log was sent is not that
+// flush's, which sent everything it was called for: it answers nil, the entry stays queued, and the next one sends it.
+// The flush answered "still has entries to send" for it, and a program's finish or an erasure stopped for nothing
+// (TestE2eUserBot13).
+func TestRecordFlushLeavesWhatIsSealedWhileItSends(t *testing.T) {
+	world := newTestTeamWorld(t)
+	laptop := world.device(true)
+	repo := world.fixture.Repos[world.teamRecordId]
+	repo.Readers, repo.Writers = append(repo.Readers, laptop.sidecarId), append(repo.Writers, laptop.sidecarId)
+	if err := world.streams.Grant(world.teamRecordId, laptop.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.publish()
+	record := laptop.open()
+	// her request goes to her vault and to the team record, so each waits in two logs
+	file := func(address string) {
+		request := testRecordParsedRequest(t, world.approvalRequest(laptop, testRecordDnsSet(t, address).Bytes, "set it", nil))
+		if _, err := record.Approvals().FileRequest(request); err != nil {
+			t.Error(err)
+		}
+	}
+	// how many requests evs holds of the two logs
+	held := func() int {
+		count := 0
+		for _, logId := range []sidecar.Id{world.vaultId, world.teamRecordId} {
+			versions, err := world.streams.For(laptop.sidecarId).ReadStream(t.Context(), logId, laptop.sidecarId, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, version := range versions {
+				count += len(version.Entries)
+			}
+		}
+		return count
+	}
+	before := held()
+	file("198.51.100.7")
+	// the second log's push finds the first log sent already, and seals one more entry for each
+	pushedRepoIds := map[sidecar.Id]bool{}
+	laptop.tap.pushing = func(repoId sidecar.Id) {
+		if pushedRepoIds[repoId] = true; len(pushedRepoIds) == 2 {
+			laptop.tap.pushing = nil
+			file("198.51.100.8")
+		}
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatalf("a flush that sent all it was called for: %v", err)
+	}
+	if count := held() - before; count != 3 {
+		t.Fatalf("evs holds %d entries after the flush, not the first request's two and the second log's one", count)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count := held() - before; count != 4 {
+		t.Fatalf("evs holds %d entries after the next flush, not both requests in both logs", count)
 	}
 }
 
