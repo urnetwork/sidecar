@@ -466,6 +466,34 @@ func TestUrSearchStatusAndSync(t *testing.T) {
 	}
 }
 
+// A flag a subcommand does not take leaves its name no query: the command is refused, and nothing is asked of the
+// daemon. The quoted word is one.
+func TestUrSearchSubcommandWithAnotherFlagIsNoQuery(t *testing.T) {
+	fake, cli, stdout, stderr := testUrSearchWorld(t, false)
+	for _, args := range [][]string{
+		{"search", "status", "--format=json"},
+		{"search", "--format=json", "status"},
+		{"search", "sync", "--limit", "5"},
+	} {
+		stderr.Reset()
+		if code := testUrRun(cli, args...); code != urSearchExitError {
+			t.Errorf("%q: exit %d", args, code)
+		}
+		if stdout.Len() != 0 || !strings.Contains(stderr.String(), "does not take one of these flags") {
+			t.Errorf("%q printed %q and %q", args, stdout.String(), stderr.String())
+		}
+	}
+	if asked := testUrSearchParams[urSearchParams](t, fake, sidecar.DaemonMethodSearch); len(asked) != 0 {
+		t.Fatalf("a refused subcommand searched for %+v", asked)
+	}
+	if code := testUrRun(cli, "search", `"status"`, "--format=json"); code != urExitOk {
+		t.Fatalf("the quoted word: exit %d: %s", code, stderr.String())
+	}
+	if asked := testUrSearchParams[urSearchParams](t, fake, sidecar.DaemonMethodSearch); len(asked) != 1 || asked[0].Query != `"status"` {
+		t.Fatalf("the quoted word asked %+v", asked)
+	}
+}
+
 // §22.6's flags target: any flags ur search and ur agents parse give no panic, and no error echoes an argument.
 func FuzzUrSearchFlags(f *testing.F) {
 	f.Add("rotate keys", "--scope", "repo", "--since", "7d")
