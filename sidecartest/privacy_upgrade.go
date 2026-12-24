@@ -285,16 +285,21 @@ func (self *PrivacyCapture) hijack(engineName string, writer http.ResponseWriter
 // CC1 and CC2 for server's exchange: each request's head and a refusal's answer are the handler's, and once the
 // connection is upgraded each TransferFrame is AddFrame's, its client the one api's token names, which the platform
 // checked. A frame between two clients is taken as the exchange gets it, once, and one of ControlId's as the exchange
-// sends it. A message that is no TransferFrame, the one that signs a client in and its echo, is the handler's.
-func (self *PrivacyCapture) WrapExchange(engineName string, handler http.Handler) http.Handler {
+// sends it. A message that is no TransferFrame, the one that signs a client in and its echo, is the handler's. signedIn,
+// where it is not nil, is told of each client whose request named nobody and whose message signed it in, as a page's does.
+func (self *PrivacyCapture) WrapExchange(engineName string, handler http.Handler, signedIn func(byJwt *connect.ByJwt)) http.Handler {
 	return self.wrapHandler(engineName, handler, func(request *http.Request) privacyUpgradeTake {
 		// until a client says who it is, a client like any other: never ControlId, which has a rule of its own
 		clientId, address := connect.NewId(), exchangeClientAddress(request)
-		learn := func(token string) {
-			if byJwt, err := connect.ParseByJwtUnverified(token); err == nil && byJwt.ClientId != (connect.Id{}) {
-				clientId = byJwt.ClientId
-				self.addExchangeAddress(clientId, address)
+		named := false
+		learn := func(token string) *connect.ByJwt {
+			byJwt, err := connect.ParseByJwtUnverified(token)
+			if err != nil || byJwt.ClientId == (connect.Id{}) {
+				return nil
 			}
+			clientId, named = byJwt.ClientId, true
+			self.addExchangeAddress(clientId, address)
+			return byJwt
 		}
 		if scheme, token, ok := strings.Cut(request.Header.Get("Authorization"), " "); ok && strings.EqualFold(scheme, "bearer") {
 			learn(token)
@@ -309,7 +314,10 @@ func (self *PrivacyCapture) WrapExchange(engineName string, handler http.Handler
 				handlerTake(input, message)
 				if opened, err := connect.DecodeFrame(message); err == nil && input {
 					if auth, ok := opened.(*protocol.Auth); ok {
-						learn(auth.ByJwt)
+						first := !named
+						if byJwt := learn(auth.ByJwt); byJwt != nil && first && signedIn != nil {
+							signedIn(byJwt)
+						}
 					}
 				}
 				return

@@ -526,7 +526,7 @@ func (self *MemberReplica) headReader(genesis *bridge.Genesis) (*EvsConfigHeadRe
 		}
 		return self.heads, nil
 	}
-	self.heads, err = NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: self.evs.Repo(repoId)})
+	self.heads, err = NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: self.evs.Repo(repoId), KeepHeads: true})
 	self.configRepoId = repoId
 	return self.heads, err
 }

@@ -9,9 +9,9 @@
 // pending-act/<statement id>, written before it and removed after it: version 1, the act's 16-byte id, its index in
 // the act (4 bytes, big endian), a kind byte, 0 for a plain statement and 1 for §7.10's stale revocation, which then
 // adds its Worker's and member's ids. PostPendingStatements posts an act's statements in act order, a stale revocation
-// re-checked first (identity_act_stale.go), and a statement kept alone in id order. An admission dropped so, refused or
-// past its not_after, opens its item in the person's approvals again (dropRefusedStatement). Nothing here creates or
-// unwraps a key.
+// re-checked first (identity_act_stale.go), and a statement kept alone in id order. One dropped so, refused or past its
+// not_after, that was a person's answer to an item of their approvals has them asked again (dropRefusedStatement).
+// Nothing here creates or unwraps a key.
 //
 // Away from the store's holder (Community, the log another device's; §11.11's queue row, §7.10's queued revocation;
 // STORAGE-814 T46), a post that meets the holder away (EVS_HOLDER_OFFLINE) is held by what it is:
@@ -209,27 +209,32 @@ func (self *Sidecar) dropPendingStatement(pending *sidecarPendingStatement) erro
 	return secrets.Delete(sidecarPendingActPrefix + id)
 }
 
-// Drops a statement that can no longer land, refused or past its not_after. Where it was a person's approval of a new
-// device, the device is asked about again first (reopenRefusedAdmission), so a kill between the two asks once more
-// rather than never.
+// Drops a statement that can no longer land, refused or past its not_after. Where it was a person's answer to an item of
+// their approvals, they are asked again first (askAgainAfter), so a kill between the two asks once more rather than
+// never.
 func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) error {
-	if err := self.reopenRefusedAdmission(pending); err != nil {
+	if err := self.askAgainAfter(pending); err != nil {
 		return err
 	}
 	return self.dropPendingStatement(pending)
 }
 
-// The admission a statement carries, nil for a statement of another type.
-func (self *sidecarPendingStatement) admission() *protocol.SidecarAdmit {
+// The answer to an approval item that a statement carries, itself or as the proposal it went as: nil for one of a type
+// that answers none, and for a stale Worker's revocation, which an act adds by itself.
+func (self *sidecarPendingStatement) answer() *sidecarSignedAnswer {
 	signed := &bridge.Signed{}
-	if proto.Unmarshal(self.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT {
+	if self.act != nil && self.act.stale != nil || proto.Unmarshal(self.signed, signed) != nil {
 		return nil
 	}
-	admit := &protocol.SidecarAdmit{}
-	if proto.Unmarshal(signed.GetBody(), admit) != nil {
-		return nil
+	signedType, body := bridge.SignedType(signed.GetType()), signed.GetBody()
+	if signedType == bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
+		proposal := &protocol.AuthorityProposal{}
+		if proto.Unmarshal(body, proposal) != nil {
+			return nil
+		}
+		signedType, body = bridge.SignedType(proposal.GetStatementType()), proposal.GetStatement()
 	}
-	return admit
+	return sidecarSignedAnswerOf(signedType, body)
 }
 
 // Every pending statement, in id order.
@@ -457,6 +462,14 @@ func (self *sidecarPendingStatement) revokes() bool {
 	return sidecarQueuedRevocation(bridge.SignedType(signed.GetType()), signed.GetBody())
 }
 
+// Whether a pending statement names a store indexer; false for bytes that do not parse.
+func (self *sidecarPendingStatement) namesStore() bool {
+	signed, set := &bridge.Signed{}, &protocol.IndexerSet{}
+	return proto.Unmarshal(self.signed, signed) == nil &&
+		bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_INDEXER_SET &&
+		proto.Unmarshal(signed.GetBody(), set) == nil && set.GetStore()
+}
+
 // Whether a post that met the holder away keeps pending (the file header's holder rows): a revocation and every
 // statement of an act that signed one, a statement read back from the records, and one after the first of its act.
 func (self *Sidecar) keepsWhileAway(pending *sidecarPendingStatement) (bool, error) {
@@ -564,7 +577,7 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(removes) != 0 {
+	if slices.ContainsFunc(removes, func(remove *sidecarPendingRemove) bool { return remove.replacedByJwt == "" }) {
 		return fmt.Errorf("%w: a revocation's client removal is still pending", ErrSidecarActPending)
 	}
 	pendings, err := self.pendingStatements()

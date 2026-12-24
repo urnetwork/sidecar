@@ -4,7 +4,7 @@
 // under the member in its core answer, and this device checks each against the log it follows: one that log does not
 // admit opens an admission item, which `ur approve` and an app's approvals list show with its safety number, once,
 // whatever the person then decides, and once more where the approval they signed never landed
-// (reopenRefusedAdmission). Api's list is only where to look. The key an approval admits is the one the number
+// (askAgainAfter). Api's list is only where to look. The key an approval admits is the one the number
 // covers, read and verified as `ur approve device` reads it (identity_approve_device.go), so a device api makes up is
 // one whose number no screen of the person's shows.
 //
@@ -16,7 +16,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -211,7 +210,7 @@ func (self *Sidecar) reopenAnsweredAdmission(itemId Id, sidecarId Id) error {
 		return err
 	}
 	for _, pending := range pendings {
-		if admit := pending.admission(); admit != nil && bytes.Equal(admit.GetSidecarId(), sidecarId.Bytes()) {
+		if answer := pending.answer(); answer != nil && answer.admits(sidecarId) {
 			return fmt.Errorf("%w: this device's approval of it is signed and goes again by itself", ErrSidecarActPending)
 		}
 	}

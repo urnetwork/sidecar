@@ -474,6 +474,10 @@ func (self *StorageMigrateDriver) call(ctx context.Context, call *StorageMigrate
 		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if call.Method != StorageMigrateDriverMove {
+		// each names its migration or only reads, so the mover takes it once however often it comes; a move is a new one
+		askStoreAgain(request)
+	}
 	response, err := self.endpoint.Transport.RoundTrip(request)
 	if err != nil {
 		return nil, err

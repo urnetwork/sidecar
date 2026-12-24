@@ -753,6 +753,7 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		self.removeEvs = removeEvs
 		return true
 	}()
+	self.running.StoreClientsStand()
 	if !kept {
 		removeEvs()
 		// the Sidecar closed meanwhile, and its component with it
@@ -836,7 +837,7 @@ func (self *urNetworkClients) headReader(genesis *bridge.Genesis) (*sidecar.EvsC
 		}
 		return self.reader, nil
 	}
-	reader, err := sidecar.NewEvsConfigHeadReader(&sidecar.EvsConfigHeadReaderArgs{Repo: client.Repo(configRepoId)})
+	reader, err := sidecar.NewEvsConfigHeadReader(&sidecar.EvsConfigHeadReaderArgs{Repo: client.Repo(configRepoId), KeepHeads: true})
 	if err != nil {
 		return nil, unavailable("the head reader", err)
 	}

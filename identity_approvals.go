@@ -521,56 +521,264 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 	return items, nil
 }
 
-// Asks again about the device that pending, a statement about to be dropped, would have admitted: the item this person
-// approved opens again, and the event of a device that waits goes out, since no entry will come of what they signed and
-// nobody waits on the post that says so. Nothing for a statement that admits no device, for an item still open, whose
-// decision answers the refusal itself, for a browser's, which is its own flow's, and for a device the log admits by
-// another's signature.
-func (self *Sidecar) reopenRefusedAdmission(pending *sidecarPendingStatement) error {
-	admit := pending.admission()
-	if admit == nil {
-		return nil
-	}
-	sidecarId, err := IdFromBytes(admit.GetSidecarId())
-	if err != nil {
-		return nil
-	}
-	if authority := self.authority(); authority != nil {
-		if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil && !configRowPaired(admission.Row) {
+// What a signed statement answers: the items it closes once it lands, and which a person is asked again where it is
+// dropped before (askAgainAfter).
+type sidecarSignedAnswer struct {
+	decision string
+	kinds    []string
+	// the device the statement is about, nil for a veto and for a cleanup's revocation, whose item names none
+	sidecarId *Id
+	// an admission's: the identity key it admits
+	identityPublicKey []byte
+	// a veto's proposal, hex
+	proposalId string
+}
+
+// The answer a statement of signedType carries in body: nil for a type or a revocation's reason that answers no item.
+func sidecarSignedAnswerOf(signedType bridge.SignedType, body []byte) *sidecarSignedAnswer {
+	answerOf := func(decision string, sidecarIdBytes []byte, kinds ...string) *sidecarSignedAnswer {
+		sidecarId, err := IdFromBytes(sidecarIdBytes)
+		if err != nil {
 			return nil
 		}
+		return &sidecarSignedAnswer{decision: decision, kinds: kinds, sidecarId: &sidecarId}
 	}
-	itemId, err := func() (*Id, error) {
+	switch signedType {
+	case bridge.SignedType_SIGNED_SIDECAR_ADMIT:
+		admit := &protocol.SidecarAdmit{}
+		if proto.Unmarshal(body, admit) != nil {
+			return nil
+		}
+		answer := answerOf(SidecarDecisionApprove, admit.GetSidecarId(), SidecarApprovalAdmission)
+		if answer != nil {
+			answer.identityPublicKey = admit.GetIdentityPublicKey()
+		}
+		return answer
+	case bridge.SignedType_SIGNED_OWNER_CONFIRM:
+		confirm := &protocol.OwnerConfirm{}
+		if proto.Unmarshal(body, confirm) != nil {
+			return nil
+		}
+		return answerOf(SidecarDecisionApprove, confirm.GetSidecarId(), SidecarApprovalAdmissionAlarm)
+	case bridge.SignedType_SIGNED_SIDECAR_REVOKE:
+		revoke := &bridge.SidecarRevoke{}
+		if proto.Unmarshal(body, revoke) != nil {
+			return nil
+		}
+		switch revoke.GetReason() {
+		case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE:
+			return answerOf(SidecarDecisionRevoke, revoke.GetSidecarId(), SidecarApprovalAdmissionAlarm, SidecarApprovalRecoveryRebind, SidecarApprovalRecoveryUnseen)
+		case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
+			return &sidecarSignedAnswer{decision: SidecarDecisionRevoke, kinds: []string{SidecarApprovalCleanup}}
+		}
+	case bridge.SignedType_SIGNED_RECOVERY_VETO:
+		veto := &protocol.RecoveryVeto{}
+		if proto.Unmarshal(body, veto) != nil {
+			return nil
+		}
+		return &sidecarSignedAnswer{decision: SidecarDecisionDeny, kinds: []string{SidecarApprovalRecoveryWindow}, proposalId: hex.EncodeToString(veto.GetProposalId())}
+	}
+	return nil
+}
+
+// Whether the statement admits sidecarId.
+func (self *sidecarSignedAnswer) admits(sidecarId Id) bool {
+	return slices.Contains(self.kinds, SidecarApprovalAdmission) && *self.sidecarId == sidecarId
+}
+
+// The newest item a dropped statement answered, or may be answering now: one decided as the statement says, or one still
+// open. Nil for none.
+func (self *sidecarAlarmRecord) answered(answer *sidecarSignedAnswer) *sidecarApprovalRecord {
+	for _, item := range slices.Backward(self.Items) {
+		if slices.Contains(answer.kinds, item.Kind) && (!item.Decided || item.Decision == answer.decision) &&
+			(answer.sidecarId == nil || item.SidecarId != nil && *item.SidecarId == *answer.sidecarId) &&
+			(answer.proposalId == "" || item.ProposalId == answer.proposalId) && bytes.Equal(item.IdentityPublicKey, answer.identityPublicKey) {
+			return item
+		}
+	}
+	return nil
+}
+
+// Whether what item asks still stands, by this record alone: no other open item asks the same, a window is pending, and
+// a cleanup's cap is still near.
+func (self *sidecarAlarmRecord) stillAsks(item *sidecarApprovalRecord) bool {
+	for _, other := range self.Items {
+		if other != item && !other.Decided && other.Kind == item.Kind && other.ProposalId == item.ProposalId &&
+			(other.SidecarId == nil) == (item.SidecarId == nil) && (item.SidecarId == nil || *other.SidecarId == *item.SidecarId) {
+			return false
+		}
+	}
+	switch item.Kind {
+	case SidecarApprovalRecoveryWindow:
+		window := self.Windows[item.ProposalId]
+		return window != nil && !window.Closed && window.ActivatedAtMs == 0
+	case SidecarApprovalCleanup:
+		return 0 < self.NearCapRaisedCount
+	}
+	return true
+}
+
+// Whether the item is open because the statement of an earlier answer to it was dropped.
+func (self *sidecarApprovalRecord) asksAgain() bool {
+	return !self.Decided && 0 < self.DropCount
+}
+
+// Opens a decided item anew, under another id: an app decides an id once, and goes on hiding one it decided.
+func (self *sidecarApprovalRecord) askAgain() {
+	if self.FirstItemId == nil {
+		firstItemId := self.ItemId
+		self.FirstItemId = &firstItemId
+	}
+	self.ItemId = sidecarApprovalItemId(self.Kind, self.FirstItemId.Bytes(), uint64(self.DropCount))
+	self.Decided = false
+	self.Decision = ""
+}
+
+// Whether authority's state holds what the item's dropped answer was to bring, or what makes it moot, whoever signed it:
+// the device admitted, consented or revoked. Never for a window or a cleanup, which the alarm record closes.
+func (self *sidecarApprovalRecord) settledBy(authority SidecarAuthority) bool {
+	if self.SidecarId == nil || self.Kind == SidecarApprovalRecoveryWindow {
+		return false
+	}
+	admission := authority.Admission(*self.SidecarId)
+	if admission == nil || admission.Row == nil {
+		return false
+	}
+	if self.Kind == SidecarApprovalAdmission {
+		return !configRowPaired(admission.Row)
+	}
+	return admission.Row.GetRevokedAt() != 0 ||
+		self.DroppedDecision == SidecarDecisionApprove && self.MemberId != nil && authority.Consented(*self.SidecarId, *self.MemberId)
+}
+
+// Asks a person again what pending, a statement about to be dropped, answered: their item opens again and the approvals
+// event goes out, since no entry will come of what they signed and nobody waits on the post that says so. A veto weighs
+// the most: without it the recovery the person refused takes effect. Nothing for a statement that answers no item, for
+// one whose effect the log holds already, for a window that ended, whose activation alarms by itself
+// (identity_alarms.go), and for an item still open, whose decision answers the refusal itself (DecideApproval).
+func (self *Sidecar) askAgainAfter(pending *sidecarPendingStatement) error {
+	answer := pending.answer()
+	if answer == nil {
+		return nil
+	}
+	asked, err := func() (*sidecarApprovalRecord, error) {
 		self.alarms.stateLock.Lock()
 		defer self.alarms.stateLock.Unlock()
 		record, err := self.loadAlarmRecord()
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range record.Items {
-			if item.Kind == SidecarApprovalAdmission && item.Decided && item.Decision == SidecarDecisionApprove && item.Browser == nil &&
-				item.SidecarId != nil && *item.SidecarId == sidecarId && bytes.Equal(item.IdentityPublicKey, admit.GetIdentityPublicKey()) {
-				item.Decided = false
-				item.Decision = ""
-				itemId := item.ItemId
-				return &itemId, self.persistAlarmRecord(record)
-			}
+		item := record.answered(answer)
+		if item == nil {
+			return nil, nil
 		}
-		return nil, nil
+		item.DropCount += 1
+		item.DroppedDecision = answer.decision
+		var asked *sidecarApprovalRecord
+		if item.Decided && record.stillAsks(item) {
+			item.askAgain()
+			copied := *item
+			asked = &copied
+		}
+		return asked, self.persistAlarmRecord(record)
 	}()
-	if err != nil || itemId == nil {
+	if err != nil || asked == nil {
 		return err
 	}
-	self.log.Infof("[identity]the admission of %s was refused or lapsed before it landed, and waits for a decision again", sidecarId)
-	self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: itemId})
+	// the verified state is read outside the record's lock, as an entry's alarms read it (applyAlarmEntry)
+	if authority := self.authority(); authority != nil && asked.settledBy(authority) {
+		self.closeSettledItems(authority)
+		return nil
+	}
+	self.askedAgain(asked)
 	return nil
+}
+
+// Tells the apps that item waits for a decision again. A browser's admission is asked for where the browser shows its
+// number, not from the approvals.
+func (self *Sidecar) askedAgain(item *sidecarApprovalRecord) {
+	self.log.Infof("[identity]an answer to an approval of kind %s was refused or lapsed before it landed, and the person is asked again", item.Kind)
+	if item.Browser == nil {
+		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: item.SidecarId, ApprovalId: &item.ItemId})
+	}
+}
+
+// Closes the items asked again whose question authority's state answers by now: a statement taken for lapsed may have
+// landed in an entry this device had not read, and another device may have signed the same.
+func (self *Sidecar) closeSettledItems(authority SidecarAuthority) {
+	open, err := func() ([]*sidecarApprovalRecord, error) {
+		self.alarms.stateLock.Lock()
+		defer self.alarms.stateLock.Unlock()
+		record, err := self.loadAlarmRecord()
+		if err != nil {
+			return nil, err
+		}
+		return slices.DeleteFunc(record.Items, func(item *sidecarApprovalRecord) bool { return !item.asksAgain() }), nil
+	}()
+	settled := map[Id]bool{}
+	for _, item := range open {
+		if item.settledBy(authority) {
+			settled[item.ItemId] = true
+		}
+	}
+	if err == nil && 0 < len(settled) {
+		err = func() error {
+			self.alarms.stateLock.Lock()
+			defer self.alarms.stateLock.Unlock()
+			record, err := self.loadAlarmRecord()
+			if err != nil {
+				return err
+			}
+			for _, item := range record.Items {
+				if settled[item.ItemId] && !item.Decided {
+					item.Decided = true
+					item.Decision = "closed"
+				}
+			}
+			return self.persistAlarmRecord(record)
+		}()
+	}
+	if err != nil && !errors.Is(err, ErrSidecarNoIdentity) {
+		self.log.Warningf("[identity]an approval asked again was not compared with the log: %s", err)
+	}
+}
+
+// Closes item with the decision a person made on it. Where its statement waits to be posted again (waits) and was dropped
+// before the item closed, the person is asked again at once.
+func (self *Sidecar) closeApprovalItem(item *sidecarApprovalRecord, decision string, waits bool) error {
+	asked, err := func() (*sidecarApprovalRecord, error) {
+		self.alarms.stateLock.Lock()
+		defer self.alarms.stateLock.Unlock()
+		record, err := self.loadAlarmRecord()
+		if err != nil {
+			return nil, err
+		}
+		var asked *sidecarApprovalRecord
+		for _, held := range record.Items {
+			if held.ItemId != item.ItemId {
+				continue
+			}
+			held.Decided = true
+			held.Decision = decision
+			if waits && item.DropCount < held.DropCount && record.stillAsks(held) {
+				held.askAgain()
+				copied := *held
+				asked = &copied
+			}
+		}
+		return asked, self.persistAlarmRecord(record)
+	}()
+	if err == nil && asked != nil {
+		self.askedAgain(asked)
+	}
+	return err
 }
 
 // Decides one open item: decision is one the item's kind takes and this device may make, origin a person's
 // confirmation, never MCP, a hook or an unconfirmed control call (D-CORE-13), and check the presence check a covered
 // act runs. The item closes once its decision's statement is signed and kept, or at once for a dismissal; a post whose
-// answer was lost answers ErrSidecarActPending, its statement going again with the same bytes (identity_pending.go). An
-// approved device whose statement is then refused or lapses is asked about again (reopenRefusedAdmission).
+// answer was lost answers ErrSidecarActPending, its statement going again with the same bytes (identity_pending.go).
+// Where that statement is then refused or lapses, the person is asked again (askAgainAfter).
 func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
@@ -609,19 +817,7 @@ func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision
 	if decideErr != nil && !errors.Is(decideErr, ErrSidecarActPending) {
 		return decideErr
 	}
-	self.alarms.stateLock.Lock()
-	defer self.alarms.stateLock.Unlock()
-	record, err := self.loadAlarmRecord()
-	if err != nil {
-		return err
-	}
-	for _, held := range record.Items {
-		if held.ItemId == approvalId {
-			held.Decided = true
-			held.Decision = decision
-		}
-	}
-	if err := self.persistAlarmRecord(record); err != nil {
+	if err := self.closeApprovalItem(item, decision, decideErr != nil); err != nil {
 		return err
 	}
 	return decideErr

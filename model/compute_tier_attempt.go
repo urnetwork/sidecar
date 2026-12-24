@@ -33,10 +33,11 @@ type ComputeTierAttempt struct {
 	TimeMs int64 `json:"time_ms"`
 }
 
-// Whether other is the same change, tried earlier than within before this one.
+// Whether other is the same change, tried within of this one. Two hosts' clocks differ, so a repeat may carry an
+// earlier time than the change it repeats.
 func (self *ComputeTierAttempt) repeats(other *ComputeTierAttempt, within time.Duration) bool {
 	age := time.Duration(self.TimeMs-other.TimeMs) * time.Millisecond
-	return self.SubscriptionId == other.SubscriptionId && self.From == other.From && self.To == other.To && 0 <= age && age < within
+	return self.SubscriptionId == other.SubscriptionId && self.From == other.From && self.To == other.To && age.Abs() < within
 }
 
 // The network's last change of tier on Stripe: {cmp_<network_id>}:t.
