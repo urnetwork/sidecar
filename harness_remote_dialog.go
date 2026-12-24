@@ -32,21 +32,33 @@ func (self *HarnessManagement) respondUi(ctx context.Context, channel *HarnessRe
 	if !harnessRemoteAnswer(request, response) {
 		return ErrHarnessRpcRefused
 	}
-	self.host.lock.Lock()
-	defer self.host.lock.Unlock()
-	link, err := self.currentWithLock(ctx)
-	if err != nil || channel != link || !harnessSponsorPerson(link.codec.link) || self.watch == nil || self.watch.Level == "status" ||
-		len(self.watch.Agents) != 0 && !slices.Contains(self.watch.Agents, agent.String()) {
+	isWatched := func() bool {
+		self.host.lock.Lock()
+		defer self.host.lock.Unlock()
+		return self.watch != nil && self.watch.Level != "status" &&
+			(len(self.watch.Agents) == 0 || slices.Contains(self.watch.Agents, agent.String()))
+	}
+	err := self.ask(ctx, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) error {
+		if channel != link || !harnessSponsorPerson(link.codec.link) || !isWatched() {
+			return ErrHarnessRpcRefused
+		}
+		return link.respondUi(ctx, agent, request, response)
+	})
+	if err != nil {
 		return ErrHarnessRpcRefused
 	}
-	cmd := NewHarnessRpcCommand(link.codec.newId(), HarnessRpcUiResponse)
+	return nil
+}
+
+func (self *HarnessRemoteSession) respondUi(ctx context.Context, agent Id, request *HarnessUiRequest, response *HarnessUiResponse) error {
+	cmd := NewHarnessRpcCommand(self.codec.newId(), HarnessRpcUiResponse)
 	if cmd.SetField("agent", agent.String()) != nil || cmd.SetField("request_id", request.Id) != nil ||
 		response.Value != nil && cmd.SetField("value", *response.Value) != nil ||
 		response.Confirmed != nil && cmd.SetField("confirmed", *response.Confirmed) != nil ||
 		response.Cancelled && cmd.SetField("cancelled", true) != nil {
 		return ErrHarnessRpcRefused
 	}
-	reply, err := link.call(ctx, cmd, HarnessRpcUiResponse)
+	reply, err := self.call(ctx, cmd, HarnessRpcUiResponse)
 	if err != nil || reply == nil || !reply.Success {
 		return ErrHarnessRpcRefused
 	}
