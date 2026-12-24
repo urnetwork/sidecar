@@ -1186,7 +1186,7 @@ func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run
 		return
 	}
 	usage := receipt.usage
-	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name}, Usage: usage,
+	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name, anySeller: selected.anySeller}, Usage: usage,
 		Attestation: receipt.attestation, StartedAt: receipt.startedAt}
 	if !receipt.startedAt.IsZero() {
 		args.Duration = now.Sub(receipt.startedAt)
@@ -1199,6 +1199,8 @@ func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run
 				OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedTokens, CacheWriteTokens: usage.CacheWriteTokens}
 			if selected.entry.Kind == InferCatalogKindPlan {
 				cost.Route = RecordModelCallRoutePlan
+			} else if selected.entry.Kind == InferCatalogKindKey {
+				cost.Route = RecordModelCallRouteKey
 			} else if selected.entry.Kind != InferCatalogKindLocal {
 				cost.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 			}
@@ -1434,11 +1436,16 @@ func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) 
 	return nodes, newHarnessRecordedRun(view, record.writer.sidecarId), nil
 }
 
+// Whether nothing of the run will ever read back.
+func sessionRunErased(view *SessionRunView) bool {
+	return 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() })
+}
+
 // Reads live entries and keeps their original verified archive forms for the
 // next request's hash. A flagged run keeps its flag and its individual entries
 // keep their original payload provenance.
 func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*HarnessJournalNode, error) {
-	if 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() }) {
+	if sessionRunErased(view) {
 		return nil, errHarnessRunErased
 	}
 	nodes := []*HarnessJournalNode{}

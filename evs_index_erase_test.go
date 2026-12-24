@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -89,10 +90,12 @@ type testEraseEvs struct {
 	reportCollected bool
 	// Retained answers incomplete.
 	retainedIncomplete bool
-	closureSlots       map[testErasePathVersion]Id
-	destroyed          map[Id]bool
-	closures           []*testEraseClosure
-	erases             []*testEraseErase
+	// evs doesn't show a path's oldest versions.
+	unreached    bool
+	closureSlots map[testErasePathVersion]Id
+	destroyed    map[Id]bool
+	closures     []*testEraseClosure
+	erases       []*testEraseErase
 	// The eraser's allowance a UTC day at the limit, 0 below it, and its pacing turn.
 	allowance     int64
 	allowanceDay  int64
@@ -228,12 +231,12 @@ func (self *testEraseEvs) versions() map[string][]*testEraseVersion {
 }
 
 // See indexEraseStore: every slot any version of each path named.
-func (self *testEraseStore) KeysOf(ctx context.Context, paths []string) ([]*EvsErasedKey, error) {
+func (self *testEraseStore) KeysOf(ctx context.Context, erasureId Id, paths []string, end *evsEraseEnd) (*EvsEraseOlderResult, error) {
 	self.evs.stateLock.Lock()
-	slotKeyed := self.evs.slotKeyed
+	slotKeyed, unreached := self.evs.slotKeyed, self.evs.unreached
 	self.evs.stateLock.Unlock()
 	if !slotKeyed {
-		return nil, nil
+		return &EvsEraseOlderResult{}, nil
 	}
 	versions := self.evs.versions()
 	keys := []*EvsErasedKey{}
@@ -246,17 +249,16 @@ func (self *testEraseStore) KeysOf(ctx context.Context, paths []string) ([]*EvsE
 			}
 		}
 	}
-	return keys, nil
+	return &EvsEraseOlderResult{Keys: keys, isUnreached: unreached}, nil
 }
 
 // See indexEraseStore.
-func (self *testEraseStore) Retained(ctx context.Context) (*indexRetained, error) {
+func (self *testEraseStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, bool, error) {
 	self.evs.stateLock.Lock()
 	hold, reportCollected, incomplete := self.evs.hold, self.evs.reportCollected, self.evs.retainedIncomplete
 	self.evs.stateLock.Unlock()
-	retained := &indexRetained{complete: !incomplete}
 	if !hold && !reportCollected {
-		return retained, nil
+		return !incomplete, false, nil
 	}
 	for _, versions := range self.evs.versions() {
 		for _, version := range versions {
@@ -264,12 +266,14 @@ func (self *testEraseStore) Retained(ctx context.Context) (*indexRetained, error
 				continue
 			}
 			file := *version.file
-			retained.versions = append(retained.versions, &indexRetainedVersion{
+			if _, err := args.take(&indexRetainedVersion{
 				file: &file, readable: hold, replacedVersion: version.endedAt, replacedMs: version.endedMs,
-			})
+			}); err != nil {
+				return false, false, err
+			}
 		}
 	}
-	return retained, nil
+	return !incomplete, false, nil
 }
 
 // See indexEraseStore.
@@ -986,6 +990,22 @@ func TestIndexRewriteTakesAnUnreadableRecentVersion(t *testing.T) {
 	testCut(t, lateEraser, "erasure", &IndexCutDocument{Key: testIndexId("unheld", 0), Version: 1})
 	if result := late.rewrite(t, lateEraser, "erasure", true); result.FileCount != 0 {
 		t.Fatalf("a version replaced past StagedRetention rewrote %d files", result.FileCount)
+	}
+}
+
+// Where evs doesn't show an index file's oldest versions, the file is rewritten without the listed document all the same,
+// nothing says complete, and the state gives the time of the try until evs shows them.
+func TestIndexRewriteSaysWhichPartIsLeft(t *testing.T) {
+	world := testEraseWorldWithCopies(t)
+	world.evs.unreached = true
+	eraser := world.eraser(t, nil)
+	testCut(t, eraser, "erasure", &IndexCutDocument{Key: testIndexId("d", 0), Version: 1})
+	result := world.rewrite(t, eraser, "erasure", true)
+	if result.Completed || !result.Unproven || result.FileCount == 0 || result.Erasure.State != SidecarErasureRewriting || !result.Erasure.Unreached.Equal((&testIndexWorldClock{world: world.testHeadWorld}).Now()) {
+		t.Fatalf("a rewrite with a part left: %+v, %+v", result, result.Erasure)
+	}
+	if slices.ContainsFunc(world.evs.erases, func(erase *testEraseErase) bool { return erase.erased.complete }) {
+		t.Fatal("a rewrite with a part left said complete")
 	}
 }
 
@@ -1971,4 +1991,50 @@ func TestIndexRewriteDroppedBetweenItsCutAndRewriteIsCutAgain(t *testing.T) {
 	}
 	world.evs.sweep(t, late)
 	world.evs.sweep(t, world.listed(t))
+}
+
+// The index's retained files are still listed after a path was dropped twice: the first DROP's push rewrote index files
+// beside the path's kept head, which evs withholds once the second ran, and an erasure lists them from that push's
+// record. An index file's own entry withheld fails the list, so an erasure never passes one over.
+func TestRetainedIndexFilesPastAPathDroppedTwice(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	writer.server.indexEpochs = true
+	writer.test.client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
+		for _, planned := range plan.Paths {
+			writer.server.know(planned.Path)
+		}
+		return nil
+	})
+	defer writer.test.client.SetWritePlanHook(nil)
+	evsTestDropHistory(t, writer, server, "a.txt", 500, 2)
+	key := testIndexDropEvsKey(t, writer, "a.txt")
+	testDropLimitIndexPush(t, writer, testIndexDropLive(key, 1, testIndexDropKeys(1)))
+	defer testIndexDropEvsRewriter(t, writer, true).Install()()
+	if first := writer.drop(t, server, "a.txt", true); !first.Pushes[0].IndexRewritten {
+		t.Fatal("the drop rewrote no index file")
+	}
+	writer.writeBeside(t, 0, map[string]string{"a.txt": "after the first drop"})
+	writer.drop(t, server, "a.txt", true)
+	retained := func() (map[string]map[uint64]bool, error) {
+		head, err := writer.repo.pinnedHead(t.Context(), writer.world.refId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return newIndexEvsStore(writer.repo, nil, false).retainedFileWrites(t.Context(), head)
+	}
+	before, err := retained()
+	if err != nil || len(before) == 0 {
+		t.Fatalf("%d retained index files, %v", len(before), err)
+	}
+	writer.world.elides(t, "a.txt", writer.newest("a.txt"))
+	if after, err := retained(); err != nil || !reflect.DeepEqual(before, after) {
+		t.Errorf("%d retained index files after evs withheld the dropped versions, %d before, %v", len(after), len(before), err)
+	}
+	for path := range before {
+		writer.world.elides(t, path, writer.newest(path)+1)
+		break
+	}
+	if _, err := retained(); !errors.Is(err, ErrEvsEntryRefused) {
+		t.Errorf("a withheld index file's entry: %v", err)
+	}
 }

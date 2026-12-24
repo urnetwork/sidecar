@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -537,6 +538,56 @@ func TestJournalResolvesAfterKill(t *testing.T) {
 	}
 	if left, _ := again.PendingPushes(); len(left) != 0 {
 		t.Fatalf("%d attempts left once the base passed", len(left))
+	}
+}
+
+// A push whose link goes right after evs answered it has committed, and the fetch after it fails. Its attempt stays in the
+// journal, so the next push fetches that commit first and stands on it: a branch only this worktree pushes to is never
+// refused as one somebody else moved.
+func TestPushAfterOneWhoseFetchFailed(t *testing.T) {
+	world, writer, bundled := newGitWorld(t)
+	dir := writer.Clone()
+	writer.Commit(dir, "first", map[string]*string{"a.txt": evsgit.Text("a\n")})
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the writer's push: %s", out)
+	}
+	repository, _, _, _ := gitWorldClone(t, world, bundled, "main", "")
+	first := gitTestCommit(t, repository, "main", "pushed as the link goes", "bundled", bundled.Email(), map[string]*string{"b.txt": evsgit.Text("b\n")})
+	isLost := atomic.Bool{}
+	world.SetIntercept(func(request *http.Request) (*http.Response, error) {
+		if isLost.Load() {
+			return nil, errors.New("the link is gone")
+		}
+		return nil, nil
+	}, func(request *http.Request) error {
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {
+			isLost.Store(true)
+		}
+		return nil
+	})
+	result, err := repository.Push(t.Context(), &sidecar.GitPushArgs{})
+	world.SetIntercept(nil, nil)
+	if err != nil || result.Version == 0 || result.RefetchErr == nil {
+		t.Fatalf("the push whose link went answered %+v, %v", result, err)
+	}
+
+	reopened := gitReopen(t, repository, bundled)
+	second := gitTestCommit(t, reopened, "main", "the next one", "bundled", bundled.Email(), map[string]*string{"c.txt": evsgit.Text("c\n")})
+	next, err := reopened.Push(t.Context(), &sidecar.GitPushArgs{})
+	if err != nil {
+		t.Fatalf("the next push: %v", err)
+	}
+	if len(next.Resolved) != 1 || next.Resolved[0].Outcome != sidecar.GitJournalCommitted || next.Resolved[0].Version != result.Version {
+		t.Fatalf("the next push resolved %+v, and the first committed at %d", next.Resolved, result.Version)
+	}
+	if next.OldTip == nil || *next.OldTip != first || next.RefetchErr != nil {
+		t.Fatalf("the next push stands on %v, %v", next.OldTip, next.RefetchErr)
+	}
+	if tracked, err := reopened.Refs().Read(sidecar.GitRemotePrefix + "main"); err != nil || tracked == nil || *tracked != second {
+		t.Fatalf("origin/main reads %v after the next push, %v", tracked, err)
+	}
+	if left, err := reopened.PendingPushes(); err != nil || len(left) != 0 {
+		t.Fatalf("%d attempts left, %v", len(left), err)
 	}
 }
 

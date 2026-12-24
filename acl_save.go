@@ -122,6 +122,9 @@ type AclSavePlan struct {
 	Local    *AclLocalPolicy
 	Tests    *AclPolicyTestReport
 	Preview  *AclSavePreview
+	// The records of the current head this save leaves out, their signers not ones who may sign them; the preview reads
+	// the head without them, as the save does (config_records_in_force.go).
+	LeftOut []*ConfigLeftOutRecord
 	// The host can verify the current ref but has no config writer on which to commit this preview.
 	PreviewOnly bool
 	// SHA-256 over the base's ACL files, the planned policy and resolve rows, and the effective changes shown.
@@ -788,6 +791,10 @@ type AclLogEntry struct {
 	// The records of heads pushed since the entry before that this device's writer left out, their signers not ones who
 	// may sign them (config_records_in_force.go); nil for none, and on every other device. Sidecar.AclLog's alone.
 	LeftOut []*ConfigLeftOutRecord
+	// The statements this device could judge by the base's rows alone, where they don't agree with the log it replayed
+	// (config_records_evidence.go); nil for none, and on every device that followed the log past them. Sidecar.AclLog's
+	// alone.
+	Decided []*ConfigBaseDecided
 }
 
 // The heads the state's log keeps the bases of, oldest first: the change audit over the log's retained window.
@@ -881,7 +888,16 @@ func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) 
 		(tip.Version == base.GetConfigVersion() && !bytes.Equal(tip.Chain[:], base.GetConfigHeadSha256())) {
 		return nil, nil, nil, ErrConfigHeadMismatch
 	}
-	return writer, state, tip, nil
+	// what the save starts from (ConfigWriter.plan), so a preview reads the settings in force
+	refused, err := configHeadRecordsRefused(state, tip.Head)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	inForce := *tip
+	if inForce.Head, inForce.leftOut, err = configHeadInForce(ctx, client.args.Heads, state, tip.Head, tip.Version, refused); err != nil {
+		return nil, nil, nil, err
+	}
+	return writer, state, &inForce, nil
 }
 
 // A save's plan on this device's config writer, for `ur acl push`'s preview. Reading only; any origin may ask.
@@ -910,13 +926,17 @@ func (self *Sidecar) aclPlanAtRef(ctx context.Context, source []byte, subjects *
 	return writer, plan, nil
 }
 
-// Holds the plan, its digest with it, to the exact main-ref position tip, saved by writer, nil for a preview alone.
+// Holds the plan, its digest with it, to the exact main-ref position tip and the records a save there leaves out, saved by
+// writer, nil for a preview alone.
 func (self *AclSavePlan) standsAt(writer *ConfigWriter, tip *ConfigHeadTip) {
 	encoded := binary.BigEndian.AppendUint64([]byte("urnetwork-sidecar-v1/acl-save-exact-head\x00"), tip.Version)
 	encoded = append(encoded, tip.Chain[:]...)
 	encoded = append(encoded, self.Digest[:]...)
+	for _, record := range tip.leftOut {
+		encoded = append(append(encoded, record.Record...), record.SignerId.Bytes()...)
+	}
 	self.Digest = sha256.Sum256(encoded)
-	self.PreviewOnly, self.ref = writer == nil, tip
+	self.PreviewOnly, self.ref, self.LeftOut = writer == nil, tip, tip.leftOut
 }
 
 // Saves a policy as the person confirmed its preview (D-CORE-13): never from MCP, a hook or an unconfirmed call, and
@@ -1017,6 +1037,18 @@ func (self *Sidecar) AclLog() ([]AclLogEntry, error) {
 			})
 			if named || 0 < i && i < len(entries) {
 				entries[i].LeftOut = append(entries[i].LeftOut, record)
+			}
+		}
+		for _, decided := range authority.client.BaseDecided() {
+			// the base's own entry, or the one before it that first named the same head
+			i, named := slices.BinarySearchFunc(entries, decided.BaseN, func(entry AclLogEntry, n uint64) int {
+				return cmp.Compare(entry.N, n)
+			})
+			if !named && 0 < i {
+				i -= 1
+			}
+			if i < len(entries) {
+				entries[i].Decided = append(entries[i].Decided, decided)
 			}
 		}
 	}

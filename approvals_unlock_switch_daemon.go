@@ -44,6 +44,8 @@ type DaemonApprovalsUnlockPolicyChange struct {
 	PreviewOnly bool `json:"preview_only,omitempty"`
 	// The document's own tests that fail, which refuse any save of it.
 	FailedTests int `json:"failed_tests,omitempty"`
+	// Records the save leaves out, their signers not ones who may sign them. The digest covers them.
+	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 // Both methods' reply.
@@ -54,6 +56,8 @@ type DaemonApprovalsUnlockPolicyReply struct {
 	// The requests rules that say otherwise than the state (AclUnlockSwitch.Rules).
 	Rules  []Id                               `json:"rules,omitempty"`
 	Change *DaemonApprovalsUnlockPolicyChange `json:"change,omitempty"`
+	// What the set method's save left out.
+	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 // The two methods, for a daemon of networks.
@@ -87,7 +91,7 @@ func daemonApprovalsUnlockPolicy(ctx context.Context, call *DaemonCall) (any, er
 	}
 	reply.Change = &DaemonApprovalsUnlockPolicyChange{
 		On: *params.On, Digest: hex.EncodeToString(plan.Digest[:]), Unchanged: unchanged, PreviewOnly: plan.PreviewOnly,
-		FailedTests: len(plan.Tests.Failures),
+		FailedTests: len(plan.Tests.Failures), LeftOut: plan.LeftOut,
 	}
 	return reply, nil
 }
@@ -104,9 +108,17 @@ func daemonApprovalsUnlockPolicySet(ctx context.Context, call *DaemonCall) (any,
 	if err != nil || len(digest) != 32 {
 		return nil, ErrApprovalsUnlockPolicyInvalid
 	}
-	if _, err := call.Sidecar.SaveApprovalUnlockSwitch(ctx, *params.On, [32]byte(digest), SidecarActConfirmed); err != nil {
+	leftOut, err := call.Sidecar.ConfigSaveLeftOut(func() error {
+		_, err := call.Sidecar.SaveApprovalUnlockSwitch(ctx, *params.On, [32]byte(digest), SidecarActConfirmed)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	// what this device's policy says may stand behind the save for a moment, so the answer is what was saved
-	return &DaemonApprovalsUnlockPolicyReply{State: map[bool]AclUnlockState{true: AclUnlockOn, false: AclUnlockOff}[*params.On]}, nil
+	state := AclUnlockOff
+	if *params.On {
+		state = AclUnlockOn
+	}
+	return &DaemonApprovalsUnlockPolicyReply{State: state, LeftOut: leftOut}, nil
 }

@@ -145,19 +145,19 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		const want = "- Read `sidecar-git` for repository discovery, Git access, and file-mode storage.\n" +
-			"- Read `sidecar-approvals` for outward actions and pending approvals.\n" +
-			"- Read `sidecar-network` for private names and addresses, port forwards, subnet routes, and the listeners list.\n" +
-			"- Read `sidecar-sharing` for listening on a socket name and sharing files by link.\n" +
-			"- Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.\n" +
-			"- Read `sidecar-mail` for inbox summaries, reading messages, and mail approvals.\n" +
-			"- Read `sidecar-search` for index and web search, and reading web pages.\n" +
-			"- Read `sidecar-models` for models and attached runs.\n" +
+		const want = "- Read `sidecar-git` to back up code or fetch projects kept in sidecar.\n" +
+			"- Read `sidecar-approvals` when something needs or awaits the person's yes.\n" +
+			"- Read `sidecar-network` to reach another machine's services, or learn why you can't.\n" +
+			"- Read `sidecar-sharing` to give people files or access, or take it back.\n" +
+			"- Read `sidecar-publish` to put a local page or app on the web.\n" +
+			"- Read `sidecar-mail` to check the person's mail or send a message.\n" +
+			"- Read `sidecar-search` to find things beyond this folder, or on the web.\n" +
+			"- Read `sidecar-models` to hand work to another AI model.\n" +
 			"- Read `sidecar-calendar` for listing and changing calendar events.\n" +
-			"- Read `sidecar-programs` for the program list and pages, and the actions that are the person's.\n" +
-			"- Read `sidecar-connections` for connected service accounts, features, and approvals.\n" +
-			"- Read `sidecar-support` to report a problem to URnetwork support or read its replies.\n" +
-			"- Read `sidecar-enclaves` for enclave data, egress, and local Harness controls.\n"
+			"- Read `sidecar-programs` for what agents did or do, and scheduled agent work.\n" +
+			"- Read `sidecar-connections` to use or link the person's other online accounts.\n" +
+			"- Read `sidecar-support` to tell URnetwork about a problem or read its answer.\n" +
+			"- Read `sidecar-enclaves` to run something away from this computer.\n"
 		if !strings.HasSuffix(text, want) || strings.Contains(text, "Untrusted description") {
 			t.Errorf("%s: core did not end with the selected skills' embedded inventory", profile)
 		}

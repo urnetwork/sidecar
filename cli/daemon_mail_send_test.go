@@ -20,14 +20,14 @@ func TestDaemonServesTheMailSendMethods(t *testing.T) {
 		}
 	})
 	methods := urDaemonMethods("default", &urDaemonNetwork{daemon: started.daemon}, osKeyStoreKeyFile, nil)
-	for _, name := range []string{sidecar.DaemonMethodMailCheckSend, sidecar.DaemonMethodMailSendResult, sidecar.DaemonMethodMailSend} {
+	for _, name := range []string{sidecar.DaemonMethodMailCheckSend, sidecar.DaemonMethodMailSendResult, sidecar.DaemonMethodMailCancelSend, sidecar.DaemonMethodMailSend} {
 		served := 0
 		for _, method := range methods {
 			if method.Name != name {
 				continue
 			}
 			served += 1
-			if method.Confirm || !method.Network {
+			if method.Confirm != (name == sidecar.DaemonMethodMailCancelSend) || !method.Network {
 				t.Errorf("%s: Confirm %t, Network %t", name, method.Confirm, method.Network)
 			}
 		}

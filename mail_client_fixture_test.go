@@ -96,6 +96,13 @@ func (self *mailClientTestApi) MailStatus(ctx context.Context) (*MailNetworkStat
 	return &copied, nil
 }
 
+// Has client take the network's status as a pass that read it does.
+func setTestMailNetworkEnabled(client *MailClient, enabled bool) {
+	client.stateLock.Lock()
+	defer client.stateLock.Unlock()
+	client.setNetworkEnabledWithLock(enabled)
+}
+
 // The repos' parts over the worlds' stand-ins: the access log's, mailcfg's and the mailbox's.
 type mailClientTestParts struct {
 	world *mailClientTestWorld

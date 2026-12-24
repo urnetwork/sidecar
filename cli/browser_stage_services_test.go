@@ -127,8 +127,9 @@ type stagedBrowserServices struct {
 	// runs after each answer to the browser's own client, nil for nothing
 	answered func(request *http.Request, status int)
 
-	// The browser's tokens and proofs carry real time.
+	// The browser's tokens and proofs carry real time, or a time as far ahead of it as the runner moved both.
 	clockLock sync.Mutex
+	ahead     time.Duration
 
 	stateLock     sync.Mutex
 	codeUsed      bool
@@ -153,7 +154,25 @@ func newStagedBrowserServices(world *sidecartest.Net, api *sidecartest.FakeApi, 
 func (self *stagedBrowserServices) advance() {
 	self.clockLock.Lock()
 	defer self.clockLock.Unlock()
-	self.world.Clock().AdvanceTo(time.Now())
+	self.world.Clock().AdvanceTo(time.Now().Add(self.ahead))
+}
+
+// Lets time pass for the services. The runner moves its browser's clock with it.
+func (self *stagedBrowserServices) pass(timeout time.Duration) {
+	func() {
+		self.clockLock.Lock()
+		defer self.clockLock.Unlock()
+		self.ahead += timeout
+	}()
+	self.advance()
+}
+
+// Lets the same person sign in once more, in another browser or in one that was cleared, and returns the code for it.
+func (self *stagedBrowserServices) again() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.code, self.codeUsed, self.browserClient = sidecar.NewId().String(), false, sidecar.Id{}
+	return self.code
 }
 
 // The browser's client, zero before it has one.

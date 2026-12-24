@@ -174,6 +174,51 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	}
 }
 
+// A client of the store in use hears it again once the service on this device opened: the mode is known a while before
+// that, and until then the handle can't be reached. After a lock the service is another one, which it hears as well, and
+// it hears nothing more of an answer that changes nothing.
+func TestStorageComponentTellsTheClientsOnceItsStoreIsOpen(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if ref := sidecar.RefreshCurrentStore(); !storageRefHosted(ref) {
+		t.Fatalf("before any answer the clients use %+v", ref)
+	}
+	heard := []*StorageStoreHandle{}
+	defer sidecar.AddStoreListener(func(handle *StorageStoreHandle) { heard = append(heard, handle) })()
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	sidecar.RefreshCurrentStore()
+	if len(heard) != 1 || !errors.Is(heard[0].Err(), ErrStorageStoreUnreachable) {
+		t.Fatalf("before the store opened: %d handles", len(heard))
+	}
+	transports := []*storageOwnTransport{}
+	for opening := range 2 {
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+		if len(heard) != 2+opening || heard[1+opening].Err() != nil {
+			t.Fatalf("opening %d: %d handles, %v", opening, len(heard), heard[len(heard)-1].Err())
+		}
+		transport, ok := heard[1+opening].Gkm().Transport.(*storageOwnTransport)
+		if !ok || transport.service != component.Service() || !heard[1+opening].Evs().PeerAuthenticated {
+			t.Fatalf("opening %d: the clients heard another store than the one that opened", opening)
+		}
+		transports = append(transports, transport)
+		component.limitsAnswered()
+		if len(heard) != 2+opening {
+			t.Fatalf("opening %d: an answer that changes nothing was told", opening)
+		}
+		component.Locked()
+	}
+	if transports[0].service == transports[1].service {
+		t.Fatal("the clients kept the service that closed")
+	}
+}
+
 // The network store: a daemon host holding it holds the instance; an app host refuses it; another holder's network
 // and Pro open nothing.
 func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
@@ -220,6 +265,46 @@ func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
 	if daemon.Service() != nil {
 		t.Fatal("a Pro network opened a store")
 	}
+}
+
+// Why no store is open can be asked: a browser that keeps none says so, and the next opening that works ends it.
+func TestStorageComponentSaysWhyItsStoreIsNotOpen(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.StorageOpenError(); err != nil {
+		t.Fatalf("a device without the component: %v", err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	disk := component.fs
+	component.fs = &storageRefusingFs{StorageFs: disk}
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	if err := sidecar.StorageOpenError(); err != nil {
+		t.Fatalf("before its first opening: %v", err)
+	}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if err := sidecar.StorageOpenError(); component.Service() != nil || !errors.Is(err, ErrStorageUnsupported) {
+		t.Fatalf("a disk that keeps no store: %v", err)
+	}
+	component.fs = disk
+	component.reconcile()
+	if err := sidecar.StorageOpenError(); component.Service() == nil || err != nil {
+		t.Fatalf("once it opens: %v", err)
+	}
+}
+
+// A disk that keeps no store, as a browser without a private file system.
+type storageRefusingFs struct {
+	StorageFs
+}
+
+func (self *storageRefusingFs) OpenStorageRoot(string) (StorageRoot, error) {
+	return nil, ErrStorageUnsupported
 }
 
 // D-PROTO-25's restricted sessions follow the mode at each Opened and each limits answer: on for an island and for a

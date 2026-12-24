@@ -138,7 +138,8 @@ func recordCostAdd(a uint64, b uint64) uint64 {
 // Adds one model_call's tokens and reported amount under its model. A model past UsageModelCount's last named one
 // goes to the unnamed entry, so the body holds its cap and no call is left out of the totals.
 func (self *RecordRunCost) AddCall(call *protocol.ModelCallBody, settings *RecordCostSettings) {
-	if call == nil || call.GetRoute() == RecordModelCallRoutePlan {
+	// a run's cost may go to a Team, which never sees what a member's own plan or key did
+	if call == nil || call.GetRoute() == RecordModelCallRoutePlan || call.GetRoute() == RecordModelCallRouteKey {
 		return
 	}
 	if settings == nil {

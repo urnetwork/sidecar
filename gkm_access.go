@@ -32,7 +32,8 @@
 //	                the write ends at step 2 with that refusal and seals nothing from the keychain
 //	                (gkmTokenRefused), so a revoked device's own lagging state never carries its write
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
-//	                pending and sync records, and its group's MLS state
+//	                pending and sync records, the copies a move's clients keep of them under gkm/migrate/, and its
+//	                group's MLS state
 //
 // §11.7's checkpoint signal is EvsRepoKey.Cause: a REMOVE generation's first write to each file is a full
 // checkpoint (R-KEYS-3).
@@ -87,9 +88,10 @@ func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*Evs
 // err, saying too why a person's vault has no key here, where gkm answered that this device has none yet: whether another
 // device of theirs that held it stands. Each of a member's devices files itself as an admin of the vault once it holds
 // the key (record_vault_member.go), so the rows name them. Where they name none the key may be lost, and the recovery
-// code is what helps: a hint alone, since a device that stopped before it filed itself isn't named, and given only once
-// a look VaultKeyNoDeviceWait after the first still finds none, since a new vault's maker files itself moments after
-// making it. Where gkm wasn't reached err stays as it is. The caller holds the group's flow.
+// code is what helps (Sidecar.OpenVaultWithCode): a hint alone, since a device that stopped before it filed itself
+// isn't named, and given only once a look VaultKeyNoDeviceWait after the first still finds none, since a new vault's
+// maker files itself moments after making it. Where gkm wasn't reached err stays as it is. The caller holds the group's
+// flow.
 func (self *GkmGroupClient) vaultKeyWaiting(repoId Id, err error) error {
 	if !errors.Is(err, ErrGkmKeyMissing) {
 		return err
@@ -409,6 +411,10 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 		if err := forgetter.ForgetGroup(pins.groupId); err != nil {
 			return err
 		}
+	}
+	// a move's copies first: a shred cut short there still has the pins, and runs again
+	if err := self.records.forgetMoved(repoId); err != nil {
+		return err
 	}
 	if err := self.records.forget(repoId); err != nil {
 		return err

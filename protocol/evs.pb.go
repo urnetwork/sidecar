@@ -1525,7 +1525,7 @@ func (EvsDropPhase) EnumDescriptor() ([]byte, []int) {
 	return file_protocol_evs_proto_rawDescGZIP(), []int{22}
 }
 
-// EvsDropStatus.reason for a refused drop (11.13's start, resolve and verify rows).
+// EvsDropStatus.reason for a refused drop (11.13's start, resolve and verify rows), and for one that waits.
 type EvsDropRefusal int32
 
 const (
@@ -1533,6 +1533,7 @@ const (
 	EvsDropRefusal_EVS_DROP_REFUSAL_LOCKED      EvsDropRefusal = 1 // a repo lock stood at its start (§8.8)
 	EvsDropRefusal_EVS_DROP_REFUSAL_MISMATCH    EvsDropRefusal = 2 // a list or lineage resolve found off the ref's history
 	EvsDropRefusal_EVS_DROP_REFUSAL_VERIFY      EvsDropRefusal = 3 // verify found a live version naming a candidate
+	EvsDropRefusal_EVS_DROP_REFUSAL_UNPROVEN    EvsDropRefusal = 4 // still pending past not_before_ms: its append came late, and evs cannot tell
 )
 
 // Enum value maps for EvsDropRefusal.
@@ -1542,12 +1543,14 @@ var (
 		1: "EVS_DROP_REFUSAL_LOCKED",
 		2: "EVS_DROP_REFUSAL_MISMATCH",
 		3: "EVS_DROP_REFUSAL_VERIFY",
+		4: "EVS_DROP_REFUSAL_UNPROVEN",
 	}
 	EvsDropRefusal_value = map[string]int32{
 		"EVS_DROP_REFUSAL_UNSPECIFIED": 0,
 		"EVS_DROP_REFUSAL_LOCKED":      1,
 		"EVS_DROP_REFUSAL_MISMATCH":    2,
 		"EVS_DROP_REFUSAL_VERIFY":      3,
+		"EVS_DROP_REFUSAL_UNPROVEN":    4,
 	}
 )
 
@@ -5007,8 +5010,9 @@ type EvsSealedMetadata struct {
 	RefName      []byte             `protobuf:"bytes,6,opt,name=ref_name,json=refName,proto3" json:"ref_name,omitempty"`                // a creating push: the ref name's bytes, the signed copy of payload section 15
 	Base         *EvsOverlay        `protobuf:"bytes,7,opt,name=base,proto3" json:"base,omitempty"`                                     // a creating push of an overlay: the signed copy of payload section 16
 	ErasureNote  []byte             `protobuf:"bytes,8,opt,name=erasure_note,json=erasureNote,proto3" json:"erasure_note,omitempty"`    // an ERASE's or a CLOSURE's note (11.12; QD-682): erasure id 16 B, and for an
-	// ERASE complete u8 (1 when this push ends the erasure) and the caller's note
-	// bytes; a CLOSURE's is its erasure id alone
+	// ERASE flags u8 (1 when this push ends the erasure, 2 where a stretch of
+	// erased versions follows), the stretch and the caller's note bytes; a
+	// CLOSURE's is its erasure id alone
 	WrittenOver   [][]byte `protobuf:"bytes,9,rep,name=written_over,json=writtenOver,proto3" json:"written_over,omitempty"` // a repair form's (DESIGN-DETAILS 16.2.7; QD-833): the push ids of the ignored
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8337,7 +8341,7 @@ type EvsDropStatus struct {
 	Phase         EvsDropPhase           `protobuf:"varint,7,opt,name=phase,proto3,enum=urnetwork.sidecar.EvsDropPhase" json:"phase,omitempty"`      // executing
 	Progress      uint64                 `protobuf:"varint,8,opt,name=progress,proto3" json:"progress,omitempty"`                                    // executing: the phase's items done
 	ProgressTotal uint64                 `protobuf:"varint,9,opt,name=progress_total,json=progressTotal,proto3" json:"progress_total,omitempty"`     // and its items in all, 0 while unknown
-	Reason        EvsDropRefusal         `protobuf:"varint,10,opt,name=reason,proto3,enum=urnetwork.sidecar.EvsDropRefusal" json:"reason,omitempty"` // refused
+	Reason        EvsDropRefusal         `protobuf:"varint,10,opt,name=reason,proto3,enum=urnetwork.sidecar.EvsDropRefusal" json:"reason,omitempty"` // refused, or pending with UNPROVEN
 	FreedBytes    uint64                 `protobuf:"varint,11,opt,name=freed_bytes,json=freedBytes,proto3" json:"freed_bytes,omitempty"`             // deleted so far, held bytes counted as deleted (owner decision 184)
 	PreviewId     []byte                 `protobuf:"bytes,12,opt,name=preview_id,json=previewId,proto3" json:"preview_id,omitempty"`                 // the dry run its DROP names, or empty
 	unknownFields protoimpl.UnknownFields
@@ -9643,12 +9647,13 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\rEVS_DROP_MARK\x10\x02\x12\x13\n" +
 	"\x0fEVS_DROP_VERIFY\x10\x03\x12\x13\n" +
 	"\x0fEVS_DROP_DELETE\x10\x04\x12\x14\n" +
-	"\x10EVS_DROP_HORIZON\x10\x05*\x8b\x01\n" +
+	"\x10EVS_DROP_HORIZON\x10\x05*\xaa\x01\n" +
 	"\x0eEvsDropRefusal\x12 \n" +
 	"\x1cEVS_DROP_REFUSAL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17EVS_DROP_REFUSAL_LOCKED\x10\x01\x12\x1d\n" +
 	"\x19EVS_DROP_REFUSAL_MISMATCH\x10\x02\x12\x1b\n" +
-	"\x17EVS_DROP_REFUSAL_VERIFY\x10\x03*\xb0\x01\n" +
+	"\x17EVS_DROP_REFUSAL_VERIFY\x10\x03\x12\x1d\n" +
+	"\x19EVS_DROP_REFUSAL_UNPROVEN\x10\x04*\xb0\x01\n" +
 	"\x13EvsDropPreviewState\x12&\n" +
 	"\"EVS_DROP_PREVIEW_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17EVS_DROP_PREVIEW_QUEUED\x10\x01\x12\x1c\n" +

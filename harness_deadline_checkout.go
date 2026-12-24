@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -24,7 +23,7 @@ type harnessDeadlineCheckout struct {
 	directory string
 }
 
-var harnessCheckoutTemporary = regexp.MustCompile(`^/tmp/ur-later-[0-9a-f]{32}$`)
+var harnessCheckoutTemporary = &lazyRegexp{expression: `^/tmp/ur-later-[0-9a-f]{32}$`}
 
 var errHarnessCheckout = errors.New("the enclave checkout could not be verified")
 
@@ -235,7 +234,7 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 }
 
 // Only a generated run branch receives an object, by compare-and-create.
-var harnessCheckoutBranch = regexp.MustCompile(`^ur/[a-zA-Z0-9_-]+/(first(-[1-9][0-9]*)?|(later|tried)/[1-9][0-9]*)$`)
+var harnessCheckoutBranch = &lazyRegexp{expression: `^ur/[a-zA-Z0-9_-]+/(first(-[1-9][0-9]*)?|(later|tried)/[1-9][0-9]*)$`}
 
 // A failed attempt may have a tree but never becomes the verified parent.
 // Transfer objects only from this same container's owned candidate.
@@ -276,7 +275,7 @@ func (self *harnessAgent) commitCheckout(ctx context.Context, branch string) (st
 
 // File claims can name only a bounded literal repository path. Even a
 // recognized path must differ from the original and be a regular blob.
-var harnessCheckoutPath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
+var harnessCheckoutPath = &lazyRegexp{expression: `^[A-Za-z0-9_][A-Za-z0-9_./-]*$`}
 
 // Check the report against materialized bytes in the current checkout.
 // Report text can never become a command, revision, option or pathspec.

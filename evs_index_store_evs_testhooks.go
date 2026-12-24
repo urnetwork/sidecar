@@ -28,12 +28,8 @@ type SearchTestEvsRetained struct {
 // through the store's Read as the eraser's walk reads it, and whether the store answered its list complete.
 func SearchTestEvsRetainedVersions(ctx context.Context, repo *EvsRepo, refName []byte) ([]*SearchTestEvsRetained, bool, error) {
 	store := newIndexEvsStore(repo, refName, false)
-	retained, err := store.Retained(ctx)
-	if err != nil {
-		return nil, false, err
-	}
 	versions := []*SearchTestEvsRetained{}
-	for _, version := range retained.versions {
+	complete, _, err := store.Retained(ctx, &indexRetainedArgs{take: func(version *indexRetainedVersion) (bool, error) {
 		listed := &SearchTestEvsRetained{
 			Path: version.file.path, Version: version.file.version, CommitVersion: version.file.commitVersion,
 			Readable: version.readable,
@@ -42,8 +38,12 @@ func SearchTestEvsRetainedVersions(ctx context.Context, repo *EvsRepo, refName [
 			listed.Plaintext, listed.ReadErr = store.Read(ctx, version.file)
 		}
 		versions = append(versions, listed)
+		return false, nil
+	}})
+	if err != nil {
+		return nil, false, err
 	}
-	return versions, retained.complete, nil
+	return versions, complete, nil
 }
 
 // Every index file of repo's file-mode ref refName (nil: main) at its head holding an entry, row or tombstone of the

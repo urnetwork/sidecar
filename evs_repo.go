@@ -12,6 +12,7 @@
 //	Export                          EVS1-M2-32 (evs_export.go)
 //	Mount                           EVS1-M2-33 (evs_local_mount.go), on desktop legs only
 //	Delete, Restore, Shred          here
+//	Activated                       here
 //
 // Signed path checks bind each slot in the network's listeners repository to its owner (DESIGN-COMPUTE §26.6).
 //
@@ -470,6 +471,9 @@ type EvsExportedRef struct {
 	// exported trees leave out (DESIGN-DETAILS 16.2.5); none when every change is followed. The ref is not stopped: a
 	// file-mode push keeps the changes its rules allow.
 	Ignored []*EvsExportRefusal
+	// The dropped versions of a file-mode ref exported as plain files because their mode is not known, evs withholding
+	// a dropped small file's entry with it. Each commit's note in refs/notes/ur names them.
+	UnknownModeCount uint64
 	// Whether a mailbox's saved logins were left out of the ref's versions, and how many stand at its newest one
 	// (evs_export_logins.go).
 	LoginsLeftOut bool
@@ -603,6 +607,33 @@ func (self *EvsRepo) Shred(ctx context.Context) error {
 		return fmt.Errorf("evs: the repo's keys: %w", err)
 	}
 	return self.client.pins.Forget(self.repoId)
+}
+
+// Whether evs ever took the repo as active, which its first key makes it and its first write needs: false for one it still
+// keys and for one it never placed. A site that was lost and is seeded again answers false for a time, too.
+func (self *EvsRepo) Activated(ctx context.Context) (bool, error) {
+	repo := &protocol.EvsRepoObject{}
+	err := self.client.http.callMessage(ctx, &evsCall{
+		route:  "GET /evs/v1/repos/{repo_id}",
+		method: http.MethodGet,
+		path:   "/evs/v1/repos/" + evsUrlId(self.repoId),
+		repoId: self.repoId,
+		role:   evsScopeRead,
+		retry:  true,
+	}, repo)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	switch repo.GetState() {
+	case protocol.EvsRepoState_EVS_REPO_STATE_UNSPECIFIED:
+		return false, fmt.Errorf("%w: a repo of no state", ErrEvsReplyInvalid)
+	case protocol.EvsRepoState_EVS_REPO_KEYING:
+		return false, nil
+	}
+	return true, nil
 }
 
 // One lifecycle route, which answers 200 with no body. STATEMENT_MISSING and GROUP_NOT_READY go again after

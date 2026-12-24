@@ -164,6 +164,11 @@ func TestHarnessKeptSavedOnceOnline(t *testing.T) {
 
 	close(online)
 	kept.await(nil)
+	if kept.starts.stands(folder) {
+		harness := kept.world.harness
+		_, left := harness.saveKept(t.Context(), harness.folderSweep(false), folder)
+		t.Errorf("the device didn't save the folder: %v", errors.Join(left...))
+	}
 	kept.gone(folder)
 	threads, err := kept.store.List(t.Context())
 	if err != nil || len(threads) != 1 || !strings.HasPrefix(threads[0].Thread.Where.Branch, "ur/") {

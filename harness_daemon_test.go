@@ -117,6 +117,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "harness.deadline", confirm: true},
 		{name: "harness.model_switch"},
 		{name: "harness.close", confirm: true},
+		{name: "harness.stop_asking_away", confirm: true},
 		{name: "harness.agents"},
 		{name: "harness.compact", confirm: true},
 		{name: "harness.work.state"},
