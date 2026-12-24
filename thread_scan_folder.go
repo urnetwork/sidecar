@@ -154,10 +154,10 @@ func (self *threadScan) alone(own []EvsGitOid, tags []GitRef, remotes []EvsGitOi
 	return len(outside), err
 }
 
-// What the scans read by themselves, or what isn't the person's: the branches, the tags, the stash, what fetches brought,
-// what jj keeps for itself, the changes it dropped among it (thread_jj_scan.go reads the others), and what a store keeps
-// for all of its worktrees (git_store.go), which stays when one of them goes.
-var threadReadRefs = []string{GitBranchPrefix, GitTagPrefix, gitStashRef, "refs/remotes/", "refs/prefetch/", "refs/jj/", "refs/ur/"}
+// What the scans read by themselves, or what isn't the person's: the branches, the tags, what fetches brought, what jj
+// keeps for itself, the changes it dropped among it (thread_jj_scan.go reads the others), and what a store keeps for all
+// of its worktrees (git_store.go), which stays when one of them goes. The stash is one more (otherRefs).
+var threadReadRefs = []string{GitBranchPrefix, GitTagPrefix, "refs/remotes/", "refs/prefetch/", "refs/jj/", "refs/ur/"}
 
 // The commits that refs of any other name hold: notes, and what a tool or an agent named by itself.
 func (self *threadScan) otherRefs() ([]EvsGitOid, error) {
@@ -166,7 +166,8 @@ func (self *threadScan) otherRefs() ([]EvsGitOid, error) {
 		return nil, err
 	}
 	refs = slices.DeleteFunc(refs, func(ref GitRef) bool {
-		return slices.ContainsFunc(threadReadRefs, func(prefix string) bool { return strings.HasPrefix(ref.Name, prefix) })
+		// the stash is one ref, and one whose name only begins like it is another
+		return ref.Name == gitStashRef || slices.ContainsFunc(threadReadRefs, func(prefix string) bool { return strings.HasPrefix(ref.Name, prefix) })
 	})
 	return self.peelAll(threadRefOids(refs))
 }
