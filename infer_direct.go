@@ -313,7 +313,7 @@ func (self *InferDirectPath) Infer(ctx context.Context, call *InferCall, emit In
 		return err
 	}
 	for attempt := 0; ; attempt += 1 {
-		result, err := self.attempt(ctx, call, plan, attempt, emit)
+		result, err := self.attempt(ctx, call, plan, emit)
 		if err == nil {
 			return self.finish(ctx, call, plan, result, emit, startedAt)
 		}

@@ -7,6 +7,11 @@
 // nothing a clash stops, or the person skips, is freed. A match moves the source's repo to moved naming the
 // destination's mode, which frees its objects by the shred's phases under the migration's id (evsservice/shred.go).
 //
+// A device uploads a push's segments and map parts before the push, so the source may hold some whose push it refused, as
+// it refuses every one once the repo is moving, until its collection takes them. No version names them, so they are no
+// part of the history that moves and the compare passes them over: those the destination lacks that the move's mirror,
+// caught up to the source's heads once more, does not hold.
+//
 // The destination stays arriving while its admin lists it for verification. Each signed statement is compared byte
 // for byte via its SHA-256, as are the path maps, reseed markers, segments and slots.
 
@@ -29,7 +34,7 @@ var ErrStorageMigrateMismatch = errors.New("storage: the destination's object di
 
 // See the file header.
 func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrationRepo) error {
-	key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, self.mergeAccess != nil)
+	key, err := self.compare(ctx, repo.RepoId)
 	if err != nil {
 		return err
 	}
@@ -49,9 +54,38 @@ func (self *storageMigrationRun) migrateMismatch(ctx context.Context, repo *Side
 	return &storageMigrateClashError{reason: SidecarMigrationClashMismatch, err: fmt.Errorf("%w: %s", ErrStorageMigrateMismatch, key)}
 }
 
+// The first key of repoId whose copy differs, "" for none.
+func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string, error) {
+	var mirror *EvsMirror
+	return storageMigrateCompare(ctx, self.source, self.destination, repoId, self.mergeAccess != nil, func(key string) (bool, error) {
+		object, err := ParseEvsMirrorName(key)
+		if err != nil || object.Family != EvsMirrorSegments && object.Family != EvsMirrorMapParts {
+			return false, nil
+		}
+		if mirror == nil {
+			// a mirror that lost what it held must not pass for one whose source names nothing
+			caught, err := self.mirror(repoId)
+			if err != nil {
+				return false, err
+			}
+			synced, err := caught.syncMigration(ctx)
+			if err != nil {
+				return false, err
+			}
+			if 0 < synced.MissingCount {
+				return false, fmt.Errorf("%w: the source did not serve %d objects its pushes name", ErrStorageMigrateCopy, synced.MissingCount)
+			}
+			mirror = caught
+		}
+		held, err := mirror.Store().Has(object)
+		return err == nil && !held, err
+	})
+}
+
 // The first key whose copy differs. A fresh cross-log arrival must match in both directions. The destination
-// admin files a new boundary for each copied ref, which replaces its old source reseed marker.
-func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool) (string, error) {
+// admin files a new boundary for each copied ref, which replaces its old source reseed marker. unnamed says whether no
+// version of the source names an object that the destination lacks.
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool, unnamed func(key string) (bool, error)) (string, error) {
 	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
 	type listed struct {
 		object *protocol.EvsListedObject
@@ -112,7 +146,14 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 				return err
 			}
 		}
-		if ended || held.GetKey() != object.GetKey() || !bytes.Equal(held.GetSha256(), object.GetSha256()) {
+		if ended || held.GetKey() != object.GetKey() {
+			if passed, err := unnamed(object.GetKey()); err != nil || passed {
+				return err
+			}
+			mismatch = object.GetKey()
+			return errStorageMigrateStop
+		}
+		if !bytes.Equal(held.GetSha256(), object.GetSha256()) {
 			mismatch = object.GetKey()
 			return errStorageMigrateStop
 		}
@@ -169,7 +210,7 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 		!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) {
 		return err
 	}
-	key, compareErr := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, true)
+	key, compareErr := self.compare(ctx, repo.RepoId)
 	if compareErr != nil {
 		return compareErr
 	}

@@ -7,7 +7,8 @@
 //
 //	when     only a client whose store another device holds (EvsClient.cacheHolder): a Write or a Deposit queues where
 //	         a change already waits, so none overtakes one made before it, or where its own try met the holder away
-//	         (EVS_HOLDER_OFFLINE), the attempt it may have sent kept with it; on Pro's and Team's hosted store, on an
+//	         (EVS_HOLDER_OFFLINE), the attempt it may have sent kept with it, or this device has yet to read its
+//	         network's log since it started (config_client_start_read.go); on Pro's and Team's hosted store, on an
 //	         island and on the holder itself nothing queues, and a caller hears every error as before
 //	record   queue/r/<seq> in the evs component's sealed store: its queue_id (an Id, which §16.5 shows as
 //	         `queued:<id>`), seq, kind, repo and ref, the writes with their bases, the effect key and the provenance its
@@ -1761,7 +1762,8 @@ func (self *EvsClient) queuedGitUpdates() int {
 }
 
 // The storage status's queue fields (§5.4's SidecarStorageState.Queued): the waiting count this client keeps in
-// memory, read with no lock and no I/O once the queue was loaded, as a StorageStatusSource must.
+// memory, read with no lock and no I/O once the queue was loaded, as a StorageStatusSource must. On a device's own
+// island it is Left's.
 func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 	queue := self.writeQueue()
 	if !queue.loadedOnce.Load() {
@@ -1771,7 +1773,13 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 			return
 		}
 	}
-	state.Queued += int(queue.waitingCount.Load())
+	waiting := int(queue.waitingCount.Load())
+	if state.Mode == string(StorageModeIsland) {
+		// an island queues nothing: what waits is for a store that left this device (evs_queue_leave.go)
+		state.Left += waiting
+		return
+	}
+	state.Queued += waiting
 }
 
 // The changes waiting, for a test and `ur storage status`.

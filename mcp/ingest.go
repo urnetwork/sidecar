@@ -46,6 +46,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -203,6 +204,8 @@ type Ingest struct {
 	// the run cards' schedule, nil for none, and the kinds a vault's card folds
 	runCards    RunCardSchedule
 	cardSources []sidecar.RecordKind
+	// set by Close: no run waits past it
+	closed atomic.Bool
 
 	stateLock sync.Mutex
 	runs      map[restorePointKey]*ingestRun

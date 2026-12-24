@@ -436,7 +436,7 @@ func (self *Subprotocol) reproveOwnSession(peerId connect.Id, epoch connect.Id) 
 		self.streamSessionProved(peerId, clientPublicKey, peer, subprotocolSession{slot: ownSessionSlot(), epoch: epoch, ok: true})
 		return
 	}
-	flight, owner := self.takeHelloFlight(peerId)
+	flight, owner := self.takeHelloFlight(peerId, 0)
 	if !owner {
 		// a Hello in flight proves the session when its answer verifies
 		return

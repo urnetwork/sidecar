@@ -64,6 +64,8 @@ type StorageStateRecord struct {
 	LastMode     string `json:"last_mode,omitempty"`
 	LastHolderId *Id    `json:"last_holder_id,omitempty"`
 	LastHolder   string `json:"last_holder,omitempty"`
+	// The store's holder as the config last named it, for a person to read while no config head is held.
+	NamedHolder *storageStateHolderName `json:"named_holder,omitempty"`
 	// The store selected for this device's clients, independently of the mode and holder the network now names.
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
 	// Named switches are blocked while this device's durable migration is open or paused.
@@ -83,9 +85,22 @@ type StorageStateRecord struct {
 	// The network store this device held went whole to the device its log names: it stays open to give what is left of
 	// it and to say where it went, and it is no store in use (storage_migrate_whole_across.go).
 	StoreLeft bool `json:"store_left,omitempty"`
+	// The network store of another device's that this device's clients left for the hosted one while it moves up, until
+	// that move is over (storage_follow.go).
+	StoreFollowed *storageStateStoreRef `json:"store_followed,omitempty"`
+	// The network store this device held and moved up whole, and when its own clients left it: until MovedAnswerTime later it
+	// answers the Owner's other devices how that move ended (storage_follow.go).
+	StoreMovedUp *storageStateMovedUp `json:"store_moved_up,omitempty"`
 	// The hosted log this device's clients still use was seen to stop with the plan, so a plan that comes back needs an
 	// Owner's device to hand it back to api (storage_log_handback.go).
 	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
+}
+
+// A holder's device name. It stands apart from the store refs, which are compared by their names: a name learned or
+// changed is no other store.
+type storageStateHolderName struct {
+	SidecarId Id     `json:"sidecar_id"`
+	Name      string `json:"name"`
 }
 
 // An island begun beside the store this device founded at its first use.
@@ -190,12 +205,18 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		id := *self.LastHolderId
 		record.LastHolderId = &id
 	}
+	if self.NamedHolder != nil {
+		named := *self.NamedHolder
+		record.NamedHolder = &named
+	}
 	if self.Backup != nil {
 		backup := *self.Backup
 		record.Backup = &backup
 	}
 	record.StoreInUse = self.StoreInUse.clone()
 	record.StoreArriving = self.StoreArriving.clone()
+	record.StoreFollowed = self.StoreFollowed.clone()
+	record.StoreMovedUp = self.StoreMovedUp.clone()
 	record.StoreRestored = self.StoreRestored.clone()
 	record.StoresBeside = nil
 	for _, genesisSha256 := range self.StoresBeside {
@@ -285,7 +306,8 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	}
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
-		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) ||
+		(record.StoreFollowed != nil && !record.StoreFollowed.valid()) || (record.StoreMovedUp != nil && !record.StoreMovedUp.Store.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
 		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) ||
 		slices.ContainsFunc(record.StoresOwn, func(own storageStateOwnStore) bool {
 			return len(own.Directory) != sha256.Size || len(own.GenesisSha256) != 0 && len(own.GenesisSha256) != sha256.Size
@@ -414,4 +436,19 @@ func (self *Sidecar) storageSettings() *SidecarStorageSettings {
 		return self.settings.Storage
 	}
 	return DefaultSidecarStorageSettings()
+}
+
+// A network store that moved up from this device to the hosted store.
+type storageStateMovedUp struct {
+	Store storageStateStoreRef `json:"store"`
+	// When this device's clients took the hosted store, Unix milliseconds.
+	TimeMs int64 `json:"time_ms"`
+}
+
+// A copy, nil for none.
+func (self *storageStateMovedUp) clone() *storageStateMovedUp {
+	if self == nil {
+		return nil
+	}
+	return &storageStateMovedUp{Store: *self.Store.clone(), TimeMs: self.TimeMs}
 }

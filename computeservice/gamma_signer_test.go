@@ -401,6 +401,39 @@ func newTestGammaAuthorizeWorld(t *testing.T, fixture *testGammaSignerFixture) (
 	return world, signer
 }
 
+// A nonce the broker took just within its skew is past it once the signer signs, as an ask that the lb held up for a
+// second has it. The broker says that the nonce is off its clock and holds nothing, and the same request under a new
+// nonce is signed.
+func TestNonceThatAgesBeforeItsSignatureIsAskedForAgain(t *testing.T) {
+	fixture := newTestGammaSignerFixture(t)
+	provider := ComputeProviderIdEngy
+	binding := fixture.args.Bindings[provider]
+	sign, passes := binding.Sign, func() {}
+	binding.Sign = func(ctx context.Context, message []byte) ([]byte, error) {
+		passes()
+		return sign(ctx, message)
+	}
+	fixture.args.Bindings[provider] = binding
+	world, signer := newTestGammaAuthorizeWorld(t, fixture)
+	const body = `{"body":"synthetic"}`
+	requestId := testComputeId("gamma-signer-aged-nonce")
+	request := world.request(requestId, body)
+	world.fixture.clock.Advance(fixture.args.NonceMaxSkew)
+	passes = func() { world.fixture.clock.Advance(time.Millisecond) }
+	requireDirectRefusal(t, world.authorize(request), ComputeRefusalInvalid, ComputeDirectInvalidNonce)
+	if refused := signer.RefusalCount(GammaSignerNonceRefused); refused != 1 {
+		t.Fatalf("the signer refused %d nonces, want the one", refused)
+	}
+	if holds, released, open := world.ledger.state(); len(holds) != 1 || len(released) != 1 || open != 0 {
+		t.Fatalf("the refused ask left %d holds open of %d", open, len(holds))
+	}
+	passes = func() {}
+	again := world.request(requestId, body)
+	if headers := world.answer(world.authorize(again)).GetHeaders(); headers.GetNonce() != again.GetNonce() || headers.GetSignature() == "" {
+		t.Fatalf("the ask under a new nonce was answered with %v", headers)
+	}
+}
+
 func TestSignerKeysInNoErrorOrLog(t *testing.T) {
 	fixture := newTestGammaSignerFixture(t)
 	provider := ComputeProviderIdEngy

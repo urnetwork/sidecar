@@ -72,6 +72,19 @@ func testConfigRollbackFollow(t *testing.T, client *ConfigClient, want error) {
 	}
 }
 
+// Pages as a device's store serves them, which the native follower marks.
+type testConfigHolderProjection struct {
+	reader ConfigProjectionReader
+}
+
+func (self *testConfigHolderProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	projection, err := self.reader.ReadConfigProjection(ctx, after)
+	if projection != nil {
+		projection.byHolder = true
+	}
+	return projection, err
+}
+
 // Fails unless the rollbacks raised so far each name the pin held and then the tip served, in order.
 func testConfigRollbackAlarms(t *testing.T, world *testConfigClientWorld, held uint64, served ...uint64) {
 	t.Helper()
@@ -245,4 +258,79 @@ func TestConfigClientAlarmsForARollbackAStartMeets(t *testing.T) {
 		t.Fatalf("the device stands at %d once the log is whole", client.Pin().GetVersion())
 	}
 	testConfigRollbackAlarms(t, world, tip, tip-1)
+}
+
+// A device's store that moved ends its log below a hint from a peer that went over first. The device counts the hint
+// against the store only when the log still ends below it a minute on, which it asks by itself, and then alarms once;
+// api, which holds one log for good, has no such minute.
+func TestConfigClientAsksAHolderAgainBeforeAHintAlarms(t *testing.T) {
+	hint := func(client *ConfigClient, n uint64) {
+		ended, end := context.WithCancel(context.Background())
+		end()
+		if _, err := client.WaitFor(ended, n); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a hint of %d: %v", n, err)
+		}
+	}
+	world := newTestConfigRollbackWorld(t)
+	raised := make(chan struct{}, 8)
+	client := world.clientWith(nil, func(args *ConfigClientArgs) {
+		args.Projection = &testConfigHolderProjection{reader: args.Projection}
+		emit := args.Emit
+		args.Emit = func(event SidecarEvent) {
+			emit(event)
+			raised <- struct{}{}
+		}
+	})
+	world.caughtUp(client)
+	stands := func(why string, alarms int, withheld bool) {
+		t.Helper()
+		if raised := world.headAlarms(SidecarHeadAlarmWithheld); raised != alarms || client.WithheldSince().IsZero() == withheld {
+			t.Fatalf("%s: %d withheld alarms, withheld since %v, want %d and %t", why, raised, client.WithheldSince(), alarms, withheld)
+		}
+	}
+
+	hint(client, world.net.n+1)
+	testConfigRollbackFollow(t, client, nil)
+	stands("a hint past the log's end", 0, false)
+	// what it names arrives, as from the store that the log went on in
+	world.net.admitMember(world.net.owner, testConfigId("d"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	testConfigRollbackFollow(t, client, nil)
+	world.clock.Advance(2 * client.settings.RollbackConfirmInterval)
+	testConfigRollbackFollow(t, client, nil)
+	stands("a hint that was reached", 0, false)
+
+	for drained := false; !drained; {
+		select {
+		case <-world.clock.armed:
+		default:
+			drained = true
+		}
+	}
+	hint(client, world.net.n+1)
+	testConfigRollbackFollow(t, client, nil)
+	stands("another hint past the log's end", 0, false)
+	for armed := range world.clock.armed {
+		if 0 < armed && armed <= client.settings.RollbackConfirmInterval {
+			break
+		}
+	}
+	world.clock.Advance(client.settings.RollbackConfirmInterval)
+	select {
+	case <-raised:
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the follower did not ask the holder again")
+	}
+	stands("a hint the holder never reaches", 1, true)
+	testConfigRollbackFollow(t, client, nil)
+	stands("the same hint read again", 1, true)
+
+	// api has no such minute
+	direct := world.client(nil)
+	world.caughtUp(direct)
+	hint(direct, world.net.n+1)
+	testConfigRollbackFollow(t, direct, nil)
+	if raised := world.headAlarms(SidecarHeadAlarmWithheld); raised != 2 || direct.WithheldSince().IsZero() {
+		t.Fatalf("api that ends below a hint: %d withheld alarms, withheld since %v", raised, direct.WithheldSince())
+	}
 }

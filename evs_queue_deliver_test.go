@@ -1133,6 +1133,52 @@ func TestEvsQueueReplaysTheSameFileRequestAfterAnAbortedMove(t *testing.T) {
 	writer.requireCommittedOnceInOrder(t, queueId)
 }
 
+// A push that found the holder gone before it was sent has nothing to wait for: the same statement goes at the next round
+// that reaches the holder, however often it was tried, from the caller's own try and from a delivery alike.
+func TestEvsQueueSendsAgainAPushThatNeverReachedTheHolder(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "seed.txt", []byte("seed"))
+	transport := writer.holder.next
+	unreached := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if 0 < unreached && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {
+			unreached -= 1
+			request.Body.Close()
+			return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}
+		}
+		return transport.RoundTrip(request)
+	})
+	deliver := func(what string, want error) {
+		t.Helper()
+		if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, want) {
+			t.Fatalf("%s: %v, want %v", what, err, want)
+		}
+	}
+
+	// the caller's own try finds the holder gone, and so does the first round
+	unreached = 2
+	posted := writer.postedStatementCount()
+	tried := writer.queue(t, "unsent/tried.txt", []byte("tried"), 1, nil)
+	deliver("a round that finds it gone too", ErrEvsHolderOffline)
+	writer.restart(t)
+	deliver("a round that reaches it", nil)
+	if count := writer.postedStatementCount() - posted; count != 1 {
+		t.Fatalf("the holder was sent %d statements of the change, want 1", count)
+	}
+
+	// a change made with the holder away, whose first push finds it gone again
+	writer.holder.goAway()
+	delivered := writer.queue(t, "unsent/delivered.txt", []byte("delivered"), 1, nil)
+	writer.holder.comeBack()
+	unreached = 1
+	deliver("a delivery that finds it gone", ErrEvsHolderOffline)
+	deliver("the round after it", nil)
+	if count := writer.postedStatementCount() - posted; count != 2 {
+		t.Fatalf("the holder was sent %d statements of the two changes, want 2", count)
+	}
+	writer.requireCommittedOnceInOrder(t, tried, delivered)
+}
+
 // A crash before the seal leaves the signed statement, every PART body and the seal-only slots durable.
 func TestEvsQueueRetainsMultipartSlotsBeforeTheFirstPart(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)

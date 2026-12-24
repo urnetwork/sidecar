@@ -14,8 +14,9 @@
 // answer, no answer from evs at all, so its outcome is unknown (QD-758): the lb answers a streamed segment PUT whose
 // upstream died so, since it cannot send a body it has begun streaming to another block. A read retries a 429 or a
 // 503 that refuses nothing, after retry_after_ms, and hosted evs's answer lost with its connection (storeAnswerLost),
-// after ReadRetryWait, so a clone or a fetch goes on over a network that drops; a store it never reached it reports at
-// once, and what a holder's link lost is the link's to tell (storage_current_remote.go).
+// before its first byte or in its middle (sendRead), after ReadRetryWait, so a clone or a fetch goes on over a network
+// that drops; a store it never reached it reports at once, and what a holder's link lost is the link's to tell
+// (storage_current_remote.go).
 // Nothing else retries here, since a push's retries are the push sender's, under its one push id, and the uploads',
 // each with its same bytes (§11.8's retry id row).
 //
@@ -87,9 +88,12 @@ var (
 	// minted: the token exchange's subject is revoked, or its tokens do not authenticate at evs. Each call has already
 	// dropped the refused token and gone once more (the file's comment).
 	ErrEvsUnauthorized = errors.New("evs: token refused")
-	// An answer that does not hold §11.20's form: a body that does not parse, a frame past its bound, a stream cut
-	// short. Its body gives no refusal evidence. The HTTP status and headers may still be available.
+	// An answer that does not hold §11.20's form: a body that does not parse, a frame past its bound, a stream its
+	// store ended too soon. Its body gives no refusal evidence. The HTTP status and headers may still be available.
 	ErrEvsReplyInvalid = errors.New("evs: reply invalid")
+	// An answer whose connection, deadline or caller ended before the whole of it had come, with what did. It says
+	// nothing of the store, as no answer does.
+	ErrEvsReplyCut = errors.New("evs: the answer was cut short")
 )
 
 // EVS_HOLDER_OFFLINE, the code of an *EvsHolderOfflineError as a tool, the sdk and the cli name it (§11.20).
@@ -306,6 +310,16 @@ func (self *evsUnsettledPushError) Error() string {
 
 // The failure of the push's last send.
 func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
+
+// A push whose holder no send of it reached: each one that failed ended at the dial, or was refused with nothing applied.
+type evsUnsentPushError struct{ cause error }
+
+func (self *evsUnsentPushError) Error() string {
+	return fmt.Sprintf("evs: the push never reached the holder: %v", self.cause)
+}
+
+// The failure of the push's last send.
+func (self *evsUnsentPushError) Unwrap() error { return self.cause }
 
 // The *EvsError err holds. An unsettled push has no effective refusal, even if its last send met one.
 func EvsErrorOf(err error) (*EvsError, bool) {
@@ -628,8 +642,22 @@ func evsRepoScope(repoId Id, role string) string {
 	return sidecarExchangeRepoScopePrefix + repoId.String() + ":" + role
 }
 
-// The scopes one call's token carries: its repo's, at its route's role.
-func evsCallScopes(call *evsCall) []string {
+// The context key of the repo a restore's last step writes, an Id.
+type evsRestoreScopeKey struct{}
+
+// ctx under which every evs call about repoId presents an admin's scope. While a restore holds a network, the exchange
+// mints its Owners' and Admins' devices that scope alone (§7.8's re-seed mode), and an admin's scope reads and writes.
+// Only the step that ends the hold goes under it, the base that resumes the network's log (Sidecar.ReseedNetwork): the
+// device reads the config head again and may push one before its base, by which time no token from before the loss lives.
+func withEvsRestoreScope(ctx context.Context, repoId Id) context.Context {
+	return context.WithValue(ctx, evsRestoreScopeKey{}, repoId)
+}
+
+// The scopes one call's token carries: its repo's, at its route's role, or an admin's under withEvsRestoreScope.
+func evsCallScopes(ctx context.Context, call *evsCall) []string {
+	if repoId, ok := ctx.Value(evsRestoreScopeKey{}).(Id); ok && repoId == call.repoId {
+		return []string{evsRepoScope(call.repoId, evsScopeAdmin)}
+	}
 	return []string{evsRepoScope(call.repoId, call.role)}
 }
 
@@ -641,16 +669,18 @@ func (self *evsHttp) do(ctx context.Context, call *evsCall, limit int64) ([]byte
 
 // The bounded body and the endpoint whose request got it.
 func (self *evsHttp) doFrom(ctx context.Context, call *evsCall, limit int64) ([]byte, *evsHttpEndpoint, error) {
-	response, err := self.send(ctx, call)
+	var body []byte
+	var endpoint *evsHttpEndpoint
+	err := self.sendRead(ctx, call, func(response *evsHttpResponse) error {
+		var err error
+		body, err = readEvsResponseBody(response.Body, call.route, limit)
+		endpoint = response.endpoint
+		return err
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer response.Body.Close()
-	body, err := readEvsResponseBody(response.Body, call.route, limit)
-	if err != nil {
-		return nil, nil, err
-	}
-	return body, response.endpoint, nil
+	return body, endpoint, nil
 }
 
 // Reads a bounded success body after any headers specific to its route have been checked.
@@ -660,11 +690,30 @@ func readEvsResponseBody(reader io.Reader, route string, limit int64) ([]byte, e
 		return nil, fmt.Errorf("%w: %s: an answer past %d bytes", ErrEvsReplyInvalid, route, limit)
 	}
 	if err != nil {
-		return nil, storeTransportFailure{
-			error: fmt.Errorf("%w: %s: the answer was cut short", ErrEvsReplyInvalid, route), cause: err,
-		}
+		return nil, evsReplyCut(route, err)
 	}
 	return body, nil
+}
+
+// What a caller gets for a 200 whose body failed before its end: no answer, with what cut it.
+func evsReplyCut(what string, cause error) error {
+	return storeTransportFailure{error: fmt.Errorf("%w: %s: %w", ErrEvsReplyCut, what, cause)}
+}
+
+// A 200's body that keeps what ended it before its end, since a reader of its messages sees only bytes that stop: an
+// answer cut on its way is no answer, and one that the store itself ended too soon is a malformed one.
+type evsReplyBody struct {
+	io.Reader
+	failure error
+}
+
+// Reads on, and keeps an error other than the end.
+func (self *evsReplyBody) Read(p []byte) (int, error) {
+	n, err := self.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		self.failure = err
+	}
+	return n, err
 }
 
 // Sends call and unmarshals the 200's body into reply, which may be nil for an answer with no body.
@@ -697,12 +746,77 @@ func (self *evsHttp) callMessageFrom(ctx context.Context, call *evsCall, reply p
 	return endpoint, nil
 }
 
+// A protobuf call whose answer says something in its headers too.
+func (self *evsHttp) callMessageWithHeader(ctx context.Context, call *evsCall, reply proto.Message) (http.Header, error) {
+	response, err := self.send(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	body, err := readEvsResponseBody(response.Body, call.route, self.settings.ReplyMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	if err := proto.Unmarshal(body, reply); err != nil {
+		return nil, fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
+	}
+	return response.Header, nil
+}
+
 // Sends call, retrying as call.retry allows, and answers a 200's response with its body unread, or an *EvsError.
 // The first 401 of a call takes a new token (sendWithNewToken); a second is ErrEvsUnauthorized. The caller closes the
 // body.
 func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
-	tokenRenewed := false
+	attempt := 0
+	return self.sendCounted(ctx, call, &attempt)
+}
+
+// Sends call and has read take its 200's answer, which it answers nil for only once it has the whole of it. A read whose
+// answer lost its connection in the middle is asked for again from its start, as one lost before its first byte is, both
+// counted against the one ReadRetryCount. read begins anew with each answer and drops what it took of one that was cut,
+// so nothing half read is ever taken as whole.
+func (self *evsHttp) sendRead(ctx context.Context, call *evsCall, read func(response *evsHttpResponse) error) error {
 	for attempt := 0; ; attempt += 1 {
+		response, err := self.sendCounted(ctx, call, &attempt)
+		if err != nil {
+			return err
+		}
+		err = func() error {
+			defer response.Body.Close()
+			return read(response)
+		}()
+		if errors.Is(err, ErrEvsReplyCut) && ctx.Err() != nil {
+			// the caller's own end cut it
+			return ctx.Err()
+		}
+		if err == nil || !self.asksAgain(call, err, attempt) {
+			return err
+		}
+		if err := self.awaitRetry(ctx, self.settings.ReadRetryWait); err != nil {
+			return err
+		}
+	}
+}
+
+// Whether a read's answer was lost with its connection to hosted evs, and may be asked for once more.
+func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
+	return call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
+}
+
+func (self *evsHttp) awaitRetry(ctx context.Context, wait time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-self.clock.After(wait):
+		return nil
+	}
+}
+
+// send, counting on from the attempts its caller made before.
+func (self *evsHttp) sendCounted(ctx context.Context, call *evsCall, attempts *int) (*evsHttpResponse, error) {
+	tokenRenewed := false
+	for ; ; *attempts += 1 {
+		attempt := *attempts
 		response, err := self.sendOnce(ctx, call)
 		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed {
 			endpoint, endpointErr := self.endpointFor(ctx)
@@ -717,11 +831,9 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 		if err == nil {
 			return response, nil
 		}
-		if call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-self.clock.After(self.settings.ReadRetryWait):
+		if self.asksAgain(call, err, attempt) {
+			if err := self.awaitRetry(ctx, self.settings.ReadRetryWait); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -744,10 +856,8 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 		if self.settings.ReadRetryMaxWait < wait {
 			return nil, err
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-self.clock.After(wait):
+		if err := self.awaitRetry(ctx, wait); err != nil {
+			return nil, err
 		}
 	}
 }
@@ -758,7 +868,7 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 // as the 401 did: ErrEvsUnauthorized, with the reason.
 func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoint *evsHttpEndpoint) (*evsHttpResponse, error) {
 	if endpoint.forgetServiceToken != nil {
-		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(call))
+		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(ctx, call))
 	}
 	response, err := self.sendOnce(ctx, call)
 	if errors.Is(err, errEvsNoServiceToken) {
@@ -786,7 +896,7 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	token := ""
 	if !endpoint.peerAuthenticated {
 		var err error
-		token, err = endpoint.serviceToken(ctx, endpoint.baseUrl, evsCallScopes(call))
+		token, err = endpoint.serviceToken(ctx, endpoint.baseUrl, evsCallScopes(ctx, call))
 		if err != nil {
 			return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsNoServiceToken, err)
 		}
@@ -978,7 +1088,7 @@ func evsErrorOfAnswer(response *http.Response, body []byte) *EvsError {
 // body is left there, not copied out, so it holds only until the next frame is read (owner decision 814). Not safe
 // for concurrent use.
 type EvsReadFrames struct {
-	in     io.Reader
+	in     *evsReplyBody
 	format *EvsFormatSettings
 	ended  bool
 	// the frame read past a path's last delta frame, or the error met reading it, which the next call returns
@@ -992,12 +1102,13 @@ type EvsReadFrames struct {
 
 // Reads frames from in, under the format's bounds.
 func NewEvsReadFrames(in io.Reader) *EvsReadFrames {
-	return &EvsReadFrames{in: in, format: DefaultEvsFormatSettings()}
+	return &EvsReadFrames{in: &evsReplyBody{Reader: in}, format: DefaultEvsFormatSettings()}
 }
 
 // The next frame, a path's delta frames folded into it. io.EOF once the frame with end set has been read; a stream
 // that stops before it, a frame that does not parse or passes its bound, or a delta frame that does not continue the
-// path before it, is ErrEvsReplyInvalid; an error frame is evs's *EvsError, UNAVAILABLE as evs sends it.
+// path before it, is ErrEvsReplyInvalid; one whose reader fails before it is ErrEvsReplyCut with that failure; an error
+// frame is evs's *EvsError, UNAVAILABLE as evs sends it.
 func (self *EvsReadFrames) Next() (*protocol.EvsReadFrame, error) {
 	frame, err := self.nextFrame()
 	if err != nil || frame.GetPath() == nil {
@@ -1082,7 +1193,7 @@ func (self *EvsReadFrames) nextFrame() (*protocol.EvsReadFrame, error) {
 	}
 	lengthBytes := [4]byte{}
 	if _, err := io.ReadFull(self.in, lengthBytes[:]); err != nil {
-		return nil, fmt.Errorf("%w: a read reply that ends before its last frame", ErrEvsReplyInvalid)
+		return nil, self.shortReply("a read reply that ends before its last frame")
 	}
 	length := binary.BigEndian.Uint32(lengthBytes[:])
 	if uint64(self.format.ReadFrameMaxByteCount) < uint64(length) {
@@ -1103,7 +1214,7 @@ func (self *EvsReadFrames) nextFrame() (*protocol.EvsReadFrame, error) {
 		frameBytes = make([]byte, length)
 	}
 	if _, err := io.ReadFull(self.in, frameBytes); err != nil {
-		return nil, fmt.Errorf("%w: a read frame cut short", ErrEvsReplyInvalid)
+		return nil, self.shortReply("a read frame cut short")
 	}
 	frame := &protocol.EvsReadFrame{}
 	var err error
@@ -1123,6 +1234,14 @@ func (self *EvsReadFrames) nextFrame() (*protocol.EvsReadFrame, error) {
 		self.ended = true
 	}
 	return frame, nil
+}
+
+// A reply that stopped before its end: cut on its way where its reader failed, else a malformed one.
+func (self *EvsReadFrames) shortReply(what string) error {
+	if failure := self.in.failure; failure != nil {
+		return evsReplyCut("a read reply", failure)
+	}
+	return fmt.Errorf("%w: %s", ErrEvsReplyInvalid, what)
 }
 
 // The *EvsError an error frame gives: its code where it is one a refusal answers, else UNAVAILABLE, a 503 either way

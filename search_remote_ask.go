@@ -30,9 +30,9 @@
 //	            one it did, fails the leg; a leg that serves no repo is ended
 //	failure     no reply by the deadline (page 0 at once, since it is never sent twice under one search_id; a later page
 //	            after it is asked once more, RemotePageRetryCount); an envelope Error (RESOURCE_EXHAUSTED skips the
-//	            indexer for max(retry_after_ms, RemoteSkipTimeout)); the Hello's identity binding or bit 0 failing
-//	            (§11.14's auth row: an alarm, and the indexer dropped until its admission changes, one that
-//	            lacked bit 0 also only while that Hello stands: updated, it is asked again, with no second alarm); INVALID,
+//	            indexer for max(retry_after_ms, RemoteSkipTimeout)); the Hello's identity binding failing (§11.14's
+//	            auth row: an alarm, and the indexer dropped until its admission changes); a fresh Hello without bit 0 (an
+//	            alarm, the second one only once it has answered; it is skipped, and asked again after that); INVALID,
 //	            UNSUPPORTED_VERSION, no reply, a bad coverage; CURSOR_EXPIRED past RemoteReopenCount. Failing skips the
 //	            indexer RemoteSkipTimeout, ends the leg, puts its repos back with it tried, and plans again
 //	reopen      CURSOR_EXPIRED on a later page, once a search: a new search_id superseding the old, page 0 over the repos
@@ -78,7 +78,7 @@ var (
 	errSearchRemoteClientArgs = errors.New("remote search client without its settings, config, services, identity, state or engine")
 	// The indexer's identity binding did not verify for its sidecar_id, or its Hello did not show bit 0.
 	errSearchRemoteAuth = errors.New("remote search: the indexer's identity or bit 0 did not hold")
-	// The second of them: the indexer verified, and its Hello did not show bit 0.
+	// The second of them: the indexer verified, and its fresh Hello did not show bit 0.
 	errSearchRemoteNotServed = fmt.Errorf("%w: no bit 0", errSearchRemoteAuth)
 	// No reply by a leg's deadline.
 	errSearchRemoteTimeout = errors.New("remote search: no reply by the deadline")
@@ -92,11 +92,9 @@ const searchAskComponentName = "search-ask"
 
 // What the client sends and asks over: one generation's dispatcher (searchRemoteSubprotocolTransport), or a test's.
 type searchRemoteTransport interface {
-	// One SEARCH body to the indexer, its Hello first where none stands, checked for the indexer's identity binding and
-	// bit 0 before the request goes (errSearchRemoteAuth). The reply's body, or the error.
+	// One SEARCH body to the indexer, its Hello first where none stands or the standing one lacks bit 0, checked for the
+	// indexer's identity binding and bit 0 before the request goes (errSearchRemoteAuth). The reply's body, or the error.
 	Call(ctx context.Context, indexerId Id, body []byte, allowed func() bool) ([]byte, error)
-	// Whether a Hello with the indexer stands, and whether it showed bit 0.
-	Peer(indexerId Id) (servesSearch bool, standing bool)
 	// Whether a Hello with the indexer verified after at and stands.
 	SeenSince(indexerId Id, at time.Time) bool
 	// Names the first-choice own indexer HeadCheck's foreground round counts (Subprotocol.SetSearchIndexer), the zero Id

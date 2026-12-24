@@ -578,9 +578,7 @@ func socketStoredRegistration(registration *sidecar.SocketRegistration, name *so
 		}
 	case sidecar.SocketNamespaceStore:
 		// evs/store's mark and Genesis hash (D-SOCK-17); ValidateListen holds them to what the claim covers
-		switch stored.AppMode {
-		case sidecar.SocketStoreAppModeNetwork, sidecar.SocketStoreAppModeIsland:
-		default:
+		if !sidecar.SocketStoreAppModeValid(stored.AppMode) {
 			return nil, false
 		}
 		if len(stored.StoreGenesis) != format.StoreGenesisByteCount || 0 < len(stored.Alpn) {

@@ -44,17 +44,15 @@ type testSearchRemoteTransport struct {
 	foregroundNow chan struct{}
 	asks          func(indexerId Id) bool
 	seen          map[Id]time.Time
-	// whether an indexer's standing Hello shows bit 0; none stands for one not in it
-	shows map[Id]bool
-	// the next call's own Hello lacks bit 0, and stands
-	lacks map[Id]bool
+	// what a call to an indexer answers in place of its server, as its Hello decides it
+	fails map[Id]error
 }
 
 func newTestSearchRemoteTransport(requester testConfigDevice) *testSearchRemoteTransport {
 	return &testSearchRemoteTransport{
 		requester: requester, servers: map[Id]*testSearchRemoteServer{}, dead: map[Id]bool{}, gates: map[Id]chan struct{}{},
 		dropFirst: map[Id]int{}, called: make(chan struct{}), namedNow: make(chan struct{}), foregroundNow: make(chan struct{}),
-		seen: map[Id]time.Time{}, shows: map[Id]bool{}, lacks: map[Id]bool{},
+		seen: map[Id]time.Time{}, fails: map[Id]error{},
 	}
 }
 
@@ -66,24 +64,20 @@ func (self *testSearchRemoteTransport) Call(ctx context.Context, indexerId Id, b
 	if err := proto.Unmarshal(body, request); err != nil {
 		return nil, err
 	}
-	server, dead, gate, drop := func() (*testSearchRemoteServer, bool, chan struct{}, bool) {
+	server, dead, gate, drop, err := func() (*testSearchRemoteServer, bool, chan struct{}, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.calls = append(self.calls, testSearchRemoteCall{indexerId: indexerId, request: request})
 		close(self.called)
 		self.called = make(chan struct{})
-		if self.lacks[indexerId] {
-			delete(self.lacks, indexerId)
-			self.shows[indexerId] = false
-		}
 		drop := 0 < self.dropFirst[indexerId] && 0 < request.GetPage()
 		if drop {
 			self.dropFirst[indexerId] -= 1
 		}
-		return self.servers[indexerId], self.dead[indexerId], self.gates[indexerId], drop
+		return self.servers[indexerId], self.dead[indexerId], self.gates[indexerId], drop, self.fails[indexerId]
 	}()
-	if serves, standing := self.Peer(indexerId); standing && !serves {
-		return nil, errSearchRemoteNotServed
+	if err != nil {
+		return nil, err
 	}
 	if dead || server == nil || drop {
 		<-ctx.Done()
@@ -101,27 +95,13 @@ func (self *testSearchRemoteTransport) Call(ctx context.Context, indexerId Id, b
 	})
 }
 
-func (self *testSearchRemoteTransport) Peer(indexerId Id) (bool, bool) {
+// Makes every call to indexerId end with err, as its Hello would have it; nil lets its server answer again.
+func (self *testSearchRemoteTransport) failWith(indexerId Id, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	serves, standing := self.shows[indexerId]
-	return serves, standing
-}
-
-// Makes the Hello that indexerId's next call runs lack bit 0.
-func (self *testSearchRemoteTransport) lacksNext(indexerId Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.lacks[indexerId] = true
-}
-
-// Makes indexerId's standing Hello show bit 0 or lack it; standing false ends it.
-func (self *testSearchRemoteTransport) show(indexerId Id, serves bool, standing bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.shows, indexerId)
-	if standing {
-		self.shows[indexerId] = serves
+	delete(self.fails, indexerId)
+	if err != nil {
+		self.fails[indexerId] = err
 	}
 }
 

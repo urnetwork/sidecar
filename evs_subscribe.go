@@ -1559,7 +1559,7 @@ func (self *evsSubscriber) listRefs(ctx context.Context, repo *EvsRepo, discover
 		if listed && discovery == evsDiscoverMoved && before.sequence != 0 {
 			movedAfter = &before.sequence
 		}
-		reply, err := repo.listRefHeads(ctx, movedAfter)
+		reply, _, err := repo.listRefHeads(ctx, movedAfter)
 		if err == nil {
 			for _, head := range reply.GetRefs() {
 				if refId, err := IdFromBytes(head.GetRefId()); err == nil {
@@ -1635,7 +1635,7 @@ func (self *evsSubscriber) refDiscoveryRetryWait(repoId Id, err error) time.Dura
 		return 0
 	}
 	var transportError net.Error
-	if errors.As(err, &transportError) || errors.Is(err, io.EOF) {
+	if errors.As(err, &transportError) || errors.Is(err, io.EOF) || errors.Is(err, ErrEvsReplyCut) {
 		return wait
 	}
 	return 0
@@ -1672,23 +1672,25 @@ func (self *evsSubscriber) deferRefDiscovery(repoId Id, discovery evsRefDiscover
 
 // The ref listing wire call is used by subscription legs including the iOS
 // extension. The public streams API wraps it on the legs that expose that API.
-func (self *EvsRepo) listRefHeads(ctx context.Context, movedAfter *uint64) (*protocol.EvsRefsReply, error) {
+// true says that the host takes back what a loss cost it (EvsRefsReseedHeader).
+func (self *EvsRepo) listRefHeads(ctx context.Context, movedAfter *uint64) (*protocol.EvsRefsReply, bool, error) {
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/refs"
 	if movedAfter != nil {
 		path += "?moved_after=" + strconv.FormatUint(*movedAfter, 10)
 	}
 	reply := &protocol.EvsRefsReply{}
-	if err := self.client.http.callMessage(ctx, &evsCall{
+	header, err := self.client.http.callMessageWithHeader(ctx, &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/refs",
 		method: http.MethodGet,
 		path:   path,
 		repoId: self.repoId,
 		role:   evsScopeRead,
 		retry:  true,
-	}, reply); err != nil {
-		return nil, err
+	}, reply)
+	if err != nil {
+		return nil, false, err
 	}
-	return reply, nil
+	return reply, header.Get(EvsRefsReseedHeader) == EvsRefsReseedOn, nil
 }
 
 // A subscription as one round's read sees it, copied under the lock.

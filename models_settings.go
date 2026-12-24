@@ -32,6 +32,11 @@ type ModelsKeySettings struct {
 	// How many times one read of the standing instructions tries, starting over each time the network's config moved on
 	// while it read: 4, past which ErrHarnessConfigUnavailable. A nonpositive count tries once.
 	ConfigReadAttemptCount int
+	// How long a person's own write of the file waits, starting over, while the network's config moves on under it
+	// (Sidecar.harnessConfigAct), and how often it looks: 20 s, as an act on mail and a mount wait for a first key, and
+	// 50 ms. Past it ErrHarnessConfigMoving. A nonpositive timeout tries once.
+	ConfigWriteMovedTimeout  time.Duration
+	ConfigWriteMovedInterval time.Duration
 	// How long a run's read of the file waits for the store before the file as last read answers in its place
 	// (MemberHarnessConfig.ReadKept; D-PAR-10): 2 s. Must be positive.
 	ConfigReadWaitTimeout time.Duration
@@ -76,6 +81,8 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigReadVersionMaxCount: 32,
 		ConfigWriteAttemptCount:   4,
 		ConfigReadAttemptCount:    4,
+		ConfigWriteMovedTimeout:   20 * time.Second,
+		ConfigWriteMovedInterval:  50 * time.Millisecond,
 		ConfigReadWaitTimeout:     2 * time.Second,
 		ReadRuleMovedTimeout:      5 * time.Second,
 		ReadRuleMovedInterval:     50 * time.Millisecond,

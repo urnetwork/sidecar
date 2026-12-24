@@ -146,6 +146,11 @@ var (
 // on it, nothing sent.
 var errGkmNoServiceToken = errors.New("no service token")
 
+// Carried with ErrGkmTokenRefused where a store's holder refused this device's peer and not a token: it judges the peer
+// by the state its gate holds, which may stand behind the log it serves for a moment (StorageService.logLanded), so a
+// device that has just read its own admission there may ask again.
+var errGkmPeerRefused = errors.New("the holder refuses this peer")
+
 // A service token for an audience url with scopes, Sidecar.ServiceToken's shape: for an in-process caller only.
 type GkmServiceTokenFunction func(ctx context.Context, resource string, scopes []string) (string, error)
 
@@ -573,8 +578,12 @@ func (self *GkmApi) do(ctx context.Context, call *gkmCall) (int, []byte, error) 
 		var scopeWaitEnd time.Time
 		if errors.Is(err, ErrGkmTokenRefused) {
 			endpoint := self.currentEndpoint()
-			if tokenRenewed || endpoint.peerAuthenticated {
-				// a peer-authenticated store judged the peer, which no token mends; else a token minted after gkm's last 401: it does not authenticate there either, or rev/ voids its subject
+			if endpoint.peerAuthenticated {
+				// a peer-authenticated store judged the peer by its own state, which no token mends
+				return 0, nil, fmt.Errorf("%w: %w", errGkmPeerRefused, err)
+			}
+			if tokenRenewed {
+				// a token minted after gkm's last 401: it does not authenticate there either, or rev/ voids its subject
 				return 0, nil, err
 			}
 			// gkm refused the token before writing anything, which no wait mends and a new token may: drop it, and the
@@ -1621,6 +1630,23 @@ func (self *GkmLateAsks) Ask(groupId Id, generation uint64, recipient string, no
 	}
 	ask.last = now
 	return ask.since, true
+}
+
+// The first ask of a generation that still waits for its delivery, and when the next may go; false where none waits. A
+// device asks for itself or for the Delegation that covers it: where it asked for both, the later ask counts.
+func (self *GkmLateAsks) next(groupId Id, generation uint64) (since time.Time, at time.Time, ok bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var latest *gkmLateAsk
+	for key, ask := range self.keyAsks {
+		if strings.HasPrefix(key, gkmLateAskKey(groupId, generation, "")) && (latest == nil || latest.last.Before(ask.last)) {
+			latest = ask
+		}
+	}
+	if latest == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	return latest.since, latest.last.Add(self.settings.LateAskInterval), true
 }
 
 // The delivery came, or the generation is no longer newest: the next ask of it starts afresh.

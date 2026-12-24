@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 )
 
@@ -116,7 +117,9 @@ type storageMigrateDriverRoute struct {
 	// what the route answers to: this Sidecar's judgment of a peer, and its engine
 	admits func(peer *StoragePeer) bool
 	engine func() *StorageMigrationEngine
-	move   func(ctx context.Context, params *StorageMoveParams, driverId Id, driverKey []byte) (*SidecarMigration, error)
+	// the store of this device's that moved up, the only one a peer under the mark moved hears of; nil for none
+	movedUp func() (StorageStoreRef, bool)
+	move    func(ctx context.Context, params *StorageMoveParams, driverId Id, driverKey []byte) (*SidecarMigration, error)
 	// the largest request body
 	requestMaxByteCount int64
 
@@ -146,6 +149,7 @@ func newStorageMigrateDriverRoute(sidecar *Sidecar) *storageMigrateDriverRoute {
 		admits:              sidecar.storageMigrateDriverAdmits,
 		engine:              sidecar.StorageMigrations,
 		move:                sidecar.proposeStoreMove,
+		movedUp:             sidecar.storeMovedUp,
 		requestMaxByteCount: storageMigrateDriverSettings(sidecar.storageMigrateSettings()).DriverRequestMaxByteCount,
 		ctx:                 ctx,
 		cancel:              cancel,
@@ -184,6 +188,10 @@ func (self *Sidecar) storageMigrateDriverAdmits(peer *StoragePeer) bool {
 		return false
 	}
 	inUse, initialized := self.storageJoinInUse()
+	if store, movedUp := self.storeMovedUp(); peer.moved && movedUp {
+		// this device's own calls went on to the hosted store: it answers for the one that moved
+		inUse = store
+	}
 	if !initialized || inUse.Mode == StorageModeHosted || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
 		return false
 	}
@@ -236,8 +244,17 @@ func (self *storageMigrateDriverRoute) ServeHTTP(w http.ResponseWriter, request 
 // One call's act, its answer carrying the record where the act has one even when it refuses.
 func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *StorageMigrationEngine, peer *StoragePeer, call *StorageMigrateDriverRequest) (*StorageMigrateDriverAnswer, error) {
 	answer := &StorageMigrateDriverAnswer{}
+	if peer.moved && (call.Method != StorageMigrateDriverMigrations || self.movedUp == nil) {
+		return answer, ErrStorageRefused
+	}
 	if call.Method == StorageMigrateDriverMigrations {
 		migrations, err := engine.List()
+		if peer.moved {
+			store, movedUp := self.movedUp()
+			migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool {
+				return !movedUp || !migration.movesUp(store)
+			})
+		}
 		answer.Migrations = migrations
 		return answer, err
 	}
@@ -350,6 +367,8 @@ func writeStorageMigrateDriverAnswer(w http.ResponseWriter, status int, answer *
 type StorageMigrateDriver struct {
 	endpoint StorageEndpoint
 	settings *SidecarStorageMigrateSettings
+	// the list's driver at a holder whose store closed since its move ended (storage_follow.go), nil for none
+	closed func() (*StorageMigrateDriver, error)
 }
 
 // The driver of the store ref names, through this device's handle of it.
@@ -372,6 +391,16 @@ func NewStorageMigrateDriver(endpoint StorageEndpoint, settings *SidecarStorageM
 // Every migration the mover's records hold.
 func (self *StorageMigrateDriver) Migrations(ctx context.Context) ([]*SidecarMigration, error) {
 	answer, err := self.call(ctx, &StorageMigrateDriverRequest{Method: StorageMigrateDriverMigrations})
+	if err != nil && self.closed != nil && ctx.Err() == nil {
+		closed, closedErr := self.closed()
+		if closedErr == nil {
+			var migrations []*SidecarMigration
+			migrations, closedErr = closed.Migrations(ctx)
+			if closedErr == nil {
+				return migrations, nil
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

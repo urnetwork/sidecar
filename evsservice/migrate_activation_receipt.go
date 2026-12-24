@@ -62,9 +62,8 @@ func (self *EvsEngine) checkRetainedMergeReceipt(request *EvsRequest, repo *prot
 	receipt := repo.GetMigrationActivationReceipt()
 	genesis := [sha256.Size]byte(receipt[genesisOffset:groupOffset])
 	groupHash := [sha256.Size]byte(receipt[groupOffset:witnessesOffset])
-	originalFormKey := evsGkmFormPrefix(request.RepoId) + keyNumber(1)
-	form, signed, err := evsReadGroupForm(request.Ctx, request.Cluster, request.RepoId, originalFormKey, self.settings.GenerationRecordMaxByteCount)
-	if err != nil || form == nil || sha256.Sum256(signed) != groupHash {
+	form, err := self.activatedGroupForm(request, groupHash)
+	if err != nil || form == nil {
 		return false, err
 	}
 	if floor, err := self.checkMovedGenerationLadder(request, form); err != nil || floor == 0 || floor != repo.GetMovedGkmFloor() {
@@ -77,6 +76,22 @@ func (self *EvsEngine) checkRetainedMergeReceipt(request *EvsRequest, repo *prot
 	}
 	digest := sidecar.EvsMergeActivationDigest(request.RepoId, migration, genesis, refs.Digest(), groupHash)
 	return bytes.Equal(digest[:], expected) && bytes.Equal(witnesses.Sum(nil), receipt[witnessesOffset:]), nil
+}
+
+// The form the activation was proved over, nil where the repo holds it no more. A merge forms its group once, and again
+// for each key turn it follows, so it is among the repo's first; a holder's later re-forms come after it.
+func (self *EvsEngine) activatedGroupForm(request *EvsRequest, groupHash [sha256.Size]byte) (*protocol.GroupForm, error) {
+	for seq := uint64(1); seq != 0; seq++ {
+		key := evsGkmFormPrefix(request.RepoId) + keyNumber(seq)
+		form, signed, err := evsReadGroupForm(request.Ctx, request.Cluster, request.RepoId, key, self.settings.GenerationRecordMaxByteCount)
+		if err != nil || form == nil {
+			return nil, err
+		}
+		if sha256.Sum256(signed) == groupHash {
+			return form, nil
+		}
+	}
+	return nil, nil
 }
 
 // Visits only canonical boundary records, holding one LIST page and one witness at a time.

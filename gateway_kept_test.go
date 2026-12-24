@@ -55,6 +55,46 @@ func (self *testGatewayFrontWorld) awaitIdle() {
 	}
 }
 
+// The fronts' end takes each kept answer's wait with it, which would hold them and the network's Sidecar for
+// KeptResponseLife more, and leaves the kept file to the next start.
+func TestGatewayFrontsEndTakesItsKeptWaits(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	clock := &testGatewayStopClock{Clock: world.clock, life: world.fronts.settings.KeptResponseLife, stopped: make(chan struct{})}
+	world.fronts.clock = clock
+	world.router.script(&testGatewayTurn{text: []string{"a whole answer"}, usage: &InferUsage{InputTokens: 9, OutputTokens: 4}})
+	key := map[string]string{"Idempotency-Key": "synthetic-operation-end"}
+	first := world.serveAs(context.Background(), world.caller, gatewayResponsesFront{}, testGatewayCodexBody(true), key)
+	world.awaitIdle()
+	world.restart(false)
+	select {
+	case <-clock.stopped:
+	case <-time.After(testGatewayWait):
+		t.Fatal("the kept answer's wait outlives its fronts")
+	}
+	second := world.serveAs(context.Background(), world.caller, gatewayResponsesFront{}, testGatewayCodexBody(true), key)
+	if second.Body.String() != first.Body.String() {
+		t.Errorf("the next start answers otherwise:\n%s\n%s", first.Body.String(), second.Body.String())
+	}
+}
+
+// A clock that tells when the AfterFunc of life set on it is stopped.
+type testGatewayStopClock struct {
+	Clock
+	life    time.Duration
+	stopped chan struct{}
+}
+
+func (self *testGatewayStopClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	stopTimer := self.Clock.AfterFunc(timeout, function)
+	if timeout != self.life {
+		return stopTimer
+	}
+	return func() bool {
+		defer close(self.stopped)
+		return stopTimer()
+	}
+}
+
 // After a crash, a call journaled whole is answered from its kept answer: by its Idempotency-Key, and, for a call its
 // caller left before the end, by its handle and bytes; neither makes a provider call.
 func TestCrashJournaledWholeAnsweredFromKept(t *testing.T) {

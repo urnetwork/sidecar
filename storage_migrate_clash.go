@@ -1024,6 +1024,56 @@ func storageMigrateSourceCut(step SidecarMigrationStep) bool {
 	return step == SidecarMigrationStepCut || step == SidecarMigrationStepForked
 }
 
+// Adds clash behind the clashes detected so far, which are asked one at a time.
+func (self *SidecarMigration) askLast(clash *SidecarMigrationClash) {
+	clash.Order = 1
+	for _, other := range self.Clashes {
+		if other.ClashId != nil {
+			clash.Order = max(clash.Order, other.Order+1)
+		}
+	}
+	self.Clashes = append(self.Clashes, clash)
+}
+
+// The answer to cause, the destination's log refusing repo's creation, where that log by now names its own of what a
+// network or a member holds one of, as any device that uses the store makes a listeners repo: the clash that detection
+// would have found, asked as one of its own. Nil where the log names none, or it cannot be read now.
+func (self *storageMigrationRun) meetSingleton(ctx context.Context, repo *SidecarMigrationRepo, cause error) error {
+	migration := self.migration
+	if self.mergeAccess == nil || self.mergeAccess.Repos == nil || migration.clashOfRepo(repo.RepoId) != nil {
+		return nil
+	}
+	key, singleton, err := storageMigrateSingletonKey(repo)
+	if err != nil || !singleton {
+		return nil
+	}
+	held, err := self.mergeAccess.Repos(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, candidate := range held {
+		with := candidate.clone()
+		if with.RepoId == repo.RepoId || self.classifyRepo(ctx, *migration.Destination, self.destination, with) != nil {
+			continue
+		}
+		if withKey, singleton, err := storageMigrateSingletonKey(with); err != nil || !singleton || withKey != key {
+			continue
+		}
+		clashId := storageMigrateClashId(migration.MigrationId, repo.RepoId)
+		kind := storageMigrateMergeKind(repo)
+		repo.ClashId, repo.Error = storageMigrateCloneId(&clashId), ""
+		migration.askLast(&SidecarMigrationClash{
+			ClashId: &clashId, RepoId: repo.RepoId, WithRepoId: storageMigrateCloneId(&with.RepoId), Name: repo.Name, Kind: kind,
+			Reason: SidecarMigrationClashSingleton, Choices: storageMigrateChoices(false, self.mergeOffered(kind)),
+		})
+		if err := self.save(); err != nil {
+			return err
+		}
+		return &storageMigrateReopenError{err: cause}
+	}
+	return nil
+}
+
 // See the file header's reopen row: repo's clash reopened without choice, the source back to active where the cut
 // took it; a same-id repo with no clash gets one, diverged where the destination moved since its detection.
 func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrationRepo, choice SidecarMigrationResolution, cause error) error {
@@ -1051,13 +1101,7 @@ func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrat
 			clash.Choices = storageMigrateChoices(false, self.mergeOffered(clash.Kind))
 		}
 		repo.ClashId = storageMigrateCloneId(&clashId)
-		clash.Order = 1
-		for _, other := range migration.Clashes {
-			if other.ClashId != nil {
-				clash.Order = max(clash.Order, other.Order+1)
-			}
-		}
-		migration.Clashes = append(migration.Clashes, clash)
+		migration.askLast(clash)
 	} else {
 		clash.Choices = slices.DeleteFunc(slices.Clone(clash.Choices), func(offered SidecarMigrationResolution) bool { return offered == choice })
 		clash.Choice = ""

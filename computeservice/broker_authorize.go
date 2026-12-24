@@ -33,7 +33,8 @@
 //     reads, and the request's newest nonce, for DirectCallTtl, so a broker stopped after signing leaves every
 //     liability findable by nonce;
 //  12. the signature over btauth/1's eight lines, and the settlement tag under the epoch's key; a signer that fails
-//     releases the hold and forgets the record.
+//     releases the hold and forgets the record. One that refuses the nonce, which came within its skew and is past it
+//     by now, answers as step 7 does (invalid, reason nonce), so the device asks once more under a new one.
 //
 // The answer carries the six headers, the method and target they sign, the operation key, the settlement tag and its
 // epoch, and the broker's clock. The hash and the nonce live only in {cmpd_<k_p>}: never in a log line, a metric, an
@@ -630,6 +631,10 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 	if err != nil {
 		release()
 		flights.forget(context.WithoutCancel(request.Ctx), call.nonce, caller.NetworkId, call.requestId)
+		if errors.Is(err, GammaSignerNonceRefused) {
+			request.Refuse(&ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidNonce})
+			return
+		}
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter})
 		return
 	}

@@ -169,6 +169,9 @@ type GkmGroupClientArgs struct {
 	// after its commits and rotations, since the witness stop never holds a Remove, a rotation or a revocation
 	// (owner decision 129). Nil allows.
 	SealAllowed func(groupId Id) error
+	// Waits, before EnsureWritable's flow, until this device has read the authorization log to its end since it started
+	// (config_client_start_read.go). Nil waits for nothing.
+	AwaitStartRead func(ctx context.Context) error
 	// HeadStopState.ReportFork: a pin this client refuses stops sealing there as a fork HeadCheck finds does
 	// (§6.4). It must not block. Nil reports none.
 	ReportFork func(fork HeadFork)
@@ -1827,21 +1830,21 @@ const (
 	gkmBarrierLateAskFollowEnd = "gkm.late-ask.follow.end"
 )
 
-// After a late ask (askLate), the repo is synced again each LateAskInterval while its newest generation is still held
-// without its key, which asks again, so the next ask goes as soon as the interval lets it (DESIGN-DETAILS 6.2.4's
-// asker row: with since its first ask, at most once a LateAskInterval, which gkm reads to widen its hint to other
-// holders after its LateAskWidenAge) and not at whatever next syncs the repo, which may be the hourly resync. An ask's
-// wrap-pending hint is lossy: a holder's push batch keeps the bytes of each distinct hint of its per-client gkm topic
-// only up to the topic's TopicHintBodyCount (pushservice's publisher), a reset carries no hint's bytes, and gkm, its
-// host's client lookup or Redis may lose one, each leaving the ask a resync at that holder, and a resync delivers to
-// the holders that joined since a claim (answerLateInFlow), not to one the claim held whose rotator passed it for want
-// of a ReaderKey, as a re-former's rotation passes a device that published its key late: that holder's asks alone
-// bring its delivery. One follow-up runs a repo at a time, an ask made meanwhile
-// following on in it. The follow-ups of an ask end once its first is a ResyncInterval old, from when the resyncs ask,
-// or a LateAskInterval old where that is longer, so a lost hint is asked again once at least: neither the follow-up
-// nor an ask its last sync makes starts another past that age. An ask is judged at now, when it was made, the time
-// the late asks hold it by (GkmLateAsks.Ask), and not by the clock once its answer is back: a slow answer would carry
-// an ask made within the hour past that age, and it would start no follow-up. None runs without hints attached,
+// After a late ask (askLate), the repo is synced again as soon as the next ask may go, while its newest generation is
+// still held without its key, which asks again (DESIGN-DETAILS 6.2.4's asker row: with since its first ask, at most
+// once a LateAskInterval, which gkm reads to widen its hint to other holders after its LateAskWidenAge) and not at
+// whatever next syncs the repo, which may be the hourly resync. An ask's wrap-pending hint is lossy: a holder's push
+// batch keeps the bytes of each distinct hint of its per-client gkm topic only up to the topic's TopicHintBodyCount
+// (pushservice's publisher), a reset carries no hint's bytes, gkm at a state that cannot answer yet hints nobody, and
+// gkm, its host's client lookup or Redis may lose one, each leaving the ask a resync at that holder, and a resync
+// delivers to the holders that joined since a claim (answerLateInFlow), not to one the claim held whose rotator passed
+// it for want of a ReaderKey, as a re-former's rotation passes a device that published its key late: that holder's asks
+// alone bring its delivery. One follow-up runs a repo at a time, an ask made meanwhile following on in it at that ask's
+// own time (lateAskWake). The follow-ups of an ask end once its first is a ResyncInterval old, from when the resyncs
+// ask, or a LateAskInterval old where that is longer, so a lost hint is asked again once at least: neither the
+// follow-up nor an ask its last sync makes starts another past that age. An ask is judged at now, when it was made, the
+// time the late asks hold it by (GkmLateAsks.Ask), and not by the clock once its answer is back: a slow answer would
+// carry an ask made within the hour past that age, and it would start no follow-up. None runs without hints attached,
 // where the caller's syncs ask.
 func (self *GkmGroupClient) followLateAsk(repoId Id, since time.Time, now time.Time) {
 	ctx := func() context.Context {
@@ -1849,38 +1852,44 @@ func (self *GkmGroupClient) followLateAsk(repoId Id, since time.Time, now time.T
 		defer self.stateLock.Unlock()
 		return self.hintsCtx
 	}()
-	followAge := max(self.settings.ResyncInterval, self.settings.LateAskInterval)
-	if ctx == nil || self.settings.LateAskInterval <= 0 || followAge <= now.Sub(since) {
+	if ctx == nil || self.settings.LateAskInterval <= 0 || self.lateAskFollowAge() <= now.Sub(since) {
 		return
 	}
 	testHookBarrier(gkmBarrierLateAskFollow, gkmPathId(repoId))
 	self.hintTask(ctx, "late-ask", repoId, func() {
 		defer testHookBarrier(gkmBarrierLateAskFollowEnd, gkmPathId(repoId))
-		for {
-			if self.wait(ctx, self.settings.LateAskInterval) != nil {
+		for at := now.Add(self.settings.LateAskInterval); !at.IsZero(); {
+			if self.waitUntil(ctx, at) != nil {
 				return
 			}
-			var pending bool
-			if !self.runHintItem(ctx, func() {
-				if followAge < self.clock.Now().Sub(since) {
-					return
-				}
-				top, err := self.newestHeldGeneration(repoId)
-				pending = err == nil && top.key == nil && !top.poisoned
-				if pending {
-					self.hintWork(ctx, "sync", repoId, func() { self.logFlowError("late ask", self.SyncRepo(ctx, repoId)) })
-				}
-			}) || !pending {
-				return
-			}
+			at = time.Time{}
+			self.runHintItem(ctx, func() { at = self.lateAskWake(ctx, repoId, since) })
 		}
 	})
 }
 
-// After gkm answered that it has no placement of a repo the verified state holds, the repo is synced again, as
-// UnplacedRetryInterval says. The creator's delivery hints this device once, and a gkm that still keeps its 404 then has
-// nothing for it, so without this the device would hold no key of the repo until the hourly resync. One follow-up runs a
-// repo at a time, and none without hints attached, where the caller's syncs ask.
+// Whether err says that gkm has yet to answer for a repo of which this device holds nothing: no placement of it, no
+// answer at all, or a refusal of this device where state, which it read of the same store's log, lists it among the
+// repo's readers. gkm then judged by a state that is behind, as a holder's gate is for a moment after it signed a
+// device's admission (StorageService.logLanded), and api's is after a grant (§8.9).
+func (self *GkmGroupClient) repoUnanswered(ctx context.Context, state GkmAuthView, repoId Id, err error) bool {
+	if IsGkmStatus(err, http.StatusNotFound) || gkmUnreachable(ctx, err) {
+		return true
+	}
+	if ctx.Err() != nil || !IsGkmStatus(err, http.StatusForbidden) && !errors.Is(err, errGkmPeerRefused) {
+		return false
+	}
+	_, reads := gkmFindId(state.RepoReaders(repoId), self.args.SidecarId)
+	return reads
+}
+
+// After gkm answered that it has no placement of a repo this device holds nothing of yet, or gave no answer about it, or
+// refused it on a state that is behind (repoUnanswered), the repo is synced again, as UnplacedRetryInterval says. The creator's delivery hints this device once, and a gkm that
+// still keeps its 404 then has nothing for it; and a device that joins a network's store asks for the config's key once,
+// at the state its rows-only pass reached (AuthUnconfirmed), maybe of a holder whose gkm has yet to load the network's
+// state or whose connection just went. Without this the device would hold no key of the repo until the hourly resync,
+// and the join would not end. One follow-up runs a repo at a time, and none without hints attached, where the caller's
+// syncs ask.
 func (self *GkmGroupClient) followUnplaced(repoId Id) {
 	ctx := func() context.Context {
 		self.stateLock.Lock()
@@ -1902,7 +1911,9 @@ func (self *GkmGroupClient) followUnplaced(repoId Id) {
 				}
 				err := self.SyncRepo(ctx, repoId)
 				self.logFlowError("unplaced repo", err)
-				unplaced = IsGkmStatus(err, http.StatusNotFound)
+				if state, stateErr := self.keyState(repoId); stateErr == nil {
+					unplaced = self.repoUnanswered(ctx, state, repoId, err)
+				}
 			}) || !unplaced {
 				return
 			}

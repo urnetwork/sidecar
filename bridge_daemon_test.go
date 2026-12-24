@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -38,6 +39,9 @@ type testDaemonBridgeBackend struct {
 	expiresAt time.Time
 	// what a route's read fails with, nil for none
 	routeErr error
+	// how many dials the target refuses, as it does while it does not hold the grant, and runs at each
+	refusals  int
+	onRefusal func()
 	// what was asked
 	forwards []*BridgeForwardRequest
 	origins  []*BridgeFileOrigin
@@ -128,11 +132,19 @@ func (self *testDaemonBridgeBackend) ForwardRoute(ctx context.Context, request *
 }
 
 func (self *testDaemonBridgeBackend) DialForward(ctx context.Context, network string, address netip.AddrPort) (net.Conn, error) {
-	func() {
+	refused, onRefusal := func() (bool, func()) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.dialed = append(self.dialed, address)
+		self.refusals -= 1
+		return 0 <= self.refusals, self.onRefusal
 	}()
+	if refused {
+		if onRefusal != nil {
+			onRefusal()
+		}
+		return nil, syscall.ECONNREFUSED
+	}
 	dialer := &net.Dialer{}
 	return dialer.DialContext(ctx, network, self.echo[network])
 }
@@ -336,6 +348,55 @@ func testDaemonBridgeConn(t *testing.T, status *DaemonBridgeForwardStatus) net.C
 		t.Fatal(err)
 	}
 	return conn
+}
+
+// A connection made as a forward opens waits for a target that does not hold the grant yet, which refuses the first dials.
+// One the target still refuses once ForwardSettleTimeout has passed is reset, and one made later is at its first refusal.
+func TestBridgeForwardWaitsForItsTargetToHoldTheGrant(t *testing.T) {
+	world := newTestDaemonBridges(t)
+	interval := DefaultDaemonBridgeSettings().ForwardSettleInterval
+	world.clock.onAfter = func(timeout time.Duration) {
+		if timeout == interval {
+			// each wait for the next dial ends once it stands
+			waitCount, _ := world.clock.waitCount.Get()
+			go func() {
+				world.clock.awaitWaitCount(waitCount + 1)
+				world.clock.Advance(interval)
+			}()
+		}
+	}
+	status := world.forward(t, "tcp", []string{"127.0.0.1"})
+	world.backend.set(func() { world.backend.refusals = 3 })
+	testDaemonBridgeConn(t, status)
+	dialCount := func() (count int) {
+		world.backend.set(func() { count = len(world.backend.dialed) })
+		return count
+	}
+	if count := dialCount(); count != 4 {
+		t.Fatalf("%d dials for a connection refused 3 times", count)
+	}
+	// each refusal takes the target half the time the forward has to settle
+	reset := func(want int) {
+		t.Helper()
+		before := dialCount()
+		conn, err := net.Dial("tcp", status.LocalAddresses[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := conn.Read(make([]byte, 1)); err == nil {
+			t.Fatal("a refused connection answers")
+		}
+		if count := dialCount() - before; count != want {
+			t.Fatalf("%d dials before the reset, want %d", count, want)
+		}
+	}
+	half := DefaultDaemonBridgeSettings().ForwardSettleTimeout / 2
+	world.backend.set(func() {
+		world.backend.refusals, world.backend.onRefusal = 100, func() { world.clock.Advance(half) }
+	})
+	reset(2)
+	reset(1)
 }
 
 // A forward stops at its grant's expiry on the clock: the connection it carries is reset, the listener is gone and

@@ -42,8 +42,17 @@ func (self *testEnclaveEgressLog) take() []string {
 // refusing a route would; taking them off always works.
 type testEnclaveEgressTun struct {
 	log  *testEnclaveEgressLog
-	on   bool
 	fail error
+
+	stateLock sync.Mutex
+	on        bool
+}
+
+// Whether the routes are on, which a follower's own passes set.
+func (self *testEnclaveEgressTun) isOn() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.on
 }
 
 func (self *testEnclaveEgressTun) SetDefaultEgress(ctx context.Context, on bool) error {
@@ -51,7 +60,11 @@ func (self *testEnclaveEgressTun) SetDefaultEgress(ctx context.Context, on bool)
 		self.log.add("tun failed")
 		return self.fail
 	}
-	self.on = on
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.on = on
+	}()
 	if on {
 		self.log.add("tun on")
 	} else {
@@ -118,8 +131,8 @@ func TestEnclaveEgressModes(t *testing.T) {
 		if events := log.take(); !slices.Equal(events, c.events) {
 			t.Errorf("%s: %v, want %v", c.state.Mode, events, c.events)
 		}
-		if tun.on != c.on {
-			t.Errorf("%s: the tun's default routes are on: %t", c.state.Mode, tun.on)
+		if tun.isOn() != c.on {
+			t.Errorf("%s: the tun's default routes are on: %t", c.state.Mode, tun.isOn())
 		}
 		installed, err := firewall.Installed()
 		if err != nil || installed.Mode != c.state.Mode || len(installed.Containers) != 1 {
@@ -201,7 +214,7 @@ func TestEnclaveEgressFailsClosed(t *testing.T) {
 		if err := plan.Apply(context.Background(), c.state); !errors.Is(err, ErrEnclaveEgressNotApplied) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if tun.on {
+		if tun.isOn() {
 			t.Errorf("%s: a default route stays through the tun", name)
 		}
 		if installed, err := firewall.Installed(); err == nil && installed.Mode != EnclaveEgressNone {
@@ -413,8 +426,8 @@ func TestEnclaveEgressDirectKind20(t *testing.T) {
 		t.Errorf("the incarnation reads %s", state.Mode)
 	}
 	plan, tun, _, _, _ := newTestEnclaveEgressPlan(t)
-	if err := plan.Apply(context.Background(), EnclaveEgressStateOf(spec, world.file)); err != nil || tun.on {
-		t.Errorf("the incarnation's application: %v, routes on %t", err, tun.on)
+	if err := plan.Apply(context.Background(), EnclaveEgressStateOf(spec, world.file)); err != nil || tun.isOn() {
+		t.Errorf("the incarnation's application: %v, routes on %t", err, tun.isOn())
 	}
 
 	// a move back off direct clears the file first, then files the BridgeEgress for the enclave's tag
