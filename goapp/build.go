@@ -471,16 +471,16 @@ func (self *appBuilder) link(ctx context.Context) ([]byte, error) {
 		pathFiles[toolPath] = &ToolFile{ToolchainFile: libraryPackage.File}
 		fmt.Fprintf(&config, "packagefile %s=%s\n", libraryPackage.ImportPath, toolPath)
 	}
-	fmt.Fprintf(&config, "modinfo %q\n", buildInfoLine(self.buildInfo(main)))
+	godebug, err := self.godebugDefault(main)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(&config, "modinfo %q\n", buildInfoLine(self.buildInfo(main, godebug)))
 	pathFiles[toolConfigPath] = &ToolFile{Content: []byte(config.String())}
 
 	arguments := []string{"link", "-o", toolLinkedPath, "-importcfg", toolConfigPath, "-buildmode=c-shared", "-buildid="}
 	if self.settings.StripSymbols {
 		arguments = append(arguments, "-s", "-w")
-	}
-	godebug, err := self.godebugDefault(main)
-	if err != nil {
-		return nil, err
 	}
 	if godebug != "" {
 		arguments = append(arguments, "-X=runtime.godebugDefault="+godebug)
@@ -503,7 +503,7 @@ func (self *appBuilder) link(ctx context.Context) ([]byte, error) {
 
 // What runtime/debug.ReadBuildInfo gives a running Go app, in the go command's form: the app's module and the modules
 // it was built with.
-func (self *appBuilder) buildInfo(main *sourcePackage) string {
+func (self *appBuilder) buildInfo(main *sourcePackage, godebug string) string {
 	graph := self.loader.graph
 	usedPaths := []string{}
 	for modulePath := range self.loader.usedModulePaths {
@@ -523,7 +523,11 @@ func (self *appBuilder) buildInfo(main *sourcePackage) string {
 		}
 		fmt.Fprintf(&text, "dep\t%s\t%s\n=>\t%s\t%s\t%s\n", version.Path, version.Version, replacement.Path, replacementVersion, graph.cache.moduleSum(replacement))
 	}
-	fmt.Fprintf(&text, "build\t-buildmode=c-shared\nbuild\t-compiler=gc\nbuild\tCGO_ENABLED=0\nbuild\tGOARCH=wasm\nbuild\tGOOS=wasip1\n")
+	fmt.Fprintf(&text, "build\t-buildmode=c-shared\nbuild\t-compiler=gc\n")
+	if godebug != "" {
+		fmt.Fprintf(&text, "build\tDefaultGODEBUG=%s\n", godebug)
+	}
+	fmt.Fprintf(&text, "build\tCGO_ENABLED=0\nbuild\tGOARCH=wasm\nbuild\tGOOS=wasip1\n")
 	return text.String()
 }
 

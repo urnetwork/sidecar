@@ -20,7 +20,7 @@ func testToolchain(t *testing.T) *Toolchain {
 	t.Helper()
 	importPathImports := map[string][]string{
 		"runtime": {"internal/abi"}, "internal/abi": nil, "fmt": {"os", "runtime"}, "os": {"runtime"}, "embed": {"runtime"},
-		"net/http": {"fmt", "vendor/golang.org/x/net/http/httpguts"}, "vendor/golang.org/x/net/http/httpguts": {"runtime"}, "C1": nil,
+		"net/http": {"fmt", "vendor/golang.org/x/net/http/httpguts"}, "vendor/golang.org/x/net/http/httpguts": {"runtime"}, "bridge.example/ur": {"fmt"},
 	}
 	manifest := &ToolchainManifest{
 		FormatVersion: 1, GoVersion: "go1.27.5", Id: "test",
@@ -162,6 +162,20 @@ func TestBuildOfAFolderWithoutGoMod(t *testing.T) {
 	}
 	if got := string(result.ChangedFiles["go.mod"]); got != "module app\n\ngo 1.27\n" {
 		t.Errorf("go.mod %q", got)
+	}
+}
+
+// A package of the toolchain whose path has a dot, as the bridge's has, needs no line in go.mod.
+func TestBuildTakesTheToolchainsOwnPackageFirst(t *testing.T) {
+	runner := &testRunner{}
+	result, err := Build(t.Context(), &BuildArgs{Toolchain: testToolchain(t), Runner: runner, Source: sourceOf(map[string]string{
+		"go.mod": "module app\n\ngo 1.27\n", "main.go": "package main\n\nimport _ \"bridge.example/ur\"\n\nfunc main() {}\n",
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(runner.calls[1].PathFiles["importcfg"].Content); !strings.Contains(got, "packagefile bridge.example/ur=lib/bridge.example/ur.a\n") || len(result.ChangedFiles) != 0 {
+		t.Errorf("the link's importcfg\n%s", got)
 	}
 }
 

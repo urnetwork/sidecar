@@ -113,7 +113,8 @@ func (self *packageLoader) readImport(ctx context.Context, importer *sourcePacka
 	if !mayImportInternal(importer.importPath, imported) {
 		return fault("use of internal package %s not allowed", imported)
 	}
-	if isLibraryPath(imported) && self.toolchain.importPathPackages[imported] != nil {
+	// the toolchain's own come first, sidecar's ur package among them, whatever go.mod names
+	if self.toolchain.importPathPackages[imported] != nil {
 		if strings.HasPrefix(imported, "vendor/") {
 			return fault("package %s is not in the Go library", imported)
 		}
