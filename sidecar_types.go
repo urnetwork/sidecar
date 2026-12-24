@@ -88,8 +88,9 @@ type Sidecar struct {
 	headCheckStatuses sidecarHeadCheckStatuses
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
-	// What keeps the record's entries back, as its writer notes it (record_hold.go).
-	recordHolds recordHolds
+	// What keeps the open record's entries back, as its writer notes it (record_hold.go), so nothing a record of an
+	// earlier enrollment met is shown; nil before the first.
+	recordHolds atomic.Pointer[recordHolds]
 	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
 	// (storage_status.go, storage_limits.go, storage_state.go).
 	storage sidecarStorageDevice
@@ -941,7 +942,8 @@ type SidecarStatus struct {
 	// The search index's share of the network's storage, shown apart from content (D-QUOTA-10), as this device last
 	// read it from its repos' index status (Sidecar.ReadIndexShare). nil: none read yet.
 	IndexShare *SidecarIndexShare
-	// What has kept this device's record entries from evs for HoldNoticeAfter or longer, the oldest first.
+	// What has kept this device's record entries from evs, or from who waits for them, for HoldNoticeAfter or longer,
+	// the oldest first.
 	RecordHolds []RecordHold
 }
 

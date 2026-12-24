@@ -103,6 +103,11 @@ type RecordPendingApproval struct {
 	AnswerUnsent bool
 }
 
+// See approvalPollNoter.
+func (self *RecordApprovals) notePoll(ctx context.Context, err error) {
+	self.writer.noteStep(ctx, RecordHoldAnswer, Id{}, err)
+}
+
 // The route of this device's approval-family entries: its author's vault, and whether it deposits there.
 func (self *RecordApprovals) route() (*recordRoute, error) {
 	auth := self.writer.auth()

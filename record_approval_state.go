@@ -1008,11 +1008,21 @@ func (self *ApprovalInbox) receivePolled(ctx context.Context, approvalId Id, sto
 	return nil
 }
 
+// An approval log that says what keeps a requester from its answers, as the record does (record_hold.go).
+type approvalPollNoter interface {
+	notePoll(ctx context.Context, err error)
+}
+
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach
 // the inbox, which asks at once as a log that an answer is read from moves (awaitAnswer).
 func (self *ApprovalInbox) Run(ctx context.Context) {
+	noter, notes := self.args.Approvals.(approvalPollNoter)
 	for {
-		if err := self.Poll(ctx); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+		err := self.Poll(ctx)
+		if notes {
+			noter.notePoll(ctx, err)
+		}
+		if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
 			self.log.Infof("[approval]a poll of the approval log failed: %s", err)
 		}
 		if !self.awaitAnswer(ctx) {

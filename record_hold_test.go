@@ -204,6 +204,69 @@ func TestRecordAStandingLoopIsSaidInTheLog(t *testing.T) {
 	}
 }
 
+// A record met a store that did not answer, and the device enrolled anew: its status shows what holds the new record's
+// entries, and nothing of the one before, whose writer may still fail at an attempt under way.
+func TestRecordTheHoldsOfAnEarlierRecordAreNotShown(t *testing.T) {
+	world := newTestRecordBodyWorld()
+	disk := evsTestDiskStore(t).(*sealedStore)
+	clock := &testHoldClock{now: time.UnixMilli(1762387200000)}
+	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: DefaultSidecarSettings(), log: NewNoopLogger()}
+	t.Cleanup(host.closeRecordPinSession)
+	host.settings.Clock = clock
+	host.instance, host.networkId = disk.instance, disk.networkId
+	host.identity = &SidecarIdentity{NetworkId: *disk.networkId, SidecarId: world.writerId}
+	earlier, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := func() {
+		earlier.writer.noteHold(t.Context(), RecordHoldPush, NewId(), errors.New("evs unreachable"))
+		clock.advance(host.settings.Record.HoldNoticeAfter)
+	}
+	fail()
+	if holds := host.Status().RecordHolds; len(holds) != 1 {
+		t.Fatalf("status shows %v of a record whose push fails", holds)
+	}
+	host.retireRecordPinSession(host.records.pinSession)
+	if record, err := host.Record(); err != nil || record == earlier {
+		t.Fatalf("the next enrollment opened no record of its own: %v", err)
+	}
+	fail()
+	if holds := host.Status().RecordHolds; len(holds) != 0 {
+		t.Fatalf("status shows %v of the earlier record", holds)
+	}
+}
+
+// A requester's poll for its answers fails: the log and status say so as they do of a push, until a poll goes. What this
+// device has nothing to do with any more holds nothing.
+func TestRecordOtherHeldStepsAreSaid(t *testing.T) {
+	session, _ := newTestAnswerWriter(t)
+	log := &testHoldLog{Logger: NewNoopLogger()}
+	session.writer.log = log
+	settings := session.args.Settings
+	approvals := &RecordApprovals{writer: session.writer}
+	var noter approvalPollNoter = approvals
+	keptId, leftId := NewId(), NewId()
+	for range 2 {
+		noter.notePoll(t.Context(), errors.New("evs unreachable"))
+		for _, logId := range []Id{keptId, leftId} {
+			session.writer.noteStep(t.Context(), RecordHoldIngest, logId, errors.New("evs unreachable"))
+		}
+		session.clock.now = session.clock.now.Add(settings.HoldNoticeAfter)
+	}
+	if lines := log.taken(); len(lines) != 3 || !strings.Contains(lines[0], "requests wait for a read of their answers since") {
+		t.Fatalf("the log says %q", lines)
+	}
+	session.writer.holds.keepLogs(RecordHoldIngest, []Id{keptId})
+	noter.notePoll(t.Context(), nil)
+	if holds := session.writer.holds.list(session.clock.now, settings); len(holds) != 1 || *holds[0].LogId != keptId {
+		t.Fatalf("status shows %v", holds)
+	}
+	if lines := log.taken(); len(lines) != 1 || !strings.Contains(lines[0], "has ended") {
+		t.Fatalf("the log says %q", lines)
+	}
+}
+
 // A hold's reason is one line, bounded, and leaves out an address's query, where a presigned address carries its
 // signature.
 func TestRecordAHoldsReasonHoldsNoSecret(t *testing.T) {

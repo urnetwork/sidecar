@@ -360,6 +360,9 @@ func (self *testRecordWorld) device(consented bool) *testRecordDevice {
 		spool:     newTestRecordSpool(),
 		settings:  sidecar.DefaultSidecarSettings().Record,
 	}
+	// the notice of a pass that stands is a second timer on the world's clock while a pass runs, which a test that
+	// waits for the loop's own would take for it; record_hold_test.go tests the notice
+	device.settings.HoldNoticeAfter = 0
 	device.tap = &testRecordStreamsTap{RecordStreams: self.streams.For(device.sidecarId)}
 	self.fixture.IdentityKeys[device.sidecarId] = sidecartest.IdentityPublicKeyOf(key)
 	self.fixture.Members[device.sidecarId] = self.memberId

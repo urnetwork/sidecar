@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -70,6 +71,12 @@ type recordQueueBinding interface {
 	bindRecordOrder(context.Context, *recordPushPlan) (context.Context, error)
 	confirmRecordAnswer(*recordWriter, *recordPushPlan) error
 	dispatchRecord(context.Context, *recordWriter, *recordPushPlan) error
+}
+
+// Streams that say when this device next takes a key of a log, which a push that found none waits for.
+type recordKeyWaits interface {
+	// A channel closed once this device next holds a generation of repoId's keys, nil where its key client cannot say.
+	keyTaken(repoId Id) <-chan struct{}
 }
 
 // Only installed on a private writer before its first bind. These
@@ -98,6 +105,8 @@ type recordLogQueue struct {
 	// the newest seq of an entry a person waits for, a request or its answer: while one at or below it is not in evs
 	// yet, the log goes again within AnswerRetryInterval
 	awaitedThroughSeq uint64
+	// closed once this device takes the key that the log's last attempt waits for, nil where it waits for none
+	keyTaken <-chan struct{}
 	// the log's held bodies may leave now, in a push of their own where no entry waits to carry them
 	bodiesReleased bool
 	// the plan outstanding, nil for none
@@ -445,10 +454,12 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 			// for that time itself (QD-1425); signal never blocks, so a time already reached may signal here
 			stop = ClockAfterFuncAt(self.clock, wakeAt, self.signal)
 		}
+		endKeyWaits := self.followKeyWaits(ctx)
 		select {
 		case <-ctx.Done():
 		case <-self.wake:
 		}
+		endKeyWaits()
 		stop()
 	}
 }
@@ -540,6 +551,9 @@ func (self *recordWriter) nextWake() (time.Time, bool) {
 	}
 	if self.vaultWanted && self.vaultFiler != nil && 0 < self.vaultRetryMillis {
 		consider(self.vaultRetryMillis)
+	}
+	if 0 < self.ingestRetryMillis {
+		consider(self.ingestRetryMillis)
 	}
 	if !found {
 		return time.Time{}, false
@@ -657,17 +671,72 @@ func (self *recordWriter) pumpLog(ctx context.Context, logId Id, force bool) (bo
 		}
 		plan = built
 	}
-	if binding, ok := self.boundStreams().(recordQueueBinding); ok {
-		if err := binding.dispatchRecord(ctx, self, plan); err != nil {
-			return false, err
+	err := func() error {
+		if binding, ok := self.boundStreams().(recordQueueBinding); ok {
+			return binding.dispatchRecord(ctx, self, plan)
 		}
-	} else if plan.Order != nil {
-		self.backoff(logId)
-		return false, ErrRecordStreamsUnavailable
-	} else if err := self.sendDirect(ctx, plan); err != nil {
-		return false, err
+		if plan.Order != nil {
+			self.backoff(logId)
+			return ErrRecordStreamsUnavailable
+		}
+		return self.sendDirect(ctx, plan)
+	}()
+	self.noteKeyWait(logId, err)
+	return err == nil, err
+}
+
+// Notes what logId's attempt, which ended with err, waits for: with ErrGkmWait a key that another device turns, so the
+// log goes again as soon as this one takes it (followKeyWaits). Taken from after the attempt, whose own look at gkm may
+// close an earlier channel, so an attempt never wakes the loop for itself; a key that came in between is met at the
+// log's next attempt.
+func (self *recordWriter) noteKeyWait(logId Id, err error) {
+	var taken <-chan struct{}
+	if errors.Is(err, ErrGkmWait) {
+		if waits, ok := self.boundStreams().(recordKeyWaits); ok {
+			taken = waits.keyTaken(logId)
+		}
 	}
-	return true, nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.queueWithLock(logId).keyTaken = taken
+}
+
+// Follows the keys that logs wait for until end, which joins what it started. A key taken ends its log's wait after
+// failed tries, as a person's request does, and wakes the loop.
+func (self *recordWriter) followKeyWaits(ctx context.Context) (end func()) {
+	waits := map[Id]<-chan struct{}{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for logId, queue := range self.logQueues {
+			if queue.keyTaken != nil {
+				waits[logId] = queue.keyTaken
+			}
+		}
+	}()
+	ctx, cancel := context.WithCancel(ctx)
+	var followers sync.WaitGroup
+	for logId, taken := range waits {
+		followers.Go(func() {
+			select {
+			case <-taken:
+			case <-ctx.Done():
+				return
+			}
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				queue := self.queueWithLock(logId)
+				queue.keyTaken = nil
+				queue.clearBackoffWithLock()
+			}()
+			self.signal()
+		})
+	}
+	return func() {
+		cancel()
+		followers.Wait()
+	}
 }
 
 // Hosted, local and test bindings use the writer's ordinary refusal and commit paths.

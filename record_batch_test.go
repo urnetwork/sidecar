@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -20,12 +21,25 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// Waits for a commit's notice, failing the test when the test's context ends first.
+// How long a test waits for a writer's loop, which does what it can at once on the fake clock.
+var testRecordWaitTimeout = sidecar.ScaledForTest(30 * time.Second)
+
+// Waits until the loop has done what it can and waits on the world's clock, whose only timer it then holds.
+func (self *testRecordWorld) awaitLoop() {
+	self.t.Helper()
+	ctx, cancel := context.WithTimeout(self.t.Context(), testRecordWaitTimeout)
+	defer cancel()
+	if err := self.clock.AwaitTimers(ctx, 1); err != nil {
+		self.t.Fatalf("the writer's loop never waited on the clock: %v", err)
+	}
+}
+
+// Waits for a commit's notice, failing the test when none comes in time.
 func testRecordAwaitCommit(t *testing.T, commits chan struct{}) {
 	t.Helper()
 	select {
 	case <-commits:
-	case <-t.Context().Done():
+	case <-time.After(testRecordWaitTimeout):
 		t.Fatal("no commit came")
 	}
 }
@@ -62,9 +76,7 @@ func TestRecordBatchCutsAt64EntriesAndAfterTheCoalesceWait(t *testing.T) {
 	if len(stored) != 64 || stored[63].version != 1 {
 		t.Fatalf("the first push holds %d entries", len(stored))
 	}
-	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitLoop()
 	world.clock.Advance(device.settings.PushCoalesce)
 	testRecordAwaitCommit(t, commits)
 	stored = world.storedEntries(device.sidecarId)
