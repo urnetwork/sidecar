@@ -197,6 +197,71 @@ func TestStorageMigrateReplayBringsWhatTheDestinationPruned(t *testing.T) {
 	}
 }
 
+// After a loss the devices send evs back what they hold, ref by ref, while another device's daily prune comes round. An
+// object that only another device's branch needs, one the pruning device never held, stays while the host says so, and
+// so does one whose branch evs has only the start of. With all of it back the prune takes what nothing needs.
+func TestEvsLfsPruneDuringAReseed(t *testing.T) {
+	const day = 24 * time.Hour
+	prune := newEvsTestMountPrune(t)
+	pointer, needed := prune.put("an object of another device's branch")
+	own, neededHere := prune.put("an object of this device's branch")
+	_, unneeded := prune.put("an object nothing needs")
+	prune.commit(prune.clock().Now(), "first", map[string]*string{".gitattributes": evsTestText(evsTestLfsAttributes)})
+	prune.push("HEAD:refs/heads/main")
+	prune.push("HEAD:refs/heads/side")
+	prune.commit(prune.clock().Now(), "with its object", map[string]*string{"o.bin": own})
+	prune.push("HEAD:refs/heads/side")
+	publisher := prune.publisher
+	publisher.writer.server.know("big.bin")
+	evsPrefixTestSealName(t, publisher.writer.world.otherRef([]byte("team")), "team")
+	tip := publisher.commit(map[string]string{".gitattributes": evsTestLfsAttributes, "big.bin": *pointer})
+	if _, err := publisher.publish("team", &tip); err != nil {
+		t.Fatal(err)
+	}
+	prune.clock().advance(31 * day)
+
+	world := publisher.writer.world
+	reseed := func(on bool) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.reseeding = on
+	}
+	// takes every commit of a branch past the first count from evs, and answers how to put them back
+	lose := func(name string, count int) func() {
+		branch := world.otherRef([]byte(name))
+		branch.stateLock.Lock()
+		defer branch.stateLock.Unlock()
+		commits := branch.commits
+		if len(commits) <= count {
+			t.Fatalf("%s has %d versions", name, len(commits))
+		}
+		branch.commits = commits[:count:count]
+		return func() {
+			branch.stateLock.Lock()
+			defer branch.stateLock.Unlock()
+			branch.commits = commits
+		}
+	}
+	refused := func(what string, want error) {
+		t.Helper()
+		result, err := EvsLfsPrune(t.Context(), prune.args())
+		if !errors.Is(err, want) || len(result.Removed) != 0 || !prune.present(needed) || !prune.present(neededHere) || !prune.present(unneeded) {
+			t.Fatalf("%s: %+v, %v", what, result, err)
+		}
+	}
+	reseed(true)
+	giveBack := lose("team", 0)
+	refused("before the other device sent its branch", ErrEvsLfsPruneReseeding)
+	giveBack()
+	reseed(false)
+	giveBack = lose("side", 1)
+	refused("with the start of a branch alone", ErrEvsLfsPruneRefMissing)
+	giveBack()
+	if result, err := EvsLfsPrune(t.Context(), prune.args()); err != nil || len(result.Removed) != 1 || result.Removed[0] != unneeded {
+		t.Fatalf("with everything back: %+v, %v", result, err)
+	}
+}
+
 // An import of a repository without its git-lfs files, whose tip needs an object the network's store holds, unneeded
 // there for longer than the window, while the daily prune runs: the import keeps the object, or finds it gone and stops
 // before it publishes a tip without it.

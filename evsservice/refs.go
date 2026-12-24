@@ -50,6 +50,9 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 	if !self.answerTransition(request, err) {
 		return
 	}
+	if self.host.GatesOrClosed().Reseed() {
+		request.Writer.Header().Set(sidecar.EvsRefsReseedHeader, sidecar.EvsRefsReseedOn)
+	}
 	reply := &protocol.EvsRefsReply{Format: repo.Object.GetFormat()}
 	// Bound the reply's watermark before sampling the cache and durable heads.
 	sequence, sequenceErr := ReadPushSequence(ctx, self.host.Redis, repoId)

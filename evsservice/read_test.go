@@ -23,6 +23,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -676,6 +678,19 @@ func TestRefsListsCommittedHeads(t *testing.T) {
 	}
 	if ref.GetSupportsExactHead() {
 		t.Fatal("a refs listing advertised a fresh single-ref capability")
+	}
+	// only a host that takes re-seeds says that its listing may lack what other devices hold
+	if got := recorder.Header().Values(sidecar.EvsRefsReseedHeader); len(got) != 0 {
+		t.Fatalf("a listing outside a recovery says %q", got)
+	}
+	if err := fixture.host.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  reseed: true\n", connect.Id(fixture.check.networkId))); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", "?moved_after=1"} {
+		recorder := fixture.call(token, http.MethodGet, "/refs"+query, nil)
+		if got := recorder.Header().Get(sidecar.EvsRefsReseedHeader); recorder.Code != http.StatusOK || got != sidecar.EvsRefsReseedOn {
+			t.Fatalf("a listing %q while re-seeds are taken: %d, %q", query, recorder.Code, got)
+		}
 	}
 }
 

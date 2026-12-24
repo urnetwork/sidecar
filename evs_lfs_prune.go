@@ -7,7 +7,8 @@
 //	start    s, the clock at the start, and N, the store's window at s (evs_lfs_settings.go), never under 7 days
 //	tips     every git-mode ref's head read from evs at s (ur/lfs itself no tip), each held to a tip the mount holds at
 //	         that version, synced first where it lacks one (EvsLfsMountTips); a ref still lacking its tip refuses the
-//	         prune (ErrEvsLfsPruneRefMissing), since a tip it cannot see could need an object
+//	         prune (ErrEvsLfsPruneRefMissing), since a tip it cannot see could need an object, and so does a host
+//	         that takes back what a loss cost it (ErrEvsLfsPruneReseeding), whose listing may lack another device's ref
 //	required R(tip) for each tip of that read, and R(c) for each commit of the window: one whose committer date, or the
 //	         time_ms of the push that introduced it (reading 9; evs_lfs_prune_pushes.go), is after s - N, and one that
 //	         was a ref's tip at s - N, though it is none now
@@ -45,6 +46,9 @@ import (
 var (
 	// A git-mode ref evs holds whose tip the pruning device does not hold, even after a sync: nothing is removed.
 	ErrEvsLfsPruneRefMissing = errors.New("evs: a git-lfs prune on a device missing a ref's tip")
+	// The host of the store takes back what a loss cost it, so a ref another device holds, whose tip needs an object, may
+	// not be listed yet: nothing is removed.
+	ErrEvsLfsPruneReseeding = errors.New("evs: a git-lfs prune while devices send the store back what it lost")
 	// Every rerun lost path-level CAS to a concurrent touch or prune.
 	ErrEvsLfsPruneBusy = errors.New("evs: a git-lfs prune lost to concurrent writes every time")
 	// A commit pushed within the window that the pruning device's repository no longer holds, so what it requires cannot
@@ -230,7 +234,10 @@ func evsLfsPruneOnce(ctx context.Context, args *EvsLfsPruneArgs, result *EvsLfsP
 // applied it, as a device holding every ref syncs a tip it lacks. A ref whose replay fails or still leaves it without
 // that version's tip, one the mount applied to another chain, and one the mount holds that the listing leaves out or
 // gives another mode, answers no tip, so the prune refuses (ErrEvsLfsPruneRefMissing) rather than remove what that tip
-// could need. A deleted ref has no tip, and is held to its deletion alike, since what was pushed to it lately counts.
+// could need. So does one whose version there the mount is past: evs has not taken all of it back. While the host's
+// reseed gate is on (§19.10) nothing vouches for a ref this mount never held, and there are no tips
+// (ErrEvsLfsPruneReseeding). A deleted ref has no tip, and is held to its deletion alike, since what was pushed to it
+// lately counts.
 func EvsLfsMountTips(mount *EvsLocalRepo, repo *EvsRepo) func(ctx context.Context) ([]*EvsLfsPruneTip, error) {
 	return func(ctx context.Context) ([]*EvsLfsPruneTip, error) {
 		engine := mount.Sync()
@@ -241,7 +248,12 @@ func EvsLfsMountTips(mount *EvsLocalRepo, repo *EvsRepo) func(ctx context.Contex
 		if err != nil {
 			return nil, err
 		}
+		if listing.Reseeding {
+			return nil, ErrEvsLfsPruneReseeding
+		}
 		listed := map[Id]bool{}
+		// the refs whose version the mount is past, at the version it holds
+		past := map[Id]*EvsLfsPruneTip{}
 		tips := []*EvsLfsPruneTip{}
 		for _, summary := range listing.Refs {
 			if summary.GetRefMode() != protocol.EvsRefMode_EVS_REF_GIT {
@@ -268,6 +280,9 @@ func EvsLfsMountTips(mount *EvsLocalRepo, repo *EvsRepo) func(ctx context.Contex
 			}
 			pruneTip := &EvsLfsPruneTip{RefId: refId, RefName: ref.Name, Version: version}
 			tips = append(tips, pruneTip)
+			if version < ref.Version {
+				past[refId] = &EvsLfsPruneTip{RefId: refId, RefName: ref.Name, Version: ref.Version}
+			}
 			switch {
 			case ref.Version < version || ref.StuckAt != 0:
 				// not applied, or stopped at a version this device refuses
@@ -285,6 +300,25 @@ func EvsLfsMountTips(mount *EvsLocalRepo, repo *EvsRepo) func(ctx context.Contex
 				}
 				// a ref deleted at the listing and re-created since has no tip there, as its own log says
 				pruneTip.Deleted = !held && summary.GetDeleted()
+			}
+		}
+		if 0 < len(past) {
+			// a push since the listing, which the next one shows, or versions evs lost
+			again, err := repo.ListRefs(ctx, nil)
+			if err != nil {
+				return nil, err
+			}
+			for _, summary := range again.Refs {
+				refId, err := IdFromBytes(summary.GetRefId())
+				if err != nil {
+					return nil, fmt.Errorf("%w: a listed ref's id", ErrEvsReplyInvalid)
+				}
+				if tip := past[refId]; tip != nil && tip.Version <= summary.GetVersion() {
+					delete(past, refId)
+				}
+			}
+			for _, tip := range past {
+				tips = append(tips, tip)
 			}
 		}
 		held, err := engine.GitRefs()

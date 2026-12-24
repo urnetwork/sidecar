@@ -13543,7 +13543,9 @@ moved     GET .../refs?moved_after=<push sequence> lists only the refs whose las
           sequence (11.10) past that value, from {evsh_<repo_id>}, which keeps each ref's value beside its head;
           a value from before the sequence's restart, or a hash that lacks a ref, answers every ref, as GET
           .../refs does; a commit whose raise a crash lost (11.10's sequence row) is listed only at its ref's
-          next commit, so a reader also lists every ref, with no moved_after, at its first sync each UTC day
+          next commit, so a reader also lists every ref, with no moved_after, at its first sync each UTC day;
+          while the host's reseed gate is on (§19.10) either answer carries the header Evs-Refs-Reseed: on, since what
+          other devices still have to send back may be missing from it
 reply     one framed stream of u32 length | EvsReadFrame, each frame one of these parts by its set fields, with no
           oneof (§22.5's lint), the last with end true: the head summary (v, C_v, push id, pins, path epoch, index
           epoch); the Signed EvsPush
@@ -13872,8 +13874,8 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
-            that <dir>'s own git-lfs store holds, so the tip check refuses only what neither store
-            holds; where they require any and the network is outside the format2 gate (§19.11), whose store
+            that <dir>'s own git-lfs store holds, and touches a stale one ur/lfs alone holds, so a prune
+            running meanwhile keeps it and the tip check refuses only what neither store holds; where they require any and the network is outside the format2 gate (§19.11), whose store
             takes none, the import is refused before any evs write, saying why, unless the repo's versioning
             is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import
             that needs no such object asks for no gate
@@ -14051,7 +14053,8 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           format 2 not known to stand; no api answer yet, or a device clock over 5 minutes from api's; no verified
           state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
           (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
-          not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
+          not list, or lists at an earlier version than the mount's; a host whose reseed gate is on (11.9's moved row),
+          since the ref of another device whose tip needs an object may not be back; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
           again after a minute, doubling to 4 hours, that day staying open; the mount's git reads commits as evs
           holds them, whatever git-replace(1) keeps there
   told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
@@ -14486,7 +14489,10 @@ files      every file from both: each source path's newest version written into 
            both changed keeping both versions, the source's beside it under its name suffixed with the source's;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
-git        the source's git-lfs objects, refused outside the format2 gate, then its branches and tags imported
+git        the source's git-lfs objects, refused outside the format2 gate, one the destination holds already touched
+           where its newest version is LfsFreshAge old, so that the destination's own prune keeps it for the branch
+           that needs it, one that prune took written again, and all of them looked at again where a same-id repo's
+           replay brings a git ref; then its branches and tags imported
            beside the destination's (ur evs import, oids kept), a same-named branch with a different history coming
            over as <branch>-<device>, refnames taking no spaces; ur/index never moves
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited
