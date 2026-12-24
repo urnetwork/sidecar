@@ -5,6 +5,7 @@
 //	ur redactions [--network=<net>]
 //	ur redactions (redact | keep) <entry>... [--network=<net>]
 //	ur redactions drop <ask> [--network=<net>]
+//	ur redactions rotate [--network=<net>]
 //	ur redactions stores <entry>... [--network=<net>]
 //
 // ur redact with no argument reads the string from /dev/tty with echo off, so it never reaches the shell's history
@@ -16,7 +17,8 @@
 // its values masked, then every entry and its decision; redact and keep answer for entries named by 8 or more
 // characters of their ids, and drop closes a question keeping its values as written. Each change is asked on the
 // terminal. After a redaction, and with stores for one made before, each file an attached harness keeps itself that
-// holds the value is named and asked about (cmd_redact_stores.go).
+// holds the value is named and asked about (cmd_redact_stores.go). rotate starts a new key for what is decided next,
+// after a suspected leak of the one in use (§37.6's epochs row).
 //
 // Only the person redacts: the daemon refuses every one of these from a process with a harness among its ancestors,
 // and no agent tool, MCP tool or classifier reaches them.
@@ -41,6 +43,7 @@ const urRedactUsage = "  ur redact [<string>] [--network=<net>]"
 const urRedactionsUsage = "  ur redactions [--network=<net>]\n" +
 	"  ur redactions (redact | keep) <entry>... [--network=<net>]\n" +
 	"  ur redactions drop <ask> [--network=<net>]\n" +
+	"  ur redactions rotate [--network=<net>]\n" +
 	"  ur redactions stores <entry>... [--network=<net>]"
 
 // Register both terminal actions with their matching local daemon methods.
@@ -239,6 +242,8 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 		}
 		cli.printf("dropped: %d kept as written\n", len(decided.EntryIds))
 		return nil
+	case urOptionBool(options, "rotate"):
+		return urRedactionRotate(ctx, cli, network)
 	case urOptionBool(options, "redact"), urOptionBool(options, "keep"):
 		answer, verb := sidecar.RedactionAnswerKeep, "Keep"
 		if urOptionBool(options, "redact") {
@@ -285,6 +290,28 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 	printUrRedactions(cli, view)
 	return nil
 }
+
+// Starts a new epoch of the person's redaction key after asking on the terminal: what they do once they suspect that the
+// one in use leaked. The entries made so far stay under the key they were made with, since no value is kept to make them
+// again (§37.6), so whoever holds the old key can still test guesses at those.
+func urRedactionRotate(ctx context.Context, cli *urCli, network string) error {
+	confirmed, err := confirmOnTty(cli, "Start a new redaction key? Everything decided so far stays as it is, under the old key.")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing was changed\n")
+		return nil
+	}
+	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodRotate, &sidecar.RedactionsListParams{Network: network}, true, &struct{}{}); err != nil {
+		return err
+	}
+	cli.printf("A new redaction key is in use for what you decide from now on. Your other devices take it as they connect.\n%s\n", urRedactionOldKey)
+	return nil
+}
+
+// What a new key does not undo.
+const urRedactionOldKey = "The old key still matches what was decided before. If it leaked, someone holding it could test guesses at those values: change any token among them."
 
 // The list as the person reads it: open questions first, each a run's card, then every entry.
 func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {

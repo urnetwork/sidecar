@@ -417,6 +417,94 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 	}
 }
 
+// §49.6. An item that changes the first pass's own work is kept only once the reviewer has passed the delivery with it,
+// against the person's request and within the hold. A fail, or a hold with no check left, leaves the work it passed as it
+// was. An item beside that work asks nobody, and neither does one that lands while the prompt's own delivery is to come.
+func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
+	const pass = `{"pass":true,"severity":"none","criteria":["Sorted?"],"reasons":[]}`
+	const fail = `{"pass":false,"severity":"major","criteria":["Sorted?"],"reasons":[{"criterion":"Sorted?","finding":"It lost a row.","evidence":"out.json"}]}`
+	for _, each := range []struct {
+		name, file, reply string
+		checks, asked     int
+		ahead, kept       bool
+	}{
+		{name: "passed", file: "out.json", reply: pass, asked: 1, kept: true},
+		{name: "failed", file: "out.json", reply: fail, asked: 1},
+		{name: "malformed twice", file: "out.json", reply: "yes", asked: 2},
+		{name: "no check left", file: "out.json", reply: pass, checks: 2},
+		{name: "beside the first pass", file: "extra.json", reply: fail, kept: true},
+		{name: "before the prompt's own delivery", file: "out.json", reply: fail, ahead: true, kept: true},
+	} {
+		world, value := newHarnessWorkEventWorld(t, nil)
+		agent := value.(*harnessAgent)
+		agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+		agent.startAmplifier()
+		if _, err := agent.workspace.WriteFile("out.json", []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.freezeChecks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.first = map[string]bool{"out.json": true}
+		selection, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.openLaterWorkspace(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.laterActive, agent.delivery.laterStep = 1, AgentWorkStep{Title: "Sort it", Makes: []string{each.file}}
+		asked := []string{}
+		budget := &harnessReviewBudget{checks: each.checks}
+		agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: budget, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+			asked = append(asked, request.Messages[1].Text())
+			receive(&InferEvent{Kind: InferEventText, Text: each.reply})
+			receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+			receive(&InferEvent{Kind: InferEventEnd})
+			return nil
+		}}
+		agent.reviewer.task.Task.Request = "Sort it"
+		before := &harnessDeliveryReviewer{agent: agent}
+		before.task.Task.Request = "Prepare the output"
+		agent.pinReviewCheckout(t.Context(), before)
+		if each.ahead {
+			agent.reviewer.judged = false
+		}
+		earlier := &HarnessReview{Model: "earlier"}
+		agent.reviewer.last = earlier
+		if _, err := agent.checkingWorkspace().WriteFile(each.file, []byte("[]")); err != nil {
+			t.Fatal(err)
+		}
+		agent.amplifier.files[each.file] = true
+		if err := agent.finishLater(t.Context(), "It is sorted.", false); err != nil {
+			t.Fatal(err)
+		}
+		if len(asked) != each.asked {
+			t.Fatalf("%s: the reviewer was asked %d times, want %d", each.name, len(asked), each.asked)
+		}
+		if len(asked) != 0 && (!strings.Contains(asked[0], `"request":"Prepare the output"`) || !strings.Contains(asked[0], `"name":"out.json","content":"[]"`) ||
+			!strings.Contains(asked[0], `"output":"Sort it"`) || !strings.Contains(asked[0], `"answer":"It is sorted."`)) {
+			t.Fatalf("%s: the reviewer was shown %s", each.name, asked[0])
+		}
+		stage, branch, content := "tried, not kept", "/tried/", "{}"
+		if each.kept {
+			stage, branch, content = "kept", "", "[]"
+		}
+		result := agent.delivery.results[0]
+		if result.Stage != stage || !strings.Contains(result.Branch, branch) || result.Checkpoint == "" || !each.kept && result.Detail != harnessLaterReviewFailed {
+			t.Fatalf("%s: the item came to %+v", each.name, result)
+		}
+		if each.file == "out.json" {
+			if data, _, err := agent.workspace.ReadFile("out.json", agent.workspace.CapByteCount()); err != nil || string(data) != content {
+				t.Fatalf("%s: the run delivers %q, %v", each.name, data, err)
+			}
+		}
+		if standing := agent.reviewer.last == earlier; standing != (!each.kept || each.asked == 0) {
+			t.Fatalf("%s: the delivery's verdict is %+v", each.name, agent.reviewer.last)
+		}
+	}
+}
+
 // DUE-15. A priced later call that would fit the nominal budget must
 // leave the final checks' reserve unspent, without opening a ledger hold.
 func TestHarnessDeadlineReservesFinalCheckRoom(t *testing.T) {

@@ -135,20 +135,30 @@ func TestTemplateInstallFinishesALostDelivery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pull, _, err := install.Start(func(stop func()) { install.Answer(true) }); err == nil {
-				t.Fatalf("the lost connection came to %q", pull)
+			pull, sent, err := install.Start(func(stop func()) { install.Answer(true) })
+			if err == nil || sent == (sidecar.Id{}) {
+				t.Fatalf("the lost connection came to %q under %s", pull, sent)
 			}
 			fault.Remove()
+			// a start that can't read the host names the request too: its push is there
+			unread, err := world.host.AddFault(&computetest.FakeGitFault{Kind: computetest.FakeGitFaultDropBefore, Operation: "pulls", Count: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pull, request, err := install.Start(func(stop func()) {}); err == nil || request != sent {
+				t.Fatalf("a start that can't read the host came to %q under %s: %v", pull, request, err)
+			}
+			unread.Remove()
 			if pushes := world.hostPushes(testTemplateInstallBranch); len(pushes) != 1 {
 				t.Fatalf("the host has %d pushes", len(pushes))
 			}
-			sent := len(world.host.Calls("pulls.create"))
+			drafts := len(world.host.Calls("pulls.create"))
 			pull, request, err := install.Start(func(stop func()) {})
 			if pull != one.pull || (err == nil) != (one.pull != "") || err == nil && !install.Spent(request) || install.Asked() != 1 {
 				t.Fatalf("the next start came to %q %v after %d questions", pull, err, install.Asked())
 			}
-			if again := len(world.host.Calls("pulls.create")); again != sent {
-				t.Fatalf("the next start sent %d more drafts", again-sent)
+			if again := len(world.host.Calls("pulls.create")); again != drafts {
+				t.Fatalf("the next start sent %d more drafts", again-drafts)
 			}
 			pulls := world.hostPulls()
 			if pushes := world.hostPushes(testTemplateInstallBranch); len(pushes) != 1 || (len(pulls) != 0) != (one.pull != "") || len(pulls) == 1 && !pulls[0].Draft || 1 < len(pulls) {

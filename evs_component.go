@@ -338,8 +338,9 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
 // Files the statements of one act a person confirmed, as a daemon's command does for `ur mount add` and `ur evs
 // delete`: each signed at the installed authority and followed to before it answers. check is the presence prompt an
 // act takes where the verified policy asks for one. A daemon's EvsClient holds no poster of its own, so nothing its
-// components do unasked files a statement, but the RepoCreate of an agent's registration (fileAgentRepo) and those of a
-// Team's directory and team record (fileTeamRepoCreate).
+// components do unasked files a statement, but the RepoCreate of an agent's registration (fileAgentRepo), those of a
+// Team's directory and team record (fileTeamRepoCreate), those of the repos an island starts with (fileLeftRepo), and
+// this device's RepoAdmin of its member's mailbox (fileMailboxAdmin).
 func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStatementFunction {
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		return self.fileConfirmedStatement(ctx, self.followedConfigClient(), check, kind, body)
@@ -372,6 +373,40 @@ func (self *Sidecar) fileTeamRepoCreate(ctx context.Context, kind bridge.SignedT
 		return err
 	}
 	act.teamRepo = true
+	return runStatementAct(ctx, client, act, nil, kind, body)
+}
+
+// Files this device as an admin of its member's mailbox, as §15.7 has each consented device do once it is seated, with
+// nobody asked: an act that takes no other statement and answers no presence check.
+func (self *Sidecar) fileMailboxAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+	client := self.followedConfigClient()
+	if client == nil {
+		return ErrEvsNoConfig
+	}
+	act, err := self.newAct(SidecarActUnconfirmed)
+	if err != nil {
+		return err
+	}
+	act.mailboxAdmin = true
+	return runStatementAct(ctx, client, act, nil, kind, body)
+}
+
+// Files the RepoCreate of a repo the island of a device that a store left starts with (DESIGN 11.13.1's move row): the
+// review of the removal said so to the person who confirmed it, and the log is this device's own. It takes no other
+// statement, and none on a store another device holds.
+func (self *Sidecar) fileLeftRepo(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+	if !self.storageJoinHoldsIsland() {
+		return fmt.Errorf("%w: only a device's own island starts with what it held waiting", ErrSidecarActMode)
+	}
+	client := self.followedConfigClient()
+	if client == nil {
+		return ErrEvsNoConfig
+	}
+	act, err := self.newAct(SidecarActUnconfirmed)
+	if err != nil {
+		return err
+	}
+	act.leftRepo = true
 	return runStatementAct(ctx, client, act, nil, kind, body)
 }
 
@@ -419,6 +454,10 @@ func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.runTeamRepos = self.runTeamRepos
 	args.PrivateCreate = self.readyPrivateRepo
 	args.QueueChanged = self.StorageChanged
+	args.QueueRepoName = func(repoId Id) string {
+		names, _ := self.RepoNames()
+		return names[repoId]
+	}
 	args.QueueFirst = self.postQueuedRevocations
 	args.RegisterStatus = self.RegisterStorageStatusSource
 	args.CacheCap = func() (int64, error) {

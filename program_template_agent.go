@@ -48,6 +48,37 @@ type harnessTemplateTask struct {
 	stateLock sync.Mutex
 	// The pushes and merges it tried, as it was refused them (program_template_outward.go).
 	refused []string
+	// The commands it started since its last attempt ended.
+	started []EnclaveContainerProcess
+}
+
+// Keeps a command of a template's agent, or of one under it, until the attempt's end. A measured agent's needs no
+// keeping: its room ends with each command.
+func (self *HarnessCall) keepForAttempt(process EnclaveContainerProcess) {
+	if self == nil {
+		return
+	}
+	for agent := self.agent; agent != nil; agent = agent.parent {
+		if task := agent.template; task != nil && !task.measured {
+			task.stateLock.Lock()
+			defer task.stateLock.Unlock()
+			task.started = append(task.started, process)
+			return
+		}
+	}
+}
+
+// Ends whatever the agent's commands left running: a program that forked away outlives its command in the container.
+func (self *harnessTemplateTask) endCommands() error {
+	self.stateLock.Lock()
+	started := self.started
+	self.started = nil
+	self.stateLock.Unlock()
+	var errs []error
+	for _, process := range started {
+		errs = append(errs, process.Kill())
+	}
+	return errors.Join(errs...)
 }
 
 // Whether an evaluation reads the agent's end, and nothing of the run's own judges it.
@@ -100,8 +131,8 @@ func newProgramTemplateAgent(ctx context.Context, harness *Harness, folder strin
 		task: &harnessTemplateTask{program: version.Program.Name, goal: template.Goal, why: template.Why, done: template.Done}}, nil
 }
 
-// Works one attempt in the checkout and returns once the agent replied without a tool call, its words in
-// request.Reply. The tree is the caller's to read: an error leaves work nothing may take.
+// Works one attempt in the checkout and returns once the agent replied without a tool call and nothing of its own runs
+// any more, its words in request.Reply. The tree is the caller's to read: an error leaves work nothing may take.
 func (self *programTemplateAgent) attempt(ctx context.Context, request *ProgramTemplateFixRequest) error {
 	if self == nil || request == nil || request.Turns <= 0 || request.Failure == "" {
 		return ErrProgramStandingNotCovered
@@ -130,14 +161,41 @@ func (self *programTemplateAgent) attempt(ctx context.Context, request *ProgramT
 		self.agent.Abort()
 		return context.Cause(ctx)
 	}
+	if err := self.rest(ctx); err != nil {
+		return err
+	}
 	message, reason := self.settled()
-	if err := context.Cause(ctx); err != nil {
+	if err := errors.Join(context.Cause(ctx), self.task.endCommands()); err != nil {
 		return err
 	}
 	if request.Reply != nil {
 		request.Reply.Text = message
 	}
 	return templateAgentStop(self.agent, reason)
+}
+
+// Waits for what a turn left behind: a command that went on as a job wakes the agent for another turn, whose words are
+// the attempt's last. A turn that didn't end by itself ends the attempt as it is.
+func (self *programTemplateAgent) rest(ctx context.Context) error {
+	ended := make(chan struct{}, 1)
+	self.agent.followWork(func() {
+		select {
+		case ended <- struct{}{}:
+		default:
+		}
+	})
+	defer self.agent.followWork(nil)
+	for {
+		if _, reason := self.settled(); reason != HarnessStopEnded || self.agent.treeAtRest() {
+			return nil
+		}
+		select {
+		case <-ended:
+		case <-ctx.Done():
+			self.agent.Abort()
+			return context.Cause(ctx)
+		}
+	}
 }
 
 // Starts the run's agent in its checkout, under the approval's model, tools and budget.
@@ -226,6 +284,9 @@ func (self *programTemplateAgent) close() {
 		if !self.agent.Running() {
 			// what the run's review didn't use (§49.12)
 			self.agent.closeDeliveryReview()
+		}
+		if err := self.task.endCommands(); err != nil {
+			self.harness.log.Warningf("[harness]a command of a template's agent did not end: %v", err)
 		}
 	}
 }

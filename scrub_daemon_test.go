@@ -25,6 +25,7 @@ func TestRedactionsDaemonMethodsArePersonOnly(t *testing.T) {
 	}
 	want := map[string]bool{
 		RedactionsDaemonMethodList: false, RedactionsDaemonMethodDecide: true, RedactionsDaemonMethodDrop: true,
+		RedactionsDaemonMethodRotate:  true,
 		RedactionsDaemonMethodPreview: false, RedactionsDaemonMethodRedact: true, RedactionsDaemonMethodDisplay: false,
 		RedactionsDaemonMethodStores: false, RedactionsDaemonMethodStoresRedact: true,
 	}
