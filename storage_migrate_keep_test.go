@@ -1,0 +1,103 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// The removal's own steps as a test sets their ends.
+type storageRemovalTestSteps struct {
+	kept    []uint64
+	keepErr error
+}
+
+func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, namedAt uint64) (uint64, error) {
+	return max(namedAt, 7), nil
+}
+
+func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, namedAt uint64) error {
+	self.kept = append(self.kept, namedAt)
+	return self.keepErr
+}
+
+// A removal the nas keeps the store of, which holder holds.
+func newStorageRemovalTest(holder Id, keeper Id) *SidecarMigration {
+	return &SidecarMigration{
+		MigrationId: testConfigId("removal"), Whole: true, Reason: SidecarMigrationStoreRemoved, State: SidecarMigrationPending,
+		Source:       StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder, Name: "laptop"},
+		Destinations: []StorageStoreRef{{Mode: StorageModeIsland, HolderId: &keeper, Name: "nas"}},
+		Destination:  &StorageStoreRef{Mode: StorageModeNetwork, HolderId: &keeper},
+		StoreNamedAt: 7,
+		Leaves: []*SidecarMigrationLeave{
+			{SidecarId: testConfigId("phone"), Name: "phone"}, {SidecarId: testConfigId("tablet")},
+		},
+	}
+}
+
+// The review names what moves and what stays put, a line for each device that is left, and where everything opens; it
+// goes with the move's end, and any other move has none.
+func TestStoreRemovalNoticeNamesEachDevice(t *testing.T) {
+	laptop, nas := testConfigId("laptop"), testConfigId("nas")
+	away, here := newStorageRemovalTest(laptop, nas), newStorageRemovalTest(nas, nas)
+	for _, each := range []struct {
+		migration *SidecarMigration
+		first     string
+	}{
+		{away, "moves from laptop to nas"},
+		{here, "nothing moves"},
+	} {
+		lines := StoreRemovalNotice(each.migration)
+		if len(lines) != 4 || !strings.Contains(lines[0], each.first) || !strings.HasPrefix(lines[1], "phone keeps its own storage again") ||
+			!strings.HasPrefix(lines[2], "A device with no name keeps") || !strings.Contains(lines[3], "stays readable on nas") {
+			t.Errorf("the review reads %q", lines)
+		}
+	}
+	away.State = SidecarMigrationDone
+	here.Reason = SidecarMigrationStoreMoved
+	if lines := append(StoreRemovalNotice(away), StoreRemovalNotice(here)...); 0 < len(lines) {
+		t.Errorf("a removal that ended, or a move, still says %q", lines)
+	}
+}
+
+// The store arrives as the network's, so no stop leaves the other devices without one.
+func TestStoreRemovalArrivesAsTheNetworksStore(t *testing.T) {
+	migration := newStorageRemovalTest(testConfigId("laptop"), testConfigId("nas"))
+	island := migration.Destinations[0]
+	if arrival := migration.removalArrival(island); arrival.Mode != StorageModeNetwork || *arrival.HolderId != *island.HolderId {
+		t.Errorf("the store arrives as %+v", arrival)
+	}
+	if island.Mode != StorageModeIsland {
+		t.Error("the destination itself was changed")
+	}
+	migration.Reason = SidecarMigrationUpgrade
+	if arrival := migration.removalArrival(island); arrival.Mode != StorageModeIsland {
+		t.Errorf("another move arrives as %+v", arrival)
+	}
+}
+
+// The last step ends the removal, is tried again after any other failure, and ends as an ordinary move where another
+// device was named meanwhile.
+func TestStoreRemovalsLastStepIsTriedAgainOrGivenUp(t *testing.T) {
+	steps := &storageRemovalTestSteps{keepErr: errors.New("the disk is full")}
+	migration := newStorageRemovalTest(testConfigId("laptop"), testConfigId("nas"))
+	run := &storageMigrationRun{engine: &StorageMigrationEngine{args: &StorageMigrationEngineArgs{Removal: &StorageMigrationRemoval{Name: steps.Name, Keep: steps.Keep}}}, migration: migration}
+	if err := run.keepRemoval(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || !migration.removesStore() {
+		t.Fatalf("a failure left %+v, %v", migration, err)
+	}
+	steps.keepErr = nil
+	if err := run.keepRemoval(t.Context()); err != nil || !migration.removesStore() {
+		t.Fatalf("the last step left %+v, %v", migration, err)
+	}
+	steps.keepErr = errStorageRemovalGivenUp
+	if err := run.keepRemoval(t.Context()); err != nil || migration.Reason != SidecarMigrationStoreMoved ||
+		migration.Destinations[0].Mode != StorageModeNetwork || 0 < len(migration.Leaves) || migration.StoreNamedAt != 0 {
+		t.Fatalf("a removal given up is %+v, %v", migration, err)
+	}
+	if len(steps.kept) != 3 || steps.kept[0] != 7 {
+		t.Errorf("the last step ran for the namings at %d", steps.kept)
+	}
+}

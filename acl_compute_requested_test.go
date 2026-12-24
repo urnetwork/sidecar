@@ -168,6 +168,15 @@ func TestAclRequestedHarnessEnclaveOwner(t *testing.T) {
 			t.Fatal("inactive or substituted incarnation retained its grant")
 		}
 	}
+	// another member approved the requester's device as its own member's, whose consent it still needs
+	candidate, err := NewAclState(acl.rows, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate.sidecarState(from.Id).hasConsent = false
+	if candidate.requestedHarnessGrant(from, to, at, id) != nil {
+		t.Fatal("a device its member never consented to kept another member's grant")
+	}
 	row := acl.rows.GetRequests()[len(acl.rows.GetRequests())-1]
 	if owner, ok := acl.destinationOwner(row.GetTargets(), time.UnixMilli(net.timeMs)); ok && owner == net.member {
 		t.Fatal("a Harness grant changed ordinary tagged destination ownership")

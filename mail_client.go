@@ -878,7 +878,7 @@ func (self *MailClient) syncedConfig(ctx context.Context) (*MailConfig, error) {
 	}
 	if _, err := config.Addresses(); errors.Is(err, ErrMailConfigNotSynced) {
 		if err := config.Sync(ctx); err != nil {
-			if mailKeyOnItsWay(err) {
+			if gkmKeyOnItsWay(err) {
 				return nil, fmt.Errorf("mail is still being set up on this device, try again in a moment: %w: %w", ErrMailConfigUnseated, err)
 			}
 			return nil, err
@@ -1516,6 +1516,9 @@ func (self *MailClient) indexerNotice(ctx context.Context) *MailIndexerNotice {
 // answers no domain, since none of it goes through §14. ErrMailSendUnavailable on the page Worker's leg, which sends
 // no mail.
 func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*SmtpSendCheck, error) {
+	if err := self.awaitSeat(ctx, mailSeatBound); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err

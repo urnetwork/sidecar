@@ -20,14 +20,20 @@ import (
 func newTestRemoteHarnessRoster(t *testing.T) (*Sidecar, *testEnclaveNet) {
 	t.Helper()
 	net := newTestEnclaveNet(t)
-	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{}, net.testConfigNet, net.member, net.sponsorDevice)
+	return newTestRemoteHarnessCore(t, net, net.sponsorDevice), net
+}
+
+// newTestRemoteHarnessRoster's, at another device of the member.
+func newTestRemoteHarnessCore(t *testing.T, net *testEnclaveNet, device testConfigDevice) *Sidecar {
+	t.Helper()
+	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{}, net.testConfigNet, net.member, device)
 	core.clock = fixedClock{at: time.UnixMilli(net.timeMs)}
 	follower := replica.follower
 	follower.client.cancel()
 	follower.sidecar, follower.log = core, core.log
 	follower.ctx, follower.cancel = context.WithCancel(replica.ctx)
 	follower.client.ctx, follower.client.cancel = context.WithCancel(follower.ctx)
-	return core, net
+	return core
 }
 
 // Adds another device of the local member.

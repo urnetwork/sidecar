@@ -1,0 +1,235 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// record_hold.go: what keeps entries back is said once it has for HoldNoticeAfter, again each HoldNoticeInterval, and as
+// it ends, with its reason and no address's query. Internal, the loop stepped by hand on a still clock.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The ordinary log's lines, V(1) off as a daemon runs.
+type testHoldLog struct {
+	Logger
+	stateLock sync.Mutex
+	lines     []string
+}
+
+func (self *testHoldLog) add(line string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lines = append(self.lines, line)
+}
+
+func (self *testHoldLog) Infof(format string, args ...any) { self.add(fmt.Sprintf(format, args...)) }
+
+func (self *testHoldLog) Warningf(format string, args ...any) { self.add(fmt.Sprintf(format, args...)) }
+
+func (self *testHoldLog) taken() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	lines := self.lines
+	self.lines = nil
+	return lines
+}
+
+// A clock that calls what waits on it as the test moves it.
+type testHoldClock struct {
+	stateLock sync.Mutex
+	now       time.Time
+	waits     map[int]testHoldWait
+	waitCount int
+}
+
+type testHoldWait struct {
+	at       time.Time
+	function func()
+}
+
+func (self *testHoldClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.now
+}
+
+func (self *testHoldClock) After(timeout time.Duration) <-chan time.Time {
+	reached := make(chan time.Time, 1)
+	self.AfterFunc(timeout, func() { reached <- self.Now() })
+	return reached
+}
+
+func (self *testHoldClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.waits == nil {
+		self.waits = map[int]testHoldWait{}
+	}
+	index := self.waitCount
+	self.waitCount += 1
+	self.waits[index] = testHoldWait{at: self.now.Add(timeout), function: function}
+	return func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		_, waits := self.waits[index]
+		delete(self.waits, index)
+		return waits
+	}
+}
+
+func (self *testHoldClock) advance(timeout time.Duration) {
+	due := func() []func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.now = self.now.Add(timeout)
+		due := []func(){}
+		for index, wait := range self.waits {
+			if !self.now.Before(wait.at) {
+				due = append(due, wait.function)
+				delete(self.waits, index)
+			}
+		}
+		return due
+	}()
+	for _, function := range due {
+		function()
+	}
+}
+
+// A request's push fails for hours: the ordinary log says so once it has for HoldNoticeAfter, then once each
+// HoldNoticeInterval however often it is tried, and once it went; what status shows is there from the first of them to
+// the last.
+func TestRecordAHeldPushIsSaidInTheLog(t *testing.T) {
+	session, streams := newTestAnswerWriter(t)
+	log := &testHoldLog{Logger: NewNoopLogger()}
+	session.writer.log = log
+	settings := session.args.Settings
+	holds := func() []RecordHold { return session.writer.holds.list(session.clock.now, settings) }
+	streams.down = true
+	session.answer()
+	since := session.clock.now
+	saidTimes := []time.Duration{}
+	for session.clock.now.Sub(since) < 3*settings.HoldNoticeInterval {
+		if err := session.writer.pump(t.Context(), false); err == nil {
+			t.Fatal("a push committed while evs is away")
+		}
+		waited := session.clock.now.Sub(since)
+		if shown := holds(); (settings.HoldNoticeAfter <= waited) != (len(shown) == 1) {
+			t.Fatalf("after %s status shows %v", waited, shown)
+		}
+		for _, line := range log.taken() {
+			if !strings.Contains(line, "entries wait to be sent in log "+session.logId.String()) || !strings.Contains(line, "evs unreachable") {
+				t.Fatalf("the log says %q", line)
+			}
+			saidTimes = append(saidTimes, waited)
+		}
+		wakeAt, _ := session.writer.nextWake()
+		session.clock.now = wakeAt
+	}
+	if len(saidTimes) != 3 || saidTimes[0] < settings.HoldNoticeAfter || settings.HoldNoticeAfter+settings.AnswerRetryInterval < saidTimes[0] ||
+		saidTimes[1]-saidTimes[0] < settings.HoldNoticeInterval || saidTimes[2]-saidTimes[1] < settings.HoldNoticeInterval {
+		t.Fatalf("the hold was said after %v", saidTimes)
+	}
+	streams.down = false
+	if err := session.writer.pump(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if lines := log.taken(); len(lines) != 1 || !strings.Contains(lines[0], "has ended") || len(holds()) != 0 {
+		t.Fatalf("once it went the log says %q and status shows %v", lines, holds())
+	}
+}
+
+// A push that goes at its second attempt was no hold: nobody reads of it.
+func TestRecordAPushThatGoesAgainIsNotSaid(t *testing.T) {
+	session, streams := newTestAnswerWriter(t)
+	log := &testHoldLog{Logger: NewNoopLogger()}
+	session.writer.log = log
+	streams.down = true
+	session.append(RecordKindModelCall, &protocol.ModelCallBody{Model: "local-gemma-3n-e4b-low"})
+	session.clock.now = session.clock.now.Add(session.args.Settings.PushCoalesce)
+	if err := session.writer.pump(t.Context(), false); err == nil {
+		t.Fatal("a push committed while evs is away")
+	}
+	streams.down = false
+	session.clock.now, _ = session.writer.nextWake()
+	if err := session.writer.pump(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if lines, holds := log.taken(), session.writer.holds.list(session.clock.now, session.args.Settings); len(lines) != 0 || len(holds) != 0 {
+		t.Fatalf("the log says %q and status shows %v", lines, holds)
+	}
+}
+
+// The loop stands at one step: nothing fails, and the log and status name the step.
+func TestRecordAStandingLoopIsSaidInTheLog(t *testing.T) {
+	session, _ := newTestAnswerWriter(t)
+	log := &testHoldLog{Logger: NewNoopLogger()}
+	clock := &testHoldClock{now: session.clock.now}
+	session.writer.log, session.writer.clock = log, clock
+	settings := session.args.Settings
+	ctx, cancel := context.WithCancel(t.Context())
+	standing, goOn, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		session.writer.run(ctx, func(context.Context) {
+			session.writer.atStep("an export")
+			close(standing)
+			<-goOn
+			cancel()
+		})
+	}()
+	<-standing
+	if holds := session.writer.holds.list(clock.Now(), settings); len(holds) != 0 {
+		t.Fatalf("a pass that has just begun is shown as held: %v", holds)
+	}
+	clock.advance(settings.HoldNoticeAfter)
+	holds := session.writer.holds.list(clock.Now(), settings)
+	if len(holds) != 1 || holds[0].Step != RecordHoldLoop || !strings.Contains(holds[0].Reason, "an export") {
+		t.Fatalf("status shows %v", holds)
+	}
+	close(goOn)
+	<-done
+	lines := log.taken()
+	if len(lines) != 2 || !strings.Contains(lines[0], "still at an export") || !strings.Contains(lines[1], "goes on after 15s") {
+		t.Fatalf("the log says %q", lines)
+	}
+}
+
+// A hold's reason is one line, bounded, and leaves out an address's query, where a presigned address carries its
+// signature.
+func TestRecordAHoldsReasonHoldsNoSecret(t *testing.T) {
+	const secret = "X-Amz-Signature=5f3c"
+	for _, test := range []struct{ err, want string }{
+		{`Put "https://store.example/seg/1?` + secret + `&x=1": dial tcp: refused`, `Put "https://store.example/seg/1": dial tcp: refused`},
+		{"evs refused:\n  429 EVS_REFUSAL_FOLD_BEHIND", "evs refused: 429 EVS_REFUSAL_FOLD_BEHIND"},
+		{strings.Repeat("é", 200), strings.Repeat("é", 120) + "..."},
+		{"x" + strings.Repeat("é", 200), "x" + strings.Repeat("é", 119) + "..."},
+	} {
+		if got := recordHoldReason(errors.New(test.err), 240); got != test.want {
+			t.Errorf("%q reads %q, want %q", test.err, got, test.want)
+		}
+	}
+	holds := &recordHolds{}
+	now := time.UnixMilli(1762387200000)
+	settings := defaultSidecarRecordSettings()
+	for _, step := range []RecordHoldStep{RecordHoldVault, RecordHoldSeal} {
+		holds.note(step, Id{}, errors.New("no key"), now, settings)
+		now = now.Add(time.Second)
+	}
+	steps := []RecordHoldStep{}
+	for _, hold := range holds.list(now.Add(settings.HoldNoticeAfter), settings) {
+		steps = append(steps, hold.Step)
+	}
+	if !slices.Equal(steps, []RecordHoldStep{RecordHoldVault, RecordHoldSeal}) {
+		t.Errorf("the holds read %v, not the oldest first", steps)
+	}
+}

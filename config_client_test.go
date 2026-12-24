@@ -861,6 +861,54 @@ func TestConfigClientRestartStandsWithItsStoreAway(t *testing.T) {
 	}
 }
 
+// The entries a phone keeps may begin past the statement that admitted a device, whose key the rows then name by hash
+// alone (§6.9's keys row; D-TEAM-44): the kept log holds the keys its entries were signed with, so a restart with the
+// store away judges that device's statement as before.
+func TestConfigClientRestartKeepsTheKeysOfItsEntriesSigners(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	device := net.device("a device admitted below the kept entries", net.ownerMemberId)
+	net.admitDevice(net.owner, device, 0)
+	net.fold(net.owner, net.n, 2)
+	net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, testRowsKeysRepoCreate(net, "its repo"))
+	world.publish()
+
+	settings := DefaultConfigClientSettings()
+	// room for the newest base and the repo's statement, and not for the admission before them
+	settings.RetainedEntryByteCount = -1
+	for _, entry := range net.entries[len(net.entries)-3:] {
+		settings.RetainedEntryByteCount += len(entry)
+	}
+	ownKeys := func(args *ConfigClientArgs) {
+		logSettings := *args.Settings.LogSettings
+		logSettings.SigningKeys = nil
+		args.Settings.LogSettings = &logSettings
+	}
+	client := world.clientWith(settings, ownKeys)
+	kept := world.caughtUp(client)
+	client.Close()
+	document := world.store.document(t)
+	if len(document.Entries) != 2 || len(document.Rows) == 0 || !slices.ContainsFunc(document.SigningKeys, func(publicKey []byte) bool {
+		return bytes.Equal(publicKey, device.publicKey())
+	}) {
+		t.Fatalf("the phone kept %d entries, %d rows and %d keys", len(document.Entries), len(document.Rows), len(document.SigningKeys))
+	}
+
+	func() {
+		world.heads.stateLock.Lock()
+		defer world.heads.stateLock.Unlock()
+		world.heads.away = true
+	}()
+	state := world.clientWith(settings, ownKeys).State()
+	if state == nil {
+		t.Fatal("a phone with its store away stands on nothing")
+	}
+	if !proto.Equal(state.Pin(), kept.Pin()) || kept.Repo(testConfigId("its repo")) == nil || state.Repo(testConfigId("its repo")) == nil {
+		t.Fatalf("the restart stands at %v with the device's repo %v, and before it at %v with %v",
+			state.Pin(), state.Repo(testConfigId("its repo")), kept.Pin(), kept.Repo(testConfigId("its repo")))
+	}
+}
+
 // §7.9's retain row: a phone keeps its newest entries by bytes, never by count (an entry is about 3.6 KB with double
 // signatures; owner decision 821), 1 MiB by default, and the rows of its bases that fit in as many, a desktop every entry
 // from the retention point and its bases' rows.

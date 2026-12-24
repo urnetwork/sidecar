@@ -194,7 +194,7 @@ func (self *sidecarForeground) setForeground(on bool) {
 	if flush {
 		go func() {
 			defer self.endItem()
-			self.core.flushRecordIndex(self.core.ctx)
+			self.core.flushRecord(self.core.ctx)
 		}()
 	}
 	if changed {

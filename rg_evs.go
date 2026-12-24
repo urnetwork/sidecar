@@ -54,6 +54,8 @@ type RgAccess struct {
 	Now   time.Time
 	// The caller is an app on a phone, as its host says: a phone's read budget on whatever system the app was built for.
 	Mobile bool
+	// The caller prints on a terminal, where rg's diagnostics have their own output (RgResult.Errors).
+	Apart bool
 }
 
 // Device read budgets. A zero budget refuses a content search.

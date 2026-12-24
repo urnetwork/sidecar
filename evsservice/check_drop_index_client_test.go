@@ -56,9 +56,13 @@ type dropIndexClientWorld struct {
 	// the dry run's answer for each path
 	resolver *fakeDropResolver
 
-	stateLock sync.Mutex
+	stateLock  sync.Mutex
+	clientArgs *sidecar.EvsClientArgs
+
 	// evs's status to each DROP push posted, in order
 	dropStatuses []int
+	// parts of pushes posted, guarded by stateLock
+	partPostCount int
 }
 
 // evs's gate view of the world's network.
@@ -182,7 +186,7 @@ func newDropIndexClientWorld(t *testing.T) *dropIndexClientWorld {
 
 	clientId := testId("index client")
 	identity := &sidecar.SidecarIdentity{NetworkId: world.networkId, SidecarId: signer.SidecarId, ClientId: clientId, Generation: 1, IdentityPublicKey: signer.PublicKey()}
-	world.client, err = sidecar.NewEvsClient(&sidecar.EvsClientArgs{
+	world.clientArgs = &sidecar.EvsClientArgs{
 		NetworkId: world.networkId,
 		EvsUrl:    "https://evs.example",
 		Transport: world,
@@ -201,15 +205,32 @@ func newDropIndexClientWorld(t *testing.T) *dropIndexClientWorld {
 		Clock:    &reseedDeviceClock{clock: clock},
 		Log:      sidecar.NewNoopLogger(),
 		Settings: sidecar.DefaultEvsSettings(),
-	})
+	}
+	world.client = world.newClient(t)
+	world.repo = world.client.Repo(world.repoId)
+	return world
+}
+
+// The device's client on what world.clientArgs holds.
+func (self *dropIndexClientWorld) newClient(t *testing.T) *sidecar.EvsClient {
+	t.Helper()
+	client, err := sidecar.NewEvsClient(self.clientArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(world.client.Close)
-	world.client.SetFormat2Source(func() bool { return true })
-	world.client.EnableFormat2Reader()
-	world.repo = world.client.Repo(world.repoId)
-	return world
+	t.Cleanup(client.Close)
+	client.SetFormat2Source(func() bool { return true })
+	client.EnableFormat2Reader()
+	return client
+}
+
+// The device's client again on an empty store, as after an install: it holds nothing it read before.
+func (self *dropIndexClientWorld) secondDevice(t *testing.T) *sidecar.EvsClient {
+	t.Helper()
+	args := *self.clientArgs
+	args.Store = sidecartest.NewFakeStore().Root()
+	self.clientArgs = &args
+	return self.newClient(t)
 }
 
 // The engine serves the device in process: a dry run's read first runs the queued dry run as taskworker would, and a
@@ -219,6 +240,11 @@ func (self *dropIndexClientWorld) RoundTrip(request *http.Request) (*http.Respon
 		if _, err := self.previews.Run(self.ctx, "meta-1", self.repoId); err != nil {
 			return nil, err
 		}
+	}
+	if request.Method == http.MethodPost && strings.Contains(request.URL.Path, "/push/") && !strings.HasSuffix(request.URL.Path, "/lease") {
+		self.stateLock.Lock()
+		self.partPostCount += 1
+		self.stateLock.Unlock()
 	}
 	drop := false
 	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {

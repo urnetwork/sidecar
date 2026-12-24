@@ -1,0 +1,106 @@
+// A hold outlives the process that met it (acl_compute_features.go's restart row): the kept log ends below the base the
+// release cannot read, so a restart, as an unlocked keychain's, stands on that older state, and seals nothing on it
+// before a follow meets the base again.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A log whose store answers no read until it is opened.
+type testClosedProjection struct {
+	*testConfigProjection
+	opened chan struct{}
+}
+
+func (self *testClosedProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	select {
+	case <-self.opened:
+		return self.testConfigProjection.ReadConfigProjection(ctx, after)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
+	WithAuthFeaturesImplementedForTest(t, 0, nil)
+	for _, start := range []bool{false, true} {
+		// the client's release implements none; the network's own reader implements agent_repos
+		WithAuthFeaturesImplementedForTest(t, 0, nil)
+		world := newTestConfigClientWorld(t)
+		net := world.net
+		net.log.authFeatures = AuthFeatureAgentRepos
+		member, first := net.consentedMember("m")
+		net.fold(net.owner, net.n, 2)
+		world.publish()
+		settings := DefaultConfigClientSettings()
+		settings.RetainFullTail = true
+		client := world.client(settings)
+		below := world.caughtUp(client).Pin().GetVersion()
+
+		state := net.log.State()
+		configVersion := state.Base().GetConfigVersion() + 1
+		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureAgentRepos)}
+		net.fold(net.owner, net.n, configVersion)
+		baseAt := net.n
+		net.admitDevice(first, net.device("m second", member), 0)
+		if start {
+			// the base is the first entry api still serves, so the log this device stands on never meets it
+			world.projection.stateLock.Lock()
+			world.projection.retainedFrom = baseAt
+			world.projection.stateLock.Unlock()
+		}
+		world.publish()
+		client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+		if hold := testFeatureStopped(t, client); hold.N != baseAt || hold.UpgradeRequired != AuthFeatureAgentRepos {
+			t.Fatalf("start %t: the client stopped at %v", start, hold)
+		}
+		client.Close()
+
+		// the restart stands on the log below the base, and nothing has read the network's log yet
+		closed := &testClosedProjection{testConfigProjection: world.projection, opened: make(chan struct{})}
+		restarted := world.clientWith(settings, func(args *ConfigClientArgs) {
+			args.Projection = closed
+		})
+		if pin := restarted.Pin(); pin.GetVersion() != below {
+			t.Fatalf("start %t: the restart stands at %v, not %d", start, pin, below)
+		}
+		device := &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}}
+		device.authorities.authority = &ConfigAuthority{client: restarted}
+		if err := device.groupSealAllowed()(NewId()); !errors.Is(err, ErrHeadStop) || !errors.Is(err, ErrConfigUpgradeRequired) {
+			t.Errorf("start %t: a seal before the restart's first follow: %v", start, err)
+		}
+		if hold := restarted.Fork(); !hold.Held() || hold.N != baseAt || hold.UpgradeRequired != AuthFeatureAgentRepos {
+			t.Errorf("start %t: the restart's stop %v", start, hold)
+		}
+		// it follows on to the base, holds there itself and says so again
+		close(closed.opened)
+		ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
+		if _, err := restarted.WaitFor(ctx, net.n); !errors.Is(err, ErrConfigUpgradeRequired) {
+			t.Errorf("start %t: the restart's follow: %v", start, err)
+		}
+		if upgrades, headAlarms := world.upgradeEvents(); len(upgrades) != 2 || headAlarms != 0 {
+			t.Errorf("start %t: %d upgrade_required and %d head alarms of two runs", start, len(upgrades), headAlarms)
+		}
+		restarted.Close()
+
+		// the update takes no hold with it: it checks the base and goes on
+		WithAuthFeaturesImplementedForTest(t, AuthFeatureAgentRepos, nil)
+		updated := world.client(settings)
+		if hold := updated.Fork(); hold != nil {
+			t.Errorf("start %t: the update stops at %v", start, hold)
+		}
+		if _, err := updated.WaitFor(ctx, net.n); err != nil {
+			t.Errorf("start %t: the update's follow: %v", start, err)
+		}
+		cancel()
+		updated.Close()
+	}
+}

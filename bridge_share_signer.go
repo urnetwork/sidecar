@@ -12,7 +12,9 @@
 //	        below g, or its cert with less than ShareRenewBelow left; due -> SaveHead replaces the file with
 //	        Certify(share_id, g), the head sealed at g. evs refuses a head sealed at g once g no longer covers the
 //	        config's holders_shrunk_at (§10.6's write gate): the signer that did not land is dropped, the device reads
-//	        the generation again, and starts over with a new seed. Not due is nothing: a second pass at g is a no-op
+//	        the generation again, and starts over with a new seed, as it does at once where another writer's head
+//	        landed first. A pass that left a due signer unwritten is followed by another after ShareRenewRetryInterval,
+//	        since a removed device holds the old signer until then. Not due is nothing: a second pass at g is a no-op
 //	use     a sidecar signs with a share's file only when its share_id is the path's, its cert parses as a ShareCert
 //	        of that share whose generation is the file's and whose signer key is the seed's public key, its cert is
 //	        unexpired, and its generation is at least the newest this sidecar has used for the share (the floor), so
@@ -229,17 +231,24 @@ type BridgeShareSignerSettings struct {
 	RenewInterval time.Duration
 	// A cert with less than this left is renewed at its generation: 72 h, §17.9's 3 days (ShareRenewBelow).
 	RenewBelow time.Duration
-	// How many times one renewal starts over after the write gate refused its head and the generation moved: 3.
-	// Each start makes a new seed. Non-positive tries once.
+	// How many times one renewal starts over at once, after the write gate refused its head and the generation moved, or
+	// after another writer's head landed first: 3. Each start makes a new seed. Non-positive tries once.
 	RenewAttemptCount int
+	// How long after a pass that left a due signer unwritten the next one runs, doubling at each further one up to
+	// RenewRetryMaxInterval: 5 s to 5 min. A removed device holds the old signer until one lands, so a renewal another
+	// save or an outage refused never waits out RenewInterval.
+	RenewRetryInterval    time.Duration
+	RenewRetryMaxInterval time.Duration
 }
 
 // DESIGN-DETAILS 12.2.2's values.
 func DefaultBridgeShareSignerSettings() *BridgeShareSignerSettings {
 	return &BridgeShareSignerSettings{
-		RenewInterval:     time.Hour,
-		RenewBelow:        72 * time.Hour,
-		RenewAttemptCount: 3,
+		RenewInterval:         time.Hour,
+		RenewBelow:            72 * time.Hour,
+		RenewAttemptCount:     3,
+		RenewRetryInterval:    5 * time.Second,
+		RenewRetryMaxInterval: 5 * time.Minute,
 	}
 }
 
@@ -281,6 +290,12 @@ func NewBridgeShareSignerRenewer(args *BridgeShareSignerRenewerArgs) (*BridgeSha
 			settings.RenewBelow = args.Settings.RenewBelow
 		}
 		settings.RenewAttemptCount = args.Settings.RenewAttemptCount
+		if 0 < args.Settings.RenewRetryInterval {
+			settings.RenewRetryInterval = args.Settings.RenewRetryInterval
+		}
+		if 0 < args.Settings.RenewRetryMaxInterval {
+			settings.RenewRetryMaxInterval = args.Settings.RenewRetryMaxInterval
+		}
 	}
 	clock := args.Clock
 	if clock == nil {
@@ -356,6 +371,10 @@ func (self *BridgeShareSignerRenewer) Renew(ctx context.Context, shareId Id) (bo
 			return true, nil
 		}
 		failed = errors.Join(failed, err)
+		if errors.Is(err, ErrConfigHeadConflict) && ctx.Err() == nil {
+			// another writer's head landed first, as the save that follows a removal does: start over on that one
+			continue
+		}
 		// the write was refused: start over only where the generation moved, which is what the write gate refuses
 		// a stale one for; anything else waits for the next pass
 		next, generationErr := self.args.Generation(ctx)
@@ -389,22 +408,30 @@ func (self *BridgeShareSignerRenewer) RenewAll(ctx context.Context) ([]Id, error
 }
 
 // Runs passes each RenewInterval, and at once at each signal of wake, a new generation's, until ctx ends. A failed
-// pass is logged by its shares' ids and tried again at the next. No pass starts once ctx has ended, a wake or a
+// pass is logged by its shares' ids and tried again after RenewRetryInterval, doubling at each further failure up to
+// RenewRetryMaxInterval. No pass starts once ctx has ended, a wake or a
 // timer taken as it ended included, so no due share certifies a seed on the dead context that never lands; an ended
 // ctx asks the clock for nothing.
 func (self *BridgeShareSignerRenewer) Run(ctx context.Context, wake <-chan struct{}) {
 	// select takes any of its ready cases at random: a wake or a timer taken as ctx ended reads as the end
+	retryInterval := time.Duration(0)
 	for ctx.Err() == nil {
-		if _, err := self.RenewAll(ctx); err != nil && ctx.Err() == nil {
-			self.log.Warningf("bridge share signers: a renewal did not land: %v", err)
-		}
+		interval := self.settings.RenewInterval
+		_, err := self.RenewAll(ctx)
 		if ctx.Err() != nil {
 			return
+		}
+		if err != nil {
+			self.log.Warningf("bridge share signers: a renewal did not land: %v", err)
+			retryInterval = min(max(2*retryInterval, self.settings.RenewRetryInterval), self.settings.RenewRetryMaxInterval)
+			interval = min(interval, retryInterval)
+		} else {
+			retryInterval = 0
 		}
 		select {
 		case <-ctx.Done():
 		case <-wake:
-		case <-self.clock.After(self.settings.RenewInterval):
+		case <-self.clock.After(interval):
 		}
 	}
 }

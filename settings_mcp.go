@@ -364,10 +364,19 @@ type SidecarRecordSettings struct {
 	// or exit sends it at once: 5 min, the slower pace owner decision 172 sets companion pushes (RECORD.md
 	// section 5.3's deposits row).
 	DepositInterval time.Duration
-	// The longest wait between two attempts at a log while a person's answer to an approval, a decision or a cancel,
-	// has not reached evs: 15 s, in place of DepositInterval's bound on the doubling, since whoever asked waits for it
-	// and the device goes on showing the request until it lands (plan-RECORD-small-readings#1).
+	// The longest wait between two attempts at a log while a person's request, or the answer to one, a decision or a
+	// cancel, has not reached evs: 15 s, in place of DepositInterval's bound on the doubling, since whoever asked waits
+	// for it: no device shows the request before it lands, and the one that answered shows it until then
+	// (plan-RECORD-small-readings#1).
 	AnswerRetryInterval time.Duration
+	// What keeps entries from evs is said in the log, and shown by ur status, once it has for this long: 15 s, past a
+	// push's first four attempts and as long as AnswerRetryInterval, so a push that goes at its second or third is no
+	// news. Zero says nothing (record_hold.go; plan-RECORD-small-readings#1).
+	HoldNoticeAfter time.Duration
+	// The log says it again after this while it lasts: 1 h.
+	HoldNoticeInterval time.Duration
+	// The bytes of its reason the log and ur status show: 240, a line or two of a terminal.
+	HoldReasonByteCount int
 	// The most one deposit batch carries, unless one entry alone passes it: 1 MiB (section 5.4).
 	DepositByteCount int
 	// A reader holds an opened body in RecordReadEntry.Body up to this; past it the body stays in
@@ -550,6 +559,9 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		TeamRecordSearchableDays:   90,
 		DepositInterval:            5 * time.Minute,
 		AnswerRetryInterval:        15 * time.Second,
+		HoldNoticeAfter:            15 * time.Second,
+		HoldNoticeInterval:         1 * time.Hour,
+		HoldReasonByteCount:        240,
 		DepositByteCount:           1024 * 1024,
 		ReadBodyByteCount:          1024 * 1024,
 		ReadBodyWholeByteCount:     2 * 1024 * 1024,

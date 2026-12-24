@@ -638,7 +638,7 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 			return pushId, nil, fmt.Errorf("%w: an exact-head commit did not land directly on its base", ErrEvsReplyInvalid)
 		}
 		if err == nil {
-			self.client.epochs.noteCommitted(self.repoId, sealed.Plan.RefId, reply.GetVersion())
+			self.client.epochs.noteCommittedPlan(self.repoId, sealed.Plan, reply.GetVersion(), self.client.settings.OwnChangeCount)
 			self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
 			for _, committed := range sealed.Plan.committed {
 				committed(reply.GetVersion())

@@ -13,6 +13,8 @@
 //	mount      the first use creates an implicit mount under <state>, with no working directory and no listener, and
 //	           replays the repo's followed refs, and the refs the store lists that it does not follow yet, before
 //	           the service starts, so a clone needs no prior mount and a fetch shows another device's new branch
+//	first key  a device that was given the repo a moment ago holds no key of it until another device delivers one: the
+//	           replay waits for it, up to EvsSettings.FirstKeyTimeout, and past that the refusal says what is waited for
 //	away       while the store's holder cannot be reached a push is taken and queued, and a clone or a fetch gets what
 //	           this device last read; a repo it has read nothing of is refused, never shown as an empty one, and so is
 //	           every repo on a device that knows it is out of the network (Sidecar.out)
@@ -180,7 +182,13 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 			return refuseDaemonGit(session.Stream, "ur: the repo cannot be mounted")
 		}
 	}
-	if err := mount.sync.ReplayFollowed(ctx); err != nil && (self.checkNotOut() != nil || !mount.sync.servesAway(session.Service, err)) {
+	err = mount.sync.ReplayFollowed(ctx)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
+		// the network's store went elsewhere, which a device learns from its first such answer: this one had the client
+		// turn to the store it went to (FollowStoreMoved), so git is served from there and not told of it
+		err = mount.sync.ReplayFollowed(ctx)
+	}
+	if err != nil && (self.checkNotOut() != nil || !mount.sync.servesAway(session.Service, err)) {
 		self.log.Warningf("[evs]git is served nothing of repo %s: %v", repoId, err)
 		words := evsGitReadRefusal(err)
 		if self.checkNotOut() != nil {
@@ -270,6 +278,8 @@ func evsGitReadRefusal(err error) string {
 		return "this computer's disk is full: no space left on device for the repo's newest history"
 	case errors.Is(err, ErrEvsHolderOffline):
 		return "the device that keeps this repo is offline, and this computer has read nothing of the repo yet"
+	case errors.Is(err, ErrEvsFirstKeyWaits):
+		return "this computer has no key of the repo yet, and waits for another of the network's devices to give it one; try again in a moment"
 	}
 	return "the repo cannot be read from evs now"
 }
@@ -278,8 +288,15 @@ func evsGitReadRefusal(err error) string {
 // session and ur mount add do before git reads the bare repository. A branch or tag another device pushed has no
 // record here, and no hint need have come, so the store's listing names it.
 func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
+	waits, err := self.client.awaitFirstKey(ctx, self.mount.RepoId, self.clock, self.settings.FirstKeyTimeout)
+	if err != nil {
+		return err
+	}
 	refIds, err := self.followed(ctx)
 	if err != nil {
+		if waits && gkmKeyOnItsWay(err) {
+			return fmt.Errorf("%w: %w", ErrEvsFirstKeyWaits, err)
+		}
 		return err
 	}
 	for _, refId := range refIds {

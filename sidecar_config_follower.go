@@ -1634,7 +1634,7 @@ func (self *sidecarConfigFollowerProjection) PublishConfigBase(ctx context.Conte
 // api's GET /sidecar/signing-key/<hex hash> where the store's log client answers it, as a hosted store's SidecarApi does
 // (SigningKeyFetcher): the client asks it for a key its rows name by hash that neither the keys it kept nor the config
 // head's keys/ files hold, as a restart from a base its admissions came before does (§7.9's keys row; D-TEAM-44). A
-// local store's log client answers none. The store that asks refuses bytes whose hash differs.
+// local store's holder answers it from its own log. The store that asks refuses bytes whose hash differs.
 func (self *sidecarConfigFollowerProjection) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
 	client, _, err := self.storeLogClient(ctx)
 	if err != nil {

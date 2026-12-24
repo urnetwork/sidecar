@@ -201,6 +201,10 @@ func urNetworkClientsOfStore(running *sidecar.Sidecar, joining bool) (*urNetwork
 		// everything but the mirrors runs on, and ur status says that it has none
 		clients.log.Warningf("[ur]network mirrors: %s", err)
 	}
+	if err := running.BindLfsPrunes(clients.ctx, clients.evsClient); err != nil {
+		// everything but the prunes runs on, and a git-lfs store only keeps more
+		clients.log.Warningf("[ur]network git-lfs prunes: %s", err)
+	}
 	urNetworkClientsBySidecar[running] = clients
 	return clients, nil
 }

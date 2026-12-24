@@ -20,6 +20,12 @@
 // MAIL-FORMAT.md are passed over and counted in Unreadable, never shown and never an error: they are what a broken or
 // hostile writer leaves, and one must not hide the rest.
 //
+// Away from the store's holder (§11.11's list row; D-EVS-76) a view a person reads (PassAway) lists what this device
+// read: an i/ or f/ segment or a reference that a listing shows and the cache cannot give, one another device wrote as
+// the holder went away, is passed over and counted in Unreadable too, so one the device had no time to read does not
+// hide the mail it did. A message such a segment may hold is on the holder, not absent, and a page that would show
+// nothing says the holder is away.
+//
 // On every leg. Safe for concurrent use.
 
 package sidecar
@@ -123,7 +129,10 @@ type MailViewArgs struct {
 	// A group repo's store, by repo id: where an r/ reference's message is. nil passes every reference over.
 	Groups func(ctx context.Context, repoId Id) (mailStore, error)
 	// The mailbox's clock on this device, which sees every op the view reads; nil when nothing here writes flags.
-	Hlc      *MailHlc
+	Hlc *MailHlc
+	// Whether a month passes over what only the store's holder, away, can give (the file header), for a list a person
+	// reads. An IMAP session leaves it false: its client takes a message missing from a folder as expunged.
+	PassAway bool
 	Settings *MailStoreSettings
 }
 
@@ -150,6 +159,8 @@ type mailViewMonth struct {
 	flags   *mailFlagMerger
 	// Passed over while building.
 	unreadable int
+	// Why a segment or a reference was passed over that only the store's holder, away, can give; nil where none was.
+	away error
 }
 
 // The key of id, false where the month has none.
@@ -242,6 +253,7 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 		return nil, err
 	}
 	page := &MailListPage{Entries: []*MailViewEntry{}}
+	var away error
 	masks := map[Id]*mailErasedView{}
 	listed := []MailYearMonth{}
 	for _, monthName := range monthNames {
@@ -257,6 +269,7 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 			return nil, err
 		}
 		page.Unreadable += month.unreadable
+		away = cmp.Or(away, month.away)
 		position := 0
 		if args.After != nil && MailYearMonthOf(args.After.Time) == monthName {
 			// the first key past the cursor in the list's order
@@ -309,6 +322,9 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 			break
 		}
 	}
+	if len(page.Entries) == 0 && away != nil {
+		return nil, away
+	}
 	return page, nil
 }
 
@@ -340,6 +356,7 @@ func (self *MailView) Flags(ctx context.Context, month MailYearMonth, id Id) (*M
 
 // The month holding id, read again once when a kept month does not.
 func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*mailViewMonth, mailViewKey, error) {
+	var away error
 	for attempt := 0; attempt < 2; attempt += 1 {
 		viewMonth, err := self.month(ctx, month)
 		if err != nil {
@@ -358,9 +375,10 @@ func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*ma
 			}
 			return viewMonth, key, nil
 		}
+		away = viewMonth.away
 		self.InvalidateMonth(month)
 	}
-	return nil, mailViewKey{}, ErrMailViewEntryAbsent
+	return nil, mailViewKey{}, cmp.Or(away, ErrMailViewEntryAbsent)
 }
 
 // Whether a message is in the list's folder.
@@ -623,6 +641,16 @@ func (self *MailView) buildMonth(ctx context.Context, month MailYearMonth) (*mai
 	return viewMonth, nil
 }
 
+// Whether err says that only the store's holder, away, can give what was read, and the month passes it over (the file
+// header), which is then noted.
+func (self *MailView) passAway(viewMonth *mailViewMonth, err error) bool {
+	if !self.args.PassAway || !errors.Is(err, ErrEvsHolderOffline) {
+		return false
+	}
+	viewMonth.away = err
+	return true
+}
+
 // Adds the keys of store's i/ segments of the month that accept takes, every one when nil.
 func (self *MailView) readKeys(ctx context.Context, viewMonth *mailViewMonth, store mailStore, source uint16, accept func(id Id) bool) error {
 	numbers, err := mailListSegments(ctx, store, MailIndexDirectory(viewMonth.month))
@@ -638,7 +666,7 @@ func (self *MailView) readKeys(ctx context.Context, viewMonth *mailViewMonth, st
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if errors.Is(err, ErrMailStoreTooLarge) {
+		if errors.Is(err, ErrMailStoreTooLarge) || self.passAway(viewMonth, err) {
 			viewMonth.unreadable += 1
 			continue
 		}
@@ -731,7 +759,7 @@ func (self *MailView) readReferences(ctx context.Context, viewMonth *mailViewMon
 			if errors.Is(err, ErrEvsPathAbsent) {
 				continue
 			}
-			if errors.Is(err, ErrMailStoreTooLarge) {
+			if errors.Is(err, ErrMailStoreTooLarge) || self.passAway(viewMonth, err) {
 				viewMonth.unreadable += 1
 				continue
 			}
@@ -761,7 +789,7 @@ func (self *MailView) readOps(ctx context.Context, viewMonth *mailViewMonth, sto
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if errors.Is(err, ErrMailStoreTooLarge) {
+		if errors.Is(err, ErrMailStoreTooLarge) || self.passAway(viewMonth, err) {
 			viewMonth.unreadable += 1
 			continue
 		}

@@ -189,7 +189,8 @@ func (self *EvsGitSyncEngine) followed(ctx context.Context) ([]Id, error) {
 }
 
 // Runs the engine until ctx ends (the externally driven loop): the restart steps, a replay of every followed ref, then
-// a replay of each ref a change, a push's answer or a wake names, and of every followed ref each SyncResyncInterval;
+// a replay of each ref a change, a push's answer or a wake names, and of every followed ref each SyncResyncInterval and
+// when the first key of the repo comes;
 // git gc between rounds when its thresholds pass. A replay's failure is logged and tried again at the next wake.
 func (self *EvsGitSyncEngine) Run(ctx context.Context) error {
 	if err := self.Start(ctx); err != nil {
@@ -217,6 +218,8 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 			self.Wake(refId)
 		}
 	}
+	// armed before the first look: a mount made before the device was given the repo's key replays once it is
+	keyTaken := self.client.firstKeyTaken(self.mount.RepoId)
 	wakeAll()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -226,6 +229,12 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 		case <-self.wakeup:
+		case <-keyTaken:
+			if ctx.Err() == nil {
+				keyTaken = self.client.firstKeyTaken(self.mount.RepoId)
+				wakeAll()
+				continue
+			}
 		case <-resync:
 			// a resync's timer taken as ctx ended wakes nothing
 			if ctx.Err() == nil {
@@ -1581,12 +1590,16 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 	if counts["count"] <= self.settings.GcLooseObjectCount && counts["packs"] <= self.settings.GcPackCount {
 		return nil
 	}
+	pruneAge, err := self.gcPruneAge(ctx)
+	if err != nil {
+		return err
+	}
 	release, err := self.mount.locks.LockUpkeepExclusive(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	prune := "--prune=" + strconv.FormatInt(int64(self.settings.GcPruneAge/time.Second), 10) + ".seconds.ago"
+	prune := "--prune=" + strconv.FormatInt(int64(pruneAge/time.Second), 10) + ".seconds.ago"
 	if _, err := self.mount.Git(ctx, "gc", "--quiet", prune); err != nil {
 		return err
 	}
@@ -1594,6 +1607,28 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 	defer self.stateLock.Unlock()
 	self.lastGc = now
 	return nil
+}
+
+// What git gc prunes of the mount: unreachable objects older than GcPruneAge, and in a repo that keeps git-lfs objects
+// older than its prune window besides, since a git-lfs prune reads every commit pushed within the window, whether or not
+// a ref still reaches it (evs_lfs_prune_pushes.go). A window that cannot be told counts as the longest one.
+func (self *EvsGitSyncEngine) gcPruneAge(ctx context.Context) (time.Duration, error) {
+	store := NewEvsLfsStore(self.repo)
+	kept, err := store.Exists(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !kept {
+		return self.settings.GcPruneAge, nil
+	}
+	window, err := store.Window(ctx, EvsLfsRepoAdmin(self.repo), nil)
+	switch {
+	case errors.Is(err, ErrEvsLfsWindowUnsure):
+		window = EvsLfsWindow(self.settings.LfsWindowMaxDays, self.settings)
+	case err != nil:
+		return 0, err
+	}
+	return self.settings.GcPruneAge + max(window, self.settings.LfsPruneWindowFloor), nil
 }
 
 // EvsGitSourceState and EvsGitSync, which publish, the import and the receive path read (evs_local_commits.go,

@@ -46,3 +46,33 @@ func TestUrStatusShowsTheIndexShareUnderItsNetwork(t *testing.T) {
 		t.Fatalf("%d index lines for two networks with a share:\n%s", count, shown)
 	}
 }
+
+// What keeps a device's record entries back stands under its network, with the log and the reason, and nothing does while
+// they go: a request whose card shows on no device has its reason here.
+func TestUrStatusShowsWhatHoldsTheRecord(t *testing.T) {
+	logId := sidecar.NewId()
+	since := time.Date(2026, time.November, 19, 6, 30, 0, 0, time.UTC)
+	reply := &urStatusReply{Instance: "test", KeyStore: "memory", Networks: []urNetworkStatus{
+		{NetworkId: sidecar.NewId(), State: "online", RecordHolds: []sidecar.RecordHold{
+			{Step: sidecar.RecordHoldPush, LogId: &logId, Reason: "evs unreachable", Since: since},
+			{Step: sidecar.RecordHoldSeal, Reason: "no key", Since: since},
+		}},
+		{NetworkId: sidecar.NewId(), State: "online"},
+	}}
+	encoded, err := json.Marshal(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := &urStatusReply{}
+	if err := json.Unmarshal(encoded, decoded); err != nil {
+		t.Fatal(err)
+	}
+	cli, out, _ := newTestUrCli("")
+	printUrStatus(cli, decoded)
+	shown := out.String()
+	want := "  record:   entries wait to be sent in log " + logId.String() + " since 2026-11-19T06:30:00Z: evs unreachable\n" +
+		"  record:   entries wait to be sealed since 2026-11-19T06:30:00Z: no key\n"
+	if !strings.Contains(shown, want) || strings.Count(shown, "  record:") != 2 {
+		t.Fatalf("ur status printed:\n%s\nwithout %q alone", shown, want)
+	}
+}

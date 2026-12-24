@@ -628,6 +628,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 			opened.uncovered = engine.args.Uncovered(repoId, refId, entry.ref.coveredVersion(snapshot.Pin()))
 		}
 		if !companion {
+			opened.uncovered += snapshot.Unindexed(refId)
 			if engine.args.Newer != nil {
 				newer = engine.args.Newer(repoId, refId, snapshot.Pin().Version)
 			}

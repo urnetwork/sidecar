@@ -304,12 +304,15 @@ func TestUrSearchExitCodes(t *testing.T) {
 	gap.Coverage = append(gap.Coverage, &sidecar.SearchToolCoverage{RepoId: "repo-d", State: sidecar.SearchExcludedUnbuilt})
 	behind := testUrSearchResult()
 	behind.Coverage[0].Uncovered = 1
+	away := testUrSearchResult()
+	away.Status.StoreAway = true
 	cases := []struct {
 		result *sidecar.SearchToolResult
 		err    error
 		code   int
 	}{
 		{result: testUrSearchResult(), code: urExitOk},
+		{result: away, code: urSearchExitPartial},
 		{result: none, code: urSearchExitNone},
 		{result: testUrSearchResult(), err: errors.New("the engine is not installed"), code: urSearchExitError},
 		{result: waited, code: urSearchExitPartial},
@@ -330,6 +333,9 @@ func TestUrSearchExitCodes(t *testing.T) {
 	behind.Coverage[0].Uncovered = 12
 	if line := urSearchCoverageLine(behind); !strings.HasSuffix(line, "; partial: 12 recent changes not yet searchable") {
 		t.Errorf("a search far behind the ref ends %q", line)
+	}
+	if line := urSearchCoverageLine(away); !strings.HasSuffix(line, "; partial: this device can't reach its store") {
+		t.Errorf("a search with the store away ends %q", line)
 	}
 	_, cli, _, _ := testUrSearchWorld(t, false)
 	if code := testUrRun(cli, "search", "rotate", "--latest", "--more"); code != urExitUsage {

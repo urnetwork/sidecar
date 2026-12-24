@@ -1,19 +1,23 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // The git-lfs store's daily prune (§11.11's prune row; R-EVS-20, D-EVS-41, I-EVS-9, FS-73; EVS2-M10-28). Daily, an
-// indexer or another device holding every ref runs it (reading 10): a second prune loses at path-level CAS harmlessly.
+// indexer or another device holding every ref runs it (reading 10; evs_lfs_prune_host.go): a second prune loses at
+// path-level CAS harmlessly.
 //
 //	start    s, the clock at the start, and N, the store's window at s (evs_lfs_settings.go), never under 7 days
 //	tips     every git-mode ref's head read from evs at s (ur/lfs itself no tip), each held to a tip the mount holds at
 //	         that version, synced first where it lacks one (EvsLfsMountTips); a ref still lacking its tip refuses the
 //	         prune (ErrEvsLfsPruneRefMissing), since a tip it cannot see could need an object
 //	required R(tip) for each tip of that read, and R(c) for each commit of the window: one whose committer date, or the
-//	         time_ms of the push that introduced it (reading 9), is after s - N
+//	         time_ms of the push that introduced it (reading 9; evs_lfs_prune_pushes.go), is after s - N
 //	remove   each object on ur/lfs whose newest version, its last upload or touch, was signed before s - N and that
-//	         nothing above requires, in one push (parts as the sender needs), each naming its version, so a concurrent
-//	         touch wins at path-level CAS: the prune then reruns from its start read, at most LfsPruneRerunCount times;
-//	         barriers evs.lfs.prune.start, before the start's reads, and evs.lfs.prune.remove, after them and before
-//	         the removal, hold a prune where a schedule races it
+//	         nothing above requires, in pushes of LfsPruneRemoveCount objects at most, each removal naming its version,
+//	         so a concurrent touch wins at path-level CAS: the prune then reruns from its start read, at most
+//	         LfsPruneRerunCount times; barriers evs.lfs.prune.start, before the start's reads, and
+//	         evs.lfs.prune.remove, after them and before the removal, hold a prune where a schedule races it
+//	refuse   the host's own reasons not to run (EvsLfsPruneArgs.Refuse) are asked at the start and again before each
+//	         removing push. A refusal, a read that fails and a commit of the window the mount no longer holds each end
+//	         the prune with its error, before the first removal with nothing removed
 //	purge    deletes the content a minute after the removal commits (§11.13); a repo locked since keeps it, its
 //	         removal a versioned one
 //
@@ -29,6 +33,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,17 +46,26 @@ var (
 	ErrEvsLfsPruneRefMissing = errors.New("evs: a git-lfs prune on a device missing a ref's tip")
 	// Every rerun lost path-level CAS to a concurrent touch or prune.
 	ErrEvsLfsPruneBusy = errors.New("evs: a git-lfs prune lost to concurrent writes every time")
+	// A commit pushed within the window that the pruning device's repository no longer holds, so what it requires cannot
+	// be told: nothing is removed.
+	ErrEvsLfsPruneCommitMissing = errors.New("evs: a git-lfs prune on a device missing a recent commit")
 )
 
-// One git-mode ref as the prune's start read found it: its name, its head's version at evs, and the tip the device
-// holds of it at that version, nil when it holds none.
+// One git-mode ref as the prune's start read found it: its id and name, its head's version at evs, and the tip the
+// device holds of it at that version, nil when it holds none.
 type EvsLfsPruneTip struct {
+	RefId   Id
 	RefName []byte
 	Version uint64
 	Tip     *EvsGitOid
+	// The ref's newest version deletes it: it has no tip, and what was pushed to it within the window still counts.
+	Deleted bool
 }
 
-// What one prune runs on.
+// The commits that the pushes since introduced, by their pushes' time_ms (reading 9), over the refs tips names.
+type EvsLfsPushedFunction func(ctx context.Context, tips []*EvsLfsPruneTip, since time.Time) ([]EvsGitOid, error)
+
+// What one prune runs on. Every field but Refuse, Alarm and the test's is required.
 type EvsLfsPruneArgs struct {
 	Store *EvsLfsStore
 	// R's repository: the mount's bare repository, read by the system git.
@@ -59,14 +73,17 @@ type EvsLfsPruneArgs struct {
 	// Every git-mode ref's head at evs and the tip the device holds of it, read at the start: a device that holds
 	// every ref syncs a tip it lacks before it answers, and leaves Tip nil where it still lacks one.
 	Tips func(ctx context.Context) ([]*EvsLfsPruneTip, error)
-	// The commits pushes introduced after since, by their pushes' time_ms (reading 9); nil adds none beyond the
-	// commits whose committer date is in the window.
-	PushedSince func(ctx context.Context, since time.Time) ([]EvsGitOid, error)
-	// Whether a settings version's signer held repo admin at its signed time (evs_lfs_settings.go); nil checks none.
-	IsAdmin func(signerId Id, signedAt time.Time) bool
+	// The commits pushes introduced within the window (EvsLfsMountPushedSince).
+	PushedSince EvsLfsPushedFunction
+	// Whether a settings version's signer held repo admin at its auth position (EvsLfsRepoAdmin).
+	IsAdmin EvsLfsAdminFunction
+	// Why nothing may be removed now, nil for nothing: asked after the start's clock read, and before each removing
+	// push. nil refuses never.
+	Refuse func(ctx context.Context) error
 	// Alarms: a settings version no admin signed. nil discards.
 	Alarm func(err error)
-	// a test's: called between the reads and the removal, where a racing touch or prune lands
+	// a test's: called after the start's clock read, and between the reads and the removal, where a racing write lands
+	afterStart   func(ctx context.Context)
 	beforeRemove func(ctx context.Context)
 }
 
@@ -74,100 +91,105 @@ type EvsLfsPruneArgs struct {
 type EvsLfsPruneResult struct {
 	Start  time.Time
 	Window time.Duration
-	// Objects the store held, those required, those too young, and those removed.
-	ObjectCount   int
-	RequiredCount int
-	YoungCount    int
-	Removed       []EvsLfsOid
-	// Pushes the removal took, and reruns after a lost CAS.
+	// Tips and commits of the window whose objects were kept.
+	TipCount    int
+	CommitCount int
+	// Objects the store held, those required, those too young, and those removed with their stored bytes.
+	ObjectCount      int
+	RequiredCount    int
+	YoungCount       int
+	Removed          []EvsLfsOid
+	RemovedByteCount int64
+	// Reruns after a lost CAS.
 	RerunCount int
 }
 
-// The prune: see the file header.
+// The prune: see the file header. An error leaves in the result what was removed before it.
 func EvsLfsPrune(ctx context.Context, args *EvsLfsPruneArgs) (*EvsLfsPruneResult, error) {
-	settings := args.Store.settings
 	result := &EvsLfsPruneResult{}
+	if args.Store == nil || args.Git == nil || args.Tips == nil || args.PushedSince == nil || args.IsAdmin == nil {
+		return result, fmt.Errorf("%w: a git-lfs prune needs its store, repository, tips, pushes and admins", errInvalidSettings)
+	}
+	settings := args.Store.settings
 	for attempt := 0; attempt <= settings.LfsPruneRerunCount; attempt += 1 {
-		removed, err := evsLfsPruneOnce(ctx, args, result)
+		err := evsLfsPruneOnce(ctx, args, result)
 		var conflict *EvsPathConflictError
-		switch {
-		case errors.As(err, &conflict):
+		if errors.As(err, &conflict) {
 			// a touch or another prune moved an object after the start read: from the start again
 			result.RerunCount += 1
 			continue
-		case err != nil:
-			return result, err
 		}
-		result.Removed = removed
-		return result, nil
+		return result, err
 	}
 	return result, ErrEvsLfsPruneBusy
 }
 
-// One run from its start read.
-func evsLfsPruneOnce(ctx context.Context, args *EvsLfsPruneArgs, result *EvsLfsPruneResult) ([]EvsLfsOid, error) {
+// One run from its start read, what it removes added to result.
+func evsLfsPruneOnce(ctx context.Context, args *EvsLfsPruneArgs, result *EvsLfsPruneResult) error {
 	store := args.Store
+	refuse := func() error {
+		if args.Refuse == nil {
+			return nil
+		}
+		return args.Refuse(ctx)
+	}
 	start := store.clock.Now()
 	// after the start's clock read, before any read: a schedule holds a prune between its start and its removal here
 	testHookBarrier("evs.lfs.prune.start", EvsKeyId(store.repo.repoId))
+	if args.afterStart != nil {
+		args.afterStart(ctx)
+	}
+	if err := refuse(); err != nil {
+		return err
+	}
 	window, err := store.Window(ctx, args.IsAdmin, args.Alarm)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	window = max(window, store.settings.LfsPruneWindowFloor)
 	result.Start, result.Window = start, window
 	since := start.Add(-window)
 
-	tips, err := args.Tips(ctx)
+	refs, err := args.Tips(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	commits := []EvsGitOid{}
-	for _, tip := range tips {
-		if bytes.Equal(tip.RefName, EvsLfsRefName) {
-			continue
+	refs = slices.DeleteFunc(slices.Clone(refs), func(ref *EvsLfsPruneTip) bool { return bytes.Equal(ref.RefName, EvsLfsRefName) })
+	tips := []EvsGitOid{}
+	for _, ref := range refs {
+		switch {
+		case ref.Deleted:
+		case ref.Tip == nil:
+			return fmt.Errorf("%w: a ref at version %d", ErrEvsLfsPruneRefMissing, ref.Version)
+		default:
+			tips = append(tips, *ref.Tip)
 		}
-		if tip.Tip == nil {
-			return nil, fmt.Errorf("%w: a ref at version %d", ErrEvsLfsPruneRefMissing, tip.Version)
-		}
-		commits = append(commits, *tip.Tip)
 	}
-	recent, err := evsLfsCommitsSince(ctx, args.Git, commits, since)
+	commits, err := evsLfsCommitsSince(ctx, args.Git, tips, since)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	commits = append(commits, recent...)
-	if args.PushedSince != nil {
-		pushed, err := args.PushedSince(ctx, since)
-		if err != nil {
-			return nil, err
-		}
-		commits = append(commits, pushed...)
+	pushed, err := args.PushedSince(ctx, refs, since)
+	if err != nil {
+		return err
 	}
-	required := map[EvsLfsOid]bool{}
-	seen := map[EvsGitOid]bool{}
-	for _, commit := range commits {
-		if seen[commit] {
-			continue
-		}
-		seen[commit] = true
-		requirements, err := EvsLfsRequired(ctx, args.Git, commit)
-		if err != nil {
-			return nil, err
-		}
-		for _, requirement := range requirements {
-			required[requirement.Oid] = true
-		}
+	commits = append(commits, pushed...)
+	slices.SortFunc(commits, func(a EvsGitOid, b EvsGitOid) int { return bytes.Compare(a[:], b[:]) })
+	commits = slices.Compact(commits)
+	required, err := evsLfsRequiredBy(ctx, args.Git, tips, commits)
+	if err != nil {
+		return err
 	}
 
 	oids, err := store.List(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	result.ObjectCount, result.RequiredCount, result.YoungCount = len(oids), 0, 0
+	result.TipCount, result.CommitCount = len(tips), len(commits)
+	result.ObjectCount, result.RequiredCount, result.YoungCount = len(oids)+len(result.Removed), 0, 0
 	objects, err := store.Newest(ctx, oids, true)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	stale := []*EvsLfsObject{}
 	for _, object := range objects {
@@ -186,21 +208,27 @@ func evsLfsPruneOnce(ctx context.Context, args *EvsLfsPruneArgs, result *EvsLfsP
 	if args.beforeRemove != nil {
 		args.beforeRemove(ctx)
 	}
-	if _, err := store.RemoveMany(ctx, stale); err != nil {
-		return nil, err
+	for batch := range slices.Chunk(stale, max(1, store.settings.LfsPruneRemoveCount)) {
+		if err := refuse(); err != nil {
+			return err
+		}
+		if _, err := store.RemoveMany(ctx, batch); err != nil {
+			return err
+		}
+		for _, object := range batch {
+			result.Removed = append(result.Removed, object.Oid)
+			result.RemovedByteCount += object.ByteCount
+		}
 	}
-	removed := make([]EvsLfsOid, len(stale))
-	for i, object := range stale {
-		removed[i] = object.Oid
-	}
-	return removed, nil
+	return nil
 }
 
 // The prune's start read on a mount (EvsLfsPruneArgs.Tips): every git-mode ref evs lists for repo, at its head's version
 // there, held to the tip the mount's sync engine applied at that version, the ref replayed first where the mount has not
 // applied it, as a device holding every ref syncs a tip it lacks. A ref whose replay fails or still leaves it without
-// that version's tip answers no tip, so the prune refuses (ErrEvsLfsPruneRefMissing) rather than remove what that tip
-// could need; a deleted ref has no tip and needs none.
+// that version's tip, one the mount applied to another chain, and one the mount holds that the listing leaves out or
+// gives another mode, answers no tip, so the prune refuses (ErrEvsLfsPruneRefMissing) rather than remove what that tip
+// could need. A deleted ref has no tip, and is held to its deletion alike, since what was pushed to it lately counts.
 func EvsLfsMountTips(mount *EvsLocalRepo, repo *EvsRepo) func(ctx context.Context) ([]*EvsLfsPruneTip, error) {
 	return func(ctx context.Context) ([]*EvsLfsPruneTip, error) {
 		engine := mount.Sync()
@@ -211,58 +239,93 @@ func EvsLfsMountTips(mount *EvsLocalRepo, repo *EvsRepo) func(ctx context.Contex
 		if err != nil {
 			return nil, err
 		}
+		listed := map[Id]bool{}
 		tips := []*EvsLfsPruneTip{}
 		for _, summary := range listing.Refs {
-			if summary.GetRefMode() != protocol.EvsRefMode_EVS_REF_GIT || summary.GetDeleted() {
+			if summary.GetRefMode() != protocol.EvsRefMode_EVS_REF_GIT {
 				continue
 			}
 			refId, err := IdFromBytes(summary.GetRefId())
 			if err != nil {
 				return nil, fmt.Errorf("%w: a listed ref's id", ErrEvsReplyInvalid)
 			}
+			listed[refId] = true
 			version := summary.GetVersion()
-			tip, held, err := engine.TipAt(ctx, refId, version)
+			ref, err := engine.GitRef(ctx, refId)
 			if err != nil {
 				return nil, err
 			}
-			if !held && engine.Replay(ctx, refId) == nil {
-				tip, held, err = engine.TipAt(ctx, refId, version)
-				if err != nil {
+			if ref.Version < version {
+				// what fails here shows as the version the mount still lacks
+				if err := engine.Replay(ctx, refId); err != nil && ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if ref, err = engine.GitRef(ctx, refId); err != nil {
 					return nil, err
 				}
 			}
-			pruneTip := &EvsLfsPruneTip{Version: version}
-			if ref, err := engine.GitRef(ctx, refId); err == nil && ref != nil {
-				pruneTip.RefName = ref.Name
-			}
-			if held {
-				pruneTip.Tip = &tip
-			}
+			pruneTip := &EvsLfsPruneTip{RefId: refId, RefName: ref.Name, Version: version}
 			tips = append(tips, pruneTip)
+			switch {
+			case ref.Version < version || ref.StuckAt != 0:
+				// not applied, or stopped at a version this device refuses
+			case ref.Version == version && !bytes.Equal(ref.Chain[:], summary.GetChain()):
+				// another history than the one this mount applied
+			case ref.Version == version && ref.Deleted:
+				pruneTip.Deleted = summary.GetDeleted()
+			default:
+				tip, held, err := engine.TipAt(ctx, refId, version)
+				if err != nil {
+					return nil, err
+				}
+				if held && !summary.GetDeleted() {
+					pruneTip.Tip = &tip
+				}
+				// a ref deleted at the listing and re-created since has no tip there, as its own log says
+				pruneTip.Deleted = !held && summary.GetDeleted()
+			}
+		}
+		held, err := engine.GitRefs()
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range held {
+			if ref.Version != 0 && ref.Mode == protocol.EvsRefMode_EVS_REF_GIT && !listed[ref.RefId] {
+				tips = append(tips, &EvsLfsPruneTip{RefId: ref.RefId, RefName: ref.Name, Version: ref.Version})
+			}
 		}
 		return tips, nil
 	}
 }
 
 // The commits reachable from tips whose committer date is after since: `git rev-list --since`, which stops a walk at
-// commits older than since.
+// commits older than since. One dated later that stands behind an older one was pushed with a date ahead of its push,
+// whose own time PushedSince takes.
 func evsLfsCommitsSince(ctx context.Context, repo *EvsLfsGitRepo, tips []EvsGitOid, since time.Time) ([]EvsGitOid, error) {
+	return evsLfsRevList(ctx, repo, tips, nil, "--since="+strconv.FormatInt(since.Unix(), 10))
+}
+
+// The commits `git rev-list` answers for those reachable from tips and from none of before, each a commit or an annotated
+// tag the repository holds.
+func evsLfsRevList(ctx context.Context, repo *EvsLfsGitRepo, tips []EvsGitOid, before []EvsGitOid, options ...string) ([]EvsGitOid, error) {
 	if len(tips) == 0 {
 		return nil, nil
 	}
-	gitArgs := []string{"rev-list", "--since=" + strconv.FormatInt(since.Unix(), 10)}
+	// on stdin: a repo's refs outnumber what a command line holds
+	input := &bytes.Buffer{}
 	for _, tip := range tips {
-		gitArgs = append(gitArgs, tip.String())
+		fmt.Fprintf(input, "%s\n", tip)
 	}
-	out, err := repo.Git.RunWith(ctx, &EvsGitRunArgs{Dir: repo.Dir, Args: gitArgs, Env: repo.Env})
+	for _, oid := range before {
+		fmt.Fprintf(input, "^%s\n", oid)
+	}
+	gitArgs := append(append([]string{"rev-list"}, options...), "--stdin")
+	out, err := repo.Git.RunWith(ctx, &EvsGitRunArgs{Dir: repo.Dir, Args: gitArgs, Input: input, Env: repo.Env})
 	if err != nil {
 		return nil, err
 	}
 	commits := []EvsGitOid{}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line == "" {
-			continue
-		}
+	for _, line := range strings.Fields(string(out)) {
 		oid, err := evsGitOidDecodeHex([]byte(line))
 		if err != nil {
 			return nil, err

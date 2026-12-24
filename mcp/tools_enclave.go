@@ -217,18 +217,17 @@ func mcpEnclaveSshExec(ctx context.Context, call *McpCall, in *mcpEnclaveCommand
 	if err != nil {
 		return nil, mcpEnclaveError(err)
 	}
-	cmd, err := tools.PrepareSshExec(ctx, "enclave_exec", sidecar.SshExecInput{Host: in.Name, Command: in.Command, Stdin: in.Stdin, Cwd: in.Cwd, Timeout: in.Timeout}, nil)
-	if err != nil {
-		return nil, mcpEnclaveError(err)
+	var refused error
+	reply, err := tools.RunSshExec(ctx, "enclave_exec",
+		sidecar.SshExecInput{Host: in.Name, Command: in.Command, Stdin: in.Stdin, Cwd: in.Cwd, Timeout: in.Timeout}, nil,
+		func(ctx context.Context, request *sidecar.HarnessAuthorizeRequest) (*sidecar.SidecarOutcome, error) {
+			outcome, err := mcpEnclaveCommandApproval(ctx, call, request)
+			refused = err
+			return outcome, err
+		})
+	if refused != nil {
+		return nil, refused
 	}
-	var outcome *sidecar.SidecarOutcome
-	if req := cmd.Approval(); req != nil {
-		outcome, err = mcpEnclaveCommandApproval(ctx, call, req)
-		if err != nil {
-			return nil, err
-		}
-	}
-	reply, err := cmd.Finish(ctx, outcome)
 	if err != nil {
 		return nil, mcpEnclaveError(err)
 	}

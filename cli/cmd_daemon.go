@@ -128,6 +128,8 @@ type urNetworkStatus struct {
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
+	// What keeps this device's record entries back: steps, logs, times and why, nothing secret. Absent while they go.
+	RecordHolds []sidecar.RecordHold `json:"record_holds,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -293,12 +295,13 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 	for _, network := range self.hosted() {
 		status := network.Sidecar.Status()
 		networkStatus := urNetworkStatus{
-			NetworkId:  network.NetworkId,
-			Name:       self.networkName(network.NetworkId),
-			State:      string(status.State),
-			Reason:     string(status.Reason),
-			Generation: status.Generation,
-			IndexShare: status.IndexShare,
+			NetworkId:   network.NetworkId,
+			Name:        self.networkName(network.NetworkId),
+			State:       string(status.State),
+			Reason:      string(status.Reason),
+			Generation:  status.Generation,
+			IndexShare:  status.IndexShare,
+			RecordHolds: status.RecordHolds,
 		}
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId

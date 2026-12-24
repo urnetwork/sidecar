@@ -522,6 +522,8 @@ func TestProgramTemplateLeavesWhatCannotBeProved(t *testing.T) {
 			t.Errorf("the agent was given %q", request.Failure)
 		}
 		tree := maps.Clone(templateTestLimits)
+		// the one that stands moves by two lines, and is still that one
+		tree["api/limit.go"] = strings.Replace(tree["api/limit.go"], "package api\n", "package api\n\n// The limits of a request.\n", 1)
 		tree["api/edge_test.go"] = head + templateTestEdge("TestHigh", "!High(9)", "")
 		if request.Attempt == 1 {
 			// a test for the one that can't be put back has nothing to show for it
@@ -586,6 +588,47 @@ func TestProgramTemplateGateRunsItsTestsItself(t *testing.T) {
 	}
 }
 
+// A test that two rows report has to pass in both, whichever of them runs last.
+func TestProgramTemplateProofTakesATestsWorstRow(t *testing.T) {
+	const name = "a.example/api/TestLast"
+	run, guest, work := newTemplateTestProofs("ci-gate", "Go", maps.Clone(templateTestLimits), "Go")
+	again := run.checks[0]
+	again.Tool = "Go again"
+	run.checks = append(run.checks, again)
+	run.pins[again.Tool+"@"+again.Version] = sha256.Sum256([]byte(again.Tool))
+	work.checks = run.checks
+	failing := ""
+	guest.check = func(tree map[string]string, check ProgramTemplateCheck) string {
+		if output := templateTestGoSuite(tree, 0); check.Tool != failing {
+			return output
+		} else {
+			return strings.ReplaceAll(output, `"pass"`, `"fail"`)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), run.settings.TemplateFuzzTargetTimeout)
+	defer cancel()
+	for _, check := range run.checks {
+		artifact, _, err := work.Tool(ctx, check.Tool, check.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifact.Close()
+	}
+	candidate := maps.Clone(run.guard.base)
+	candidate["api/limit.go"] += "\n// The limits of a request.\n"
+	work.candidate, work.witnessed = maps.Clone(candidate), true
+	proofs := &templateProofs{run: run, work: work, tree: candidate}
+	for _, failing = range []string{"", run.checks[0].Tool, again.Tool} {
+		passes, err := proofs.five(ctx, []int{0, 1}, templateProof{finished: true}, map[int][]string{0: {name}, 1: {name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runs, ok := passes[name]; !ok || runs != [templateProofPasses]bool{failing == "", failing == "", failing == "", failing == "", failing == ""} {
+			t.Fatalf("with %q failing the test's runs are %v", failing, passes)
+		}
+	}
+}
+
 // Which text is a test's own, in each language whose tests a run reads.
 func TestProgramTemplateTestTexts(t *testing.T) {
 	for _, row := range []struct {
@@ -596,12 +639,14 @@ func TestProgramTemplateTestTexts(t *testing.T) {
 		body                 string
 	}{
 		{language: "Go", file: "api/user_test.go", text: "package api\n\n// func TestNone(t *testing.T) {}\nfunc TestUser(t *testing.T) {\n\tif len(\"}\") != 1 {\n\t\tt.Fatal(\"}\")\n\t}\n}\n", id: "a.example/api/TestUser", name: "TestUser", asserts: true, body: "t.Fatal(\"}\")\n\t}\n}"},
+		{language: "Go", file: "api/open_test.go", text: "package api\n\nfunc TestOpen(t *testing.T) {\n\terr := open()\n\tprintln(err.Error())\n}\n", id: "a.example/api/TestOpen", name: "TestOpen", body: "println(err.Error())\n}"},
+		{language: "Go", file: "api/shut_test.go", text: "package api\n\nfunc TestShut(t *testing.T) {\n\tif shut() {\n\t\tt.Error(\"shut\")\n\t}\n}\n", id: "a.example/api/TestShut", name: "TestShut", asserts: true, body: "t.Error(\"shut\")\n\t}\n}"},
 		{language: "Python", file: "tests/test_user.py", text: "import pytest\n\n\n@example(\"a\",\n         2)\n@given(st.text())\ndef test_user(text):\n    \"\"\"assert\n\nnothing\"\"\"\n    print(text)\n\n\ndef helper():\n    assert True\n", id: "tests.test_user/test_user[a]", name: "test_user", body: "print(text)\n"},
 		{language: "Rust", file: "src/user.rs", text: "fn user<'a>(name: &'a str) -> char { '}' }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore]\n    fn is_user() {\n        assert_eq!(user(r#\"a\"}\"#), '}');\n    }\n}\n", id: "engine/tests::is_user", name: "is_user", asserts: true, body: "'}');\n    }"},
 		{language: "TypeScript and JavaScript", file: "src/user.test.ts", text: "import { test } from 'vitest'\ntest('keeps a (user)', () => {\n  expect(user(`)`)).toBe(1)\n})\n", id: "/work/src/user.test.ts/users keeps a (user)", name: "keeps a (user)", asserts: true, body: ".toBe(1)\n})"},
 	} {
 		func() {
-			defer nameTestCase(t, row.language)()
+			defer nameTestCase(t, row.language+" "+row.name)()
 			texts := templateTestTexts(row.language, map[string]string{row.file: row.text, "vendor/" + row.file: row.text, "README.md": row.text})
 			if len(texts) != 1 {
 				t.Fatalf("read %+v", texts)

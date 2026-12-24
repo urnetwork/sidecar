@@ -5,6 +5,8 @@
 //	                                    (the default all three); with --store, the Community network's store indexer,
 //	                                    at network scope, holding the network store on this host's disk
 //	ur indexer rm [--scope=<scope>] [--network=<network>]   retire this device's designation at a scope
+//	ur indexer rm --store [--network=<network>]             stop holding storage for the network: its store goes back
+//	                                    into this device's own island
 //	ur indexer ls [--network=<network>]                     the network's indexers, the store indexer marked
 //
 // add and rm sign an IndexerSet only for a command confirmed on /dev/tty, never through MCP (D-CORE-13); add refuses
@@ -20,7 +22,9 @@
 // browser are refused before anything is signed. Where another device is the store indexer this names the host that takes
 // its store over, an Owner's own device alone: the same act ends the old designation's store, and the store moves once
 // the person starts the move this host then lists (`ur storage migrate`); rm refuses the store indexer's network
-// designation, whose store goes only by a move. The daemon also serves
+// designation, whose store goes only by a move. rm --store records that move on the computer that will keep the store,
+// whichever holds it now: `ur storage migrate` there says what moves, what each other device keeps and loses and what
+// stays readable, and starts it (sidecar's storage_migrate_keep.go). The daemon also serves
 // storage.designate (DaemonStorageDesignateMethods), an app's SetStoreIndexer, which may name another daemon this
 // device's island admits, or the network's indexer enclave.
 
@@ -49,7 +53,7 @@ func init() {
 		name: "indexer",
 		usage: strings.Join([]string{
 			"  ur indexer add [--scope=<scope>] [--services=<services>] [--store] [--network=<network>]",
-			"  ur indexer rm [--scope=<scope>] [--network=<network>]",
+			"  ur indexer rm [--scope=<scope>] [--store] [--network=<network>]",
 			"  ur indexer ls [--network=<network>]",
 		}, "\n"),
 		summary: "designate this device as the network's or its member's indexer, or its store indexer, retire it, or list indexers",
@@ -225,6 +229,28 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	scope, err := urIndexerScope(options)
 	if err != nil {
 		return err
+	}
+	if urOptionBool(options, "rm") && urOptionBool(options, "--store") {
+		if scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+			return fmt.Errorf("--store is a network designation's: the store indexer holds the network's one store")
+		}
+		confirmed, err := confirmOnTty(cli, "stop sharing the network's storage, and keep it on this device alone? Nothing moves before you start the move")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			cli.printf("nothing changed\n")
+			return nil
+		}
+		reply := &sidecar.DaemonStorageReply{}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageDesignate, &sidecar.DaemonStorageDesignateParams{Network: network, Remove: true}, true, reply); err != nil {
+			return err
+		}
+		if reply.Refusal != nil {
+			return urStorageRefusalError(reply.Refusal)
+		}
+		cli.printf("the move waits for you: ur storage migrate shows what moves, what each other device keeps and loses, and starts it\n")
+		return nil
 	}
 	if urOptionBool(options, "rm") {
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("retire this device's %s indexer designation?", urIndexerScopeName(scope)))

@@ -88,6 +88,8 @@ type Sidecar struct {
 	headCheckStatuses sidecarHeadCheckStatuses
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
+	// What keeps the record's entries back, as its writer notes it (record_hold.go).
+	recordHolds recordHolds
 	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
 	// (storage_status.go, storage_limits.go, storage_state.go).
 	storage sidecarStorageDevice
@@ -116,6 +118,9 @@ type Sidecar struct {
 	// The full mirrors this device keeps by its designation (sidecar_mirrors.go), nil where no host binds them. Held as
 	// any, as search is.
 	mirrors atomic.Value
+	// The daily git-lfs prunes of the repos mounted on this device (sidecar_lfs_prunes.go), nil where no host binds them.
+	// Held as any, as search is.
+	lfsPrunes atomic.Value
 	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
 	fileFolders atomic.Value
 	// File editors are held on enrolled devices only.
@@ -382,6 +387,25 @@ type SidecarReaskedEffect interface {
 	SidecarEffect
 	// Whether the same action may be asked for again after a use of it that ended not_done.
 	AsksAgain() bool
+}
+
+// An effect whose yes rests on more than its action's bytes name. What that was when the card was made is kept beside
+// the request, and each use of the yes is held to it, also one by a later call of the same action or after a restart,
+// whose own effect has read what holds by then (DESIGN-COMPUTE §7.8).
+type SidecarRestingEffect interface {
+	SidecarEffect
+	// What a card made now would rest on.
+	RestsOn() []byte
+	// Holds the effect, before it runs, to what the card of the yes it spends rested on. Nil is a card that kept nothing.
+	HeldTo(rests []byte)
+}
+
+// What a card for effect made now rests on, nil for an effect that names nothing.
+func approvalRests(effect SidecarEffect) []byte {
+	if resting, ok := effect.(SidecarRestingEffect); ok {
+		return resting.RestsOn()
+	}
+	return nil
 }
 
 // The signed fields a run needs for the note on an immediate device
@@ -917,6 +941,8 @@ type SidecarStatus struct {
 	// The search index's share of the network's storage, shown apart from content (D-QUOTA-10), as this device last
 	// read it from its repos' index status (Sidecar.ReadIndexShare). nil: none read yet.
 	IndexShare *SidecarIndexShare
+	// What has kept this device's record entries from evs for HoldNoticeAfter or longer, the oldest first.
+	RecordHolds []RecordHold
 }
 
 // The search index's files across the repos one read covered (D-QUOTA-10; §11.14's status row). They count toward the

@@ -352,9 +352,13 @@ deposits    to T: coalesced for DepositInterval (5 min, the slower pace owner de
 spool       a locked daemon spools (§16.7) and signs at unlock, in capture order
 retry       a signed entry whose push outcome is unknown goes again with its header and sealed_body unchanged, never
             re-signed (D-MCP-10); only a rebuilt push's slot ids may differ (§16.8). Each failure doubles the wait, 1 s
-            to 5 min; a person's decision or cancel starts it over and holds it to 15 s until it is in evs. Until
-            then the device that took it still lists the request, as answered and not sent yet, and takes no second
-            decision
+            to 5 min; a person's request, decision or cancel starts it over and holds it to 15 s until it is in evs.
+            Until then no device shows the request, and one that took its answer still lists it, as answered and not
+            sent yet, and takes no second decision
+held        what has kept this device's entries from evs for 15 s, a push, a read of its own stream, the spool's
+            sealing or its author's vault that keeps failing, or the push loop standing at one step, is said in the
+            ordinary log with its reason and since when, again each hour while it lasts and once more as it ends, and
+            `ur status` shows it meanwhile; a reason is the error's words, no address's query among them
 restart     every writer first replays its journal, re-sending each entry whose push outcome it does not know; a direct
             writer then takes the higher of that head and its stream's newest entry of this chain; a depositor reads no
             log, so a device restored from an old backup forks its chain, which readers alarm on
@@ -1925,6 +1929,9 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	TeamRecordSearchableDays int           // 90 days (§16.8)
 	DepositInterval          time.Duration // 5 min (section 5.3)
 	AnswerRetryInterval      time.Duration // 15 s (section 5.3's retry row)
+	HoldNoticeAfter          time.Duration // 15 s (section 5.3's held row); zero says nothing
+	HoldNoticeInterval       time.Duration // 1 h (section 5.3's held row)
+	HoldReasonByteCount      int           // 240 of a hold's reason
 	DepositByteCount         int           // 1 MiB a deposit batch (section 5.4)
 	ReadBodyByteCount        int           // 1 MiB a reader holds whole; past it a body stays in a Blob (D-RECORD-17)
 	ReadBodyWholeByteCount   int           // 2 MiB a kind with no streamed caps check is read whole

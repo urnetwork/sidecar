@@ -1,13 +1,16 @@
 // K_P's signer on the computeservice hosts (DESIGN-COMPUTE §10.5, D-GAMMA-1; QD-1636): what signs a btauth/1 request
-// under a direct provider's spending hotkey, and nothing else. It signs two things:
+// under a provider's spending hotkey, and nothing else. It signs three things:
 //
 //	a direct call    the broker's authorization of one device's call: a method and target the policy pins (§6.6)
+//	a relayed call   what the TEE path sends Chutes for one sealed call (§6.6, §10.4): the instance list of a model the
+//	                 policy's Chutes line pins, and the post to that line's invoke route
 //	an account read  URnetwork's own question to the provider: engy's usage record of one nonce or body hash, SayGM's
-//	                 balance of K_P. A GET of a target built here, with no body. It spends nothing
+//	                 and Chutes' balance of K_P. A GET of a target built here, with no body. It spends nothing
 //
-// Both are to the receiver the newest verified policy pins, within NonceMaxSkew of the clock, each held to its own rate
-// so neither starves the other. SignAccountRead takes the second alone, for the route compute_direct_settle asks by.
-// Chutes' relayed TEE calls are neither: the policy pins it no direct line, so they are refused here.
+// A direct provider's are to the receiver the newest verified policy pins. The policy gives Chutes no direct line, so
+// its receiver is the reviewed service_hotkey of compute_gamma.yml. Each is within NonceMaxSkew of the clock, and calls
+// and reads are held to rates of their own, so neither starves the other. SignAccountRead takes the third alone, for the
+// route compute_direct_settle asks by.
 //
 // btauth/1 is the providers' own protocol, and its schemes are classical (Sr25519, Ed25519): §2.6's row for outside
 // providers' keys. The key itself is the host's (server/computehost), which gives this only what signs.
@@ -40,9 +43,9 @@ const (
 // GammaSignerSettings bounds what each provider's K_P signs in one process. The rates are generous for honest use and
 // bound a broker that is not: what a leaked signature may cost stays the prepaid credit (§10.5).
 type GammaSignerSettings struct {
-	// The most direct calls, and apart from them the most account reads, signed for one provider in a RateWindow: 6,000
-	// each. The broker answers capacity past the first. compute_direct_settle asks one call after another, so its reads
-	// stay far below the second.
+	// The most calls, and apart from them the most account reads, signed for one provider in a RateWindow: 6,000 each. The
+	// broker answers capacity past the first, of which one relayed call takes two, its instance list and its invoke.
+	// compute_direct_settle asks one call after another, so its reads stay far below the second.
 	MaxSignatures int
 	MaxReads      int
 	RateWindow    time.Duration
@@ -148,6 +151,8 @@ type gammaBtauthProvider struct {
 	binding GammaBtauthBinding
 	netuid  uint32
 	sender  string
+	// compute_gamma.yml's service_hotkey, a relayed call's receiver
+	service string
 
 	calls gammaBtauthRate
 	reads gammaBtauthRate
@@ -161,7 +166,7 @@ type gammaBtauthRate struct {
 	lastAttempt time.Time
 }
 
-// NewGammaHotkeySigner binds each backend to K_P in compute_gamma.yml. The direct providers support Sr25519 and
+// NewGammaHotkeySigner binds each backend to K_P in compute_gamma.yml. The providers support Sr25519 and
 // Ed25519, with one explicit positive signing cap per provider. A provider with no binding cannot sign.
 func NewGammaHotkeySigner(args GammaHotkeySignerArgs) (*GammaHotkeySigner, error) {
 	if args.TreasuryConfig == nil || args.Policy == nil || args.Clock == nil ||
@@ -187,6 +192,7 @@ func NewGammaHotkeySigner(args GammaHotkeySignerArgs) (*GammaHotkeySigner, error
 			binding: binding,
 			netuid:  triple.Netuid,
 			sender:  binding.PublicKey.Ss58(),
+			service: triple.ServiceHotkey.Ss58(),
 		}
 	}
 	return signer, nil
@@ -210,8 +216,8 @@ func (self *GammaHotkeySigner) SignBtauth(ctx context.Context, provider ComputeP
 	return self.sign(ctx, provider, message, false)
 }
 
-// SignAccountRead signs as SignBtauth does, but an account read alone: a direct call is refused by policy, so what
-// reaches the signer only through this can start no paid call.
+// SignAccountRead signs as SignBtauth does, but an account read alone: a direct or relayed call is refused by policy, so
+// what reaches the signer only through this can start no paid call.
 func (self *GammaHotkeySigner) SignAccountRead(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
 	return self.sign(ctx, provider, message, true)
 }
@@ -320,11 +326,15 @@ type gammaBtauthRequest struct {
 }
 
 // Whether request is one of the reads provider's adapter signs under sender's account (provider_engy.go,
-// provider_saygm.go): a GET with no body, whose target is exactly the one the adapter would build.
+// provider_saygm.go, chutes_gamma.go): a GET with no body, whose target is exactly the one the adapter would build.
 func gammaAccountRead(provider ComputeProviderId, request gammaBtauthRequest, sender string) bool {
 	emptySha256 := sha256.Sum256(nil)
 	if request.method != http.MethodGet || !bytes.Equal(request.bodySha256, emptySha256[:]) {
 		return false
+	}
+	if provider == ComputeProviderIdChutes {
+		// it reads the balance of whoever signs
+		return request.target == computeChutesGammaBalancePath
 	}
 	path, query, found := strings.Cut(request.target, "?")
 	if !found {
@@ -370,7 +380,35 @@ func (self *gammaBtauthProvider) parse(message []byte) (gammaBtauthRequest, bool
 	}, true
 }
 
+// Whether request is one the TEE path sends for a sealed call (broker_chutes.go): a GET, with no body, of the instance
+// list of a model line pins, or a POST to line's invoke route, whose body is sealed to the instance and says nothing here.
+func gammaRelayedCall(line *sidecar.ComputePolicyProvider, request gammaBtauthRequest) bool {
+	emptySha256 := sha256.Sum256(nil)
+	return slices.ContainsFunc(line.Models, func(model *sidecar.ComputePolicyModel) bool {
+		if model == nil {
+			return false
+		}
+		route, ok := computeTeeRouteOf(line, model.ProviderModelId)
+		switch {
+		case !ok:
+			return false
+		case request.method == http.MethodGet:
+			return request.target == route.instances.Path && bytes.Equal(request.bodySha256, emptySha256[:])
+		default:
+			return request.method == http.MethodPost && request.target == route.invoke.Path
+		}
+	})
+}
+
 func (self *gammaBtauthProvider) allows(policy *sidecar.ComputePolicy, provider ComputeProviderId, request gammaBtauthRequest, read bool) bool {
+	if provider == ComputeProviderIdChutes {
+		if self.netuid != computeChutesNetuid || request.receiver != self.service {
+			return false
+		}
+		// what stands at Chutes is read after the policy drops it too: neither the receiver nor the target is the policy's
+		line := policy.Provider(string(provider))
+		return read || line != nil && gammaRelayedCall(line, request)
+	}
 	direct := policy.DirectProvider(string(provider))
 	if direct == nil || direct.Netuid != self.netuid || direct.ApiHost == "" || direct.ReceiverHotkey != request.receiver {
 		return false

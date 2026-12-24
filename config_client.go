@@ -346,6 +346,10 @@ type ConfigClient struct {
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
+	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow read
+	// the log to its end past it: Fork answers it, so nothing acts on the old state, while the follows go on to that
+	// base, where the log itself holds again and upgrade_required is raised
+	keptHold atomic.Pointer[ConfigForkError]
 	// the Genesis this client trusts, once a start or the store read it: whose config repo a joining device's key client
 	// is asked about
 	genesis atomic.Pointer[bridge.Genesis]
@@ -486,7 +490,8 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
-	// then api where the projection reader is api. authlog/ seals none: a restart finds them again the same way
+	// then the projection reader's own look-up, api's or the holder's of a Community network's log. authlog/ keeps the
+	// signers' of the entries it keeps, so a restart judges those with no look-up; it finds the others the same way
 	if logSettings.SigningKeys == nil {
 		copied := *logSettings
 		var api SigningKeyFetcher
@@ -601,8 +606,8 @@ func (self *ConfigClient) UnconfirmedPin() *bridge.AuthPin {
 // The fork that stopped the log, nil while it follows: a joining device's rows-only log forks it as the confirmed log
 // does, since what a rows-only verifier refuses as a fork every full reader refuses too, and so does a fork a start met,
 // which no log holds (QD-1209). A hold answers here as a fork does, and so does a re-derivation's wait while it lasts
-// (§16.6), so every path that acts on the log stops for both. Safe for concurrent use: each log's fork is read under
-// that log's lock.
+// (§16.6), so every path that acts on the log stops for both, and so does the hold a restart kept until the follows
+// meet its base again. Safe for concurrent use: each log's fork is read under that log's lock.
 func (self *ConfigClient) Fork() *ConfigForkError {
 	for _, log := range []*ConfigLog{self.configLog.Load(), self.unconfirmed.Load()} {
 		if log == nil {
@@ -612,11 +617,14 @@ func (self *ConfigClient) Fork() *ConfigForkError {
 			return fork
 		}
 	}
-	return self.startFork.Load()
+	if fork := self.startFork.Load(); fork != nil {
+		return fork
+	}
+	return self.keptHold.Load()
 }
 
-// The stop the follows apply nothing past: a log's fork or hold, or the one a start met; never a re-derivation's wait,
-// through which the log follows on to the base that ends it. Safe for concurrent use.
+// The stop the follows apply nothing past: a log's fork or hold, or the one a start met; never a re-derivation's wait
+// or the hold a restart kept, through which the log follows on to the base that ends either. Safe for concurrent use.
 func (self *ConfigClient) stop() *ConfigForkError {
 	for _, log := range []*ConfigLog{self.configLog.Load(), self.unconfirmed.Load()} {
 		if log == nil {
@@ -871,6 +879,10 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 	defer self.noteStopped()
 	if fork := self.stop(); fork != nil {
 		self.uncover()
+		if self.saveDue {
+			// the write that kept the stop's hold failed: a restart without it would act on the state below
+			self.saveDue = self.save(nil, 0) != nil
+		}
 		return fork
 	}
 	self.takeNextStore()
@@ -945,7 +957,7 @@ func (self *ConfigClient) followAhead(ctx context.Context) error {
 	})
 	if log := self.ahead; log != nil {
 		if fork := log.Fork(); fork != nil {
-			self.startFork.CompareAndSwap(nil, fork)
+			self.noteStartFork(fork)
 		}
 	}
 	return err
@@ -981,6 +993,8 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.checkRollback(last.Tip)
+			// read to its end with no hold: the base the kept one names is none of this log's now
+			self.keptHold.Store(nil)
 			self.cover(last)
 			self.rejudgeBridgeBodies()
 			return nil
@@ -1660,7 +1674,15 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 // the follower, under followLock.
 func (self *ConfigClient) holdStartFork(err error, page *ConfigProjection) {
 	if fork := page.startFork(err); fork != nil {
-		self.startFork.CompareAndSwap(nil, fork)
+		self.noteStartFork(fork)
+	}
+}
+
+// Stops this client at a fork or a hold no followed log carries, the first only. A hold is kept beside the log this
+// device stood on, as a held log's own is with the run that met it (save). Under followLock.
+func (self *ConfigClient) noteStartFork(fork *ConfigForkError) {
+	if self.startFork.CompareAndSwap(nil, fork) && fork.lacksFeatures() && self.configLog.Load() != nil {
+		self.saveDue = self.save(nil, 0) != nil
 	}
 }
 

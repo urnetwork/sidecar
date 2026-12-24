@@ -82,6 +82,44 @@ func TestRemoteSearchExpiresAfterItsCachedLegFinishes(t *testing.T) {
 	}
 }
 
+// §11.14's auth row: an indexer whose Hello lacks bit 0 raises one alarm and is dropped while that Hello stands; when it
+// was updated, its next Hello shows the bit and it is asked again, with no change of its admission. One that still lacks
+// it is dropped again, unalarmed.
+func TestAnIndexerWithoutBitZeroIsAskedAgainOnceUpdated(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	nas := team.danaNas.sidecarId
+	fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5, testSearchRemoteDocs("vault ", 900, 800)...)
+	state := team.net.log.State()
+	usable := func() bool {
+		return fixture.client.usable(state, nas, team.danaVault, map[Id]bool{}, fixture.clock.Now().Add(time.Hour))
+	}
+	lacks := func(when string) {
+		t.Helper()
+		// no Hello stands at the plan: the leg's own shows that the bit is missing
+		fixture.transport.show(nas, false, false)
+		fixture.transport.lacksNext(nas)
+		if page := testSearchRemoteNext(t, fixture.search(t, team.danaVault)); page.progress.Remote == SearchRemoteStateAnswered {
+			t.Fatalf("%s: an indexer without bit 0 answered", when)
+		}
+		if usable() {
+			t.Fatalf("%s: an indexer without bit 0 is asked again under the same Hello", when)
+		}
+		if alarms := fixture.alarms(SidecarEventHeadAlarm); len(alarms) != 1 || alarms[0].HeadAlarm != SidecarHeadAlarmUnverified {
+			t.Fatalf("%s: the alarms %+v", when, alarms)
+		}
+	}
+	lacks("at first")
+	fixture.clock.advance(time.Hour)
+	lacks("restarted without an update")
+	fixture.clock.advance(time.Hour)
+	fixture.transport.show(nas, true, true)
+	page := testSearchRemoteNext(t, fixture.search(t, team.danaVault))
+	if page.progress.Remote != SearchRemoteStateAnswered || len(page.hits) != 2 {
+		t.Fatalf("the updated indexer: remote %q, %d hits", page.progress.Remote, len(page.hits))
+	}
+}
+
 // QD-707: the first two own indexers are asked at once, with no pair kept warm or named before (owner decision 609),
 // both requests built from one reading and sent before either reply comes, and the first page 0 to serve the vault
 // wins it.

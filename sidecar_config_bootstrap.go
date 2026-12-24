@@ -29,10 +29,16 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const sidecarFirstConfigDraftName = "first_config_draft"
+const (
+	sidecarFirstConfigDraftName = "first_config_draft"
+	// The draft of an island this device begins of its own (storage_leave.go).
+	sidecarOwnIslandDraftName = "own_island_draft"
+)
 
 // Each owner's candidate stays private to its sidecar. Its first push includes randomized sealed payload bytes.
 type sidecarFirstConfigDraft struct {
+	// the secret it is kept as
+	name          string
 	RepoId        Id
 	OwnerMemberId Id
 	SidecarId     Id
@@ -104,7 +110,7 @@ func (self *sidecarFirstConfigDraft) keep(secrets SidecarSecrets) error {
 	if err != nil {
 		return err
 	}
-	return secrets.Put(sidecarFirstConfigDraftName, record)
+	return secrets.Put(self.name, record)
 }
 
 // Completes an existing winning draft's repo and first head even if a prior process published base 1.
@@ -114,9 +120,13 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	identity := source.identity
 	networkId := identity.NetworkId
 	secrets := source.secrets
-	clearDraft := func() error { return secrets.Delete(sidecarFirstConfigDraftName) }
-	draft := &sidecarFirstConfigDraft{}
-	record, err := secrets.Get(sidecarFirstConfigDraftName)
+	draftName := sidecarFirstConfigDraftName
+	if source.keepAnchor != nil {
+		draftName = sidecarOwnIslandDraftName
+	}
+	clearDraft := func() error { return secrets.Delete(draftName) }
+	draft := &sidecarFirstConfigDraft{name: draftName}
+	record, err := secrets.Get(draftName)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(record, draft); err != nil || draft.RepoId == (Id{}) ||
@@ -169,7 +179,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 		if err != nil || memberId == (Id{}) {
 			return errors.New("no owner membership is available for the first configuration")
 		}
-		draft = &sidecarFirstConfigDraft{RepoId: NewEvsRepoId(), OwnerMemberId: memberId, Team: team,
+		draft = &sidecarFirstConfigDraft{name: draftName, RepoId: NewEvsRepoId(), OwnerMemberId: memberId, Team: team,
 			SidecarId: identity.SidecarId, TimeMillis: self.clock.Now().UnixMilli()}
 		if err := draft.keep(secrets); err != nil {
 			return err
@@ -276,6 +286,11 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	if err != nil {
 		return fmt.Errorf("the first configuration is pending: %w", err)
 	}
+	if source.keepAnchor != nil && !result.Won {
+		// no other device writes to a store in this device's own directory
+		return ErrSidecarAnchorMismatch
+	}
+	source.head = result.Pin
 	return self.trustFirstUseGenesis(source, result.SignedGenesis, clearDraft)
 }
 

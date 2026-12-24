@@ -445,7 +445,7 @@ func harnessPageCode(err error) string {
 		return harnessPageCodeInvalid
 	case errors.Is(err, ErrHarnessPageClosed), errors.Is(err, ErrHarnessSkillUnavailable), errors.Is(err, ErrHarnessJournalUnavailable),
 		errors.Is(err, ErrComputeComponentUnavailable), errors.Is(err, ErrSessionContinueLive), errors.Is(err, ErrSessionContinueUnheld),
-		errors.Is(err, ErrInferPickRequired):
+		errors.Is(err, ErrInferPickRequired), errors.Is(err, ErrEvsFirstKeyWaits):
 		return harnessPageCodeUnavailable
 	case errors.Is(err, ErrSessionContinueRefused):
 		return harnessPageCodeUnverified

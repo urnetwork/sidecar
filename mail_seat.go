@@ -8,8 +8,11 @@
 //
 //	waits for   the component's first binding, then the key of mailcfg and, for an act that writes the mailbox too, the
 //	            mailbox's. The key's taking, the log and the binding each wake it; nothing polls
-//	ends        when the keys are here, at SeatTimeout, or with ctx. It refuses nothing itself: the act then answers for
+//	ends        when the keys are here, at SeatTimeout, or with ctx. At SeatTimeout with no binding it refuses the act,
+//	            ErrMailUnbound with the words for a person. For a key it refuses nothing itself: the act then answers for
 //	            what it still lacks, ErrMailConfigUnseated where that is mailcfg's key (syncedConfig)
+//	before      the act asks where the member's mail is served (remoteFor): a client with no binding answers that it is
+//	            served here, and an act that waited only after would go on here on a device paired with the receiver
 //	never for   a repo policy does not let this device read, whose key is not coming, mail that another device serves
 //	            (mail_remote.go), or a closed client
 //	who asks    the acts a person or an agent asks for. The component's own passes and the lists an app keeps on screen
@@ -19,6 +22,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -34,18 +38,7 @@ const (
 	mailSeatMailbox
 )
 
-// A key client that says when it next takes a generation of a repo, as GkmConfigJoiner does.
-type mailSeatKeys interface {
-	RepoKeyHeld(repoId Id) (bool, <-chan struct{})
-}
-
-// Whether a key client's error is one a device just enrolled outgrows: the key, the log entry it waits for or the repo's
-// row is still on its way.
-func mailKeyOnItsWay(err error) bool {
-	return errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrGkmUnavailable) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmNoRepo)
-}
-
-// Waits for what seat names, as the file header says. Its only error is ctx's.
+// Waits for what seat names, as the file header says. Its errors are ctx's and ErrMailUnbound at SeatTimeout.
 func (self *MailClient) awaitSeat(ctx context.Context, seat mailSeat) error {
 	if self.settings.SeatTimeout <= 0 {
 		return nil
@@ -71,6 +64,9 @@ func (self *MailClient) awaitSeat(ctx context.Context, seat mailSeat) error {
 		case <-configMoved:
 		case <-taken:
 		case <-timeout:
+			if _, _, _, err := self.state(); errors.Is(err, ErrMailUnbound) {
+				return fmt.Errorf("mail is still being set up on this device, try again in a moment: %w", err)
+			}
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
@@ -105,7 +101,7 @@ func (self *MailClient) seatMissing(ctx context.Context, seat mailSeat) (bool, <
 		}
 	}
 	for _, repoId := range repoIds {
-		if _, err := binding.Gkm.CurrentRepoKey(ctx, repoId); !mailKeyOnItsWay(err) {
+		if _, err := binding.Gkm.CurrentRepoKey(ctx, repoId); !gkmKeyOnItsWay(err) {
 			continue
 		}
 		if !state.EvsAccess(AclSidecarSubject(self.sidecarId), repoId, AclTokenAudienceEvs, self.clock.Now()).Rights.Has(AclEvsRead) {
@@ -114,12 +110,12 @@ func (self *MailClient) seatMissing(ctx context.Context, seat mailSeat) (bool, <
 		if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 			return false, nil
 		}
-		keys, ok := binding.Gkm.(mailSeatKeys)
+		keys, ok := binding.Gkm.(gkmRepoKeyHolder)
 		if !ok {
 			return true, nil
 		}
 		_, taken := keys.RepoKeyHeld(repoId)
-		if _, err := binding.Gkm.CurrentRepoKey(ctx, repoId); mailKeyOnItsWay(err) {
+		if _, err := binding.Gkm.CurrentRepoKey(ctx, repoId); gkmKeyOnItsWay(err) {
 			return true, taken
 		}
 	}

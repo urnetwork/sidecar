@@ -181,17 +181,25 @@ type urAclResolution struct {
 	MemberUnknown bool     `json:"member_unknown,omitempty"`
 }
 
+// An ssh rule that lets nobody into the enclaves it names, as its check cannot be made yet.
+type urAclEnclaveCheck struct {
+	Dst   []string `json:"dst"`
+	Users []string `json:"users"`
+	Check string   `json:"check"`
+}
+
 // A save's preview, as acl.push.plan answers it.
 type urAclPlanReply struct {
-	NeedMembers  []string             `json:"need_members,omitempty"`
-	PreviewOnly  bool                 `json:"preview_only,omitempty"`
-	Digest       string               `json:"digest"`
-	Tests        *urAclTestReply      `json:"tests"`
-	Readers      []*urAclReaderChange `json:"readers,omitempty"`
-	Unseated     []*urAclUnseated     `json:"unseated,omitempty"`
-	Resolutions  []*urAclResolution   `json:"resolutions,omitempty"`
-	RulesAdded   []string             `json:"rules_added,omitempty"`
-	RulesRemoved []string             `json:"rules_removed,omitempty"`
+	NeedMembers   []string             `json:"need_members,omitempty"`
+	PreviewOnly   bool                 `json:"preview_only,omitempty"`
+	Digest        string               `json:"digest"`
+	Tests         *urAclTestReply      `json:"tests"`
+	Readers       []*urAclReaderChange `json:"readers,omitempty"`
+	Unseated      []*urAclUnseated     `json:"unseated,omitempty"`
+	EnclaveChecks []*urAclEnclaveCheck `json:"enclave_checks,omitempty"`
+	Resolutions   []*urAclResolution   `json:"resolutions,omitempty"`
+	RulesAdded    []string             `json:"rules_added,omitempty"`
+	RulesRemoved  []string             `json:"rules_removed,omitempty"`
 }
 
 // Ids as text.
@@ -211,6 +219,9 @@ func urAclPlanReplyOf(plan *sidecar.AclSavePlan) *urAclPlanReply {
 	}
 	for _, unseated := range preview.Unseated {
 		reply.Unseated = append(reply.Unseated, &urAclUnseated{RepoId: unseated.RepoId.String(), ReaderCount: unseated.ReaderCount, SidecarIds: urAclIds(unseated.SidecarIds)})
+	}
+	for _, check := range preview.EnclaveChecks {
+		reply.EnclaveChecks = append(reply.EnclaveChecks, &urAclEnclaveCheck{Dst: check.Dst, Users: check.Users, Check: check.Check.String()})
 	}
 	for _, resolution := range preview.Resolutions {
 		row := &urAclResolution{Kind: resolution.Kind, Text: resolution.Text, Id: resolution.Id.String(), SidecarIds: urAclIds(resolution.SidecarIds), MemberUnknown: resolution.MemberUnknown}
@@ -446,6 +457,10 @@ func (self *urCli) printAclPlan(reply *urAclPlanReply) {
 	}
 	for _, unseated := range reply.Unseated {
 		self.printf("%s cannot seat %d of its %d reading devices, which wait keyless (§8.12)\n", unseated.RepoId, len(unseated.SidecarIds), unseated.ReaderCount)
+	}
+	for _, check := range reply.EnclaveChecks {
+		self.printf("the ssh rule to %s as %s with \"check\": \"%s\" lets nobody into an enclave yet, as this release cannot make that check; leave check out to let them in\n",
+			strings.Join(check.Dst, ", "), strings.Join(check.Users, ", "), check.Check)
 	}
 	for _, resolution := range reply.Resolutions {
 		switch {

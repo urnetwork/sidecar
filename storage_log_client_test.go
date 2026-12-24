@@ -8,6 +8,8 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net/http"
@@ -16,7 +18,11 @@ import (
 	"sync"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -274,4 +280,122 @@ func TestStorageLogClientPostsAReseedWithNoCredential(t *testing.T) {
 		t.Fatalf("the restored log did not continue past the run: %v %v", pin, err)
 	}
 	storageLogClientTestNoCredential(t, transport, 4)
+}
+
+// A look-up out of reach, as a holder that is offline.
+type testSequencerKeysUnreachable struct{}
+
+func (self testSequencerKeysUnreachable) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return nil, sidecar.ErrStorageStoreUnreachable
+}
+
+// A Community network's reader that starts at a base, as an app opened again does, holds a device's row and only the
+// hash of its key (HOME-10): the holder of the log answers the key by its hash, over the store's own stream, and the
+// reader takes the device's statement. While the holder is out of reach the reader gives no verdict: it stays at the
+// base, forks from nobody and takes the entry at a later try. A reader with nowhere to ask refuses the signer.
+func TestStorageLogAnswersTheKeysRowsNameByHash(t *testing.T) {
+	ctx := t.Context()
+	cluster, err := sidecartest.NewFakeBlobs(sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), nil, nil, nil).FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := sidecartest.NewConfigLogSuiteWorld(ctx, cluster)
+	id := world.NetworkId()
+	core := sidecartest.NewConfigLogFixtureSequencer(world.Clock(), cluster, &sidecartest.ConfigLogMemoryControl{}, nil)
+	sequencer := sidecartest.ConfigSequencerAdmission{Core: core}
+	if err := world.Start(sequencer); err != nil {
+		t.Fatal(err)
+	}
+	deviceKey, deviceId := bridge.TestSigningKey("rows keys from a holder"), sidecar.NewId()
+	pin, err := core.AppendStatement(ctx, id, world.SignAsOwner(bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
+		Header: world.Header(), NetworkId: id.Bytes(), SidecarId: deviceId.Bytes(),
+		IdentityPublicKey: deviceKey.PublicKey(), IdentityAlg: "mldsa65-ed25519", MemberId: world.OwnerMemberId().Bytes(),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.SetTip(pin)
+	state, err := core.State(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := proto.MarshalOptions{Deterministic: true}.Marshal(state.Rows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := world.PostFold(sequencer, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pin, err = core.AppendStatement(ctx, id, testSequencerKeysRepoCreate(t, world, deviceId, deviceKey)); err != nil {
+		t.Fatal(err)
+	}
+
+	transport := &storageLogClientTestTransport{routes: sidecar.NewConfigLogRoutes(core, id, nil), peer: &sidecar.StoragePeer{
+		NetworkId: id, ClientId: sidecar.NewId(), SidecarId: deviceId, IdentityPublicKey: deviceKey.PublicKey(), Class: sidecar.StoragePeerAdmitted,
+	}}
+	client := sidecar.NewStorageLogClient(sidecar.StorageServiceUrl, transport, nil)
+	keyHash := bridge.SigningKeyHash(deviceKey.PublicKey())
+	if publicKey, err := client.GetSigningKey(ctx, keyHash); err != nil || !bytes.Equal(publicKey, deviceKey.PublicKey()) {
+		t.Fatalf("the holder's answer for a key its log admitted: %d bytes, %v", len(publicKey), err)
+	}
+	unknown := bridge.SigningKeyHash(bridge.TestSigningKey("a key of no network").PublicKey())
+	if _, err := client.GetSigningKey(ctx, unknown); !errors.Is(err, sidecar.ErrSigningKeyUnknown) {
+		t.Errorf("a key the log never named: %v", err)
+	}
+	transport.peer.NetworkId = sidecar.NewId()
+	if _, err := client.GetSigningKey(ctx, keyHash); err == nil || errors.Is(err, sidecar.ErrSigningKeyUnknown) {
+		t.Errorf("another network's client asked: %v", err)
+	}
+	transport.peer.NetworkId = id
+
+	projection, err := client.ReadConfigProjection(ctx, base.GetVersion()-1)
+	if err != nil || len(projection.Entries) != 2 {
+		t.Fatalf("the base and the entry after it: %v, %v", projection, err)
+	}
+	reader := func(api sidecar.SigningKeyFetcher) *sidecar.ConfigLog {
+		t.Helper()
+		settings := sidecar.DefaultConfigLogSettings()
+		settings.Log = sidecar.NewNoopLogger()
+		if settings.SigningKeys, err = sidecar.NewSigningKeyStore(&sidecar.SigningKeyStoreArgs{Api: api}); err != nil {
+			t.Fatal(err)
+		}
+		log, err := sidecar.RestoreConfigLogRowsOnly(settings, &sidecar.ConfigRetained{
+			SignedGenesis: world.SignedGenesis(), Entries: projection.Entries[:1], Rows: map[[sha256.Size]byte][]byte{sha256.Sum256(rows): rows},
+		}, nil, nil)
+		if err != nil {
+			t.Fatalf("a start at the base: %v", err)
+		}
+		return log
+	}
+
+	if verdict, err := reader(client).Apply(projection.Entries[1], nil); err != nil || !verdict.Accepted() || verdict.Pin.GetVersion() != pin.GetVersion() {
+		t.Errorf("the device's statement with its key asked of the holder: %+v, %v", verdict, err)
+	}
+
+	away := &testSequencerKeysAway{next: testSequencerKeysUnreachable{}}
+	waiting := reader(away)
+	if _, err := waiting.Apply(projection.Entries[1], nil); !errors.Is(err, sidecar.ErrConfigSignerKeyWaits) || errors.Is(err, sidecar.ErrConfigRefused) {
+		t.Errorf("the device's statement while the holder is out of reach: %v", err)
+	}
+	if fork := waiting.Fork(); fork != nil || waiting.Pin().GetVersion() != base.GetVersion() {
+		t.Errorf("the reader that waits for a key stands at %d, not the base's %d: %v", waiting.Pin().GetVersion(), base.GetVersion(), fork)
+	}
+	away.next = client
+	if verdict, err := waiting.Apply(projection.Entries[1], nil); err != nil || !verdict.Accepted() {
+		t.Errorf("the same entry once the holder answers: %+v, %v", verdict, err)
+	}
+
+	if verdict, err := reader(nil).Apply(projection.Entries[1], nil); err != nil || !errors.Is(verdict.Refusal, sidecar.ErrConfigSigner) {
+		t.Errorf("a reader with nowhere to ask for the key: %+v, %v", verdict, err)
+	}
+}
+
+// A look-up that goes to next.
+type testSequencerKeysAway struct {
+	next sidecar.SigningKeyFetcher
+}
+
+func (self *testSequencerKeysAway) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.next.GetSigningKey(ctx, keyHash)
 }

@@ -442,6 +442,10 @@ type storageFirstUse struct {
 	handle   *StorageStoreHandle
 	identity *SidecarIdentity
 	secrets  SidecarSecrets
+	// For an island this device begins of its own (storage_leave.go), nil for a first use at enrollment: keeps the anchor
+	// of its Genesis, whose first head the bootstrap leaves in head, and the enrollment's own stays the first store's.
+	keepAnchor func(genesisSha256 []byte, head *bridge.AuthPin) error
+	head       *bridge.AuthPin
 }
 
 // Binds the check to the original enrollment's keychain before issuing the network read.
@@ -489,6 +493,15 @@ func (self *Sidecar) trustFirstUseAtStore(source *storageFirstUse, genesisSha256
 	if len(selected.GenesisSha256) != 0 && !bytes.Equal(selected.GenesisSha256, genesisSha256) {
 		return ErrSidecarAnchorMismatch
 	}
+	if source.keepAnchor != nil {
+		if selected.Mode != StorageModeIsland {
+			return ErrStorageMoveUnnamed
+		}
+		// before the store in use says so, so a start that finds the Genesis finds its anchor
+		if err := source.keepAnchor(genesisSha256, source.head); err != nil {
+			return err
+		}
+	}
 	if selected.Mode == StorageModeIsland && len(selected.GenesisSha256) == 0 {
 		if _, _, err := tracker.moveWithNotifyLock(&current, genesisSha256, storageSwitchGenesis, known); err != nil {
 			return err
@@ -498,6 +511,9 @@ func (self *Sidecar) trustFirstUseAtStore(source *storageFirstUse, genesisSha256
 		if err := clearDraft(); err != nil {
 			return err
 		}
+	}
+	if source.keepAnchor != nil {
+		return nil
 	}
 	return trustFirstUseInSecrets(source.secrets, genesisSha256)
 }
@@ -629,10 +645,10 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 		self.stateLock.Unlock()
 		return previous.clone(), false, ErrStorageMoveUnnamed
 	}
-	// Current can come back to the sealed network store after startup resolves its holder.
-	// That refresh has no new Genesis and must keep the selected store's verified digest.
+	// Current can come back to the sealed network store, or to this device's island, after startup resolves its holder.
+	// That refresh has no new Genesis and must keep the selected store's verified digest, which names its directory.
 	if initialized && reason == storageSwitchRefresh && genesisSha256 == nil &&
-		previous.Mode == StorageModeNetwork && nextCurrent.Mode == StorageModeNetwork &&
+		previous.Mode == nextCurrent.Mode && (previous.Mode == StorageModeNetwork || previous.Mode == StorageModeIsland) &&
 		storageSameStore(previous, nextCurrent) && len(nextCurrent.GenesisSha256) == 0 &&
 		len(previous.GenesisSha256) == sha256.Size {
 		nextGenesis = bytes.Clone(previous.GenesisSha256)
@@ -667,6 +683,11 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 	if sidecar != nil && (keepSelection || wasMoving != moving) {
 		err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
 			if keepSelection {
+				// the island this device begins has its Genesis: its directory goes by it from here on (storage_leave.go)
+				if begun := record.ownStoreBegun(); begun != nil && inUse.Mode == StorageModeIsland &&
+					storageSameStore(previous, inUse) && len(previous.GenesisSha256) == 0 && len(kept.GenesisSha256) == sha256.Size {
+					begun.GenesisSha256 = bytes.Clone(kept.GenesisSha256)
+				}
 				record.StoreInUse = &kept
 			}
 			record.StoreMoveOpen = moving

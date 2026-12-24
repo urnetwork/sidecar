@@ -2106,6 +2106,42 @@ func TestStorageJoinMismatchDeclines(t *testing.T) {
 	}
 }
 
+// A store listed as serving whose holder does not answer, its listener coming up again, is asked again in the rhythm in
+// which the holder tries to listen and is found then; one whose log refuses this device is asked at the list's own interval.
+func TestStorageJoinAsksAStoreThatDidNotAnswerAgainSoon(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining phone", world.net.ownerMemberId)
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	_, bounds := device.sidecar.storageJoinSettings()
+	asked := func() time.Duration {
+		device.sidecar.storageJoin().signal(true)
+		return device.sidecar.storageJoinPass(t.Context())
+	}
+
+	for _, want := range []time.Duration{bounds.ListenRetryInterval, 2 * bounds.ListenRetryInterval} {
+		if wait := asked(); wait != want {
+			t.Fatalf("a store that did not answer is asked again in %v, not %v", wait, want)
+		}
+		if status := device.sidecar.StoreJoinStatus(); status.Stage != StorageJoinOffline || len(status.Candidates) != 1 || status.Candidates[0].Verified {
+			t.Fatalf("a store that did not answer: %+v", status)
+		}
+	}
+	device.holders.serve(world.holder.sidecarId, world.store)
+	asked()
+	if status := device.sidecar.StoreJoinStatus(); status.Offline || len(status.Candidates) != 1 || !status.Candidates[0].Verified {
+		t.Fatalf("the store once it answers: %+v", status)
+	}
+
+	forged := newStorageJoinTestNet(t, "joined network", "forger")
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(forged)))
+	if wait := asked(); wait != bounds.ListenersListInterval {
+		t.Fatalf("a store that was refused is asked again in %v", wait)
+	}
+}
+
 // FS-129: no store indexer offline joins nothing: no entry, an entry marked island, none live, a store_genesis the
 // served Signed Genesis does not match, a log that designates another holder, a holder whose listed key the log does
 // not admit, and a list that fails each show the indexer offline.

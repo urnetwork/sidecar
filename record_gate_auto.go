@@ -223,7 +223,7 @@ func (self *ApprovalRouter) findOrRecord(ctx context.Context, action *SidecarAct
 	if err != nil {
 		return nil, false, err
 	}
-	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes}); err != nil {
+	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes, Rests: approvalRests(action.Effect)}); err != nil {
 		return nil, false, err
 	}
 	self.inbox.index(newApprovalIndexed(request, nil))

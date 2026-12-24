@@ -52,6 +52,10 @@ var (
 	ErrConfigReplay = fmt.Errorf("%w: replay", ErrConfigRefused)
 	// The signer is no one this state knows, or the signature does not verify.
 	ErrConfigSigner = fmt.Errorf("%w: signer", ErrConfigRefused)
+	// The state admits the signer, its row holding its key's hash (D-TEAM-44), and where this reader asks for the key
+	// itself did not answer. It is no refusal: another reader holds the key and judges the entry, so a verdict here would
+	// set the two apart.
+	ErrConfigSignerKeyWaits = errors.New("config signer's key not found yet")
 	// The signer lacks the role the type's rule asks, or the signers lack authority (§7.9's authority row).
 	ErrConfigAuthority = fmt.Errorf("%w: authority", ErrConfigRefused)
 	// The body breaks its type's rule.
@@ -116,6 +120,11 @@ func (self *ConfigForkError) Unwrap() error {
 // update rows): neither raises a fork alarm.
 func (self *ConfigForkError) Held() bool {
 	return self != nil && (self.UpgradeRequired != 0 || self.Rederiving)
+}
+
+// Whether the stop is a hold at a base that turns on features this release lacks, not a re-derivation's wait or a fork.
+func (self *ConfigForkError) lacksFeatures() bool {
+	return self != nil && self.UpgradeRequired != 0 && !self.Rederiving
 }
 
 // What one entry came to at its position.
@@ -633,6 +642,10 @@ func (self *ConfigLog) applyEntry(entry *bridge.AuthEntry, entryBytes []byte, ro
 			N: entry.GetN(), RemoteChain: chain, Entry: bytes.Clone(entryBytes), Reason: fmt.Sprintf("kind %d", entry.GetKind()),
 		})
 	}
+	if errors.Is(kept.verdict.Refusal, ErrConfigSignerKeyWaits) {
+		// no verdict: every reader's is the same, and this one lacks what it is judged by. The entry is read again
+		return ConfigVerdict{}, fmt.Errorf("entry %d: %w", kept.n, kept.verdict.Refusal)
+	}
 
 	if !kept.verdict.Accepted() {
 		self.log.Infof("[config]%s refused entry %d (%s): %v", self.networkId, entry.GetN(), kept.verdict.SignedType, kept.verdict.Refusal)
@@ -812,7 +825,10 @@ func (self *ConfigState) verifySigner(signed *bridge.Signed, purpose string, sig
 	switch {
 	case signerIdSize == len(Id{}) && keyIdSize == 0:
 		sidecarId, _ := IdFromBytes(signed.GetSignerId())
-		identityKey := self.IdentityKey(sidecarId)
+		identityKey, err := self.findIdentityKey(sidecarId)
+		if err != nil {
+			return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigSignerKeyWaits, err)
+		}
 		if identityKey == nil {
 			return ConfigSigner{}, fmt.Errorf("%w: no sidecar admitted with this id", ErrConfigSigner)
 		}

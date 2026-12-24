@@ -5,8 +5,14 @@
 // moved the clock exactly to the time then waits forever, since nothing moves the clock again.
 //
 // A clock that can set a wait for a time does so here, under its own lock, as sidecartest's FakeClock and its offset
-// views do, so no move of it sets the wait late; every other clock, the real one among them, takes the timeout from a
-// reading of it as before. Every wait for a time sets its wait here: the root's, and through the exported names the
+// views do, so no move of it sets the wait late; every other clock takes the timeout from a reading of it as before.
+//
+// The real clock's timers count the time that passes, and a time is one of the wall clock, which its keeper steps: a
+// timer set two minutes ahead ends before its time where the wall clock was set back meanwhile, by a few milliseconds
+// at most of an NTP client's steps and by more where a person sets it. So a function set for a time of the real clock
+// reads the wall clock as its timer ends, and waits on where the time has not come: a forward, a share or a grant never
+// ends a person's connection before the end they were shown. A clock set forward past a time is CheckClock's
+// (core_clock_check.go). Every wait for a time sets its wait here: the root's, and through the exported names the
 // engines' and the other packages' that import the root; device/, which may not import the root, keeps the same
 // helpers in device/clock.go. A wait for a duration, a retry's backoff or a poll's interval, stays the Clock's own; a
 // wait for the earlier of a time and a duration is a wait for a time, the duration's end read from the clock before
@@ -16,6 +22,7 @@
 package sidecar
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -31,7 +38,8 @@ type ClockAt interface {
 }
 
 // Fires once clock reaches at: set for the time itself on a clock that is a ClockAt, and otherwise for the timeout to
-// at from a reading of clock, zero for a time already reached, which fires at once.
+// at from a reading of clock, zero for a time already reached, which fires at once. On the real clock it may fire early by
+// what the wall clock was set back meanwhile, so a caller that must not act before at reads the clock again as it fires.
 func ClockAfterAt(clock Clock, at time.Time) <-chan time.Time {
 	if clockAt, ok := clock.(ClockAt); ok {
 		return clockAt.AfterAt(at)
@@ -45,6 +53,10 @@ func ClockAfterAt(clock Clock, at time.Time) <-chan time.Time {
 func ClockAfterFuncAt(clock Clock, at time.Time, function func()) (stop func() bool) {
 	if clockAt, ok := clock.(ClockAt); ok {
 		return clockAt.AfterFuncAt(at, function)
+	}
+	// the real clock alone, and no clock that only builds on it: such a one keeps a time of its own
+	if _, ok := clock.(RealClock); ok {
+		return clockAfterFuncReached(clock, at, function)
 	}
 	return clock.AfterFunc(max(0, at.Sub(clock.Now())), function)
 }
@@ -66,4 +78,72 @@ func ClockAfterFuncAtAsync(clock Clock, at time.Time, function func()) (stop fun
 	})
 	set.Store(true)
 	return stop
+}
+
+// One wait for a time on a clock whose timers count elapsed time.
+type clockReachedWait struct {
+	clock    Clock
+	at       time.Time
+	function func()
+
+	stateLock sync.Mutex
+	stopTimer func() bool
+	// function was called, or the wait was stopped
+	ended bool
+}
+
+// Calls function once clock reads at or later, setting its timer again for what is left where one ends sooner.
+func clockAfterFuncReached(clock Clock, at time.Time, function func()) (stop func() bool) {
+	wait := &clockReachedWait{clock: clock, at: at, function: function}
+	wait.arm(max(0, at.Sub(clock.Now())))
+	return wait.stop
+}
+
+// Sets a timer with no lock held, since a clock may run it at once. One that is set as the wait is stopped finds it ended.
+func (self *clockReachedWait) arm(timeout time.Duration) {
+	stopTimer := self.clock.AfterFunc(timeout, self.timerEnded)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stopTimer = stopTimer
+}
+
+func (self *clockReachedWait) timerEnded() {
+	left := self.at.Sub(self.clock.Now())
+	call := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.ended || 0 < left {
+			return false
+		}
+		self.ended = true
+		return true
+	}()
+	if call {
+		self.function()
+	} else if 0 < left && !self.isEnded() {
+		self.arm(left)
+	}
+}
+
+func (self *clockReachedWait) isEnded() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.ended
+}
+
+// AfterFunc's stop: false once function has been called or the wait was stopped before.
+func (self *clockReachedWait) stop() bool {
+	stopTimer, stopped := func() (func() bool, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.ended {
+			return nil, false
+		}
+		self.ended = true
+		return self.stopTimer, true
+	}()
+	if stopTimer != nil {
+		stopTimer()
+	}
+	return stopped
 }

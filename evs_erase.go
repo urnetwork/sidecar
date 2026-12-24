@@ -389,10 +389,13 @@ func (self *EvsRepo) readErasure(ctx context.Context, head *EvsVerifiedHead, sta
 // metadata carries, opened under the generation the statement names; the note is empty when the metadata carries
 // none, which its caller's parse refuses.
 func (self *EvsRepo) erasureNoteOf(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, []byte, error) {
-	checked, err := self.pushContent(ctx, head, statement)
+	// its erased list, its DROP's body and its sealed metadata, none of them an entry version or a change
+	content, err := self.pushContentElided(ctx, head, statement)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer content.Close()
+	checked := content.Payload
 	manifest, err := newEvsReadKeys(self).manifest(ctx, statement.Statement.Push.GetGeneration())
 	if err != nil {
 		return nil, nil, err

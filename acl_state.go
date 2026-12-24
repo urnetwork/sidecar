@@ -292,7 +292,9 @@ type aclSidecarState struct {
 	ephemeral  bool
 	readOnly   bool
 	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
-	paired   bool
+	paired bool
+	// a paired row of a device that was a member device before (configFormerMemberDevice), whose signatures of then stand
+	former   bool
 	memberId Id
 	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
 	agentsVaultId Id
@@ -320,6 +322,8 @@ type aclSidecarState struct {
 	// §8.5's consent, from acl_consent.go's replay: whether a clause held, and the position it first did
 	hasConsent  bool
 	consentedAt uint64
+	// what it was consented for until the network's store left it, oldest first: a later admission needs its own consent
+	formerConsents []aclConsentSpan
 }
 
 // One indexed repo: its folded access log.
@@ -1110,6 +1114,7 @@ func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAto
 	}
 	sidecar.paired = !sidecar.tagged && !sidecar.ephemeral && facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
 	if sidecar.paired {
+		sidecar.former = configFormerMemberDevice(row)
 		// no config writer whatever its member's role, and once a store indexer stands no admission (retire)
 		sidecar.configWriter = false
 		sidecar.valid = !self.storeIndexerStands

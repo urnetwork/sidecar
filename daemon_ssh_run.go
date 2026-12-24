@@ -198,15 +198,10 @@ func (self *sshRunDaemon) handle(ctx context.Context, call *DaemonCall) (any, er
 	if err != nil {
 		return nil, err
 	}
-	cmd, err := tools.PrepareSshExec(ctx, in.Tool, SshExecInput{Host: in.Host, Command: in.Command}, nil)
-	if err != nil {
-		return nil, err
-	}
-	outcome, err := sshRunApproval(ctx, call.Sidecar, cmd.Approval(), in.Tool, run, agent)
-	if err != nil {
-		return nil, err
-	}
-	result, err := cmd.Finish(ctx, outcome)
+	result, err := tools.RunSshExec(ctx, in.Tool, SshExecInput{Host: in.Host, Command: in.Command}, nil,
+		func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+			return sshRunApproval(ctx, call.Sidecar, request, in.Tool, run, agent)
+		})
 	if err != nil {
 		return nil, err
 	}

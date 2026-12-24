@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	operator "github.com/urnetwork/operator-core"
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -116,5 +118,30 @@ func TestComputeBalanceStorageWarningRecipients(t *testing.T) {
 	balance.StorageReserve = nil
 	if notice(owner) {
 		t.Error("a local store triggered a hosted warning")
+	}
+}
+
+// A device whose network's log is on its own devices reads that api takes its owner's sign-in for a purchase; a hosted
+// network's device and the sign-in itself do not.
+func TestComputeBalanceSaysWhoseSignInBuys(t *testing.T) {
+	sidecarId := operator.Id(sidecar.NewId())
+	device := func(community bool, localLog bool) *ComputeApiCaller {
+		return &ComputeApiCaller{Credential: ComputeApiCredentialSidecar, SidecarId: &sidecarId, Community: community, LocalLog: localLog}
+	}
+	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}
+	for _, c := range []struct {
+		label  string
+		caller *ComputeApiCaller
+		want   bool
+	}{
+		{label: "a Community device", caller: device(true, false), want: true},
+		{label: "a Pro device whose log is at home", caller: device(false, true), want: true},
+		{label: "a hosted network's device", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)},
+		{label: "the owner's sign-in", caller: testComputeCommunityOwner()},
+	} {
+		reply := ComputeBalanceAnswerOf(&controller.ComputeBalanceState{}, autoRenew, c.caller.MayBuy(), false).forCaller(c.caller)
+		if reply.OwnerSignIn != c.want {
+			t.Errorf("%s reads owner_sign_in %v", c.label, reply.OwnerSignIn)
+		}
 	}
 }

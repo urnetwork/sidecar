@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -186,6 +187,21 @@ func TestAclPushIsConfirmOnly(t *testing.T) {
 	}
 	if methods := urAclMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves the acl methods")
+	}
+}
+
+// ur acl push's preview says which ssh rule opens no enclave, before the person's yes.
+func TestAclPushShowsARuleThatOpensNoEnclave(t *testing.T) {
+	plan := &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Digest: [32]byte{18}, Preview: &sidecar.AclSavePreview{
+		EnclaveChecks: []sidecar.AclEnclaveCheck{{Dst: []string{"tag:enclave", "autogroup:self"}, Users: []string{"agent"}, Check: 12 * time.Hour}}}}
+	target := &testUrAclTarget{plan: plan}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
+	code := cli.main(context.Background(), []string{"ur", "acl", "push", testUrAclPolicyFile(t, testUrAclPolicy)})
+	if want := `the ssh rule to tag:enclave, autogroup:self as agent with "check": "12h0m0s" lets nobody into an enclave yet`; code != urExitOk ||
+		len(target.saved) != 0 || !strings.Contains(stdout.String(), want) {
+		t.Errorf("exit %d, %d saves: %q", code, len(target.saved), stdout.String())
 	}
 }
 

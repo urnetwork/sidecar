@@ -224,6 +224,9 @@ func urSearchPartialReasons(result *sidecar.SearchToolResult) []string {
 	default:
 		reasons = append(reasons, fmt.Sprintf("%d recent changes not yet searchable", uncovered))
 	}
+	if result.Status.StoreAway {
+		reasons = append(reasons, "this device can't reach its store")
+	}
 	return reasons
 }
 

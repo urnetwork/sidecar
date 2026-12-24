@@ -1,5 +1,5 @@
 // What the evs work a device does beside its reads and pushes holds itself to: §11.13's full mirrors (evs_mirror.go,
-// evs_mirror_host.go), the index files pushed beside a record log (record_index.go, evs_index_record_content.go) and
+// evs_mirror_host.go), §11.11's daily git-lfs prune (evs_lfs_prune_host.go), the index files pushed beside a record log (record_index.go, evs_index_record_content.go) and
 // those of the general repos (repo_index.go, indexer_search.go, evs_index_backfill.go). SidecarSettings names each on
 // every leg, and the forwarding leg links no file of them, so they stand here.
 
@@ -67,6 +67,41 @@ func DefaultEvsMirrorHostSettings() *EvsMirrorHostSettings {
 	}
 }
 
+// What the daily git-lfs prune holds itself to (§11.11's prune row; evs_lfs_prune_host.go).
+type EvsLfsPruneHostSettings struct {
+	// How often the mounts and the plan are read again. 1 min. Positive.
+	PlanInterval time.Duration
+	// The day a prune runs once in, counted from the Unix epoch, so a UTC day. 24 h. Positive.
+	Period time.Duration
+	// When in the day a device's prunes begin: an indexer's at its start and any other device's 12 h in, so an indexer
+	// goes first and leaves the others nothing to remove. 0 and 12 h. Each in [0, Period).
+	IndexerStart time.Duration `settings:"zero"`
+	DeviceStart  time.Duration
+	// Each repo's prune begins this much later at most, by the device's and the repo's ids, in whole seconds, so a
+	// network's devices do not all begin at once. 12 h. A second or more.
+	StartSpan time.Duration
+	// The waits after a refused or failed prune, doubling from the first to the second: the first short, since a daemon
+	// just started has not heard yet what a prune asks of the platform. 1 min and 4 h. Positive.
+	RetryMinWait time.Duration
+	RetryMaxWait time.Duration
+	// How far this device's clock may be from api's, by api's newest answer, for a prune to run. 5 min. Positive.
+	ClockMaxDistance time.Duration
+}
+
+// A fresh value each call.
+func DefaultEvsLfsPruneHostSettings() *EvsLfsPruneHostSettings {
+	return &EvsLfsPruneHostSettings{
+		PlanInterval:     1 * time.Minute,
+		Period:           24 * time.Hour,
+		IndexerStart:     0,
+		DeviceStart:      12 * time.Hour,
+		StartSpan:        12 * time.Hour,
+		RetryMinWait:     1 * time.Minute,
+		RetryMaxWait:     4 * time.Hour,
+		ClockMaxDistance: 5 * time.Minute,
+	}
+}
+
 // What bounds one build of a stream's own index push.
 type IndexRecordContentSettings struct {
 	// The runs one build folds: 64, a reading, a day's runs of a busy device. Non-positive takes every run at once.
@@ -88,9 +123,9 @@ type RecordIndexSettings struct {
 	// How long a start that cannot read the network's state yet waits to look again for the logs it writes: 5 s, a
 	// reading. Positive.
 	LookInterval time.Duration
-	// How long a device that stops, or an app that leaves the foreground, stays for the index files its streams owe: 3 s,
+	// How long a device that stops, or an app that leaves the foreground, stays to send its record's entries and index files: 3 s,
 	// within the few seconds a phone leaves an app that is no longer seen, a reading. What is left waits for the next
-	// start, which owes every log a build. Positive.
+	// start, which replays the journal and owes every log a build. Positive.
 	FlushTimeout time.Duration
 }
 

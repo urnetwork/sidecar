@@ -117,6 +117,83 @@ func TestClockAfterAtTimesAnotherClockFromAReading(t *testing.T) {
 	testAwait(t, called, "the call at the time")
 }
 
+// A clock whose timers count elapsed time, as the real one's do, beside a wall clock that its keeper steps. The test
+// ends each timer by hand.
+type testSteppedClock struct {
+	stateLock sync.Mutex
+	now       time.Time
+	timeouts  []time.Duration
+	functions []func()
+	stopCount int
+}
+
+func (self *testSteppedClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.now
+}
+
+func (self *testSteppedClock) After(timeout time.Duration) <-chan time.Time {
+	return make(chan time.Time)
+}
+
+func (self *testSteppedClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.timeouts = append(self.timeouts, timeout)
+	self.functions = append(self.functions, function)
+	return func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.stopCount += 1
+		return true
+	}
+}
+
+// The wall clock shows the timeout of the last timer set less stepBack as that timer ends.
+func (self *testSteppedClock) endTimer(stepBack time.Duration) {
+	self.stateLock.Lock()
+	last := len(self.timeouts) - 1
+	self.now = self.now.Add(self.timeouts[last] - stepBack)
+	function := self.functions[last]
+	self.stateLock.Unlock()
+	function()
+}
+
+// A function set for a time of the real clock is not called before the wall clock shows it, though the wall clock was
+// set back while the timer ran: the wait goes on for what is left, and once only.
+func TestClockAfterFuncReachedOutlastsAStepBack(t *testing.T) {
+	clock := &testSteppedClock{now: time.Date(2026, time.November, 8, 9, 10, 11, 0, time.UTC)}
+	at := clock.Now().Add(2 * time.Minute)
+	calls := 0
+	stop := clockAfterFuncReached(clock, at, func() { calls += 1 })
+	clock.endTimer(15 * time.Millisecond)
+	if calls != 0 {
+		t.Fatalf("called %s before its time", at.Sub(clock.Now()))
+	}
+	if !slices.Equal(clock.timeouts, []time.Duration{2 * time.Minute, 15 * time.Millisecond}) {
+		t.Fatalf("timers of %v", clock.timeouts)
+	}
+	clock.endTimer(0)
+	if calls != 1 || len(clock.timeouts) != 2 {
+		t.Fatalf("%d calls at the time, timers of %v", calls, clock.timeouts)
+	}
+	if stop() {
+		t.Error("stopped a wait whose function was called")
+	}
+
+	// one stopped as it waits on is not called, and stops the timer set last
+	stop = clockAfterFuncReached(clock, clock.Now().Add(time.Minute), func() { calls += 1 })
+	clock.endTimer(time.Second)
+	if !stop() || stop() || clock.stopCount != 1 {
+		t.Errorf("a wait stopped as it waits on stopped %d timers", clock.stopCount)
+	}
+	clock.endTimer(0)
+	if calls != 1 || len(clock.timeouts) != 4 {
+		t.Errorf("%d calls after a stop, timers of %v", calls, clock.timeouts)
+	}
+}
+
 // On the real clock, which is no ClockAt, a time already passed fires at once, as its timeout, not positive, does.
 func TestClockAfterAtOnTheRealClockFiresAPassedTimeAtOnce(t *testing.T) {
 	clock := RealClock{}

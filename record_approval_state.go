@@ -1092,7 +1092,7 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	if err != nil {
 		return nil, err
 	}
-	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes}); err != nil {
+	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes, Rests: approvalRests(action.Effect)}); err != nil {
 		return nil, err
 	}
 	self.inbox.index(newApprovalIndexed(request, nil))

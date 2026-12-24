@@ -5974,11 +5974,13 @@ FORK     alarm with both pins as evidence; stop sealing in the affected repo, or
            a proof of entries only its prover signed, which api answers with another entry at that position, is
            a FORK naming the prover; if api answers "no such entry", sealing still stops, so an admitted sidecar
            can stall its peers' shared-group writes until revoked, a denial any compromised device can cause
-round    the first RPC or stream per peer per hour, and each HeadCheckInterval (1 h) up to
+round    the first RPC or stream per peer per hour, and at each start and each HeadCheckInterval (1 h) up to
            HeadCheckRoundPeerCount (4) admitted sidecars sharing a repo, at random, else any: up to 2 of other
            members (their devices or the agents they sponsor), the rest own devices and agents; in the
            foreground, an app host with remote search on counts its first-choice own search indexer (§11.14)
            among those own picks, the other picks staying random (D-SDK-27)
+           a start's round that finds no one to pick, since the dispatcher attaches before the state that names
+           the peers has loaded, runs again at once when that state names one, once a start
 witness  refreshes witnessed_at only when, after reconciliation, the peer is admitted and neither revoked,
            parked nor suspended in my state, both hold the same auth pin, neither sends proven or
            unverified, no field forks and I hold no UNVERIFIED pin; a peer that stays behind, or is ahead
@@ -5993,7 +5995,10 @@ stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealin
            hosted store as the page Worker and a local store's devices do; while it is offline there, sealing what it
            queues, its persisted stops judge, and a stops file that does not open stops sealing
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
-           withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
+           withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id, each standing one once:
+           a head evs or a holder serves off a ref's pin is refused at every read and alarmed at the first, and
+           another such head is another fork, at most 16 while the pin stands
+           (EvsSettings.HeadForkAlarmCount), the count anew once the pin rises; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
            event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree;
            so does a log rolled back: api or the store's holder names, on a page with no entry past my pin, a
@@ -7547,7 +7552,7 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 
 **Enclave readers (QD-1890, QD-2124, [owner decision 817](#od-817)).** Register `enclaves` with `acl_compute_implicit_enclaves.hujson`. Only a network with both `enclaves` and `compute_policy` active and no explicit document gains the implicit `compute:enclave` create rule for `autogroup:member`. Require the current untagged device of the personal network’s owner or a Team member, live permission, the signed shape restrictions and matching local rule, the applicable floor (QD-2123), disclosure and outward approval. Check spend, SSH, tag claims and administration separately. The rule grants none of them (DESIGN-COMPUTE §§16.5–16.6). Before shipping cloud enclaves at M8, verify that api, gates and evs enforce bit-3 admissions, claimed tags, `IndexerSet.enclave_id` and SSH-purpose `KeyRegister`. Verify that mxedge routes by SNI and reads no authorization log. Existing networks need a base that turns the feature on. FS-145 with test hooks alone cannot establish product admission.
 
-**Authorization features** (owner decisions [744](#od-744), [750](#od-750), [770](#od-770), [775](#od-775); DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
+**Authorization features** (owner decisions [744](#od-744), [750](#od-750), [770](#od-770), [775](#od-775); DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; the hold is kept in authlog/ beside the log it ends, so a held device that restarts, or whose locked keychain is opened, seals nothing before it has read that base again; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
 
 **Enclave admission (QD-1533, QD-1243).** Under `enclaves` a named member's `config_signer` device may propose an agents' enclave's bit-3 SidecarAdmit with proposal kind 5. Require one cosign from an Owner's, Admin's or IT admin's device, never the incarnation. The enclave rule still checks both signatures. A sidecar registers its own SSH key under key purpose 3. This purpose is distinct from its member's SSHSIG key (2).
 
@@ -7940,7 +7945,8 @@ message SidecarRow {
                                                  //   Missing on an older revoked row, which cannot be lifted.
 }
 message ConfirmationRow {
-  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm
+  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm, 3 an admission, by its signer, 4 the
+                                     //   entry by which the store left the device (§11.13.1's store_removed)
   bytes signer = 2;
   uint64 at = 3;
   bool lifted_park = 4;              // the device was parked when it landed
@@ -8175,7 +8181,11 @@ keys       rows and pins hold a signing key's hash (§6.9), and the whole key, 1
            that named it, and by hash at keys/<hex hash> in the config repo, which the admitting device writes with
            the statement; a reader that meets a signer it has no key for reads that file, or asks api's
            GET /sidecar/signing-key/<hex hash>, which answers the bytes of an admitted key, and refuses bytes whose
-           hash differs; readers keep the keys they have used (owner decision 821; D-TEAM-44)
+           hash differs; readers keep the keys they have used (owner decision 821; D-TEAM-44). On a Community network
+           the holder of the log answers that route from its own log (routes, 11.13.1's caller rows). Where the
+           source of an admitted signer's key does not answer, the entry gets no verdict: the reader stops before it
+           and reads it again, since the readers that hold the key judge it. authlog/ keeps the keys its entries
+           were signed with, so a restart judges those with no look-up, its store away or not
 retain     A_k for every k from api's retention point (below) on, and each base's (n, A_n) for 30 days, 40 B
            each; the previous and current bases' rows; the ring, the first 16 B of the id of each statement
            that took effect among the last 4,096 entries (64 KiB at most; ids); every sidecar, phones, page
@@ -8304,8 +8314,8 @@ discover   api keeps no row of a Community network's stores (owner decision 816'
            network's own clients read it; it is routing metadata, never policy or the membership graph, and a
            device acts on an entry only once its admission there and the store's signed designation verify
            (join), or once the person has compared the pairing number with that entry's device (pair)
-routes     a holder answers 7.9's log routes, GET and POST /network/config/projection and POST
-           /network/config/delta, on its evs/store socket beside evs's and gkm's (§10.5, §11.13.1), with api's
+routes     a holder answers 7.9's log routes, GET and POST /network/config/projection, POST
+           /network/config/delta and GET /sidecar/signing-key/<hex hash>, on its evs/store socket beside evs's and gkm's (§10.5, §11.13.1), with api's
            bodies and codes; its caller is the socket's peer sidecar, judged against the store's config, not a
            token: an admitted one reaches every route its rights allow, and any other client of the network,
            whose dial names this holder (§9.4's plain evs/store), only the log's routes and its own member's
@@ -8414,7 +8424,12 @@ handoff    a migration that moves a whole store (§11.12: a designation's seedin
            destination judges each copied statement's pin against that log; then the config and each repo move
            (§11.13.1); a device follows that answer only to the holder that the store's designation, or for
            the hosted store its tier, names; after a removal to one device, the other devices bootstrap
-           islands, their write queues their content. They end unpaired. Neither the removal wizard
+           islands, their queued file changes their first content. They end unpaired: the device that keeps
+           the store signs a SidecarRevoke of reason unpaired for each as the store indexer, before it
+           retires its designation, which revokes a full member device only there and with an ordinary
+           revocation's authority. The row keeps its first admission and, by kinds 3 and 4, when the device
+           was in the store, so what it signed then stands and its member's consent ends with the leave;
+           coming back needs a fresh one. Neither the removal wizard
            nor a new island's Genesis installs a bit-5 admission. To restore reach, pair again using
            the ordinary comparison on both devices (pair, D-TEAM-42, QD-1682).
 merge      a migration into a store with a log of its own (an island into the network store or the hosted
@@ -9184,7 +9199,7 @@ The **implicit document**, versioned in the sidecar repo, serves Community and P
       "maxExpiry": "30d" } ] }                                                          // decisions 179, 180)
 ```
 
-DESIGN-COMPUTE.md amends the implicit document and Team's starting document with the features that add them (§7.9), each compiling in only once the network turns its feature on, so the block above, which compiles today, keeps its rules until their code lands: under `agent_repos` the implicit document gains `autogroup:sidecar`'s deposit to `evs:kind:agent`, compiled after the block above only once a base turns the feature on, and Team's starting document `autogroup:member`'s, which it holds only where its head turns the feature on (DESIGN-COMPUTE-AMENDMENTS.md's QD-1433); under `compute_policy` the implicit document gains `autogroup:member`'s `infer` on `model:*` and `query` on `compute:search`, compiled after the block above only once a base turns the feature on, and Team's starting document the same two rules in its `compute_policy` block, while a network that saved a document before it turned the feature on gains them only by an admin's save, as an existing document gains DESIGN-COMPUTE.md's listeners rule, the turn-on prompt saying so and `ur acl` offering the rules, decided ahead of their code ([owner decision 750](#od-750); DESIGN-COMPUTE-AMENDMENTS.md's QD-1441); the implicit document gains `autogroup:tagged` to `listener:*`, admitting only while the network's acknowledgment of `listeners:publish` stands (§2.8), and Team's starting document every client to `listener:*`, gates seeing port-limited dial rows (owner decisions [770](#od-770), [771](#od-771)); and in an owner-bound repo a member may grant the network's indexer enclave read of their mailbox, which their devices carry to each incarnation, seating it as the mailbox's reader on its sponsor's setup statement where it was set up over SSH (owner decisions [752](#od-752), [773](#od-773); DESIGN-COMPUTE.md §11.10).
+DESIGN-COMPUTE.md amends the implicit document and Team's starting document with the features that add them (§7.9), each compiling in only once the network turns its feature on, so the block above, which compiles today, keeps its rules until their code lands: under `agent_repos` the implicit document gains `autogroup:sidecar`'s deposit to `evs:kind:agent`, compiled after the block above only once a base turns the feature on, and Team's starting document `autogroup:member`'s, which it holds only where its head turns the feature on (DESIGN-COMPUTE-AMENDMENTS.md's QD-1433); under `compute_policy` the implicit document gains `autogroup:member`'s `infer` on `model:*` and `query` on `compute:search`, compiled after the block above only once a base turns the feature on, and Team's starting document the same two rules in its `compute_policy` block, while a network that saved a document before it turned the feature on gains them only by an admin's save, as an existing document gains DESIGN-COMPUTE.md's listeners rule, the turn-on prompt saying so and `ur acl` offering the rules, decided ahead of their code ([owner decision 750](#od-750); DESIGN-COMPUTE-AMENDMENTS.md's QD-1441); with `enclaves` on beside `compute_policy`, Team's starting document gains `autogroup:member`'s `ssh` to `autogroup:self` as `agent` and `root`, by which each member's own devices enter that member's own enclaves, an existing document again only by an admin's save (DESIGN-COMPUTE.md §§12.5, 16.5); the implicit document gains `autogroup:tagged` to `listener:*`, admitting only while the network's acknowledgment of `listeners:publish` stands (§2.8), and Team's starting document every client to `listener:*`, gates seeing port-limited dial rows (owner decisions [770](#od-770), [771](#od-771)); and in an owner-bound repo a member may grant the network's indexer enclave read of their mailbox, which their devices carry to each incarnation, seating it as the mailbox's reader on its sponsor's setup statement where it was set up over SSH (owner decisions [752](#od-752), [773](#od-773); DESIGN-COMPUTE.md §11.10).
 
 An ephemeral sidecar's evs access takes 8.6's ceiling: the config's and its team directory's read, the directory's own-path writes, the `listeners` repo's kind default, which reads every file and writes its own (DESIGN-COMPUTE.md §26.6), kind-default deposits, and grants and EvsShares that name it. A tagged ephemeral sidecar is in `autogroup:tagged`, yet gets no deposit from the implicit document's `autogroup:tagged` rule: the ceiling counts a rule only where it names the sidecar, and that rule does not. Standing publishes need a Pro or Team document; §13.9 caps the rest, and §21.7's probation is a hard deny.
 
@@ -13829,6 +13844,10 @@ helper      git-remote-ur (§4.10) answers capabilities with connect (gitremote-
             the bare repository behind the same hook
 names       <net>: a label or alias (§12's ResolveNetworkLabel); <repo>: a display name from the config
             repo, or id:<repo_id>; the first use creates an implicit mount under <state>, with no listener
+first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
+            the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
+            past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
+            waits the same way for the first key of their vault, whose instructions it reads
 new commit  one that no ref of this repo's local mirror reaches
 committer   a new commit's email is <client_id>@ur.invalid, where §5's binding log maps client_id to this
             sidecar_id (any generation); the name is the agent label, free-form; author fields stay free
@@ -13980,7 +13999,10 @@ touch     for each object git-lfs asks it to upload, the agent writes the object
           version citing the stored content (no re-upload); a creation's 409 means another writer stored it
 requires  R(c), the objects a commit or tag c requires: each blob of c's tree (a tag peeled to it) at a path whose
           filter attribute, under that tree's own .gitattributes files (gitattributes(5)), is lfs and whose bytes are
-          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md)
+          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md); a commit
+          of git stash's shape (its second parent's one parent is its first, a third parent a root commit), which
+          reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked files
+          judged under the stash's own .gitattributes, since `git stash apply` checks both out
 tip check git-lfs uploads only objects of commits the remote's old tip does not reach, so a force push to an
           ancestor, a new ref or tag at old history, an import, or a push that skips the pre-push hook (--no-verify,
           GIT_LFS_SKIP_PUSH) uploads nothing; so for every git-mode update from old to new, through any listener or
@@ -14016,12 +14038,29 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           object's version, so a
           concurrent touch wins at path-level CAS and the prune reruns; the purge deletes the content a minute after
           the prune commits (11.13)
+  built   `ur daemon` runs it for each repo mounted on the device, a mount being what holds every ref, one repo at a
+          time and off its foreground work; the run that ended writes its UTC day to the evs component's sealed
+          store, so no restart runs that day twice, a run cut short runs anew, and a device that missed a whole day
+          runs at its next wake whatever the hour; the pushes of the window are read from every git-mode ref's
+          verified log, deleted refs' among them, and git's own gc in a mount keeps what nothing reaches for the
+          window beyond its 14 days, so a commit forced away stays readable while it counts
+  refuses with nothing removed, asked at the start and again before each removing push of 256 objects at most: storage
+          format 2 not known to stand; no api answer yet, or a device clock over 5 minutes from api's; no verified
+          state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
+          (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
+          not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
+          again after a minute, doubling to 4 hours, that day staying open
+  told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
+          reason, and `ur status` when the next is due: never a path
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
           any file, so it needs no §2.8 row; N is 30 when it is absent or window_days is 0, 1 to 6 read as 7, and 7
           or more as written; a version counts only if its push's signer held repo admin (§8.8) at its auth pin,
-          else devices alarm and use the newest version such a signer wrote; a prune reads it at its start s, and
+          else devices alarm and use the newest version such a signer wrote, a removal such a signer wrote reading as
+          absent; where that cannot be told, the version's bytes not parsing, its signer's rights at its pin being
+          out of the state's rows or the history ending before such a version, no prune runs until an admin sets it
+          again; a prune reads it at its start s, and
           `ur evs lfs window <days>` writes it, 7 to 365
 ```
 
@@ -14057,8 +14096,11 @@ offline   while the holder is unreachable reads come from the cache, as verified
           EVS_HOLDER_OFFLINE naming the holder, which a tool may hand its model
 list      an ordinary directory listing away from the holder uses the listing verified at the newest
           head for that ref, with the same store, holder, read record, pins and erasure checks as a cached
-          read. By ref name, overlay this device's waiting changes in order. A list by ref id has no
-          overlay. A missing or invalid listing gives EVS_HOLDER_OFFLINE unless its verified parent
+          read. Overlay the files that this device's own pushes wrote and removed since that head, in the
+          order they committed: the client remembers the newest of them for each ref, a bound that is a
+          setting, and a listing older than one it does not remember is invalid, as is one past which this
+          device learned of another device's change to the directory. By ref name, then overlay
+          this device's waiting changes in order. A list by ref id has no such overlay. A missing or invalid listing gives EVS_HOLDER_OFFLINE unless its verified parent
           proves absence. Fresh, versioned and settings requests require the holder. Another device's
           writes can make a list stale. IfVersion catches the conflict at delivery (QD-1886).
 send      for internet delivery alone, a desktop queues its sent copy, o/ entry and initial or/ outcomes
@@ -14439,8 +14481,9 @@ files      every file from both: each source path's newest version written into 
            both changed keeping both versions, the source's beside it under its name suffixed with the source's;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
-git        the source's branches and tags imported beside the destination's (ur evs import, oids kept), a
-           same-named branch with a different history coming over as <branch>-<device>, refnames taking no spaces
+git        the source's git-lfs objects, refused outside the format2 gate, then its branches and tags imported
+           beside the destination's (ur evs import, oids kept), a same-named branch with a different history coming
+           over as <branch>-<device>, refnames taking no spaces; ur/index never moves
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited
            into the destination's repo and ingested there (§15.7), one already present by message id skipped; the
            merging device deposits on its own ordinary ref. MailDeposit.merged carries the source
@@ -15272,7 +15315,8 @@ join      a device learns that its network has a network store, and its holder, 
           (POST /socket/listeners), which answers a client of the network every live registration of that name in its
           own network with its mark, network or island, and store_genesis, its store's Genesis hash, under the
           holder's signed claim, the network store's holder registering it marked network (owner decision 816's answer
-          23); a device holding an island lists it at each start and foreground and every 10 minutes while it runs; a
+          23); a device holding an island lists it at each start and foreground and every 10 minutes while it runs, and
+          from 1 s on, doubling to 30 s, while a holder it names does not answer, as one whose listener comes up again; a
           listing is a hint, never trusted alone, an offline holder is not listed, and api keeps no row naming a
           holder: the device joins by an ordinary admission there (§7.9's join row), the person comparing the safety
           number over that store's Genesis on it and on a device of the store (§5.6's safety row), and acts on that
@@ -15283,9 +15327,11 @@ move      moving store to another indexer, or removing the store indexer, moves 
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
           requires pairing again (§7.9's handoff, QD-1682). The island starts empty except for the write
-          queue, which becomes that island's content: in the same migration the island takes each repo its queue
-          writes from the device's cache, as a merge takes a repo (a boundary included), and applies the queue there,
-          the repo keeping its id, so a later move of it back meets 11.12's same-id rule
+          queue's file changes, which become its first content: each general repo the queue writes is made there
+          under its name and a new id, for the store left still holds the old id with its group, keys and history,
+          and the changes are applied in the order made. Should the two stores come together again they meet as two
+          repos of one name. A git push, a deposit or a record entry stays queued for the store left. A merge of
+          other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
 **The holder's roles** (D-EVS-74):
@@ -15597,7 +15643,10 @@ repos     every repo the held log names is listed again at the start and once mo
           is offered only where the held log would take the statement (§8.8's RepoAdmin row: a config writer's),
           names what it does, and is recorded before it is filed. A log that refuses either statement leaves the
           clash open with its reason, and nothing moved. The mover stays an admin afterwards, as the log that goes
-          on says
+          on says. A repo the log names and the store never held, its device cut off between the RepoCreate and the
+          place, has nothing to move and holds up no move: its device resumes the creation at the new store. The old
+          store is asked for it once more before the switch, and one there by then moves. A repo the mover has read
+          before and the store no longer holds is a loss, which stops the move
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
@@ -15699,11 +15748,38 @@ repos     as in a move down: each repo is cut at the holder, its key objects and
           hashes, activated and freed
 switch    the mover takes its store into use once every repo is freed or left behind. The old holder's own clients
           follow as soon as its log is released, and every other device at its first moved answer, only to the holder
-          the log names (§7.9's handoff row). The old holder's store stays open, in use by no one, to give the rest
+          the log names (§7.9's handoff row). A git command that meets that answer is served from the new store. The old holder's store stays open, in use by no one, to give the rest
           and to say where it went
 ```
 
-Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store, and a removal's move into one device's island (§11.12).
+**The network store back into one device's island** (D-EVS-77, D-TEAM-36, QD-1682; `store_removed`):
+
+```text
+asked     on the device that will keep the store, by an Owner's confirmed act: `ur indexer rm --store`, or an app's
+          SetStoreIndexer with neither id. It proposes the move and signs nothing. The keeper is an Owner's own
+          consented daemon: never a phone, an app's host, a paired device or an enclave
+refused   while a tagged server or agent stands in the store, for an island admits its person's devices alone; under a
+          compute plan; and where the store's log asks for more than this one signature
+review    `ur storage migrate` and the wizard say it in the same words (StoreRemovalNotice, the migration's notice):
+          what moves and from where, that the old store stays until the keeper has checked every object, what each
+          other device keeps and loses, and where everything stored so far stays readable
+start     signs the keeper as the network's store indexer, unless it is that already, and moves the store to it as any
+          whole move to another device does. At every moment before the last step the log names a well-formed network
+          store, so a stop or a give-up leaves every device a store that it reads and writes
+last      once the store is in use at the keeper and the old one is freed, the keeper signs the leave of every other
+          member device, a SidecarRevoke of reason unpaired, then the retire of its own designation, and then uses the
+          store as its island. A stop between any two goes on from the log alone. A keeper that holds the store
+          already moves nothing and does this step alone
+give up   any device that may name a store indexer names one: the removal ends as an ordinary move of the store
+left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
+          before. What it had signed in the store left stands there. That store's holder answers it one read, the log
+          up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
+          it finds the island that lists the store's Genesis and believes only a log that continues its own pin
+back      by the ordinary pairing alone. An admission by an Admin gives a left device no consent of its member's
+          (§7.9's consent row): the member consents again
+```
+
+Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store (§11.12).
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
@@ -16580,7 +16656,8 @@ eligible  eligible(d, R, p), which each side evaluates in its own newest verifie
           SERVED_TEXT (DESIGN-DETAILS.md section 7, 7.2.2)
 auth      the phone checks d's IndexerSet, admission and consent evidence in its own config (owner decision 6) and,
           before the first request, §6.4's identity binding with HelloResult's bit 0, a failure alarming and
-          dropping d until its admission changes; each reply's coverage carries the (v, C_v) its cursor pinned,
+          dropping d until its admission changes, or, where only bit 0 was missing, until that Hello ends, so an
+          updated d is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
           matched at the phone's own version (else §6.4's FORK alarm) or at its next sync, never prompting a read
 order     the first two own search indexers asked at once, for the repos each may answer (first the one that
           answered last within 10 min, then by rendezvous hash of the two sidecar_ids, the first 8 bytes of
@@ -19360,7 +19437,7 @@ A group repo is a `general` repo whose `RepoCreate` marks it an inbox: `group`, 
 
 **Sent copies during an absence (QD-1886, QD-1897).** For internet delivery alone the desktop can plan a copy from §11.11's verified listing with its queued writes applied. Each segment write carries the version it read. A conflict on any segment refuses the whole send change and invokes §14.5's online retry.
 
-**Reads.** Apps head-read `i/` and messages through §11 (PLAN.md:63), learning of mail by hints or §18 pushes; on Community they read the current store over the holder's `evs/store` or from their cache, a message not cached waiting for the holder and shown as on it, offline (§11.11; [owner decision 816](#od-816)), and with no store indexer a device paired with the receiver reads through the receiver's remote mail instead, the receiver opening each message and sending it end to end (15.4; D-MAIL-22). **Search** (v1; D-MAIL-16), from M10 ([owner decision 169](#od-169)), runs on the search index under §18.4's policy: the two buckets answer at once, and older mail follows from all, kept in the background on desktops and indexers, and on phones fetched at "search more" or on Wi-Fi while charging. Phones confirm a hit against `i/`'s subject, address and snippet, which they mirror, and show the rest as possible matches confirmed when opened; desktops verify against the mail they mirror. Once a search indexer is designated (§7.9), a phone's "search more" asks it end to end by default instead (§11.14, §18.4; owner decisions [175](#od-175), [178](#od-178)), its hits verified where it mirrors the mail: the member's mailbox goes only to their consented search indexers ([owner decision 126](#od-126)), a group inbox to their own search indexer that reads it, else to one network-scope search indexer that reads it, after the app names that device's member or sponsor. With none designated (the default, [owner decision 177](#od-177)) or none answering, the phone fetches all and shows possible matches as above. A member's search covers their mailbox and the group repos they read, and leaves out spam and trash unless asked: §5.4's `SearchRequest` takes them only with `IncludeSpam` and `IncludeTrash`, which the MCP `search` tool's `include: [spam, trash]` and `ur search --include spam,trash` set and IMAP SEARCH sets from the selected folder, so a search inside Trash or Spam finds its messages, and the engine passes them to the device-side join ([owner decision 444](#od-444)). The daemon serves §16's `mail_list`, `mail_read` and `ur://mail/{alias}`, and IMAP (emersion/go-imap v2, whose tags are all pre-releases: v2.0.0-beta.8 or a newer v2 tag, its `dependencies.yml` row saying so; M8) under D-MAIL-11 and 15.10's credential; IMAP SEARCH (RFC 9051 §6.4.4) runs on the same engine, verified. IMAP shows Archive as an `\Archive` mailbox (RFC 6154) and offers MOVE (RFC 6851): a MOVE or COPY into Archive sets the `archive` label and a MOVE out clears it, a MOVE into Trash sets trash and keeps the label, and a move or copy the labels cannot say is refused, writing nothing; a search inside Archive leaves out spam, as Inbox's does ([owner decision 905](#od-905)). Outside mail is `untrusted` and taints the run (I-9), whose outward actions, sends included, then each need a fresh second-device or presence-key decision; harness evidence counts only where the matching `requests` rule names it ([owner decision 142](#od-142)).
+**Reads.** Apps head-read `i/` and messages through §11 (PLAN.md:63), learning of mail by hints or §18 pushes; on Community they read the current store over the holder's `evs/store` or from their cache, a message not cached waiting for the holder and shown as on it, offline (§11.11; [owner decision 816](#od-816)), a list showing what the device read and counting the segments and references it knows of and only the holder can give, and with no store indexer a device paired with the receiver reads through the receiver's remote mail instead, the receiver opening each message and sending it end to end (15.4; D-MAIL-22). **Search** (v1; D-MAIL-16), from M10 ([owner decision 169](#od-169)), runs on the search index under §18.4's policy: the two buckets answer at once, and older mail follows from all, kept in the background on desktops and indexers, and on phones fetched at "search more" or on Wi-Fi while charging. Phones confirm a hit against `i/`'s subject, address and snippet, which they mirror, and show the rest as possible matches confirmed when opened; desktops verify against the mail they mirror. Once a search indexer is designated (§7.9), a phone's "search more" asks it end to end by default instead (§11.14, §18.4; owner decisions [175](#od-175), [178](#od-178)), its hits verified where it mirrors the mail: the member's mailbox goes only to their consented search indexers ([owner decision 126](#od-126)), a group inbox to their own search indexer that reads it, else to one network-scope search indexer that reads it, after the app names that device's member or sponsor. With none designated (the default, [owner decision 177](#od-177)) or none answering, the phone fetches all and shows possible matches as above. A member's search covers their mailbox and the group repos they read, and leaves out spam and trash unless asked: §5.4's `SearchRequest` takes them only with `IncludeSpam` and `IncludeTrash`, which the MCP `search` tool's `include: [spam, trash]` and `ur search --include spam,trash` set and IMAP SEARCH sets from the selected folder, so a search inside Trash or Spam finds its messages, and the engine passes them to the device-side join ([owner decision 444](#od-444)). The daemon serves §16's `mail_list`, `mail_read` and `ur://mail/{alias}`, and IMAP (emersion/go-imap v2, whose tags are all pre-releases: v2.0.0-beta.8 or a newer v2 tag, its `dependencies.yml` row saying so; M8) under D-MAIL-11 and 15.10's credential; IMAP SEARCH (RFC 9051 §6.4.4) runs on the same engine, verified. IMAP shows Archive as an `\Archive` mailbox (RFC 6154) and offers MOVE (RFC 6851): a MOVE or COPY into Archive sets the `archive` label and a MOVE out clears it, a MOVE into Trash sets trash and keeps the label, and a move or copy the labels cannot say is refused, writing nothing; a search inside Archive leaves out spam, as Inbox's does ([owner decision 905](#od-905)). Outside mail is `untrusted` and taints the run (I-9), whose outward actions, sends included, then each need a fresh second-device or presence-key decision; harness evidence counts only where the matching `requests` rule names it ([owner decision 142](#od-142)).
 
 **Memory ([owner decision 815](#od-815)).** Mail holds a message in Blobs (§11.15) and never reads one whole into memory: ingest keeps it in the Blob its deposit arrives in and writes `m/` from a reader over it, with no second copy; a read takes a body into a Blob and parses it from its reader; an erasure counts a message's index chunks from a Blob; IMAP FETCH answers from readers over Blobs; and the daemon keeps each folder's UID file, which assigns IMAP's UIDs, as sorted binary records, built and read through Blobs in sorted runs; the binary form arrives before launch and raises each folder's UIDVALIDITY once, so each IMAP client resyncs each folder once. Phones take mail's settings through `ApplyMobileMailSettings` (§18.4).
 
@@ -19426,7 +19503,7 @@ Apply §11.14’s masking before indexing mail for local and served searches. Ke
 
 **Private settings (QD-1727).** §15.7’s sealed `s/inboxes` holds the name and both switches for each address.
 
-**Format.** Burners sit in the network's own zone ([owner decision 32](#od-32)): `<name>@<blabel>.<net>.<root>`, with `<blabel>` a generated word-number label such as `otter-4821` (`^[a-z]+-[0-9]{4}$`), of at most 10 characters so that its selectors answer in 512 bytes (§15.9.1), and `<name>` any local part (D-MAIL-7). They are linkable through `<net>`, and an alias, which shared receiver keys in TLSA and CT tie to the label, names the network (Q-MAIL-10). The sidecar picks unused labels, and §12.7 and §7.7 refuse word-number DNS owners and client names, so nothing shadows the wildcard; labels live only in `mailcfg`.
+**Format.** Burners sit in the network's own zone ([owner decision 32](#od-32)): `<name>@<blabel>.<net>.<root>`, with `<blabel>` a generated word-number label such as `otter-4821` (`^[a-z]+-[0-9]{4}$`), of at most 10 characters so that its selectors answer in 512 bytes (§15.9.1), and `<name>` any local part (D-MAIL-7). They are linkable through `<net>`, and an alias, which shared receiver keys in TLSA and CT tie to the label, names the network (Q-MAIL-10). The sidecar picks unused labels, none with a word that `ScreenName` (§21.6) refuses, since the sending edge screens a burner's word and would end every reply from it (§14.5), and §12.7 and §7.7 refuse word-number DNS owners and client names, so nothing shadows the wildcard; labels live only in `mailcfg`.
 
 **Records** are §12.7's rows marked §15, outside the user's quota: the wildcard MX `*.<net>.<root>` → `mx.<net>.<root>` covers every burner label, with 15.5's TLSA and the wildcard's SPF `-all`, and alias zones and Team scopes repeat them with their own `mx` host; 15.9.1 gives each kind of domain's whole set and its check. Until the PSL listing, a replying burner's selector (§14's `POST /smtp/dkim-keys`) gives its label its own records, guessable but not walkable under §12.6's compact denial ([owner decision 79](#od-79); §2.8 dns-1). Since a child name makes `<blabel>` an empty non-terminal the wildcard no longer answers (RFC 4592 §2.2.1), dns writes `<blabel>` MX and A/AAAA equal to the wildcard's in the journal write of its first `_domainkey` child and deletes them with its last selector, at §14.6's cut-over or a burn (D-DNS-11).
 
@@ -21843,7 +21920,8 @@ search out    structuredContent under a declared outputSchema (D-MCP-13):
   groups      key, agent_label, agent_id, device, member, trust, stub, active, last_activity, runs, claims,
               hit_count, top
   coverage    per repo, as above; counts {confirmed, possible, near, untrusted_withheld, masked, repos, excluded}
-  status      complete, too_broad, next_cursor, tainted, trust, metered_bytes
+  status      complete, too_broad, next_cursor, tainted, trust, metered_bytes; store_away on Community while the
+              store's holder does not answer, the search having read this device's own copies (owner decision 816)
 open          evs_read(repo, path or hit), mail_read(id or hit), record_query by entry_id, run_id or hit, and a
               directory hit by directory_list or record_query, its prose only under include (16.11); a stub
               opens only by its hit_id, which lasts as long as its cursor
@@ -24529,8 +24607,9 @@ func (self *SidecarStorage) SetStoreIndexer(sidecarId *Id, enclaveId *Id, callba
 	// app's own included, or enclaveId the network's indexer enclave (DESIGN-COMPUTE.md §11.10), only on a provider
 	// that reattaches a persistent volume to each incarnation; with no store indexer yet it files the IndexerSet with
 	// store, this device's island seeding the network store as its first migration; with one, it lists the store's
-	// move to that subject, and with neither set the store indexer's removal, migrations whose Start signs the
-	// designations and names any destination (§11.13.1); STORAGE_REFUSED for any other subject, as no app, browser,
+	// move to that subject, and with neither set the store indexer's removal, which this device, a ur daemon, keeps
+	// the store of; migrations whose Start signs the designations (§11.13.1), a removal's Notice saying what each
+	// device keeps and loses; STORAGE_REFUSED for any other subject, as no app, browser,
 	// ephemeral or read_only sidecar holds the network store
 func (self *SidecarStorage) Export(dir string, callback SidecarResultCallback) // the store this device holds, sealed,
 	// with its manifest (§11.13.1's export), into dir: a path the core opens (a daemon's host), else a folder the
@@ -24667,6 +24746,8 @@ type SidecarMigration struct { // json in the C ABI and js; §11.13.1's migratio
 	                                   // destination's config
 	GraceEndMillis  int64  // a downgrade's or a lapse's, as Status gives it
 	Code            string // failed: a STORAGE_ or EVS_ code
+	Notice          string // store_removed: what moves, what each device keeps and loses and what stays readable, a
+	                       // line each, in the words ur storage migrate prints
 }
 type SidecarMigrationRepo struct { // json in the C ABI and js: the wizard's inventory row
 	RepoId    *Id
@@ -25112,6 +25193,11 @@ type SidecarSearchProgress struct { // json in the C ABI and js
 	Remote                           string          // "" | notice | asking | answered | partial | fallback | off
 	RemoteBy                         *SidecarIndexer // the indexer asked, or the one a notice names
 	FallbackReason                   string          // "" | none | offline | busy | refused | unreachable | off | notice
+	Excluded                         *SidecarSearchExclusionList // the repos and refs left out; nil for none
+}
+type SidecarSearchExclusion struct { // json in the C ABI and js
+	RepoId, RefId *Id    // RefId nil: the whole repo
+	Reason        string // no_index | deposit_only | consent_pending | index_off | unbuilt | receipt | update
 }
 type SidecarSearchStatus struct { // json in the C ABI and js
 	IndexOn, FormatSupported                 bool

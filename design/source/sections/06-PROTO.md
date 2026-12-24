@@ -81,11 +81,13 @@ FORK     alarm with both pins as evidence; stop sealing in the affected repo, or
            a proof of entries only its prover signed, which api answers with another entry at that position, is
            a FORK naming the prover; if api answers "no such entry", sealing still stops, so an admitted sidecar
            can stall its peers' shared-group writes until revoked, a denial any compromised device can cause
-round    the first RPC or stream per peer per hour, and each HeadCheckInterval (1 h) up to
+round    the first RPC or stream per peer per hour, and at each start and each HeadCheckInterval (1 h) up to
            HeadCheckRoundPeerCount (4) admitted sidecars sharing a repo, at random, else any: up to 2 of other
            members (their devices or the agents they sponsor), the rest own devices and agents; in the
            foreground, an app host with remote search on counts its first-choice own search indexer (§11.14)
            among those own picks, the other picks staying random (D-SDK-27)
+           a start's round that finds no one to pick, since the dispatcher attaches before the state that names
+           the peers has loaded, runs again at once when that state names one, once a start
 witness  refreshes witnessed_at only when, after reconciliation, the peer is admitted and neither revoked,
            parked nor suspended in my state, both hold the same auth pin, neither sends proven or
            unverified, no field forks and I hold no UNVERIFIED pin; a peer that stays behind, or is ahead
@@ -100,7 +102,10 @@ stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealin
            hosted store as the page Worker and a local store's devices do; while it is offline there, sealing what it
            queues, its persisted stops judge, and a stops file that does not open stops sealing
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
-           withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
+           withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id, each standing one once:
+           a head evs or a holder serves off a ref's pin is refused at every read and alarmed at the first, and
+           another such head is another fork, at most 16 while the pin stands
+           (EvsSettings.HeadForkAlarmCount), the count anew once the pin rises; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
            event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree;
            so does a log rolled back: api or the store's holder names, on a page with no entry past my pin, a

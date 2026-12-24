@@ -64,6 +64,8 @@ type HarnessToolResult struct {
 	// A native command writes its untrusted-input witness before releasing
 	// bytes. Count that same input only once.
 	commandTainted *HarnessRun
+	// What a terminal's rg prints on its standard error, apart from Text and checked as Text is.
+	diagnostics string
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.

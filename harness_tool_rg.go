@@ -56,6 +56,8 @@ type harnessRgTool struct {
 	access   *RgAccess
 	settings *HarnessSettings
 	search   harnessRgSettings
+	// A terminal's search, whose diagnostics are answered apart from its output (RgResult.Errors).
+	apart bool
 }
 
 // The workspace preview's local traversal and aggregate file-body limits.
@@ -255,6 +257,8 @@ type harnessRgOutput struct {
 	remaining int
 	matched   bool
 	failed    bool
+	// The diagnostics go into the result's own field, and not into its text.
+	apart bool
 	// -q asked for the status alone, so a match has a line of its own.
 	quiet bool
 	stop  string
@@ -498,14 +502,22 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 	} else if !self.matched {
 		status = 1
 	}
-	text := string(self.stdout) + string(self.stderr)
-	foreign := string(self.untrusted.stdout) + string(self.untrusted.stderr)
-	if foreign != "" {
-		if self.fence != nil {
-			text += self.fence(foreign) + "\n"
-		} else {
-			text += HarnessUntrustedText("evs", foreign) + "\n"
+	fenced := func(foreign string) string {
+		switch {
+		case foreign == "":
+			return ""
+		case self.fence != nil:
+			return self.fence(foreign) + "\n"
 		}
+		return HarnessUntrustedText("evs", foreign) + "\n"
+	}
+	foreign := string(self.untrusted.stdout) + string(self.untrusted.stderr)
+	text, diagnostics := "", ""
+	if self.apart {
+		text = string(self.stdout) + fenced(string(self.untrusted.stdout))
+		diagnostics = string(self.stderr) + fenced(string(self.untrusted.stderr))
+	} else {
+		text = string(self.stdout) + string(self.stderr) + fenced(foreign)
 	}
 	var trailer string
 	if self.stop != "" {
@@ -514,7 +526,7 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 	if self.stop == harnessRgReadLimit && self.unsearched != "" {
 		trailer = self.unsearched
 	}
-	visible := uint64(len(text)) + harnessRgReplacementBytes(text, utf8.DecodeRuneInString) +
+	visible := uint64(len(text)+len(diagnostics)) + harnessRgReplacementBytes(text+diagnostics, utf8.DecodeRuneInString) +
 		uint64(len(trailer)+len(harnessRgStatusText(status)))
 	if limit < 0 || visible > uint64(limit) {
 		return nil, errHarnessDesignTooLarge
@@ -523,6 +535,7 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 	if self.quiet && status == 0 {
 		result = harnessRgQuietResult(text+trailer, self.stop)
 	}
+	result.diagnostics = diagnostics
 	if foreign != "" {
 		result.Trust = HarnessToolUntrusted
 	}
@@ -590,7 +603,15 @@ func (self *harnessRgTool) projectResult(ctx context.Context, result *HarnessToo
 		return nil, err
 	}
 	result.Text = string(text)
-	visible := uint64(len(result.Text)) + harnessRgReplacementBytes(result.Text, utf8.DecodeRuneInString)
+	if result.diagnostics != "" {
+		diagnostics, err := self.redact(ctx, []byte(result.diagnostics))
+		if err != nil {
+			return nil, err
+		}
+		result.diagnostics = string(diagnostics)
+	}
+	shown := result.Text + result.diagnostics
+	visible := uint64(len(shown)) + harnessRgReplacementBytes(shown, utf8.DecodeRuneInString)
 	if self.settings.OutputByteCount < 0 || visible > uint64(self.settings.OutputByteCount) {
 		return nil, errHarnessDesignTooLarge
 	}
@@ -660,7 +681,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 	if self.settings.OutputByteCount <= harnessRgResultFooterBytes {
 		return nil, errHarnessDesignTooLarge
 	}
-	output := harnessRgOutput{remaining: self.settings.OutputByteCount - harnessRgResultFooterBytes}
+	output := harnessRgOutput{remaining: self.settings.OutputByteCount - harnessRgResultFooterBytes, apart: self.apart}
 	if err != nil {
 		var invalid *rgArgsError
 		if !errors.As(err, &invalid) || invalid.Kind == rgArgsErrorUsage || invalid.Flag == "" {

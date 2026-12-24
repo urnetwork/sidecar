@@ -150,6 +150,14 @@ func TestConfigSequencerFindsRowKeysPastRetention(t *testing.T) {
 		t.Fatalf("a signer whose key no one holds: %v", err)
 	}
 
+	// a look-up that does not answer refuses nothing: the sender hears that the log is unavailable, and tries again
+	var unavailable *sidecar.ConfigSequencerError
+	unanswered := sidecar.NewConfigSequencer(cluster, coldSettings(testSequencerKeysUnanswered{}), nil)
+	if _, err := unanswered.AppendStatement(ctx, id, testSequencerKeysRepoCreate(t, world, deviceId, deviceKey)); !errors.As(err, &unavailable) ||
+		unavailable.Status != http.StatusServiceUnavailable || !errors.Is(err, sidecar.ErrConfigSignerKeyWaits) {
+		t.Fatalf("a signer whose key's look-up does not answer: %v", err)
+	}
+
 	fetcher := &testSequencerKeysFetcher{keys: map[[bridge.SigningKeyHashSize]byte][]byte{
 		bridge.SigningKeyHash(deviceKey.PublicKey()): deviceKey.PublicKey(),
 	}}
@@ -172,4 +180,11 @@ func TestConfigSequencerFindsRowKeysPastRetention(t *testing.T) {
 	if again := fetcher.askedCount(); again != asked {
 		t.Errorf("a reload asked the look-up %d more times", again-asked)
 	}
+}
+
+// A look-up that does not answer.
+type testSequencerKeysUnanswered struct{}
+
+func (self testSequencerKeysUnanswered) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return nil, context.DeadlineExceeded
 }

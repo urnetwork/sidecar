@@ -59,6 +59,10 @@ type EvsSettings struct {
 	// behind, the reader re-pins at the head and marks the gap. Framing, the retained slice across pages
 	// and the verifier's decoded objects make the operation's live memory a separate measure.
 	CatchUpByteCount int64
+	// How many heads that do not extend a ref's pin raise head_alarm (fork) while the pin stands where it is, each once
+	// (evs_fork_alarms.go): 16, so a store that answers another head at every read cannot bury the alarm in alarms.
+	// Non-positive bounds nothing.
+	HeadForkAlarmCount int
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
 	HeadReadRecordCount int
@@ -159,6 +163,10 @@ type EvsSettings struct {
 	ReplayBatchVersionCount int
 	// Every followed ref is replayed this often, beside hints and pushes' answers: 1 h, as a hint is lossy.
 	SyncResyncInterval time.Duration
+	// How long a mount or a git session waits for the repo's first key on a device that was given the repo a moment ago
+	// (awaitFirstKey), inside the bound of ur's control call: 20 s, past the 15 s and jitter after which another writer
+	// delivers what the admitting device did not. Nonpositive asks once.
+	FirstKeyTimeout time.Duration
 	// Conflict branches a ref may have before its sync stops settling, its local ref left alone: 64 (QD-602).
 	ConflictBranchCount int
 	// Between two git gc runs of one mount: 24 h.
@@ -220,6 +228,10 @@ type EvsSettings struct {
 	// The verified listings a client keeps in memory for lookups and searches, by ref, directory and head version, a
 	// search visiting every directory of a repo: 2,048.
 	ListingCacheCount int
+	// The files and directories this device's own pushes changed that a client remembers for each ref, the newest ones,
+	// so that a listing cached before a push shows what the push wrote and removed while the store's holder is away
+	// (evs_list_offline.go). A listing cached before one it no longer remembers is the holder's to give: 1,024.
+	OwnChangeCount int
 	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
 	// one push reads its record once: 1,024.
 	ProvenanceCacheCount int
@@ -393,6 +405,9 @@ type EvsSettings struct {
 	// and which the pin store cannot place on the pinned history, is read again, fresh, before it answers
 	// ErrEvsReadStale: 4. Each read again asks at the pin then, which only a further overlapping raise passes again.
 	ReadStaleRetryCount int
+	// How many of a ref's newest pushes the client keeps what search counts them by (evs_search_notes.go): 256, a few
+	// tens of bytes each. Non-positive keeps none, so a push its writer left unindexed is not counted.
+	SearchNoteMaxCount int
 	// The chains a client keeps per ref while a read of it is in flight, C at each version its other reads' raises
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
@@ -426,11 +441,14 @@ type EvsSettings struct {
 	// The daily prune (evs_lfs_prune.go; plan-EVS2-lfs-settings, QD-258): N, the window, is LfsPruneWindow, 30 days,
 	// while the settings file sets none, and never under LfsPruneWindowFloor, 7 days, on which the tip check's 5-day
 	// freshness rests; `ur evs lfs window` takes 7 to LfsWindowMaxDays, 365; and a prune whose removal loses
-	// path-level CAS runs again from its start read at most LfsPruneRerunCount times, 3.
-	LfsPruneWindow      time.Duration
-	LfsPruneWindowFloor time.Duration
-	LfsWindowMaxDays    uint32
-	LfsPruneRerunCount  int
+	// path-level CAS runs again from its start read at most LfsPruneRerunCount times, 3. One push removes up to
+	// LfsPruneRemoveCount objects, 256, and a ref's log is walked LfsPruneWalkVersionCount versions at a time, 1,024.
+	LfsPruneWindow           time.Duration
+	LfsPruneWindowFloor      time.Duration
+	LfsWindowMaxDays         uint32
+	LfsPruneRerunCount       int
+	LfsPruneRemoveCount      int
+	LfsPruneWalkVersionCount int
 
 	// The drop engine (evs_drop_lineage.go, evs_drop_preview.go). A head-mode device walks at most this much history
 	// for one drop, 4 MiB, counted at a statement's bound a version, past which a device that mirrors the repo drops
@@ -538,6 +556,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LogReplyMaxByteCount:     5 * 1024 * 1024,
 		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
+		HeadForkAlarmCount:       16,
 		HeadReadRecordCount:      16384,
 		HeadReadEvictCount:       1024,
 		HeadReadChangeCount:      256,
@@ -576,6 +595,7 @@ func DefaultEvsSettings() *EvsSettings {
 		JournalResolveInterval:   time.Minute,
 		ReplayBatchVersionCount:  64,
 		SyncResyncInterval:       time.Hour,
+		FirstKeyTimeout:          20 * time.Second,
 		ConflictBranchCount:      64,
 		GcMinInterval:            24 * time.Hour,
 		GcLooseObjectCount:       2000,
@@ -594,6 +614,7 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
 		ListingCacheCount:        2048,
+		OwnChangeCount:           1024,
 		ProvenanceCacheCount:     1024,
 		FileVersionCacheCount:    65536,
 		LookHeldByteCount:        8 * 1024 * 1024,
@@ -659,6 +680,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadReplacedRestartCount:       3,
 		ReadJoinGapByteCount:           64 * 1024,
 		ReadStaleRetryCount:            4,
+		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,
@@ -673,6 +695,8 @@ func DefaultEvsSettings() *EvsSettings {
 		LfsPruneWindowFloor:            7 * 24 * time.Hour,
 		LfsWindowMaxDays:               365,
 		LfsPruneRerunCount:             3,
+		LfsPruneRemoveCount:            256,
+		LfsPruneWalkVersionCount:       1024,
 		HeadDropFetchByteCount:         4 * 1024 * 1024,
 		DropPreviewPollInterval:        2 * time.Second,
 		DropPreviewPollCount:           300,

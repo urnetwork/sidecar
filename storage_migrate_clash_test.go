@@ -13,6 +13,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -924,6 +925,57 @@ func TestStorageMigrateLeavesAnUnkeyedRepoOut(t *testing.T) {
 		if err != nil || done.State != SidecarMigrationDone {
 			t.Fatalf("the merge beside unkeyed repos: %v, %v", done, err)
 		}
+	}
+}
+
+// A repo whose creation the log took and whose store never did, as when its device was killed between the two, holds
+// nothing: a whole move goes on without it, and takes it after all where its device reached the old store meanwhile.
+// One this device has read before is lost at its store, and stops the move.
+func TestStorageMigrateWholeGoesOnPastARepoItsStoreNeverHeld(t *testing.T) {
+	test := newStorageClashTest(t)
+	unplaced := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_GENERAL, "listeners", 1)
+	placed := false
+	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if !placed && strings.Contains(request.URL.Path, evsUrlId(unplaced.RepoId)) {
+			evsTestRefuse(writer, &evsTestRefusal{
+				status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
+			})
+			return
+		}
+		test.source.ServeHTTP(writer, request)
+	}), newEvsTestStore(t)).client
+	engine := test.engine()
+	test.propose(engine)
+	unplaced.Admin, unplaced.Step = true, SidecarMigrationStepNone
+	holder := testConfigId("nas")
+	run := &storageMigrationRun{engine: engine, source: test.sourceClient, destination: test.destinationClient, migration: &SidecarMigration{
+		MigrationId: test.migrationId, Whole: true, LogHandedOver: true, State: SidecarMigrationRunning,
+		Destination: &StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder}, Repos: []*SidecarMigrationRepo{unplaced},
+	}}
+	if err := run.inventory(t.Context()); err != nil || unplaced.Step != SidecarMigrationStepInventoried || unplaced.ObjectCount != 0 {
+		t.Fatalf("counting a repo its store never held: %+v, %v", unplaced, err)
+	}
+	next, err := run.wholeStep(t.Context(), unplaced)
+	if err != nil || next != SidecarMigrationStepFreed || !unplaced.Unplaced {
+		t.Fatalf("moving a repo its store never held: %s, %+v, %v", next, unplaced, err)
+	}
+	unplaced.Step = next
+	if err := run.checkUnplaced(t.Context()); err != nil || !unplaced.Finished() {
+		t.Fatalf("asked again, the store still holds nothing: %+v, %v", unplaced, err)
+	}
+	placed = true
+	if err := run.checkUnplaced(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || unplaced.Finished() || unplaced.Unplaced || unplaced.ObjectCount == 0 {
+		t.Fatalf("its device reached the old store meanwhile: %+v, %v", unplaced, err)
+	}
+	lost := &EvsError{Status: http.StatusNotFound, Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
+	if !run.unplacedAtSource(unplaced.RepoId, lost) {
+		t.Fatal("a repo this device never read counts as one its store lost")
+	}
+	if err := test.sourceClient.Pins().Raise(&EvsPin{RepoId: unplaced.RepoId, RefId: testConfigId("main"), Version: 3, Chain: sha256.Sum256([]byte("chain"))}); err != nil {
+		t.Fatal(err)
+	}
+	if run.unplacedAtSource(unplaced.RepoId, lost) {
+		t.Fatal("a repo this device has read counts as one its store never held")
 	}
 }
 

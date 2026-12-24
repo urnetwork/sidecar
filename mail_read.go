@@ -130,10 +130,11 @@ func (self *MailClient) viewOf(mailboxId Id) (*MailView, error) {
 	}
 	view := NewMailView(&MailViewArgs{
 		MailboxId: mailboxId,
-		Mailbox:   mailShownStore(parts.store(mailboxId)),
+		Mailbox:   mailListedStore(parts.store(mailboxId)),
 		Groups: func(ctx context.Context, repoId Id) (mailStore, error) {
-			return mailShownStore(parts.store(repoId)), nil
+			return mailListedStore(parts.store(repoId)), nil
 		},
+		PassAway: true,
 		Settings: self.settings.Store,
 	})
 	self.views[mailboxId] = view

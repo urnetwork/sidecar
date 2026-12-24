@@ -226,9 +226,36 @@ type harnessInstructionsNetwork interface {
 	HarnessInstructions(ctx context.Context) (*HarnessInstructions, error)
 }
 
-// Reads the member's instructions through the network's existing config store.
+// Reads the member's instructions through the network's existing config store, for a run that starts. The first chat on a
+// device let into its network a moment ago waits for the first key of its member's vault (evs_first_key.go).
 func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	return self.sidecar.HarnessInstructions(ctx)
+	waits, err := self.sidecar.awaitMemberVaultKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	instructions, err := self.sidecar.HarnessInstructions(ctx)
+	if err != nil && waits && gkmKeyOnItsWay(err) {
+		return nil, fmt.Errorf("%w: %w", ErrEvsFirstKeyWaits, err)
+	}
+	return instructions, err
+}
+
+// Waits for the first key of this device's member's vault. True where none came in EvsSettings.FirstKeyTimeout. With no
+// vault to read there is nothing to wait for, and the read that follows says why.
+func (self *Sidecar) awaitMemberVaultKey(ctx context.Context) (bool, error) {
+	client := self.EvsClient()
+	if client == nil || self.enclaveInferenceSponsor() != nil {
+		return false, nil
+	}
+	store, err := self.MemberHarnessConfig()
+	if err != nil {
+		return false, nil
+	}
+	place, _, err := store.place()
+	if err != nil || place == nil {
+		return false, nil
+	}
+	return client.awaitFirstKey(ctx, place.vaultId, client.clock, client.settings.FirstKeyTimeout)
 }
 
 // Takes one snapshot at the start of a new run. A standalone Harness with no

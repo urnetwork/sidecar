@@ -29,8 +29,10 @@
 //	others   every other direction is refused (errStorageMigrateWholeIncomplete) before anything moves or is recorded,
 //	         at Start and at any later run
 //
-// Incomplete: an island's whole move into another device's store, and a store's into one device's island
-// (storage_migrate_whole_across.go's header). A move up of a store another device holds waits for that holder's key
+//	removal  the network's store into one device's island (store_removed) is the move across to that device, where it
+//	         does not stand there yet, and then that device's own last step (storage_migrate_keep.go)
+//
+// Incomplete: an island's whole move into another device's store (storage_migrate_whole_across.go's header). A move up of a store another device holds waits for that holder's key
 // objects and freeze over its routes.
 
 package sidecar
@@ -110,11 +112,14 @@ func (self *SidecarMigration) wholeRefusal() error {
 	if !self.Whole {
 		return nil
 	}
+	if self.removesStoreHere() {
+		return nil
+	}
 	if self.Destination != nil {
 		return storageWholeBuilt(self.Source, *self.Destination)
 	}
 	for _, destination := range self.Destinations {
-		if err := storageWholeBuilt(self.Source, destination); err != nil {
+		if err := storageWholeBuilt(self.Source, self.removalArrival(destination)); err != nil {
 			return err
 		}
 	}
@@ -125,7 +130,7 @@ func (self *SidecarMigration) wholeRefusal() error {
 // one's own hand alone. Nil for a move the holder runs, whole or not.
 func (self *SidecarMigration) heldRefusal() error {
 	if self.Whole && slices.ContainsFunc(self.Destinations, func(destination StorageStoreRef) bool {
-		return storageWholeAcrossStores(self.Source, destination)
+		return storageWholeAcrossStores(self.Source, self.removalArrival(destination))
 	}) {
 		return errStorageWholeNotHolder
 	}
@@ -143,6 +148,17 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 	sourceNeeded := !storageMigrationInventoried(migration) || slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
 		return !repo.Finished()
 	})
+	if migration.removesStore() && !migration.LogHandedOver {
+		if err := self.nameRemoval(ctx, migration); err != nil {
+			return nil, err
+		}
+	}
+	if migration.removesStoreHere() {
+		// the network's store stands here already, so nothing moves
+		return &storageMigrationRun{engine: self, migration: migration, whole: &StorageMigrationWholeAccess{
+			Switch: func(context.Context) error { return nil },
+		}}, nil
+	}
 	access, err := self.args.WholeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), sourceNeeded)
 	if err != nil {
 		return nil, err
@@ -296,13 +312,51 @@ func (self *storageMigrationRun) handOverLog(ctx context.Context) error {
 	return self.save()
 }
 
+// Asks the source again for each repo it did not hold, since its device may have reached the store after the move asked:
+// one that is there by now moves as any other, on the next run.
+func (self *storageMigrationRun) checkUnplaced(ctx context.Context) error {
+	if self.source == nil {
+		return nil
+	}
+	placed := false
+	for _, repo := range self.migration.Repos {
+		if !repo.Unplaced {
+			continue
+		}
+		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
+		if err != nil {
+			// still not there, or with no key yet, and so with nothing in it
+			continue
+		}
+		repo.Unplaced, repo.Step = false, SidecarMigrationStepInventoried
+		repo.ObjectCount, repo.ByteCount = objectCount, byteCount
+		self.migration.ByteCount += byteCount
+		placed = true
+	}
+	if !placed {
+		return nil
+	}
+	if err := self.save(); err != nil {
+		return err
+	}
+	return errors.Join(errStorageMigrateRetryPending, errStorageWholeReposChanged)
+}
+
 // Ends a whole move whose every repo is freed or left behind: the clients switch, then the record says done.
 func (self *storageMigrationRun) switchStores(ctx context.Context) error {
+	if err := self.checkUnplaced(ctx); err != nil {
+		return err
+	}
 	if err := self.barrier(ctx, StorageMigrateBarrierSwitch, Id{}); err != nil {
 		return err
 	}
 	if err := self.whole.Switch(ctx); err != nil {
 		return err
+	}
+	if self.migration.removesStore() {
+		if err := self.keepRemoval(ctx); err != nil {
+			return err
+		}
 	}
 	self.migration.State = SidecarMigrationDone
 	return self.save()
@@ -312,6 +366,7 @@ func (self *storageMigrationRun) switchStores(ctx context.Context) error {
 func (self *storageMigrationRun) returnToPending(cause error) error {
 	migration := self.migration
 	migration.State, migration.Destination, migration.Error = SidecarMigrationPending, nil, cause.Error()
+	migration.StoreNamedAt = 0
 	migration.NeedsReview, migration.Reviewed, migration.Detected = false, false, false
 	migration.RoomByteCount = -1
 	for _, repo := range migration.Repos {
@@ -330,6 +385,11 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 			return SidecarMigrationStepCut, err
 		}
 		if _, err := mirror.syncMigration(ctx); err != nil {
+			if self.unplacedAtSource(repo.RepoId, err) {
+				// nothing to move or to free, and asked for once more before the clients switch
+				repo.Unplaced = true
+				return SidecarMigrationStepFreed, nil
+			}
 			return SidecarMigrationStepCut, err
 		}
 		return SidecarMigrationStepCut, self.cutOver(ctx, repo)
@@ -372,7 +432,7 @@ func (self *StorageMigrationEngine) ProposeWhole(ctx context.Context, proposal *
 		case !bytes.Equal(destination.GenesisSha256, proposal.Source.GenesisSha256):
 			return nil, fmt.Errorf("%w: a whole move's destination continues its source's Genesis", errInvalidSettings)
 		}
-		if storageSameStore(proposal.Source, destination) {
+		if storageSameStore(proposal.Source, destination) && proposal.Reason != SidecarMigrationStoreRemoved {
 			return nil, fmt.Errorf("%w: a whole move needs two distinct store holders", errInvalidSettings)
 		}
 	}

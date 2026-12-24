@@ -828,7 +828,7 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 
 **Enclave readers (QD-1890, QD-2124, owner decision 817).** Register `enclaves` with `acl_compute_implicit_enclaves.hujson`. Only a network with both `enclaves` and `compute_policy` active and no explicit document gains the implicit `compute:enclave` create rule for `autogroup:member`. Require the current untagged device of the personal network’s owner or a Team member, live permission, the signed shape restrictions and matching local rule, the applicable floor (QD-2123), disclosure and outward approval. Check spend, SSH, tag claims and administration separately. The rule grants none of them (DESIGN-COMPUTE §§16.5–16.6). Before shipping cloud enclaves at M8, verify that api, gates and evs enforce bit-3 admissions, claimed tags, `IndexerSet.enclave_id` and SSH-purpose `KeyRegister`. Verify that mxedge routes by SNI and reads no authorization log. Existing networks need a base that turns the feature on. FS-145 with test hooks alone cannot establish product admission.
 
-**Authorization features** (owner decisions 744, 750, 770, 775; DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
+**Authorization features** (owner decisions 744, 750, 770, 775; DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; the hold is kept in authlog/ beside the log it ends, so a held device that restarts, or whose locked keychain is opened, seals nothing before it has read that base again; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
 
 **Enclave admission (QD-1533, QD-1243).** Under `enclaves` a named member's `config_signer` device may propose an agents' enclave's bit-3 SidecarAdmit with proposal kind 5. Require one cosign from an Owner's, Admin's or IT admin's device, never the incarnation. The enclave rule still checks both signatures. A sidecar registers its own SSH key under key purpose 3. This purpose is distinct from its member's SSHSIG key (2).
 
@@ -1221,7 +1221,8 @@ message SidecarRow {
                                                  //   Missing on an older revoked row, which cannot be lifted.
 }
 message ConfirmationRow {
-  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm
+  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm, 3 an admission, by its signer, 4 the
+                                     //   entry by which the store left the device (§11.13.1's store_removed)
   bytes signer = 2;
   uint64 at = 3;
   bool lifted_park = 4;              // the device was parked when it landed
@@ -1456,7 +1457,11 @@ keys       rows and pins hold a signing key's hash (§6.9), and the whole key, 1
            that named it, and by hash at keys/<hex hash> in the config repo, which the admitting device writes with
            the statement; a reader that meets a signer it has no key for reads that file, or asks api's
            GET /sidecar/signing-key/<hex hash>, which answers the bytes of an admitted key, and refuses bytes whose
-           hash differs; readers keep the keys they have used (owner decision 821; D-TEAM-44)
+           hash differs; readers keep the keys they have used (owner decision 821; D-TEAM-44). On a Community network
+           the holder of the log answers that route from its own log (routes, 11.13.1's caller rows). Where the
+           source of an admitted signer's key does not answer, the entry gets no verdict: the reader stops before it
+           and reads it again, since the readers that hold the key judge it. authlog/ keeps the keys its entries
+           were signed with, so a restart judges those with no look-up, its store away or not
 retain     A_k for every k from api's retention point (below) on, and each base's (n, A_n) for 30 days, 40 B
            each; the previous and current bases' rows; the ring, the first 16 B of the id of each statement
            that took effect among the last 4,096 entries (64 KiB at most; ids); every sidecar, phones, page
@@ -1585,8 +1590,8 @@ discover   api keeps no row of a Community network's stores (owner decision 816'
            network's own clients read it; it is routing metadata, never policy or the membership graph, and a
            device acts on an entry only once its admission there and the store's signed designation verify
            (join), or once the person has compared the pairing number with that entry's device (pair)
-routes     a holder answers 7.9's log routes, GET and POST /network/config/projection and POST
-           /network/config/delta, on its evs/store socket beside evs's and gkm's (§10.5, §11.13.1), with api's
+routes     a holder answers 7.9's log routes, GET and POST /network/config/projection, POST
+           /network/config/delta and GET /sidecar/signing-key/<hex hash>, on its evs/store socket beside evs's and gkm's (§10.5, §11.13.1), with api's
            bodies and codes; its caller is the socket's peer sidecar, judged against the store's config, not a
            token: an admitted one reaches every route its rights allow, and any other client of the network,
            whose dial names this holder (§9.4's plain evs/store), only the log's routes and its own member's
@@ -1695,7 +1700,12 @@ handoff    a migration that moves a whole store (§11.12: a designation's seedin
            destination judges each copied statement's pin against that log; then the config and each repo move
            (§11.13.1); a device follows that answer only to the holder that the store's designation, or for
            the hosted store its tier, names; after a removal to one device, the other devices bootstrap
-           islands, their write queues their content. They end unpaired. Neither the removal wizard
+           islands, their queued file changes their first content. They end unpaired: the device that keeps
+           the store signs a SidecarRevoke of reason unpaired for each as the store indexer, before it
+           retires its designation, which revokes a full member device only there and with an ordinary
+           revocation's authority. The row keeps its first admission and, by kinds 3 and 4, when the device
+           was in the store, so what it signed then stands and its member's consent ends with the leave;
+           coming back needs a fresh one. Neither the removal wizard
            nor a new island's Genesis installs a bit-5 admission. To restore reach, pair again using
            the ordinary comparison on both devices (pair, D-TEAM-42, QD-1682).
 merge      a migration into a store with a log of its own (an island into the network store or the hosted

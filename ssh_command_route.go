@@ -77,6 +77,10 @@ func (self *Sidecar) sshNoRoute(why string) error {
 
 // resolveSshCommand under the configuration that stands now.
 func (self *Sidecar) sshCommandRouteNow(ctx context.Context, name, user string) (*sshCommandRoute, error) {
+	// before the key, which such a device cannot register
+	if self.deviceUnconsented() {
+		return nil, sshEnclaveRefusal(name, ErrDeviceUnconsented)
+	}
 	local, err := self.sshAttachIdentity()
 	if err != nil {
 		return nil, self.sshNoRoute("this device's SSH key does not stand")
@@ -131,8 +135,11 @@ func (self *Sidecar) sshCommandRouteNow(ctx context.Context, name, user string) 
 	}
 	grant := &sshDeviceGrant{login: user, local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer,
 		sourceKey: local.signer.PublicKey(), targetKey: key}
-	if grant.verifyFollowed(ctx) != nil || !target.currentScope() {
-		return nil, self.sshNoRoute("the enclave's grant does not hold")
+	if err := grant.verifyFollowed(ctx); err != nil {
+		return nil, sshEnclaveRefusalOf(sshEnclaveRefusal(name, err), self.sshNoRoute("the enclave's grant does not hold"))
+	}
+	if !target.currentScope() {
+		return nil, self.sshNoRoute("the enclave's scope moved")
 	}
 	return &sshCommandRoute{core: self, host: host, target: target, grant: grant, read: read}, nil
 }

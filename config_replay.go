@@ -392,7 +392,11 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	if !signerJudge.IsConfigWriter(signerId) {
 		return fmt.Errorf("%w: base %d's signer is no config writer at %d, b's rows with its tail re-applied", ErrConfigFork, baseN, baseN-1)
 	}
-	if _, err := bridge.VerifyBaseKeylessDigest(baseEntry, signerJudge.IdentityKey(signerId), rowsSha256[:], rowsByteCount, previousHeader); err != nil {
+	signerKey, err := signerJudge.findIdentityKey(signerId)
+	if err != nil {
+		return fmt.Errorf("base %d: %w: %w", baseN, ErrConfigSignerKeyWaits, err)
+	}
+	if _, err := bridge.VerifyBaseKeylessDigest(baseEntry, signerKey, rowsSha256[:], rowsByteCount, previousHeader); err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
 

@@ -406,7 +406,13 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	origin := HarnessRunOrigin(parent.run.Id(), parent.id, parent.run.Tainted())
 	step = "its parent's card and status"
 	if err := self.childAncestryRefusal(ctx, offer, origin, target.CallerId); err != nil {
-		return nil, err
+		// Both devices read the parent's status, which this one writes beside the parent's turns. An agent that starts
+		// another in its first turn, or right after a run before, is ahead of that write, so wait for it and check once
+		// more.
+		waited := parent.awaitRunStatus(ctx)
+		if err := self.childAncestryRefusal(ctx, offer, origin, target.CallerId); err != nil {
+			return nil, errors.Join(err, waited)
+		}
 	}
 	step = "its parent's program"
 	if err := self.childGroupRefusal(ctx, offer, origin, target.CallerId, parent.spec.Program); err != nil {

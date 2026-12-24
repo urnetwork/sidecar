@@ -404,6 +404,7 @@ func (self *Sidecar) Status() SidecarStatus {
 	status.ZoneWatchDegraded = self.dns.zoneWatchDegraded()
 	status.CtWatchDegraded = self.tlsCt.degraded()
 	status.IndexShare = self.indexShares.get()
+	status.RecordHolds = self.recordHolds.list(self.settings.ClockOrReal().Now(), self.settings.Record)
 	return status
 }
 
@@ -471,7 +472,7 @@ func (self *Sidecar) Close() {
 }
 
 // Gives open runs a chance to release their claims while still enrolled, and
-// the record's index files one to be pushed (record_index_flush.go), then closes and joins the generation and components until ctx ends.
+// the record's entries and index files one to be pushed (record_index_flush.go), then closes and joins the generation and components until ctx ends.
 // Never call this from a callback or component it would have to join.
 func (self *Sidecar) CloseAndWait(ctx context.Context) error {
 	first := func() bool {
@@ -488,8 +489,8 @@ func (self *Sidecar) CloseAndWait(ctx context.Context) error {
 	if first {
 		if self.ctx != nil && self.ctx.Err() == nil && ctx.Err() == nil {
 			self.drainHarnessClaims(ctx)
-			// after the runs, whose ends their logs' index files carry too, and while the generation still pushes
-			self.flushRecordIndex(ctx)
+			// after the runs, whose ends their logs and index files carry too, and while the generation still pushes
+			self.flushRecord(ctx)
 		}
 		self.Close()
 	}

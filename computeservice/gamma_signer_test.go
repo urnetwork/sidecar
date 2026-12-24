@@ -134,9 +134,8 @@ func TestSignerRefusesANonBtauthMessage(t *testing.T) {
 		"carriage return":    withLine(7, lines[7]+"\r"),
 		"oversize":           bytes.Repeat([]byte("x"), fixture.args.MessageMaxByteCount+1),
 	} {
-		t.Run(name, func(t *testing.T) {
-			requireGammaSignerRefusal(t, signer, ComputeProviderIdEngy, bad, GammaSignerInvalidMessage)
-		})
+		t.Logf("case: %s", name)
+		requireGammaSignerRefusal(t, signer, ComputeProviderIdEngy, bad, GammaSignerInvalidMessage)
 	}
 	if fixture.calls.Load() != 0 {
 		t.Fatal("a malformed message reached the backend")
@@ -157,16 +156,15 @@ func TestSignerGammaPolicyBinding(t *testing.T) {
 		"different method": func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Targets[0].Method = "GET" },
 		"different path":   func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Targets[0].Path = "/other" },
 	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := newTestGammaSignerFixture(t)
-			signer := fixture.signer(t)
-			message := fixture.message(t, ComputeProviderIdEngy, fixture.clock.Now())
-			change(fixture)
-			requireGammaSignerRefusal(t, signer, ComputeProviderIdEngy, message, GammaSignerPolicyRefused)
-			if fixture.calls.Load() != 0 {
-				t.Fatal("a request outside current policy reached the backend")
-			}
-		})
+		t.Logf("case: %s", name)
+		fixture := newTestGammaSignerFixture(t)
+		signer := fixture.signer(t)
+		message := fixture.message(t, ComputeProviderIdEngy, fixture.clock.Now())
+		change(fixture)
+		requireGammaSignerRefusal(t, signer, ComputeProviderIdEngy, message, GammaSignerPolicyRefused)
+		if fixture.calls.Load() != 0 {
+			t.Fatal("a request outside current policy reached the backend")
+		}
 	}
 	fixture := newTestGammaSignerFixture(t)
 	signer := fixture.signer(t)
@@ -203,15 +201,14 @@ func TestSignerGammaTreasuryBinding(t *testing.T) {
 		"no rate cap":          func(b *GammaBtauthBinding) { b.MaxSignatures = 0 },
 		"no rate window":       func(b *GammaBtauthBinding) { b.RateWindow = 0 },
 	} {
-		t.Run(name, func(t *testing.T) {
-			modified := binding
-			change(&modified)
-			fixture.args.Bindings[ComputeProviderIdEngy] = modified
-			signer, err := NewGammaHotkeySigner(fixture.args)
-			if signer != nil || !errors.Is(err, GammaSignerInvalidSetup) {
-				t.Fatal("the signer accepted an invalid binding")
-			}
-		})
+		t.Logf("case: %s", name)
+		modified := binding
+		change(&modified)
+		fixture.args.Bindings[ComputeProviderIdEngy] = modified
+		signer, err := NewGammaHotkeySigner(fixture.args)
+		if signer != nil || !errors.Is(err, GammaSignerInvalidSetup) {
+			t.Fatal("the signer accepted an invalid binding")
+		}
 	}
 	fixture.args.Bindings = map[ComputeProviderId]GammaBtauthBinding{ComputeProviderIdChutes: binding}
 	if signer, err := NewGammaHotkeySigner(fixture.args); signer != nil || !errors.Is(err, GammaSignerInvalidSetup) {
@@ -370,25 +367,24 @@ func TestSignerGammaRejectsBackendResult(t *testing.T) {
 			want: GammaSignerBackendFailed,
 		},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := newTestGammaSignerFixture(t)
-			fixture.policy.NotAfterMs = fixture.clock.Now().Add(time.Millisecond).UnixMilli()
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			provider := ComputeProviderIdEngy
-			binding := fixture.args.Bindings[provider]
-			originalSign := binding.Sign
-			binding.Sign = func(ctx context.Context, message []byte) ([]byte, error) {
-				signature, err := originalSign(ctx, message)
-				return test.finish(fixture, cancel, signature), err
-			}
-			fixture.args.Bindings[provider] = binding
-			signer := fixture.signer(t)
-			signature, err := signer.SignBtauth(ctx, provider, fixture.message(t, provider, fixture.clock.Now()))
-			if signature != nil || !errors.Is(err, test.want) || signer.RefusalCount(test.want) != 1 || fixture.calls.Load() != 1 {
-				t.Fatalf("backend result did not refuse as %v: %v", test.want, err)
-			}
-		})
+		t.Logf("case: %s", test.name)
+		fixture := newTestGammaSignerFixture(t)
+		fixture.policy.NotAfterMs = fixture.clock.Now().Add(time.Millisecond).UnixMilli()
+		ctx, cancel := context.WithCancel(context.Background())
+		provider := ComputeProviderIdEngy
+		binding := fixture.args.Bindings[provider]
+		originalSign := binding.Sign
+		binding.Sign = func(ctx context.Context, message []byte) ([]byte, error) {
+			signature, err := originalSign(ctx, message)
+			return test.finish(fixture, cancel, signature), err
+		}
+		fixture.args.Bindings[provider] = binding
+		signer := fixture.signer(t)
+		signature, err := signer.SignBtauth(ctx, provider, fixture.message(t, provider, fixture.clock.Now()))
+		if signature != nil || !errors.Is(err, test.want) || signer.RefusalCount(test.want) != 1 || fixture.calls.Load() != 1 {
+			t.Fatalf("backend result did not refuse as %v: %v", test.want, err)
+		}
+		cancel()
 	}
 }
 

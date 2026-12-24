@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A mailbox over the stand-in evs, which serves one ref and so no erasure ref: what the ref holds is said here while
@@ -125,4 +127,55 @@ func TestMailViewListsAfterARestartWhileTheHolderIsAway(t *testing.T) {
 			t.Fatalf("past an erasure the cache does not hold: listed %+v, %v", page, err)
 		}
 	}
+}
+
+// A person's list shows the mail this device read while the holder is away, though another device had written a segment
+// the listing already shows and this one had no time to read, and though this device has just marked a message: what it
+// passes over is counted, and is on the holder rather than absent. An IMAP session's view, whose client takes a missing
+// message as expunged, is withheld.
+func TestMailViewPassesOverWhatOnlyTheAbsentHolderHas(t *testing.T) {
+	december := MailYearMonth(202612)
+	writer := newEvsQueueTestWriter(t)
+	store := &testMailHolderStore{mailEvsStore: mailListedStore(newMailEvsStore(writer.repo, nil, nil)).(*mailEvsStore)}
+	writer.server.know(MailIndexPath(december, 0), MailFlagPath(december, 0))
+	testMailAppend(t, store, testMailIndexEntry(1, testMailDayMillis(december, 1)), testMailIndexEntry(2, testMailDayMillis(december, 2)))
+	shown, session := testMailView(store, nil, nil), testMailView(store, nil, nil)
+	shown.args.PassAway = true
+	list := func(what string, view *MailView, want []uint64, wantUnreadable bool) {
+		t.Helper()
+		entries, unreadable := testMailListAll(t, view, MailFolderInbox, "", 100)
+		if got := testMailEntryNumbers(entries); !slices.Equal(got, want) || (0 < unreadable) != wantUnreadable {
+			t.Fatalf("%s: listed %v, %d unreadable", what, got, unreadable)
+		}
+	}
+	list("online", shown, []uint64{2, 1}, false)
+	list("online, the session", session, []uint64{2, 1}, false)
+
+	// the person marks a message, whose segment this device wrote and never read
+	testMailFlag(t, store, 7, &MailFlagChange{Month: december, MessageId: testMailId(1), Kind: protocol.MailFlagKind_MAIL_FLAG_SEEN, Set: true})
+	// another device's segment, listed here and not read
+	record, err := mailIndexEntryRecord(testMailIndexEntry(3, testMailDayMillis(december, 3)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.commit(t, MailIndexPath(december, 1), mailSegmentAppend(nil, record))
+	if names, err := store.List(t.Context(), MailIndexDirectory(december)); err != nil || len(names) != 2 {
+		t.Fatalf("the month's segments: %v, %v", names, err)
+	}
+	store.away = true
+	writer.holder.goAway()
+	list("away", shown, []uint64{2, 1}, true)
+	if entry, err := shown.Entry(t.Context(), december, testMailId(3)); !errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, ErrMailViewEntryAbsent) {
+		t.Fatalf("the message only the holder has: %+v, %v", entry, err)
+	}
+	if page, err := shown.List(t.Context(), &MailListArgs{Folder: MailFolderTrash}); !errors.Is(err, ErrEvsHolderOffline) {
+		t.Fatalf("a page that would show nothing: %+v, %v", page, err)
+	}
+	if page, err := session.List(t.Context(), &MailListArgs{Folder: MailFolderInbox}); !errors.Is(err, ErrEvsHolderOffline) {
+		t.Fatalf("the session's list away: %+v, %v", page, err)
+	}
+
+	store.away = false
+	writer.holder.comeBack()
+	list("back online", shown, []uint64{3, 2, 1}, false)
 }

@@ -47,6 +47,8 @@ import (
 // What the mutex's steps decided for one use.
 type approvalSpendPlan struct {
 	request *StoredApprovalRequest
+	// what the request's card rested on beside its action (SidecarRestingEffect)
+	rests []byte
 	// the use's Reserve, taken now or before
 	reserve *ApprovalReserve
 	// this action's use was reserved before this call: the retry path
@@ -137,6 +139,9 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	if plan.retry && self.args.Clock.Now().After(completeBy) {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
 	}
+	if resting, ok := action.Effect.(SidecarRestingEffect); ok {
+		resting.HeldTo(plan.rests)
+	}
 	return self.runEffect(spendCtx, action, approvalId, plan, kind)
 }
 
@@ -176,7 +181,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		// decision spends on no other
 		return nil, fmt.Errorf("%w: a decision on another socket name, local port, weight or alpn", ErrApprovalRefused)
 	}
-	plan := &approvalSpendPlan{request: request}
+	plan := &approvalSpendPlan{request: request, rests: state.Rests}
 	kept, denied := approvalKeptDecisions(state)
 	existing := state.FindReserve(actionId[:])
 	if existing != nil {

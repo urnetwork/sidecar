@@ -7837,6 +7837,9 @@
               "text": {
                 "type": "string"
               },
+              "errors": {
+                "type": "string"
+              },
               "exit_code": {
                 "type": "integer"
               },
@@ -11550,6 +11553,9 @@
                   },
                   "metered_bytes": {
                     "type": "integer"
+                  },
+                  "store_away": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

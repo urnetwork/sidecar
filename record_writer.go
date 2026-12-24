@@ -234,6 +234,8 @@ type SidecarRecordArgs struct {
 	// The bound a reader holds an agent subkey's certificate to in an agent-signed entry (§5.5); nil is the format's
 	// default.
 	AgentSubkeys *SidecarAgentSubkeySettings
+	// Where the writer notes what keeps its entries back, for the Sidecar's status; nil keeps them to itself.
+	holds *recordHolds
 }
 
 // One network's record on this sidecar: its writer, its reader, its ingester, its read receipts, the approval family's
@@ -360,19 +362,25 @@ func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 // One pass of the loop's own work before the writer pumps: queued events mirrored, and each log this device ingests
 // ingested when a deposit may wait.
 func (self *SidecarRecord) tend(ctx context.Context) {
+	self.writer.atStep("reading the streams it writes")
 	if err := self.PrepareDirectWrites(ctx); err != nil && self.writer.log.V(1).Enabled() {
 		self.writer.log.Infof("[record]a direct writer awaits its stream: %s", err)
 	}
+	self.writer.atStep("filing the author's vault")
 	self.writer.fileWantedVault(ctx)
+	self.writer.atStep("mirroring accounting events")
 	self.accounting.mirrorQueued(ctx)
+	self.writer.atStep("the record's checkpoints")
 	self.log.Tick(ctx)
+	self.writer.atStep("an export")
 	self.export.Tick(ctx)
 	hooks := func() []func(ctx context.Context) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return slices.Clone(self.tendHooks)
 	}()
-	for _, hook := range hooks {
+	for i, hook := range hooks {
+		self.writer.atStep(fmt.Sprintf("the record's own work, part %d of %d", i+1, len(hooks)))
 		hook(ctx)
 	}
 	logIds := self.ingestedLogs(self.writer.auth())
@@ -380,6 +388,7 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 		return
 	}
 	for _, logId := range logIds {
+		self.writer.atStep("taking in log " + logId.String() + "'s deposits")
 		if err := self.ingester.Ingest(ctx, logId); err != nil && self.writer.log.V(1).Enabled() {
 			self.writer.log.Infof("[record]an ingest pass of %s stopped: %s", logId, err)
 		}
@@ -604,6 +613,7 @@ type recordWriter struct {
 	settings          *SidecarRecordSettings
 	random            io.Reader
 	log               Logger
+	holds             *recordHolds
 	wake              chan struct{}
 
 	// Set once before the first binding of an unpublished writer.
@@ -680,6 +690,10 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	holds := args.holds
+	if holds == nil {
+		holds = &recordHolds{}
+	}
 	return &recordWriter{
 		support:           vaultSupport{log: args.SupportLog},
 		sidecarId:         args.SidecarId,
@@ -696,6 +710,7 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 		settings:          args.Settings,
 		random:            args.Random,
 		log:               log,
+		holds:             holds,
 		wake:              make(chan struct{}, 1),
 		streams:           streams,
 		authFunc:          args.Auth,
@@ -1475,6 +1490,7 @@ func (self *recordWriter) fileWantedVault(ctx context.Context) {
 		return
 	}
 	if err := file(ctx); err != nil {
+		self.noteHold(ctx, RecordHoldVault, Id{}, err)
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[record]an approval request or a run waits for its author's vault: %s", err)
 		}
@@ -1484,6 +1500,7 @@ func (self *recordWriter) fileWantedVault(ctx context.Context) {
 		}
 		return
 	}
+	self.clearHold(RecordHoldVault, Id{})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.vaultWanted, self.vaultRetryMillis, self.vaultRetryDelay = false, 0, 0
@@ -1576,6 +1593,7 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 		return nil
 	})
 	if err != nil {
+		self.noteHold(ctx, RecordHoldSeal, Id{}, err)
 		retryMillis := self.clock.Now().Add(self.settings.PushCoalesce).UnixMilli()
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1588,6 +1606,7 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 		self.spoolBacklog = self.spoolGeneration != generation
 		self.drainRetryMillis = 0
 	}()
+	self.clearHold(RecordHoldSeal, Id{})
 	self.signal()
 	return nil
 }

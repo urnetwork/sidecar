@@ -94,7 +94,7 @@ func TestAclEveryConfirmationARowKeepsCountsForConsent(t *testing.T) {
 	// the laptop's confirmations of kinds no rule writes
 	unknownKind := fixture.device(member, adminDevice.Bytes())
 	fixture.confirm(unknownKind, 0, laptop.Bytes())
-	fixture.confirm(unknownKind, configConfirmOwner+1, laptop.Bytes())
+	fixture.confirm(unknownKind, configRecordLeft+1, laptop.Bytes())
 
 	// the phone revoked for compromise from since_n, what it signed there void
 	fixture.admission(phone).Row.RevokedAt = fixture.next()

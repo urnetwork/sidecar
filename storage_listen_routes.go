@@ -8,6 +8,7 @@
 //	                                                   member's recovery wraps at gkm alone
 //	/network/config/         StorageRoutePreAdmission  admitted or unadmitted, or a paired joiner's projection
 //	                                                   and own signed full admission alone
+//	/sidecar/signing-key/    StorageRoutePreAdmission  as the log's projection: a key its rows name by hash
 //	POST /evs/v1/store/pair  StorageRoutePairing       any client of the network, a paired device's unpair and reach
 //	/mail/v1/remote/         StorageRoutePairedMail    a device paired with the mail receiver's island
 //	POST /evs/v1/store/migrate StorageRouteDriver      an admitted peer, which the Sidecar's route judges a
@@ -37,7 +38,7 @@ const (
 var ErrStorageRouteRefused = errors.New("storage route refused")
 
 // The prefixes the keyless service owns.
-var storageServicePrefixes = []string{"/evs/v1/", "/gkm/", "/network/config/"}
+var storageServicePrefixes = []string{"/evs/v1/", "/gkm/", "/network/config/", storageSigningKeyRoutePrefix}
 
 // Takes one of the Sidecar's own routes on the held store: the pairing route under StorageRoutePairing, or a path
 // under remote mail's prefix under StorageRoutePairedMail, or any other path outside the service's prefixes. The

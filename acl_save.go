@@ -15,7 +15,8 @@
 //	          limits (AclRowsCheckLimits, the 4 MiB of ProjectionRows)
 //	test      AclPolicyTestRun: a failing test blocks the head, and the head in force stays (D-ACL-9)
 //	preview   each repo's readers added and removed, each repo that cannot seat a reader (§8.12, AclUnseated), each
-//	          new or changed resolve row with the member's role and devices, and the rules added and removed
+//	          new or changed resolve row with the member's role and devices, each ssh rule whose check keeps everybody
+//	          out of an enclave, and the rules added and removed
 //	sign      AclSave, only from a person's confirmation (D-CORE-13), and only while the writer's head still holds the
 //	          policy and tables the preview was made on. A native confirmation binds the exact ref version and chain.
 //
@@ -131,6 +132,8 @@ type AclSavePreview struct {
 	Readers []AclSaveReaderChange
 	// Each data repo that cannot seat a reader (§8.12).
 	Unseated []AclUnseatedRepo
+	// Each ssh rule that lets nobody into the enclaves it names (DESIGN-COMPUTE §12.5).
+	EnclaveChecks []AclEnclaveCheck
 	// Each new or changed resolve row and every signed scope binding the policy uses.
 	Resolutions []AclSaveResolution
 	// The rules and requests rules added and removed, by id.
@@ -272,6 +275,23 @@ func aclSaveDecode(head *ConfigHead, path string, message proto.Message) error {
 // A message as its head file's bytes, deterministically.
 func aclSaveEncode(message proto.Message) ([]byte, error) {
 	return proto.MarshalOptions{Deterministic: true}.Marshal(message)
+}
+
+// The tags a document names, as its tags file holds them. An enclave's tags are the ids its admission carries, which no
+// writer draws (config_enclave.go), so a rule, budget or exit that names one means that enclave.
+func aclSaveTagTable(previous *protocol.ConfigAtomTable, names map[string]bool, random io.Reader) (*protocol.ConfigAtomTable, error) {
+	table, err := aclSaveAtomTable(previous, names, random)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range table.Atoms {
+		if row.Name == "enclave" {
+			row.AtomId = EnclaveTagAtom().Bytes()
+		} else if enclaveId, enclave := aclImplicitTagEnclaveId(row.Name); enclave {
+			row.AtomId = EnclaveIdTagAtom(enclaveId).Bytes()
+		}
+	}
+	return table, nil
 }
 
 // The atom table a document's names make from the head's: each name its id, a new one drawn, in name order.
@@ -447,7 +467,7 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 		}
 	}
 	names := aclSaveNamesOf(policy)
-	tags, err := aclSaveAtomTable(previousTags, names.tags, random)
+	tags, err := aclSaveTagTable(previousTags, names.tags, random)
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +549,7 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 		return nil, err
 	}
 	plan := &AclSavePlan{BaseHead: input.Head, Head: head, Policy: policy, Rows: rows, Local: local, Tests: tests, basePin: input.State.Pin()}
-	if plan.Preview, err = aclSavePreview(input, rows, previousResolve, resolve); err != nil {
+	if plan.Preview, err = aclSavePreview(input, policy, rows, previousResolve, resolve); err != nil {
 		return nil, err
 	}
 	for _, label := range slices.Sorted(maps.Keys(scopes)) {
@@ -596,9 +616,11 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 		Resolutions []AclSaveResolution
 		Added       int
 		Removed     int
+		// absent with none, as in a preview of before
+		EnclaveChecks []AclEnclaveCheck `json:",omitempty"`
 	}{
 		Readers: preview.Readers, Unseated: preview.Unseated, Resolutions: preview.Resolutions,
-		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved),
+		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved), EnclaveChecks: preview.EnclaveChecks,
 	})
 	if err != nil {
 		return [sha256.Size]byte{}, err
@@ -607,9 +629,9 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 	return [sha256.Size]byte(hash.Sum(nil)), nil
 }
 
-// The preview: readers before and after each repo, unseatable repos, resolve rows new or changed, rules added and
-// removed.
-func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve *protocol.ConfigResolution, resolve *protocol.ConfigResolution) (*AclSavePreview, error) {
+// The preview: readers before and after each repo, unseatable repos, ssh rules that open no enclave, resolve rows new or
+// changed, rules added and removed.
+func aclSavePreview(input *AclSaveInput, policy *AclPolicy, rows *protocol.AclRows, previousResolve *protocol.ConfigResolution, resolve *protocol.ConfigResolution) (*AclSavePreview, error) {
 	preview := &AclSavePreview{}
 	before, err := input.State.Acl()
 	if err != nil {
@@ -645,6 +667,7 @@ func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve
 		}
 	}
 	preview.Unseated = AclUnseated(after, input.LeavesByRepo, input.Now)
+	preview.EnclaveChecks = after.enclaveChecks(policy)
 
 	previousMembers := map[string]Id{}
 	for _, row := range previousResolve.GetMembers() {

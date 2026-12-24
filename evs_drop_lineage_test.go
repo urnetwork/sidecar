@@ -41,6 +41,8 @@ type evsTestDropServer struct {
 	linked    *bool
 	requests  []*protocol.EvsDropPreviewRequest
 	drops     []*protocol.EvsDropStatus
+	// a store that ends each dry run without an answer
+	failed bool
 }
 
 func (self *evsTestDropServer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -65,6 +67,10 @@ func (self *evsTestDropServer) ServeHTTP(writer http.ResponseWriter, request *ht
 	case request.Method == http.MethodGet && strings.Contains(path, "/drops/preview/"):
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.failed {
+			answer(http.StatusOK, &protocol.EvsDropPreviewReply{PreviewId: evsTestBytes("preview", 16), State: protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_FAILED})
+			return
+		}
 		last := self.requests[len(self.requests)-1]
 		reply := &protocol.EvsDropPreviewReply{PreviewId: evsTestBytes("preview", 16), State: protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE, FreedBytes: 4096}
 		for _, asked := range last.GetPaths() {
@@ -236,6 +242,11 @@ func TestEvsDropPreviewStopsOnMismatchOrUnlinked(t *testing.T) {
 	server.linked = &no
 	if _, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{"a.txt"}}); !errors.Is(err, ErrEvsDropUnlinked) {
 		t.Fatalf("linked false: %v", err)
+	}
+	// a dry run the store ended early, as under an unsure clock, found nothing wrong with the list
+	server.failed = true
+	if _, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{"a.txt"}}); !errors.Is(err, ErrEvsDropPreviewFailed) || errors.Is(err, ErrEvsDropListMismatch) {
+		t.Fatalf("a dry run that failed: %v", err)
 	}
 }
 

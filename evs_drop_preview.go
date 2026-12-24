@@ -15,7 +15,8 @@
 //	dry run    POST .../drops/preview {ref_id, paths} with each lineage, through_version, count and listed_sha256, its
 //	           map_parts left empty; then GET .../drops/preview/<preview_id> every DropPreviewPollInterval, at most
 //	           DropPreviewPollCount times, until done. A path whose list_match is false stops the command with
-//	           ErrEvsDropListMismatch and the resolved count; one whose linked is false with ErrEvsDropUnlinked. Its
+//	           ErrEvsDropListMismatch and the resolved count; one whose linked is false with ErrEvsDropUnlinked; a dry
+//	           run the store ended without an answer, as under an unsure clock, with ErrEvsDropPreviewFailed. Its
 //	           map_parts are copied into the lineage, the one field taken from evs, on which only the job's own read
 //	           cost rests. It reports versions, freed, shared, inline, packed and young bytes
 //	quota      a preview is an admin's act but no drop, so MCP may call it (D-MCP-32), within the network's
@@ -311,7 +312,7 @@ func (self *EvsRepo) waitDropPreview(ctx context.Context, previewId []byte) (*pr
 		case protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE:
 			return reply, nil
 		case protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_FAILED:
-			return nil, fmt.Errorf("%w: the dry run stopped short; file another", ErrEvsDropListMismatch)
+			return nil, ErrEvsDropPreviewFailed
 		}
 		select {
 		case <-ctx.Done():
@@ -401,8 +402,8 @@ type EvsDropsArgs struct {
 	KnownPaths []string
 }
 
-// The repo's drops: see the file header.
-func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
+// evs's table of the repo's drops, as it stands.
+func (self *EvsRepo) dropStatuses(ctx context.Context) ([]*protocol.EvsDropStatus, error) {
 	call := &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/drops",
 		method: http.MethodGet,
@@ -413,6 +414,15 @@ func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop,
 	}
 	reply := &protocol.EvsDropsReply{}
 	if err := self.client.http.callMessage(ctx, call, reply); err != nil {
+		return nil, err
+	}
+	return reply.GetDrops(), nil
+}
+
+// The repo's drops: see the file header.
+func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
+	listed, err := self.dropStatuses(ctx)
+	if err != nil {
 		return nil, err
 	}
 	refName := args.RefName
@@ -433,7 +443,7 @@ func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop,
 		}
 		return head, headErr
 	}
-	for _, status := range self.withDropWords(reply.GetDrops()) {
+	for _, status := range self.withDropWords(listed) {
 		drop := &EvsDrop{Status: status}
 		drops = append(drops, drop)
 		if bytes.Equal(status.GetRefId(), refId.Bytes()) && 0 < len(args.KnownPaths) {
@@ -576,10 +586,13 @@ func (self *EvsRepo) dropBody(ctx context.Context, head *EvsVerifiedHead, status
 	if err != nil {
 		return nil, err
 	}
-	payload, err := self.pushContent(ctx, head, statement)
+	// a later drop may have taken what this push itself wrote
+	content, err := self.pushContentElided(ctx, head, statement)
 	if err != nil {
 		return nil, err
 	}
+	defer content.Close()
+	payload := content.Payload
 	if payload.Drop == nil || payload.Drop.History == nil {
 		return nil, fmt.Errorf("%w: a drop's push with no body", ErrEvsReplyInvalid)
 	}

@@ -28,8 +28,8 @@
 //	          the gate's poll. An append waits Tuning.GateTimeout for it at most, since the entry stands either way
 //	ticks     api appends no tick to a log it does not hold, so the service does: a recovery proposal activates once its
 //	          window ran (storage_log_tick.go)
-//	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ to the log core's
-//	          ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
+//	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ and /sidecar/signing-key/ to
+//	          the log core's ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
 //	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
 //	          Owner's consented device alone (§11.12's store row; evsservice/store_objects.go); and whatever the Sidecar
 //	          mounts with Mount, its pairing route and remote mail among them, never the keyless service's. Any other
@@ -78,7 +78,8 @@ const (
 	// evs and gkm: a peer the store admits, and an unadmitted client, whose authenticator gives it its own member's
 	// recovery wraps at gkm alone; every scope is the engines' to check.
 	StorageRouteScoped StorageRouteAccess = iota + 1
-	// The log's routes, including the paired joiner's projection and own signed admission only.
+	// The log's routes, including the paired joiner's projection and own signed admission only, and the projection alone
+	// for a device the store left.
 	StorageRoutePreAdmission
 	// POST /evs/v1/store/pair: any client of the network, a paired device's unpair and reach included.
 	StorageRoutePairing
@@ -95,9 +96,10 @@ func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
 	case StorageRouteScoped:
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerAgentsVault
 	case StorageRoutePreAdmission:
-		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerJoining
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerJoining || class == StoragePeerLeft
 	case StorageRoutePairing:
-		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired ||
+			class == StoragePeerLeft
 	case StorageRoutePairedMail:
 		return class == StoragePeerPaired
 	case StorageRouteDriver:
@@ -183,6 +185,9 @@ type StorageServiceArgs struct {
 	OsClock StorageOsClock
 	// api's last answer to GET /sidecar/limits; nil has answered nothing.
 	Limits StorageLimitsSource
+	// Where the log asks for a key its rows name by hash that no entry it holds carried, as after a log that came here
+	// from its retention point (ConfigSequencerSettings.SigningKeyFetcher); nil for none.
+	SigningKeys SigningKeyFetcher
 	// The person's cap from §5.9's storage.state, which takes precedence over Settings.CapByteCount; nil for none
 	// chosen there.
 	StateCapByteCount *int64
@@ -500,6 +505,9 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		sequencerSettings.Clock = self.settings.logClock
 	}
 	sequencerSettings.Control = self.backend
+	if sequencerSettings.SigningKeyFetcher == nil && args.SigningKeys != nil {
+		sequencerSettings.SigningKeyFetcher = func(networkId Id) SigningKeyFetcher { return args.SigningKeys }
+	}
 	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.logLanded, Took: self.logLanded})
 	tickSettings := tuning.LogTick
 	if tickSettings == nil {
@@ -524,6 +532,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evsHandler, engine: evs},
 		{pattern: "/gkm/", access: StorageRouteScoped, handler: gkm.Handler(), engine: gkm},
 		{pattern: "/network/config/", access: StorageRoutePreAdmission, handler: self.logRoutes},
+		{pattern: storageSigningKeyRoutePrefix, access: StorageRoutePreAdmission, handler: self.logRoutes},
 		{pattern: StorageStoreRoutePrefix, access: StorageRouteScoped, handler: http.NotFoundHandler()},
 		{pattern: StorageStatusRoute, access: StorageRouteScoped, handler: http.HandlerFunc(self.serveStatus)},
 		// §11.12's store row: evs's own on a local store, which it refuses but to an Owner's consented device

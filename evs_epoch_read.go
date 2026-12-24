@@ -52,6 +52,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -387,6 +388,7 @@ func (self *EvsClient) forgetRefHead(repoId Id, refId Id, headVersion uint64) {
 		key := evsRefKey{repoId: repoId, refId: refId}
 		delete(self.refEpochs, key)
 		delete(self.hintedVersions, key)
+		self.searchNotes[key] = slices.DeleteFunc(self.searchNotes[key], func(note *evsSearchNote) bool { return headVersion < note.version })
 	}()
 	self.epochs.forgetAbove(repoId, refId, headVersion)
 }
@@ -645,6 +647,9 @@ type evsClientEpochs struct {
 	// leaves it until its reseed, and reads are held to it in committed's place (ownFloor). It only rises, so no
 	// verified head lowers the floor below what another showed
 	shown map[evsRefKey]uint64
+	// per ref, the paths this device's own committed pushes wrote and removed, which a listing cached before them is
+	// brought up by while the store's holder is away (evs_list_offline.go)
+	ownChanges map[evsRefKey]*evsOwnChanges
 	// per repo, the newest generation this device's own EnsureWritable returned, which a mapper starts at once for
 	writable map[Id]uint64
 }
@@ -655,6 +660,25 @@ type evsListingKey struct {
 	refId       Id
 	headVersion uint64
 	directory   string
+}
+
+// One path a committed push of this device wrote or removed, at the ref version it committed at: a file, or a directory
+// whose names it changed, with the entry version it gave the directory, 0 where it removed it.
+type evsOwnChange struct {
+	version      uint64
+	path         string
+	remove       bool
+	directory    bool
+	entryVersion uint64
+}
+
+// What this device's own pushes changed on a ref, as far as it is remembered.
+type evsOwnChanges struct {
+	// a listing made at a head below it may lack a change of this device's that is not in changes: one past the count
+	// kept, or a push whose paths were not told
+	floor uint64
+	// in the order of their versions
+	changes []*evsOwnChange
 }
 
 // A held REMOVE generation's key.
@@ -672,6 +696,7 @@ func newEvsClientEpochs() *evsClientEpochs {
 		waiters:      map[evsRefKey]chan struct{}{},
 		committed:    map[evsRefKey]uint64{},
 		shown:        map[evsRefKey]uint64{},
+		ownChanges:   map[evsRefKey]*evsOwnChanges{},
 		writable:     map[Id]uint64{},
 	}
 }
@@ -698,11 +723,77 @@ func (self *evsClientEpochs) rotatedTo(repoId Id, generation uint64) bool {
 // Notes a push of this device committed on a ref at version. At or past the newest one noted, evs's cluster holds
 // that newest, so what fresh reads found of the push before it (shown) says nothing of it; below it, a late answer or
 // a push planned on a cluster behind, it raises what they found to the version the cluster committed, and lowers
-// nothing.
+// nothing. No listing cached before it is brought up by it, since its paths are not told (noteCommittedPlan).
 func (self *evsClientEpochs) noteCommitted(repoId Id, refId Id, version uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	key := evsRefKey{repoId: repoId, refId: refId}
+	self.noteCommittedWithLock(key, version)
+	own := self.ownChangesWithLock(key)
+	own.floor = max(own.floor, version)
+}
+
+// Notes a push of this device committed on its plan's ref at version, and the files and directories it changed, of
+// which the newest count of the ref stay remembered. A plan that names no file is noted as one whose paths are not told.
+func (self *evsClientEpochs) noteCommittedPlan(repoId Id, plan *EvsWritePlan, version uint64, count int) {
+	changes := []*evsOwnChange{}
+	fileCount := 0
+	for _, planned := range plan.Paths {
+		change := &evsOwnChange{version: version, path: planned.Path, remove: planned.Remove, entryVersion: planned.Version}
+		change.directory = planned.Kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
+		if !change.directory {
+			fileCount += 1
+		}
+		changes = append(changes, change)
+	}
+	if fileCount == 0 {
+		self.noteCommitted(repoId, plan.RefId, version)
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key := evsRefKey{repoId: repoId, refId: plan.RefId}
+	self.noteCommittedWithLock(key, version)
+	own := self.ownChangesWithLock(key)
+	own.changes = append(own.changes, changes...)
+	// a late answer's version may be below another's noted already
+	slices.SortStableFunc(own.changes, func(a *evsOwnChange, b *evsOwnChange) int { return cmp.Compare(a.version, b.version) })
+	if excess := len(own.changes) - max(0, count); 0 < excess {
+		own.floor = max(own.floor, own.changes[excess-1].version)
+		own.changes = slices.Clone(own.changes[excess:])
+	}
+}
+
+// What is remembered of this device's pushes on a ref, made at its first. Under stateLock.
+func (self *evsClientEpochs) ownChangesWithLock(key evsRefKey) *evsOwnChanges {
+	own := self.ownChanges[key]
+	if own == nil {
+		own = &evsOwnChanges{}
+		self.ownChanges[key] = own
+	}
+	return own
+}
+
+// The changes of this device's own pushes to a ref past headVersion, in the order of their versions; false where one
+// of them may not be remembered.
+func (self *evsClientEpochs) ownChangesAfter(repoId Id, refId Id, headVersion uint64) ([]*evsOwnChange, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	own := self.ownChanges[evsRefKey{repoId: repoId, refId: refId}]
+	if own == nil {
+		return nil, true
+	}
+	if headVersion < own.floor {
+		return nil, false
+	}
+	first, _ := slices.BinarySearchFunc(own.changes, headVersion+1, func(change *evsOwnChange, version uint64) int {
+		return cmp.Compare(change.version, version)
+	})
+	return slices.Clone(own.changes[first:]), true
+}
+
+// noteCommitted's versions, under stateLock.
+func (self *evsClientEpochs) noteCommittedWithLock(key evsRefKey, version uint64) {
 	if self.committed[key] <= version {
 		self.committed[key] = version
 		delete(self.shown, key)
@@ -773,6 +864,10 @@ func (self *evsClientEpochs) forgetAbove(repoId Id, refId Id, headVersion uint64
 	key := evsRefKey{repoId: repoId, refId: refId}
 	if headVersion < self.committed[key] {
 		self.committed[key] = headVersion
+	}
+	if own := self.ownChanges[key]; own != nil {
+		own.floor = min(own.floor, headVersion)
+		own.changes = slices.DeleteFunc(own.changes, func(change *evsOwnChange) bool { return headVersion < change.version })
 	}
 	delete(self.shown, key)
 }
