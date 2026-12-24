@@ -296,6 +296,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.requests":        methodContent | methodTaintsFirst,
 	"approvals.revoke_plan":     methodPlain,
 	"approvals.settings":        methodAsksAncestry,
+	"approvals.standing":        methodContent | methodPersonOnly | methodAsksAncestry,
+	"approvals.take_back":       methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"approvals.unlock":          methodAsksAncestry | methodUnlock | methodConfirm,
 	"areas":                     methodPlain,
 	"bridge.accept_invite":      methodConfirm,
