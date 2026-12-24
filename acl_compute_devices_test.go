@@ -57,6 +57,9 @@ func TestAclOwnDeviceAttachDefault(t *testing.T) {
 		if acl.AllowsDeviceHarnessAttach(source, target, "agent", now) || acl.AllowsDeviceHarnessAttach(target, source, "agent", now) {
 			t.Fatal("the suspended device kept its attach right")
 		}
+		if by, from := acl.deviceHarnessTargetDeniedBy(source, target, now), acl.deviceHarnessDeniedBy(target, now); by != RemoteHarnessDeniedByDevice || from != RemoteHarnessDeniedByDevice {
+			t.Errorf("the suspended device is kept apart by %q, and as the caller by %q", by, from)
+		}
 	}
 }
 
@@ -164,8 +167,12 @@ func TestAclOwnDeviceAttachTakesOneFormOfRule(t *testing.T) {
 		t.Error("the attach rule gave a dial or another user")
 	}
 	// a device that doesn't stand is refused for that, and the policy isn't named
-	if by := acl.deviceHarnessDeniedBy(AclSidecarSubject(testConfigId("unknown")), now); by != "" {
+	unknown := AclSidecarSubject(testConfigId("unknown"))
+	if by := acl.deviceHarnessDeniedBy(unknown, now); by != RemoteHarnessDeniedByDevice {
 		t.Errorf("an unknown device is kept apart by %q", by)
+	}
+	if by, own := acl.deviceHarnessTargetDeniedBy(source, unknown, now), acl.deviceHarnessTargetDeniedBy(source, target, now); by != RemoteHarnessDeniedByDevice || own != "" {
+		t.Errorf("another device that is unknown is kept apart by %q, one that stands by %q", by, own)
 	}
 }
 

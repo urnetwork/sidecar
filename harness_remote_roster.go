@@ -191,7 +191,7 @@ type RemoteHarnessListEntry struct {
 type RemoteHarnessList struct {
 	Harnesses []*RemoteHarnessListEntry `json:"harnesses"`
 	NotBuilt  []string                  `json:"not_built"`
-	// Which setting of the network keeps all of the member's devices apart, a RemoteHarnessDeniedBy id, "" for none.
+	// What keeps this device from all of the member's others, a RemoteHarnessDeniedBy id, "" for nothing.
 	// Before a network turns on enclaves no device can register its key there, so none is listed and this alone says why.
 	// ur daemon answers HarnessLinkUnlockUnsupported on a computer with no unlock to ask for, which opens none of them.
 	DevicesDeniedBy string `json:"devices_denied_by,omitempty"`
@@ -326,7 +326,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 				if err != nil || !acl.AllowsDeviceHarnessAttach(AclSidecarSubject(target.CallerId), AclSidecarSubject(target.DeviceId), "agent", now) {
 					row.Reach = "denied"
 					if err == nil {
-						row.DeniedBy = acl.deviceHarnessDeniedBy(AclSidecarSubject(target.CallerId), now)
+						row.DeniedBy = acl.deviceHarnessTargetDeniedBy(AclSidecarSubject(target.CallerId), AclSidecarSubject(target.DeviceId), now)
 					}
 					continue
 				}

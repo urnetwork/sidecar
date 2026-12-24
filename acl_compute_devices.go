@@ -20,6 +20,8 @@ const (
 	RemoteHarnessDeniedByFeature = "enclaves_off"
 	// The network's access policy has no attach rule for this device.
 	RemoteHarnessDeniedByPolicy = "access_policy"
+	// One of the two isn't a standing device of a person: suspended, removed, tagged or not let in yet.
+	RemoteHarnessDeniedByDevice = "device_not_standing"
 )
 
 // Whether the implicit owners rule or the policy's attach rule covers this exact
@@ -33,18 +35,28 @@ func (self *AclState) AllowsDeviceHarnessAttach(source AclSubject, destination A
 	return member != (Id{}) && member == self.harnessDeviceMember(destination, now.UnixMilli())
 }
 
-// Which of the network's settings keeps source from its person's other devices: a RemoteHarnessDeniedBy id, or "" where
-// none does. A source that isn't a person's standing device is refused for that, whatever the settings say, so the
-// policy isn't named for it.
+// What keeps source from its person's other devices, a RemoteHarnessDeniedBy id, or "" where nothing does. A source that
+// isn't a person's standing device is refused for that, so the policy isn't named for it.
 func (self *AclState) deviceHarnessDeniedBy(source AclSubject, now time.Time) string {
 	features, ok := self.view.(aclAuthFeatureView)
 	switch {
 	case !ok || !features.AuthFeatureOn(AuthFeatureEnclaves):
 		return RemoteHarnessDeniedByFeature
-	case self.HasDocument() && self.harnessDeviceMember(source, now.UnixMilli()) != (Id{}) && !self.attachRuleFor(source, now):
+	case self.harnessDeviceMember(source, now.UnixMilli()) == (Id{}):
+		return RemoteHarnessDeniedByDevice
+	case self.HasDocument() && !self.attachRuleFor(source, now):
 		return RemoteHarnessDeniedByPolicy
 	}
 	return ""
+}
+
+// As deviceHarnessDeniedBy, for one of the person's other devices, which may not stand itself.
+func (self *AclState) deviceHarnessTargetDeniedBy(source AclSubject, target AclSubject, now time.Time) string {
+	by := self.deviceHarnessDeniedBy(source, now)
+	if by == "" && self.harnessDeviceMember(target, now.UnixMilli()) == (Id{}) {
+		return RemoteHarnessDeniedByDevice
+	}
+	return by
 }
 
 // Whether the policy holds an attach rule with source in its src. A row counts only in the one form a compile writes for
