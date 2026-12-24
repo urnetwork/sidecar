@@ -41,7 +41,7 @@ func init() {
 type urAdminMemberRolesTarget interface {
 	planMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error)
 	changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error)
-	memberProposals() ([]*sidecar.MemberProposal, error)
+	memberProposals(ctx context.Context) ([]*sidecar.MemberProposal, error)
 	cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error)
 }
 
@@ -64,12 +64,12 @@ func (self *urDaemonNetwork) changeMemberRole(ctx context.Context, memberId side
 	})
 }
 
-func (self *urDaemonNetwork) memberProposals() ([]*sidecar.MemberProposal, error) {
+func (self *urDaemonNetwork) memberProposals(ctx context.Context) ([]*sidecar.MemberProposal, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.MemberProposals()
+	return running.ReadMemberProposals(ctx)
 }
 
 // A confirmed control call, as changeMemberRole is.
@@ -127,6 +127,8 @@ type urMemberProposalReply struct {
 	NotAfterMs     int64               `json:"not_after_ms"`
 	MaySign        bool                `json:"may_sign,omitempty"`
 	Presence       bool                `json:"presence,omitempty"`
+	// The shared inboxes that may lose their keys once it lands, as the reading device sees them.
+	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
 	// What admin.members.cosign takes back.
 	Effect string `json:"effect"`
 }
@@ -163,7 +165,7 @@ func urMemberProposalReplyOf(proposal *sidecar.MemberProposal) *urMemberProposal
 		AdminCount: proposal.AdminCount, AdminThreshold: proposal.AdminThreshold,
 		SignedBy: append([]sidecar.Id{}, proposal.SignedBy...), Signatures: proposal.Signatures, Windowed: proposal.Windowed,
 		ProposedAt: proposal.ProposedAt, NotAfterMs: proposal.NotAfter.UnixMilli(),
-		MaySign: proposal.MaySign, Presence: proposal.Presence, Effect: proposal.Effect,
+		MaySign: proposal.MaySign, Presence: proposal.Presence, Effect: proposal.Effect, Inboxes: urMemberRevokeInboxesOf(proposal.Inboxes),
 	}
 	for _, move := range proposal.Moves {
 		reply.Moves = append(reply.Moves, &urMemberRoleMove{
@@ -230,7 +232,7 @@ func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodAdminMemberProposals,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				proposals, err := members.memberProposals()
+				proposals, err := members.memberProposals(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -367,6 +369,9 @@ func urMemberProposalLines(proposal *urMemberProposalReply) []string {
 	lines := []string{"A proposal to change the team's people: " + urMemberMovesText(proposal)}
 	if slices.ContainsFunc(proposal.Moves, func(move *urMemberRoleMove) bool { return move.NewRole == "" }) {
 		lines = append(lines, "  a removed member's devices are revoked with them")
+	}
+	for _, inbox := range proposal.Inboxes {
+		lines = append(lines, "  "+inbox.Notice)
 	}
 	lines = append(lines, urMemberAdminsLine(proposal.AdminCount, proposal.AdminThreshold))
 	signers := []string{}
