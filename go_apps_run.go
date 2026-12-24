@@ -202,8 +202,11 @@ func (self *GoApps) runFile(engine GoAppEngine, live *goAppLive, content []byte)
 	names := run.names()
 	run.close()
 	state, errorText := goAppStateOf(end, err, cause)
-	if state == GoAppStateFailed && errorText == "" {
-		errorText = run.log.lastLine()
+	if state == GoAppStateFailed {
+		// its own words say more than how the engine saw it end
+		if words, panicked := run.log.lastWords(); panicked || errorText == "" {
+			errorText = words
+		}
 	}
 	note := state
 	if errorText != "" {
@@ -291,11 +294,11 @@ func (self *GoApps) ownRun(ctx context.Context, key string) *GoAppRunView {
 		if version, err := loadGoAppFile(ctx, self.parts.store, goAppStatusPath(deviceId, key), status); err != nil || version == "" || status.DeviceId != deviceId {
 			return nil
 		}
-		status.ThisDevice, status.Online, status.SeenAtMillis = true, true, 0
 		if status.EndedAtMillis == 0 {
-			// it ended with the app that ran it
+			// it ended with the app that ran it, which last said so then
 			status.State, status.EndedAtMillis, status.Names, status.Questions = GoAppStateStopped, status.SeenAtMillis, nil, nil
 		}
+		status.ThisDevice, status.Online, status.SeenAtMillis = true, true, 0
 		return status
 	}
 	view := &GoAppRunView{DeviceId: deviceId, DeviceName: deviceName, ThisDevice: true, Online: true, RunId: live.run.harness.Id(),
