@@ -75,6 +75,8 @@ type harnessMemoryStore struct {
 	place    *memberHarnessConfigPlace
 	redactor *Redactor
 	project  func([]byte) ([]byte, int, error)
+	// the person's own save, nil for a run's
+	saving *harnessSaving
 }
 
 // Require the reading device to be an ordinary consented member device.
@@ -297,10 +299,41 @@ func (self *Sidecar) EditHarnessMemory(ctx context.Context, confirmation *Member
 	if err != nil {
 		return nil, err
 	}
-	if !storage.place.authority.ApprovalCapable(storage.place.sidecarId) {
-		return nil, ErrHarnessConfigRefused
+	if err := checkHarnessConfigWriter(storage.place.authority, storage.place.sidecarId); err != nil {
+		return nil, err
+	}
+	if storage.saving, err = storage.savingOf(confirmation, edit); err != nil {
+		return nil, err
 	}
 	return storage.edit(ctx, edit, DefaultHarnessSettings())
+}
+
+// The edit as the person confirms it: another text for a note, or memory switched on again.
+func (self *harnessMemoryStore) savingOf(confirmation *MemberHarnessConfigUpdateArgs, edit *HarnessMemoryEdit) (*harnessSaving, error) {
+	content, err := json.Marshal(edit)
+	if err != nil {
+		return nil, err
+	}
+	saving := &harnessSaving{args: confirmation, save: HarnessSaveMemoryOn, content: content}
+	if edit != nil && edit.Text != nil {
+		saving.save = HarnessSaveMemoryText
+	}
+	saving.needed = func(read *MemberHarnessConfigRead) bool {
+		if edit.Text == nil && (edit.Disable == nil || *edit.Disable) {
+			return false
+		}
+		memory, err := self.read(read)
+		if err != nil {
+			return true
+		}
+		if edit.Text == nil {
+			return memory.Disabled
+		}
+		return !slices.ContainsFunc(memory.Entries, func(entry HarnessMemoryEntry) bool {
+			return entry.Id == edit.Entry && entry.Text == *edit.Text
+		})
+	}
+	return saving, nil
 }
 
 // Every operation must name exactly one change. No text supplied by the

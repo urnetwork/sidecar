@@ -236,8 +236,8 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 	if !scope.owns(place) {
 		return ErrHarnessConfigUnavailable
 	}
-	if !place.authority.ApprovalCapable(place.sidecarId) {
-		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	if err := checkHarnessConfigWriter(place.authority, place.sidecarId); err != nil {
+		return err
 	}
 
 	_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil,

@@ -185,6 +185,9 @@ type MemberHarnessConfigUpdateArgs struct {
 	Origin SidecarActOrigin
 	// A harness process is among the caller's ancestors (Sidecar.HarnessAncestor), which refuses the write.
 	HarnessAncestor bool
+	// The step that has the person's presence checked for a save every agent follows (HarnessSave), which ends with ctx;
+	// nil where there is none. A browser saves none of them without it, and any other host is asked where it is set.
+	Presence func(ctx context.Context, save HarnessSave) SidecarPresenceCheck
 }
 
 // One change to the file: the value at a key's path set, or the key removed.
@@ -428,6 +431,15 @@ func (self *MemberHarnessConfig) alarm(vaultId Id, version *EvsHistoryVersion) {
 	self.args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmPathRule, LogId: vaultId, SidecarId: &writerId})
 }
 
+// The one rule for the device that saves, whichever way it writes: a read-only or a tagged one, and any other that may
+// not approve for its member, saves nothing.
+func checkHarnessConfigWriter(authority MemberHarnessConfigAuthority, sidecarId Id) error {
+	if !authority.ApprovalCapable(sidecarId) {
+		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	}
+	return nil
+}
+
 // Checks the person's confirmation before resolving the member's vault.
 func checkHarnessConfigConfirmation(args *MemberHarnessConfigUpdateArgs) error {
 	if args == nil || args.Origin != SidecarActConfirmed {
@@ -456,8 +468,8 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	if err != nil {
 		return nil, err
 	}
-	if !authority.ApprovalCapable(sidecarId) {
-		return nil, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	if err := checkHarnessConfigWriter(authority, sidecarId); err != nil {
+		return nil, err
 	}
 	place, defaults, err := self.place()
 	if err != nil {
