@@ -2,7 +2,8 @@
 // charge_mismatch, a claim the broker holds the charge for review on, never a refund.
 //
 //  1. the request whole: a 16-byte request id, a provider this build knows, a charge id of 16 bytes or none, and two
-//     sides' usage numbers within int64 (invalid, reason request);
+//     sides' usage numbers within int64 (invalid, reason request). An agents' enclave names a charge of its own alone
+//     (§9.7), booked by then or not: another sidecar's is refused the same way;
 //  2. computeDisputeCount: BAL's ComputeDispute (controller/compute_dispute.go) stores it once by its request id in
 //     compute_dispute, compute-8's fields alone, which holds its charge for GAMMA's review of held charges (§10.7);
 //     counts the network's disputes, at most the ledger settings' 10 a UTC day, the rest refused rate_limited until the
@@ -158,8 +159,9 @@ func serveComputeInferDispute(request *ComputeRequest) {
 		return
 	}
 	if caller.EnclaveIncarnation && dispute.ChargeId != nil {
-		// an enclave has charges of its own alone to dispute, never another sidecar's of its sponsor's network
-		own, err := engine.direct.ledger().HeldFor(request.Ctx, caller.NetworkId, *dispute.ChargeId, caller.SidecarId)
+		// an enclave has charges of its own alone to dispute, never another sidecar's of its sponsor's network. Its
+		// dispute may come after compute_settle booked the charge and deleted the operation's row
+		own, err := engine.direct.ledger().ChargedTo(request.Ctx, caller.NetworkId, *dispute.ChargeId, caller.SidecarId)
 		if err != nil {
 			request.Unavailable()
 			return

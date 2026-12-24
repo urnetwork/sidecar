@@ -302,6 +302,16 @@ func (self InferApiForm) changesSettingsInBand() bool {
 	return self == InferApiMessages || self == InferApiResponses
 }
 
+// Whether a change of effort on entry goes in-band over a route that speaks form. OpenAI's Responses takes the
+// configuration_update item. Nothing shows that xAI's does, and a request it refused would stop a run, so on a Grok plan
+// the change is the next request's own effort, a planned break (entry 25 §50.4 rule 2).
+func (self InferApiForm) changesEffortInBand(entry *InferCatalogEntry) bool {
+	if entry != nil && entry.Kind == InferCatalogKindPlan && entry.Provider != PlanIdChatGpt {
+		return false
+	}
+	return self.changesSettingsInBand()
+}
+
 // Whether form takes a tool's definition deferred: left out of the prefix, and read where a tool result refers to it, so
 // a load moves no byte that came before it (entry 25 §50.4 rules 1 and 9, D-CACHE-31).
 func (self InferApiForm) defersTools() bool {

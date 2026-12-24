@@ -49,6 +49,17 @@ type ProgramTemplateFixRequest struct {
 	Reviewer string
 }
 
+// What an attempt left in its checkout that no check can take, in words that tell the fixer which file it is. The
+// checkout stands, so its next attempt can put it right.
+type templateUnreadWork struct {
+	reason string
+}
+
+// The words the next attempt gets.
+func (self *templateUnreadWork) Error() string {
+	return self.reason + " Remove what isn't part of the fix, or have it written outside the repository."
+}
+
 // The schedule owner rechecks the active approval, runner, release, base,
 // consent and meter at each boundary. Missing authority stops all work.
 type templateRun struct {
@@ -490,6 +501,13 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 				if !slices.Contains(result.outward, tried) {
 					result.outward = append(result.outward, tried)
 				}
+			}
+			var unread *templateUnreadWork
+			if errors.As(err, &unread) {
+				// no check can take what it left, which it hears as any failed attempt's reason (§41.8)
+				request.Failure, request.Reviewer = unread.Error(), ""
+				result.failures = append(result.failures, request.Failure)
+				continue
 			}
 			if err != nil {
 				return result, err
