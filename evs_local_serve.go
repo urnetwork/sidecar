@@ -30,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A git session's <repo> that names no repo this client can serve.
@@ -95,6 +97,17 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	if err := self.Repo(repoId).checkMailboxGit(); errors.Is(err, ErrEvsMailboxGit) {
 		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
 	}
+	// a harness run's session is judged as its evs tools are, before anything is mounted for it; what a replay opens
+	// fills the disk, for every session, and is judged for none
+	sessionCtx := ctx
+	use := evsContentWhole
+	if session.Service == daemonGitReceivePack {
+		use = evsContentWrite
+	}
+	if err := self.Repo(repoId).admitContent(sessionCtx, use, ""); err != nil {
+		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
+	}
+	ctx = withoutEvsContentGuard(ctx)
 	mount, ok := mounts.Get(repoId)
 	if !ok {
 		// the first use: an implicit mount with no directory and no listener, replayed before it serves
@@ -114,6 +127,17 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	switch session.Service {
 	case daemonGitUploadPack:
 		verb = "upload-pack"
+		if err := mount.taintCaller(sessionCtx); err != nil {
+			return refuseDaemonGit(session.Stream, "ur: this repo holds what an untrusted push brought, and the caller's run could not be marked before it is read")
+		}
+		// a replay beside the session may have brought an untrusted push between that and git's reading of the refs. The
+		// client has often ended by then, and what it was given stays with its run: the guard taints by the ancestors it
+		// read at the session's start
+		defer func() {
+			if err := mount.taintCaller(sessionCtx); err != nil {
+				self.log.Warningf("[evs]the run behind a git session of repo %s was not tainted at the session's end: %v", repoId, err)
+			}
+		}()
 		// upload-pack starts git pack-objects. Search the configured git directory first,
 		// without inheriting the daemon's PATH or using the host's system attributes.
 		path := mount.git.Path()
@@ -123,7 +147,7 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 		}
 	case daemonGitReceivePack:
 		verb = "receive-pack"
-		receiveSession, closeSession := mounts.OpenReceiveSession(mount, agent)
+		receiveSession, closeSession := mounts.openReceiveSession(mount, agent, func() (bool, bool) { return evsRunsProvenance(sessionCtx) })
 		defer closeSession()
 		env = mounts.ReceiveEnvironment(receiveSession)
 	default:
@@ -135,9 +159,42 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	return nil
 }
 
+// Asks the guard of ctx's call for the whole of a mounted repo, before a session, a mount or a credential gives a caller
+// its files, and taints the call's runs where a ref the mount follows holds what an untrusted push brought. Nil for a
+// call with no guard.
+func (self *EvsLocalRepo) AdmitCaller(ctx context.Context) error {
+	if evsContentGuardOf(ctx) == nil {
+		return nil
+	}
+	if err := self.sync.client.Repo(self.RepoId).admitContent(ctx, evsContentWhole, ""); err != nil {
+		return err
+	}
+	return self.taintCaller(ctx)
+}
+
+// AdmitCaller's taint alone: what a session asks again at its end, a replay having run beside it.
+func (self *EvsLocalRepo) taintCaller(ctx context.Context) error {
+	guard := evsContentGuardOf(ctx)
+	if guard == nil || guard.contentTainted() {
+		return nil
+	}
+	refs, err := self.sync.GitRefs()
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref.Mode == protocol.EvsRefMode_EVS_REF_GIT && ref.Version != 0 && !ref.Trusted {
+			return guard.taintContent(ctx)
+		}
+	}
+	return nil
+}
+
 // Replays main and every git-mode ref the mount follows: what a session's first use and ur mount add do before git
 // reads the bare repository.
 func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
+	// what it opens fills the disk; whoever gives a caller that asks the guard (EvsLocalRepo.AdmitCaller)
+	ctx = withoutEvsContentGuard(ctx)
 	refIds, err := self.followed(ctx)
 	if err != nil {
 		return err

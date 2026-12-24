@@ -210,6 +210,16 @@ A top-level no-egress mint requires `strict_exp`. The lifetime declaration affec
 
 Ask at first sign-in and again for added consent. `GET /oauth/charge-grants` lists every remembered origin, including those without a grant. `POST /oauth/charge-grant-revoke` by id revokes the grant and clears the sign-in’s `accept_charge` so another charge needs consent. By origin it revokes the grant and forgets the sign-in.
 
+**Ending an application's access (owner decision 1131; built in the server, not joined yet, 2026-12-24).** `GET /oauth/applications` lists the applications the caller approved for the network it is signed in to. A team's Owners and Admins see every member's, each with who approved it. `POST /oauth/application-revoke {client_id, user_id?}` ends one application of one approver: people end their own, and an Owner or Admin anyone's in the team, recorded as the admin event `application.end`.
+- *What ends.* In one transaction api deletes the remembered approval and the codes not exchanged, and revokes every refresh token. Then it sets a mark in Redis that holds the second of the end. A token issued in that second or before is refused, and one issued after a new approval is taken. The answer comes only when both are done. If Redis did not take the mark, api answers 503, and the same call again finishes the end.
+- *The mark* lives 75 minutes, longer than an access token (1 hour) and the allowed clock skew. A mark that can't be read refuses the token for now (503), as tlsedge does for a charge bind. A mark that Redis lost is not set again, so tokens issued before the end may then work until they expire, at most an hour.
+- *What the end does not reach* stands in the answer's `remains`: another resource whose tokens are still alive, each with the time, and an MCP enclave the application could start, which keeps running and is billed until it is stopped.
+- *A second line.* An approval, a code's exchange and a renewal each check in their own transaction that the approver may still approve for this network. So a lost role or a deleted network stops the application at its next renewal.
+
+**A team that doesn't pay at other people's sites (owner decision 1145; built in the server, not joined yet, 2026-12-24).** The setting is on at first. `GET /network/team-charges` answers every member `{allowed, can_change}`. `POST /network/team-charges {allowed}` sets it, by the role in the membership row, held for the change (permission `team_charges`: Owner, Admin, Billing admin). It refuses 403 `team_charges_role`, 403 `team_charges_no_team` in a personal network, which has no such setting, and 400 `team_charges_value` where `allowed` is absent. It asks for no plan, so a team whose plan has lapsed can still turn it off. A change writes the admin event `team_charges.on` or `team_charges.off`. §13.7 says what turning it off ends.
+
+**The answer to a device whose account was deleted (owner decisions 1170, 1172, 1181; built in the server, not joined yet, 2026-12-24).** It is 401 with the code `network_deleted` in place of the plain 401. It goes only to a request that is refused already, whose bearer the server itself signed as a sign-in token for that very network, whole, with an `exp` passed by 180 days at most, and only where the network's row is gone and `deleted_network` names it. Everybody else gets the plain 401: a forged token, another audience, an API key, an OAuth client's or admin token, and the token of a network that is suspended or that removed the client. The answer waits 2 s at most for the database, and then the plain 401 goes out. It can't tell a session or a membership that ended before the deletion from one that ended with it. A device erases nothing because of it: it shows it (§5.6).
+
 **Client accounting (QD-1620, QD-1622).** §7.4 counts auth-key clients with API-key clients. A lifetime without egress exempts a top-level client only from the session cap. Client removal frees its sessions.
 
 **Key names (QD-1763).** Keep each auth key’s name under its ID in the network’s encrypted config. Other readers see it after sync. The server stores no name, so §2.8 gains no field.
@@ -356,7 +366,7 @@ accounts for an `accounts` endpoint the issuer accepts any URnetwork account, an
 charge   where the grant's visitor_pays is ask or required, consent adds accept_charge, a checkbox under
          ask and a condition of entry under required (owner decisions 812, 813); in a team every role
          may consent, and an Owner, Admin or Billing admin can turn that off for the team, which also
-         ends the grants already given (owner decision 1145; the switch is not built, 2026-12-23);
+         ends the grants already given (owner decision 1145; above; built in the server, not joined yet, 2026-12-24);
          consenting, the token
          response carries a TlsChargeGrant, a JWS under the chg- key set: {grant_id, the visitor's user,
          network and client, the endpoint's network, host and port, the visitor's /64 or /32 at consent,
@@ -1532,12 +1542,12 @@ tokens    evs and gkm honor a capability for R only while its subject holds that
           §8.9's 5 s, not the token's 15 min
 ```
 
-**What a base must hold (built, not joined yet, 2026-12-24).** A base's rows say what the log gives at its fold: members and roles, devices, delegations, registered keys, open proposals, designations, the ring and tag claims. The number of signatures that counts after it is the log's too: 0 and 1 are the same with at most two Owners and Admins, 0 and 2 from three on. A base that revokes a device by its rows alone is refused as well, so the config repo's holders shrink only by the log's own entries.
+**What a base must hold.** A base's rows say what the log gives at its fold: members and roles, devices, delegations, registered keys, open proposals, designations, the ring and tag claims. The number of signatures that counts after it is the log's too: 0 and 1 are the same with at most two Owners and Admins, 0 and 2 from three on. A base that revokes a device by its rows alone is refused as well, so the config repo's holders shrink only by the log's own entries.
 - *api* compares them with its own log, refuses a base that says something else, and names the device that signed it.
 - *A device that follows the log* compares them too, whether it opens the head or not. It stops there as at a FORK, and its `head_alarm` carries the `sidecar_id` of the signer.
 - *The stop outlives a restart.* The refused base is never stored. `authlog/` keeps its position, chain, signer and reason, and as long as it does, the rows of the base before, on a phone too. A start that could only begin past the refused base stops there. The refusal ends once the log holds another entry at that position, or a release that judges the base otherwise takes it.
 - *While it is stopped* the device publishes no base and no config, admits and approves nobody, signs nothing else that gives a right, adds no device to a group, and sends no Welcome it owes and no late key. Revocations, Removes and rotations go on, and so do a recovery's veto, the withdrawal of a public name, a rebind for a compromise, and proposals and cosigns of any of these (owner decision 129). So whoever signed the base can't keep an Owner from removing them.
-- *A device that joins a network store* compares every base with the log it replays from entry 1. Where the log's old entries are gone, it takes the newest base of the first page as it finds it, if the Genesis owner's device or a device whose key it knows signed it, and compares every later one.
+- *A device that joins a network store* compares every base with the log it replays from entry 1. Where the log's old entries are gone, it takes the newest base of the first page as it finds it, if the Genesis owner's device or a device whose key it knows signed it, and compares every later one. Where nothing is newer than the position asked for, api and a store answer a page without entries and without a tip. A joining device takes that for the log's end, so a second look at a log that stood still says what became of its request.
 - *A log that already holds such a base* stays stopped, for api as well: nothing takes the base out. So api gets the check first, then the apps.
 
 **A base with no log before it (owner decision 1174; not in the code yet, 2026-12-24).** A new device starts at a base, and so does one that was away for longer than entries are kept. Neither has the log to compare the base with. Today it checks that the chain from the genesis runs through the config head's records to that base, and takes the rows as they are. So it can take a base that a device following the log refuses: one config writer's device, together with whoever serves the log, can show it other members, roles and devices.
@@ -1841,7 +1851,14 @@ api      tokens, keys, auth codes, listeners, publishes and certificates end, an
          before the removal's own; member-remove answers how many auth keys it ended and, for a
          pre-approved one, that a copy of its bundle still admits until its Delegation ends (D-TEAM-31);
          a key's creation reads its creator's membership under a share lock, so one racing the removal
-         is refused or ended by it (owner decision 717); clients deactivated, each one's push-token row
+         is refused or ended by it (owner decision 717); every application the member approved for the
+         network ends in that write (owner decision 1131; 7.8), its mark owed by a task that retries until
+         Redis has it, and so does every charge the member let the network pay for at a published site
+         (§13.7): its grants with this network as payer are revoked, its sign-ins there ask again and its
+         codes answer nothing, while what the person pays with its own network or for another team stands;
+         these two hold for member-remove, SCIM active=false and DELETE, a deleted account, the log's
+         MemberRevoke and a deleted team (built in the server, not joined yet, 2026-12-24);
+         clients deactivated, each one's push-token row
          tombstoned in that write (§18.7); rev/ objects (7.8); tombstones; admin event; connect closes
          in <= 90 s (a denial: unsigned); each effect is idempotent, so after a restore §19.10
          re-applies them, before the token exchange reopens, for every removal recorded after the main
@@ -1849,7 +1866,11 @@ api      tokens, keys, auth codes, listeners, publishes and certificates end, an
 role     a signed AdminSet or role change that leaves a key's creator a role without the keys permission
          (7.5's table) ends that creator's tagged and pre-approved keys' reach at the next enrollment, which
          re-checks the creator's current role and refuses auth_key_invalid; its untagged keys, which every
-         role makes, stand, and a removal ends them all as the api row says (7.8; owner decision 701)
+         role makes, stand, and a removal ends them all as the api row says (7.8; owner decision 701);
+         one that takes the right to approve applications ends the member's applications in the same
+         transaction, as a removal does (owner decision 1131; built in the server, not joined yet, 2026-12-24);
+         one ends no charge the member agreed to, since every role, Auditor included, may let the team pay
+         at a site (owner decision 1145)
 signer   an admin device, or the member's for its own devices, signs MemberRevoke or SidecarRevoke{reason}
          (authority statements for AdminSet members, 7.9), which every member sees, at log position n',
          each with its countersignature where 7.9's presence row asks;
@@ -2099,6 +2120,9 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
                        POST /network/scim-token (Owner only; 7.6); POST /network/member-invite-accept
                        (the invitee's own sign-in, which every role may send, the invitee not yet a member;
                        7.5);
+                       GET /oauth/applications; POST /oauth/application-revoke (the approver's own, and every
+                       member's for Owners and Admins; owner decision 1131); GET|POST /network/team-charges
+                       (read by every member; owner decision 1145; both pairs 7.8, not joined yet);
                        GET /network/clients gains acl_enforcing (owner decision 106); POST /account/api-key
                        gains scopes and expiry
   Public               POST /network/enroll; POST /auth/sso-discover;

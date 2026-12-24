@@ -58,15 +58,6 @@ func approvalAnswersEarlier(action *SidecarAction, request *StoredApprovalReques
 	return earlier.isNamedBy(request.Request, sidecarId)
 }
 
-// Whether a person decided, on a device or with a presence key.
-func approvalPersonDecided(decision *StoredApprovalDecision) bool {
-	switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-		return true
-	}
-	return false
-}
-
 // An earlier act as an event carries it: ids and values, which an app words itself.
 type ApprovalEarlierActView struct {
 	SidecarId Id `json:"sidecarId"`

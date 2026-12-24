@@ -59,7 +59,10 @@ type EnclaveBrokerOffer struct {
 	AccountCpuMaxCount   int
 	Egress               sidecar.EnclaveEgressMode
 	Kept                 bool
-	CommunitySpend       sidecar.SpendState
+	// What the incarnation's charges are made by, stored with it. nil only where the installation gives its own
+	// attribution.
+	Terms          *EnclaveTerms
+	CommunitySpend sidecar.SpendState
 }
 
 // Read current records, including the latest incarnation on effect
@@ -229,7 +232,7 @@ func enclaveHandle(req *ComputeRequest) {
 			req.RefuseCode(ComputeRefusalNotFound)
 			return
 		}
-		req.Reply(broker.view(row))
+		req.Reply(broker.view(req.Ctx, row))
 	case ComputeRouteEnclaveEvidenceGet:
 		broker.evidence(req, row)
 	case ComputeRouteEnclaveStop, ComputeRouteEnclaveDelete:
@@ -258,9 +261,30 @@ func (self *EnclaveBroker) permit(req *ComputeRequest, row *EnclaveRecord, ready
 		self.authority.AuthorizeEnclave(req.Ctx, req.Caller, check) == nil
 }
 
-// The management view excludes the VM id, cause, effect and credentials.
-func (self *EnclaveBroker) view(row *EnclaveRecord) *protocol.EnclaveView {
-	return &protocol.EnclaveView{EnclaveId: row.Ref.EnclaveId.Bytes(), Incarnation: row.Ref.Incarnation, State: row.State, StateMs: row.StateTime.UnixMilli(), Shape: row.ShapeId, Provider: string(row.Provider), PricePerHour: uint64(row.PricePerHourNanoUsd), Role: row.Role, BootstrapSha256: bytes.Clone(row.BootstrapSha256[:]), Unreachable: self.rooms.Unreachable(row), CreatedMs: row.CreatedTime.UnixMilli()}
+// A stopped row whose balance ended it, and which may start again once the network holds credit.
+type enclaveBalanceDirectory interface {
+	balanceRestart(context.Context, EnclaveIncarnation) (bool, error)
+}
+
+// Why an incarnation ended that nobody asked to end, as a code for its card: the provider lost its machine, or the
+// balance ran out. A cause this can't read is left out, and a device then starts nothing on its own.
+func (self *EnclaveBroker) failure(ctx context.Context, row *EnclaveRecord) string {
+	switch {
+	case row.State == enclaveFailed && row.StateCause == EnclaveCauseProviderLost:
+		return sidecar.EnclaveFailureLost
+	case row.State == enclaveStopping || row.State == enclaveStopped:
+		if records, ok := self.records.(enclaveBalanceDirectory); ok {
+			if restart, err := records.balanceRestart(ctx, row.Ref); err == nil && restart {
+				return sidecar.EnclaveFailureBalance
+			}
+		}
+	}
+	return ""
+}
+
+// The management view excludes the VM id, effect and credentials, and of a cause gives only failure's codes.
+func (self *EnclaveBroker) view(ctx context.Context, row *EnclaveRecord) *protocol.EnclaveView {
+	return &protocol.EnclaveView{Failure: self.failure(ctx, row), EnclaveId: row.Ref.EnclaveId.Bytes(), Incarnation: row.Ref.Incarnation, State: row.State, StateMs: row.StateTime.UnixMilli(), Shape: row.ShapeId, Provider: string(row.Provider), PricePerHour: uint64(row.PricePerHourNanoUsd), Role: row.Role, BootstrapSha256: bytes.Clone(row.BootstrapSha256[:]), Unreachable: self.rooms.Unreachable(row), CreatedMs: row.CreatedTime.UnixMilli()}
 }
 
 // Recheck the read for each current row. A previous incarnation never
@@ -279,7 +303,7 @@ func (self *EnclaveBroker) list(req *ComputeRequest) {
 			return
 		}
 		if row != nil && row.RemovedTime.IsZero() && row.Ref.EnclaveId == id && self.permit(req, row, nil) {
-			list.Enclaves = append(list.Enclaves, self.view(row))
+			list.Enclaves = append(list.Enclaves, self.view(req.Ctx, row))
 		}
 	}
 	req.Reply(list)
@@ -312,5 +336,5 @@ func (self *EnclaveBroker) end(req *ComputeRequest, row *EnclaveRecord) {
 		return
 	}
 	self.relay.close(row.Ref)
-	req.Reply(self.view(updated))
+	req.Reply(self.view(req.Ctx, updated))
 }

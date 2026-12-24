@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // POST /sidecar/hint (D-PROTO-24, §6.8's Local stores; owner decision 816): a Community store's holder asks api to
 // hint the subscribers whose lease is live and whose hints stream to it is closed, a phone whose app sleeps among

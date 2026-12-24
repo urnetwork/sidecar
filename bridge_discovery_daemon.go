@@ -8,8 +8,9 @@
 //	                          why any is withheld; it asks the gatherer to run, and marks the own-services notice seen
 //	bridge.share              Confirm: share or unshare a LAN device (bridge_discovery_share.go), from control with the
 //	                          person's confirmation, never MCP (§5.8); answers a filing's approval while it waits
-//	bridge.discovery          own on|off, hide a port or an instance, proxy on|off: the host's own switches and its one
-//	                          hide set, which `ur listeners hide` also writes (§17.7.1's Hiding)
+//	bridge.discovery          Confirm (owner decision 1171): own on|off, hide a port or an instance, proxy on|off: the
+//	                          host's own switches and its one hide set, which `ur listeners hide` also writes
+//	                          (§17.7.1's Hiding)
 //	bridge.discovery.unhide   Confirm: an unhide reopens what the hide closed, so it is the person's own act, on
 //	                          /dev/tty or in the app's UI, never MCP (§17.7.1's Hiding; DESIGN-COMPUTE.md §26.6)
 //
@@ -266,6 +267,7 @@ func (self *DaemonBridgeDiscovery) Methods() []*DaemonMethod {
 		{
 			Name:    DaemonMethodBridgeDiscovery,
 			Network: true,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonBridgeDiscoveryParams{}
 				if err := decodeDaemonBridgeParams(call, params); err != nil {

@@ -236,7 +236,7 @@ func TestDoctorIndependentChecks(t *testing.T) {
 		{name: "blocked", read: func(ctx context.Context) []urDoctorFinding { <-ctx.Done(); return nil }},
 		{name: "clock", read: doctor.clock},
 		{name: "identity", read: func(context.Context) []urDoctorFinding {
-			return urDoctorIdentity(&urStatusReply{CredentialStores: []string{"extension"}, Networks: []urNetworkStatus{{State: "locked"}, {Reason: "parent_lost"}}})
+			return urDoctorIdentity(&urStatusReply{CredentialStores: []string{"extension"}, Networks: []urNetworkStatus{{State: "locked", PolicyIgnored: []string{"later_line"}}, {Reason: "parent_lost", PolicyIgnored: []string{"later_line"}}}})
 		}},
 		{name: "hosts", read: func(context.Context) []urDoctorFinding {
 			return urDoctorHostFailures(&urHostReport{Probes: []*urHostProbe{{Reached: true, Chain: urHostChainIntercepted}, {Failure: "timeout"}}})
@@ -248,7 +248,7 @@ func TestDoctorIndependentChecks(t *testing.T) {
 	if err := doctor.report(t.Context(), checks, false, true); err == nil {
 		t.Fatal("ignored failures")
 	}
-	for _, text := range []string{"timed out", "clock", "ur setup", "ur unlock", "extension", "intercepted", "Cannot reach", "fixture failure"} {
+	for _, text := range []string{"timed out", "clock", "ur setup", "ur unlock", "extension", "intercepted", "Cannot reach", "fixture failure", "can't read: later_line. What"} {
 		if !strings.Contains(output.String(), text) {
 			t.Fatalf("missing %s\n%s", text, output)
 		}

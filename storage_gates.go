@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Gates (§19.11's gates as a local store has them; §11.13.1's runs and work rows). A
 // holder reads no config/<env>/sidecar.yml: it serves one store, its network's, which its person chose to hold, so

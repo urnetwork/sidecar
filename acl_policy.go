@@ -69,13 +69,15 @@ func DefaultAclPolicySettings() *AclPolicySettings {
 const aclSpkiSha256ByteCount = 32
 
 // A channel an approval may arrive on (§16.6), as a document writes it. Rows carry
-// ApprovalDecision.channel's numbers instead, for the three channels a person decides on alone.
+// ApprovalDecision.channel's numbers instead, for the channels a person decides on alone.
 type AclEvidence string
 
 const (
 	AclEvidenceDevice   AclEvidence = "device"
 	AclEvidencePresence AclEvidence = "presence"
 	AclEvidenceHarness  AclEvidence = "harness"
+	// The unlock of the computer that asks (approval_unlock.go). A document that names no list takes it too.
+	AclEvidenceUnlock AclEvidence = "unlock"
 )
 
 // One parsed document, in the order it was written, with §8.5's and §8.6's defaults applied. Lists and
@@ -91,7 +93,9 @@ type AclPolicy struct {
 	Tests []AclPolicyTest
 	// How long a requested grant lasts when it names no expires: 1 h unless the document says.
 	ExpiresDefault time.Duration
-	// The channels a requests rule accepts when it names none: all three unless the document says.
+	// The channels a requests rule accepts when it names none: device, presence and harness unless the document says,
+	// and unlock beside them, which this list leaves out so that such a document's rows stay what they were
+	// (approval_unlock.go).
 	EvidenceDefault []AclEvidence
 	// Whether the document wrote evidenceDefault. An older document could use its presence to force ask.
 	// Rows and rule ids read EvidenceDefault alone.
@@ -1153,10 +1157,15 @@ func parseAclAction(text string) (protocol.AclAction, error) {
 	return 0, aclPolicyRefusal("an unknown action")
 }
 
+// Whether evidenceDefault takes the asking computer's unlock: where the document names it, or names no list.
+func (self *AclPolicy) unlockDefault() bool {
+	return !self.EvidenceDefaultWritten || slices.Contains(self.EvidenceDefault, AclEvidenceUnlock)
+}
+
 // One channel's name.
 func parseAclEvidence(text string) (AclEvidence, error) {
 	switch evidence := AclEvidence(text); evidence {
-	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness:
+	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness, AclEvidenceUnlock:
 		return evidence, nil
 	}
 	return "", aclPolicyRefusal("an unknown evidence channel")

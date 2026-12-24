@@ -364,3 +364,9 @@ func (self *Sidecar) supportWithdraw(ctx context.Context, approvalId Id) error {
 	}
 	return approver.Cancel(ctx, approvalId, SidecarActConfirmed)
 }
+
+// Whether this device took the request back (record_approval_withdraw.go).
+func (self *Sidecar) supportWithdrawn(approvalId Id) bool {
+	gate, err := self.ApprovalGate()
+	return err == nil && gate.Inbox().withdrawn(approvalId)
+}

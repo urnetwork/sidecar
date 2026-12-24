@@ -334,7 +334,7 @@ func (self *ProgramStanding) changeTemplateDrafts(ctx context.Context, request *
 		if err := store.checkReadVault(ctx, change.selection.vaultId); err != nil {
 			return nil, err
 		}
-		ref, err := store.Put(ctx, &ProgramPutArgs{Program: change.proposed, Replaces: &change.version.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+		ref, err := store.Put(ctx, &ProgramPutArgs{Program: change.proposed, Replaces: &change.version.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 		if err != nil {
 			return nil, err
 		}

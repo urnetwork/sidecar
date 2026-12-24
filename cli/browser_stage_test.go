@@ -3,48 +3,20 @@
 package main
 
 import (
-	"context"
-	"encoding/base64"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
-
-// Wakes the relay after the fixture's push store records a service notice.
-type stagedBrowserPush struct {
-	*sidecartest.FakePush
-	changed *connect.Monitor
-}
-
-func (self *stagedBrowserPush) Hint(ctx context.Context, clientIds []connect.Id, hint *sidecar.ClientHint) error {
-	if err := self.FakePush.Hint(ctx, clientIds, hint); err != nil {
-		return err
-	}
-	self.changed.NotifyAll()
-	return nil
-}
-
-func (self *stagedBrowserPush) HintSidecars(ctx context.Context, sidecarIds []connect.Id, hint *sidecar.ClientHint) error {
-	if err := self.FakePush.HintSidecars(ctx, sidecarIds, hint); err != nil {
-		return err
-	}
-	self.changed.NotifyAll()
-	return nil
-}
 
 // Playwright stages the real key-origin Worker. This companion serves only on loopback.
 // It holds the fixture owner's signing key. The browser enrolls with its own key.
@@ -53,23 +25,8 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	if ready == "" {
 		t.Skip("started by the signed browser fixture")
 	}
-	port, err := strconv.Atoi(os.Getenv("PAGESTACK_PORT"))
-	if err != nil || port < 1 || port > 65535 {
-		t.Fatal("invalid staged fixture port")
-	}
 	ctx := t.Context()
-	netSettings := sidecartest.DefaultNetSettings()
-	netSettings.ClockStart = time.Now()
-	domain := "sidecartest.example:" + strconv.Itoa(port)
-	netSettings.Api = sidecartest.DefaultFakeApiSettings()
-	netSettings.Api.Origin, netSettings.Api.AuthOrigin = "https://api."+domain, "https://auth."+domain
-	netSettings.Api.ServiceDomain = domain
-	world := sidecartest.NewNet(ctx, netSettings)
-	t.Cleanup(world.Close)
-	servicePush := &stagedBrowserPush{FakePush: world.Fakes().Push, changed: connect.NewMonitor()}
-	engineHost := world.Fakes().ServiceHost()
-	engineHost.Push = servicePush
-	world.AddEngines(engineHost)
+	world, domain, servicePush := newStagedBrowserWorld(t)
 	api, err := world.Api()
 	if err != nil {
 		t.Fatal(err)
@@ -172,55 +129,20 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	}
 	// Deliver the service's own notices to the subscribed stock writer. ReaderWraps are created by
 	// its ordinary handler after the new browser publishes a ReaderKey and asks for a missing wrap.
-	poll, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		read := 0
-		for {
-			changed := servicePush.changed.NotifyChannel()
-			items := servicePush.AllHints()
-			for ; read < len(items); read++ {
-				item := items[read]
-				h := item.Hint
-				if item.ClientId == connect.Id(identity.ClientId) {
-					if h.Topic == sidecar.PushTopicGkm || strings.HasPrefix(h.Topic, sidecar.PushTopicGkmGroupPrefix) {
-						hints.Receive(sidecar.PushNotice{Topic: h.Topic, Version: h.Version, Kind: h.Kind, Hint: h.Body})
-					}
-				} else if _, err := push.HintClient(poll, item.ClientId, h); err != nil && poll.Err() == nil {
-					t.Errorf("forward service hint to poll: %v", err)
-					return
-				}
-			}
-			select {
-			case <-poll.Done():
-				return
-			case <-changed:
-			}
+	servicePush.forward(t, push, func(clientId connect.Id, h *sidecar.ClientHint) bool {
+		if clientId != connect.Id(identity.ClientId) {
+			return false
 		}
-	}()
-	t.Cleanup(func() { stop(); <-done })
-
-	code := sidecar.NewId().String()
-	sessionClaims, _ := json.Marshal(map[string]any{"network_id": network, "user_id": member, "exp": time.Now().Add(time.Hour).Unix(), "nonce": sidecar.NewId()})
-	session := "eyJhbGciOiJIUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(sessionClaims) + "." + base64.RawURLEncoding.EncodeToString(sidecar.NewId().Bytes())
-	var lock sync.Mutex
-	var codeUsed bool
-	var browserClient sidecar.Id
+		if h.Topic == sidecar.PushTopicGkm || strings.HasPrefix(h.Topic, sidecar.PushTopicGkmGroupPrefix) {
+			hints.Receive(sidecar.PushNotice{Topic: h.Topic, Version: h.Version, Kind: h.Kind, Hint: h.Body})
+		}
+		return true
+	})
+	services := newStagedBrowserServices(world, api, domain, network, member, identity.ClientId)
 	finish := make(chan struct{})
 	var finishOnce sync.Once
-	reply := func(w http.ResponseWriter, v any) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(v)
-	}
-	// The browser's tokens and proofs carry real time. Bring the shared clock up to each request.
-	var clockLock sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		func() {
-			clockLock.Lock()
-			defer clockLock.Unlock()
-			world.Clock().AdvanceTo(time.Now())
-		}()
+		services.advance()
 		if r.Method == "POST" && r.URL.Path == "/finish" {
 			finishOnce.Do(func() { close(finish) })
 			return
@@ -248,9 +170,7 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 				w.WriteHeader(403)
 				return
 			}
-			lock.Lock()
-			clientId := browserClient
-			lock.Unlock()
+			clientId := services.browser()
 			servicePush.BindSidecar(connect.Id(p.SidecarID), connect.Id(clientId))
 			if err = owner.ConfirmBrowserAdmission(r.Context(), p.SidecarID, *preview, nil); err != nil {
 				t.Logf("owner confirmation: %v", err)
@@ -284,70 +204,10 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 				w.WriteHeader(503)
 				return
 			}
-			reply(w, map[string]bool{"approved": true})
+			stagedBrowserReply(w, map[string]bool{"approved": true})
 			return
 		}
-		service, path, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/service/"), "/")
-		if !ok || !strings.HasPrefix(r.URL.Path, "/service/") || (service != "api" && service != "auth" && service != "evs" && service != "gkm") {
-			http.NotFound(w, r)
-			return
-		}
-		if service == "api" && r.Method == "POST" && path == "auth/code-login" {
-			var p struct {
-				Code string `json:"auth_code"`
-			}
-			lock.Lock()
-			defer lock.Unlock()
-			if json.NewDecoder(r.Body).Decode(&p) != nil || p.Code != code || codeUsed {
-				w.WriteHeader(403)
-				return
-			}
-			codeUsed = true
-			reply(w, map[string]string{"by_jwt": session})
-			return
-		}
-		if service == "api" && r.Method == "POST" && path == "network/auth-client" && r.Header.Get("Authorization") == "Bearer "+session {
-			var p struct {
-				NoEgress  bool `json:"declares_no_egress"`
-				Admin     bool `json:"admin_refused"`
-				Strict    bool `json:"strict_exp"`
-				Ephemeral bool `json:"ephemeral"`
-			}
-			lock.Lock()
-			defer lock.Unlock()
-			if !codeUsed || browserClient != (sidecar.Id{}) || json.NewDecoder(r.Body).Decode(&p) != nil || !p.NoEgress || !p.Admin || !p.Strict || p.Ephemeral {
-				w.WriteHeader(403)
-				return
-			}
-			id, token, ok := api.NewPageClient(network, member, identity.ClientId)
-			if !ok {
-				w.WriteHeader(403)
-				return
-			}
-			browserClient = id
-			reply(w, map[string]any{"by_client_jwt": token, "client_id": id, "admin_refused": true, "strict_exp": true, "declares_no_egress": true})
-			return
-		}
-		request := r.Clone(r.Context())
-		request.URL.Scheme = "https"
-		request.URL.Host = service + "." + domain
-		request.Host = request.URL.Host
-		request.URL.Path = "/" + path
-		request.URL.RawPath = ""
-		request.RequestURI = ""
-		res, err := api.Transport().RoundTrip(request)
-		if err != nil {
-			w.WriteHeader(503)
-			return
-		}
-		defer res.Body.Close()
-		for name, values := range res.Header {
-			for _, val := range values {
-				w.Header().Add(name, val)
-			}
-		}
-		w.WriteHeader(res.StatusCode)
-		_, _ = io.Copy(w, res.Body)
+		services.serve(w, r)
 	}))
 	t.Cleanup(func() {
 		server.CloseClientConnections()
@@ -355,17 +215,12 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	})
 	info, err := json.Marshal(map[string]string{
 		"backend": server.URL, "network": network.String(), "member": member.String(), "vault": vault.String(),
-		"directory": directory.String(), "description": description, "entry": refs[0].EntryId.String(), "note": note, "code": code,
+		"directory": directory.String(), "description": description, "entry": refs[0].EntryId.String(), "note": note, "code": services.code,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(ready+".tmp", info, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Rename(ready+".tmp", ready); err != nil {
-		t.Fatal(err)
-	}
+	stagedBrowserReady(t, ready, info)
 	select {
 	case <-ctx.Done():
 		t.Fatalf("fixture canceled: %v", ctx.Err())
