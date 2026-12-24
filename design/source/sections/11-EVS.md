@@ -1677,8 +1677,10 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           path, the newest committed version (older ones on request, by number, a removed path's too, a number the
           path holds no version at answering its newest version below it, so History walks a removed path's
           versions and, across a removal, the life it ended, and stops with an alarm on a walk that does not
-          descend (owner decision 380); below a re-created path's entry and the window evs reads the ref's
-          statements, newest first through their log pages, in the epochs the request names the path in, at most
+          descend (owner decision 380); a standing directory keeps no versions and answers any number as it stands,
+          where History ends with no alarm once a head read shows it there; below a re-created path's entry and the
+          window evs reads the ref's statements, newest first through their log pages, in the epochs the request
+          names the path in, at most
           EvsSettings.ReadVersionScanCount versions (16,384, about 256 log pages), past which it answers 503,
           unfinished, never "nothing", History then ending with BelowUnknown, Lookup answering unknown and a mailcfg
           reader keeping the record unknown to Resolve, as one past its replay bound; the scan ends at the newest
@@ -2408,14 +2410,20 @@ file      a person erases one file, standing or removed, of a general repo's sha
           EvsSettings.FileEraseRetryInterval (10 min) later, doubling to 6 h. A try goes on only where the act would be
           let through now and the path is still removed at the version confirmed. Where the file was written again, the
           repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
-          resuming it, until a person erases the path again; and where the removal never committed nothing is done.
-          Until then only that device can list it, and erasing the path again finishes it from any admin's. A file
-          written again holds back only content that still stands: once the erasure's ERASE committed, a try
-          rewrites the index files that hold the erased versions, names the ERASE's keys to evs again, which
-          finishes any slot the commit left unwritten, leaves the new file as it is, and ends the erasure, as it
-          does where a directory took the path or the new file was erased since, whose own ERASE leaves out the
-          keys an earlier erasure's named, so that each keeps one its completion can name. The
-          ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
+          resuming it, until a later erasure of the path, any device's, has taken its versions; and where the removal
+          never committed nothing is done. Until then only that device can list it, and erasing the path again
+          finishes it from any admin's. A file
+          written again holds back only content that still stands: once the erasure's ERASE committed, a try names
+          the ERASE's keys to evs again, which finishes any slot the commit left unwritten, then rewrites the index
+          files that hold the erased versions, leaves the new file as it is, and ends the erasure, as it does where a
+          directory took the path or the new file was erased since, whose own ERASE leaves out the keys an earlier
+          erasure's named, so that each keeps one its completion can name. Where every key was named again all the
+          same, by a try that finished a slot, by an older build's erasure of the path or by two devices at once, its
+          completion names one that no completion has named since. A lock or a lost right puts such a try off for as
+          long as it lasts, and a device that erases the path takes up an earlier erasure of it that evs lists
+          unfinished, so that one ends though the device that began it is gone. A removed file whose versions wait
+          for their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the
+          DROP's, the one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
           state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
           path its lineages do not is listed as no erasure. What the path no longer names is not erased with it: a life
@@ -3893,11 +3901,14 @@ between   a device takes the hosted store with the first repo that moved, and th
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
           the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
-          its cut, and its moved answer sends the call back to the hosted store. The hosted evs says where a key
-          group's repo is, before each of the group's calls until it serves the repo: the hosted gkm refuses the
-          group of a repo it does not hold with the 403 of any other refusal, and answers for an arriving one from
-          the keys that came so far. A new repo is placed in the hosted store. While the old holder is away such a
-          call says so, for a repo the log names, and never that the repo is not there
+          its cut, and its moved answer sends the call back to the hosted store. The hosted evs says where a repo or
+          a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
+          earlier word: a holder that came back from an older copy of its store takes writes to a repo that left it,
+          the hosted gkm refuses the group of a repo it does not hold with the 403 of any other refusal, and answers
+          for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
+          move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
+          store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
+          is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person

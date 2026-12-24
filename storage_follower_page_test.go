@@ -42,12 +42,13 @@ func (self *storageFollowerTestPages) serve(edit func(*ConfigProjection), trunca
 
 // A second request must never overlap scratch from the earlier page, including a multi-page start.
 func (self *storageFollowerTestPages) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	self.checkReleased()
 	after, err := strconv.ParseUint(request.URL.Query().Get("after"), 10, 64)
 	if err != nil {
+		// no page: the device asks its store's status too, at any time
 		http.Error(writer, "after", http.StatusBadRequest)
 		return
 	}
+	self.checkReleased()
 	page, err := self.world.projection.ReadConfigProjection(request.Context(), after)
 	if err != nil {
 		http.Error(writer, "projection", http.StatusInternalServerError)

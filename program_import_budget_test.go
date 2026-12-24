@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -63,7 +64,7 @@ func TestProgramImportMonthlyCharges(t *testing.T) {
 		t.Fatal("a raised budget is still reached", b, err)
 	}
 	c.HeldNanoUsd = 1
-	if c.admits(b) || b.reached() {
+	if !errors.Is(c.admits(b), ErrProgramImportBudgetHeld) || b.reached() {
 		t.Fatal("what a call holds refuses the next one and stops no import")
 	}
 	if err := s.Begin(ctx, true); !errors.Is(err, ErrProgramImportBudget) || s.Phase() != "stopped" {
@@ -72,14 +73,15 @@ func TestProgramImportMonthlyCharges(t *testing.T) {
 }
 
 // A message its month does not pay for goes nowhere, and only charges that came to the budget stop the import's machine
-// with it: a stop throws away what the import has not pushed yet.
+// with it: a stop throws away what the import has not pushed yet. The answer says which of these it was, and only a month
+// that is spent is said to be.
 func TestProgramImportMessageStopsAtItsBudgetAlone(t *testing.T) {
 	const limit = 20_000_000_000
 	unread, unstopped := errors.New("the month's statement could not be read"), errors.New("the stop failed")
 	for name, test := range map[string]struct {
 		spent   uint64
 		held    uint64
-		limited bool
+		limited error
 		err     error
 		stop    error
 		stops   int
@@ -88,10 +90,12 @@ func TestProgramImportMessageStopsAtItsBudgetAlone(t *testing.T) {
 		"paid":                      {spent: 15_000_000_000, held: 4_999_999_999},
 		"statement not read":        {err: unread, want: []error{unread}},
 		"import moved":              {err: importMoved("its card", nil), want: []error{ErrProgramImportChanged}},
-		"a call under way holds it": {spent: 15_000_000_000, held: 6_000_000_000, want: []error{ErrProgramImportBudget}},
-		"another cap":               {spent: 1, limited: true, want: []error{ErrProgramImportBudget}},
+		"a call under way holds it": {spent: 15_000_000_000, held: 6_000_000_000, want: []error{ErrProgramImportBudget, ErrProgramImportBudgetHeld}},
+		"another cap":               {spent: 1, limited: ErrProgramImportBudgetOther, want: []error{ErrProgramImportBudget, ErrProgramImportBudgetOther}},
+		"held under another cap":    {spent: 15_000_000_000, held: 5_000_000_000, limited: ErrProgramImportBudgetOther, want: []error{ErrProgramImportBudgetHeld}},
+		"its enclave is silent":     {spent: 1, limited: ErrProgramImportUnavailable, want: []error{ErrProgramImportUnavailable}},
 		"spent":                     {spent: limit, stops: 1, want: []error{ErrProgramImportBudget}},
-		"spent under another cap":   {spent: limit, limited: true, stops: 1, want: []error{ErrProgramImportBudget}},
+		"spent under another cap":   {spent: limit, limited: ErrProgramImportBudgetOther, stops: 1, want: []error{ErrProgramImportBudget}},
 		"spent and its stop fails":  {spent: limit, stop: unstopped, stops: 1, want: []error{ErrProgramImportBudget, unstopped}},
 	} {
 		charges, budget := &ProgramImportCharges{HeldNanoUsd: test.held, limited: test.limited}, &ProgramImportBudget{LimitNanoUsd: limit, SpentNanoUsd: test.spent}
@@ -110,6 +114,9 @@ func TestProgramImportMessageStopsAtItsBudgetAlone(t *testing.T) {
 			if !errors.Is(err, want) {
 				t.Errorf("%s: the message was answered %v without %q", name, err, want)
 			}
+		}
+		if err != nil && strings.Contains(err.Error(), ErrProgramImportBudget.Error()) != (limit <= test.spent) {
+			t.Errorf("%s: with %d of %d charged the person reads %q", name, test.spent, uint64(limit), err)
 		}
 	}
 }

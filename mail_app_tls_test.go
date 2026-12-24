@@ -209,6 +209,60 @@ func TestMailAppWithoutPostQuantumIsToldToItsNetwork(t *testing.T) {
 	}
 }
 
+// An app that holds its session open past the day, as one in IDLE does, is told of for as long as it is connected, and
+// for a day after what it did last.
+func TestMailAppIsToldOfWhileItStaysConnected(t *testing.T) {
+	world := newTestMailImapWorld(t, nil)
+	apps, err := NewMailAppTls(world.clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.server.apps = apps
+	served, _, _, err := EvsGitSelfSignedTls([]string{"192.0.2.7"}, world.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	near, far := testMailAppSocket(t)
+	world.fed.offer(t, tls.Server(&testMailAppConn{Conn: far, remote: "192.0.2.22"},
+		apps.config(DaemonLocalImap, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &served.Certificates[0], nil })), false, true)
+	app := imapclient.New(tls.Client(near, testMailAppOldGroups()), nil)
+	defer app.Close()
+	network := world.networks[0]
+	if err := app.Login(MailLocalCredentialUser, network.secret).Wait(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"imap 192.0.2.22 " + MailAppProblemClassical}
+	for _, c := range []struct {
+		name string
+		stay func() error
+	}{
+		{name: "a NOOP", stay: func() error { return app.Noop().Wait() }},
+		{name: "a folder opened", stay: func() error { _, err := app.Select("INBOX", nil).Wait(); return err }},
+		{name: "IDLE", stay: func() error {
+			idle, err := app.Idle()
+			if err != nil {
+				return err
+			}
+			if err := idle.Close(); err != nil {
+				return err
+			}
+			return idle.Wait()
+		}},
+	} {
+		world.moved.Advance(DefaultMailAppTlsSettings().ToldDuration + time.Hour)
+		if err := c.stay(); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if told := testMailAppsTold(apps, network.account.NetworkId); !slices.Equal(told, want) {
+			t.Errorf("25 h later, after %s, told %q, not %q", c.name, told, want)
+		}
+	}
+	world.moved.Advance(DefaultMailAppTlsSettings().ToldDuration)
+	if told := testMailAppsTold(apps, network.account.NetworkId); len(told) != 0 {
+		t.Errorf("a day after what the app did last: %q", told)
+	}
+}
+
 // What is told ends a day after an app's last connection and holds so many apps, a refused one never pushing out one
 // that signed in.
 func TestMailAppsToldAreBounded(t *testing.T) {

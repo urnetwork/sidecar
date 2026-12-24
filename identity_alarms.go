@@ -281,11 +281,19 @@ func (self *sidecarAlarmRecord) open(item *sidecarApprovalRecord) Id {
 	return item.ItemId
 }
 
-// Whether this device's person last answered a window's item with a veto.
+// Whether this device's person last answered a proposal's window with a veto. A late recovery cosign restarts the
+// window under an item of its own, and one they left open takes back nothing they answered before.
 func (self *sidecarAlarmRecord) vetoed(proposalId string) bool {
 	for _, item := range slices.Backward(self.Items) {
-		if item.Kind == SidecarApprovalRecoveryWindow && item.ProposalId == proposalId {
-			return item.Decided && item.Decision == SidecarDecisionDeny || !item.Decided && item.DroppedDecision == SidecarDecisionDeny
+		if item.Kind != SidecarApprovalRecoveryWindow || item.ProposalId != proposalId {
+			continue
+		}
+		answer := item.Decision
+		if !item.Decided {
+			answer = item.DroppedDecision
+		}
+		if answer != "" {
+			return answer == SidecarDecisionDeny
 		}
 	}
 	return false

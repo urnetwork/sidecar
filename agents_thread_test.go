@@ -9,7 +9,9 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 )
 
@@ -250,6 +252,50 @@ func TestFirstVersionIsTheMessage(t *testing.T) {
 	}
 	if world.alarmCount() != 1 {
 		t.Fatalf("%d alarms for one rewrite", world.alarmCount())
+	}
+}
+
+// A repo whose next history of a path fails, once.
+type testAgentsUnansweredRepo struct {
+	AgentsRepoAccess
+	path string
+	fail *atomic.Bool
+}
+
+func (self *testAgentsUnansweredRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if args.Path == self.path && self.fail.CompareAndSwap(true, false) {
+		return nil, errors.New("evs did not answer")
+	}
+	return self.AgentsRepoAccess.History(ctx, args)
+}
+
+// A message whose sender's card evs did not answer for is no bad entry: the read fails with no alarm, and the next one
+// takes the message as the member's own agent's.
+func TestThreadWaitsForASendersUnreadCard(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "run the tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := &atomic.Bool{}
+	access := env.phone.args.Repo
+	env.phone.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsUnansweredRepo{AgentsRepoAccess: access(repoId), path: AgentCardPath("orchestrator"), fail: fail}
+	}
+	fail.Store(true)
+	if read, err := env.phone.Thread(world.ctx, sent.RepoId, sent.Message.Thread); err == nil {
+		t.Fatalf("the thread was judged without its sender's card: %+v", read)
+	}
+	if fail.Load() || world.alarmCount() != 0 {
+		t.Fatalf("the unread card, asked for %t, raised %+v", !fail.Load(), world.alarms)
+	}
+	read, err := env.phone.Thread(world.ctx, sent.RepoId, sent.Message.Thread)
+	if err != nil || len(read.Messages) != 1 || read.Messages[0].Trust.Class != AgentMessageTrustMemberRun || !read.Messages[0].Trust.FromVerified {
+		t.Fatalf("the thread once the card is read: %+v, %v", read, err)
+	}
+	if world.alarmCount() != 0 {
+		t.Fatalf("an honest message raised %+v", world.alarms)
 	}
 }
 
