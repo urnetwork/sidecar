@@ -480,6 +480,9 @@ func (self *ConfigLog) foldLogRows(state *ConfigState, header *bridge.Projection
 func (self *ConfigLog) foldSource(state *ConfigState, foldedThrough uint64) (*bridge.ProjectionRows, *ConfigState, error) {
 	if foldedThrough == state.base.header.GetFoldedThrough() {
 		rowsBytes, found := self.baseRows[[sha256.Size]byte(state.base.header.GetRowsSha256())]
+		if self.indexedReplay {
+			rowsBytes, found = self.indexedLogRows, self.indexedLogRows != nil
+		}
 		if !found {
 			return nil, nil, errors.New("the previous base's rows are not kept")
 		}

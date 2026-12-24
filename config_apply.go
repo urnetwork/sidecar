@@ -301,12 +301,14 @@ type ConfigLog struct {
 	// entries from the retention point on, kept[i] at position keptFrom + i
 	kept     []*configKeptEntry
 	keptFrom uint64
-	// the rows of the current and previous bases, by rows_sha256; an indexed replay keeps the current base's alone,
-	// without their acl
+	// the rows of the current and previous bases, verbatim, by rows_sha256; none in an indexed replay
 	baseRows map[[sha256.Size]byte][]byte
 	// A transient keyless verifier for a run already indexed on disk: another device's log, as a store join reads it.
-	// Its rows source provides private buffers, and the run owns their storage.
+	// Its rows source provides private buffers, and the run owns their storage. It retains nothing (Retained).
 	indexedReplay bool
+	// an indexed replay's newest base's rows without their acl, which the next base's log part is compared with
+	// (checkBaseLogPart). They don't hash to that base's rows_sha256, so they are never kept in baseRows.
+	indexedLogRows []byte
 	// guards fork, which the follower records while other goroutines read it through Fork
 	stateLock sync.Mutex
 	// once set, every Apply returns it. The follower alone writes it, under stateLock, so its own reads may skip the

@@ -12,8 +12,11 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"slices"
 )
+
+var errConfigLogRetainsNothing = errors.New("an indexed replay retains nothing")
 
 // What a ConfigLog keeps, which a ConfigStateStore saves and RestoreConfigLog starts from, as a new device or a
 // restarted one does (§7.9's retention row).
@@ -34,8 +37,12 @@ type ConfigStateStore interface {
 	SaveConfigRetained(networkId Id, retained *ConfigRetained) error
 }
 
-// What this log keeps now, copied, for a ConfigStateStore.
+// What this log keeps now, copied, for a ConfigStateStore; nil for an indexed replay, which holds no base's rows as
+// their base names them.
 func (self *ConfigLog) Retained() *ConfigRetained {
+	if self.indexedReplay {
+		return nil
+	}
 	retained := &ConfigRetained{
 		SignedGenesis: bytes.Clone(self.signedGenesis),
 		Entries:       make([][]byte, 0, len(self.kept)),
@@ -63,9 +70,13 @@ func (self *ConfigLog) RetainedByteCount() int64 {
 	return byteCount
 }
 
-// Saves what this log keeps.
+// Saves what this log keeps, and leaves the store as it was where this log retains nothing.
 func (self *ConfigLog) SaveTo(store ConfigStateStore) error {
-	return store.SaveConfigRetained(self.networkId, self.Retained())
+	retained := self.Retained()
+	if retained == nil {
+		return errConfigLogRetainsNothing
+	}
+	return store.SaveConfigRetained(self.networkId, retained)
 }
 
 // Moves the retention point to a new base's: drops the entries and chain digests before it, keeps the new base's
@@ -95,7 +106,7 @@ func (self *ConfigLog) retainBase(state *ConfigState, digest [sha256.Size]byte, 
 	state.basePins = append(basePins, configBasePin{n: state.base.n, chain: state.base.chain, timeMs: state.base.timeMs})
 
 	if self.indexedReplay {
-		self.baseRows = map[[sha256.Size]byte][]byte{digest: rows}
+		self.indexedLogRows = rows
 		return
 	}
 	baseRows := map[[sha256.Size]byte][]byte{}
