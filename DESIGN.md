@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1185 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1186 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1207,6 +1207,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1183"></a>1183 | 2026-12-24 | Does ur.io also ask before it saves a mentor, a reviewer or a program? | Yes, with the passkey, once for each save. Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1184"></a>1184 | 2026-12-24 | What does the plans or credits sheet show after a card payment page was opened in the browser? | That payment alone, until the server knows of it, the page has expired, or the person presses “Choose another plan”. Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1185"></a>1185 | 2026-12-24 | Does ur.io also ask before it saves which models the person's agents use? | Yes, with the passkey, once for each save, as for a mentor or a program ([owner decision 1183](#od-1183)). Taken as recommended; not in the code yet. | §18 |
+| <a id="od-1186"></a>1186 | 2026-12-24 | Does ur.io also ask before it accepts what a provider sees, for the person's later runs? | Yes, with the passkey, once for each acceptance; withdrawing takes none. One press that accepts and saves takes one, naming both. Taken as recommended; not in the code yet. | §18 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -25797,6 +25798,8 @@ Some limits stay. A phone or a browser holds storage and receives mail only whil
 - *A schedule* keeps the approval it has (DESIGN-COMPUTE.md §29.10).
 - *A save nobody declared.* In a browser the core refuses every save of these files that wasn't declared as one of these.
 - *Until it is built* the page shows the mentor and the reviewer read-only.
+- *Accepting a provider's disclosure ([owner decision 1186](#od-1186); not in the code yet, 2026-12-24)* takes the passkey too, once for each acceptance: the disclosure says what that provider sees, and later runs go to it without asking. Withdrawing it takes none. One press that accepts and saves takes one passkey, whose sentence names both.
+- *Two acts that count as one of these saves.* "Always use this other provider" in a run counts as saving the models, and going on with a paused check of a template counts as saving a program.
 
 **After a card payment page was opened in the browser ([owner decision 1184](#od-1184); not in the code yet, 2026-12-24),** every app's plans or credits sheet shows that payment alone. DESIGN-COMPUTE.md §48.18 holds the rule.
 
