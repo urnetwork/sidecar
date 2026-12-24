@@ -393,15 +393,31 @@ func (self *storageMigrationProjection) ReadConfigProjection(ctx context.Context
 			return first, nil
 		}
 	}
-	projection, err := self.reader.ReadConfigProjection(ctx, after)
-	if err != nil {
-		return nil, err
+	for {
+		projection, err := self.reader.ReadConfigProjection(ctx, after)
+		if err != nil {
+			return nil, err
+		}
+		if projection == nil || len(projection.SignedGenesis) != 0 && bridge.GenesisChain(projection.SignedGenesis) != self.genesis {
+			return nil, ErrConfigClientGenesis
+		}
+		self.rememberTip(projection)
+		if after == 0 || projection.Tip != nil || projection.More || projection.entryCount() != 0 {
+			return projection, nil
+		}
+		// a hosted log names no tip where nothing follows the position asked: it shows the entry there instead
+		held, err := self.reader.ReadConfigProjection(ctx, after-1)
+		if err != nil {
+			return nil, err
+		}
+		if held == nil || held.Tip.GetVersion() <= after {
+			if held != nil {
+				self.rememberTip(held)
+			}
+			return projection, nil
+		}
+		// the log moved on between the two reads
 	}
-	if projection == nil || len(projection.SignedGenesis) != 0 && bridge.GenesisChain(projection.SignedGenesis) != self.genesis {
-		return nil, ErrConfigClientGenesis
-	}
-	self.rememberTip(projection)
-	return projection, nil
 }
 
 // Keeps the most recent page's tip and continuation bit.
