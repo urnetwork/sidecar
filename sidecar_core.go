@@ -262,7 +262,7 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 		}
 	default:
 		self.stopGeneration()
-		self.enterLockedBy(!self.instance.personLocked.Load())
+		self.enterLockedWithInstance()
 	}
 	if instanceState != SidecarInstanceOpen {
 		self.reconcileStoreLocked()
@@ -357,6 +357,12 @@ func (self *Sidecar) lifecycleGeneration() int64 {
 // Locked, at the current generation: a lock or a store's failure, never a client's. Revoked stays.
 func (self *Sidecar) enterLocked() {
 	self.enterLockedBy(false)
+}
+
+// See enterLocked, for an instance that locked: the person did it, or the idle time. What reads the keychain can meet the
+// lock before the run loop hears of it, and says the same.
+func (self *Sidecar) enterLockedWithInstance() {
+	self.enterLockedBy(!self.instance.personLocked.Load())
 }
 
 // See enterLocked. idle is whether the idle time locked it.

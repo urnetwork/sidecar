@@ -51,6 +51,10 @@ type HarnessApprovals interface {
 	Status(approvalId Id) (*ApprovalStatus, error)
 	// What an approver's device shows of the request: the daemon-built action, never the agent's words as the action.
 	Render(approvalId Id) (*ApprovalRender, error)
+	// Takes back what an agent of a run still asks for, or one request, so that no later decision can be spent on it.
+	// person where a person's own act did it: its approvers then hear of it (record_approval_withdraw.go).
+	WithdrawRun(runId Id, agentId Id, person bool) error
+	Withdraw(approvalId Id, person bool) error
 }
 
 // SAFE's record of an automatic decision (§27.9's auto_verdict): why the device's check let the action go ahead, and
@@ -412,6 +416,16 @@ func (self *harnessGateApprovals) AddUpdateCallback(callback ApprovalUpdateFunct
 // The inbox's status of the approval.
 func (self *harnessGateApprovals) Status(approvalId Id) (*ApprovalStatus, error) {
 	return self.gate.Inbox().Status(approvalId)
+}
+
+// See HarnessApprovals.
+func (self *harnessGateApprovals) WithdrawRun(runId Id, agentId Id, person bool) error {
+	return self.gate.Inbox().WithdrawRun(runId, agentId, person)
+}
+
+// See HarnessApprovals.
+func (self *harnessGateApprovals) Withdraw(approvalId Id, person bool) error {
+	return self.gate.Inbox().Withdraw(approvalId, person)
 }
 
 // The ledger's request for the approval, rendered as an approver's device shows it.

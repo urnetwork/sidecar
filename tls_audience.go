@@ -124,6 +124,16 @@ type TlsFrontRulesPolicy interface {
 	EndpointRules(name string) *AclTlsEndpoint
 }
 
+// What a TlsFrontPolicy may also answer where the paths of one endpoint take different visitors: a program share host's
+// alone (program_share_serve.go), whose shares each have an audience of their own. The issuer holds one grant for the
+// whole host, so a sign-in there asks for its path's audience (ur_audience), and its ID token names the one it was made
+// for, which the callback holds to the path's. Such an endpoint takes members and accounts, nothing else.
+type tlsFrontPathPolicy interface {
+	// The audience path, decoded, signs its visitors in under now: accounts, or members, which any path with no
+	// audience of its own takes.
+	PathAudience(path string) protocol.AclAudience
+}
+
 // The policy over this device's verified config: state answers the newest ConfigState its config client holds, nil
 // before the first, when every question refuses. It answers no endpoint's rules, so each endpoint takes the default.
 func NewTlsFrontConfigPolicy(sidecarId Id, state func() *ConfigState) TlsFrontPolicy {
@@ -472,6 +482,21 @@ func (self *TlsFront) endpointRules() *AclTlsEndpoint {
 	return rules
 }
 
+// grant as path takes it, and whether the endpoint's paths have audiences of their own (tlsFrontPathPolicy): a copy
+// with the path's, members for any but accounts; grant itself anywhere else.
+func (self *TlsFront) pathGrant(grant *TlsPublishGrant, path string) (*TlsPublishGrant, bool) {
+	paths, ok := self.policy.(tlsFrontPathPolicy)
+	if !ok || grant == nil {
+		return grant, false
+	}
+	pathGrant := *grant
+	pathGrant.Audience = protocol.AclAudience_ACL_AUDIENCE_MEMBERS
+	if paths.PathAudience(path) == protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS {
+		pathGrant.Audience = protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS
+	}
+	return &pathGrant, true
+}
+
 // raw: public passes; link needs the handshake's client certificate to hash to the grant's pin, over TLS 1.3.
 func (self *tlsAudienceCheck) checkRaw(conn *TlsFrontConn) *tlsAudiencePass {
 	testHookBarrier("tls.front_audience.before", conn.barrierKey)
@@ -501,6 +526,7 @@ func (self *tlsAudienceCheck) checkHttp(r *http.Request, conn *TlsFrontConn, vie
 	if grant == nil {
 		return &tlsAudienceVerdict{outcome: tlsAudienceForbidden}
 	}
+	grant, _ = self.front.pathGrant(grant, r.URL.Path)
 	switch grant.Audience {
 	case protocol.AclAudience_ACL_AUDIENCE_PUBLIC:
 		return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: &tlsAudiencePass{conn: conn, audience: grant.Audience, grant: grant}}
@@ -570,6 +596,10 @@ func (self *tlsAudienceCheck) counts(session *tlsSession, grant *TlsPublishGrant
 		return kind == tlsSessionKindMembersDevice && session.deviceSidecarId != (Id{}) && member() &&
 			policy.DeviceConsented(session.deviceSidecarId, session.memberId, now)
 	case protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS:
+		if _, paths := self.front.pathGrant(grant, ""); paths && kind == tlsSessionKindMembers {
+			// a member signed in for another path of the endpoint has an account too
+			return member()
+		}
 		return kind == tlsSessionKindAccount
 	case protocol.AclAudience_ACL_AUDIENCE_INVITED:
 		return kind == tlsSessionKindAccount && session.audience == protocol.AclAudience_ACL_AUDIENCE_INVITED &&

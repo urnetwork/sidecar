@@ -10,7 +10,8 @@
 //     phone's cap on a phone (HarnessSettings.WorkspacePhoneByteCount), else the desktop's.
 //   - Foreground: while the host says the app is in the background, the loop starts no model call and no tool call:
 //     each running agent settles backgrounded at its next item boundary, keeping what it left (harness_turn.go), and
-//     HostForegroundChanged takes each such agent up again, from where it left, once the app is back.
+//     HostForegroundChanged takes each such agent up again, from where it left, once the app is back. An agent whose
+//     run is still ending then takes itself up as it ends (endRun).
 //   - Reopening: on a phone the runs held open come back once the app has set its host, since only then the Harness
 //     knows where their workspaces stand and under which cap, whatever asked for the Harness before the app did.
 //   - keep: false details reach the app's listeners in memory only: the Harness journals none of them
@@ -22,6 +23,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"runtime"
 )
 
@@ -137,7 +139,8 @@ func (self *Harness) HostForegroundChanged(ctx context.Context) {
 		return agents
 	}()
 	for _, agent := range agents {
-		if err := agent.Resume(ctx); err != nil && self.log != nil {
+		// a run that is still ending reads the foreground once more when it has ended
+		if err := agent.Resume(ctx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.log != nil {
 			self.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
 		}
 	}

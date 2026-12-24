@@ -242,6 +242,14 @@ func PlanControlError(err error) error {
 			return safe
 		}
 	}
+	if !actOutcomeUnknown(err) && !actRefused(err) {
+		// the vault that keeps the plans, or its store, can't be used now: it refuses nothing, and it passes
+		for _, waiting := range append([]error{ErrRecordVaultNotReady, ErrRecordVaultOtherDevice, ErrRecordVaultKeyWaiting, ErrRecordVaultKeyNoDevice}, storageOutOfReach...) {
+			if errors.Is(err, waiting) {
+				return waiting
+			}
+		}
+	}
 	var notice *PlanNoticeRequiredError
 	if errors.As(err, &notice) {
 		return &PlanNoticeRequiredError{PlanId: PlanIdGrok, Text: PlanGrokNotice}

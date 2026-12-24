@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // §7.9's ticks at a store's holder (Local stores; D-TEAM-34): on Community the device that holds the store appends
 // them to its own log, as api does to a hosted one (server's config_log_tick.go), at most one a minute, each judged by

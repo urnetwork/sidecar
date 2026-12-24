@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The storage service (D-CORE-21's engine half, D-REPO-10; §5.4's storage component, §11.13.1's runs row; owner
 // decision 816): one store's service on one directory. It fills the local backend's ServiceHost, hands it to the

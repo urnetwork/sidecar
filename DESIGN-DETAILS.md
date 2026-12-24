@@ -3937,7 +3937,7 @@ ApplyBase(V, base e at n)                        -- a verifier already standing 
       else if V holds V[k]: require bits[k] = V[k]                                                else FORK
       require bits[k] = 2 only on an AuthorityProposal or AuthorityCosign                         else FORK
   require the log part of rows = LogPart(ft) as V holds it, and the threshold that counts after e = the log's
-          (every V, api included; section 7.9's What a base must hold; built, not joined yet, 2026-12-24)
+          (every V, api included; section 7.9's What a base must hold)
                                                                                                   else FORK
   if V is a full reader:
       L := LogPart(ft = prev.folded_through ? prev.rows : StateAt(ft))
@@ -4095,7 +4095,7 @@ a lying or diverged writer     a base whose bits, rows or fold disagree with a p
                                split; recovery is the revocation of the writer for compromise from the base's
                                position, whose cascade parks what it admitted, and a base from another writer, which
                                forked verifiers apply once the log reverses the lie (7.9's precedence row)
-a refused base, after a        the refusal is stored, never the base (built, not joined yet, 2026-12-24): authlog/ keeps
+a refused base, after a        the refusal is stored, never the base: authlog/ keeps
 restart                        {n, chain, signer_id, reason} and the rows of the base before, so the start stands there,
                                judges the refused base again and stops again; one that could only begin past it stops
                                too (section 7.9's What a base must hold)

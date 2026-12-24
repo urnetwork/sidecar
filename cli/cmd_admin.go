@@ -343,7 +343,7 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 // What ur admin members remove asks of a target hosting a Sidecar.
 type urAdminMembersTarget interface {
 	planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
-	signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error)
+	signMemberRevoke(ctx context.Context, memberId sidecar.Id, planId string) (*sidecar.MemberRevocation, error)
 }
 
 func (self *urDaemonNetwork) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
@@ -356,22 +356,25 @@ func (self *urDaemonNetwork) planMemberRevoke(memberId sidecar.Id) (*sidecar.Mem
 
 // A confirmed control call, the person having answered on /dev/tty. The daemon's presence prompt is §16's, so an act
 // the log covers is refused until it lands, never signed without the check.
-func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error) {
+func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id, planId string) (*sidecar.MemberRevocation, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.SignMemberRevoke(ctx, memberId, sidecar.SidecarActConfirmed, nil)
+	return running.SignMemberRevoke(ctx, memberId, planId, sidecar.SidecarActConfirmed, nil)
 }
 
 // admin.members.plan's and admin.members.act's params.
 type urMemberRevokeParams struct {
 	MemberId sidecar.Id `json:"member_id"`
+	// the act's alone: the plan that the person confirmed
+	PlanId string `json:"plan_id,omitempty"`
 }
 
 // A plan as the methods answer it: ids and counts, never a secret.
 type urMemberRevokePlanReply struct {
 	MemberId      sidecar.Id   `json:"member_id"`
+	PlanId        string       `json:"plan_id"`
 	Role          string       `json:"role"`
 	AdminSet      bool         `json:"admin_set,omitempty"`
 	Signatures    int          `json:"signatures"`
@@ -407,6 +410,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				return &urMemberRevokePlanReply{
 					MemberId:      plan.MemberId,
+					PlanId:        plan.PlanId(),
 					Role:          strings.ToLower(strings.TrimPrefix(plan.Role.String(), "MEMBER_ROLE_")),
 					AdminSet:      plan.AdminSet,
 					Signatures:    plan.Signatures,
@@ -424,7 +428,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				revocation, err := members.signMemberRevoke(ctx, params.MemberId)
+				revocation, err := members.signMemberRevoke(ctx, params.MemberId, params.PlanId)
 				// signed and kept, its post going again, is no failure: the decision is made
 				if revocation == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
@@ -493,6 +497,14 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		cli.printf("nothing changed\n")
 		return nil
 	}
+	// the plan again before anything is denied: one that changed while they read it is shown first
+	current := &urMemberRevokePlanReply{}
+	if err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, current); err != nil {
+		return err
+	}
+	if current.PlanId != plan.PlanId {
+		return fmt.Errorf("nothing changed: %w; run this again to see it", sidecar.ErrMemberPlanChanged)
+	}
 	command, err := urAdminCommand("POST", "/network/member-remove", map[string]any{"member_id": memberId.String()})
 	if err != nil {
 		return err
@@ -527,6 +539,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		}
 	}
 	act := &urMemberRevokeActReply{}
+	params.PlanId = plan.PlanId
 	if err := cli.callDaemon(ctx, urMethodAdminMemberAct, params, true, act); err != nil {
 		return fmt.Errorf("the MemberRevoke is still owed, and members still encrypt to the member's devices: %w", err)
 	}

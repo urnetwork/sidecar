@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -577,7 +578,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 		evidence *bridge.WebAuthnEvidence
 		err      error
 	}
-	check := func(ctx context.Context) <-chan answer {
+	check := func(ctx context.Context, message []byte) <-chan answer {
 		answers := make(chan answer, 1)
 		check := channel.PresenceCheck(ctx, func(step *PagePresenceStep) { asked <- step })
 		go func() {
@@ -588,7 +589,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 	}
 
 	// the person confirms: the evidence is the held key's over the message
-	answers := check(t.Context())
+	answers := check(t.Context(), message)
 	step := <-asked
 	challenge := sha256.Sum256(message)
 	if step.Done || step.Ceremony == nil || step.Ceremony.Operation != PagePresenceDecide || !bytes.Equal(step.Ceremony.Challenge, challenge[:]) {
@@ -607,7 +608,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 	}
 
 	// the person cancels
-	answers = check(t.Context())
+	answers = check(t.Context(), message)
 	if err := channel.CancelPresence(t.Context(), (<-asked).SessionId); err != nil {
 		t.Fatal(err)
 	}
@@ -617,14 +618,34 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 
 	// the screen that asked is gone
 	ctx, cancel := context.WithCancel(t.Context())
-	answers = check(ctx)
+	answers = check(ctx, message)
 	step = <-asked
 	cancel()
 	if got := <-answers; got.err == nil || got.evidence != nil {
 		t.Fatalf("a check whose caller ended: %+v", got)
 	}
-	if _, err := channel.AnswerPresence(t.Context(), step.SessionId, browser.answer(step.Ceremony)); !errors.Is(err, ErrPagePresenceSession) {
+	late := browser.answer(step.Ceremony)
+	if _, err := channel.AnswerPresence(t.Context(), step.SessionId, late); !errors.Is(err, ErrPagePresenceSession) {
 		t.Fatalf("an answer after the end: %v", err)
+	}
+
+	// the late confirmation meets the next screen's question: under its own session it finds nobody, and under the next
+	// one's it is no answer to what is asked there
+	answers = check(t.Context(), []byte("the next screen's act"))
+	next := <-asked
+	if _, err := channel.AnswerPresence(t.Context(), step.SessionId, late); !errors.Is(err, ErrPagePresenceSession) {
+		t.Fatalf("the late answer beside the next question: %v", err)
+	}
+	select {
+	case got := <-answers:
+		t.Fatalf("the next question took the late answer: %+v", got)
+	default:
+	}
+	if _, err := channel.AnswerPresence(t.Context(), next.SessionId, late); err == nil {
+		t.Fatal("the next question took another act's confirmation")
+	}
+	if got := <-answers; got.err == nil || got.evidence != nil {
+		t.Fatalf("the next act: %+v", got)
 	}
 }
 
@@ -660,5 +681,94 @@ func TestPagePresenceCheckRefusesAPageThatLostItsStanding(t *testing.T) {
 	})([]byte("the act's countersigned bytes"))
 	if evidence != nil || !errors.Is(err, ErrSidecarActNoAuthority) {
 		t.Fatalf("evidence for a page that lost its standing: %v %v", evidence, err)
+	}
+}
+
+// The page's own channel over a device whose log covers a revocation, which the member's key on another device meets.
+func newTestPageRevoke(t *testing.T, authorize func() error) (*revokeTestWorld, *PageApprovalChannel, *DeviceRevokePlan) {
+	t.Helper()
+	world, _ := newRevokePresenceWorld(t)
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, authorize, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(channel.Close)
+	if err := channel.EnablePresence(newTestPagePresenceStore(t)); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := world.sidecar.PreviewDeviceRevoke(t.Context(), world.otherId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil || !plan.Presence {
+		t.Fatalf("the plan: %+v, %v", plan, err)
+	}
+	return world, channel, plan
+}
+
+// Nothing of a revocation was signed: no post since posts, and none kept to go later.
+func assertNothingRevoked(t *testing.T, world *revokeTestWorld, posts int, err error) {
+	t.Helper()
+	if revokeCode(err) != DeviceRevokeCodeCancelled {
+		t.Errorf("the revocation: %v", err)
+	}
+	if now := len(world.deltaApi.postsSoFar()); now != posts {
+		t.Errorf("%d statements posted", now-posts)
+	}
+	if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
+		t.Errorf("%d statements kept: %v", len(pendings), err)
+	}
+}
+
+// In a browser that holds no key, a revocation that needs one is another device's to make: nothing is asked here.
+func TestPageWithoutItsKeyRevokesNothing(t *testing.T) {
+	world, channel, plan := newTestPageRevoke(t, func() error { return nil })
+	check := channel.PresenceCheck(t.Context(), func(step *PagePresenceStep) { t.Errorf("the page was asked: %+v", step) })
+	if channel.PresenceHeld() || check != nil {
+		t.Fatal("a key of another device counts as this browser's")
+	}
+	_, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, check)
+	assertNothingRevoked(t, world, 0, err)
+}
+
+// The person leaves the page, or its enrollment ends, while the passkey prompt is open: no revocation, and an answer
+// that comes later finds nothing to sign.
+func TestPageThatLeavesWithItsPromptOpenRevokesNothing(t *testing.T) {
+	for name, leave := range map[string]func(cancel context.CancelFunc, channel *PageApprovalChannel, enrolled *atomic.Bool){
+		"the page is left":   func(cancel context.CancelFunc, channel *PageApprovalChannel, enrolled *atomic.Bool) { cancel() },
+		"the channel closes": func(cancel context.CancelFunc, channel *PageApprovalChannel, enrolled *atomic.Bool) { channel.Close() },
+		"the enrollment ends": func(cancel context.CancelFunc, channel *PageApprovalChannel, enrolled *atomic.Bool) {
+			enrolled.Store(false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var enrolled atomic.Bool
+			enrolled.Store(true)
+			world, channel, plan := newTestPageRevoke(t, func() error {
+				if !enrolled.Load() {
+					return ErrSidecarActNoAuthority
+				}
+				return nil
+			})
+			browser := newTestPageBrowser(t)
+			enrollTestPageKey(t, &testApproverWorld{t: t, sidecar: world.sidecar, authority: world.authority.testActAuthority, memberId: world.memberId}, channel, browser)
+			posts := len(world.deltaApi.postsSoFar())
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var asked *PagePresenceStep
+			var answered error
+			_, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, channel.PresenceCheck(ctx, func(step *PagePresenceStep) {
+				asked = step
+				answer := browser.answer(step.Ceremony)
+				leave(cancel, channel, &enrolled)
+				if session := channel.presenceSession(step.SessionId); session != nil && ctx.Err() == nil && !enrolled.Load() {
+					// it was on its way as the enrollment ended
+					session.answer(&answer)
+				}
+				_, answered = channel.AnswerPresence(t.Context(), step.SessionId, answer)
+			}))
+			if asked == nil || answered == nil {
+				t.Fatalf("asked %+v, and the late answer: %v", asked, answered)
+			}
+			assertNothingRevoked(t, world, posts, err)
+		})
 	}
 }

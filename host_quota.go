@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // ServiceHost.Quota (§20.7), implemented by server: limits, rates, edge leases and usage, whose types
 // are operator-core's (owner decision 251). api_quota.go aliases the ones every leg decodes.

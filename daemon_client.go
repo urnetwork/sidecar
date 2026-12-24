@@ -48,6 +48,12 @@ const (
 	DaemonRpcTimeout = -32003
 	// §5.8's FAILED_PRECONDITION: a network-scoped call with no network to act on, whose message names the networks.
 	DaemonRpcFailedPrecondition = -32004
+	// A handler's refusals that an app tells apart, by the code and never by the message's words: the caller or this
+	// device may not have it, this device has no such thing, and it waits for another of the person's devices. The
+	// numbers between are mcp's.
+	DaemonRpcNotAllowed   = -32020
+	DaemonRpcNotAvailable = -32021
+	DaemonRpcWaiting      = -32022
 )
 
 // The socket or pipe is another user's, so nothing was sent to it.

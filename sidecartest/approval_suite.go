@@ -476,6 +476,14 @@ func (self *ApprovalWorldLog) FileUse(use *protocol.ApprovalUseBody, runId *side
 	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
 }
 
+func (self *ApprovalWorldLog) FileWithdrawal(request *sidecar.StoredApprovalRequest, storedSigned []byte) (*sidecar.RecordEntryRef, error) {
+	approvalId := request.ApprovalId()
+	self.commitNotice(&approvalId, func() {
+		self.cancels[approvalId] = bytes.Clone(storedSigned)
+	})
+	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
+}
+
 // Every approval a request was filed under, in the order filed.
 func (self *ApprovalWorldLog) ApprovalIds() []sidecar.Id {
 	self.stateLock.Lock()

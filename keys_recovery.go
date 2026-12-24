@@ -38,7 +38,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -50,7 +49,9 @@ const (
 	// the checksum's bits: one per 32 bits of E (BIP-39)
 	recoveryCodeChecksumBitCount = 4
 	recoveryWordBitCount         = 11
-	recoverySeedByteCount        = 32
+	// the longest word of the English list
+	recoveryWordMaxByteCount = 8
+	recoverySeedByteCount    = 32
 
 	recoverySignInfo     = "urnetwork-sidecar-v1/recovery-sign"
 	recoveryXwingInfo    = "urnetwork-sidecar-v1/recovery-xwing"
@@ -104,7 +105,14 @@ func NewRecoveryCode(random io.Reader) (*RecoveryCode, error) {
 // The code a person typed: 12 words of the list, in any case, apart by any white space. A bad checksum refuses at
 // entry (QD-283). The error never repeats the text.
 func ParseRecoveryCode(text string) (*RecoveryCode, error) {
-	words := strings.Fields(strings.ToLower(text))
+	typed := []byte(text)
+	defer clear(typed)
+	return ParseRecoveryCodeBytes(typed)
+}
+
+// ParseRecoveryCode of bytes that the caller clears: no copy of them is left in memory.
+func ParseRecoveryCodeBytes(typed []byte) (*RecoveryCode, error) {
+	words := bytes.Fields(typed)
 	if len(words) != recoveryCodeWordCount {
 		return nil, ErrRecoveryCodeWords
 	}
@@ -113,7 +121,18 @@ func ParseRecoveryCode(text string) (*RecoveryCode, error) {
 	var bits [recoveryCodeByteCount + 1]byte
 	defer clear(bits[:])
 	for i, word := range words {
-		index, ok := wordIndexes[word]
+		var lower [recoveryWordMaxByteCount]byte
+		if len(lower) < len(word) {
+			return nil, &RecoveryCodeWordError{Position: i + 1}
+		}
+		for j, letter := range word {
+			if 'A' <= letter && letter <= 'Z' {
+				letter += 'a' - 'A'
+			}
+			lower[j] = letter
+		}
+		index, ok := wordIndexes[string(lower[:len(word)])]
+		clear(lower[:])
 		if !ok {
 			return nil, &RecoveryCodeWordError{Position: i + 1}
 		}

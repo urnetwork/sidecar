@@ -63,6 +63,38 @@ const (
 	HarnessParkedWithdrawn HarnessParkedOutcome = "withdrawn"
 )
 
+// What a parked call waits for, for an app's own words: WaitingOn has it in English, for the model and for ur.
+type HarnessCallNeed string
+
+const (
+	HarnessNeedApproval HarnessCallNeed = "approval"
+	// typed by the person into the device's own dialog (§37.15), on the device the run is on and no other
+	HarnessNeedPrivateInput HarnessCallNeed = "private_input"
+	// that device can't ask for it, ErrHumanInputNotHere: the call was refused
+	HarnessNeedPrivateInputNotHere HarnessCallNeed = "private_input_not_here"
+	// the end of the person's edit of a file, NeedOf its path
+	HarnessNeedFile HarnessCallNeed = "file"
+	// the person's acknowledgment of a disclosure, NeedOf its id
+	HarnessNeedDisclosure HarnessCallNeed = "disclosure"
+	HarnessNeedConnection HarnessCallNeed = "connection"
+	// a yes in a dialog of the harness, which is no approval
+	HarnessNeedConfirmation HarnessCallNeed = "confirmation"
+)
+
+// The details of a call refused at once for want of need, which its events and its record carry beside its text.
+type harnessNeedDetails struct {
+	Need HarnessCallNeed `json:"need"`
+}
+
+// The details for err, nil for one that names no need.
+func harnessNeedDetailsOf(err error) json.RawMessage {
+	if !errors.Is(err, ErrHumanInputNotHere) {
+		return nil
+	}
+	details, _ := json.Marshal(&harnessNeedDetails{Need: HarnessNeedPrivateInputNotHere})
+	return details
+}
+
 // The notice a parked call's answer carries.
 const harnessParkedNotice = "This hasn't happened yet. Go on with work that doesn't need it; its result comes as a message."
 
@@ -91,6 +123,24 @@ func (self *harnessParkedError) Error() string {
 	return fmt.Sprintf("the call is parked on approval %s", self.ApprovalId)
 }
 
+// What the call waits for, and of what.
+func (self *harnessParkedError) need() (HarnessCallNeed, string) {
+	switch {
+	case self.HumanId != (Id{}):
+		return HarnessNeedPrivateInput, ""
+	case self.File != nil:
+		return HarnessNeedFile, self.File.path
+	case self.Dialog == nil:
+		return HarnessNeedApproval, ""
+	case self.Dialog.Method == HarnessUiDisclosure:
+		return HarnessNeedDisclosure, self.Dialog.DisclosureId
+	case self.Dialog.Method == HarnessUiConnect:
+		return HarnessNeedConnection, ""
+	default:
+		return HarnessNeedConfirmation, ""
+	}
+}
+
 // A parked call as call_parked, call_resumed and the run's card show it.
 type HarnessParkedCall struct {
 	Later           bool   `json:"later,omitempty"`
@@ -102,7 +152,10 @@ type HarnessParkedCall struct {
 	ToolName        string `json:"tool"`
 	Row             string `json:"row"`
 	WaitingOn       string `json:"waiting_on"`
-	ApprovalId      Id     `json:"approval"`
+	// a HarnessNeed*; "" from a harness of an earlier release
+	Need       HarnessCallNeed `json:"need,omitempty"`
+	NeedOf     string          `json:"need_of,omitempty"`
+	ApprovalId Id              `json:"approval"`
 	// the approval it waited on before its effect changed, where it went back to the person
 	ChangedFrom *Id                  `json:"changed_from,omitempty"`
 	ParkedAt    time.Time            `json:"parked_at"`
@@ -336,6 +389,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		}
 		expires = policy.expiresAt(now, expires)
 	}
+	need, needOf := parked.need()
 	pending, cancel := context.WithCancel(agent.lifeCtx)
 	entry := &harnessParkedCall{
 		calendar:   captureCalendarParkedSource(agent, tool),
@@ -346,7 +400,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		background:    call.job != nil && call.job.background,
 		pending:       pending, cancel: cancel,
 		view: HarnessParkedCall{Later: call.timer != nil, Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
-			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
+			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn, Need: need, NeedOf: needOf,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
 		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, human: call.human, tier: call.tier,
 	}
@@ -661,6 +715,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		entry.view.ApprovalId = Id{}
 		entry.view.Row = "K-100"
 		entry.view.WaitingOn = harnessHumanWaitingOn
+		entry.view.Need, entry.view.NeedOf = parked.need()
 		if parked.NotAfter.Before(entry.view.Expires) {
 			entry.view.Expires = parked.NotAfter
 		}
@@ -677,6 +732,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		entry.view.ApprovalId = Id{}
 		entry.view.Row = parked.Dialog.waitRow
 		entry.view.WaitingOn = parked.Dialog.waitingOn()
+		entry.view.Need, entry.view.NeedOf = parked.need()
 		view := entry.view
 		self.stateLock.Unlock()
 		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
@@ -698,6 +754,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		}
 		entry.view.ApprovalId = parked.ApprovalId
 		entry.view.WaitingOn = waitingOn
+		entry.view.Need, entry.view.NeedOf = parked.need()
 		if !parked.NotAfter.IsZero() && parked.NotAfter.Before(entry.view.Expires) {
 			entry.view.Expires = parked.NotAfter
 		}

@@ -393,6 +393,10 @@ func (self *PageApprovalChannel) PresenceCheck(ctx context.Context, ask func(ste
 			if err := self.ready(sessionCtx); err != nil {
 				return err
 			}
+			// an answer can overtake the cancel of a caller who left
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			evidence = answered
 			return nil
 		}, func(err error) {
