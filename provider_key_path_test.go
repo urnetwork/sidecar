@@ -454,6 +454,7 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 		"no money there":                {answers: []http.HandlerFunc{testProviderKeyAnswer(http.StatusPaymentRequired, `{"type":"error","error":{"type":"billing_error","message":"no credit"}}`)}, code: InferErrorKeyLimit, reason: InferKeyLimitReasonProvider, sent: 1},
 		"it failed":                     {answers: []http.HandlerFunc{testProviderKeyAnswer(http.StatusInternalServerError, `{"type":"error","error":{"type":"api_error","message":"oops"}}`)}, code: InferErrorEngineFailed, sent: 1},
 		"cut short":                     {answers: []http.HandlerFunc{testProviderKeyStreams(cut)}, code: InferErrorEngineFailed, sent: 1, most: true},
+		"the connection drops":          {answers: []http.HandlerFunc{func(writer http.ResponseWriter, request *http.Request) { panic(http.ErrAbortHandler) }}, code: InferErrorEngineFailed, sent: 1, most: true},
 		"an error inside the answer":    {answers: []http.HandlerFunc{testProviderKeyStreams(cut + testProviderKeyEvents(`{"type":"error","error":{"type":"overloaded_error","message":"later"}}`))}, sent: 1, most: true, code: InferErrorCapacity},
 	} {
 		t.Run(name, func(t *testing.T) {
