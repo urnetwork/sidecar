@@ -219,19 +219,21 @@ var untaggedModuleNames = []string{"cli", "mlsinterop"}
 // escaped quote, which the subpackage pass keeps after the /vN it adds.
 var quotedRepositoryPathPattern = regexp.MustCompile(`"(` + regexp.QuoteMeta(sidecarBasePath) + `[^"\\\s@]*)`)
 
-// cli and mlsinterop each stay one package, and no file names one by its path. The release
+// cli and mlsinterop each stay one package that others could import, and no file names one by its path. The release
 // rewrites every quoted path under the root's to .../sidecar/v2026 in every .go file and Makefile
 // (build/all/run.sh's go_edit_require_subpackages, which sidecar_release_edit runs), and these modules
 // keep their unversioned paths. So a package beside a module's own is one the rewrite would import
 // as nothing provides, and so is the module's own package wherever a file names it: an external test
-// of mlsinterop, in package mlsinterop_test, would import .../sidecar/v2026/mlsinterop. Each file is
-// read as the rewrite leaves it, which on a release branch is as it stands.
+// of mlsinterop, in package mlsinterop_test, would import .../sidecar/v2026/mlsinterop. A command beside
+// one, such as cli/ur-unlock, is no such package: Go refuses an import of package main, and a file that
+// names it in quotes is a finding by itself. Each file is read as the rewrite leaves it, which on a
+// release branch is as it stands.
 func (self *repository) untaggedSubpackageFindings(t testing.TB) []string {
 	t.Helper()
 	packageNames := map[string]bool{}
 	for _, file := range self.sourceFiles(t) {
 		for _, name := range untaggedModuleNames {
-			if strings.HasPrefix(file.packageName, name+"/") {
+			if strings.HasPrefix(file.packageName, name+"/") && strings.TrimSuffix(file.clauseName, "_test") != "main" {
 				packageNames[file.packageName] = true
 			}
 		}
