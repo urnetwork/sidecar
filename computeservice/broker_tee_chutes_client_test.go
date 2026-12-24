@@ -84,6 +84,7 @@ func TestComputeChutesProviderCarriesTheDevicesCall(t *testing.T) {
 		if invoke.method != http.MethodPost || invoke.path != "/e2e/invoke" || string(invoke.body) != "\xff\x00\x01" ||
 			invoke.header.Get("X-Chute-Id") != "chute-test-0001" || invoke.header.Get("X-Instance-Id") != "first" ||
 			invoke.header.Get("X-E2E-Nonce") != "same" || invoke.header.Get("X-E2E-Stream") != wantStream ||
+			invoke.header.Get("X-E2E-Path") != "/v1/chat/completions" ||
 			invoke.header.Get("Authorization") != "Bearer "+testChutesTeeApiKey ||
 			invoke.header.Get(ComputeInferHeaderName) != "" {
 			t.Fatalf("stream %v: the invoke went as %s %s with %v", stream, invoke.method, invoke.path, invoke.header)
@@ -94,5 +95,49 @@ func TestComputeChutesProviderCarriesTheDevicesCall(t *testing.T) {
 		if err != nil || again.ReadError != nil || len(again.Answer) != 0 || again.ChargeId != nil || len(api.requests()) != 2 {
 			t.Fatalf("stream %v: a replayed call read %v, %+v", stream, err, again)
 		}
+	}
+}
+
+// A call Chutes refuses reaches the device as the refusal's status in place of an answer, with no charge, and the device
+// takes the same request to its next instance, which serves it: through the broker's real routes and the device's client.
+func TestComputeChutesRefusalLetsTheDeviceMoveOn(t *testing.T) {
+	ctx := context.Background()
+	routes := newTestTeeRoutes(t)
+	relay := routes.relay
+	api := testChutesTeeOnRelay(t, relay)
+	provider := newTestChutesProvider(t, relay, api, testChutesProviderCredentials)
+	adapter, err := provider.teeAdapter(relay.pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay.broker.adapter = &testChutesTeeRecorded{adapter: adapter, relay: relay}
+	client := newTestTeeDeviceClient(t, routes)
+	request := relay.terms.request
+	agentId := request.agentId
+	_, err = client.Prepare(ctx, request.model, request.requestId, &agentId, relay.policy.Version)
+	routes.awaitHandled()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	api.setAnswer(func(writer http.ResponseWriter) { writer.WriteHeader(http.StatusTooManyRequests) })
+	refused, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
+	routes.awaitHandled()
+	if err != nil || refused.Refused != http.StatusTooManyRequests || len(refused.Answer) != 0 || refused.ChargeId != nil {
+		t.Fatalf("the refusal read %v, %+v", err, refused)
+	}
+	if exposure, held := relay.accountStore.exposure(); held != 0 || exposure.heldUnits != 0 || !relay.operations.reopened {
+		t.Fatalf("%d holds stayed: %+v", held, exposure)
+	}
+
+	api.setAnswer(nil)
+	relay.header.InstanceId = "other"
+	answer, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
+	routes.awaitHandled()
+	if err != nil || answer.ReadError != nil || answer.Refused != 0 || string(answer.Answer) != relay.body || answer.ChargeId == nil {
+		t.Fatalf("the next instance's answer read %v, %+v", err, answer)
+	}
+	if received := api.requests(); len(received) != 3 || received[2].header.Get("X-Instance-Id") != "other" {
+		t.Fatalf("the API received %d requests", len(received))
 	}
 }

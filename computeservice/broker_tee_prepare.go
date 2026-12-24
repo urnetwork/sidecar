@@ -36,6 +36,8 @@ type ComputeTeeBrokerSettings struct {
 	PrepareTimeout time.Duration
 	InvokeTimeout  time.Duration
 	SettleTimeout  time.Duration
+	// How often the host looks after the calls whose settlement did not finish, where it alone holds their counts.
+	RecoverInterval time.Duration
 }
 
 // Conservative ceilings for an inert broker. None supplies a missing provider deadline or authority.
@@ -59,6 +61,7 @@ func DefaultComputeTeeBrokerSettings() *ComputeTeeBrokerSettings {
 		PrepareTimeout:       10 * time.Second,
 		InvokeTimeout:        5 * time.Minute,
 		SettleTimeout:        10 * time.Second,
+		RecoverInterval:      time.Minute,
 	}
 }
 
@@ -72,7 +75,8 @@ func (self *ComputeTeeBrokerSettings) Validate() error {
 	case self.IdMaxByteCount <= 0 || self.HeaderMaxByteCount <= 0 || self.EnvelopeMaxByteCount <= 0 ||
 		self.FrameMaxByteCount <= 0 || self.AnswerMaxByteCount <= 0:
 		return fmt.Errorf("compute TEE broker: a byte bound is not positive")
-	case self.UnusedGrantRetention <= 0 || self.ReceiptRetention <= 0 || self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0:
+	case self.UnusedGrantRetention <= 0 || self.ReceiptRetention <= 0 || self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0 ||
+		self.RecoverInterval <= 0:
 		return fmt.Errorf("compute TEE broker: a timeout is not positive")
 	}
 	return nil
@@ -150,6 +154,23 @@ type computeTeeSpendAdapter interface {
 	permitSpend(context.Context, computeTeeDispatch) error
 }
 
+// An authority of a provider that says what a call used only in the answer's own stream, which the relay read whole:
+// served gives it those counts for authenticate to answer.
+type computeTeeServedAuthority interface {
+	served(context.Context, computeTeeOperation, ComputeUsage) error
+}
+
+// Reads what a call used out of the answer's clear frames as the relay passes them on. For one answer.
+type computeTeeMeter interface {
+	// One whole frame as the provider sent it, which the relay passes on whatever the meter makes of it.
+	frame([]byte)
+	// What the call used, once the answer was read to its end: an error where no frame says, or they contradict.
+	counted() (ComputeUsage, error)
+	// What was made of an answer that was cut off, or whose counts are missing or contradict each other (owner decision
+	// 1283): its last count that stood, and by their bytes the pieces no count covers. False where nothing of it came.
+	passed() (ComputeUsage, bool)
+}
+
 // No clear provider nonce or key in a grant. The same nonce text on two instances is distinct.
 type computeTeePick struct {
 	terms     computeTeeTerms
@@ -222,6 +243,7 @@ func (self computeTeeOperation) dispatch() computeTeeDispatch {
 // conflicting or unknown operations. No caller treats an error as a successful confirmation.
 // Recorded reads that immutable decision and its entire admission from durable storage by opKey.
 // It returns no decision for a missing or still undecided operation.
+// Reopen gives the request id of a finished release back, never its nonce, for the device's next instance.
 type computeTeeOperations interface {
 	issue(context.Context, []computeTeeGrant) error
 	consumeAndHold(context.Context, computeTeePick, int64, func(computeTeeGrant, time.Time) bool) (computeTeeOperation, error)
@@ -229,6 +251,7 @@ type computeTeeOperations interface {
 	record(context.Context, computeTeeOperation, computeTeeOutcome) (bool, error)
 	recorded(context.Context, sidecar.Id) (computeTeeOperation, computeTeeOutcome, error)
 	finish(context.Context, computeTeeOperation, computeTeeOutcome) error
+	reopen(context.Context, computeTeeOperation, computeTeeOutcome) error
 }
 
 // The route assembles a broker from verified authorities for a single caller and signed model.
