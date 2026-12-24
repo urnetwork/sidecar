@@ -129,6 +129,8 @@ type inferRouterArgs struct {
 	Usage func(call *InferCall, usage *InferUsage)
 	// The account balance refused a remote call, once per failed stream.
 	ComputeNeeded func(action string)
+	// Where runs may start at another verified seller; nil where none may.
+	Sellers *inferTeeSellers
 }
 
 // §6.4's router.
@@ -151,6 +153,8 @@ type inferRouter struct {
 	// sees each call's usage, nil for none
 	usage         func(call *InferCall, usage *InferUsage)
 	computeNeeded func(action string)
+	// each run's choice of a verified seller, nil where this build reads no seller's own price (infer_tee_seller_run.go)
+	sellers *inferTeeSellers
 
 	stateLock   sync.Mutex
 	localEngine InferLocalEngine
@@ -192,6 +196,7 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		fanout:           newInferCacheFanout(args.Settings.CacheFanout, args.Clock),
 		usage:            args.Usage,
 		computeNeeded:    args.ComputeNeeded,
+		sellers:          args.Sellers,
 	}, nil
 }
 
@@ -365,6 +370,8 @@ type inferDispatchedCall struct {
 	entry         *InferCatalogEntry
 	requestSha256 [sha256.Size]byte
 	requestHashed bool
+	// The run chose this seller under Any verified seller.
+	anySeller bool
 }
 
 // Runs the existing call path and optionally captures its resolved identity and logical request before dispatch.
@@ -393,7 +400,7 @@ func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequ
 	if observed != nil {
 		hash, err := SessionRequestSha256Of(call.Request)
 		observation = inferDispatchedCall{name: call.Name, entry: call.Entry.clone(),
-			requestSha256: hash, requestHashed: err == nil}
+			requestSha256: hash, requestHashed: err == nil, anySeller: request.alternate != nil && request.alternate.seller != nil}
 	}
 	if observed != nil && self.fanout != nil && request.cacheWait != nil {
 		observation.warmHead = self.fanout.candidate(call)
@@ -441,8 +448,11 @@ func (self *inferRouter) prepareSelection(ctx context.Context, request *InferReq
 	catalog := self.baseForModel(ctx, request.Model)
 	name := request.Model
 	if route := request.alternate; route != nil {
-		if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
-			return nil, self.refusal(catalog, name, err)
+		// a run's own choice of a seller is checked with the call (inferTeeRunSeller.refusal)
+		if route.seller == nil {
+			if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
+				return nil, self.refusal(catalog, name, err)
+			}
 		}
 		name = route.name
 		ctx = inferCheckWithoutAsking(ctx)
@@ -908,9 +918,6 @@ func init() {
 type sidecarInfer struct {
 	router *inferRouter
 	shares *inferCacheShareBook
-	// Reads a seller's own price, which a run needs before it may start at another seller (§6.6.1). Without one no run
-	// leaves the seller its model names, and no other seller's price is shown.
-	sellerPrice inferTeeSellerPrice
 }
 
 // The router over sidecar's settings and log, with every registered remote path and the remote catalog built for it.
@@ -932,6 +939,12 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 		Usage:         shares.count,
 		ComputeNeeded: sidecarComputeNeeded(sidecar),
 		CacheLonger:   sidecar.HarnessCacheLonger,
+		Sellers: newInferTeeSellers(settings.teeOrDefault(), sidecar.clock,
+			newInferTeeSellerPrice(settings.teeOrDefault(), &inferSidecarPolicy{sidecar: sidecar}, &attestSidecarDialer{sidecar: sidecar}, inferTeeSellerPriceReaders),
+			func(provider string) {
+				sidecar.log.Warningf("[infer]the price the catalog gives for %s is not the seller's own, so no run starts there", provider)
+				SupportLogOrNone(sidecar.settings.SupportLog).Event(SupportLogCodeInferTeeSellerPrice)
+			}),
 	}
 	if inferRemoteCatalogRegistration != nil {
 		args.RemoteCatalog, args.RemoteCatalogErr = inferRemoteCatalogRegistration(sidecar, settings)
