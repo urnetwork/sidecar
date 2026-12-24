@@ -359,7 +359,7 @@ func forwardingCommunityHandLog(ctx context.Context, reader ConfigProjectionRead
 // The forwarding Delegations whose wraps the component opens: the setup's, and the one in force for this sidecar.
 func (self *forwardingCommunityRun) delegationIds() ([][]byte, error) {
 	ids := [][]byte{}
-	record, err := self.sidecar.loadForwardingSetupRecord(self.setup)
+	record, err := self.sidecar.loadForwardingSetupRecord(self.setup, self.state)
 	if err != nil {
 		return nil, err
 	}
