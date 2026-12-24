@@ -39,7 +39,7 @@ func init() {
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
-			"  ur storage kept [delete <network_id>]",
+			"  ur storage kept [delete <id>]",
 		}, "\n"),
 		summary: "show where the network's content lives, cap or export the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,

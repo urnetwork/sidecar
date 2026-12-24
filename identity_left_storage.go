@@ -19,8 +19,8 @@ import (
 	"time"
 )
 
-// No storage is kept here for the network named, or this device is in that network again.
-var ErrSidecarNoKeptStorage = errors.New("no storage that a sign-out left is kept on this device for that network; nothing was deleted")
+// No storage is kept here for the network or under the key named, or this device is in that network again.
+var ErrSidecarNoKeptStorage = errors.New("no such storage is kept on this device; nothing was deleted")
 
 // The storage named is on a file system that only the host's Sidecar reaches. Nothing was removed.
 var ErrSidecarStorageElsewhere = errors.New("this storage is kept outside the instance's directory, so only a running Sidecar of its host can remove it")
