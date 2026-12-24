@@ -1165,7 +1165,7 @@ pass:
 
 | Leg | What runs |
 |---|---|
-| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
+| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is the hosted EVS of a network on a compute plan or Team, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
 | `live` | the same Go test against the outside party itself, in a test account, on a schedule and before a release. The world then runs where that party can reach it |
 
 ### 10.3 What every test checks
@@ -2443,13 +2443,14 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
-| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-137) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
 | UI-117 | On a computer ur.io/app suggests the desktop app first and can still be used; "Remember my choice" ends the question | [SITE-1](#site-1) |
 | UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
 | UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
 | UI-123 | First setup and full use from any single app, the browser and `ur` included | [START-1](#start-1), [SITE-3](#site-3) |
 | UI-124 | ur.io/app receives a person's mail while its page is open | [SITE-6](#site-6), [START-1](#start-1) |
 | UI-125 | An address made, a mail sent and a mail received with `ur` alone | [START-1](#start-1), [MAIL-1](#mail-1) |
+| UI-126 | An agent's request approved on the same computer with its own unlock, one request at a time | [NOTICE-12](#notice-12) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -22614,6 +22615,9 @@ model that caches by itself.
 1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
 2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
 3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
+4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
+5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
+6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
 
 <a id="notice-13"></a>
 

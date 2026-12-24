@@ -555,8 +555,8 @@ UI direction handoff: the apps and ur.io
 
   | Plan       | Price                                                                         | Includes                                                                                                   |
   |------------|-------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
-  | Community  | Free                                                                          | Every VPN feature, 1 TB a month, 100 MB of encrypted, versioned storage, Burner, Bot with local models, the CLI |
-  | Pro        | $5 a month or $40 a year                                                      | Community's features with higher caps: 10 TB a month, 100 GB of storage                                     |
+  | Community  | Free                                                                          | Every VPN feature, 1 TB a month, encrypted, versioned storage on your own devices, Burner, Bot with local models, the CLI |
+  | Pro        | $5 a month or $40 a year                                                      | Community's features with higher caps: 10 TB a month; storage on your own devices as well                    |
   | Team       | $10 a month or $80 a year for the first 3 seats; then $10 a month or $80 a year a seat | Each seat adds about Pro's caps, pooled across the team; team management, RBAC roles, the team's own sign-in and domain |
   | Enterprise | Custom services                                                               | A link to /services                                                                                        |
 
@@ -594,7 +594,7 @@ UI direction handoff: the apps and ur.io
   | Addresses            | Each role has an IPv4 range, a /24 by default and up to a /20, from the network block's lower /17; a device's first role sets its address | UI-3; Q-UI-25, Q-UI-27, Q-UI-28 |
   | Bridge               | Replaces the Listeners section; rule editors add a blocked endpoint's rule, others request access                              | Q-UI-29, Q-UI-30               |
   | Spend view           | The last 30 days and all time, everywhere                                                                                      | Q-UI-13                        |
-  | Plans                | Community, Pro and Team; storage 100 MB and 100 GB; Team's first 3 seats for $10 a month or $80 a year                          | Q-UI-19, UI-16                 |
+  | Plans                | Community, Pro and Team; storage on your own devices on Community and Pro; Team's first 3 seats for $10 a month or $80 a year   | Q-UI-19, UI-16                 |
   | Billing              | The stores sell a three-seat Team subscription; more seats through Stripe on ur.io                                             | Q-UI-46, Q-UI-47, UI-16        |
   | The web on phones    | Open buttons go to the app or its store; the web app refers phones to the apps                                                 | UI-7; Q-UI-34, Q-UI-35         |
   | The web on computers | ur.io/app first suggests the desktop app on Mac, Windows and Linux, and can still be used                                      | UI-117; Q-UI-131               |
