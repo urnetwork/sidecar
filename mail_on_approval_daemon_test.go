@@ -456,6 +456,58 @@ func TestMailOnApprovalDaemonHoldsTheMember(t *testing.T) {
 	}
 }
 
+// Real time, but that every wait is over at once, after waited.
+type testWaitedClock struct {
+	RealClock
+	waited func()
+}
+
+func (self testWaitedClock) After(timeout time.Duration) <-chan time.Time {
+	self.waited()
+	passed := make(chan time.Time, 1)
+	passed <- time.Time{}
+	return passed
+}
+
+// A lock held for a moment as the person presses Send is no answer about the member: the send starts once it is free.
+func TestMailOnApprovalDaemonAsksAgainWhileTheMemberScopeIsBusy(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	identity := core.Identity()
+	call := &DaemonCall{NetworkId: identity.NetworkId, Sidecar: core}
+	params := &MemberReviewScope{Network: identity.NetworkId.String(), SidecarId: identity.SidecarId, Generation: identity.Generation, MemberId: net.ownerMemberId}
+	waits := 0
+	core.clock = testWaitedClock{waited: func() {
+		if waits += 1; waits == 3 {
+			core.memberReplicaLock.Unlock()
+		}
+	}}
+	core.memberReplicaLock.Lock()
+	if scope, err := memberReviewScopeOf(t.Context(), call, params); err != nil || scope == nil || waits != 3 {
+		t.Errorf("busy for a moment: %v after %d waits", err, waits)
+	}
+
+	// one that stays busy ends the call, which has started nothing, and so does the caller's own end
+	waits = 3
+	core.memberReplicaLock.Lock()
+	if _, err := memberReviewScopeOf(t.Context(), call, params); !errors.Is(err, ErrMemberTeamScopeBusy) || waits != 3+memberReviewScopeBusyRetryCount {
+		t.Errorf("busy for good: %v after %d waits", err, waits-3)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	core.clock = testWaitedClock{waited: cancel}
+	if _, err := memberReviewScopeOf(ctx, call, params); !errors.Is(err, context.Canceled) {
+		t.Errorf("a caller that left: %v", err)
+	}
+	core.memberReplicaLock.Unlock()
+
+	// an answer about the member is not asked for again
+	core.clock = testWaitedClock{waited: func() { t.Error("another member was asked for again") }}
+	other := *params
+	other.MemberId = NewId()
+	if _, err := memberReviewScopeOf(t.Context(), call, &other); !errors.Is(err, ErrMemberTeamScopeRefused) || errors.Is(err, ErrMemberTeamScopeBusy) {
+		t.Errorf("another member: %v", err)
+	}
+}
+
 // Two apps on one daemon send the same words. One yes finishes the one it was asked for, neither app can ask after or
 // take back the other's, and the ordinary send of `ur` or another app neither joins the request nor spends its yes.
 func TestMailOnApprovalDaemonKeepsAppsApart(t *testing.T) {

@@ -32,6 +32,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -140,12 +141,28 @@ func (self *memberReviewDaemon) opening(ctx context.Context, call *DaemonCall) (
 	return params, scope, nil
 }
 
-// The daemon's member scope, where params name exactly its network, device, generation and member.
+// How often a call asks again for a member scope that was busy, and how many times: 3 seconds in all. A lock or a moving
+// head holds one for moments, so one that is busy still is refused, before anything was done.
+const (
+	memberReviewScopeBusyInterval   = 10 * time.Millisecond
+	memberReviewScopeBusyRetryCount = 300
+)
+
+// The daemon's member scope, where params name exactly its network, device, generation and member. One that is busy is
+// no answer about the member, and is asked for again.
 func memberReviewScopeOf(ctx context.Context, call *DaemonCall, params *MemberReviewScope) (*MemberTeamScope, error) {
 	if params.Network != call.NetworkId.String() || params.SidecarId == (Id{}) || params.Generation <= 0 || params.MemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
 	scope, err := call.Sidecar.captureDaemonMemberTeamScope(ctx, params.MemberId)
+	for retries := 0; errors.Is(err, ErrMemberTeamScopeBusy) && retries < memberReviewScopeBusyRetryCount; retries += 1 {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-clockOrReal(call.Sidecar.clock).After(memberReviewScopeBusyInterval):
+		}
+		scope, err = call.Sidecar.captureDaemonMemberTeamScope(ctx, params.MemberId)
+	}
 	if err != nil {
 		return nil, err
 	}
