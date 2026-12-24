@@ -600,19 +600,25 @@ func TestUnlockShowsTheKeyStoresDialogForAPressAlone(t *testing.T) {
 	target := newTarget(osKeyStoreWaitClosed)
 	daemon := startTestUnlockDaemon(t, target, "bash")
 	cli, _, _ := newTestUrCli(daemon.socketPath)
+	// the dialog stands and its caller was told so, before anybody answers it or leaves
 	press := func(ctx context.Context) chan error {
+		t.Helper()
 		answered := make(chan error, 1)
+		told := make(chan string, 1)
 		go func() {
-			told := false
-			err := urCallDaemonFollowing(ctx, cli, urMethodUnlock, &urPassParams{Dialog: true}, false, nil, func(method string, params json.RawMessage) {
-				told = method == urNotificationKeyStoreDialog
+			answered <- urCallDaemonFollowing(ctx, cli, urMethodUnlock, &urPassParams{Dialog: true}, false, nil, func(method string, params json.RawMessage) {
+				told <- method
 			})
-			if !told {
-				t.Error("the caller wasn't told of the dialog")
-			}
-			answered <- err
 		}()
 		<-target.shown
+		select {
+		case method := <-told:
+			if method != urNotificationKeyStoreDialog {
+				t.Errorf("the caller was told of %q", method)
+			}
+		case <-time.After(urTestTimeout):
+			t.Fatal("the caller wasn't told of the dialog")
+		}
 		return answered
 	}
 	first := press(context.Background())

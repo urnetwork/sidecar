@@ -48,7 +48,7 @@ func TestAnAgentsProgramFilesNoRepoStatement(t *testing.T) {
 	var origin SidecarActOrigin
 	refusals := map[bridge.SignedType]error{}
 	// a method any program may call: what the guard refuses outright never comes this far
-	if err := daemon.RegisterMethod(&DaemonMethod{Name: "evs.status", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+	if err := daemon.RegisterMethod(&DaemonMethod{Name: "evs.versioning", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 		origin = DaemonStatementOrigin(ctx)
 		if origin != SidecarActConfirmed {
 			for kind, statement := range testRepoStatements() {
@@ -63,7 +63,7 @@ func TestAnAgentsProgramFilesNoRepoStatement(t *testing.T) {
 		for _, confirmed := range []bool{true, false} {
 			clear(refusals)
 			origin = 0
-			response := dispatchTestFrom(daemon, DaemonModeControl, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"evs.status","ur_confirmed":%t}`, confirmed), 4242)
+			response := dispatchTestFrom(daemon, DaemonModeControl, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"evs.versioning","ur_confirmed":%t}`, confirmed), 4242)
 			if response.Error != nil {
 				t.Fatalf("%+v", response.Error)
 			}
