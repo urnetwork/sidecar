@@ -454,6 +454,10 @@ func (self *ListenersComponent) AppList(ctx context.Context, options *ListenersA
 	subnets := &listenersAppSubnets{maxCount: self.settings.ViewSubnetMaxCount}
 	defer func() { *subnets = listenersAppSubnets{} }()
 	view, err := viewer.List(context.WithValue(ctx, listenersAppSubnetsKey{}, subnets))
+	// whatever was read: a view with no host may have ended under it
+	if over := self.checkAloneOver(); over != nil {
+		return nil, over
+	}
 	if err != nil {
 		return nil, err
 	}

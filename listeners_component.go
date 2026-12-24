@@ -189,6 +189,8 @@ type ListenersComponent struct {
 	binding *listenersBinding
 	// the view with no host, in place of a binding (ViewAlone); nil for none
 	alone *listenersViewAlone
+	// such a view ended and nothing took its place, so what it showed is not current
+	aloneOver bool
 	// the newest acknowledgment read, nil before the first; closed once the first is
 	ack      *ListenersAck
 	ackReady chan struct{}
@@ -441,7 +443,7 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 			supportLog: SupportLogOrNone(self.args.SupportLog),
 		})
 		go self.watch(binding)
-		self.binding = binding
+		self.binding, self.aloneOver = binding, false
 		return nil
 	}()
 	if err != nil {
@@ -475,18 +477,22 @@ func (self *ListenersComponent) unbindOnce(binding *listenersBinding) {
 	<-binding.watchDone
 }
 
-// Unbinds the host, ends the viewer's lease and refuses every later Bind and view: the Sidecar's close.
+// Unbinds the host, ends the viewer's lease and refuses every later Bind and view: the Sidecar's close. Where the view
+// stood alone, its open views are told, and read that it is over.
 func (self *ListenersComponent) Close() {
-	binding := func() *listenersBinding {
+	binding, alone := func() (*listenersBinding, *listenersViewAlone) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
-		return self.binding
+		return self.binding, self.alone
 	}()
 	if binding != nil {
 		self.unbind(binding)
 	}
 	if self.viewer != nil {
+		if alone != nil {
+			self.endAlone(alone)
+		}
 		self.viewer.close()
 	}
 }
