@@ -208,6 +208,21 @@ ur login --device [--network=<name>] [--replace]
   key alone, and nothing ur prints holds the token or the device code.
 - An issuer that offers no device sign-in is refused, naming it.
 
+## ur keychain recover and start-over (§5.9)
+
+```text
+ur keychain recover [--network=<name>]      opens a network whose keys this computer lost, with its recovery code
+ur keychain start-over [--network=<name>]   gives the lost device up, so ur login can add this computer as a new one
+```
+
+- Both act on one network: --network's, or the only one whose keys are lost. With several lost, they ask for a name.
+- The code is typed on /dev/tty with echo off, as `ur login --recover` takes it, and never shown or logged.
+- `start-over` asks on /dev/tty first. It says to use the recovery code instead if the person has it, that what only the
+  old device held can't be read again, and that the old device stays in the list until it is revoked. It revokes
+  nothing itself and prints the command that does.
+- `ur status` and `ur doctor` name both commands where a network's keys are lost.
+- `ur login --recover` is another thing: it adds a new device with the recovery code. These bring this one back.
+
 ## ur id (§15.8)
 
 A network's mail addresses, thin over the daemon's mail component. §15.8 gives `ur id create <name>`, `ur id

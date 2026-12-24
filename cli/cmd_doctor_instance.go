@@ -302,7 +302,9 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 	}
 	for _, network := range status.Networks {
 		switch {
-		case network.Reason == "keystore_lost" || network.Reason == "parent_lost" || network.State == "unenrolled":
+		case network.Reason == string(sidecar.SidecarReasonKeystoreLost):
+			findings = append(findings, urDoctorFailure("This computer lost its keys to a network. Run ur keychain recover with your recovery code, or ur keychain start-over without it."))
+		case network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This network needs enrollment. Run ur setup."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
 			line := osKeyStoreWaitLine(osKeyStoreKind(status.KeyStore), osKeyStoreWait(status.KeyStoreWait), status.PassOpens)
