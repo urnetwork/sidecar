@@ -184,12 +184,49 @@ func TestMailRemoteSearchesAtTheReceiverAndWhatWasKept(t *testing.T) {
 	}
 }
 
+// R's mailbox with its erasure notes, which mask an erased message from each read, as a store on evs does.
+type mailRemoteErasingStore struct {
+	*mailTestStore
+	repo *mailIngestTestRepo
+}
+
+func (self *mailRemoteErasingStore) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
+	return self.repo.Erasures(ctx, afterVersion)
+}
+
+// R's parts with that mailbox.
+type mailRemoteErasingParts struct {
+	*mailClientTestParts
+}
+
+func (self *mailRemoteErasingParts) store(repoId Id) mailStore {
+	return &mailRemoteErasingStore{mailTestStore: self.world.ingest.store, repo: self.world.ingest.repo}
+}
+
+// Has R read its erasures, and answers what erases the pair's message there, as an executed ERASE and its purge do.
+func testMailRemoteErase(t *testing.T, pair *mailRemoteTestPair) func() {
+	t.Helper()
+	client := pair.receiver.client
+	client.partsOverride = &mailRemoteErasingParts{mailClientTestParts: client.partsOverride.(*mailClientTestParts)}
+	client.stateLock.Lock()
+	client.views = map[Id]*MailView{}
+	client.stateLock.Unlock()
+	return func() {
+		t.Helper()
+		pair.receiver.ingest.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: pair.message.Month, MessageId: pair.message.Id}}, nil))
+		if err := (&mailClientPurge{client: client}).PurgeMail(context.Background(), pair.mailboxId, []Id{pair.message.Id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // What a paired device kept of a message goes once the receiver erased it or changed its flags, by the app, over IMAP
 // or while the paired device's process was away: the offline search found it as it was read, with its whole text, long
 // after it was moved to Trash or erased. A kept message that still stands stays, whatever else moved.
 func TestMailRemoteForgetsAKeptMessageTheReceiverChanged(t *testing.T) {
 	ctx := context.Background()
 	pair := newMailRemoteTestPair(t)
+	erase := testMailRemoteErase(t, pair)
 	receiver, device := pair.receiver.client, pair.paired.client
 	ref := MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}
 	keep := func() {
@@ -310,14 +347,7 @@ func TestMailRemoteForgetsAKeptMessageTheReceiverChanged(t *testing.T) {
 	gone("asked of a receiver on an earlier build")
 	caller.handler = handler
 
-	// erased at R: at the next ask, or as E opens it before one
-	erase := func() {
-		t.Helper()
-		pair.receiver.ingest.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: ref.Month, MessageId: ref.Id}}, nil))
-		if err := (&mailClientPurge{client: receiver}).PurgeMail(ctx, pair.mailboxId, []Id{ref.Id}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// erased at R, and opened on E before its next ask
 	keep()
 	erase()
 	if _, err := device.ReadMessage(ctx, ref); !errors.Is(err, ErrMailViewEntryAbsent) {
@@ -330,6 +360,7 @@ func TestMailRemoteForgetsAKeptMessageTheReceiverChanged(t *testing.T) {
 func TestMailRemoteForgetsAKeptMessageTheReceiverErased(t *testing.T) {
 	ctx := context.Background()
 	pair := newMailRemoteTestPair(t)
+	erase := testMailRemoteErase(t, pair)
 	device := pair.paired.client
 	if _, err := device.ReadMessage(ctx, MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}); err != nil {
 		t.Fatal(err)
@@ -340,10 +371,7 @@ func TestMailRemoteForgetsAKeptMessageTheReceiverErased(t *testing.T) {
 	if count, _ := device.remoteCache().Usage(); count != 1 {
 		t.Fatalf("E keeps %d replies of the message it read", count)
 	}
-	pair.receiver.ingest.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: pair.message.Month, MessageId: pair.message.Id}}, nil))
-	if err := (&mailClientPurge{client: pair.receiver.client}).PurgeMail(ctx, pair.mailboxId, []Id{pair.message.Id}); err != nil {
-		t.Fatal(err)
-	}
+	erase()
 	if _, ok := device.pollRemoteChanges(ctx); !ok {
 		t.Fatal("the second poll answered nothing")
 	}
