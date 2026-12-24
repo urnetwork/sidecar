@@ -17,6 +17,10 @@
 //	         signing alone (D-MCP-43; owner decision 821's answer 2); then FileDecision in the request's log
 //	fields   requester_sidecar_id the request's, auth_pin the pin the device's state stands at, request_sha256 and
 //	         payload_sha256 over the stored bytes, not_after the request's, uses as below, evidence_sha256 empty (QD-261)
+//	shown    a decision names the request the person was shown by the hash of its stored bytes, which every host takes
+//	         from the item it listed: another request under the same id, or a decision that names none, is refused
+//	         (ErrApprovalNotShown) and the host lists again, so nothing is signed that nobody saw, however long the
+//	         person took and whatever a run's own transcript says of the request
 //	uses     the count the request names (QD-1010; ApprovalRequest.uses, which the render shows): 1 for any action but
 //	         a template, a template's 2 or more, signed as shown where the person gives no count; a count the person
 //	         gives (ur approve --uses) narrows a template's to 2 or more, and one above the request's, above 1 for an
@@ -66,6 +70,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -80,6 +85,9 @@ var (
 	// This sidecar's own request takes presence evidence, never device (§16.6's host table), and no presence check
 	// was given.
 	ErrApprovalOwnRequest = errors.New("this sidecar's own request takes a presence key's evidence, never device")
+	// The request that waits under the id is not the one the decision names, or it names none: the person is shown the
+	// request as it is now, and decides again.
+	ErrApprovalNotShown = errors.New("this is not the request that was shown, so nothing was decided: look at it again")
 	// uses above 1 is for a template alone, a template takes 2 or more, and no approval covers more uses than its
 	// request asks for (QD-1010).
 	ErrApprovalUses = errors.New("uses above 1 only for a template, a template takes 2 or more, and never more than the request asks for")
@@ -119,8 +127,12 @@ type SidecarRequestItem struct {
 	ReviewBinding string `json:"-"`
 	// The zero Id for a request shown refused, whose bytes did not check.
 	ApprovalId Id
-	LogId      Id
-	EntryId    Id
+	// The hash of the stored request Render shows, in hex, which the decision on it names; empty for one shown refused.
+	RequestSha256 string
+	LogId         Id
+	EntryId       Id
+	// When its requester filed it, by that device's clock; zero for none known.
+	RaisedAt time.Time
 	// Nil when Refused is set.
 	Render *ApprovalRender
 	// Why this device will not render it, printable; empty for none. Shown refused, never approved unseen (D-MCP-17).
@@ -143,6 +155,9 @@ type SidecarRequestDecision struct {
 	ReviewBinding string `json:"-"`
 	// SidecarDecisionApprove or SidecarDecisionDeny.
 	Decision string
+	// The request the person was shown: its item's RequestSha256. Required, and refused where another one waits
+	// (ErrApprovalNotShown).
+	RequestSha256 string
 	// How many distinct actions an approval covers (D-MCP-11): 0 approves the request as shown, the count it names
 	// (QD-1010); a count narrows a template's to 2 or more, never above the request's, and above 1 only for a template.
 	Uses uint32
@@ -154,10 +169,11 @@ type SidecarRequestDecision struct {
 	pageEntry *pageApprovalEntryRef
 }
 
-// The approval log and entry of the request card an open page showed.
+// The approval log, the entry and the stored bytes' hash of the request card an open page showed.
 type pageApprovalEntryRef struct {
-	LogId   Id
-	EntryId Id
+	LogId         Id
+	EntryId       Id
+	RequestSha256 string
 }
 
 // The uses an approval of request signs, asked being the count the person gave, 0 for none (the file's uses row):
@@ -452,7 +468,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		}
 	}
 	for _, waiting := range pending {
-		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, Decisions: []string{}}
+		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, RaisedAt: waiting.RaisedAt, Decisions: []string{}}
 		if waiting.Refused != nil || waiting.Request == nil {
 			item.Refused = "this device will not render it"
 			if waiting.Refused != nil {
@@ -462,6 +478,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			continue
 		}
 		item.ApprovalId = waiting.Request.ApprovalId()
+		item.RequestSha256 = waiting.Request.Sha256Hex()
 		render, calendar, detailErr := self.render(ctx, waiting.Request)
 		nameErr := self.readListenName(waiting.Request)
 		item.Render = render
@@ -535,6 +552,9 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		return ErrSidecarApprovalUnknown
 	}
 	request := waiting.Request
+	if decision.RequestSha256 != request.Sha256Hex() {
+		return ErrApprovalNotShown
+	}
 	channel, decisions := approverChannel(self.host, request, identity, own)
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED {
 		if self.host == ApprovalHostAppRemote && recordIdOf(request.Request.GetRequesterSidecarId()) == identity.SidecarId {

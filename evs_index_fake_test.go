@@ -145,6 +145,16 @@ func (self *testIndexStore) History(ctx context.Context, path string, refVersion
 	return history, nil
 }
 
+// The settings that count at refVersion.
+func (self *testIndexStore) Settings(ctx context.Context, path string, refVersion uint64, isAdmin func(file *indexFileVersion) bool,
+	take func(file *indexFileVersion) (bool, error)) (*indexSettingsFound, error) {
+	history, err := self.History(ctx, path, refVersion)
+	if err != nil {
+		return nil, err
+	}
+	return indexSettingsAmong(history, isAdmin, take)
+}
+
 // The plaintext of a version the head still keeps, checked against its hash. A replaced versionless version is
 // collected, as evs's purge leaves it.
 func (self *testIndexStore) Read(ctx context.Context, file *indexFileVersion) ([]byte, error) {

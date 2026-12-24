@@ -678,8 +678,8 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 				return false, fmt.Errorf("%w: completion requires a person's decision", ErrApprovalRefused)
 			}
 		}
-		if SidecarActionKind(request.Action.Action.GetKind()) == SidecarActionDeliveryReview && !deliveryReviewPerson(decision) {
-			return false, fmt.Errorf("%w: a delivery review needs a person's decision", ErrApprovalRefused)
+		if approvalPersonAlone(SidecarActionKind(request.Action.Action.GetKind())) && !approvalPersonDecision(decision) {
+			return false, fmt.Errorf("%w: this action needs the person's own decision", ErrApprovalRefused)
 		}
 		if !decision.Binds(request) {
 			return false, fmt.Errorf("%w: a decision that does not name its request's stored bytes", ErrApprovalRefused)

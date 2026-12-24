@@ -116,7 +116,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		// These tools prepare a single batch or request inside Execute. Repeating
 		// preflight rebuilds the canonical action before anything leaves.
 		switch request.Kind {
-		case SidecarActionServiceWrite, SidecarActionCalendarWrite:
+		case SidecarActionServiceWrite, SidecarActionCalendarWrite, SidecarActionGitRepositoryUse, SidecarActionGitPush:
 			outcome, err := self.authorize(ctx, request, call)
 			var parked *harnessParkedError
 			if errors.As(err, &parked) {
@@ -334,8 +334,8 @@ func harnessApprovalMoved(before *ApprovalStatus, after *ApprovalStatus) bool {
 		before.UsedCount != after.UsedCount || before.Uses != after.Uses
 }
 
-// Emits approval_pending for the request: its kind and canonical text as an approver's device renders it, and the
-// evidence wanted. A request the approvals cannot render shows its id alone.
+// Emits approval_pending for the request: its kind, its canonical text and its page as an approver's device renders them,
+// and the evidence wanted. A request the approvals cannot render shows its id alone.
 func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.emit == nil {
 		return
@@ -344,10 +344,11 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.approvals != nil {
 		if render, err := self.approvals.Render(approvalId); err == nil {
 			pending.Kind = render.KindName
-			if render.Kind == SidecarActionDeliveryReview {
+			if approvalPersonAlone(render.Kind) {
 				pending.Evidence = []string{"device", "presence"}
 			}
 			pending.Text = render.Text()
+			pending.Page = render.Page()
 			pending.Tainted = render.Tainted
 		}
 	}

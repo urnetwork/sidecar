@@ -12,6 +12,8 @@
 //     each running agent settles backgrounded at its next item boundary, keeping what it left (harness_turn.go), and
 //     HostForegroundChanged takes each such agent up again, from where it left, once the app is back. An agent whose
 //     run is still ending then takes itself up as it ends (endRun).
+//   - Reopening: on a phone the runs held open come back once the app has set its host, since only then the Harness
+//     knows where their workspaces stand and under which cap, whatever asked for the Harness before the app did.
 //   - keep: false details reach the app's listeners in memory only: the Harness journals none of them
 //     (harness_tools_run.go), and the sdk writes nothing of an event to the app's storage.
 //
@@ -22,6 +24,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
 )
 
 // The app's host (§7.5, §6.5).
@@ -47,6 +50,25 @@ func (self *Harness) SetHost(host HarnessHost) {
 		return
 	}
 	self.host.Store(&harnessHostSlot{host: host})
+	self.hostOnce.Do(func() { close(self.hostSet) })
+}
+
+// Whether this build's Harness always has an app for its host: a phone's, whose directory for temporary files may be
+// none it can write to.
+func harnessLegHosted() bool {
+	return runtime.GOOS == "android" || runtime.GOOS == "ios"
+}
+
+// Reopen where the workspaces' place is known: with hosted, once the app has set its host.
+func (self *Harness) reopenHosted(ctx context.Context, hosted bool) ([]HarnessAgent, error) {
+	if hosted {
+		select {
+		case <-self.hostSet:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return self.Reopen(ctx)
 }
 
 // The host set, or nil.
@@ -72,12 +94,12 @@ func (self *Harness) inForeground() bool {
 func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	host := self.appHost()
 	if host == nil {
-		return &harnessWorkspaceArgs{Clock: self.clock, Parent: self.workspaceParent, CapByteCount: self.workspaceCap,
+		return &harnessWorkspaceArgs{Clock: self.clock, Parent: self.workspaceParent, CapByteCount: self.workspaceCap, Owner: self.workspaceOwner(),
 			RecountInterval: self.settings.WorkspaceRecountInterval,
 			volume:          harnessVolumeObserver{rate: &self.workspaceRate, parent: self.workspaceParent, clock: self.clock}}
 	}
 	args := &harnessWorkspaceArgs{Clock: self.clock, Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings),
-		RecountInterval: self.settings.WorkspaceRecountInterval}
+		RecountInterval: self.settings.WorkspaceRecountInterval, Owner: self.workspaceOwner()}
 	if args.Parent == "" {
 		args.Parent = self.workspaceParent
 	}
@@ -86,6 +108,18 @@ func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	}
 	args.volume = harnessVolumeObserver{rate: &self.workspaceRate, parent: args.Parent, clock: self.clock}
 	return args
+}
+
+// Whose the workspaces made now are, the zero value for nobody's.
+func (self *Harness) workspaceOwner() harnessWorkspaceOwner {
+	if self.owners == nil {
+		return harnessWorkspaceOwner{}
+	}
+	owners := self.owners()
+	if owners == nil {
+		return harnessWorkspaceOwner{}
+	}
+	return owners.owner
 }
 
 // Tells the Harness the app's foreground state changed: back in the foreground, each agent paused at an item boundary

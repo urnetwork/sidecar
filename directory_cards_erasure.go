@@ -112,15 +112,15 @@ func (self *DirectoryEvsCards) CardsErasedVersions(ctx context.Context, repoId I
 		return nil, recordEvsRefusal(err)
 	}
 	path := indexErasureSetPath(false)
-	files, _, err := store.fileVersions(ctx, refId, []string{path})
+	listing, err := store.fileVersions(ctx, refId, []string{path})
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
-	if len(files) == 0 {
+	if len(listing.files) == 0 {
 		// no CUT wrote one: nothing is listed
 		return versions, nil
 	}
-	file := files[0]
+	file := listing.files[0]
 	if !args.IsAdmin(file.signerSidecarId) {
 		// a version from a signer who may not erase: every index reader ignores it, so nothing reads as listed or not
 		return nil, fmt.Errorf("%w: a set version no directory admin signed", ErrDirectoryCardReturnUnchecked)
