@@ -82,9 +82,7 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 				return nil, ErrSidecarGateDenied
 			}
 			for _, kept := range decisions {
-				switch protocol.ApprovalChannel(kept.decision.Decision.GetChannel()) {
-				case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-				default:
+				if !approvalPersonChannel(protocol.ApprovalChannel(kept.decision.Decision.GetChannel())) {
 					return nil, ErrSidecarGateDenied
 				}
 			}

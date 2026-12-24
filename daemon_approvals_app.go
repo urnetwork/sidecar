@@ -3,14 +3,16 @@
 // A remote-mode desktop app's request methods (MCP-M8-01; §16.6's host table, D-SDK-9, D-CORE-13, D-MCP-14, I-8): the
 // app's SidecarApprovals lists and decides §16.8's requests on its daemon through these, never through ur approve's
 // methods, so the daemon decides as the table's remote-mode row (record_approval_app.go): other sidecars' requests
-// by device, after the app's confirmation, and never this sidecar's own, which the list shows with no decision for ur
-// approve or the daemon's prompt to answer.
+// by device, after the app's confirmation, and never this sidecar's own on the app's word: the list shows one that the
+// computer's own unlock approves with the review and the code that approvals.unlock takes (approvals_unlock_daemon.go),
+// and any may be withdrawn.
 //
 //	approvals.app.requests   the requests waiting for this device, each rendered with what the app may answer, or
 //	                         shown refused; nothing on a device that is no approval-capable device of its member
 //	approvals.app.request    Confirm: one decision, approve or deny, signed by the identity key and filed in the
 //	                         request's log; a calendar write's approval names the events the person left on, every
-//	                         event where it names none (DESIGN-COMPUTE §23.9; MAILCAL-M13-06)
+//	                         event where it names none (DESIGN-COMPUTE §23.9; MAILCAL-M13-06). A denial of this sidecar's own
+//	                         request withdraws it
 //
 // Each takes the network the app's pairing bound, else §5.8's rule picks it. ur native-host relays neither: its
 // allow-list holds no request method. Replies carry ids, the render's printable text and answers, never a key or a
@@ -75,8 +77,12 @@ type DaemonApprovalsAppItem struct {
 	Page *ApprovalPage `json:"page,omitempty"`
 	// Why this device shows it refused; empty for none.
 	Refused string `json:"refused,omitempty"`
-	// device where the app may sign it; empty where it signs none, as for this sidecar's own request.
+	// device where the app may sign it, unlock where approvals.unlock approves it; empty where the app signs none.
 	Channel string `json:"channel,omitempty"`
+	// On channel unlock, what approvals.unlock takes back, and the code that its prompt shows too, for the person to
+	// compare.
+	Review string `json:"review,omitempty"`
+	Code   string `json:"code,omitempty"`
 	// What the app may answer: approve and deny, deny alone, or none.
 	Decisions []string `json:"decisions"`
 	// A calendar write's cards, one per event with its switch, every string escaped (§23.9); nil for every other kind.
@@ -164,6 +170,8 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						Refused:   item.Refused,
 						Channel:   daemonApprovalsAppChannel(item),
 						Decisions: item.Decisions,
+						Review:    item.Review,
+						Code:      item.Code,
 					}
 					if !item.RaisedAt.IsZero() {
 						replyItem.RaisedMillis = item.RaisedAt.UnixMilli()
@@ -178,7 +186,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						replyItem.AgentId = daemonApprovalsAppId(item.Render.AgentId)
 						replyItem.Tainted = item.Render.Tainted
 						replyItem.Kind = item.Render.KindName
-						if item.ReviewBinding != "" && item.Render.Kind == SidecarActionDeliveryReview && replyItem.Channel == "device" {
+						if item.ReviewBinding != "" && item.Render.Kind == SidecarActionDeliveryReview && (replyItem.Channel == "device" || replyItem.Channel == "unlock") {
 							run := item.Render.RunId
 							replyItem.ReviewRunId = &run
 							replyItem.ReviewBinding = item.ReviewBinding

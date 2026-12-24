@@ -5,13 +5,16 @@
 //
 //	host        what an approver's device signs, and on which channel
 //	  daemon      ur daemon: ur approve <id> confirmed on /dev/tty signs other sidecars' requests by device, and this
-//	              sidecar's own by presence through the daemon's prompt; harness_ok's decisions are the gate's
-//	              (record_harness.go). The approver side's default
+//	              sidecar's own by presence through the daemon's prompt, or by unlock where its person has no
+//	              presence key here; harness_ok's decisions are the gate's (record_harness.go). The approver side's
+//	              default
 //	  app local   an iOS or Android app in local mode (SidecarApprovals): others' requests by device, its own by
 //	              presence through the app's SidecarPresenceSigner
 //	  app remote  a desktop app in remote mode, over its daemon's app methods (daemon_approvals_app.go): other sidecars'
-//	              requests by device, after the app's confirmation; never the daemon's own, which it lists with no
-//	              decision, for ur approve or the daemon's prompt (D-SDK-9)
+//	              requests by device, after the app's confirmation; the daemon's own by unlock, which ur daemon asks
+//	              the person at the computer for itself, one act at a time and never on the app's word (owner
+//	              decision 1151; record_approval_unlock.go). One that no unlock approves it lists for the person to
+//	              withdraw, or to approve on another device (D-SDK-9)
 //	  nothing     a page Worker, quick burner, tagged, ephemeral or cloud sidecar: no host of it signs, as the
 //	              approver's standing refuses every device that is not approval-capable (D-MCP-14)
 //	templates   an app's Decide carries no uses (§18.5), and a template's approval takes 2 or more (D-MCP-11): the
@@ -48,6 +51,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +61,7 @@ import (
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Which row of §16.6's host table an approver's device decides as (see the file's comment). The zero value is the
@@ -73,15 +78,18 @@ const (
 )
 
 var (
-	// A remote-mode app signs no decision on its daemon's own request (D-SDK-9): the member's presence key does, by ur
-	// approve or the daemon's prompt.
-	ErrApprovalRemoteOwnRequest = fmt.Errorf("%w: a remote-mode app signs no decision on its daemon's own request, which the member's presence key approves by ur approve or the daemon's prompt", ErrSidecarApprovalNotEligible)
+	// A remote-mode app signs no decision on its daemon's own request (D-SDK-9): the computer's unlock approves one that
+	// is over once it ran, and the member's presence key or another device any.
+	ErrApprovalRemoteOwnRequest = fmt.Errorf("%w: a remote-mode app signs no decision on its daemon's own request, which another device or the member's presence key approves", ErrSidecarApprovalNotEligible)
+	// This computer's own request is approved with its own unlock, which ur daemon asks for (approvals.unlock).
+	ErrApprovalTakesUnlock = errors.New("this request is approved with the computer's own unlock")
 	// The phone's approval part was closed.
 	ErrApprovalPhoneClosed = errors.New("the phone's approval part is closed")
 )
 
 // The channel host signs a request on, own being this sidecar's own request: device for another sidecar's; for its own,
-// presence where host takes it, else none, as for a host this table does not know.
+// presence where host takes it, else none, as for a host this table does not know. A computer's own unlock is not in
+// it: whether one approves an own request depends on the request (ApprovalApprover.channel).
 func ApprovalHostChannel(host ApprovalHost, own bool) protocol.ApprovalChannel {
 	switch host {
 	case ApprovalHostDaemon, ApprovalHostAppLocal:
@@ -98,13 +106,15 @@ func ApprovalHostChannel(host ApprovalHost, own bool) protocol.ApprovalChannel {
 	return protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED
 }
 
-// A channel's name as ur and the apps show it: device, presence or harness; empty for none.
+// A channel's name as ur and the apps show it: device, presence, unlock or harness; empty for none.
 func approvalChannelName(channel protocol.ApprovalChannel) string {
 	switch channel {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 		return "device"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 		return "presence"
+	case ApprovalChannelUnlock:
+		return "unlock"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
 		return "harness"
 	}
@@ -114,6 +124,39 @@ func approvalChannelName(channel protocol.ApprovalChannel) string {
 // Whether host is an app's, whose Decide carries no uses.
 func approvalHostApp(host ApprovalHost) bool {
 	return host == ApprovalHostAppLocal || host == ApprovalHostAppRemote
+}
+
+// The channel this device signs waiting on, and what it may answer: the host table's (approverChannel), and for this
+// computer's own request the computer's unlock, in a desktop app and in ur's terminal where its person has no presence
+// key on this device. What an unlock can't approve either the person may still withdraw.
+func (self *ApprovalApprover) channel(waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (protocol.ApprovalChannel, []string) {
+	channel, decisions := approverChannel(self.host, waiting.Request, identity, own)
+	if recordIdOf(waiting.Request.Request.GetRequesterSidecarId()) != identity.SidecarId || !approvalRequestNames(waiting.Request, own.MemberId) {
+		return channel, decisions
+	}
+	switch self.host {
+	case ApprovalHostAppRemote:
+	case ApprovalHostDaemon:
+		if approvalHoldsPresenceKey(self.sidecar.authority(), identity, own) {
+			return channel, decisions
+		}
+	default:
+		return channel, decisions
+	}
+	if self.unlockTakes(waiting, identity, own) == nil {
+		return ApprovalChannelUnlock, []string{SidecarDecisionApprove, SidecarDecisionDeny}
+	}
+	if self.host == ApprovalHostDaemon {
+		return channel, decisions
+	}
+	return protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED, []string{SidecarDecisionDeny}
+}
+
+// Whether own's member has a presence key that is registered on this device and live.
+func approvalHoldsPresenceKey(authority SidecarAuthority, identity *SidecarIdentity, own *AclSidecar) bool {
+	return authority != nil && slices.ContainsFunc(authority.LiveKeys(identity.SidecarId), func(key *bridge.KeyRow) bool {
+		return bytes.Equal(key.GetMemberId(), own.MemberId.Bytes())
+	})
 }
 
 // What host may answer a request it signs on a channel: approve and deny; deny alone on an app host for a request
@@ -145,6 +188,8 @@ type sidecarApprovalApps struct {
 	// raised at each install and removal, so a removal of a log another install replaced does nothing
 	changes uint64
 	phone   *ApprovalPhone
+	// the codes of the requests an unlock would approve (record_approval_unlock.go)
+	codes approvalCodes
 }
 
 // This Sidecar's approval parts.

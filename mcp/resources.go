@@ -471,7 +471,7 @@ var (
 	errMcpApprovalUnavailable = NewMcpError(McpCodeUnavailable, "this daemon holds no approval state for the network yet: run ur status in your own terminal", true)
 )
 
-// Approval channels by name, as records label them: device, presence or harness.
+// Approval channels by name, as records label them: device, presence, unlock or harness among them.
 func mcpChannelName(channel protocol.ApprovalChannel) string {
 	return strings.TrimPrefix(strings.ToLower(channel.String()), "approval_channel_")
 }
