@@ -467,6 +467,9 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 				if pinned && inferTeeInstanceRefused(err) {
 					self.pins.refused(pinKey, attempt, nil)
 				}
+				if attempt.taken {
+					return inferTeeTaken(err)
+				}
 				return err
 			}
 			remaining = slices.DeleteFunc(remaining, func(candidate *inferTeeVerifiedInvocation) bool { return candidate == attempt })
@@ -524,6 +527,30 @@ func inferTeeBrokerRefusal(ctx context.Context, call *InferCall, class SupportLo
 		return inferErrorOf(ctx.Err())
 	}
 	return inferTeeRefuse(class, inferTeeBrokerError(call, err, now))
+}
+
+// Whether err says that the broker ran nothing: a refusal in its own words, or a request that never left the device. An
+// invoke that no one answered, or a server error in nobody's words, may still have run and been charged.
+func inferTeeInvokeRefused(err error) bool {
+	var refusal *ComputeServiceError
+	if errors.As(err, &refusal) {
+		return refusal.Code != "unavailable"
+	}
+	return errors.Is(err, ErrComputeServiceRequest) || errors.Is(err, ErrComputeServiceUnconfigured) || errors.Is(err, errComputeServiceCredentials)
+}
+
+// Marks the error of a call that the broker took, in its class for the support log; nil for one that was answered.
+func inferTeeTaken(err error) error {
+	if err == nil {
+		return nil
+	}
+	taken := inferErrorOf(err)
+	taken.taken = true
+	var refusal *inferTeeRefusal
+	if errors.As(err, &refusal) {
+		return &inferTeeRefusal{class: refusal.class, err: taken}
+	}
+	return taken
 }
 
 // The instance a send went to answered at capacity, before any of its answer reached the caller: the call may move to
@@ -723,6 +750,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	capture := inferTeeWaitCaptureOf(ctx)
 	capture.begin(call, plan)
 	relayed, err := self.broker.Invoke(ctx, invoke)
+	invocation.taken = !inferTeeInvokeRefused(err)
 	if err != nil {
 		return inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalInvoke, err, plan.verifier.clock.Now())
 	}

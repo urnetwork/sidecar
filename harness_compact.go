@@ -445,11 +445,17 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		rendered.alternate = seller.alternate()
 	}
 	err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), receive, nil)
-	if seller != nil && ctx.Err() == nil && !started && usage == nil && (err != nil || harnessSellerCannot(failure)) {
-		seller.leave()
-		selection, model, failure = picked, picked.Name, nil
-		rendered.alternate = nil
-		err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), receive, nil)
+	// an error in place of a stream is the router's own refusal, before anything was sent
+	if seller != nil && ctx.Err() == nil && !started && usage == nil {
+		switch {
+		case err != nil || harnessSellerCannot(failure):
+			seller.leave()
+			selection, model, failure = picked, picked.Name, nil
+			rendered.alternate = nil
+			err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), receive, nil)
+		case harnessSellerLost(failure):
+			seller.leave()
+		}
 	}
 	if err != nil {
 		hold.release()

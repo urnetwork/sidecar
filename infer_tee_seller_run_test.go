@@ -33,21 +33,32 @@ type testSellerLedger struct {
 	spent     uint64
 	open      map[Id]uint64
 	held      []uint64
+	// run after each hold, outside the lock
+	onHold func()
 }
 
 // See HarnessRunBudgetLedger.
 func (self *testSellerLedger) Hold(callId Id, budgets []*ComputeBudget, worstCase uint64) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	total := self.spent + worstCase
-	for _, held := range self.open {
-		total += held
-	}
-	if self.cap < total {
+	onHold, held := func() (func(), bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		total := self.spent + worstCase
+		for _, held := range self.open {
+			total += held
+		}
+		if self.cap < total {
+			return nil, false
+		}
+		self.open[callId] = worstCase
+		self.held = append(self.held, worstCase)
+		return self.onHold, true
+	}()
+	if !held {
 		return ErrBudgetExceeded
 	}
-	self.open[callId] = worstCase
-	self.held = append(self.held, worstCase)
+	if onHold != nil {
+		onHold()
+	}
 	return nil
 }
 
@@ -161,7 +172,7 @@ func (self *testSellerWorld) agent() *harnessAgent {
 	return &harnessAgent{id: NewId(), harness: &Harness{router: self.router, settings: DefaultHarnessSettings(), clock: fixedClock{at: testAttestNow},
 		ui: NewHarnessUiBroker(&HarnessUiBrokerArgs{}), runBudgets: self.ledger, log: NewNoopLogger()},
 		run:  &HarnessRun{runId: runId, affinityRunId: runId},
-		spec: &HarnessAgentSpec{Hedge: HarnessHedgeOff, Task: "code", Budget: &HarnessBudget{RunNanoUsd: self.ledger.cap}}}
+		spec: &HarnessAgentSpec{Hedge: HarnessHedgeOff, Task: string(PickerBuild), Budget: &HarnessBudget{RunNanoUsd: self.ledger.cap}}}
 }
 
 // One turn of agent, as harness_turn.go's call makes it: the seller that answered, and what the turn said of it.
@@ -524,6 +535,113 @@ func TestAnySellerComesBackFromARefusal(t *testing.T) {
 	winner.cancel()
 	if event.Kind != InferEventError || event.Error.Code != InferErrorEngineFailed || winner.selection.Name != testSellerOther || world.dispatched() != 1 {
 		t.Fatalf("a broken stream ended as %+v, after %d calls", event, world.dispatched())
+	}
+}
+
+// A call that the broker took and did not refuse may have been charged, whatever its error's code. The turn then ends
+// with that error, and the budget counts the call at its worst case: the picked seller is never asked for it too. The
+// run's next turn goes there.
+func TestAnySellerRepeatsNoCallThatMayBeCharged(t *testing.T) {
+	for _, code := range []InferErrorCode{InferErrorTeeUnverified, InferErrorCapacity, InferErrorModelRefused} {
+		world := newTestSellerWorld(t, testSellerPair())
+		world.tee.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			return &InferError{Code: code, Reason: "provider_stopped", Message: "no answer", taken: true}
+		}
+		agent, primary := world.agent(), testSellerResolution(t, world, testSellerPicked)
+		most, _ := world.ledger.WorstCase(world.entry("ptest"))
+		hold, refused := agent.admitRunBudget(primary)
+		if refused != nil {
+			t.Fatal(refused)
+		}
+		winner, event, err := agent.turnRoute(t.Context(), testInferRequest(testSellerPicked, ""), primary).choose(t.Context(), hold)
+		if err != nil {
+			t.Fatal(err)
+		}
+		winner.cancel()
+		if event.Kind != InferEventError || event.Error.Code != code || winner.selection.Name != testSellerOther || world.dispatched() != 1 {
+			t.Fatalf("%s: the turn ended as %+v, after %d calls", code, event, world.dispatched())
+		}
+		winner.hold.end(nil, event.Error, false)
+		if world.ledger.spent != most || len(world.ledger.open) != 0 {
+			t.Fatalf("%s: the budget counts %d of %d, with %d left open", code, world.ledger.spent, most, len(world.ledger.open))
+		}
+		world.tee.script = testInferAnswer("answered")
+		world.requireTurn(agent, "ptest", "")
+	}
+}
+
+// A summary goes to the seller that its run is at. The picked seller is asked for it only where the first one charged
+// nothing: the router refused the call before it opened a stream, so nothing was sent, or the seller refused it.
+func TestAnySellerSummaryIsRepeatedOnlyWhereNothingWasCharged(t *testing.T) {
+	for _, test := range []struct {
+		why string
+		// what the run's seller answers to the summary
+		failure *InferError
+		// the person turns the switch off once the call holds its budget
+		off    bool
+		called []string
+		// the summary is answered
+		answered bool
+	}{
+		{why: "answered", called: []string{"qtest"}, answered: true},
+		{why: "refused by the router", off: true, called: []string{"ptest"}, answered: true},
+		{why: "refused by the seller", failure: &InferError{Code: InferErrorCapacity}, called: []string{"qtest", "ptest"}, answered: true},
+		{why: "unverified before the send", failure: &InferError{Code: InferErrorTeeUnverified}, called: []string{"qtest", "ptest"}, answered: true},
+		{why: "no answer from the broker", failure: &InferError{Code: InferErrorCapacity, taken: true}, called: []string{"qtest"}},
+		{why: "an answer that did not open", failure: &InferError{Code: InferErrorTeeUnverified, taken: true}, called: []string{"qtest"}},
+	} {
+		world := newTestSellerWorld(t, testSellerPair())
+		harness := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Router: world.router, RunBudgets: world.ledger})
+		agent := harness.agent(t, &HarnessAgentSpec{Model: testSellerPicked, Hedge: HarnessHedgeOff, Task: string(PickerBuild),
+			Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: 1 << 50}}).(*harnessAgent)
+		harnessPromptIdle(t, agent, "request")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		before := len(world.tee.called())
+		if before != 1 || world.tee.called()[0].Entry.Provider != "qtest" {
+			t.Fatalf("%s: the run did not start at the other seller, after %d calls", test.why, before)
+		}
+		world.tee.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			if call.Entry.Provider == "qtest" && test.failure != nil {
+				return test.failure
+			}
+			return testInferAnswer("the summary")(ctx, call, emit)
+		}
+		// the picked seller is the cheaper one now, so a call at the other takes a second hold, of its own
+		world.reprice("ptest", 1, 1)
+		own, _ := world.ledger.WorstCase(world.entry("qtest"))
+		spent, holds := world.ledger.spent, len(world.ledger.held)
+		if test.off {
+			world.ledger.onHold = func() {
+				if holds+2 == len(world.ledger.held) {
+					world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+				}
+			}
+		}
+		summary, err := agent.summarize(t.Context(), "Summarize.", testSellerResolution(t, world, testSellerPicked))
+		if test.answered != (err == nil) || test.answered != strings.Contains(summary, "the summary") {
+			t.Fatalf("%s: the summary is %q, with %v", test.why, summary, err)
+		}
+		called := []string{}
+		for _, call := range world.tee.called()[before:] {
+			called = append(called, call.Entry.Provider)
+		}
+		if !slices.Equal(called, test.called) {
+			t.Fatalf("%s: the summary was asked of %v, want %v", test.why, called, test.called)
+		}
+		if len(world.ledger.held) != holds+2 || len(world.ledger.open) != 0 {
+			t.Fatalf("%s: the summary took %d holds, with %d left open", test.why, len(world.ledger.held)-holds, len(world.ledger.open))
+		}
+		if !test.answered && world.ledger.spent-spent != own {
+			t.Fatalf("%s: the budget counts %d for a call that may have cost %d", test.why, world.ledger.spent-spent, own)
+		}
+		// the run keeps the seller only where it answered
+		at := agent.runSeller(t.Context(), world.router, testSellerResolution(t, world, testSellerPicked), 100)
+		left := !test.answered || !slices.Equal(test.called, []string{"qtest"})
+		if left != (at == nil) {
+			t.Fatalf("%s: the run is still at the other seller: %v", test.why, at != nil)
+		}
 	}
 }
 

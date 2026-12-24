@@ -323,6 +323,9 @@ func (self *harnessTurnRoute) race(ctx context.Context, first *harnessTurnAttemp
 				alarm = nil
 				continue
 			}
+			if self.seller != nil && harnessSellerLost(event.Error) {
+				self.seller.leave()
+			}
 			if inferCanFailOver(event.Error) {
 				self.moveReason = event.Error.Reason
 				// Settle the refused stream before the next budget hold.

@@ -197,9 +197,10 @@ func (self *harnessRunBudgetHold) release() {
 }
 
 // Whether a stream's failure is one the device's own path raises before a request reaches any provider, so nothing
-// was charged (§6.4, §9.7: the broker refuses at its hold, before the operation row).
+// was charged (§6.4, §9.7: the broker refuses at its hold, before the operation row). A call the broker took is none of
+// them, whatever its code.
 func harnessRunBudgetUnsent(failure *InferError) bool {
-	if failure == nil {
+	if failure == nil || failure.taken {
 		return false
 	}
 	switch failure.Code {

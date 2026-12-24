@@ -12,7 +12,8 @@
 //	         picked seller becomes the cheaper one; its calls then hold their own seller's worst case, and where a
 //	         budget has no room for that the run goes back
 //	refused  a call that the chosen seller could not take, with nothing charged, goes to the picked seller under an
-//	         admission of its own, and the run stays there
+//	         admission of its own, and the run stays there. One that may have been charged is repeated nowhere: it ends
+//	         with its error, and the run's next call goes to the picked seller
 //	restart  the choice is this process's. A run that already called a model, and has no choice here, goes on at the
 //	         picked seller
 //

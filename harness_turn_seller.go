@@ -43,8 +43,15 @@ func (self *harnessAgent) holdAtSeller(move *inferTeeSellerMove, hold *harnessRu
 }
 
 // Whether a failure at the seller a run chose is one the picked seller may still answer: nothing was charged for it.
+// Where nobody can tell, the call ends with its failure, so that no one pays for it twice.
 func harnessSellerCannot(failure *InferError) bool {
-	return harnessRunBudgetUnsent(failure) || inferCanFailOver(failure)
+	return failure != nil && !failure.taken && (harnessRunBudgetUnsent(failure) || inferCanFailOver(failure))
+}
+
+// Whether a call at the seller a run chose ended with no answer and may still be charged. It is repeated nowhere, and
+// the run's next call goes to the picked seller.
+func harnessSellerLost(failure *InferError) bool {
+	return failure != nil && failure.taken && failure.Code != InferErrorCanceled
 }
 
 // Sends the turn to the seller the person picked, which the run then keeps. Its budgets and checks are its own, as for
