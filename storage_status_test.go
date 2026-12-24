@@ -7,6 +7,7 @@ package sidecar
 // carrying the count as it is when raised; another change overtakes the one waiting; nothing moved raises nothing.
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -204,5 +205,46 @@ func TestStorageEventsCoalesceTheQueueCount(t *testing.T) {
 	set(5, 100)
 	if list := events.list(); len(list) != 4 || list[3].Queued != 5 {
 		t.Fatalf("after the interval: %+v", list)
+	}
+}
+
+// Who follows a move reads the record's end while its job still closes the stores, and waits for the event that says the
+// job is over. It is raised though nothing of the state moved since the record's.
+func TestStorageJobsEndRaisesAnEvent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	sidecar := newTestStorageStatusSidecar(t, &testStorageClock{now: time.Unix(1_800_000_000, 0)})
+	raised := make(chan struct{}, 8)
+	sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventStorage {
+			raised <- struct{}{}
+		}
+	})
+	awaitRaised := func(what string) {
+		t.Helper()
+		select {
+		case <-raised:
+		case <-ctx.Done():
+			t.Fatalf("%s raised no event", what)
+		}
+	}
+	jobs := NewStorageMigrationJobs(ctx, nil)
+	migration := &SidecarMigration{MigrationId: NewId(), State: SidecarMigrationDone}
+	closed := make(chan struct{})
+	if _, err := jobs.run(sidecar, newStorageMigrateDriverTestEngine(t), migration, func(context.Context) (*SidecarMigration, error) {
+		sidecar.StorageChanged()
+		<-closed
+		return migration, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	awaitRaised("the record's end")
+	if !jobs.state(sidecar, migration).Running {
+		t.Fatal("the job is over before its stores closed")
+	}
+	close(closed)
+	awaitRaised("the job's end")
+	if jobs.state(sidecar, migration).Running {
+		t.Error("the job runs on past the event of its end")
 	}
 }

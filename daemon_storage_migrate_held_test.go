@@ -14,6 +14,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 )
 
 func TestDaemonStorageMigrateDrivesTheHoldersMigrations(t *testing.T) {
@@ -151,5 +152,47 @@ func TestDaemonStorageMigrateDrivesTheHoldersMigrations(t *testing.T) {
 	}
 	if _, err := callDaemonStorageMigrate(t, methods[DaemonMethodStoragePause], sidecar, &DaemonStorageMigrationParams{Migration: merge.MigrationId.String()}, true); !errors.Is(err, ErrStorageStoreUnreachable) {
 		t.Fatalf("a held act with the holder away: %v", err)
+	}
+}
+
+// A holder that never answers, as one that has just gone away and whose stream still stands.
+type silentStorageHolder struct{}
+
+func (silentStorageHolder) RoundTrip(request *http.Request) (*http.Response, error) {
+	<-request.Context().Done()
+	return nil, request.Context().Err()
+}
+
+// The moves this device holds itself are listed though the store's holder does not answer, well before the call that asks
+// for them ends, and the list says that the holder's are missing.
+func TestDaemonStorageMigrationsOutliveASilentHolder(t *testing.T) {
+	thisId, holderId := NewId(), NewId()
+	driver, err := NewStorageMigrateDriver(StorageEndpoint{Url: StorageServiceUrl, Transport: silentStorageHolder{}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	settings := *sidecar.settings
+	settings.Storage = DefaultSidecarStorageSettings()
+	settings.Storage.Device.HolderListTimeout = time.Millisecond
+	sidecar.settings = &settings
+	engine := newStorageMigrateDriverTestEngine(t)
+	own, err := engine.Propose(t.Context(), &StorageMigrationProposal{
+		MigrationId:  NewId(),
+		Reason:       SidecarMigrationUpgrade,
+		Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId},
+		Destinations: []StorageStoreRef{{Mode: StorageModeHosted}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
+	jobs := NewStorageMigrationJobs(t.Context(), nil)
+	jobs.holderDriver = func(*Sidecar) (*StorageMigrateDriver, Id, error) { return driver, holderId, nil }
+	list, err := jobs.List(t.Context(), sidecar)
+	if err != nil || len(list.Migrations) != 1 || list.Migrations[0].Migration.MigrationId != own.MigrationId || list.HolderError == "" {
+		t.Errorf("the list with a silent holder: %+v, %v", list, err)
 	}
 }
