@@ -92,8 +92,10 @@ type testEnrollApi struct {
 	// answers
 	adminRefused  bool
 	removeRefusal *testApiRefusal
-	enrollRefusal *testApiRefusal
-	bindRefusal   *testApiRefusal
+	// remove-client answers 503 to this bearer alone, empty for none
+	removeRefusedBearer string
+	enrollRefusal       *testApiRefusal
+	bindRefusal         *testApiRefusal
 	// the membership the enrolled client's token names, nil for a personal network's
 	memberId      *Id
 	onBind        func()
@@ -245,6 +247,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	case "/network/remove-client":
 		if self.removeRefusal != nil {
 			return testApiAnswer(self.removeRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.removeRefusal.code})
+		}
+		if self.removeRefusedBearer != "" && bearer == self.removeRefusedBearer {
+			return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "synthetic refusal", "code": "unavailable"})
 		}
 		wire := &struct {
 			ClientId Id     `json:"client_id"`
@@ -1053,6 +1058,48 @@ func TestLogoutLeavesNoReason(t *testing.T) {
 		if status := world.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != "" {
 			t.Errorf("%s: a signed out device is %s, %q", reason, status.State, status.Reason)
 		}
+	}
+}
+
+// The wipe would take the token of a client an enrollment here replaced, which alone removes it: a logout before api
+// answered that removal signs nothing and wipes nothing, and the next one leaves neither client.
+func TestLogoutWaitsForTheRemovalOfAReplacedClient(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	first := world.sidecar.currentIdentity()
+	refuse := func(byJwt string) {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.removeRefusal, world.api.removeRefusedBearer = nil, byJwt
+	}
+	firstByJwt, err := loadSidecarByJwt(world.sidecar.currentCoreSecrets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse(firstByJwt)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 2))
+	second := world.sidecar.currentIdentity()
+	world.installAuthority(t, nil)
+	if err := world.sidecar.Logout(t.Context()); err == nil || world.sidecar.currentIdentity() == nil || world.sidecar.currentIdentity().ClientId != second.ClientId {
+		t.Fatalf("signed out with the replaced client still at api: %v", err)
+	}
+	if removes, err := world.sidecar.pendingReplacedRemoves(); err != nil || len(removes) != 1 {
+		t.Fatalf("%d removals kept by the logout that waits: %v", len(removes), err)
+	}
+	refuse("")
+	if err := world.sidecar.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.api.stateLock.Lock()
+	defer world.api.stateLock.Unlock()
+	if !slices.Equal(world.api.removed, []Id{first.ClientId, second.ClientId}) {
+		t.Fatalf("removed %v, want the replaced client %s and then this device's %s", world.api.removed, first.ClientId, second.ClientId)
 	}
 }
 

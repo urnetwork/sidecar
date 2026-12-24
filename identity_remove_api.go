@@ -22,8 +22,8 @@
 //	        leaves its removal unanswered (finishBinding), its record, kind 2, holds that client's own token, the only
 //	        credential that removes it. Its post goes with that token on every tier, and any refusal but a 408 or a 429
 //	        ends it, the reaper having a client whose token api takes no more. It holds no queued write, and none waits
-//	        for its post; and its records have a prefix of their own, which a build that knows no kind 2 never reads and
-//	        so never stops at
+//	        for its post; its records have a prefix of their own, which a build that knows no kind 2 never reads and so
+//	        never stops at; and this device signs out only once api has answered it, since the wipe takes the token
 //	own     this device's own sign-out (ur logout) is the one removal that waits for its statement: without its client
 //	        the device could not reach a store another device holds, and the sign-out would never be in the log
 //	retry   a record api has not answered goes again every PendingRemoveRetryInterval while the Sidecar runs, one loop
