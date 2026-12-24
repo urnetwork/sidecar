@@ -324,6 +324,50 @@ func TestErasingTakesWhatACutOffEnrollmentLeft(t *testing.T) {
 	world.assertOwn(t, true)
 }
 
+// An enrollment's record is written only while the keychain holds the very identity it names: not once the network was
+// erased or signed out of, nor over the keys of another enrollment that came after. A lock in between undoes nothing.
+func TestAnEnrollmentIsRecordedOnlyWithItsKeys(t *testing.T) {
+	enrolled := func() (*SidecarInstance, SidecarNetworkRecord) {
+		t.Helper()
+		sidecar, instance, _ := newIdentityTestSidecar(t)
+		identity := sidecar.currentIdentity()
+		return instance, SidecarNetworkRecord{
+			NetworkId: identity.NetworkId, ClientId: identity.ClientId, SidecarId: identity.SidecarId, ConnectInstanceId: NewId(), Generation: identity.Generation,
+		}
+	}
+	instance, record := enrolled()
+	another := record
+	another.SidecarId = NewId()
+	if err := instance.commitEnrollment(another, false, nil); !errors.Is(err, ErrSidecarNoIdentity) {
+		t.Fatalf("a record over another enrollment's keys: %v", err)
+	}
+	if err := instance.commitEnrollment(record, false, nil); err != nil || len(instance.Networks()) != 1 {
+		t.Fatalf("a record with its keys: %v, %+v", err, instance.Networks())
+	}
+
+	locked, record := enrolled()
+	locked.Lock()
+	if err := locked.commitEnrollment(record, false, nil); err != nil || len(locked.Networks()) != 1 {
+		t.Fatalf("a record after a lock: %v, %+v", err, locked.Networks())
+	}
+
+	for _, lock := range []bool{false, true} {
+		gone, record := enrolled()
+		if err := gone.markNetworkErase(record.NetworkId, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := gone.FinishNetworkErase(record.NetworkId); err != nil || gone.networkErasePending(record.NetworkId) {
+			t.Fatalf("the erase: %v", err)
+		}
+		if lock {
+			gone.Lock()
+		}
+		if err := gone.commitEnrollment(record, false, nil); !errors.Is(err, ErrSidecarNoIdentity) || len(gone.Networks()) != 0 {
+			t.Fatalf("a record for keys that are gone, locked %t: %v, %+v", lock, err, gone.Networks())
+		}
+	}
+}
+
 // A device that stops after the mark never opens the network again: the next start erases it before anything runs. One
 // whose files do not go keeps the mark, start after start, its key gone the first time, until they do.
 func TestAnEraseCutShortGoesOnAtTheNextStart(t *testing.T) {

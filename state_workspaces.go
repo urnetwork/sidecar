@@ -79,17 +79,6 @@ func (self *SidecarInstance) nameWorkspacesWithLock(name string, list func(docum
 	return writeBackendFile(self.backend, stateWorkspacesPath, encoded)
 }
 
-// Keeps the installation's name for the folders its agents left. The start over of a whole installation calls it before
-// the installation takes another id: what isn't saved in those folders is still the person's.
-func (self *SidecarInstance) keepFormerWorkspacesWithLock() error {
-	document := self.currentDocument()
-	if document == nil {
-		return nil
-	}
-	former := workspaceOwnerName(document.InstanceId, Id{})
-	return self.nameWorkspacesWithLock(former, func(document *sidecarWorkspacesDocument) *[]string { return &document.Former })
-}
-
 // Says that every folder of this device in networkId goes, by an act the person confirmed here.
 func (self *SidecarInstance) eraseWorkspaces(networkId Id) error {
 	self.operationLock.Lock()

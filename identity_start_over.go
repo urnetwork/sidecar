@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // Starts over only for this Sidecar's lost network, and only for the person whose sidecar it is: signIn
@@ -181,7 +182,7 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 			return err
 		}
 	}
-	return instance.commitNetworkRecord(record, enrollment.replace, checkStartOver)
+	return instance.commitEnrollment(record, enrollment.replace, checkStartOver)
 }
 
 // Removes what the network's start overs kept, once the installed state names this device admitted.
@@ -194,4 +195,51 @@ func (self *Sidecar) dropAdmittedStartOver(networkId Id) {
 	if err := self.instance.removeRetainedStartOvers(networkId, identity.SidecarId); err != nil {
 		self.log.Warningf("[identity]retained network files could not be removed")
 	}
+}
+
+// The last step of an enrollment: records a network whose keys this enrollment wrote before (commitNetworkRecord), only
+// while they are still there. Between the two no lock is held, and another Sidecar of the instance may sign out of the
+// network, or erase it once its account is deleted: the record would then name keys that are gone, and the next start
+// would call them lost. The server doesn't rule that out, since it bound the device before the keys were written.
+func (self *SidecarInstance) commitEnrollment(record SidecarNetworkRecord, replace bool, checkStartOver func() error) error {
+	return self.commitCheckedNetworkRecord(record, replace, checkStartOver, func() error {
+		return self.checkEnrolledKeysWithLock(record)
+	})
+}
+
+// Whether the network's keychain stands and holds the identity that record names: ErrSidecarNoIdentity when not.
+func (self *SidecarInstance) checkEnrolledKeysWithLock(record SidecarNetworkRecord) error {
+	gone := fmt.Errorf("%w: this network's keys were removed while it enrolled", ErrSidecarNoIdentity)
+	opened, err := self.keychainWithLock(record.NetworkId)
+	if errors.Is(err, ErrSidecarStoreLocked) {
+		// locked since the keys were written, which undoes no enrollment; a removal takes the wrap first
+		_, err := self.readKeychainWrap(record.NetworkId)
+		if errors.Is(err, ErrSidecarStoreAbsent) {
+			return gone
+		}
+		return err
+	}
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return gone
+	}
+	if err != nil {
+		return err
+	}
+	encoded, err := opened.getRecord(sidecarCoreSecretsNamespace + "/" + sidecarIdentityRecordName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return gone
+	}
+	if err != nil {
+		return err
+	}
+	defer clear(encoded)
+	held, err := decodeSidecarIdentityRecord(encoded)
+	if err != nil {
+		return err
+	}
+	defer held.keys.erase()
+	if held.identity.SidecarId != record.SidecarId || held.identity.ClientId != record.ClientId {
+		return gone
+	}
+	return nil
 }

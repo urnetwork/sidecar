@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -20,6 +21,9 @@ type testUrEraseTarget struct {
 	erased [][2]sidecar.Id
 	// the network of each erase of what a login that was cut off left
 	leftovers []sidecar.Id
+	// what a count of its sessions answers
+	work    *sidecar.SidecarUnsavedWork
+	workErr error
 }
 
 func (self *testUrEraseTarget) reasonOf(networkId sidecar.Id) sidecar.SidecarStateReason {
@@ -36,10 +40,55 @@ func (self *testUrEraseTarget) eraseUnenrolled(ctx context.Context, deletedNetwo
 	return nil
 }
 
+func (self *testUrEraseTarget) unsavedWork(ctx context.Context, networkId sidecar.Id) (*sidecar.SidecarUnsavedWork, error) {
+	return self.work, self.workErr
+}
+
+// What isn't saved goes too, and the person reads it before they answer. A count that couldn't be made is never silence.
+func TestEraseSaysWhatIsntSavedFirst(t *testing.T) {
+	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, reason: sidecar.SidecarReasonNetworkDeleted}
+	daemon := startTestControlDaemon(t, target, nil)
+	if err := daemon.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
+		t.Fatal(err)
+	}
+	const unsaved, unread = "work that isn't saved anywhere else. It goes too.", "couldn't be checked for unsaved work. If"
+	for _, vector := range []struct {
+		work *sidecar.SidecarUnsavedWork
+		err  error
+		says []string
+	}{
+		{&sidecar.SidecarUnsavedWork{}, nil, nil},
+		{&sidecar.SidecarUnsavedWork{SessionCount: 1}, nil, []string{"1 session here has " + unsaved}},
+		{&sidecar.SidecarUnsavedWork{SessionCount: 3}, nil, []string{"3 sessions here have " + unsaved}},
+		{&sidecar.SidecarUnsavedWork{UnreadCount: 1}, nil, []string{"1 session here " + unread}},
+		{&sidecar.SidecarUnsavedWork{SessionCount: 2, UnreadCount: 4}, nil, []string{"2 sessions here have " + unsaved, "4 sessions here " + unread}},
+		{nil, errors.New("not read"), []string{"sessions here " + unread}},
+	} {
+		target.work, target.workErr = vector.work, vector.err
+		cli, stdout, _ := newTestUrCli(daemon.socketPath)
+		before := ""
+		cli.openTty = func() (urTty, error) {
+			before = stdout.String()
+			return &testTty{lines: []string{"n"}}, nil
+		}
+		if code := cli.main(t.Context(), []string{"ur", "erase"}); code != urExitOk || len(target.erased) != 0 {
+			t.Fatalf("%+v: exit %d, erased %v", vector.work, code, target.erased)
+		}
+		if (before == "") != (len(vector.says) == 0) {
+			t.Errorf("%+v, %v: %q", vector.work, vector.err, before)
+		}
+		for _, words := range vector.says {
+			if !strings.Contains(before, words) {
+				t.Errorf("%+v, %v says %q before the question, without %q", vector.work, vector.err, before, words)
+			}
+		}
+	}
+}
+
 // ur erase asks on the terminal first, and erases only what this computer heard was deleted. An app that deleted the
 // account names the network the server's answer named, which goes on to the core's own check.
 func TestEraseNeedsAPersonAndADeletedAccount(t *testing.T) {
-	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}}
+	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{}}
 	daemon := startTestControlDaemon(t, target, nil)
 	networkId := sidecar.NewId()
 	if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {

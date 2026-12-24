@@ -263,7 +263,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	}
 	memberId, _ := sidecarClientMemberId(childJwt, networkId)
 	testHookBarrier("identity.pair.record.before", sidecarId.String())
-	err = self.instance.RecordNetwork(SidecarNetworkRecord{
+	err = self.instance.commitEnrollment(SidecarNetworkRecord{
 		NetworkId:         networkId,
 		ClientId:          clientId,
 		SidecarId:         sidecarId,
@@ -271,7 +271,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		Child:             true,
 		Generation:        generation,
 		MemberId:          memberId,
-	})
+	}, false, nil)
 	testHookBarrier("identity.pair.record.after", sidecarId.String())
 	if err != nil {
 		return abandon(err)
