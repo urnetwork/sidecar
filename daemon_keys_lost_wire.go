@@ -12,6 +12,9 @@ const (
 	DaemonMethodKeychainRecover = "keychain.recover"
 	// Retires this computer's lost device in the network, so that its member can enroll the computer as a new one.
 	DaemonMethodKeychainStartOver = "keychain.start_over"
+	// Takes a start over back while nobody let the new device in: the old one returns with its keys and files, and what
+	// this computer stored in the network since then goes with the new one.
+	DaemonMethodKeychainTakeBack = "keychain.start_over.take_back"
 )
 
 // keychain.recover's params. The refusals are the core's own errors, each with its fixed text: ErrRecoveryCodeWords and
@@ -42,4 +45,37 @@ type DaemonKeychainStartOverParams struct {
 type DaemonKeychainStartOverReply struct {
 	NetworkId    Id `json:"network_id"`
 	OldSidecarId Id `json:"old_sidecar_id"`
+}
+
+// keychain.start_over.take_back's params: the old device's recovery code or the pass its keychain had, exactly one of
+// them. The newest of the network's old devices that it opens comes back. The refusals are the core's own errors:
+// ErrSidecarStartOverNothingKept where nothing is kept, ErrSidecarStartOverAdmitted once the new device was let in,
+// ErrSidecarStartOverUnchecked while the network's log can't be read, ErrSidecarStartOverRevoked for a revoked old device,
+// ErrRecoveryCopyKey and ErrSidecarPassRefused for a wrong code and pass, ErrSidecarPassLimited after too many of them, and
+// ErrRecoveryCopyAbsent and ErrSidecarStartOverNoPass where the old device had none.
+type DaemonKeychainTakeBackParams struct {
+	// ExpectedMemberId is required here: only the person whose device it was takes it back.
+	DaemonRecoveryScope
+	// In clear on the owner-only socket, as unlock's pass is.
+	Words []byte `json:"words,omitempty"`
+	Pass  []byte `json:"pass,omitempty"`
+}
+
+// keychain.start_over.take_back's reply: the device that is back, and the network's state as status names it, empty where
+// the network opens only at the daemon's next start.
+type DaemonKeychainTakeBackReply struct {
+	NetworkId Id     `json:"network_id"`
+	SidecarId Id     `json:"sidecar_id"`
+	State     string `json:"state"`
+}
+
+// An old device of a network that a start over kept, in status. A page offers to take the start over back while there is
+// one.
+type DaemonKeptDevice struct {
+	SidecarId Id `json:"sidecar_id"`
+	// When its person started over.
+	RetainedAtMillis int64 `json:"retained_at_ms"`
+	// What brings it back.
+	CodeOpens bool `json:"code_opens,omitempty"`
+	PassOpens bool `json:"pass_opens,omitempty"`
 }

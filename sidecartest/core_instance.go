@@ -193,6 +193,24 @@ func (self *TestInstance) AddSidecarIn(networkId sidecar.Id, anchor *sidecar.Sid
 	return running, nil
 }
 
+// Starts another Sidecar for networkId in the place of one that closed, as a daemon hosts a network again.
+func (self *TestInstance) HostAgain(networkId sidecar.Id) (*sidecar.Sidecar, error) {
+	self.stateLock.Lock()
+	instance, instanceCtx := self.instance, self.ctx
+	self.stateLock.Unlock()
+	if instance == nil {
+		return nil, errors.New("the instance is closed")
+	}
+	running, err := self.startSidecar(instanceCtx, instance, &networkId)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sidecars[networkId] = running
+	return running, nil
+}
+
 // The Sidecar hosting networkId, nil for none.
 func (self *TestInstance) Sidecar(networkId sidecar.Id) *sidecar.Sidecar {
 	self.stateLock.Lock()

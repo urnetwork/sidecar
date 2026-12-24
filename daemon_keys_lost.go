@@ -1,15 +1,18 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // Getting back into a network whose keys were lost on this computer, over ur daemon (daemon_keys_lost_wire.go), for ur's
-// own commands and for a desktop app. The core does both, as it does for a phone (keys_recovery_unlock.go,
-// identity_start_over.go). A start over ends with a new enrollment: ur login's, or the app's next pair.
+// own commands and for a desktop app. The core does all three, as it does for a phone (keys_recovery_unlock.go,
+// identity_start_over.go, identity_start_over_back.go). A start over ends with a new enrollment: ur login's, or the app's
+// next pair.
 //
-// Both are the person's confirmed acts, and each names the member, whom the core holds to the lost device's own. The
+// Each is the person's confirmed act and names the member, whom the core holds to the lost device's own. The
 // daemon's dispatch refuses a program of an agent's, as it does for every call that needs confirmation. A network whose
 // keys are lost can't say which programs are its agents', so a harness's program is known by its name there: the person
 // could never get back in if everybody were refused.
 //
-// The words are cleared with the request that carried them, and no error, reply or log line holds one.
+// A start over taken back closes the network's Sidecar, and the daemon opens another one in its place.
+//
+// The words and the pass are cleared with the request that carried them, and no error, reply or log line holds one.
 
 package sidecar
 
@@ -18,11 +21,16 @@ import (
 	"errors"
 )
 
-// keychain.recover and keychain.start_over for this daemon's networks.
-func (self *Daemon) KeysLostMethods() []*DaemonMethod {
+// keychain.recover, keychain.start_over and keychain.start_over.take_back for this daemon's networks. reopen hosts another
+// Sidecar for a network in the place of one that closed.
+func (self *Daemon) KeysLostMethods(reopen func(networkId Id) (*Sidecar, error)) []*DaemonMethod {
+	takeBack := func(ctx context.Context, call *DaemonCall) (any, error) {
+		return self.keychainTakeBack(ctx, call, reopen)
+	}
 	return []*DaemonMethod{
 		{Name: DaemonMethodKeychainRecover, Network: true, Confirm: true, Handler: daemonKeychainRecover},
 		{Name: DaemonMethodKeychainStartOver, Network: true, Confirm: true, Handler: daemonKeychainStartOver},
+		{Name: DaemonMethodKeychainTakeBack, Network: true, Confirm: true, Handler: takeBack},
 	}
 }
 
@@ -76,4 +84,48 @@ func daemonKeychainStartOver(ctx context.Context, call *DaemonCall) (any, error)
 		return nil, err
 	}
 	return &DaemonKeychainStartOverReply{NetworkId: started.NetworkId, OldSidecarId: started.OldSidecarId}, nil
+}
+
+// Brings this computer's old device back and opens the network again as that device.
+func (self *Daemon) keychainTakeBack(ctx context.Context, call *DaemonCall, reopen func(networkId Id) (*Sidecar, error)) (any, error) {
+	defer clear(call.Params)
+	params := &DaemonKeychainTakeBackParams{}
+	defer func() {
+		clear(params.Words)
+		clear(params.Pass)
+	}()
+	if err := harnessDaemonParams(call, params); err != nil || (len(params.Words) == 0) == (len(params.Pass) == 0) {
+		// the decoder's error can quote what it read
+		return nil, errors.New("keychain.start_over.take_back takes the code's 12 words or the pass, one of the two")
+	}
+	memberId, err := daemonKeysLostMember(call, &params.DaemonRecoveryScope)
+	if err != nil {
+		return nil, err
+	}
+	taken, err := call.Sidecar.TakeBackStartOver(ctx, &SidecarKeptDeviceSecret{RecoveryWords: string(params.Words), Passphrase: params.Pass},
+		SidecarSignIn{MemberId: memberId}, SidecarActConfirmed, false)
+	state := ""
+	if call.Sidecar.Closed() {
+		reopened, reopenErr := reopen(call.NetworkId)
+		if reopenErr != nil {
+			self.log.Warningf("[daemon]a network did not open again after a start over was taken back: %s", reopenErr)
+		} else {
+			state = string(reopened.Status().State)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &DaemonKeychainTakeBackReply{NetworkId: taken.NetworkId, SidecarId: taken.OldSidecarId, State: state}, nil
+}
+
+// What a status says of the network's kept devices, the newest first.
+func (self *Sidecar) DaemonKeptDevices() []DaemonKeptDevice {
+	var kept []DaemonKeptDevice
+	for _, device := range self.KeptDevices() {
+		kept = append(kept, DaemonKeptDevice{
+			SidecarId: device.OldSidecarId, RetainedAtMillis: device.RetainedAtMillis, CodeOpens: device.CodeOpens, PassOpens: device.PassOpens,
+		})
+	}
+	return kept
 }
