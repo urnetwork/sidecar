@@ -360,4 +360,6 @@ Each item gives (due; start).
 
 ### 23.16 Phasing
 
+Go apps, entry 4 of DESIGN-THIRD-PASS.md, waits for the third pass. At its fold it takes DESIGN-COMPUTE.md's section 58 and the numbers CO-193 to CO-198 (owner decision 1191).
+
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; owner decision 816's placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; owner decision 817's (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).

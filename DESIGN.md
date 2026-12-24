@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1186 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1191 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1208,6 +1208,11 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1184"></a>1184 | 2026-12-24 | What does the plans or credits sheet show after a card payment page was opened in the browser? | That payment alone, until the server knows of it, the page has expired, or the person presses “Choose another plan”. Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1185"></a>1185 | 2026-12-24 | Does ur.io also ask before it saves which models the person's agents use? | Yes, with the passkey, once for each save, as for a mentor or a program ([owner decision 1183](#od-1183)). Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1186"></a>1186 | 2026-12-24 | Does ur.io also ask before it accepts what a provider sees, for the person's later runs? | Yes, with the passkey, once for each acceptance; withdrawing takes none. One press that accepts and saves takes one, naming both. Taken as recommended; not in the code yet. | §18 |
+| <a id="od-1187"></a>1187 | 2026-12-24 | What happens to the storage that a device holds when the person signs that device out? | Used by this device alone, it is removed after a separate yes to what is lost for good. Used by others, or where that can't be read, sign-out is refused until it is moved or those devices are removed. Taken as recommended; not in the code yet. | §5 |
+| <a id="od-1188"></a>1188 | 2026-12-24 | What happens to a free or Pro network whose log and files URnetwork's server already holds? | It stays there, as today, until moving it to the person's own devices is built and the person has run it. New networks come first. Taken as recommended; not in the code yet. | §20 |
+| <a id="od-1189"></a>1189 | 2026-12-24 | Does a run say when a note it kept couldn't be stored? | Yes: the run's result says so, and a one-shot `ur` prompt prints one line. Taken as recommended; not in the code yet. | §18 |
+| <a id="od-1190"></a>1190 | 2026-12-24 | What does the approval show of a device that asks to be let in? | The name it gave and the member's address, marked as what the request says. The safety number stays what is compared. Taken as recommended; not in the code yet. | §5 |
+| <a id="od-1191"></a>1191 | 2026-12-24 | Which numbers does Go apps, entry 4 of DESIGN-THIRD-PASS.md, get when it is folded? | DESIGN-COMPUTE.md §58 and CO-193 to CO-198, since the numbers it was written with were already in use. Taken as recommended. | §23 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -5285,6 +5290,13 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 ### 5.6 Login, enrollment, admission, refresh, revocation
 
 **Enrollment and sign-out (QD-1764, QD-1767).** When a single network loses its keychain, follow §5.9’s single-network recovery before enrollment. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation.
+
+**Signing out a device that holds storage ([owner decision 1187](#od-1187); not in the code yet, 2026-12-24).**
+- *Only this device uses it.* The storage is removed at sign-out. Before that, the page names what is lost for good and takes a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
+- *Others use it, or that can't be read.* Sign-out is refused until the storage is moved or those devices are removed.
+- *A sign-in that merely ended* removes nothing. An agent's shell can't sign out at all.
+
+**What the approval of a new device shows ([owner decision 1190](#od-1190); not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares.
 
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|
@@ -25558,6 +25570,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 - **What an app's raw log export masks ([owner decision 1139](#od-1139)).** “Export all logs (raw)” and the export of selected logs mask sign-in secrets too: tokens, codes and keys. Addresses, ports and client ids stay as they were logged, and the README in the export says so. Not in a release yet (2026-12-23).
 - **A session without a network ([owner decision 1142](#od-1142)).** On the person's own device a session starts and goes on while the network's store doesn't answer. What would act outside waits, but for what the person approves there and then on this device. An idle session is given up, so that another device can take it. DESIGN-COMPUTE.md §7.10 holds the rules. Not in the code yet (2026-12-23).
 - **A session's folder (owner decisions [1168](#od-1168), [1169](#od-1169), [1177](#od-1177)).** An open session keeps its folder when the app is closed or killed. A folder whose work couldn't be saved stays until it is saved, or until an act that the person confirmed on that device deletes it. DESIGN-COMPUTE.md §7.5 holds the rules. Built, not joined yet (2026-12-24), but for the list of such folders under Left open.
+- **A note that couldn't be stored ([owner decision 1189](#od-1189)).** A run keeps notes in the person's memory (DESIGN-COMPUTE.md §31.12). When one couldn't be stored by the end of the run, the run's result says so, under an id of its own, and a one-shot `ur` prompt prints one line. Not in the code yet (2026-12-24).
 - **The screens' view controllers in ur.io's page Worker ([owner decision 1096](#od-1096)).** Each complex screen has one view controller in package sdk, in Go, and every app only draws its snapshots. On ur.io a controller over the member's data runs in the page Worker, so the `sidecar_page` leg links package sdk, whose controllers read the core in the same process (`NewSidecarOfPage`). A controller whose only source is the Api under the ur.io sign-in runs in sdk.wasm, which still links no core. The page's side is five operations: `view_open`, `view_act`, `view_read`, `view_show` and `view_close`, and a pushed `view` message with what changed.
   - *Closed list.* The page names a controller and an action of a list generated from the sdk's source and a reviewed file (sdk's js/page_views.json), which the frame (`loader.js`) and the Worker both hold. Anything else is refused at the frame. A controller is on ur.io only once it is on that file. An action that changes the member's data names the version, revision or digest the person saw, or the file says why it needs none. The generated list names every field a snapshot brings the page, so a new one shows in review.
   - *Who.* Only a full member device on a protected page origin (18.8). A quick burner, a read-only browser and the extension have none. The signed admission is read again before each open, act, read and change, and another enrollment, a sign-out or a lost admission ends every open view.
@@ -27402,6 +27415,8 @@ cost     one Redis script per relayed contract (one per 1-256 MiB moved); no Pos
 | members, SSO (§7.5, §7.6) | §7.5's Team routes, by `NetworkTierOf` | Team only | frozen: sign-in, data kept; invites, roles, IdP, SCIM refused |
 
 **Downgrade clock.** A downgrade's 14 days count from `NetworkDowngradeTime` (20.5): a Team whose cycle invoice never pays keeps `team` for the period `RefreshTeamTransferBalances` granted at its anchor plus the grace, and its 14 days of withholding, and with them DNS's (§12), count from the moment `NetworkTierOf` drops, so day 13 changes nothing for a Team as for Pro ([owner decision 523](#od-523)). Only a fall to Community with a hosted log and no credit funding starts storage grace at that time. Uncharged Pro migration and the suspension of storage on credits have separate start times (below).
+
+**Networks that are already hosted ([owner decision 1188](#od-1188); not in the code yet, 2026-12-24).** A free or Pro network whose log and files URnetwork's server already holds stays there, as today, until moving it to the person's own devices is built and the person has run it. Until then the plan-change grace in the transition row below, which ends in deletion, must not start for such a network. The rule that free and Pro networks keep their storage themselves applies to new networks first.
 
 **Tier changes and the store ([owner decision 816](#od-816), amended by CO-125, CO-129, CO-138 and CO-139).** The migration wizard moves between local islands, the store indexer's network store and hosted storage (§11.12). A Community or Pro network uses local stores. At the change a Pro network moves its existing hosted content locally or takes a compute plan to stay hosted. A compute plan or Team uses a hosted store.
 
@@ -32704,6 +32719,8 @@ Each item gives (due; start).
 | Later milestones build on formats that stay unfrozen, so a hardware miss, at D-TEST-11's run or later, forces rework in them ([owner decision 194](#od-194)) | Medium | High | 23.8's freeze order still decides what reaches a production store (D-PHASE-7), and data on local, T3 and the staging cluster is rebuilt |
 
 ### 23.16 Phasing
+
+Go apps, entry 4 of DESIGN-THIRD-PASS.md, waits for the third pass. At its fold it takes DESIGN-COMPUTE.md's section 58 and the numbers CO-193 to CO-198 ([owner decision 1191](#od-1191)).
 
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; [owner decision 816](#od-816)'s placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; [owner decision 817](#od-817)'s (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).
 

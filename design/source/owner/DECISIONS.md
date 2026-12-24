@@ -7662,3 +7662,32 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - One press that accepts and saves takes one passkey, whose sentence names both.
     - “Always use this other provider” in a run counts as saving the models (owner decision 1185). Going on with a paused check of a template counts as saving a program (owner decision 1183).
     - Not in the code yet (2026-12-24).
+
+1187. **What happens to the storage that a device holds when the person signs that device out?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: If only this device uses the storage, it is removed at sign-out. Before that, the page has named what is lost for good and the person has given a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
+    - If others use it, or that can't be read, sign-out is refused until the storage is moved or those devices are removed.
+    - A sign-in that merely ended removes nothing.
+    - An agent's shell can't sign out at all.
+    - Not in the code yet (2026-12-24).
+
+1188. **What happens to a free or Pro network whose log and files URnetwork's server already holds?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: It stays there, as today, until moving it to the person's own devices is built and the person has run it.
+    - The rule that free and Pro networks keep their storage themselves applies to new networks first.
+    - Not in the code yet (2026-12-24).
+
+1189. **Does a run say when a note it kept couldn't be stored?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. The run's result says so, under an id of its own, and a one-shot `ur` prompt prints one line.
+    - Not in the code yet (2026-12-24).
+
+1190. **What does the approval show of a device that asks to be let in?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The name the device gave and the member's address, both marked as what the request says. The safety number stays what is compared.
+    - Not in the code yet (2026-12-24).
+
+1191. **Which numbers does Go apps, entry 4 of DESIGN-THIRD-PASS.md, get when it is folded?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: DESIGN-COMPUTE.md §58 and CO-193 to CO-198. The entry was written with DESIGN-COMPUTE.md §55 and CO-187 to CO-192, which were already in use for long sessions, the standing answer, tuning, a person's own provider keys, git access and `ur`'s releases.
+    - Until the fold the entry keeps the numbers it was written with, and a line above it says so. Its R-WASM, D-WASM, Q-WASM and WASM numbers stay.
