@@ -256,8 +256,8 @@ func TestAclLogPrintsTheChangeAudit(t *testing.T) {
 	}
 }
 
-// A save that left another device's record out of the head names the record and the device to the person, beside its
-// result, and the change audit names it under the head that left it out.
+// A save that left another device's record out of the head names the record and the device to the person, with its
+// preview and beside its result, and the change audit names it under the head that left it out.
 func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	signerId, memberId := sidecar.NewId(), sidecar.NewId()
 	leftOut := []*sidecar.ConfigLeftOutRecord{{Record: sidecar.ConfigHeadServiceSettingsPath, ConfigVersion: 4, SignerId: signerId, MemberId: &memberId}}
@@ -265,7 +265,7 @@ func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	const source = `{"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"]}]}`
 	target := &testUrAclTarget{
 		leftOut:  leftOut,
-		plan:     &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{1}},
+		plan:     &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{1}, LeftOut: leftOut},
 		logEntry: []sidecar.AclLogEntry{{ConfigVersion: 3, N: 17}, {ConfigVersion: 5, N: 42, LeftOut: leftOut}},
 	}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -274,8 +274,8 @@ func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "acl", "push", testUrAclPolicyFile(t, source)}); code != urExitOk || len(target.saved) != 1 {
 		t.Fatalf("exit %d, saved %d: %s", code, len(target.saved), stderr)
 	}
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("the save's stderr: %q", stderr)
+	if strings.Count(stderr.String(), want) != 2 {
+		t.Errorf("the preview's and the save's stderr: %q", stderr)
 	}
 	stdout.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "acl", "log"}); code != urExitOk {

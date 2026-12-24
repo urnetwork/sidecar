@@ -199,6 +199,8 @@ type urAclPlanReply struct {
 	Resolutions  []*urAclResolution   `json:"resolutions,omitempty"`
 	RulesAdded   []string             `json:"rules_added,omitempty"`
 	RulesRemoved []string             `json:"rules_removed,omitempty"`
+	// The records of the current head the save would leave out; empty for none.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 // Ids as text.
@@ -211,7 +213,7 @@ func urAclIds(ids []sidecar.Id) []string {
 }
 
 func urAclPlanReplyOf(plan *sidecar.AclSavePlan) *urAclPlanReply {
-	reply := &urAclPlanReply{Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly}
+	reply := &urAclPlanReply{Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly, LeftOut: plan.LeftOut}
 	preview := plan.Preview
 	for _, change := range preview.Readers {
 		reply.Readers = append(reply.Readers, &urAclReaderChange{RepoId: change.RepoId.String(), Added: urAclIds(change.Added), Removed: urAclIds(change.Removed)})
@@ -448,6 +450,7 @@ func runUrAclTest(ctx context.Context, cli *urCli, path string) error {
 
 // Prints a save's preview for the person.
 func (self *urCli) printAclPlan(reply *urAclPlanReply) {
+	self.printConfigLeftOut(reply.LeftOut)
 	for _, change := range reply.Readers {
 		self.printf("readers of %s: +%d -%d\n", change.RepoId, len(change.Added), len(change.Removed))
 		for _, added := range change.Added {
