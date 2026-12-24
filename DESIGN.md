@@ -14094,7 +14094,8 @@ list      an ordinary directory listing away from the holder uses the listing ve
           head for that ref, with the same store, holder, read record, pins and erasure checks as a cached
           read. Overlay the files that this device's own pushes wrote and removed since that head, in the
           order they committed: the client remembers the newest of them for each ref, a bound that is a
-          setting, and a listing older than one it does not remember is invalid. By ref name, then overlay
+          setting, and a listing older than one it does not remember is invalid, as is one past which this
+          device learned of another device's change to the directory. By ref name, then overlay
           this device's waiting changes in order. A list by ref id has no such overlay. A missing or invalid listing gives EVS_HOLDER_OFFLINE unless its verified parent
           proves absence. Fresh, versioned and settings requests require the holder. Another device's
           writes can make a list stale. IfVersion catches the conflict at delivery (QD-1886).

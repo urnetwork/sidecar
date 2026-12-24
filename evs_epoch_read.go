@@ -662,11 +662,14 @@ type evsListingKey struct {
 	directory   string
 }
 
-// One path a committed push of this device wrote or removed, at the ref version it committed at.
+// One path a committed push of this device wrote or removed, at the ref version it committed at: a file, or a directory
+// whose names it changed, with the entry version it gave the directory, 0 where it removed it.
 type evsOwnChange struct {
-	version uint64
-	path    string
-	remove  bool
+	version      uint64
+	path         string
+	remove       bool
+	directory    bool
+	entryVersion uint64
 }
 
 // What this device's own pushes changed on a ref, as far as it is remembered.
@@ -730,16 +733,20 @@ func (self *evsClientEpochs) noteCommitted(repoId Id, refId Id, version uint64) 
 	own.floor = max(own.floor, version)
 }
 
-// Notes a push of this device committed on its plan's ref at version, and the files it wrote and removed, of which the
-// newest count of the ref stay remembered. A plan that names no path is noted as one whose paths are not told.
+// Notes a push of this device committed on its plan's ref at version, and the files and directories it changed, of
+// which the newest count of the ref stay remembered. A plan that names no file is noted as one whose paths are not told.
 func (self *evsClientEpochs) noteCommittedPlan(repoId Id, plan *EvsWritePlan, version uint64, count int) {
 	changes := []*evsOwnChange{}
+	fileCount := 0
 	for _, planned := range plan.Paths {
-		if planned.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE {
-			changes = append(changes, &evsOwnChange{version: version, path: planned.Path, remove: planned.Remove})
+		change := &evsOwnChange{version: version, path: planned.Path, remove: planned.Remove, entryVersion: planned.Version}
+		change.directory = planned.Kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
+		if !change.directory {
+			fileCount += 1
 		}
+		changes = append(changes, change)
 	}
-	if len(changes) == 0 {
+	if fileCount == 0 {
 		self.noteCommitted(repoId, plan.RefId, version)
 		return
 	}

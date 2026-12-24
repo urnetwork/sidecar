@@ -142,8 +142,9 @@ func TestEvsListOfflineKeepsAVerifiedAbsence(t *testing.T) {
 	writer.holder.comeBack()
 	writer.commit(t, "r/202612/0", []byte("reference"))
 	writer.holder.goAway()
-	_, err = repo.List(ctx, &EvsReadArgs{Path: "r"})
-	evsListOfflineTestRequireOffline(t, "an absence this device's own push ended", err, writer.holder)
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); err != nil || evsTestListedNames(listing) != "202612" || listing.Offline == nil {
+		t.Fatalf("r away, an absence this device's own push ended: %+v %v", listing, err)
+	}
 
 	writer.holder.comeBack()
 	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); err != nil || evsTestListedNames(listing) != "202612" {
@@ -183,7 +184,7 @@ func TestEvsListOfflineLaysThisDevicesOwnPushesOverTheCachedListing(t *testing.T
 		client := writer.test.client
 		ctx := t.Context()
 		if bounded {
-			client.settings.OwnChangeCount = 3
+			client.settings.OwnChangeCount = 1
 		}
 		writer.server.know("none")
 		for _, path := range []string{"notes/a.txt", "notes/b.txt", "mail/x.txt"} {
@@ -201,7 +202,7 @@ func TestEvsListOfflineLaysThisDevicesOwnPushesOverTheCachedListing(t *testing.T
 		if _, err := writer.repo.List(ctx, &EvsReadArgs{Path: "none"}); !errors.Is(err, ErrEvsPathAbsent) {
 			t.Fatalf("none online: %v", err)
 		}
-		// four files past the listings: one more than the bounded client remembers
+		// more past the listings than the bounded client remembers
 		writer.commit(t, "notes/c.txt", []byte("c"))
 		writer.commit(t, "notes/a.txt", nil)
 		writer.commit(t, "notes/sub/d.txt", []byte("d"))
@@ -220,10 +221,24 @@ func TestEvsListOfflineLaysThisDevicesOwnPushesOverTheCachedListing(t *testing.T
 		requireListed("away", "none", "e.txt", true)
 		requireListed("away", "notes/sub", "d.txt", true)
 
+		// another device's file, which this one learned of as it wrote its own beside it and has not listed
+		writer.holder.comeBack()
+		requireListed("back online", "notes", "b.txt,c.txt,sub", false)
+		remembered := client.epochs.ownChanges
+		client.epochs.ownChanges = map[evsRefKey]*evsOwnChanges{}
+		writer.commit(t, "notes/f.txt", []byte("f"))
+		client.epochs.ownChanges = remembered
+		writer.commit(t, "notes/g.txt", []byte("g"))
+		writer.commit(t, "notes/h.txt", []byte("h"))
+		writer.holder.goAway()
+		_, err := writer.repo.List(ctx, &EvsReadArgs{Path: "notes"})
+		evsListOfflineTestRequireOffline(t, "a listing made before another device's file", err, writer.holder)
+		requireListed("away again", "mail", "x.txt", true)
+
 		// a push whose paths are not told
 		version := client.epochs.committedVersion(writer.world.repoId, writer.world.refId)
 		client.epochs.noteCommitted(writer.world.repoId, writer.world.refId, version+1)
-		_, err := writer.repo.List(ctx, &EvsReadArgs{Path: "mail"})
+		_, err = writer.repo.List(ctx, &EvsReadArgs{Path: "mail"})
 		evsListOfflineTestRequireOffline(t, "a listing made before a push of paths not told", err, writer.holder)
 
 		// a reseed below it takes both the push and the files past the reseed's head

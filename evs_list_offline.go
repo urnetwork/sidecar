@@ -18,7 +18,9 @@
 //	         to give
 //	own      over it lie the files this device's own pushes wrote and removed since it was listed, in the order they
 //	         committed, by the queued row's rule, so it is never stale by this device's own writes while the client
-//	         runs, and a push to one directory leaves another's listing to be read. The client remembers the newest
+//	         runs, and a push to one directory leaves another's listing to be read. The directory's read record may
+//	         then name an entry such a push made, where every entry since the listing's is one of theirs: past another
+//	         device's, which this device learned of, the listing is the holder's to give. The client remembers the newest
 //	         EvsSettings.OwnChangeCount of a ref's (evsClientEpochs.ownChangesAfter); a listing made before a push it
 //	         does not remember, or before one whose paths it was not told, as a deposit's consumption, is the holder's
 //	         to give
@@ -139,13 +141,15 @@ func evsListOfflineCached(ctx context.Context, repo *EvsRepo, refId Id, args *Ev
 		return nil, offline
 	}
 	for _, change := range own {
-		evsLayListedChange(base.rows, args.Path, change.path, change.remove)
+		if !change.directory {
+			evsLayListedChange(base.rows, args.Path, change.path, change.remove)
+		}
 	}
 	if err := repo.layQueuedRows(args, base.rows); err != nil {
 		return nil, err
 	}
 	// the pins again, and the endpoint, past the queue's reading: a listing answers only as of what still holds
-	if ok, err := repo.cachedPinsMatch(refId, base.listing.pinView(), base.listing.readRecord()); err != nil || !ok {
+	if ok, err := repo.cachedListingPinsMatch(refId, base.listing); err != nil || !ok {
 		return nil, offline
 	}
 	if client.http.endpoint.Load() != endpoint {
@@ -240,10 +244,35 @@ func (self *EvsRepo) heldListing(refId Id, path string, store evsCacheStoreRef) 
 	if err != nil || listing == nil {
 		return nil, err
 	}
-	if ok, err := self.cachedPinsMatch(refId, listing.pinView(), listing.readRecord()); err != nil || !ok {
+	if ok, err := self.cachedListingPinsMatch(refId, listing); err != nil || !ok {
 		return nil, err
 	}
 	return listing, nil
+}
+
+// Whether a listing holds to this device's pins, as a cached read does, its directory's read record naming the entry it
+// was listed at or one this device's own pushes made on it since, with no other device's between (the file header's own
+// row).
+func (self *EvsRepo) cachedListingPinsMatch(refId Id, listing *evsCachedListing) (bool, error) {
+	record := listing.readRecord()
+	ok, err := self.cachedPinsMatch(refId, listing.pinView(), record)
+	if ok || err != nil {
+		return ok, err
+	}
+	own, _ := self.client.epochs.ownChangesAfter(self.repoId, refId, listing.HeadVersion)
+	for _, change := range own {
+		if !change.directory || change.path != listing.Path {
+			continue
+		}
+		if change.entryVersion != record.EntryVersion+1 {
+			return false, nil
+		}
+		record = &EvsReadRecord{Path: listing.Path, EntryVersion: change.entryVersion, CommitVersion: change.version}
+		if ok, err := self.cachedPinsMatch(refId, listing.pinView(), record); ok || err != nil {
+			return ok, err
+		}
+	}
+	return false, nil
 }
 
 // Lays one change of a file, its write or its removal, over the rows of the directory listed; a change elsewhere leaves
