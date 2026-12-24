@@ -229,3 +229,15 @@ func BenchmarkVerifyOrdinaryMail(b *testing.B) {
 	b.StopTimer()
 	reportPeak(b, witnessBitCount)
 }
+
+// The largest part the edge accepts (proof-edge: WitnessBitMaxCount = min(2^24, declared octets / 2)): past the
+// default row memory, so the prover expands its leaves again for each step, as at the package's own limit.
+const edgeLargestWitnessBitCount = 1 << 24
+
+func BenchmarkProveEdgeLargestPart(b *testing.B) {
+	benchmarkProve(b, "edge-largest", chainClaim(edgeLargestWitnessBitCount, 1, true), DefaultProveSettings())
+}
+
+func BenchmarkVerifyEdgeLargestPart(b *testing.B) {
+	benchmarkVerify(b, "edge-largest", chainClaim(edgeLargestWitnessBitCount, 1, true), chainClaim(edgeLargestWitnessBitCount, 1, false))
+}
