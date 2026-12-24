@@ -73,12 +73,15 @@ func TestDaemonStorageDesignateRefusesBeforeSigning(t *testing.T) {
 		}
 	}
 
-	// the tier first: not known, then Pro and Team
+	// where the store is first: not known, then hosted, a compute plan's, which api names pro, and a Team's
 	refusal("tier not known", &DaemonStorageDesignateParams{}, indexerStoreRefusedTierOpen)
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
-	refusal("pro", &DaemonStorageDesignateParams{}, indexerStoreRefusedTier)
+	refusal("compute plan", &DaemonStorageDesignateParams{}, indexerStoreRefusedTier)
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
 	refusal("team", &DaemonStorageDesignateParams{}, indexerStoreRefusedTier)
+	// Pro without a compute plan keeps its own storage, as Community does, so only what comes next refuses
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro", Limits: map[string]int64{storageLimitsHostedKey: 0}})
+	refusal("local pro, no verified state", &DaemonStorageDesignateParams{}, indexerStoreRefusedState)
 	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	refusal("no verified state", &DaemonStorageDesignateParams{}, indexerStoreRefusedState)
 

@@ -927,7 +927,9 @@ Their gates move onto the critical path, and none goes away:
 **Other owner items that touch testing:**
 
 - Counsel confirms the broker's refused regions (QD-1439) before M12's exit.
-- There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony.
+- There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony. Owner decision 1149 has the
+  apps' release keys sign `ur`'s releases instead, so that ceremony is for the compute policy's certificate alone
+  (DESIGN-COMPUTE.md §5.4).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
 - The owner's disclosure review covers QD-1440's generic wording of `connect:custom`.
@@ -2337,6 +2339,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
 | CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-192 | `ur`'s releases on the sidecar repository, signed by the keys that sign the apps' releases | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-13](#upd-13) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3985,6 +3988,8 @@ A person copies their sealed store to a USB disk and brings it back on a new mac
 
 **Also:** The disk is smaller than the store. The export is from another network. A device exports through a holder it
 does not run on.
+
+**Not built yet (2026-12-23).** Step 2's import checks the export whole and then refuses (DESIGN.md §11.13.1).
 
 *Uses* sdk: `Storage.Export`, `Storage.Import`, `Storage.Migrations`; CLI: `ur storage export`, `ur storage import`;
 services: api, connect, sockets.
@@ -23122,7 +23127,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 - HOME-3: `TestE2eUserHome3` in `user_home_holder_signed_test.go`. Smoke case. Production store discovery, mutable heads and the app controls are now product (SPLIT1); move the test onto the real holder so the forked-head and two-claimants cases exercise product code.
 - HOME-4: `TestE2eUserHome4` in `user_home_move_test.go`. The migration wizard and clash types are product now (storage-migrate-*, storage-daemon-migrate landed); replace the fixture journal with Storage.Migrations, then add the store variant.
 - HOME-5: `TestE2eUserHome5` in `user_home5_prerequisite_test.go`. The gate now FAILS on purpose: the sdk shipped Storage() with SetCap/SetCacheCap/Status on 12-16. Replace it with the journey; both variants need a real holder.
-- HOME-6: `TestE2eUserHome6` in `user_home_restore_test.go`. Shipping export/import now exist: swap the fixture driver for Storage.Export/Import and `ur storage export|import`. The island variant needs the island fixture.
+- HOME-6: `TestE2eUserHome6` in `user_home_restore_test.go`. The export ships: swap the fixture driver for Storage.Export and `ur storage export`. Import checks an export and then refuses (2026-12-23), so that half keeps the fixture. The island variant needs the island fixture.
 - HOME-7: `TestE2eUserHome7` in `user_home_upgrade_test.go`. Community routes, log adoption and the migration wizard have landed (storage-migrate-routes, storage-log-adopt-server, storage-moves), so the source store can be real. Add the receipt.
 - HOME-8: `TestE2eUserHome8` in `user_home_downgrade_lifecycle_test.go`. Grace, notices and lapse mail are product (storage-grace-*, storage-mail-merge-grace landed). A missing time seam is asked for, not added to product (section 7).
 - HOME-9: `TestE2eUserHome9` in `user_home_test.go`. All four mail tracks are drafted and in flight (lanes 20/33); storage-mail-receiver and storage-mail-remote have landed. Write it on the real receiver once they land. Waits also on: storage-mail-outbox (draft waits while receiver off; drafted, waiting); storage-mail-paired-wake (waiting).
