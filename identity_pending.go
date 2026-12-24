@@ -433,6 +433,14 @@ func (self *sidecarPendingStatement) revokes() bool {
 	return sidecarQueuedRevocation(bridge.SignedType(signed.GetType()), signed.GetBody())
 }
 
+// Whether a pending statement names a store indexer; false for bytes that do not parse.
+func (self *sidecarPendingStatement) namesStore() bool {
+	signed, set := &bridge.Signed{}, &protocol.IndexerSet{}
+	return proto.Unmarshal(self.signed, signed) == nil &&
+		bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_INDEXER_SET &&
+		proto.Unmarshal(signed.GetBody(), set) == nil && set.GetStore()
+}
+
 // Whether a post that met the holder away keeps pending (the file header's holder rows): a revocation and every
 // statement of an act that signed one, a statement read back from the records, and one after the first of its act.
 func (self *Sidecar) keepsWhileAway(pending *sidecarPendingStatement) (bool, error) {

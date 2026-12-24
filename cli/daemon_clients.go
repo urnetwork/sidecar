@@ -753,6 +753,7 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		self.removeEvs = removeEvs
 		return true
 	}()
+	self.running.StoreClientsStand()
 	if !kept {
 		removeEvs()
 		// the Sidecar closed meanwhile, and its component with it
