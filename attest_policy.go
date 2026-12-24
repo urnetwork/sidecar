@@ -272,9 +272,9 @@ type ComputePolicyProvider struct {
 	// The signed transport for remote TEE inference (§6.6): the endpoints, binding scheme, envelope, invoke headers and
 	// invoke route the TEE path (infer_tee_path.go) takes for the provider's models, from here alone. Optional: a line
 	// without it leaves the provider's TEE models refused tee_unverified. A build before the one that reads it refuses a
-	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only once a sitting sets
-	// ComputePolicyBuildSettings.TeeTransportSignable, when the release that reads it is the oldest in use (QD-1794):
-	// readers first.
+	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only while
+	// ComputePolicyBuildSettings.TeeTransportSignable is on, as it is since no release reads a policy without it
+	// (QD-1794, readers first).
 	Transport *ComputePolicyTeeTransport `json:"transport,omitempty"`
 }
 
