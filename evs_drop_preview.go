@@ -143,6 +143,11 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	if args.Follow {
 		return nil, fmt.Errorf("%w: --follow is not built", ErrEvsDropPath)
 	}
+	for _, path := range args.Paths {
+		if err := self.admitContent(ctx, evsContentName, path); err != nil {
+			return nil, err
+		}
+	}
 	refName := args.RefName
 	if refName == nil {
 		refName = EvsMainRefName
@@ -402,6 +407,9 @@ type EvsDropsArgs struct {
 
 // The repo's drops: see the file header.
 func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
+	if err := self.admitContent(ctx, evsContentName, ""); err != nil {
+		return nil, err
+	}
 	call := &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/drops",
 		method: http.MethodGet,

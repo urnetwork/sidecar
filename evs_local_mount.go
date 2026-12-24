@@ -338,6 +338,9 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if err := self.client.Repo(repoId).checkMailboxGit(); errors.Is(err, ErrEvsMailboxGit) {
 		return nil, err
 	}
+	if err := self.client.Repo(repoId).admitContent(ctx, evsContentWhole, ""); err != nil {
+		return nil, err
+	}
 	identity := self.client.args.Identity()
 	label := args.AgentLabel
 	if label == "" {

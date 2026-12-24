@@ -68,6 +68,11 @@ func (self *EvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistor
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
+	if args != nil {
+		if err := self.admitContent(ctx, evsContentName, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	return self.history(ctx, args)
 }
 

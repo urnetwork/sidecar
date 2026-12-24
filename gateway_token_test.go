@@ -256,6 +256,16 @@ func TestMintBindsOnlyAHarnessProcess(t *testing.T) {
 			t.Errorf("case %d: the handle %+v", i, record.Handle)
 		}
 	}
+	// an agent's shell gets its own run's token whatever it says of a terminal, and none where its run is not found
+	binder.process = &GatewayHarnessProcess{Process: &ProcessInfo{Identity: identity, Name: "node"}, Known: true}
+	own, err := world.server.mintToken(context.Background(), hello, &GatewayTokenParams{Harness: "claude", Interactive: true}, true)
+	if err != nil || !own.Bound {
+		t.Errorf("an agent's own token: %+v, %v", own, err)
+	}
+	binder.process = nil
+	if reply, err := world.server.mintToken(context.Background(), hello, &GatewayTokenParams{Harness: "claude"}, true); !errors.Is(err, ErrGatewayTokenNotOwn) || reply != nil {
+		t.Errorf("an agent's token of no run: %+v, %v", reply, err)
+	}
 	if _, err := world.server.MintToken(context.Background(), hello, &GatewayTokenParams{Harness: "codex"}); !errors.Is(err, ErrGatewayGrantUnknown) {
 		t.Errorf("a harness with no grant: %v", err)
 	}

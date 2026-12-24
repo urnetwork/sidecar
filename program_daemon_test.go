@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -40,12 +41,14 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		method  string
 		params  string
 		confirm bool
+		// the system names no process for the caller
+		unnamed bool
 		code    int
 		text    string
 	}{
 		{mode: DaemonModeMcp, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
-		{mode: DaemonModeControl, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, confirm: true, code: DaemonRpcFailed, text: "person_act"},
-		{mode: DaemonModeControl, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, confirm: true, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramList, params: `{"favorites":true}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramList, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramShow, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "local control session"},
@@ -60,14 +63,14 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{}`, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramShow, params: `{"program":"synthetic"}`, code: DaemonRpcFailed, text: "no valid program id"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "takes a program and favorite"},
-		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, code: DaemonRpcFailed, text: "person_act"},
-		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramRun, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","trusted":true}`, confirm: true, code: DaemonRpcFailed, text: "do not decode"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"synthetic"}`, confirm: true, code: DaemonRpcFailed, text: "no valid program id"},
-		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramStatus, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramItems, params: `{"program":"` + program + `","step":"a"}`, code: DaemonRpcFailed, text: "local control session"},
@@ -82,7 +85,11 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		if row.confirm {
 			line += `,"ur_confirmed":true`
 		}
-		response := dispatchTest(daemon, row.mode, line+`}`)
+		pid := os.Getpid()
+		if row.unnamed {
+			pid = 0
+		}
+		response := dispatchTestFrom(daemon, row.mode, line+`}`, pid)
 		if response == nil || response.Error == nil || response.Error.Code != row.code ||
 			!strings.Contains(response.Error.Message, row.text) || len(response.Result) != 0 {
 			t.Fatalf("%s %s %s returned %+v, want error %d with %q", row.mode, row.method, row.params, response, row.code, row.text)

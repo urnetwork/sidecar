@@ -131,6 +131,9 @@ type SidecarIngestSettings struct {
 	// The most ancestors a pid's ancestry reads before it stops, a bound on the work one lookup does: 64, far past
 	// any real process tree.
 	AncestorDepthCount int
+	// The processes those ancestries are read from; nil is the system's. The tests give one in which their own process
+	// has no starter, since the harness of an agent that runs them stands above it.
+	Processes ProcessTable
 	// A run's restore point on disk: 256 MiB.
 	RestorePointByteCount int64
 	// A path's bytes are held from its PreToolUse to its PostToolUse at most this long: 10 min.

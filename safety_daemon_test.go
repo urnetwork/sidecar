@@ -495,7 +495,7 @@ func TestDaemonApprovalModeRefusesUnnamedCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	head, chain := world.vault.head()
-	response := testDaemonApprovalModeCall(t, daemon, DaemonModeControl, `{"mode":"ask"}`, true)
+	response := dispatchTestFrom(daemon, DaemonModeControl, `{"jsonrpc":"2.0","id":1,"method":"`+DaemonMethodApprovalsMode+`","params":{"mode":"ask"},"ur_confirmed":true}`, 0)
 	if response.Error == nil || response.Error.Message != errDaemonApprovalsModeUnderHarness.Error() {
 		t.Fatalf("an unnamed caller answered %s, %v", response.Result, response.Error)
 	}
