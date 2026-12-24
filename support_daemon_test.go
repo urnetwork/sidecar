@@ -48,6 +48,51 @@ func (self *testSupportDaemonWorld) call(method string, agent string, params *Da
 	return self.methods[method].Handler(context.Background(), call)
 }
 
+// support.watch from an agent's harness answers that agent's items alone, however far back it asks, and reads a reply in
+// the agent's name: the person's item stays unread for the person, whose own watch still hears both.
+func TestSupportWatchFromAHarnessKeepsThePersonsItems(t *testing.T) {
+	world := newTestSupportDaemonWorld(t)
+	if err := world.client.changeState(func(state *supportState) error {
+		for _, item := range []*supportItem{{Entry: "100001"}, {Entry: "100002", Agents: []string{"release-bot"}}} {
+			item.Messages = []*supportItemMessage{{Seq: 1, Text: "a question"}, {Seq: 2, Text: "the reply on " + item.Entry, Reply: true}}
+			state.Items = append(state.Items, item)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	world.client.notify(&SupportUpdate{Product: SupportProductUrnetwork, Entry: "100001", Seq: 2, Type: "note"})
+	world.client.notify(&SupportUpdate{Product: SupportProductUrnetwork, Entry: "100002", Seq: 2, Type: "note", Agents: []string{"release-bot"}})
+	unread := func(entry string, reader string) bool {
+		t.Helper()
+		state, err := world.client.loadState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.item(entry).ReadThrough[reader] < 2
+	}
+	watch := func(agent string) []*DaemonSupportWatchLine {
+		t.Helper()
+		answer, err := world.call(DaemonMethodSupportWatch, agent, &DaemonSupportParams{Revision: supportFirstRevision, Notes: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return answer.(*DaemonSupportWatchReply).Updates
+	}
+	if lines := watch("release-bot"); len(lines) != 1 || lines[0].Update.Entry != "100002" || lines[0].Note != "the reply on 100002" {
+		t.Fatalf("the agent's watch answered %d lines: %+v", len(lines), lines)
+	}
+	if !unread("100001", "") || !unread("100002", "") || unread("100002", "release-bot") {
+		t.Fatal("the agent's watch read in the person's name")
+	}
+	if lines := watch(""); len(lines) != 2 || lines[0].Note != "the reply on 100001" || lines[1].Note != "the reply on 100002" {
+		t.Fatalf("the person's watch answered %d lines: %+v", len(lines), lines)
+	}
+	if unread("100001", "") || unread("100002", "") {
+		t.Fatal("the person's watch left the replies unread")
+	}
+}
+
 // A person's vault that is slow to answer a read and takes a change.
 type testSupportLatePerson struct {
 	*testSupportPerson

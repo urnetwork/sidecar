@@ -159,6 +159,14 @@ type SupportUpdate struct {
 	Final   bool   `json:"final"`
 	// The agents that sent messages on the item, by name, so a notice reaches each one's inbox.
 	Agents []string `json:"agents,omitempty"`
+	// The agent whose message was not sent, "" for the person's and for every other update: its own watch hears that,
+	// which reaches no inbox.
+	sender string
+}
+
+// Whether the update is of an item agentName sent on, or of its own message.
+func (self *SupportUpdate) concerns(agentName string) bool {
+	return agentName != "" && (self.sender == agentName || slices.Contains(self.Agents, agentName))
 }
 
 // The person's support key (§28.6): whether their agents may write to support, and whether those messages may carry the
@@ -168,14 +176,6 @@ type SupportPersonKey struct {
 	AgentLogs bool `json:"agent_logs"`
 }
 
-// What a SupportClient is built on: the parts of its Sidecar it uses, which a test may fake.
-type supportHost interface {
-	supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error)
-	SecretMatcher() (*SecretMatcher, error)
-	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
-	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
-	Runs() (*RunStore, error)
-	supportRecords() (RecordWriter, error)
 // A person's change of their support key: each switch they named, and nil for one they did not, which stays as the key's
 // store holds it when the change is written, whatever this device last read.
 type SupportPersonChange struct {
@@ -204,6 +204,14 @@ func (self *SupportPersonChange) applyTo(key SupportPersonKey) *SupportPersonKey
 	return &key
 }
 
+// What a SupportClient is built on: the parts of its Sidecar it uses, which a test may fake.
+type supportHost interface {
+	supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error)
+	SecretMatcher() (*SecretMatcher, error)
+	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
+	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
+	Runs() (*RunStore, error)
+	supportRecords() (RecordWriter, error)
 	// Withdraws a kind-27 request whose message the person discarded (support_outbox_acts.go).
 	supportWithdraw(ctx context.Context, approvalId Id) error
 }
@@ -1500,7 +1508,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 			}
 			self.log.Event(SupportLogCodeSupportMessageGivenUp, SupportLogFieldAttempts(int64(attempts)), SupportLogFieldWaited(waited),
 				SupportLogFieldEntry([]byte(item.Entry)))
-			self.noteItem(&SupportUpdate{Product: SupportProductUrnetwork, Entry: item.Entry, Type: "not_sent"}, nil)
+			self.noteItem(&SupportUpdate{Product: SupportProductUrnetwork, Entry: item.Entry, Type: "not_sent", sender: item.Agent}, nil)
 		}
 		return
 	}
