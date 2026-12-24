@@ -105,8 +105,9 @@ type ProgramImportRoomArgs struct {
 	// The import's enclave and this incarnation of it.
 	EnclaveId   Id
 	Incarnation uint64
-	// Whether deviceId is a device of the person whose import this is, by the config as verified now.
-	Authorize func(deviceId Id) bool
+	// Whether deviceId is a device of the person whose import this is, by the config as verified now. It may wait, until
+	// ctx ends, for the policy of a head still being installed.
+	Authorize func(ctx context.Context, deviceId Id) bool
 	Exits     ProgramImportRoomExits
 	// Where the container's changed files are on the enclave's disk (EnclaveContainerPlan.UpperPath), and a folder of the
 	// same disk for an archive as it is made or read.
@@ -226,15 +227,15 @@ func (self *ProgramImportRoom) Close() {
 // Answers a stream of the owner's. See StreamAcceptFunction.
 func (self *ProgramImportRoom) Accept(ctx context.Context, incoming *StreamIncoming) error {
 	if incoming == nil || incoming.Edge || incoming.Target != programImportRoomTarget || len(incoming.Ticket) != 0 || len(incoming.Metadata) != 0 ||
-		incoming.Peer == nil || incoming.Peer.Restricted || incoming.Peer.SidecarId == (Id{}) || self.ctx.Err() != nil || !self.args.Authorize(incoming.Peer.SidecarId) {
+		incoming.Peer == nil || incoming.Peer.Restricted || incoming.Peer.SidecarId == (Id{}) || self.ctx.Err() != nil || !self.args.Authorize(ctx, incoming.Peer.SidecarId) {
 		return ErrProgramImportUnavailable
 	}
 	deviceId := incoming.Peer.SidecarId
-	return self.Serve(incoming.Stream, func() bool { return self.args.Authorize(deviceId) })
+	return self.Serve(incoming.Stream, func(ctx context.Context) bool { return self.args.Authorize(ctx, deviceId) })
 }
 
 // Serves one call over conn, which it then owns, for a caller that authorized still accepts at each step.
-func (self *ProgramImportRoom) Serve(conn net.Conn, authorized func() bool) error {
+func (self *ProgramImportRoom) Serve(conn net.Conn, authorized func(ctx context.Context) bool) error {
 	select {
 	case self.calls <- struct{}{}:
 	default:
@@ -260,7 +261,7 @@ func (self *ProgramImportRoom) Serve(conn net.Conn, authorized func() bool) erro
 }
 
 // Answers one call on conn, and closes it. authorized is asked before the call and again before its answer goes out.
-func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
+func (self *ProgramImportRoom) serve(conn net.Conn, authorized func(ctx context.Context) bool) {
 	defer conn.Close()
 	ctx, cancel := context.WithCancel(self.ctx)
 	defer cancel()
@@ -285,7 +286,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 		}
 		link.sendJson(programImportFrameFailure, failure)
 	}
-	if call.EnclaveId != self.args.EnclaveId || call.Incarnation != self.args.Incarnation || !authorized() {
+	if call.EnclaveId != self.args.EnclaveId || call.Incarnation != self.args.Incarnation || !authorized(ctx) {
 		fail(ErrProgramImportChanged)
 		link.drain()
 		return
@@ -317,7 +318,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 		}
 	}()
 	result, err := self.operate(ctx, call, body.file, reply)
-	if err == nil && !authorized() {
+	if err == nil && !authorized(ctx) {
 		err = ErrProgramImportChanged
 	}
 	if err != nil {

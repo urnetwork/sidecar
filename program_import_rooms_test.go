@@ -231,6 +231,14 @@ type importRoomsTestWorld struct {
 	billing error
 }
 
+// Whether the device that calls room is the person's. The answer may be long in coming, so nothing may ask while it
+// holds the room's state, which this takes to show it.
+func (self *importRoomsTestWorld) authorized(room *ProgramImportRoom) bool {
+	room.stateLock.Lock()
+	defer room.stateLock.Unlock()
+	return self.mine
+}
+
 func (self *importRoomsTestWorld) bill(agentId Id) error {
 	self.billed = append(self.billed, agentId)
 	return self.billing
@@ -333,7 +341,8 @@ func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 		vault: self.vault, store: instance.Store(&testNetworkId), clock: RealClock{},
 		open: func(ctx context.Context, target EnclaveLifecycleTarget) (net.Conn, error) {
 			near, far := net.Pipe()
-			if err := self.room.Serve(far, func() bool { return self.mine }); err != nil {
+			room := self.room
+			if err := room.Serve(far, func(context.Context) bool { return self.authorized(room) }); err != nil {
 				near.Close()
 				return nil, err
 			}
@@ -387,7 +396,7 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 	}
 	settings := DefaultProgramImportRoomSettings()
 	self.room, err = NewProgramImportRoom(self.ctx, &ProgramImportRoomArgs{
-		Settings: settings, EnclaveId: self.target.EnclaveId, Incarnation: incarnation, Authorize: func(Id) bool { return self.mine },
+		Settings: settings, EnclaveId: self.target.EnclaveId, Incarnation: incarnation, Authorize: func(context.Context, Id) bool { return self.mine },
 		Exits:     &importRoomTestExits{importGateTestWorld: self.gate, check: importGateTestCheck(self.t)},
 		LayerPath: self.layer, ScratchPath: filepath.Join(self.t.TempDir(), "scratch"), ResolverAddress: netip.MustParseAddr("127.83.0.1"),
 		StartSetup: func(ctx context.Context) (ProgramImportRoomContainer, error) {
@@ -897,7 +906,7 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if bound == nil || bound.host == nil || bound.name != "sketch" || bound.entryId != entryId || bound.programId != programId || bound.enclaveId != world.target.EnclaveId {
 		t.Fatalf("%+v", bound)
 	}
-	if bound.owner == nil || !bound.owner(world.claim.agentId) {
+	if bound.owner == nil || !bound.owner(t.Context(), world.claim.agentId) {
 		t.Fatal("the room does not know which devices are its person's")
 	}
 	run, err := bound.host.CurrentImportRun(world.ctx)

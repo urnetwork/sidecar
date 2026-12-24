@@ -236,23 +236,27 @@ func (self *ProgramImportRoom) checkPayment(ctx context.Context) error {
 }
 
 // Binds the write scope to the owner's link for as long as the link stands.
-func (self *ProgramImportRoom) serveRuntime(ctx context.Context, link *programImportRoomLink, raw json.RawMessage, authorized func() bool) error {
+func (self *ProgramImportRoom) serveRuntime(ctx context.Context, link *programImportRoomLink, raw json.RawMessage, authorized func(ctx context.Context) bool) error {
 	args := &programImportRuntimeArgs{}
 	if err := programImportRoomDecode(raw, args); err != nil {
 		return err
 	}
-	if args.EntryId == (Id{}) || args.ProgramId == (Id{}) || args.NetworkId == (Id{}) || args.BillingAgentId == (Id{}) || !authorized() {
+	if args.EntryId == (Id{}) || args.ProgramId == (Id{}) || args.NetworkId == (Id{}) || args.BillingAgentId == (Id{}) || !authorized(ctx) {
 		return ErrProgramImportChanged
 	}
 	// before the link stands, since no turn starts without one
 	if err := self.args.Billing(args.BillingAgentId); err != nil {
 		return err
 	}
+	// asked before the room's state is held, since the answer may be waited for
+	if !authorized(ctx) {
+		return ErrProgramImportChanged
+	}
 	host := &programImportRoomHost{link: link, asks: map[uint64]chan *programImportReply{}}
 	previous, err := func() (*programImportRoomHost, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.phase != programImportRoomReady || self.start == nil || self.start.Name != args.Name || !authorized() {
+		if self.closed || self.phase != programImportRoomReady || self.start == nil || self.start.Name != args.Name {
 			return nil, ErrProgramImportChanged
 		}
 		previous := self.host
