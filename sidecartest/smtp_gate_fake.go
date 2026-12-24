@@ -189,6 +189,6 @@ func (self *FakeSmtpGate) CommunityLimits() (*sidecar.QuotaLimits, bool) {
 // A caller's own copy.
 func cloneSmtpGateLimits(limits *sidecar.QuotaLimits) *sidecar.QuotaLimits {
 	return &sidecar.QuotaLimits{
-		Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: limits.Enforced, StorageHosted: limits.StorageHosted,
+		Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: limits.Enforced, StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule,
 	}
 }
