@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // DESIGN-COMPUTE §14.3's api compute routes on SidecarApi (BAL-M12-17), on api's host as api/compute/x reads (host api,
 // path /compute/x), each with the client's jwt as bearer, as /mail/status is, and each answered as JSON:

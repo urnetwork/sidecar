@@ -647,11 +647,17 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		adminRefused: adminRefused,
 		createTime:   now,
 	})
+	closeCode := ""
+	if authKey.ephemeral {
+		// what an ephemeral device ends itself with; no other device's answer has one
+		closeCode = "synthetic-close-" + clientId.String()
+	}
 	fakeApiWriteJson(writer, http.StatusOK, &fakeApiEnrollResult{
 		ByClientJwt:   token,
 		ClientId:      clientId,
 		ApprovalState: "pending",
 		AdminRefused:  adminRefused,
+		Close:         closeCode,
 	})
 }
 

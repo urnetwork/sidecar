@@ -101,7 +101,7 @@ message EnclaveView {
   EnclaveRole role = 9;
   bytes bootstrap_sha256 = 10;          // the newest incarnation's
   bool unreachable = 11;                // silent to the orchestrator for 5 minutes (§11.11's Lost), still running
-  string failure = 12;                  // a failed incarnation's reason code, for its card
+  string failure = 12;                  // why it ended unasked: lost (its machine), balance (it ran out)
   string setup_host = 13;               // setup over SSH: the address CreateVm reported (§4.6), while it is set up
   uint32 setup_port = 14;
   int64 created_ms = 15;

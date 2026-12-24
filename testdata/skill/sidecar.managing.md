@@ -44,15 +44,15 @@ description: >-
   network). You cannot acknowledge it yourself, and ask the person before using another model in its place
 - in a Team: the team directory's claims and handoffs are for the whole team; the agents repo is your member's, and
   other members' agents are reached by name with their member shown
-- Read `sidecar-git` for repository discovery, Git access, and file-mode storage.
-- Read `sidecar-approvals` for outward actions and pending approvals.
-- Read `sidecar-network` for private names and addresses, port forwards, subnet routes, and the listeners list.
-- Read `sidecar-sharing` for listening on a socket name and sharing files by link.
-- Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.
-- Read `sidecar-mail` for inbox summaries, reading messages, and mail approvals.
-- Read `sidecar-search` for index and web search, and reading web pages.
-- Read `sidecar-models` for models and attached runs.
+- Read `sidecar-git` to back up code or fetch projects kept in sidecar.
+- Read `sidecar-approvals` when something needs or awaits the person's yes.
+- Read `sidecar-network` to reach another machine's services, or learn why you can't.
+- Read `sidecar-sharing` to give people files or access, or take it back.
+- Read `sidecar-publish` to put a local page or app on the web.
+- Read `sidecar-mail` to check the person's mail or send a message.
+- Read `sidecar-search` to find things beyond this folder, or on the web.
+- Read `sidecar-models` to hand work to another AI model.
 - Read `sidecar-calendar` for listing and changing calendar events.
-- Read `sidecar-programs` for the program list and pages, and the actions that are the person's.
-- Read `sidecar-connections` for connected service accounts, features, and approvals.
-- Read `sidecar-enclaves` for enclave data, egress, and local Harness controls.
+- Read `sidecar-programs` for what agents did or do, and scheduled agent work.
+- Read `sidecar-connections` to use or link the person's other online accounts.
+- Read `sidecar-enclaves` to run something away from this computer.

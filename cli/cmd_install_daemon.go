@@ -379,6 +379,29 @@ func moveHeldStores(ctx context.Context, cli *urCli, networks []string) error {
 	return nil
 }
 
+// The store of network that this device holds with no other copy, in a sentence's words, and its size; "" for none, also
+// where nothing is enrolled.
+func heldStoreOf(ctx context.Context, cli *urCli, network string) (string, int64, error) {
+	reply := &sidecar.DaemonStorageReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageStatus, &sidecar.DaemonStorageStatusParams{Network: network}, false, reply); err != nil {
+		if isNothingEnrolled(err) {
+			return "", 0, nil
+		}
+		return "", 0, err
+	}
+	if reply.Refusal != nil {
+		return "", 0, urStorageRefusalError(reply.Refusal)
+	}
+	switch state := reply.Storage; {
+	case state == nil || !state.HolderThis:
+	case state.Mode == "island":
+		return "its island", state.StoreBytes, nil
+	case state.Mode == "network":
+		return "the network's store", state.StoreBytes, nil
+	}
+	return "", 0, nil
+}
+
 // The stores this device holds, an island or the network store, which --purge would delete: each named with its size
 // and its export offered, then the person's confirmation of the loss on /dev/tty, asked once for them all. True where
 // none is held or the person confirmed; false for a no. An error, the purge stopping before anything is asked, where a
@@ -396,20 +419,15 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 			left.Kept[0].NetworkId, left.Kept[0].NetworkId)
 	}
 	for _, network := range networks {
-		reply := &sidecar.DaemonStorageReply{}
-		err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageStatus, &sidecar.DaemonStorageStatusParams{Network: network.NetworkId.String()}, false, reply)
+		what, byteCount, err := heldStoreOf(ctx, cli, network.NetworkId.String())
 		if err != nil {
-			if isNothingEnrolled(err) {
-				continue
-			}
 			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w", network.NetworkId, err)
-		}
-		if reply.Refusal != nil {
-			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w",
-				network.NetworkId, urStorageRefusalError(reply.Refusal))
 		}
 		signOut := &sidecar.SidecarLogoutStorage{}
 		err = cli.callDaemon(ctx, urMethodLogoutStorage, &urNetworkParams{Network: network.NetworkId.String()}, false, signOut)
+		if isNothingEnrolled(err) {
+			continue
+		}
 		if err != nil {
 			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w", network.NetworkId, err)
 		}
@@ -422,8 +440,7 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 		case sidecar.SidecarLogoutStorageUnknown:
 			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageUnknown)
 		}
-		state := reply.Storage
-		if signOut.State == sidecar.SidecarLogoutStorageOwn && (state == nil || !state.HolderThis) {
+		if signOut.State == sidecar.SidecarLogoutStorageOwn && what == "" {
 			// a store left here while the network's storage is elsewhere now
 			cli.printf("network %s: this device still holds an older store of it, %s, with no other copy; --purge deletes it\n",
 				network.NetworkId, urStorageSizeText(signOut.StoreByteCount))
@@ -431,17 +448,13 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 			total += signOut.StoreByteCount
 			continue
 		}
-		if state == nil || !state.HolderThis || (state.Mode != "island" && state.Mode != "network") {
+		if what == "" {
 			continue
 		}
-		what := "its island"
-		if state.Mode == "network" {
-			what = "the network's store"
-		}
 		cli.printf("network %s: this device holds %s, %s, with no other copy; --purge deletes it. To keep it, first run: ur storage export <dir> --network=%s\n",
-			network.NetworkId, what, urStorageSizeText(state.StoreBytes), network.NetworkId)
+			network.NetworkId, what, urStorageSizeText(byteCount), network.NetworkId)
 		held = append(held, network.NetworkId.String())
-		total += state.StoreBytes
+		total += byteCount
 	}
 	if len(held) == 0 {
 		return true, nil

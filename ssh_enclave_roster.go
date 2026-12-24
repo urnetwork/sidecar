@@ -79,17 +79,38 @@ func sshEnclaveFromSettings(file *EnclaveSettingsFile, target RemoteHarnessTarge
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	result, err := last.AttestationResult()
-	if err != nil || result == nil || result.GetProvider() != file.Provider || result.GetLabel() != file.Label {
+	// Cathedral as offered gives no evidence, so its settings hold no attestation and no label
+	room := file.Provider == EnclaveProviderCathedral
+	if err != nil || room && (result != nil || file.Label != "") ||
+		!room && (result == nil || result.GetProvider() != file.Provider || result.GetLabel() != file.Label) {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	instance := &sshEnclaveInstance{
 		id: file.EnclaveId, network: target.NetworkId, device: target.writer,
-		incarnation: last.Incarnation, bootstrap: last.Bootstrap, keys: keys, result: result,
+		incarnation: last.Incarnation, bootstrap: last.Bootstrap, keys: keys, result: result, room: room,
 	}
 	if _, err := instance.check(formats); err != nil {
 		return nil, err
 	}
 	return instance, nil
+}
+
+// A room gives no evidence at a session, so this device's own policy is what still stands behind its host: a freshness
+// ticket, and the policy pinning Cathedral now (INTEGRATION ENC-1).
+func (self *Sidecar) sshRoomCurrent(ctx context.Context) error {
+	gate, err := self.ComputePolicyGate()
+	if err != nil {
+		return err
+	}
+	if err := gate.RemoteWork(ctx, ComputeRemoteEnclaveStart); err != nil {
+		return err
+	}
+	policy, err := gate.PolicyCurrent()
+	if err != nil {
+		return err
+	}
+	_, err = policy.EnclavePins(EnclaveProviderCathedral, gate.Now())
+	return err
 }
 
 // Reopen the member's selected file at each new connection. Key and
@@ -130,6 +151,11 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	instance, err := sshEnclaveFromSettings(read.File, target, verifier.formats)
 	if err != nil {
 		return nil, err
+	}
+	if instance.room {
+		if err := self.sshRoomCurrent(ctx); err != nil {
+			return nil, err
+		}
 	}
 	key, err := local.registry.HostKey(instance.id, target.writer, instance.keys.GetSshHostPublicKey())
 	if err != nil {

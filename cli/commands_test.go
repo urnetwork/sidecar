@@ -345,7 +345,9 @@ type testUrDaemonTarget struct {
 	keyStoreOpens bool
 	unlockPass    []string
 	authKeys      []string
-	logouts       int
+	// whether each came from below an agent's program
+	firstEphemerals []bool
+	logouts         int
 	// how many of them were told to delete the storage or to leave it, and what a sign-out reads of it, nil for none
 	storageDeletes int
 	storageKeeps   int
@@ -375,12 +377,13 @@ func (self *testUrDaemonTarget) unlock(pass []byte) error {
 
 func (self *testUrDaemonTarget) lock() {}
 
-func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.authKeys = append(self.authKeys, credential.AuthKey)
+	self.firstEphemerals = append(self.firstEphemerals, credential.FirstEphemeral)
 	credential.Erase()
-	return 1, nil
+	return &urEnrollReply{Generation: 1}, nil
 }
 
 func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, call *sidecar.DaemonCall) error {
@@ -420,6 +423,10 @@ func (self *testUrDaemonTarget) deleteKeptStorage(ctx context.Context, networkId
 		return sidecar.ErrSidecarNoKeptStorage
 	}
 	return nil
+}
+
+func (self *testUrDaemonTarget) passSet() (bool, error) {
+	return true, nil
 }
 
 func (self *testUrDaemonTarget) changePass(oldPass []byte, newPass []byte) error {

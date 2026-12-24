@@ -51,6 +51,11 @@ type EnclaveLifecycle struct {
 	Revoke        func(context.Context, EnclaveLifecycleTarget, []byte) error
 	Destroy       func(context.Context, EnclaveLifecycleTarget, []byte) error
 	Retire        func(context.Context, EnclaveLifecycleTarget, []byte) error
+	// Ends what the provider holds of an incarnation that was never admitted (enclave_unadmitted.go). The provisioner
+	// sets it.
+	unplacedEnd func(ctx context.Context, enclaveId Id, state *EnclaveProvisionState) error
+	// Revokes, as far as it can, what a person's stop ended without its own revocation. The provisioner sets it.
+	settleStopped func(context.Context, EnclaveLifecycleTarget)
 }
 
 // Partial completion remains uncertain under the same effect key.
@@ -91,7 +96,7 @@ func enclaveAdmittedTarget(file *EnclaveSettingsFile, settings *EnclaveSettings)
 
 // The canonical action covers both the stable enclave and the device it runs on.
 func enclaveRemovalPlan(file *EnclaveSettingsFile, settings *EnclaveSettings) (*StoredCanonicalAction, error) {
-	current, _, err := enclaveAdmittedTarget(file, settings)
+	current, _, err := enclaveRemovalSubject(file, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -303,11 +308,18 @@ func (self *EnclaveLifecycle) Stop(ctx context.Context, target EnclaveLifecycleT
 	if err != nil {
 		return err
 	}
-	return self.stopReviewed(ctx, target, card, reason, nil)
+	if err := self.stopReviewed(ctx, target, card, reason, nil); err != nil {
+		return err
+	}
+	if self.settleStopped != nil {
+		self.settleStopped(ctx, target)
+	}
+	return nil
 }
 
 // The run path checks its own permission again immediately before
-// each effect. Only the admitted guest signs its own revocation.
+// each effect. It signs no revocation: the admitted guest does, or a
+// person's own device once the machine is gone.
 func (self *EnclaveLifecycle) stopReviewed(ctx context.Context, target EnclaveLifecycleTarget, card *EnclaveKeeperCard, reason EnclaveStopRecord, current func() bool) error {
 	if card == nil || card.Target != target || ctx.Err() != nil {
 		return ErrSidecarGateDenied
@@ -400,6 +412,9 @@ func (self *EnclaveLifecycle) change(ctx context.Context, id Id, remove bool) (*
 		return nil, nil, err
 	}
 	file := read.File
+	if remove && enclaveUnfinished(file) {
+		return self.changeUnfinished(ctx, read)
+	}
 	target, _, err := enclaveKeeperTarget(file, self.Store.settings)
 	if err != nil {
 		return nil, nil, err
@@ -446,6 +461,9 @@ func (self *EnclaveLifecycle) ConfirmChange(ctx context.Context, review EnclaveL
 	}
 	if !review.Remove {
 		return self.Stop(ctx, review.Target, origin, EnclaveStopRecord{Cause: EnclaveStopPerson})
+	}
+	if action == nil {
+		return self.dropUnplaced(ctx, review)
 	}
 	decision, err := self.DecideRemoval(ctx, bytes.Clone(action.Bytes))
 	if err != nil {

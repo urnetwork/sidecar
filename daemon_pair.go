@@ -71,7 +71,8 @@ func DaemonPairNetwork(childJwt string) (Id, bool) {
 // The pair method over target.
 func DaemonPairMethod(target DaemonPairTarget) *DaemonMethod {
 	return &DaemonMethod{
-		Name: DaemonMethodPair,
+		Name:    DaemonMethodPair,
+		Confirm: true,
 		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			params := &DaemonPairParams{}
 			if len(call.Params) == 0 || json.Unmarshal(call.Params, params) != nil || params.ChildJwt == "" {

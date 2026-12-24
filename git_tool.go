@@ -478,6 +478,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	outside, connectHost, pushHost := (*gitHostCall)(nil), (func(string) (*GitHostRemoteArgs, error))(nil), (func(context.Context, *GitRepository, *GitHostPush, *gitHostPushAsk) error)(nil)
 	hosts, personOf := self.outside()
+	personWanted := false
 	if hosts != nil {
 		// what a child's run publishes by itself goes to its parent's remote alone, never to an outside host
 		_, publishes := ctx.Value(harnessBranchRemote{}).(string)
@@ -489,6 +490,12 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			committer = &GitCommitter{}
 		}
 		committer.Person, committer.personErr = personOf(ctx)
+		if hosts != nil {
+			committer.wantPerson = func() {
+				personWanted = true
+				hosts.WantPerson()
+			}
+		}
 	}
 	agentId := call.AgentId()
 	if (parsed.Command == "mv" || parsed.Command == "rm") && callId != "" && call.ToolCallId() == callId {
@@ -513,6 +520,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	text := stdout + stderr
 	if result.ExitCode != 0 {
 		text += fmt.Sprintf("exit status %d\n", result.ExitCode)
+	}
+	if personWanted {
+		text += gitHostPersonWantedText
 	}
 	held := gitToolDetailsOf(parsed.Command, result, cut)
 	trust := HarnessToolTrusted

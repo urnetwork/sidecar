@@ -62,6 +62,8 @@ type GitCommitter struct {
 	Person *GitPerson
 	// Why their name isn't known, nil where they set none.
 	personErr error
+	// Hears that a commit was refused because they set none; nil for nobody.
+	wantPerson func()
 }
 
 // A commit in a worktree of an outside host's where the person's name isn't known.
@@ -88,6 +90,9 @@ func (self *GitRepository) committerOf(given *GitCommitter) (*GitCommitter, erro
 			return nil, ErrGitCommitPersonUnread
 		}
 		if given == nil || given.Person == nil {
+			if given != nil && given.wantPerson != nil {
+				given.wantPerson()
+			}
 			return nil, ErrGitCommitNoPerson
 		}
 		return &GitCommitter{Person: given.Person}, nil

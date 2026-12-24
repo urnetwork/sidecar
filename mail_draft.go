@@ -86,6 +86,8 @@ type MailDraft struct {
 	// As MailSendArgs has them.
 	InReplyTo  string   `json:"in_reply_to,omitempty"`
 	References []string `json:"references,omitempty"`
+	// The subject of the message it answers (MailSendArgs.ReplySubject).
+	ReplySubject string `json:"reply_subject,omitempty"`
 	// The files it goes out with, each attached on this device (AttachDraftFile).
 	Files []*MailDraftFile `json:"files,omitempty"`
 	// The names of the files that were chosen for it and were not attached yet as it was last kept. None of them goes out,

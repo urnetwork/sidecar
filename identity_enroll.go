@@ -121,10 +121,16 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 			return fmt.Errorf("%w: not with --replace, as ephemeral, or on a keychain that reaches a disk", ErrSidecarEnrollAttested)
 		}
 	}
+	if credential.FirstEphemeral && (!credential.Ephemeral || credential.Replace || attested != nil || !self.instance.memoryOnly()) {
+		return ErrSidecarEnrollFirstEphemeral
+	}
 
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
+	if document := self.instance.currentDocument(); credential.FirstEphemeral && (knownNetworkId != nil || document == nil || len(document.NetworkRecords) != 0) {
+		return ErrSidecarEnrollFirstEphemeral
+	}
 	startingOver := self.isStartingOver(knownNetworkId)
 	allowStartOver := startingOver && !credential.Replace && !credential.Ephemeral && attested == nil
 	if startingOver && !allowStartOver {
@@ -216,15 +222,21 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return err
 	}
 	enrollApi := self.sidecarApi.withByJwt(result.ByClientJwt)
-	// keeps nothing, removes the new client best effort, and answers cause
+	// keeps nothing, removes the new client best effort, and answers cause, with what is left where the removal failed
 	abandon := func(cause error) error {
 		if err := enrollApi.RemoveClient(ctx, result.ClientId); err != nil {
 			self.log.Warningf("[identity]an abandoned enrollment's client was not removed: %s", err)
+			networkId, _, _ := sidecarJwtClient(result.ByClientJwt)
+			return &SidecarEnrollLeftError{NetworkId: networkId, ClientId: result.ClientId, NetworkName: sidecarTokenNetworkName(result.ByClientJwt), Cause: cause}
 		}
 		return cause
 	}
 	if !result.AdminRefused {
 		return abandon(ErrSidecarEnrollNotAdminRefused)
+	}
+	if credential.FirstEphemeral && result.Close == "" {
+		// api answers a close code with an ephemeral device alone
+		return abandon(ErrSidecarEnrollFirstEphemeral)
 	}
 	networkId, tokenClientId, ok := sidecarJwtClient(result.ByClientJwt)
 	if !ok || tokenClientId != result.ClientId {

@@ -14,6 +14,10 @@
 //
 // Neither flag stands for the other. logout.storage reads what is here, and changes nothing. The daemon reads it again as
 // it signs out.
+//
+// Before the first question it also says what goes with the keys here: what is stored with URnetwork, where no other
+// device of the person holds them (owner decisions 1167 and 1171). The daemon takes the call as the person's own yes,
+// which a process below an agent's harness can't give.
 
 package main
 
@@ -21,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -181,10 +186,17 @@ func runUrLogout(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		lines = []string{"The storage on this device can't be read. It stays here, and other devices of your network may still need it."}
 		question = "sign out and leave that storage on this device?"
 	}
-	if yes != nil && !*yes {
-		if asJson || flagged {
-			return answer(false, unasked)
+	if yes != nil && !*yes && (asJson || flagged) {
+		return answer(false, unasked)
+	}
+	if loss := urLogoutKeyLoss(ctx, cli, network); loss != "" {
+		if asJson {
+			// stdout is the answer's alone
+			fmt.Fprintln(cli.stderr, loss)
 		}
+		say([]string{loss})
+	}
+	if yes != nil && !*yes {
 		say(lines)
 		confirmed, err := confirmOnTty(cli, question)
 		if errors.Is(err, errUrNoTty) {
@@ -221,4 +233,22 @@ func runUrLogout(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("logged out\n")
 	}
 	return answer(true, nil)
+}
+
+// What goes for good with the keys on this device, "" where another device of the person has them too. A list that can't be
+// read is said as what may be lost: a sign-out goes on without it, since a device that api ended doesn't answer that call.
+func urLogoutKeyLoss(ctx context.Context, cli *urCli, network string) string {
+	devices := &sidecar.DaemonDevicesListReply{}
+	err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesList, &sidecar.DaemonDevicesListParams{Network: network}, false, devices)
+	const lost = "your mail, saved logins, sessions and files in this network are lost for good, unless you have a recovery code"
+	if err != nil {
+		return "If this is your only device in the network, " + lost + "."
+	}
+	if slices.ContainsFunc(devices.Devices, func(device *sidecar.DaemonDevice) bool {
+		// a browser's and an ephemeral machine's keys end with them
+		return !device.This && !device.Ephemeral && !device.ReadOnly && device.State == sidecar.MemberDeviceLive
+	}) {
+		return ""
+	}
+	return "This is your only device in the network. Its keys are the only ones: without them " + lost + "."
 }

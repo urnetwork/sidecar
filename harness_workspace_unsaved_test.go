@@ -24,7 +24,7 @@ func TestUnsavedWorkOfANetwork(t *testing.T) {
 
 	count := func(ctx context.Context, networkId Id) SidecarUnsavedWork {
 		t.Helper()
-		reading := &harnessUnsavedReading{parent: starts.parent, open: device.world.harness.openFolderNames()}
+		reading := &harnessUnsavedReading{parent: starts.parent, held: device.world.harness.heldFolders()}
 		work, err := reading.read(ctx, instance, networkId)
 		if err != nil {
 			t.Fatal(err)
@@ -116,7 +116,7 @@ func TestUnsavedWorkWithAndWithoutASidecar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	component.harness.workspaceParent = starts.parent
+	starts.parent = component.harness.workspaceArgs().parent()
 	own := world.sidecar.workspaceOwners().owner
 	starts.unsaved(own)
 	starts.unsaved(own)
@@ -131,7 +131,7 @@ func TestUnsavedWorkWithAndWithoutASidecar(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return SidecarStateUnsavedWork(t.Context(), &SidecarInstanceArgs{Backend: backend, KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()}, starts.parent, networkId)
+		return SidecarStateUnsavedWork(t.Context(), &SidecarInstanceArgs{Backend: backend, KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()}, "", networkId)
 	}
 	if work, err := closed(world.networkId); err != nil || *work != (SidecarUnsavedWork{SessionCount: 2}) {
 		t.Errorf("its state alone: %+v, %v", work, err)
