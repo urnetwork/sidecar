@@ -185,6 +185,30 @@ func TestEvsLfsPruneHostRunsOnceADay(t *testing.T) {
 	}
 }
 
+// A record begun while the device's clock was far ahead holds no run back once the clock is right: the repo is due in
+// today's hours, as one never pruned. One of tomorrow, a clock set back a little over midnight, stands.
+func TestEvsLfsPruneHostPassesOverADayAhead(t *testing.T) {
+	const day = 24 * time.Hour
+	test := newEvsTestPruneHost(t)
+	repoId := test.repo.repoId
+	today := test.host.dayOf(test.clock().Now())
+	start := time.UnixMilli(today * day.Milliseconds()).Add(12*time.Hour + evsLfsPruneOffset(test.plan.SidecarId, repoId, 12*time.Hour))
+	for _, c := range []struct {
+		endedDay int64
+		want     time.Time
+	}{
+		{endedDay: today - 1, want: start},
+		{endedDay: today, want: start.Add(day)},
+		{endedDay: today + 1, want: start.Add(2 * day)},
+		{endedDay: today + 2, want: start},
+		{endedDay: today + 365, want: start},
+	} {
+		if at := test.host.dueAt(test.plan, repoId, &evsLfsPrunedRepo{record: &evsLfsPruneRecord{Day: c.endedDay}}); !at.Equal(c.want) {
+			t.Errorf("a record of day %+d is due at %s, want %s", c.endedDay-today, at, c.want)
+		}
+	}
+}
+
 // Nothing is removed while the storage format is unknown or not 2, or the device gives a reason of its own: the reason
 // stands in the status and the log, the day stays open, and it is tried again after a wait that doubles to its bound.
 // A repo with no git-lfs store, and one this device may not write, show nothing.
