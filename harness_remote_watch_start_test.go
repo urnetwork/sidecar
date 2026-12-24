@@ -73,6 +73,43 @@ func TestHarnessWatchBeginsAtTheOldestKept(t *testing.T) {
 	}
 }
 
+// A watch from now on begins with the oldest dialog that still waits on the person, and past the last event where none does
+// or the log has let go of it.
+func TestHarnessWatchFromNowHasWhatWaits(t *testing.T) {
+	view, agentId, _, _ := testWatchLog(t, 16)
+	seq := uint64(0)
+	say := func(event *HarnessEvent) {
+		seq += 1
+		event.Agent, event.Seq = agentId.String(), seq
+		view.add(agentId, event)
+	}
+	one, two := &HarnessUiRequest{Id: "one", Method: HarnessUiConfirm}, &HarnessUiRequest{Id: "two", Method: HarnessUiConfirm}
+	check := func(what string, want uint64, requests ...*HarnessUiRequest) {
+		t.Helper()
+		if after := view.beginNow(agentId, seq, requests); after != want {
+			t.Errorf("%s: it begins after %d of %d, want %d", what, after, seq, want)
+		}
+	}
+	say(NewHarnessAgentStartEvent())
+	say(NewHarnessAgentStartEvent())
+	check("nothing waits", 2)
+	check("one is about to be said", 2, one)
+	say(NewHarnessUiRequestEvent(one))
+	say(NewHarnessAgentStartEvent())
+	say(NewHarnessUiRequestEvent(two))
+	check("two wait", 2, one, two)
+	check("the first is answered, and not said to be", 4, two)
+	say(NewHarnessUiResponseEvent(&HarnessUiResponse{Id: "one", Cancelled: true}))
+	check("the first is said to be answered", 4, one, two)
+	for range 16 {
+		say(NewHarnessAgentStartEvent())
+	}
+	check("it is gone from the log", seq, two)
+	if after := view.beginNow(NewId(), 40, []*HarnessUiRequest{two}); after != 40 {
+		t.Errorf("an agent whose events were not kept begins after %d", after)
+	}
+}
+
 // What is dropped once a watch has begun was already taken with its start: all of the log may go, and nothing is missed.
 func TestHarnessWatchBacklogOutlivesTheLog(t *testing.T) {
 	view, agentId, add, seqNow := testWatchLog(t, 4)
@@ -93,6 +130,27 @@ func TestHarnessWatchBacklogOutlivesTheLog(t *testing.T) {
 	seqs = append(seqs, testWatchSeqs(t, read.events)...)
 	if !slices.Equal(seqs, []uint64{7, 8, 9, 10, 11, 12, 13, 14}) {
 		t.Fatalf("got %v", seqs)
+	}
+}
+
+// A backlog is sent a reply's worth at a time, in order and each event once, however large one of them is.
+func TestHarnessWatchBacklogInPieces(t *testing.T) {
+	view, agentId, add, seqNow := testWatchLog(t, 16)
+	add(10)
+	start, ok := view.beginWatch(agentId, seqNow(), 0)
+	if !ok || len(start.backlog) != 10 {
+		t.Fatalf("began at %+v", start)
+	}
+	for _, limit := range []struct{ events, bytes, pieces int }{{events: 3, bytes: 1 << 20, pieces: 4}, {events: 512, bytes: 1, pieces: 10}, {events: 512, bytes: 1 << 20, pieces: 1}} {
+		seqs, pieceCount := []uint64{}, 0
+		for rest := slices.Clone(start.backlog); 0 < len(rest); pieceCount += 1 {
+			var taken []harnessEventJournalRead
+			taken, rest = harnessEventJournalTake(rest, limit.events, limit.bytes)
+			seqs = append(seqs, testWatchSeqs(t, harnessEventJournalEncode(taken))...)
+		}
+		if pieceCount != limit.pieces || !slices.Equal(seqs, []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {
+			t.Errorf("%+v: %v in %d pieces", limit, seqs, pieceCount)
+		}
 	}
 }
 

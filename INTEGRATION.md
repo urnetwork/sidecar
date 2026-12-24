@@ -927,7 +927,9 @@ Their gates move onto the critical path, and none goes away:
 **Other owner items that touch testing:**
 
 - Counsel confirms the broker's refused regions (QD-1439) before M12's exit.
-- There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony.
+- There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony. Owner decision 1149 has the
+  apps' release keys sign `ur`'s releases instead, so that ceremony is for the compute policy's certificate alone
+  (DESIGN-COMPUTE.md §5.4).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
 - The owner's disclosure review covers QD-1440's generic wording of `connect:custom`.
@@ -1165,7 +1167,7 @@ pass:
 
 | Leg | What runs |
 |---|---|
-| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
+| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is the hosted EVS of a network on a compute plan or Team, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
 | `live` | the same Go test against the outside party itself, in a test account, on a schedule and before a release. The world then runs where that party can reach it |
 
 ### 10.3 What every test checks
@@ -2335,8 +2337,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-181 | `ur git` keeps a repo's history once on a device, for every worktree | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12) |
 | CO-182 | The bundled tools do shared work once, and wait at a limit | [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12) |
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
-| CO-184 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
-| CO-185 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
+| CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-192 | `ur`'s releases on the sidecar repository, signed by the keys that sign the apps' releases | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-13](#upd-13) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -2443,7 +2446,14 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
-| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-15 to D-UI-57) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-143) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-117 | On a computer ur.io/app suggests the desktop app first and can still be used; "Remember my choice" ends the question | [SITE-1](#site-1) |
+| UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
+| UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
+| UI-123 | First setup and full use from any single app, the browser and `ur` included | [START-1](#start-1), [SITE-3](#site-3) |
+| UI-124 | ur.io/app receives a person's mail while its page is open | [SITE-6](#site-6), [START-1](#start-1) |
+| UI-125 | An address made, a mail sent and a mail received with `ur` alone | [START-1](#start-1), [MAIL-1](#mail-1) |
+| UI-126 | An agent's request approved on the same computer with its own unlock, one request at a time | [NOTICE-12](#notice-12) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -2454,7 +2464,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | L3 | Work while the store indexer is away | [HOME-3](#home-3), [DAY-4](#day-4) |
 | L4 | Cap a store or a cache | [HOME-5](#home-5) |
 | L5 | Move a store through the wizard | [HOME-4](#home-4) |
-| L6 | Upgrade to Pro or Team | [HOME-7](#home-7) |
+| L6 | Upgrade to a compute plan or Team | [HOME-7](#home-7) |
 | L7 | Downgrade to Community, chosen or by a lapse | [HOME-8](#home-8), [LIFE-5](#life-5) |
 | L8 | Receive mail and deposits with no hosted store | [HOME-9](#home-9) |
 | L9 | Export and restore | [HOME-6](#home-6), [DAY-3](#day-3) |
@@ -3424,9 +3434,10 @@ sent and received (10.1).
 
 ##### START-1. A person starts on their phone
 
-*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team*
+*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team, D1148*
 
-A new person installs the app, names a network, and their phone becomes its first device, holding the only keys.
+A new person installs the app, names a network, and their phone becomes its first device, holding the only keys. The same
+has to work from every app, ur.io in the browser included (owner decision 1148).
 
 **Who:** dana, with a new phone and no account.
 
@@ -3443,8 +3454,20 @@ A new person installs the app, names a network, and their phone becomes its firs
 - The token is admin-refused and lasts 7 days: `POST /auth/code-create` and every administering route answer it 403.
 - No key, recovery word or token appears in any server store, log or push payload.
 
-**Also:** The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
+**Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
+one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
+yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
+
+If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
+the server removes it after 30 idle days. The sidecar id is still one.
+
+**Not built yet (2026-12-23).** Steps 2 to 4 with the phone as the network's first device, hosted or island; DESIGN 7.9
+has the design for a hosted network. Only a computer where the person ran `ur login` can write a network's first record:
+api takes it from a top-level client alone, and only the `ur` daemon offers it. No app does, on a phone or a desktop. So
+a person who has only our apps gets no Burner, Bot or Storage, in a personal network, a team or on Community. What runs
+today is the phone's enrollment and its admission by another device: in the test a native Owner device signs the genesis
+and admits the phone.
 
 *Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
 `GetApprovals.CreateRecoveryCode`, `GetMail`; services: api, connect, evs, gkm, dns, push.
@@ -3478,6 +3501,10 @@ A person adds their second device, checks the same number on both screens, and b
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
 as its own device and is refused. `self_admit` off: an admin's signature is needed too.
+
+**Not built yet (2026-12-23).** The network itself starts as START-1 says, so not on a phone. `ur login` doesn't print the
+safety number (step 1). Nothing puts the waiting laptop on the phone's list (step 2): the core, the daemon and the sdk
+have a call that opens such a request, but no app and no `ur` command makes it, so the test opens the request itself.
 
 *Uses* sdk: `GetApprovals`, `GetDevices`, `GetEvs`, `GetSidecarId`; CLI: `ur login`, `ur status`, `ur devices`,
 `ur keys add-presence`, `ur keys ls`, `ur keys rotate`, `ur keys add-ssh`, `ur keys rm`; services: api, connect, evs,
@@ -3962,6 +3989,8 @@ A person copies their sealed store to a USB disk and brings it back on a new mac
 **Also:** The disk is smaller than the store. The export is from another network. A device exports through a holder it
 does not run on.
 
+**Not built yet (2026-12-23).** Step 2's import checks the export whole and then refuses (DESIGN.md §11.13.1).
+
 *Uses* sdk: `Storage.Export`, `Storage.Import`, `Storage.Migrations`; CLI: `ur storage export`, `ur storage import`;
 services: api, connect, sockets.
 
@@ -4124,6 +4153,8 @@ island there yet, and until one does its storage screen says nothing of a backup
 **Also:** The old phone stays on: both are then one device too many, and the app says which to remove. The backup is
 older than a key change.
 
+**Not built yet (2026-12-23).** An island that starts on a phone (START-1).
+
 *Uses* sdk: `Storage.SetBackup`, `Storage.SetFolders`, `GetApprovals.CreateRecoveryCode`; services: api, connect;
 outside: a copier that follows each backup service's rules.
 
@@ -4155,6 +4186,8 @@ device.
 
 **Also:** A forwarded link opened by another email, a link used twice, one past its end. A removed member invited
 again gets a new membership, and their old token and keys stay dead.
+
+**Not built yet (2026-12-23).** A team that starts in an app: no app can write the team's first record (START-1).
 
 *Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
 FakeStores, a mail catcher for invites.
@@ -4442,17 +4475,19 @@ of the name joins and drains. A certificate the laptop never ordered shows in th
 
 ##### WEB-2. One switch: anyone signed in with URnetwork
 
-*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, PLAN-tls*
+*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, UI-119, PLAN-tls*
 
 A person shares an app they made with one switch: visitors sign in with URnetwork, the app learns who they are, and
 visitors can pay for their own traffic.
 
-**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, a stranger.
+**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, yan in a team, a
+stranger.
 
 1. Dana turns the switch on, marks `/admin` invited, `/` optional and `/health` public, and has visitors pay.
 2. Vic opens the link, signs in, accepts the charge and uses the app. Wes refuses the charge. The stranger opens
    `/health` and `/admin`.
 3. Vic closes the page, then opens Account › Connected apps and revokes it.
+4. Yan, a member of a team, opens the link and accepts the charge. The team's Billing admin turns such payments off.
 
 **Holds**
 
@@ -4468,6 +4503,9 @@ visitors can pay for their own traffic.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
 - After Vic revokes, the session ends and remembered consent clears.
+- Yan's bytes are charged to the team's balance. Once payments are off, the permissions already given end and the
+  consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145;
+  not built yet).
 - Change a live publication on its publisher and replay the approved tail. One transition replaces the
   exact grant without extending it. A stale generation, changed policy, second effective grant or old
   approver refuses the change. The listener keeps serving while approval waits (QD-1867).
@@ -6172,7 +6210,7 @@ reaches its storage share: it stops, mail still lands, and Dana prunes the large
 
 ##### BOT-5. Drive my desktop's agent from my phone
 
-*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4*
+*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4, UI-118*
 
 A person attaches to the agent running on their own desktop from the phone or from ur.io and steers it.
 
@@ -6181,10 +6219,15 @@ A person attaches to the agent running on their own desktop from the phone or fr
 1. The phone lists the desktop and its agents. Dana attaches, steers, follows up and stops. An agent asks for an
    approval. The link drops and returns.
 2. The same from ur.io's page Worker. The second member tries.
+3. Dana's network becomes a team. Dana opens the desktop's session and one on Dana's own cloud computer. An admin
+   turns this off while both are open.
 
 **Holds**
 
 - The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
+- In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
+  link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
+  it. Dana's devices still read Dana's synced sessions (owner decision 1144; not built yet).
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
@@ -7235,6 +7278,9 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
    Dana runs the install command from the page.
+2. On the computer a page first suggests the app for Sam's system (UI-117; not joined yet). Sam picks Use the web app with
+   "Remember my choice" not ticked, and a new visit asks again. Ticked, no later visit asks, until Sam presses the row in
+   Settings that forgets the answer.
 
 **Holds**
 
@@ -7246,7 +7292,10 @@ A person who types any of the old addresses lands on one page, signs in, and get
   or platform icons. The audit note is on the install page instead (UI-43).
 - Every page that frames the key origin names no third-party script, and its headers forbid one.
 
-**Also:** Two tabs. The session ends in one.
+**Also:** Two tabs. The session ends in one. The page that suggests the desktop app never comes on a sign-in link, an
+invitation, the way back from a payment, inside a frame or in an app's own web view. A computer's narrow window gets it
+and never the phone page; an iPad that asks for desktop pages gets the phone page. A browser that can't store the answer
+still opens the web app.
 
 *Uses* sdk: the page Worker; CLI: `ur login`; services: api, auth, evs, lb.
 
@@ -7392,7 +7441,9 @@ when the page closes.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
 **Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online.
+store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not built yet) gets mail while the page is
+open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
+is open again.
 
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
@@ -7407,6 +7458,10 @@ UI-47, CO-77, CO-89, CO-108*
 
 A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
 bench measures it, then follows a box to the docs.
+
+The page holds back its number, "Zero waits", "No work left behind" and "Secrets stay secret", each by a switch of its
+own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and also checks that a point whose
+switch is off doesn't show.
 
 **Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
 results (none, then one).
@@ -7578,7 +7633,7 @@ work.
 - The grace goes on during the loss. Ledgers and quotas equal an uninterrupted run's.
 
 **Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
-it. The restored database names a network that was deleted.
+it (not yet: no program keeps a full mirror, 2026-12-23; DESIGN §11.13). The restored database names a network that was deleted.
 
 *Uses* sdk: `GetEvs`, `AddEventListener`; CLI: `ur evs repair`, `ur evs retry`, `ur status`; services: evs, gkm, api,
 sockets, quota, taskworker.
@@ -11950,7 +12005,8 @@ finding, gemini found and not set up.
 *P0 · second pass, on M5 · stack (store, island) · from CO-81, D816*
 
 A data problem `ur doctor` notices is named with the command that handles it, and never fixed: a path waiting for its
-repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data.
+repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data. No program keeps a full mirror yet (2026-12-23; DESIGN
+§11.13), so today every network is one that no indexer mirrors.
 
 **Who:** sam (Community, a desktop holding the network store, a laptop), a repo with a path its mirror journalled as
 ignored, a store indexer designation retired, and a harness entry to restore.
@@ -13226,6 +13282,10 @@ resolver.
    swap, and the old one is retired.
 4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
    absence as by design.
+5. An agent on her laptop asks to turn mail off for the network and is refused, with or without a standing permission
+   (D-UI-140; not built yet). A message sent while mail is off is refused at once. Dana turns mail on again: the same
+   addresses receive, her saved logins and stored mail are there, and no message accepted before or during the change
+   is lost.
 
 **Holds**
 
@@ -14526,7 +14586,7 @@ tag from the files and the release's prices.
 
 **Holds**
 
-- The published files hold no person's data, and the tasks' fixtures and keys stay private (§18.1).
+- The published files hold no person's data. The tasks' fixtures and keys are in the open too, under `bench/` (§18.1).
 - No page or file calls the results audited.
 
 **Also:** The projections file names its inputs, prices and success rates with their sources, and the projection
@@ -20143,6 +20203,8 @@ A new person goes through onboarding and the first suggestions without a price, 
 - The suggestions are, in order, Set up Burner and Try Bot on this device; the third, "Run your mail around the clock
   and use bigger models", appears only after step 2 or 3, and opens the tier sheet with Compute Mini chosen.
 
+**Not built yet (2026-12-23).** Burner and Bot for a person whose only device is a phone (START-1).
+
 *Uses* sdk: `Compute` (Upsell), `Models`; services: compute, api; outside: none.
 
 *In* `user_tier_test.go`, `TestE2eUserTier15`. *Builds on* DESIGN-COMPUTE §48.16 (D-TIER-5, D-TIER-21, Q-TIER-17).
@@ -20601,10 +20663,10 @@ and a write that would raise the reserve by more than 1 credit shows its estimat
 
 **Holds**
 
-- T7 reads "Reserved for storage retention: 5.92 credits" beside "Reserved for mail-indexer until Jan 14 · $4.32".
-- ST3 reads "120 GB stored · 5.92 credits set aside for retention" and its why.
-- The 40 GB copy shows "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"
-  once before it starts; the 10 GB copy, 0.49 credits, shows none.
+- T7 reads "Reserved for storage retention: $5.92" beside "Reserved for mail-indexer until Jan 14 · $4.32".
+- ST3 reads "120 GB stored · $5.92 set aside for retention" and its why.
+- The 40 GB copy shows "This adds about 40 GB: $1.97 set aside for retention, and $2.00 a month to store"
+  once before it starts; the 10 GB copy, $0.49, shows none.
 
 *Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs.
 
@@ -22523,6 +22585,7 @@ model that caches by itself.
 1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
 2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
 3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
+4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; not joined yet). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
 
 <a id="notice-8"></a>
 
@@ -22584,6 +22647,9 @@ model that caches by itself.
 1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
 2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
 3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
+4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
+5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
+6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
 
 <a id="notice-13"></a>
 
@@ -22615,7 +22681,7 @@ model that caches by itself.
 
 *P0 · third pass, on M13a · package tests · from CO-181, R-JJ-1, D-JJ-1*
 
-**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode, the only size run so far.
+**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode. The full size has passed on Linux, without the race detector.
 
 *In* git_store_world_test.go: `TestStoreHoldsManyWorktreesOnce`.
 
@@ -22705,9 +22771,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
 
-**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused.
+**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused. A pack built by four workers passes the same checks, and the search for deltas stays within its budget of memory. The packs a large clone leaves are one after the next upkeep, and a hundred small fetches are not written again and again. A fetch that meets a full disk or is cancelled leaves nothing half written. A killed one's files go at the next command that writes, the next upkeep or the client's start.
 
-*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`.
+*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`; git_store_spool_test.go: `TestStorePacksInParts`, `TestStorePackingHoldsItsBudget`, `TestStoreJoinsAFetchOfManyPacks`, `TestStoreSmallFetchesAreNotWrittenAgainAndAgain`, `TestStoreSpoolGoesWithItsCommand`, `TestStoreSpoolOfAKilledProcess`; git_store_world_test.go: `TestMountJoinsLargePacks`.
 
 <a id="jj-11"></a>
 
@@ -22787,9 +22853,9 @@ model that caches by itself.
 
 *P1 · third pass, on M11 · package tests · from CO-182, R-MANY-2*
 
-**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once.
+**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once. No caller is worse off for sharing: beside a request that gets no answer it asks for itself after 2 s, a caller that gives up ends no other's read, and a write's plan keeps its own tries.
 
-*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`.
+*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`, `TestEvsNoReadIsHeldToAnothersSilentRequest`, `TestEvsACallerThatGivesUpEndsNoOthersRead`, `TestEvsAWritesPlanOutlastsTheReadItJoined`; cli/daemon_evs_reads_beside_test.go: `TestDaemonReadIsServedBesideOneThatGetsNoAnswer`, `TestDaemonWriteRidesOutAnOutageBesideAnotherRead`.
 
 <a id="many-7"></a>
 
@@ -22827,9 +22893,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-182, R-MANY-5, D-MANY-5*
 
-**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's.
+**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's. The commit-graph stock git reads is the one it would write, and walks and merge bases agree with stock git's when it lacks recent commits, is whole or is absent.
 
-*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`.
+*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`; git_commit_graph_test.go: `TestCommitGraphMatchesStockGit`, `TestCommitGraphBehindWalksAlike`.
 
 <a id="many-11"></a>
 
@@ -22867,7 +22933,7 @@ model that caches by itself.
 
 ##### LONG-1. A slow view loses no text
 
-*P0 · third pass, on M11 · package tests · from CO-184; §7.6*
+*P0 · third pass, on M11 · package tests · from CO-187; §7.6*
 
 **It holds when** — A view that stands still while an answer is written finds the whole text, in order, as a few events. Past its bound it is told it fell behind, and goes on from where it stopped.
 
@@ -22877,7 +22943,7 @@ model that caches by itself.
 
 ##### LONG-2. Text costs its own size
 
-*P1 · third pass, on M11 · package tests · from CO-184; §7.6*
+*P1 · third pass, on M11 · package tests · from CO-187; §7.6*
 
 **It holds when** — Adding a piece of text to an answer costs that piece, whatever stands before it, and a page of a session costs the page, whatever the run's length.
 
@@ -22887,7 +22953,7 @@ model that caches by itself.
 
 ##### LONG-3. Older text comes a page at a time
 
-*P0 · third pass, on M11 · package tests · from CO-184; §24.5, §24.6*
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §24.6*
 
 **It holds when** — A device pages back through its own run with no request, fetches another device's run a page alone, and checks each node as a whole read does. A large part is read by range. Only the person's own app may ask.
 
@@ -22897,7 +22963,7 @@ model that caches by itself.
 
 ##### LONG-4. Erased text leaves every copy
 
-*P0 · third pass, on M11 · package tests · from CO-184; §24.5, §37.9*
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §37.9*
 
 **It holds when** — An erased entry keeps its place in the page with no text, and the device's own copy of it goes. The copy stays within its bound, the runs used longest ago going first.
 
@@ -23012,7 +23078,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [START-6](#start-6) Back after a month away | P1 | partial (written) | sdk CheckClock, AddEventListener, GetEvs, GetState; ur status, ur lock / ur unlock / ur keychain pass\|rotate, ur login --replace | World, sdk fixture, native `ur` | harness: store-holder world |
 | [START-7](#start-7) Two networks on one laptop | P1 | build now (written) | sdk NewSidecarRemote, GetMail, GetSearch, GetEvs; ur mcp, ur status, ur logout; MCP evs_repos, search | World, sdk fixture, native `ur` | — |
 
-- START-1: `TestE2eUserStart1` in `user_start_test.go`. Hosted is written and qualified; readUserStart1Qualification fails any variant but hosted. Island needs the phone to sign genesis of a Community network and hold its store. Recompile first: tip-check skips sidecar_e2e.
+- START-1: `TestE2eUserStart1` in `user_start_test.go`. Hosted is written and qualified; readUserStart1Qualification fails any variant but hosted. No app can sign a network's genesis yet, hosted or island (2026-12-23), so the hosted test's Owner is a native device. Island needs the phone to sign genesis of a Community network and hold its store. Recompile first: tip-check skips sidecar_e2e.
 - START-2: `TestE2eUserStart2` in `user_start_approval_test.go`. Smoke case. Ledger leaves the offline/isolated variant and step 4's private name (M4) open; add them to the hosted run. Store variant waits on the holder fixture.
 - START-3: `TestE2eUserStart3` in `user_start_ci_test.go`. Ledger open cases: automatic self-admission, silent reap at shutdown, OAuth minting, the WebSocket-free and HTTPS-only fallbacks, a real CI build. Add to the hosted run.
 - START-4: `TestE2eUserStart4` in `user_start_lost_phone_test.go`. Ledger open: typed SDK listen denial after revoke, edge/provider matrix, withheld-Remove alarm at 24 h/72 h, Admin removal by k of n. Connections and Calendar accessors now exist (M13).
@@ -23061,7 +23127,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 - HOME-3: `TestE2eUserHome3` in `user_home_holder_signed_test.go`. Smoke case. Production store discovery, mutable heads and the app controls are now product (SPLIT1); move the test onto the real holder so the forked-head and two-claimants cases exercise product code.
 - HOME-4: `TestE2eUserHome4` in `user_home_move_test.go`. The migration wizard and clash types are product now (storage-migrate-*, storage-daemon-migrate landed); replace the fixture journal with Storage.Migrations, then add the store variant.
 - HOME-5: `TestE2eUserHome5` in `user_home5_prerequisite_test.go`. The gate now FAILS on purpose: the sdk shipped Storage() with SetCap/SetCacheCap/Status on 12-16. Replace it with the journey; both variants need a real holder.
-- HOME-6: `TestE2eUserHome6` in `user_home_restore_test.go`. Shipping export/import now exist: swap the fixture driver for Storage.Export/Import and `ur storage export|import`. The island variant needs the island fixture.
+- HOME-6: `TestE2eUserHome6` in `user_home_restore_test.go`. The export ships: swap the fixture driver for Storage.Export and `ur storage export`. Import checks an export and then refuses (2026-12-23), so that half keeps the fixture. The island variant needs the island fixture.
 - HOME-7: `TestE2eUserHome7` in `user_home_upgrade_test.go`. Community routes, log adoption and the migration wizard have landed (storage-migrate-routes, storage-log-adopt-server, storage-moves), so the source store can be real. Add the receipt.
 - HOME-8: `TestE2eUserHome8` in `user_home_downgrade_lifecycle_test.go`. Grace, notices and lapse mail are product (storage-grace-*, storage-mail-merge-grace landed). A missing time seam is asked for, not added to product (section 7).
 - HOME-9: `TestE2eUserHome9` in `user_home_test.go`. All four mail tracks are drafted and in flight (lanes 20/33); storage-mail-receiver and storage-mail-remote have landed. Write it on the real receiver once they land. Waits also on: storage-mail-outbox (draft waits while receiver off; drafted, waiting); storage-mail-paired-wake (waiting).
@@ -23213,7 +23279,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [MODEL-7](#model-7) Sign in to ChatGPT once, use it everywhere | P0 | waits: product (written) | exists: plan policy line and disclosures; fakes exist: FakePlanIssuer, FakePlanApi | World, sdk fixture | PLAN-M12-03/-04 plan record and renewal (track plan-m12-03); PLAN-M12-05 ChatGPT sign-in, PLAN-M12-07 ending a login (plan-m12-05); PLAN-M12-08/-09 plan models and calls, PLAN-M12-10 plan limit …; 2 more below |
 | [MODEL-8](#model-8) Sign in to Grok, told whose page it is | P1 | waits: product (written) | fakes exist: FakePlanIssuer, FakePlanApi | World, sdk fixture | PLAN-M12-03/-04 (plan-m12-03), PLAN-M12-06 Grok sign-in (plan-m12-05) …; owner: xAI test account and Grok Build's client id … |
 | [MODEL-9](#model-9) Choose where my model calls leave | P0 | waits: product (written) | exists: models.egress choices and policy; ur models set --egress | World, sdk fixture, FakeInferenceProvider, FakePlanApi | PLAN-M12-12 dialer (plan-m12-12) and PLAN-M12-13 named exit; PLAN-M12-16 sdk ModelEgresses/Plans (plan-m12-15); PLAN-M12-19 the recorded exit (plan-m12-18) |
-| [MODEL-10](#model-10) The bench decides, and says how sure | P1 | waits: product | exists: bench scoring, paired rule and fixture runner; exists: signed harness_mode in the policy and per-run mode | the bench's runner in a test mode, scripted models … | AMPLIFIERS-HANDOFF items 1-2, 10 (catalog settings and figures), 13 (packs); owner: the bench's private fixture repository |
+| [MODEL-10](#model-10) The bench decides, and says how sure | P1 | waits: product | exists: bench scoring, paired rule and fixture runner; exists: signed harness_mode in the policy and per-run mode | the bench's runner in a test mode, scripted models … | AMPLIFIERS-HANDOFF items 1-2, 10 (catalog settings and figures), 13 (packs); the bench's fixtures, still to be written, under `bench/` ([owner decision 1137](DESIGN.md#od-1137)) |
 
 - MODEL-1: `TestE2eUserModel1` in `user_model_local_test.go`. Written and scheduled (fake-engine) with its qualification receipt. Keep it green; no product gap found.
 - MODEL-2: `TestE2eUserModel2` in `user_model_terminal_test.go`. Stack leg written and scheduled (fake-engine). Only the GPU live leg is open.

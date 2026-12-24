@@ -139,6 +139,43 @@ func TestTwoDaemonsOneLock(t *testing.T) {
 	second.shutdown()
 }
 
+// A daemon whose caller holds the lock past Run leaves it held until the caller gives it back.
+func TestDaemonHoldLockOutlastsRun(t *testing.T) {
+	directory := shortTestDirectory(t)
+	settings := func() *DaemonSettings {
+		return &DaemonSettings{
+			Instance:       "default",
+			StateDirectory: filepath.Join(directory, "state"),
+			SocketPath:     filepath.Join(directory, "run", "a.sock"),
+			Local:          DefaultSidecarSettings().LocalSettings,
+			Version:        testDaemonVersion,
+			HoldLock:       true,
+		}
+	}
+	first, err := NewDaemon(context.Background(), settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan error, 1)
+	go func() { ran <- first.Run() }()
+	first.Close()
+	if err := <-ran; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewDaemon(context.Background(), settings()); !errors.Is(err, ErrDaemonRunning) {
+		t.Fatalf("a second daemon while the first still closes: %v", err)
+	}
+	first.ReleaseLock()
+	first.ReleaseLock()
+	second, err := NewDaemon(context.Background(), settings())
+	if err != nil {
+		t.Fatalf("after the first gave the lock back: %v", err)
+	}
+	second.Close()
+	second.shutdown()
+	second.ReleaseLock()
+}
+
 // A ur of another version is refused with the daemon's version, so a just-upgraded ur restarts the daemon rather
 // than relaying through it.
 func TestVersionSkewRefused(t *testing.T) {

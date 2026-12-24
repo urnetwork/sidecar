@@ -112,8 +112,8 @@ func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id,
 // first.
 func (self *Sidecar) awaitRunLoop(ctx context.Context, number uint64) bool {
 	for {
-		reconciled, changed := self.reconciledWakes.Get()
-		if number <= reconciled {
+		pass, changed := self.passes.Get()
+		if number <= pass.wakeCount {
 			return true
 		}
 		select {

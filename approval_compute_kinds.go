@@ -625,16 +625,16 @@ func approvalComputeCalendarCheck(action *protocol.CanonicalAction, settings *Ca
 		return fmt.Errorf("%w: %d calendar events", ErrCanonicalActionInvalid, len(events))
 	}
 	for i, event := range events {
-		operation := event.GetOperation()
+		number, operation := i+1, event.GetOperation()
 		switch {
 		case operation < approvalComputeEventOperationAdd || approvalComputeEventOperationRemove < operation:
-			return fmt.Errorf("%w: event %d's operation %d", ErrCanonicalActionInvalid, i, operation)
+			return fmt.Errorf("%w: event %d's operation %d", ErrCanonicalActionInvalid, number, operation)
 		case event.GetUid() == "":
-			return fmt.Errorf("%w: event %d names no uid", ErrCanonicalActionInvalid, i)
+			return fmt.Errorf("%w: event %d names no uid", ErrCanonicalActionInvalid, number)
 		case (operation == approvalComputeEventOperationAdd) != (event.GetExpected() == ""):
-			return fmt.Errorf("%w: event %d's expected revision on operation %d", ErrCanonicalActionInvalid, i, operation)
+			return fmt.Errorf("%w: event %d's expected revision on operation %d", ErrCanonicalActionInvalid, number, operation)
 		case (operation == approvalComputeEventOperationChange) != (event.GetBefore() != nil):
-			return fmt.Errorf("%w: event %d's prior values on operation %d", ErrCanonicalActionInvalid, i, operation)
+			return fmt.Errorf("%w: event %d's prior values on operation %d", ErrCanonicalActionInvalid, number, operation)
 		}
 		lists := [][]string{event.GetReminders(), event.GetAttendees(), event.GetMails()}
 		if before := event.GetBefore(); before != nil {
@@ -642,7 +642,7 @@ func approvalComputeCalendarCheck(action *protocol.CanonicalAction, settings *Ca
 		}
 		for _, list := range lists {
 			if slices.Contains(list, "") {
-				return fmt.Errorf("%w: event %d holds an empty entry", ErrCanonicalActionInvalid, i)
+				return fmt.Errorf("%w: event %d holds an empty entry", ErrCanonicalActionInvalid, number)
 			}
 		}
 	}

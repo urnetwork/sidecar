@@ -55,9 +55,9 @@ func TestRecordAuthPublishedLogRightsAtTheirOwnPin(t *testing.T) {
 	if err != nil || !historical.Writes(world.VaultId, world.Revoked) || auth.Writes(world.VaultId, world.Revoked) {
 		t.Fatalf("historical membership: %v", err)
 	}
-	ended, ok := auth.RightEnded(world.VaultId, world.Revoked, world.VaultAt)
-	if !ok || ended != world.net.statesAt[world.RevokedAt].TimeMs() {
-		t.Fatalf("wrong right-end time %d, %v", ended, ok)
+	ended, ok, err := auth.RightEnded(world.VaultId, world.Revoked, world.VaultAt)
+	if err != nil || !ok || ended != world.net.statesAt[world.RevokedAt].TimeMs() {
+		t.Fatalf("wrong right-end time %d, %v, %v", ended, ok, err)
 	}
 	if !bytes.Equal(auth.IdentityKey(world.Revoked), historical.IdentityKey(world.Revoked)) {
 		t.Fatal("revocation discarded the historical signer")
@@ -68,11 +68,32 @@ func TestRecordAuthPublishedLogRightsAtTheirOwnPin(t *testing.T) {
 	if _, err := auth.AtPosition(world.Tip() + 1); !errors.Is(err, ErrRecordAuthAhead) {
 		t.Fatalf("ahead pin: %v", err)
 	}
+	if _, ended, err := auth.RightEnded(world.VaultId, world.MemberDevice, world.VaultAt); err != nil || ended {
+		t.Fatalf("a standing writer's right: %v, %v", ended, err)
+	}
 	// A later compromise reaches signed entries from before the original lost revocation.
 	revoke := &bridge.SidecarRevoke{Header: world.net.header(), SidecarId: world.Revoked.Bytes(),
 		Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, SinceN: world.VaultAt}
 	world.net.mustPost(member, bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke)
 	if since, ok := NewRecordAuthView(world.net.log.State()).CompromisedSince(world.Revoked); !ok || since != world.VaultAt {
 		t.Fatalf("later compromise did not reach its original pin: %d, %v", since, ok)
+	}
+}
+
+// Past what the log retains the state answers neither that a writer's right ended nor that it held.
+func TestRecordAuthRightEndedAnswersNothingPastRetention(t *testing.T) {
+	world := NewDirectoryAuthTestNetwork(t)
+	world.FoldPastRetention(t)
+	auth := NewRecordAuthView(world.net.log.State())
+	if _, err := auth.At(world.PinAt(world.VaultAt)); !errors.Is(err, ErrRecordAuthNotRetained) {
+		t.Fatalf("a pin before retention: %v", err)
+	}
+	for _, sidecarId := range []Id{world.MemberDevice, world.Revoked} {
+		if endMillis, ended, err := auth.RightEnded(world.VaultId, sidecarId, world.VaultAt); ended || endMillis != 0 || !errors.Is(err, ErrRecordAuthNotRetained) {
+			t.Fatalf("an interval before retention: %d, %v, %v", endMillis, ended, err)
+		}
+	}
+	if !auth.Writes(world.VaultId, world.MemberDevice) {
+		t.Fatal("the member's device no longer writes its vault")
 	}
 }

@@ -46,8 +46,8 @@ type Sidecar struct {
 	// Raised for each change the run loop must look at that the instance's state does not show: an
 	// enrollment, a generation's end, a component added or removed, a close.
 	wakes *MonitorValue[uint64]
-	// the wake the run loop's last finished pass began at
-	reconciledWakes *MonitorValue[uint64]
+	// What the run loop's last pass acted on (WaitSettled).
+	passes *MonitorValue[sidecarPass]
 	// The number of the generation running, 0 when none: what a caller waits on for a generation to have
 	// ended and been joined.
 	runningGenerationNumber *MonitorValue[int64]
@@ -586,6 +586,9 @@ const (
 	SidecarRecordAlarmBadEntry SidecarRecordAlarm = "bad_entry"
 	// A receipt-only depositor's entry of another kind (section 5.4's class step).
 	SidecarRecordAlarmDepositorKind SidecarRecordAlarm = "depositor_kind"
+	// A depositor's deposits stand, nothing of them lost: this device no longer holds the state they were made at, so
+	// it cannot say whether they were allowed (section 5.4's right step).
+	SidecarRecordAlarmDepositUnjudged SidecarRecordAlarm = "deposit_unjudged"
 	// A BASE or ERASE taking an entry before keep_days, or a class 7 entry.
 	SidecarRecordAlarmEarlyRemoval SidecarRecordAlarm = "early_removal"
 	SidecarRecordAlarmPathRule     SidecarRecordAlarm = "path_rule"

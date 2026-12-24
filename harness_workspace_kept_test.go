@@ -87,7 +87,7 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 	if err := reopened.Unlock(nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.ConfirmNewNetworkDevice(testNetworkId); err != nil {
+	if err := reopened.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err != nil {
 		t.Fatal(err)
 	}
 	starts.nextIn(reopened, otherTestNetworkId)
@@ -108,34 +108,6 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 	starts.nextIn(reopened, testNetworkId)
 	if starts.holdsItsCommit(unsaved); starts.stands(saved) {
 		t.Error("a folder with nothing unsaved stayed after the start over")
-	}
-}
-
-// The whole installation's keys are lost and the person confirms it as a new device: what its agents hadn't saved is
-// still told to be theirs, and stays.
-func TestHarnessNewDeviceKeepsUnsavedWork(t *testing.T) {
-	instance, backend, keyStore := enrolledInstance(t)
-	starts := newTestHarnessStartsOn(t, instance, testNetworkId)
-	owner := starts.device.workspaceOwners().owner
-	unsaved, saved := starts.unsaved(owner), starts.leftover(owner)
-	instance.Close()
-	keyStore.lose()
-	reopened := newInstanceOn(t, backend, keyStore)
-	requireError(t, reopened.Unlock(nil), ErrSidecarKeystoreLost)
-	if err := reopened.ConfirmNewDevice(); err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	enrollTestNetwork(t, reopened, otherTestNetworkId)
-	owners := (&Sidecar{instance: reopened, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners()
-	if owners.owner.Instance == owner.Instance || !owners.former[owner.Instance] {
-		t.Fatalf("the installation is %+v, and was %+v", owners, owner)
-	}
-	starts.nextIn(reopened, otherTestNetworkId)
-	if starts.holdsItsCommit(unsaved); starts.stands(saved) {
-		t.Error("a folder with nothing unsaved stayed")
 	}
 }
 

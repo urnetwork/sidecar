@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // Where a network's stores are (DESIGN-COMPUTE §52.2) and when they are packed and pruned, on the legs whose instance has
-// a disk; git_store_directory_none.go answers the others.
+// a disk; evs_git_directory_none.go answers the others.
 
 package sidecar
 

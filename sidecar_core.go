@@ -130,13 +130,13 @@ func (self *Sidecar) run() {
 	// D-TRUST-3's alarm runs at the start and each SyncRefetchInterval after
 	hostStoreScan := self.clock.After(0)
 	for {
-		wakeNumber, wakeChanged := self.wakes.Get()
+		wakeCount, wakeChanged := self.wakes.Get()
 		instanceState, instanceChanged := self.instance.State()
 		if self.ctx.Err() != nil {
 			return
 		}
 		self.reconcile(instanceState)
-		self.reconciledWakes.Set(wakeNumber)
+		self.passes.Set(sidecarPass{wakeCount: wakeCount, instanceState: instanceState})
 		select {
 		case <-self.ctx.Done():
 			return
@@ -147,6 +147,33 @@ func (self *Sidecar) run() {
 				self.alarmHostCredentialStores()
 			}
 			hostStoreScan = self.clock.After(self.settings.ProtocolSettings.SyncRefetchInterval)
+		}
+	}
+}
+
+// One pass of the run loop: the wakes and the instance's state it acted on.
+type sidecarPass struct {
+	wakeCount     uint64
+	instanceState SidecarInstanceState
+}
+
+// Waits until the run loop has acted on everything it was told and on the instance as it is now. A Sidecar starts
+// Locked, and an enrolled one of an opened instance passes through Unenrolled on its way to Offline, so a host that
+// answers for it before this shows states that were never the person's.
+func (self *Sidecar) WaitSettled(ctx context.Context) error {
+	for {
+		pass, passed := self.passes.Get()
+		instanceState, instanceChanged := self.instance.State()
+		if pass == (sidecarPass{wakeCount: self.wakes.Value(), instanceState: instanceState}) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.done:
+			return ErrSidecarClosed
+		case <-passed:
+		case <-instanceChanged:
 		}
 	}
 }

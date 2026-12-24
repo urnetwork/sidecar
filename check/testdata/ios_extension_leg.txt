@@ -93,7 +93,6 @@ bridge_statement_rules.go
 clock.go
 clock_at.go
 codec_envelope.go
-compute_config_names_none.go
 config_admit.go
 config_agent_plan.go
 config_apply.go
@@ -118,11 +117,13 @@ config_keys.go
 config_leaves.go
 config_member_remove.go
 config_names.go
+config_names_none.go
 config_presence.go
 config_projection_local_extents.go
 config_projection_values.go
 config_read_only.go
 config_records.go
+config_records_in_force.go
 config_recovery.go
 config_recovery_veto.go
 config_replay.go
@@ -282,6 +283,7 @@ keys_root.go
 keys_unlock.go
 log.go
 log_connect.go
+mail_vault_gate.go
 mls_ciphersuite.go
 mls_codec.go
 mls_commit.go

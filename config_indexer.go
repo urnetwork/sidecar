@@ -16,10 +16,10 @@
 // D-TEAM-35), whose bit-5 admission the designation then retires (acl_state.go); a designation of a paired device for
 // anything but the store, its retirement aside, is refused, since a bit-5 admission is for reach alone (§7.9's pair
 // row). The apply copies it into IndexerRow.store, ConfigIndexer.Store carries it and StoreIndexer answers the earliest
-// that stands. It is honored only on Community ("ignored on Pro and Team"): the readers that act on it, a Community
-// store's, read the tier themselves. Under the enclaves feature a designation by enclave_id never carries it: that
-// form's bit-4 check, on the incarnation the designation follows (D-TEAM-35, D-ENC-19), is not built, so it is refused
-// (the closed direction).
+// that stands. It is honored only where the network keeps its own storage, on Community and on Pro without a compute
+// plan ("ignored on a hosted store"): the readers that act on it, a local store's, read the tier themselves. Under the
+// enclaves feature a designation by enclave_id never carries it: that form's bit-4 check, on the incarnation the
+// designation follows (D-TEAM-35, D-ENC-19), is not built, so it is refused (the closed direction).
 //
 // A designation grants no key, grant or read: it names who runs a service within what it already reads. api sees its
 // signer, subject, scope, retire and store; services is sealed to the config's current generation (IndexerServices,
@@ -618,7 +618,7 @@ var ErrIndexerStoreRefused = errors.New("store designation refused")
 // The refusal reasons, which storage.designate's refusal carries as its message.
 const (
 	indexerStoreRefusedScope    = "a store indexer is designated at network scope alone"
-	indexerStoreRefusedTier     = "Pro and Team keep the hosted store: a store indexer is Community's"
+	indexerStoreRefusedTier     = "a store indexer is for networks that keep their own storage"
 	indexerStoreRefusedTierOpen = "the network's tier is not known yet"
 	indexerStoreRefusedAppHost  = "an app or browser holds only its island, never the network store"
 	indexerStoreRefusedOwner    = "a store designation needs an Owner's device"
@@ -777,11 +777,11 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 // (designation.ConfigKey, else the installed config keys); search is refused on an app host, an indexer being an
 // always-on `ur daemon` (owner decisions 150, 197).
 //
-// A store designation is Community's (owner decision 816) and an Owner's act: on Pro and Team, with the tier not known
-// yet, on an app's or a browser's role naming itself, and wherever CheckStoreDesignation refuses, nothing is signed
-// and the answer wraps ErrIndexerStoreRefused. A re-designation of the store indexer at network scope that drops
-// store keeps it: the store moves or goes only by a migration, which signs the new and old designations itself
-// (storage-moves).
+// A store designation is for a network that keeps its own storage, Community's or Pro's without a compute plan (owner
+// decision 816; CO-125), and an Owner's act: on a compute plan or a Team, with the tier not known yet, on an app's or a
+// browser's role naming itself, and wherever CheckStoreDesignation refuses, nothing is signed and the answer wraps
+// ErrIndexerStoreRefused. A re-designation of the store indexer at network scope that drops store keeps it: the store
+// moves or goes only by a migration, which signs the new and old designations itself (storage-moves).
 func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *IndexerDesignation, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if designation == nil {
 		return errors.New("no designation")
