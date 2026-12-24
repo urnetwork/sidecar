@@ -61,14 +61,21 @@ const (
 
 // Lead both the request summary and the approver's local rendering with the same signed reader set.
 func supportReaderNotice(readers uint32) string {
+	if note := supportReaderNote(readers); note != nil {
+		return note.Text
+	}
+	return ""
+}
+
+// That notice by its id, nil for readers it does not name.
+func supportReaderNote(readers uint32) *ApprovalNote {
 	switch readers {
 	case supportReaderPerson:
-		return "A person on URnetwork's support team will read this message."
+		return approvalNoteSaying(ApprovalNoteSupportReadersPerson, "A person on URnetwork's support team will read this message.")
 	case supportReaderTriage:
-		return "A person on URnetwork's support team, the AI agent and its model's provider will read this message."
-	default:
-		return ""
+		return approvalNoteSaying(ApprovalNoteSupportReadersTriage, "A person on URnetwork's support team, the AI agent and its model's provider will read this message.")
 	}
+	return nil
 }
 
 // The protobuf reader coalesces duplicate message fields and accepts an explicit zero. A floor proof must occupy
