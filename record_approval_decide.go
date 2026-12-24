@@ -129,6 +129,9 @@ type SidecarRequestItem struct {
 	Channel protocol.ApprovalChannel
 	// approve and deny where this device may answer, empty where it may not.
 	Decisions []string
+	// This device's person answered it and the answer has not gone out yet (RecordPendingApproval.AnswerUnsent): it is
+	// listed so that the person sees that, and takes no other decision.
+	AnswerUnsent bool
 	// The rule that governs the action counts no approval on Channel, so Decide signs none here; a denial counts. Read
 	// on a daemon's host alone, as Elsewhere is.
 	Uncounted bool
@@ -510,7 +513,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			items = append(items, item)
 			continue
 		}
-		item.ApprovalId = waiting.Request.ApprovalId()
+		item.ApprovalId, item.AnswerUnsent = waiting.Request.ApprovalId(), waiting.AnswerUnsent
 		render, calendar, detailErr := self.render(ctx, waiting.Request)
 		nameErr := self.readListenName(waiting.Request)
 		item.Render = render
@@ -533,6 +536,9 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			if item.ReviewBinding == "" {
 				item.Decisions = []string{}
 			}
+		}
+		if item.AnswerUnsent {
+			item.Decisions = []string{}
 		}
 		items = append(items, item)
 	}
@@ -583,6 +589,9 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	if expected := decision.pageEntry; expected != nil && (waiting.LogId != expected.LogId || waiting.EntryId != expected.EntryId) {
 		return ErrSidecarApprovalUnknown
+	}
+	if waiting.AnswerUnsent {
+		return ErrSidecarApprovalAnswered
 	}
 	request := waiting.Request
 	channel, decisions := approverChannel(self.host, request, identity, own)

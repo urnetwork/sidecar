@@ -54,6 +54,9 @@ const (
 var (
 	// No open item has that id, or it was decided.
 	ErrSidecarApprovalUnknown = errors.New("no such approval is pending")
+	// This device's person answered it, and the answer is signed and kept, not yet with whoever asked (RECORD.md section
+	// 5.3): the first answer stands, so no second is signed.
+	ErrSidecarApprovalAnswered = errors.New("this device answered the request already, and the answer goes out once the network takes it")
 	// The decision is not one the item's kind takes.
 	ErrSidecarApprovalDecision = errors.New("the item does not take that decision")
 	// This device may not sign it: read_only, ephemeral or tagged, not consented for the member, or not an AdminSet

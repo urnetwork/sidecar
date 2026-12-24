@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -169,6 +170,62 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	}
 	if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
 		t.Errorf("still pending after its decision: %d, %v", len(pending), err)
+	}
+}
+
+// A person answers while evs takes no push of the vault but still serves its reads: the request stays listed and says that
+// the answer has not gone out, also after a restart, while another request says nothing. Once the answer is in, the
+// request is gone.
+func TestRecordApprovalsSayAnAnswerHasNotGoneOut(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester := world.device(true)
+	approver := world.device(true)
+	requesterRecord := requester.open()
+	approverRecord := approver.open()
+	answered := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set app.example", nil))
+	open := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.8").Bytes, "set app.example", nil))
+	for _, request := range []*sidecar.StoredApprovalRequest{answered, open} {
+		if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// the approvals listed, each with whether its answer waits
+	listed := func(record *sidecar.SidecarRecord) map[sidecar.Id]bool {
+		t.Helper()
+		pending, err := record.Approvals().Pending(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		unsent := map[sidecar.Id]bool{}
+		for _, item := range pending {
+			unsent[item.Request.ApprovalId()] = item.AnswerUnsent
+		}
+		return unsent
+	}
+	if got := listed(approverRecord); !maps.Equal(got, map[sidecar.Id]bool{answered.ApprovalId(): false, open.ApprovalId(): false}) {
+		t.Fatalf("before any answer: %v", got)
+	}
+	approver.tap.setRepoRefused(world.vaultId, true)
+	if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(answered), nil); err != nil {
+		t.Fatal(err)
+	}
+	waits := map[sidecar.Id]bool{answered.ApprovalId(): true, open.ApprovalId(): false}
+	if got := listed(approverRecord); !maps.Equal(got, waits) {
+		t.Errorf("while the answer waits: %v", got)
+	}
+	approverRecord = approver.cold()
+	if got := listed(approverRecord); !maps.Equal(got, waits) {
+		t.Errorf("while the answer waits, after a restart: %v", got)
+	}
+	approver.tap.setRepoRefused(world.vaultId, false)
+	if err := approverRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(approverRecord); !maps.Equal(got, map[sidecar.Id]bool{open.ApprovalId(): false}) {
+		t.Errorf("once the answer is in: %v", got)
 	}
 }
 

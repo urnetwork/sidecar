@@ -98,6 +98,9 @@ type RecordPendingApproval struct {
 	Flagged bool
 	// The requesting writer.
 	WriterSidecarId Id
+	// This device's person answered the request, and evs does not hold the answer yet: it is kept and goes again on its
+	// own (RECORD.md section 5.3's retry row), and whoever asked hears of it then.
+	AnswerUnsent bool
 }
 
 // The route of this device's approval-family entries: its author's vault, and whether it deposits there.
@@ -452,10 +455,12 @@ func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingAppro
 		return nil, err
 	}
 	pending := []*RecordPendingApproval{}
+	// read before the logs, so an answer that lands between is in one of the two
+	unsent := self.writer.unsentAnswers()
 	// the bytes of every request the logs before hold, waiting or not
 	held := map[string]bool{}
 	for _, logId := range logIds {
-		logPending, err := self.pendingIn(ctx, logId, held)
+		logPending, err := self.pendingIn(ctx, logId, held, unsent)
 		if err != nil {
 			return nil, err
 		}
@@ -464,8 +469,9 @@ func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingAppro
 	return pending, nil
 }
 
-// Pending's requests in one log, without those held has from the logs before it, and adds the log's own to held.
-func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[string]bool) ([]*RecordPendingApproval, error) {
+// Pending's requests in one log, without those held has from the logs before it, and adds the log's own to held. unsent
+// names the approvals answered here whose answer waits.
+func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[string]bool, unsent map[Id]bool) ([]*RecordPendingApproval, error) {
 	if err := self.reader.Sync(ctx, logId); err != nil {
 		return nil, err
 	}
@@ -514,6 +520,7 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[s
 			continue
 		} else {
 			item.Request = request
+			item.AnswerUnsent = unsent[request.ApprovalId()]
 			if first == nil {
 				approvalIdItems[request.ApprovalId()] = item
 			}
@@ -531,9 +538,14 @@ func recordAnswerApprovalId(entry *RecordReadEntry) (Id, bool) {
 	if entry.Body == nil {
 		return Id{}, false
 	}
-	switch entry.Kind() {
+	return recordAnswerApprovalIdOf(entry.Kind(), entry.Body)
+}
+
+// recordAnswerApprovalId of an entry's kind and stored body.
+func recordAnswerApprovalIdOf(kind RecordKind, body []byte) (Id, bool) {
+	switch kind {
 	case RecordKindApprovalDecision:
-		decision, err := ParseStoredApprovalDecision(entry.Body)
+		decision, err := ParseStoredApprovalDecision(body)
 		if err != nil {
 			return Id{}, false
 		}
@@ -541,7 +553,7 @@ func recordAnswerApprovalId(entry *RecordReadEntry) (Id, bool) {
 	case RecordKindApprovalCancel:
 		signed := &bridge.Signed{}
 		cancel := &protocol.ApprovalCancel{}
-		if proto.Unmarshal(entry.Body, signed) != nil || proto.Unmarshal(signed.GetBody(), cancel) != nil || len(cancel.GetApprovalId()) != recordIdByteCount {
+		if proto.Unmarshal(body, signed) != nil || proto.Unmarshal(signed.GetBody(), cancel) != nil || len(cancel.GetApprovalId()) != recordIdByteCount {
 			return Id{}, false
 		}
 		return recordIdOf(cancel.GetApprovalId()), true

@@ -184,7 +184,9 @@ func urPrintRequests(cli *urCli, items []*urRequestItem) {
 			kind += ", template"
 		}
 		answers := strings.Join(item.Decisions, "|")
-		if answers == "" {
+		if item.AnswerUnsent {
+			answers = "answered here, not sent yet"
+		} else if answers == "" {
 			answers = "not this device's to decide"
 		}
 		cli.printf("%s  request %s  %s\n", item.ApprovalId, kind, answers)
@@ -227,6 +229,9 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		events = &selected
 	}
 	if !slices.Contains(item.Decisions, decision) {
+		if item.AnswerUnsent {
+			return sidecar.ErrSidecarApprovalAnswered
+		}
 		if len(item.Decisions) == 0 {
 			return errors.New("this request is not this device's to decide")
 		}

@@ -62,6 +62,8 @@ type DaemonRequestItem struct {
 	// device or presence, empty where this device signs none
 	Channel   string   `json:"channel,omitempty"`
 	Decisions []string `json:"decisions"`
+	// The person answered it here, and the answer has not gone out yet (SidecarRequestItem.AnswerUnsent)
+	AnswerUnsent bool `json:"answer_unsent,omitempty"`
 	// The network's rules count no approval from this device, which signs a denial alone
 	Uncounted bool `json:"uncounted,omitempty"`
 	// The member's other devices whose approval counts, by name
@@ -180,6 +182,8 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 						Decisions: item.Decisions,
 						Uncounted: item.Uncounted,
 						Elsewhere: item.Elsewhere,
+
+						AnswerUnsent: item.AnswerUnsent,
 					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId
