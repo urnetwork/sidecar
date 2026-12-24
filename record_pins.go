@@ -37,6 +37,11 @@ type recordReadChain struct {
 	forkedLeafs map[[sha256.Size]byte]bool
 	// the prev of each held entry whose seq - 1 is not held yet, by that seq: the leaf which must arrive there
 	awaitedLeafs map[uint64][sha256.Size]byte
+	// the prev of each forked entry whose seq - 1 was not held, by that seq
+	forkedPrevLeafs map[uint64][sha256.Size]byte
+	// the lowest seq the writer signed two entries for, each read or named by the prev of one read, 0 for none: the same
+	// whatever order they are read in, though which of the two is held depends on it
+	forkedSeq uint64
 	// the highest seq every seq below which, from 1, is held unforked
 	head uint64
 	// the highest seq held, and how many were held when it was found: seqs are only added
@@ -62,11 +67,16 @@ type recordChainVerdict struct {
 // Adds an entry at seq with prev and leaf, which is not a copy of one held.
 func (self *recordReadChain) add(seq uint64, prev [sha256.Size]byte, leaf [sha256.Size]byte) *recordChainVerdict {
 	verdict := &recordChainVerdict{}
+	self.noteSigned(seq, leaf)
+	if 1 < seq {
+		self.noteSigned(seq-1, prev)
+	}
 	if held, ok := self.seqLeafs[seq]; ok && held != leaf {
 		verdict.forked = true
 	}
 	if seq == 1 && prev != ([sha256.Size]byte{}) {
 		verdict.forked = true
+		self.forkedSeq = 1
 	}
 	if below, ok := self.seqLeafs[seq-1]; ok && 1 < seq && below != prev {
 		verdict.forked = true
@@ -79,6 +89,12 @@ func (self *recordReadChain) add(seq uint64, prev [sha256.Size]byte, leaf [sha25
 	}
 	if verdict.forked {
 		self.forkedLeafs[leaf] = true
+		if _, ok := self.seqLeafs[seq-1]; !ok && 1 < seq {
+			if self.forkedPrevLeafs == nil {
+				self.forkedPrevLeafs = map[uint64][sha256.Size]byte{}
+			}
+			self.forkedPrevLeafs[seq-1] = prev
+		}
 		return verdict
 	}
 	highestSeq := max(self.highest(), seq)
@@ -99,6 +115,26 @@ func (self *recordReadChain) add(seq uint64, prev [sha256.Size]byte, leaf [sha25
 	}
 	verdict.gap = self.head < self.highest()
 	return verdict
+}
+
+// Notes that the writer signed leaf for seq, as an entry read there or as the prev of one above it. Only a seq below the
+// lowest fork can still move it.
+func (self *recordReadChain) noteSigned(seq uint64, leaf [sha256.Size]byte) {
+	if self.forksUpTo(seq) {
+		return
+	}
+	for _, leafs := range []map[uint64][sha256.Size]byte{self.seqLeafs, self.awaitedLeafs, self.forkedPrevLeafs} {
+		if known, ok := leafs[seq]; ok && known != leaf {
+			self.forkedSeq = seq
+			return
+		}
+	}
+}
+
+// Whether the writer signed two entries for seq or for one below it. An entry shown forked is not in seqLeafs, so
+// whoever lets a write rest on the chain asks this, and never works it out from the leaves held.
+func (self *recordReadChain) forksUpTo(seq uint64) bool {
+	return self.forkedSeq != 0 && self.forkedSeq <= seq
 }
 
 // The highest seq held.
