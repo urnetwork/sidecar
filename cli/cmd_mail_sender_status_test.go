@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -69,5 +70,38 @@ func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
 		if strings.HasPrefix(line, "sender:") {
 			t.Errorf("a reply with no sender part printed %q", line)
 		}
+	}
+}
+
+// Where the trash is not emptied, ur mail status says since when, why and what to do, and how many messages could not be
+// erased whole; a trash that is emptied has no line.
+func TestUrMailStatusTellsATrashThatIsNotEmptied(t *testing.T) {
+	since := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	lines := func(trash *sidecar.MailTrashStatus) []string {
+		return slices.DeleteFunc(formatUrMailStatus(urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Trash: trash}), ""), func(line string) bool {
+			return !strings.HasPrefix(line, "trash:")
+		})
+	}
+	if told := lines(nil); len(told) != 0 {
+		t.Errorf("a trash that is emptied: %q", told)
+	}
+	start := "trash:      not emptied since " + urMailTime(uint64(since.UnixMilli())) + ": "
+	seen := map[string]bool{}
+	for _, left := range []string{
+		sidecar.MailTrashLeftClock, sidecar.MailTrashLeftOffline, sidecar.MailTrashLeftBusy, sidecar.MailTrashLeftQueued,
+		sidecar.MailTrashLeftUnreadable, sidecar.MailTrashLeftFailed,
+	} {
+		told := lines(&sidecar.MailTrashStatus{Left: left, SinceTime: since})
+		if len(told) != 1 || !strings.HasPrefix(told[0], start) || seen[told[0]] {
+			t.Errorf("%s: %q", left, told)
+			continue
+		}
+		seen[told[0]] = true
+	}
+	if told := lines(&sidecar.MailTrashStatus{UnerasedCount: 1}); !slices.Equal(told, []string{"trash:      1 deleted message couldn't be erased completely. It is tried again every day"}) {
+		t.Errorf("one message left: %q", told)
+	}
+	if told := lines(&sidecar.MailTrashStatus{Left: sidecar.MailTrashLeftClock, SinceTime: since, UnerasedCount: 3}); len(told) != 2 || !strings.Contains(told[1], "3 deleted messages") {
+		t.Errorf("a clock ahead and three messages left: %q", told)
 	}
 }

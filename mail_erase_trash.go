@@ -23,9 +23,10 @@
 //	whose    only a message this repo's i/ lists. A group message a member trashed is flagged in the member's own
 //	         mailbox (mail_flags.go) and its body is the group repo's: it goes when the group's admins erase it there,
 //	         and until then it stands in that member's Trash, holding back nothing
-//	one bad  a message no ERASE of slot keys can destroy is passed over, and a month whose segments do not read is left,
-//	         each for the next shred, and neither holds back another message or month. Nor does an erasure with a part
-//	         that evs doesn't show (MailErasure.Unreached), which stays open for the next Resume
+//	one bad  a message no ERASE of slot keys can destroy is passed over, and a month whose segments do not read, or with
+//	         a change in this device's queue, is left, each for the next shred, and neither holds back another message or
+//	         month. Nor does an erasure that ends short with no time to try again (MailErasure.holdsUp), which stays open
+//	         for the next Resume
 //	holds    a preservation hold blocks none of it (owner decision 133): the keys go as ever, evs keeping only the
 //	         ciphertext the hold covers, and nothing here can tell one stands (owner decision 184)
 //	clock    our server's time says what is 30 days old, and an ERASE, which this device's clock dates, goes only while
@@ -55,6 +56,9 @@ import (
 // This device's clock is ahead of our server's, or our server has not told the time since the app started, so nothing in
 // trash can be said to have stood its days.
 var ErrMailTrashClockUnsure = errors.New("this device's clock is not confirmed by the server")
+
+// ErrMailTrashClockUnsure where our server was heard and this device's clock is ahead of it.
+var errMailTrashClockAhead = fmt.Errorf("%w: it is ahead", ErrMailTrashClockUnsure)
 
 // This device has not heard since the app started whether our servers hold the network's storage or its own devices do,
 // so it is not known whose clock dated what is in trash.
@@ -147,7 +151,7 @@ func (self *MailEraser) trashNow() (time.Time, error) {
 	// the wall readings alone, which are what setting the clock moves
 	serverTime = serverTime.Round(0)
 	if ahead := self.clock.Now().Round(0).Sub(serverTime); self.settings.TrashClockMaxAhead < ahead {
-		return time.Time{}, fmt.Errorf("%w: it is %s ahead", ErrMailTrashClockUnsure, ahead.Round(time.Second))
+		return time.Time{}, fmt.Errorf("%w by %s", errMailTrashClockAhead, ahead.Round(time.Second))
 	}
 	return serverTime, nil
 }
@@ -162,10 +166,11 @@ func (self *MailEraser) trashHosted() (bool, error) {
 	return false, ErrMailTrashStorageUnsure
 }
 
-// Whether err says a month's own segments do not read, which another try at once would not change and which says
-// nothing of the other months.
+// Whether err says a month can't be judged for now: its own segments do not read, or a change of them waits in this
+// device's queue, for a holder that may never answer again. Another try at once would not change it, and it says nothing
+// of the other months.
 func mailTrashMonthUnread(err error) bool {
-	return errors.Is(err, ErrMailSegmentInvalid) || errors.Is(err, ErrMailStoreTooLarge) || errors.Is(err, ErrEvsEntryRefused) ||
+	return errors.Is(err, ErrMailStoreQueued) || errors.Is(err, ErrMailSegmentInvalid) || errors.Is(err, ErrMailStoreTooLarge) || errors.Is(err, ErrEvsEntryRefused) ||
 		errors.Is(err, ErrEvsObjectMissing)
 }
 
