@@ -56,6 +56,8 @@ func (self *hookTestEnv) newServer() *McpServer {
 	settings := NewMcpServerSettings(sidecar.DefaultSidecarSettings(), sidecar.Version)
 	settings.Clock = self.clock
 	settings.Processes = self.table
+	// a test reads the entry as soon as the hook answers, unless it is of what follows the answer (hook_follow_test.go)
+	settings.Ingest.HookAnswersFirst = false
 	server := NewMcpServer(self.daemon, settings)
 	server.Binder().SetConfigCheck(func(ctx context.Context, harness string, cwd string) (bool, error) {
 		return false, nil
@@ -849,6 +851,26 @@ func TestRunForPidFindsHarnessRun(t *testing.T) {
 	typed := env.table.Spawn(env.terminal.Identity.Pid, "ur")
 	if runId, err := env.server.Binder().RunForPid(context.Background(), env.network, typed.Identity.Pid); err != nil || runId != nil {
 		t.Errorf("a typed command acts in %v: %v", runId, err)
+	}
+	if runId, err := env.server.Binder().RunForPid(context.Background(), env.network, 999999); !errors.Is(err, sidecar.ErrProcessUnknown) || runId != nil {
+		t.Errorf("a command whose process has ended acts in %v: %v", runId, err)
+	}
+}
+
+// A hook or a session whose process has ended has no place in the tree, whoever has its pid by then: it joins neither
+// that process's runs nor its own harness's.
+func TestCallerWhosePidWasHandedOnHasNoPlace(t *testing.T) {
+	env := newHookTestEnv(t)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+	claude.SessionStart("s1", "startup")
+	command := claude.ShellChild("ur")
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Harness: "claude", PeerPid: int64(command.Identity.Pid), PeerStartMillis: command.Identity.StartMillis}
+	if caller := env.server.binder.callerProcessOf(hello); caller.harness != claude.Process().Identity {
+		t.Fatalf("the harness's own command is under %v", caller.harness)
+	}
+	hello.PeerStartMillis -= 10
+	if caller := env.server.binder.callerProcessOf(hello); caller.harness.Known() || len(caller.ancestors) != 0 {
+		t.Errorf("a caller whose pid was handed on is under %v", caller.harness)
 	}
 }
 

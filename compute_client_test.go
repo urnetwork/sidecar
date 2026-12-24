@@ -155,20 +155,21 @@ func testComputeChargesBody(amount int64, overrun int64) string {
 
 // A spend figure's JSON.
 func testComputeFigures(amount int64, refunded int64, count int64) string {
-	return fmt.Sprintf(`{"amount_nano_usd":%d,"refunded_nano_usd":%d,"count":%d,"units":{"input_tokens":%d}}`, amount, refunded, count, count*1000)
+	return fmt.Sprintf(`{"amount_nano_usd":%d,"refunded_nano_usd":%d,"count":%d,"units":{"input_tokens":%d,"output_tokens":0,`+
+		`"cached_tokens":0,"cache_write_tokens":0,"seconds":0,"egress_bytes":0,"searches":0}}`, amount, refunded, count, count*1000)
 }
 
-// Seven days' figures, each amount.
-func testComputeSevenDays(amount int64) string {
+// The window's figures, each day's amount.
+func testComputeWindowDays(amount int64) string {
 	days := []string{}
-	for range 7 {
+	for range 30 {
 		days = append(days, testComputeFigures(amount, 0, 1))
 	}
 	return "[" + strings.Join(days, ",") + "]"
 }
 
-// The window the spend answers name: 2026-11-18 to 2026-11-24.
-const testComputeSpendDays = `["2026-11-18","2026-11-19","2026-11-20","2026-11-21","2026-11-22","2026-11-23","2026-11-24"]`
+// The window the spend answers name: 2026-10-26 to 2026-11-24.
+var testComputeSpendDays = `["` + strings.Join(testRecentComputeSpendWindow(30), `","`) + `"]`
 
 const testComputeSpendLegacyRefusal = `{"code":"bad_request","retry_after_ms":0}`
 
@@ -219,17 +220,14 @@ func newTestRecentComputeClient(t *testing.T, transport *scriptedApiTransport) (
 	return newTestComputeClient(t, host, nil), host, token
 }
 
-func TestComputeSpendRecentTypedAndOmittedWidth(t *testing.T) {
+func TestComputeSpendReadersShareOneWindow(t *testing.T) {
 	by := ComputeSpendByMember
 	recent := testRecentComputeSpendBody(t, by, 30)
-	legacy := testRecentComputeSpendBody(t, by, 7)
 	transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
 		computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
 			switch request.URL.RawQuery {
 			case "by=member&days=30":
 				return http.StatusOK, recent
-			case "by=member":
-				return http.StatusOK, legacy
 			default:
 				return http.StatusBadRequest, `{"code":"invalid_day_count"}`
 			}
@@ -241,12 +239,11 @@ func TestComputeSpendRecentTypedAndOmittedWidth(t *testing.T) {
 		t.Fatalf("explicit typed spend: %v", err)
 	}
 	view, err = client.Spend(t.Context(), by)
-	if err != nil || view == nil || view.By != by || !slices.Equal(view.Days, testRecentComputeSpendWindow(7)) {
-		t.Fatalf("omitted-width spend: %v", err)
+	if err != nil || view == nil || view.By != by || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
+		t.Fatalf("the device's own spend: %v", err)
 	}
-	if transport.requestCount() != 2 || transport.requests[0].URL.RawQuery != "by=member&days=30" ||
-		transport.requests[1].URL.RawQuery != "by=member" {
-		t.Fatal("the typed and omitted-width callers did not select their own request")
+	if transport.requestCount() != 2 {
+		t.Fatalf("%d requests for two reads", transport.requestCount())
 	}
 	for _, request := range transport.requests {
 		if request.Header.Get("Authorization") != "Bearer "+token {
@@ -319,8 +316,7 @@ func TestComputeSpendRecentWindow(t *testing.T) {
 			}
 			line := &ComputeSpendLine{Kind: ComputeChargeKindWebSearch, Total: lifetime, Days: days, Rows: []*ComputeSpendRow{row}}
 			transport := answerWith(http.StatusOK, testRecentComputeSpendBody(t, by, len(days), line))
-			client, host, token := newTestRecentComputeClient(t, transport)
-			host.api.settings.Compute.SpendDayCount = 14
+			client, _, token := newTestRecentComputeClient(t, transport)
 			view, err := testRecentComputeView(t, client, t.Context(), by)
 			if err != nil {
 				t.Fatal(err)
@@ -900,8 +896,8 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 			keep("spend", request, body)
 			return http.StatusOK, fmt.Sprintf(`{"by":"provider","days":%s,"first_charge_day":"2026-10-02","held_nano_usd":2580000000,`+
 				`"update_time_ms":1795000000000,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"provider":1,"total":%s,"days":%s}]}]}`,
-				testComputeSpendDays, testComputeFigures(9000000000, 500000000, 40), testComputeSevenDays(100000000),
-				testComputeFigures(9000000000, 500000000, 40), testComputeSevenDays(100000000))
+				testComputeSpendDays, testComputeFigures(9000000000, 500000000, 40), testComputeWindowDays(100000000),
+				testComputeFigures(9000000000, 500000000, 40), testComputeWindowDays(100000000))
 		},
 		"POST /compute/refund": func(request *http.Request, body []byte) (int, string) {
 			keep("refund", request, body)
@@ -1012,7 +1008,7 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	wantQueries := map[string]string{
 		"charges":   "cursor=page-2&limit=100",
 		"statement": "month=2026-11",
-		"spend":     "by=provider",
+		"spend":     "by=provider&days=30",
 	}
 	for route, want := range wantQueries {
 		if queries[route] != want {
@@ -1111,40 +1107,40 @@ func TestComputeClientRefusesAnswersOutOfShape(t *testing.T) {
 				_, err := client.Checkout(ctx, &ComputeCheckoutArgs{Credits: 10})
 				return err
 			}},
-		{name: "six days", route: "GET /compute/spend", answer: `{"by":"","days":["2026-11-18","2026-11-19","2026-11-20","2026-11-21","2026-11-22","2026-11-23"],"held_nano_usd":0,"update_time_ms":1,"lines":[]}`,
+		{name: "a day too few", route: "GET /compute/spend", answer: strings.Replace(testRecentComputeSpendBody(t, ComputeSpendByNone, 30), `"2026-10-26",`, "", 1),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByNone)
 				return err
 			}},
-		{name: "days out of order", route: "GET /compute/spend", answer: `{"by":"","days":["2026-11-18","2026-11-20","2026-11-19","2026-11-21","2026-11-22","2026-11-23","2026-11-24"],"held_nano_usd":0,"update_time_ms":1,"lines":[]}`,
+		{name: "days out of order", route: "GET /compute/spend", answer: strings.Replace(testRecentComputeSpendBody(t, ComputeSpendByNone, 30), `"2026-10-26","2026-10-27"`, `"2026-10-27","2026-10-26"`, 1),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByNone)
 				return err
 			}},
 		{name: "a kind twice", route: "GET /compute/spend",
-			answer: fmt.Sprintf(`{"by":"","days":%s,"held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s},{"kind":1,"total":%s,"days":%s}]}`,
-				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1), testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
+			answer: fmt.Sprintf(`{"by":"","days":%s,"first_charge_day":"","held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[]},{"kind":1,"total":%s,"days":%s,"rows":[]}]}`,
+				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeWindowDays(1), testComputeFigures(1, 0, 1), testComputeWindowDays(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByNone)
 				return err
 			}},
 		{name: "enclave_disk, never written", route: "GET /compute/spend",
-			answer: fmt.Sprintf(`{"by":"","days":%s,"held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":3,"total":%s,"days":%s}]}`,
-				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
+			answer: fmt.Sprintf(`{"by":"","days":%s,"first_charge_day":"","held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":3,"total":%s,"days":%s,"rows":[]}]}`,
+				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeWindowDays(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByNone)
 				return err
 			}},
 		{name: "a member row in a provider view", route: "GET /compute/spend",
-			answer: fmt.Sprintf(`{"by":"provider","days":%s,"held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"member_id":%q,"total":%s,"days":%s}]}]}`,
-				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1), NewId(), testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
+			answer: fmt.Sprintf(`{"by":"provider","days":%s,"first_charge_day":"","held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"member_id":%q,"total":%s,"days":%s}]}]}`,
+				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeWindowDays(1), NewId(), testComputeFigures(1, 0, 1), testComputeWindowDays(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByProvider)
 				return err
 			}},
 		{name: "an agent row with a total", route: "GET /compute/spend",
-			answer: fmt.Sprintf(`{"by":"agent","days":%s,"held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"agent_id":%q,"total":%s,"days":%s}]}]}`,
-				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1), NewId(), testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
+			answer: fmt.Sprintf(`{"by":"agent","days":%s,"first_charge_day":"","held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"agent_id":%q,"total":%s,"days":%s}]}]}`,
+				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeWindowDays(1), NewId(), testComputeFigures(1, 0, 1), testComputeWindowDays(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByAgent)
 				return err

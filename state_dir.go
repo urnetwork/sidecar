@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -22,7 +23,7 @@ const sidecarInstanceEnvironmentName = "UR_INSTANCE"
 
 // §5.9's files. These are format values: every build of an instance reads the same tree.
 const (
-	stateJsonPath       = "sidecar.json"
+	stateJsonPath       = "sidecar.json" // beside it workspaces.json (state_workspaces.go)
 	unlockWrapPath      = "unlock.wrap"
 	networkTreeName     = "net"
 	keychainWrapName    = "keychain.wrap"
@@ -66,7 +67,18 @@ func isSidecarInstanceName(name string) bool {
 	return true
 }
 
-// The stable instance name for an app's network, using the same lowercase hex as its existing state directories.
+// The instance name of one person in one network, for an app that signs people in and out: 32 lowercase hex digits. A team
+// is one network of several people, whose keys, mail and sessions are each their own.
+func SidecarInstanceForMember(networkId Id, memberId Id) string {
+	hash := sha256.New()
+	hash.Write([]byte("urnetwork sidecar app instance"))
+	hash.Write(networkId[:])
+	hash.Write(memberId[:])
+	return hex.EncodeToString(hash.Sum(nil)[:len(Id{})])
+}
+
+// The instance name apps used before SidecarInstanceForMember, by the network alone. Such a state directory stays the
+// member's whose sidecar it holds (SidecarStateMember), and none is made anew.
 func SidecarInstanceForNetwork(networkId Id) string {
 	name := hex.EncodeToString(networkId[:])
 	if !isSidecarInstanceName(name) {

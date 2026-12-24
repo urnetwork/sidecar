@@ -165,6 +165,8 @@ type actorRun struct {
 	err     error
 	// closed and replaced each time it is handed the baton
 	granted chan struct{}
+	// set while another goroutine runs on for it (Continue)
+	continued bool
 }
 
 func (self *actorRun) end() {
@@ -659,6 +661,37 @@ func (self *BarrierDriver) Blocking(wait func()) {
 		}
 		self.awaitBaton(run)
 	}
+}
+
+// Runs function on the calling goroutine as the Action that ctx's actor is running, and says whether it did: for a
+// goroutine that Action started and now waits for, as a read several callers share runs on one of its own
+// (sidecar.WorkJoin). Until function returns, the driver takes the goroutine for the Action's own, so what it does is the
+// actor's, and it gives the baton up and takes it back as the actor does. False, with function not run, where the
+// actor's Action does not hold the baton, or another goroutine goes on for it.
+func (self *BarrierDriver) Continue(ctx context.Context, function func()) bool {
+	actor, goroutineId := ActorFromContext(ctx), currentGoroutineId()
+	run := func() *actorRun {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		run := self.batonHolder
+		if actor == nil || run == nil || run.actor != actor || run.continued || self.goroutineRuns[goroutineId] != nil {
+			return nil
+		}
+		run.continued = true
+		self.goroutineRuns[goroutineId] = run
+		return run
+	}()
+	if run == nil {
+		return false
+	}
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		run.continued = false
+		delete(self.goroutineRuns, goroutineId)
+	}()
+	function()
+	return true
 }
 
 // Starts function as actor's Action on its own goroutine, under the baton, so a Settle after this

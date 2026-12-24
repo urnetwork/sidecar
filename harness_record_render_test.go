@@ -254,11 +254,11 @@ func TestHarnessRenderIsTheWholePaths(t *testing.T) {
 		random := rand.New(rand.NewPCG(seed, 53))
 		session := newHarnessRenderTestSession(t)
 		type point struct{ leaf, system string }
-		points := []point{{session.leaf, session.system}}
+		points := []point{{leaf: session.leaf, system: session.system}}
 		inexact := 0
 		for range 60 {
 			session.addRandom(t, random)
-			points = append(points, point{session.leaf, session.system})
+			points = append(points, point{leaf: session.leaf, system: session.system})
 			if random.IntN(3) != 0 {
 				// some calls stand after several nodes
 				if session.check(t, session.args()); !session.lastExact() {

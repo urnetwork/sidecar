@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "calendar-3",
+      "skill": "sidecar-calendar",
+      "kind": "need",
+      "request": "The launch review moved from 3 to 4:30 tomorrow. Change it for everybody who's invited."
+    },
+    {
+      "id": "calendar-4",
+      "skill": "sidecar-calendar",
+      "kind": "need",
+      "request": "I'm in Lisbon from the 14th to the 16th of January. Make sure nobody can book me for anything on those days."
+    },
+    {
+      "id": "calendar-5",
+      "skill": "sidecar-calendar",
+      "kind": "near_miss",
+      "request": "Show the current month on the page as a grid, weeks starting on Monday, with today in bold."
+    }
+  ]
+}

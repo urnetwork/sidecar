@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "search-2",
+      "skill": "sidecar-search",
+      "kind": "near_miss",
+      "request": "Put a box above the list on the page that narrows it down while you type.",
+      "files": {
+        "list.html": "<!doctype html>\n<title>Pens</title>\n<ul id=\"pens\">\n  <li>Fern green, fine</li>\n  <li>Night blue, broad</li>\n  <li>Clay red, medium</li>\n</ul>\n"
+      }
+    },
+    {
+      "id": "search-3",
+      "skill": "sidecar-search",
+      "kind": "need",
+      "request": "Everything we have on the Hallberg order, in messages, files, old chats, wherever: put a list in hallberg.md with where each thing is."
+    },
+    {
+      "id": "search-4",
+      "skill": "sidecar-search",
+      "kind": "need",
+      "request": "Look up on the web who else sells refillable ink pens in Portugal. I'd rather nobody could tell that our company was asking."
+    }
+  ]
+}

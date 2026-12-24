@@ -19,12 +19,21 @@ type testUrDeviceReview struct {
 	reads   atomic.Int32
 	actions atomic.Int32
 	decline bool
+	// a confirmed operation's refusal, nil for the plain one
+	refusal error
 }
 
 // Keep the daemon method, selector and confirmation state independent.
 func (self *testUrDeviceReview) serve(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 	var params sidecar.HarnessRemoteParams
 	var request sidecar.HarnessDeviceRequest
+	if err := decodeUrParams(call, &params); err == nil && !call.Confirmed && params.Network == "example" &&
+		params.Operation == sidecar.HarnessDeviceRoster && len(params.Body) == 0 {
+		self.reads.Add(1)
+		return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{{
+			RemoteHarnessView: sidecar.RemoteHarnessView{Id: "device:" + self.review.Target.Device.String(), Kind: "device", Name: self.review.Target.Name},
+		}}}, nil
+	}
 	if decodeUrParams(call, &params) != nil || params.Network != "example" || json.Unmarshal(params.Body, &request) != nil || request.Selector != "desk" {
 		return nil, sidecar.ErrHarnessRpcRefused
 	}
@@ -32,6 +41,9 @@ func (self *testUrDeviceReview) serve(ctx context.Context, call *sidecar.DaemonC
 	target := review.Target
 	if call.Confirmed {
 		self.actions.Add(1)
+		if self.refusal != nil {
+			return nil, self.refusal
+		}
 		if !self.decline && params.Operation == sidecar.HarnessDeviceContinue && request.Review != nil && *request.Review == review {
 			return &sidecar.SessionContinued{Plan: &review.Plan, AgentId: sidecar.NewId(), NewRunId: sidecar.NewId(), Name: "writer"}, nil
 		}
@@ -83,12 +95,38 @@ func TestUrHarnessDeviceFlag(t *testing.T) {
 		!strings.Contains(stdout.String(), "device:"+host.review.Target.Device.String()) || !strings.Contains(stdout.String(), `"live":true`) {
 		t.Fatal("list", code, stdout.String(), stderr.String())
 	}
+	cli, stdout, stderr = newTestUrCli(d.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "harness", "ls", "--network=example"}); code != urExitOk ||
+		!strings.Contains(stdout.String(), "device:"+host.review.Target.Device.String()) || !strings.Contains(stdout.String(), "local view") {
+		t.Fatal("list of all", code, stdout.String(), stderr.String())
+	}
 	cli, _, stderr = newTestUrCli(d.socketPath)
 	tty := &testTty{lines: []string{"n"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	if code := cli.main(t.Context(), []string{"ur", "harness", "--device", "desk", "--network=example", "--plain"}); code == urExitOk ||
-		!strings.Contains(tty.written.String(), host.review.Target.Device.String()) || host.reads.Load() != 2 || host.actions.Load() != 0 {
+		!strings.Contains(tty.written.String(), host.review.Target.Device.String()) || host.reads.Load() != 3 || host.actions.Load() != 0 {
 		t.Fatal("declined attach", code, tty.written.String(), stderr.String())
+	}
+}
+
+// A person who said yes hears why ur opened no link, in words.
+func TestUrHarnessDeviceSaysWhyNoLink(t *testing.T) {
+	for reason, words := range map[string]string{
+		sidecar.RemoteHarnessDeniedByFeature:         "has not turned on enclaves",
+		sidecar.RemoteHarnessDeniedByPolicy:          "access rules keep your devices apart",
+		sidecar.HarnessLinkUnlockUnsupported:         "can't ask for this computer's unlock",
+		sidecar.HarnessLinkUnlockChanged:             "changed while you were asked",
+		sidecar.HarnessLinkUnlockPrefix + "declined": "was not unlocked",
+	} {
+		host, d := testUrHarnessDevice(t, true)
+		host.refusal = &sidecar.HarnessLinkRefusal{Reason: reason}
+		cli, _, stderr := newTestUrCli(d.socketPath)
+		tty := &testTty{lines: []string{"y"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), []string{"ur", "harness", "--device", "desk", "--network=example", "--plain"}); code == urExitOk ||
+			host.actions.Load() != 1 || !strings.Contains(stderr.String(), words) {
+			t.Errorf("%s: exit %d after %d calls, %q", reason, code, host.actions.Load(), stderr.String())
+		}
 	}
 }
 

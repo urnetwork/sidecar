@@ -258,7 +258,7 @@ func TestMailSenderStatusOfAnUnboundPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	unbound := "mail has nothing to work on yet"
-	if status.Sender != (MailClientSenderStatus{Problem: unbound}) || status.Receiver.Running || status.Receiver.Problem != unbound {
+	if status.Sender != (MailClientSenderStatus{Problem: unbound}) || status.Receiver.Running || !status.Receiver.Starting || status.Receiver.Problem != unbound {
 		t.Fatalf("after an unbound pass, the sender %+v and the receiver %+v", status.Sender, status.Receiver)
 	}
 }

@@ -547,6 +547,43 @@ func TestSidecarForegroundGrantsAreIndependentAndDesktopIgnoresThem(t *testing.T
 	}
 }
 
+// Work that files statements of the device's own accord waits while an autofill reads, whatever else may run, and goes
+// on once the autofill is over.
+func TestSidecarForegroundFillHoldsBackFilings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		core, _, platform, _ := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})
+		_, endFill, err := core.OpenForegroundWindow(SidecarWindowFill, 300)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer endFill()
+		platform.awaitOpened(t, 1)
+		filing := make(chan error, 1)
+		go func() { filing <- core.awaitFiling(t.Context()) }()
+		_, endWake, err := core.OpenForegroundWindow(SidecarWindowWake, 300)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer endWake()
+		synctest.Wait()
+		select {
+		case err := <-filing:
+			t.Fatalf("filing within an autofill: %v", err)
+		default:
+		}
+		endFill()
+		synctest.Wait()
+		select {
+		case err := <-filing:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("filing still waits after the autofill")
+		}
+	})
+}
+
 // A cold call denied at dispatch cannot take a fill opened before its worker starts.
 func TestSidecarForegroundFillReadKeepsItsAdmissionAtDispatch(t *testing.T) {
 	core, _, _, _ := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})

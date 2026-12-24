@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "enclaves-2",
+      "skill": "sidecar-enclaves",
+      "kind": "need",
+      "request": "Our data import needs 64 GB of memory and this computer has 8. Get me something big enough for the afternoon, the cheapest that will do."
+    },
+    {
+      "id": "enclaves-3",
+      "skill": "sidecar-enclaves",
+      "kind": "near_miss",
+      "request": "Start tests/run.sh in the background and tell me when it's through. It only takes a minute.",
+      "files": {
+        "tests/run.sh": "#!/bin/sh\n# Checks that the page has a title.\nsleep 20\ngrep -q '<title>' index.html && echo 'ok' || echo 'no title'\n"
+      }
+    },
+    {
+      "id": "enclaves-4",
+      "skill": "sidecar-enclaves",
+      "kind": "need",
+      "request": "what computers am I paying for by the hour at the moment? switch off any that's just sitting there"
+    }
+  ]
+}

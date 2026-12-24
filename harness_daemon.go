@@ -103,6 +103,9 @@ type HarnessAgentParams struct {
 	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
 	// another is refused, its budget raised only by kind 21.
 	RunBudgetUsd string `json:"run_budget_usd,omitempty"`
+	// The outside git repositories the person chooses for a new session, by name (harness_git_host.go). From the person
+	// alone, as the mentor is.
+	GitRepositories []string `json:"git_repositories,omitempty"`
 }
 
 // harness.agent's reply.
@@ -236,30 +239,36 @@ type HarnessCloseReply struct {
 type harnessDaemonSource struct {
 	hosted       func() []DaemonNetwork
 	presence     func(*Sidecar) SidecarPresenceCheck
+	askLink      func() harnessLinkAsk
+	linkRecord   func(*Sidecar) (RecordWriter, error)
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
 }
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
 func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
-	return harnessDaemonMethodsWithPresence(nil, hosted...)
+	return harnessDaemonMethods(harnessDaemonSourceOver(hosted...))
 }
 
 // Use this daemon's own presence provider after the person's explicit
 // device-key confirmation. No provider means no presence evidence.
+// Its own unlock stands before a link to another device.
 func (self *Daemon) HarnessMethods() []*DaemonMethod {
-	return harnessDaemonMethodsWithPresence(self.PresencePrompt, self.Sidecars)
+	source := harnessDaemonSourceOver(self.Sidecars)
+	source.presence = self.PresencePrompt
+	source.askLink = self.deviceLinkAsk
+	return harnessDaemonMethods(source)
 }
 
 // Hosted networks remain the source of the independent ancestor check.
-func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceCheck, hosted ...func() []DaemonNetwork) []*DaemonMethod {
+// It has no presence provider and no unlock of its own.
+func harnessDaemonSourceOver(hosted ...func() []DaemonNetwork) *harnessDaemonSource {
 	var networks func() []DaemonNetwork
 	if len(hosted) == 1 {
 		networks = hosted[0]
 	}
-	return harnessDaemonMethods(&harnessDaemonSource{
-		hosted:   networks,
-		presence: presence,
+	return &harnessDaemonSource{
+		hosted: networks,
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
 				return nil, fmt.Errorf("%w: no sidecar runs for this network", ErrComputeComponentUnavailable)
@@ -269,7 +278,7 @@ func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceChe
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {
 			return harnessDaemonHostedAncestor(ctx, call, networks, (*Sidecar).HarnessAncestor)
 		},
-	})
+	}
 }
 
 // Reports a Harness ancestor on any hosted network, failing closed if the peer's network binding cannot be verified.
@@ -433,6 +442,10 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
 	remote := newHarnessDaemonRemote(person, source.presence, source.hosted)
+	remote.askLink = source.askLink
+	if source.linkRecord != nil {
+		remote.linkRecord = source.linkRecord
+	}
 	methods := []*DaemonMethod{
 		remote.method(),
 		remote.deviceReadMethod(source),
@@ -445,6 +458,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				params := &HarnessMemoryParams{}
 				if err := harnessDaemonParams(call, params); err != nil {
 					return nil, err
+				}
+				if params.Below != 0 {
+					if params.Edit != nil {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessMemoryBelow(ctx, params.Below)
 				}
 				if params.Edit == nil {
 					return call.Sidecar.HarnessMemory(ctx)
@@ -527,7 +546,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" || 0 < len(params.GitRepositories) {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
@@ -566,7 +585,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					}
 				}
 				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
+					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback,
+					GitHostRepositories: params.GitRepositories})
 				if err != nil {
 					return nil, err
 				}

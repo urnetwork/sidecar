@@ -125,6 +125,8 @@ var sidecarGateKinds = [...]SidecarActionKind{
 	SidecarActionMailUnsubscribe,
 	SidecarActionDeliveryReview,
 	SidecarActionThreadsFinish,
+	SidecarActionGitRepositoryUse,
+	SidecarActionGitPush,
 }
 
 // Whether kind is one of §5.4's.

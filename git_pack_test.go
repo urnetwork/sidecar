@@ -302,7 +302,7 @@ func TestPackWrittenPassesStockGit(t *testing.T) {
 		gitStock(t, held, "update-ref", "refs/heads/main", tip)
 		gitStock(t, held, "fsck", "--full", "--strict")
 		written := gitPackTestSet(t, packs)
-		if err := gitCheckPack(context.Background(), written.list()[0], len(inputs), gitPackTestLimits()); err != nil {
+		if err := gitCheckPack(context.Background(), written.list()[0], len(inputs), gitPackTestLimits(), nil); err != nil {
 			t.Errorf("reuse %v: the read back: %v", reuse, err)
 		}
 	}
@@ -383,7 +383,12 @@ func TestPackDamageIsRefused(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return gitCheckPack(context.Background(), opened, count, gitPackTestLimits())
+		err = gitCheckPack(context.Background(), opened, count, gitPackTestLimits(), nil)
+		third := int64(len(pack) / 3)
+		if inParts := gitCheckPack(context.Background(), opened, count, gitPackTestLimits(), []int64{third, 2 * third}); (inParts == nil) != (err == nil) {
+			t.Fatalf("read back in parts: %v, in one %v", inParts, err)
+		}
+		return err
 	}
 	if err := check(pack, index); err != nil {
 		t.Fatal(err)

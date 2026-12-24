@@ -11,6 +11,22 @@ import (
 	"sync"
 )
 
+// What becomes of an agent's run, and so of its workspace, as the agent closes.
+type harnessCloseOutcome int
+
+const (
+	// The person closed it, its parent did, or what ran it was done. The workspace goes once its work is saved.
+	harnessRunEnds harnessCloseOutcome = iota
+	// The Harness stops, or this device no longer holds the run's claim. The run stays registered for the next start,
+	// and its workspace as it is.
+	harnessRunStays
+	// The person had the network erased from this device, so nothing of the run stays here, saved or not.
+	harnessRunGone
+	// The device is no longer in the network, by nobody's word here: nothing can be saved, so what isn't saved stays
+	// (owner decision 1177).
+	harnessRunCut
+)
+
 // Shared storage outlives each individual agent using it.
 type harnessWorkspaceRef struct {
 	storage   *harnessHostLease
@@ -18,7 +34,10 @@ type harnessWorkspaceRef struct {
 	stateLock sync.Mutex
 	workspace *harnessWorkspace
 	owners    int
-	finish    func() error
+	// Whether the run of an owner that closed stays registered, so the workspace does too.
+	stays bool
+	// Saves the work and removes the workspace, or keeps it, as the final owner's run comes to that end.
+	finish func(outcome harnessCloseOutcome) error
 }
 
 // Retain only a live workspace.
@@ -34,18 +53,31 @@ func (self *harnessWorkspaceRef) acquire() (*harnessWorkspaceRef, error) {
 
 // Remove the workspace once its final owner has closed.
 func (self *harnessWorkspaceRef) release() error {
+	return self.leave(harnessRunEnds)
+}
+
+// Lets go of the workspace as an owner's run comes to outcome. The final owner removes it, leaves it for the run's
+// next start, or saves its work first, or keeps what can't be saved.
+func (self *harnessWorkspaceRef) leave(outcome harnessCloseOutcome) error {
 	self.stateLock.Lock()
 	self.owners -= 1
 	last := self.owners == 0
+	self.stays = self.stays || outcome == harnessRunStays
+	stays, finish := self.stays, self.finish
 	self.stateLock.Unlock()
-	if last {
-		defer self.storage.close()
-		if self.finish != nil {
-			return self.finish()
-		}
-		return self.workspace.Remove()
+	if !last {
+		return nil
 	}
-	return nil
+	defer self.storage.close()
+	switch {
+	case outcome == harnessRunGone:
+		return self.workspace.Remove()
+	case stays && outcome != harnessRunCut:
+		return self.workspace.closeWorkspace(false)
+	case finish != nil:
+		return finish(outcome)
+	}
+	return self.workspace.Remove()
 }
 
 // Implicit sharing requires a fixed read-only ceiling. Writers opt in explicitly.

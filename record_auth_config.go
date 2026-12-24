@@ -84,23 +84,24 @@ func (self *configRecordAuth) AtPosition(version uint64) (RecordAuthView, error)
 	return self.At(&bridge.AuthPin{Version: version, Chain: chain[:]})
 }
 
-// The first later position at which neither writing nor depositing remained. An unjudgeable interval refuses.
-func (self *configRecordAuth) RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool) {
+// The first later position at which neither writing nor depositing remained. A position this state does not tell
+// answers neither.
+func (self *configRecordAuth) RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool, error) {
 	for position := after; position < self.state.n; {
 		position++
 		view, err := self.AtPosition(position)
 		if err != nil {
-			return 0, true
+			return 0, false, err
 		}
 		if !view.Writes(repoId, sidecarId) && !view.Deposits(repoId, sidecarId) {
 			state, ok := view.(*configRecordAuth)
 			if !ok {
-				return 0, true
+				return 0, false, ErrRecordAuthNotRetained
 			}
-			return state.state.TimeMs(), true
+			return state.state.TimeMs(), true, nil
 		}
 	}
-	return 0, false
+	return 0, false, nil
 }
 
 // The admitted writer key, including its tombstone.
@@ -253,6 +254,17 @@ func (self *configRecordAuth) Logs() *RecordLogIds {
 func (self *configRecordAuth) Vault(memberId Id) (Id, bool) {
 	id, ok := self.acl.memberVaultIds[memberId]
 	return id, ok
+}
+
+// Whether the sidecar makes memberId's vault (recordVaultCreator), for a person who asks why there is none yet.
+func (self *configRecordAuth) VaultCreator(sidecarId Id, memberId Id) bool {
+	return recordVaultCreator(self.acl, sidecarId, memberId)
+}
+
+// Whether the sidecar makes memberId's vault: a consented device of the member's that signs for a person (§16.6's
+// config_signer), so neither read_only nor suspended.
+func recordVaultCreator(acl *AclState, sidecarId Id, memberId Id) bool {
+	return acl.ConsentedFor(sidecarId, memberId) && acl.ApprovalCapable(sidecarId)
 }
 
 // The audit reader set that requires a second receipt in the team log.

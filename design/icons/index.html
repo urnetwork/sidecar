@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bot and Burner icons (mockup, 2026-12-23)</title>
+<meta name="description" content="Mockup of two URnetwork tab icons: Bot, a spiral of the connector mark that turns while the bot is busy, and Burner, a wheel of faces that turns while Burner runs in the background.">
+<!--
+  Mockup for iteration, not final UI. Self-contained: inline CSS and vanilla JS, no build, no network.
+  Fonts: the brand faces (ABC Gravity Extended and Extra Condensed, PP Neue Montreal) load from the mmm
+  checkout beside this repo (../../../mmm/ur.io/react/dist/fonts) when it is there, or from faces installed
+  on the machine; otherwise system faces stand in. No font file is copied into this repo.
+  The script has four parts: Shape, Bot and Burner draw the icons and need nothing else on the page; Page
+  wires up the sliders, the tab bar and the construction drawings.
+-->
+<style>
+@font-face{font-family:"UR Extended";src:local("ABC Gravity Extended"),url("../../../mmm/ur.io/react/dist/fonts/ABCGravityExtended.woff2") format("woff2");font-weight:900;font-display:swap}
+@font-face{font-family:"UR Condensed";src:local("ABC Gravity Extra Condensed"),url("../../../mmm/ur.io/react/dist/fonts/ABCGravityExtraCondensed.woff2") format("woff2");font-weight:900;font-display:swap}
+@font-face{font-family:"UR Text";src:local("PP Neue Montreal"),url("../../../mmm/ur.io/react/dist/fonts/PPNeueMontrealRegular.woff2") format("woff2");font-display:swap}
+:root{
+  color-scheme:dark;
+  --panel:#101010;--rule:#2a2a2a;--rule-2:#3a3a3a;
+  --ink:#f8f8f8;--ink-2:#cdd1d6;--muted:#8e939b;--pink:#ed8fff;
+  --highlight:#ed8fff;
+  --f-title:"UR Extended","Arial Black","Helvetica Neue",Arial,sans-serif;
+  --f-num:"UR Condensed",Impact,Haettenschweiler,"Arial Narrow",sans-serif;
+  --f-text:"UR Text",Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#0a0a0a;color:var(--ink);font-family:var(--f-text);-webkit-font-smoothing:antialiased;line-height:1.45}
+.page{max-width:1240px;margin:0 auto;padding:46px 24px 72px}
+:focus-visible{outline:2px solid var(--pink);outline-offset:3px}
+
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:20px 40px}
+.kick{display:inline-flex;align-items:center;height:30px;padding:0 14px;border-radius:999px;border:1px solid rgba(237,143,255,.45);background:rgba(237,143,255,.08);color:var(--pink);font-size:12px;letter-spacing:.14em;text-transform:uppercase}
+h1{font-family:var(--f-num);font-weight:900;font-size:clamp(52px,8vw,76px);line-height:.9;text-transform:uppercase;margin:18px 0 14px;letter-spacing:.005em}
+.top p{max-width:640px;margin:0;font-size:16px;line-height:1.55;color:var(--ink-2)}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.acts button{min-height:44px;padding:0 18px;border:1px solid var(--rule-2);border-radius:999px;background:none;color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+.acts button:hover{border-color:var(--pink);color:var(--pink)}
+
+section{border-top:1px solid var(--rule);margin-top:44px;padding-top:26px}
+h2{font-family:var(--f-title);font-weight:900;font-size:30px;line-height:1.15;margin:0 0 10px;letter-spacing:.01em}
+.lead{max-width:720px;margin:0 0 24px;font-size:15px;line-height:1.55;color:var(--ink-2)}
+
+.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 300px;gap:1px;background:var(--rule);border:1px solid var(--rule);border-radius:16px;overflow:hidden}
+.board>*{margin:0;padding:20px 24px 24px;background:var(--panel)}
+figure{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:22px}
+figure svg{color:var(--ink)}
+figure>svg{max-width:100%;height:auto}
+figcaption{align-self:flex-start;font-size:15px;color:var(--ink-2)}
+.sizes{display:flex;justify-content:center;gap:clamp(12px,4vw,28px)}
+.sizes span{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13px;white-space:nowrap;color:var(--muted)}
+.sizes i{height:104px;display:flex;align-items:center}
+svg[data-icon]{display:block;overflow:visible;flex:none}
+/* Safari redraws a mask slowly, so there the spiral turns as one finished layer. */
+@supports (font:-apple-system-body){svg[data-icon=bot]{will-change:transform}}
+
+.knobs{display:flex;flex-direction:column;gap:26px}
+fieldset{min-width:0;margin:0;padding:0;border:0}
+legend{padding:0;margin:0 0 10px;font-size:15px;color:var(--ink)}
+.knob{display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 12px;margin-top:8px;font-size:13.5px;color:var(--ink-2)}
+.knob output{color:var(--ink);font-variant-numeric:tabular-nums}
+.knob input[type=range]{grid-column:1/-1;appearance:none;width:100%;height:26px;margin:0;background:linear-gradient(#666,#666) center/100% 4px no-repeat;cursor:pointer}
+.knob input[type=range]::-webkit-slider-thumb{appearance:none;width:18px;height:18px;border:0;border-radius:50%;background:var(--pink)}
+.knob input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:var(--pink)}
+.knob input[type=color]{width:52px;height:32px;padding:2px;border:1px solid var(--rule-2);border-radius:8px;background:none;cursor:pointer}
+.check{display:flex;align-items:center;gap:12px;min-height:44px;font-size:16px;cursor:pointer}
+.knobs .check{min-height:34px;font-size:14px;color:var(--ink-2)}
+.check input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--pink);cursor:pointer}
+.knobs .check input{width:18px;height:18px}
+
+.bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,390px);gap:28px 48px;align-items:center}
+.bar .lead{margin-bottom:14px}
+.phone{padding-top:72px;border:1px solid var(--rule);border-radius:12px 12px 40px 40px;background:var(--panel);overflow:hidden}
+.tabs{--highlight:currentColor;display:grid;grid-template-columns:repeat(5,1fr);padding:0 4px 26px;border-top:1px solid #1f1f1f}
+.tabs button{display:flex;flex-direction:column;align-items:center;gap:3px;min-height:52px;margin:0;padding:7px 0 0;border:0;background:none;color:#8b9097;font:inherit;font-size:10.5px;letter-spacing:.01em;cursor:pointer}
+.tabs button[aria-pressed=true]{color:var(--pink)}
+.tabs button:focus-visible{outline-offset:-3px;border-radius:10px}
+.tabs .was{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+.steps{list-style:none;margin:0 0 28px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:36px 32px}
+.steps svg{display:block;width:100%;max-width:288px;height:auto;fill:none;stroke:var(--ink);stroke-width:1.6}
+.steps .pink{stroke:var(--pink);stroke-width:1.1}
+.steps .marks{stroke:var(--pink);stroke-width:8;stroke-linecap:round}
+.steps .solid{fill:var(--ink);stroke:none}
+.steps h3{font-family:var(--f-title);font-weight:900;font-size:17px;margin:18px 0 6px}
+.steps p{margin:0;font-size:14.5px;line-height:1.55;color:var(--ink-2)}
+sup{line-height:0}
+
+@media (max-width:1100px){
+  .board{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .knobs{grid-column:1/-1;flex-direction:row;flex-wrap:wrap;gap:24px 36px}
+  .knobs fieldset{flex:1 1 200px}
+}
+@media (max-width:820px){.bar{grid-template-columns:minmax(0,1fr)}.phone{width:100%;max-width:390px}}
+@media (max-width:700px){.page{padding:32px 16px 56px}.board{grid-template-columns:minmax(0,1fr)}.board>*{padding:18px 16px 22px}}
+</style>
+</head>
+<body>
+<main class="page">
+
+<header class="top">
+  <div>
+    <span class="kick">Mockup · 2026-12-23</span>
+    <h1>Bot and Burner icons</h1>
+    <p>The Bot tab gets a spiral of the connector, and the Burner tab gets a wheel of faces. Each one moves while its feature is working.</p>
+  </div>
+  <div class="acts">
+    <button type="button" id="motion">Pause motion</button>
+    <button type="button" id="reset">Reset values</button>
+  </div>
+</header>
+
+<section aria-labelledby="bot">
+  <h2 id="bot">Bot</h2>
+  <p class="lead">The connector, wound into depth: every turn is smaller than the last by M. While the bot is busy, the spiral turns and fades out at both ends. Small sizes use a bigger M, because at 25 px the gaps of M 1.2 close up.</p>
+  <div class="board">
+    <figure>
+      <figcaption>Idle</figcaption>
+      <svg data-icon="bot" data-size="264" aria-hidden="true"></svg>
+      <div class="sizes">
+        <span><i><svg data-icon="bot" data-size="96" aria-hidden="true"></svg></i>96 px</span>
+        <span><i><svg data-icon="bot" data-size="48" aria-hidden="true"></svg></i>48 px</span>
+        <span><i><svg data-icon="bot" data-size="32" aria-hidden="true"></svg></i>32 px</span>
+        <span><i><svg data-icon="bot" data-size="25" aria-hidden="true"></svg></i>25 px</span>
+      </div>
+    </figure>
+    <figure>
+      <figcaption>Busy</figcaption>
+      <svg data-icon="bot" data-size="264" data-on aria-hidden="true"></svg>
+      <div class="sizes">
+        <span><i><svg data-icon="bot" data-size="96" data-on aria-hidden="true"></svg></i>96 px</span>
+        <span><i><svg data-icon="bot" data-size="48" data-on aria-hidden="true"></svg></i>48 px</span>
+        <span><i><svg data-icon="bot" data-size="32" data-on aria-hidden="true"></svg></i>32 px</span>
+        <span><i><svg data-icon="bot" data-size="25" data-on aria-hidden="true"></svg></i>25 px</span>
+      </div>
+    </figure>
+    <div class="knobs">
+      <fieldset>
+        <legend>96 px and up</legend>
+        <div class="knob"><label for="large-m">M, shrink per turn</label><output for="large-m"></output><input type="range" id="large-m" min="1.05" max="2" step="0.01" value="1.2"></div>
+        <div class="knob"><label for="large-turns">Turns</label><output for="large-turns"></output><input type="range" id="large-turns" min="1" max="12" step="0.25" value="7"></div>
+        <div class="knob"><label for="large-stroke">Stroke, in a 32 px box</label><output for="large-stroke"></output><input type="range" id="large-stroke" min="0.4" max="3" step="0.1" value="1.1" data-unit=" px"></div>
+      </fieldset>
+      <fieldset>
+        <legend>48 px and down</legend>
+        <div class="knob"><label for="small-m">M, shrink per turn</label><output for="small-m"></output><input type="range" id="small-m" min="1.05" max="2" step="0.01" value="1.5"></div>
+        <div class="knob"><label for="small-turns">Turns</label><output for="small-turns"></output><input type="range" id="small-turns" min="1" max="12" step="0.25" value="2.5"></div>
+        <div class="knob"><label for="small-stroke">Stroke, in a 32 px box</label><output for="small-stroke"></output><input type="range" id="small-stroke" min="0.4" max="3" step="0.1" value="2" data-unit=" px"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Motion</legend>
+        <div class="knob"><label for="turn-seconds">Time for one turn</label><output for="turn-seconds"></output><input type="range" id="turn-seconds" min="1" max="12" step="0.5" value="4" data-unit=" s"></div>
+      </fieldset>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="burner">
+  <h2 id="burner">Burner</h2>
+  <p class="lead">Six faces on a wheel. The one on top is in use. While Burner runs in the background, the wheel turns.</p>
+  <div class="board">
+    <figure>
+      <figcaption>Idle</figcaption>
+      <svg data-icon="burner" data-size="264" aria-hidden="true"></svg>
+      <div class="sizes">
+        <span><i><svg data-icon="burner" data-size="96" aria-hidden="true"></svg></i>96 px</span>
+        <span><i><svg data-icon="burner" data-size="48" aria-hidden="true"></svg></i>48 px</span>
+        <span><i><svg data-icon="burner" data-size="32" aria-hidden="true"></svg></i>32 px</span>
+        <span><i><svg data-icon="burner" data-size="25" aria-hidden="true"></svg></i>25 px</span>
+      </div>
+    </figure>
+    <figure>
+      <figcaption>Running in the background</figcaption>
+      <svg data-icon="burner" data-size="264" data-on aria-hidden="true"></svg>
+      <div class="sizes">
+        <span><i><svg data-icon="burner" data-size="96" data-on aria-hidden="true"></svg></i>96 px</span>
+        <span><i><svg data-icon="burner" data-size="48" data-on aria-hidden="true"></svg></i>48 px</span>
+        <span><i><svg data-icon="burner" data-size="32" data-on aria-hidden="true"></svg></i>32 px</span>
+        <span><i><svg data-icon="burner" data-size="25" data-on aria-hidden="true"></svg></i>25 px</span>
+      </div>
+    </figure>
+    <div class="knobs">
+      <fieldset>
+        <legend>Motion</legend>
+        <label class="check"><input type="radio" name="wheel" id="wheel-step" checked>One face at a time</label>
+        <label class="check"><input type="radio" name="wheel" id="wheel-smooth">Smooth, without stopping</label>
+        <div class="knob"><label for="face-seconds">Time for each face</label><output for="face-seconds"></output><input type="range" id="face-seconds" min="0.5" max="5" step="0.1" value="1.5" data-unit=" s"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Color</legend>
+        <div class="knob"><label for="highlight">Active face</label><input type="color" id="highlight" value="#ed8fff"></div>
+      </fieldset>
+    </div>
+  </div>
+</section>
+
+<section class="bar" aria-labelledby="tabs">
+  <div>
+    <h2 id="tabs">In the tab bar</h2>
+    <p class="lead">Both icons at their real size, 25 px, in one color beside the other tabs. Start and stop them here.</p>
+    <label class="check"><input type="checkbox" id="bot-busy" checked>Bot is busy</label>
+    <label class="check"><input type="checkbox" id="burner-running" checked>Burner runs in the background</label>
+  </div>
+  <div class="phone">
+    <nav class="tabs" aria-label="Example tab bar">
+      <button type="button" aria-pressed="true"><svg class="was" viewBox="0 0 32 32" width="25" height="25" aria-hidden="true"><path d="M24.75 7.875C24.75 9.32472 25.9253 10.5 27.375 10.5C27.7201 10.5 28 10.7799 28 11.125V20.875C28 21.2201 27.7201 21.5 27.375 21.5C25.9253 21.5 24.75 22.6753 24.75 24.125C24.75 24.4701 24.4701 24.75 24.125 24.75C22.6753 24.75 21.5 25.9253 21.5 27.375C21.5 27.7201 21.2201 28 20.875 28H11.125C10.7799 28 10.5 27.7201 10.5 27.375C10.5 25.9253 9.32472 24.75 7.875 24.75C7.52985 24.75 7.25 24.4701 7.25 24.125C7.25 22.6753 6.07472 21.5 4.625 21.5C4.27985 21.5 4 21.2201 4 20.875V11.125C4 10.7799 4.27985 10.5 4.625 10.5C6.07472 10.5 7.25 9.32472 7.25 7.875C7.25 7.52985 7.52985 7.25 7.875 7.25C9.32472 7.25 10.5 6.07472 10.5 4.625C10.5 4.27985 10.7799 4 11.125 4H20.875C21.2201 4 21.5 4.27985 21.5 4.625C21.5 6.07472 22.6753 7.25 24.125 7.25C24.4701 7.25 24.75 7.52985 24.75 7.875Z"/><ellipse cx="16" cy="16" rx="4" ry="12"/><path d="M4 16H28"/></svg>Connect</button>
+      <button type="button" aria-pressed="false"><svg data-icon="burner" data-size="25" aria-hidden="true"></svg>Burner</button>
+      <button type="button" aria-pressed="false"><svg data-icon="bot" data-size="25" aria-hidden="true"></svg>Bot</button>
+      <button type="button" aria-pressed="false"><svg class="was" viewBox="0 0 32 32" width="25" height="25" aria-hidden="true"><path d="M8.95 18L4 22V6C4 5.73478 4.10536 5.48043 4.29289 5.29289C4.48043 5.10536 4.73478 5 5 5H21C21.2652 5 21.5196 5.10536 21.7071 5.29289C21.8946 5.48043 22 5.73478 22 6V17C22 17.2652 21.8946 17.5196 21.7071 17.7071C21.5196 17.8946 21.2652 18 21 18H8.95Z"/><path d="M10 18V23C10 23.2652 10.1054 23.5196 10.2929 23.7071C10.4804 23.8946 10.7348 24 11 24H23.05L28 28V12C28 11.7348 27.8946 11.4804 27.7071 11.2929C27.5196 11.1054 27.2652 11 27 11H22"/></svg>Support</button>
+      <button type="button" aria-pressed="false"><svg class="was" viewBox="0 0 32 32" width="25" height="25" aria-hidden="true"><path d="M16 20C20.4183 20 24 16.4183 24 12C24 7.58172 20.4183 4 16 4C11.5817 4 8 7.58172 8 12C8 16.4183 11.5817 20 16 20Z"/><path d="M3.875 26.9999C5.10367 24.8713 6.87104 23.1037 8.99944 21.8747C11.1278 20.6458 13.5423 19.9988 16 19.9988C18.4577 19.9988 20.8722 20.6458 23.0006 21.8747C25.129 23.1037 26.8963 24.8713 28.125 26.9999"/></svg>Account</button>
+    </nav>
+  </div>
+</section>
+
+<section aria-labelledby="how">
+  <h2 id="how">How the spiral is drawn</h2>
+  <p class="lead">These drawings follow the sliders for 96 px and up.</p>
+  <ol class="steps">
+    <li>
+      <svg viewBox="42 -134 92 92" aria-hidden="true"><path id="dots" stroke-linecap="round" style="stroke-width:.62"/></svg>
+      <h3>1. Sample</h3>
+      <p>A point every 1 px: <span id="count"></span> points around the 256 px connector. This is its top right corner.</p>
+    </li>
+    <li>
+      <svg viewBox="-150 -150 300 300" aria-hidden="true"><path id="normals" class="pink"/><path id="outline"/></svg>
+      <h3>2. Spline</h3>
+      <p>One smooth closed curve through the points. It gives a position and a direction anywhere on the outline.</p>
+    </li>
+    <li>
+      <svg viewBox="-150 -150 300 300" aria-hidden="true"><g class="level"><path id="lerp-line"/><path id="ray" class="pink"/><path id="marks" class="marks"/></g></svg>
+      <h3>3. Lerp</h3>
+      <p>Each turn goes D deeper and shrinks toward the center by M: <span id="scales"></span>. After u turns the scale is M<sup>−u</sup>, so there is no kink where turns meet. D cancels out: only M and the number of turns change the picture.</p>
+    </li>
+    <li>
+      <svg viewBox="-150 -150 300 300" aria-hidden="true"><g class="level"><path id="body" class="solid"/><path id="body-line" class="pink"/></g></svg>
+      <h3>4. Width</h3>
+      <p>The stroke narrows by the same M, smoothly along its whole length. The icon then turns <span id="lean"></span>° so its sides sit level.</p>
+    </li>
+  </ol>
+  <p class="lead">When busy, the spiral runs on past both ends and fades out along its length. That drawing never changes, only its angle, so an app can draw it once and rotate it.</p>
+</section>
+
+</main>
+<script>
+'use strict';
+
+const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+const ease = (v) => { v = clamp(v); return v * v * (3 - 2 * v); };
+const set = (el, attrs) => { for (const name in attrs) el.setAttribute(name, attrs[name]); return el; };
+const node = (name, attrs, parent) => {
+  const el = set(document.createElementNS('http://www.w3.org/2000/svg', name), attrs);
+  if (parent) parent.append(el);
+  return el;
+};
+
+/* ==================== Shape: the connector, as points and as a spline ==================== */
+
+// The connector mark from the apps' GlobeConnector.svg, in its 256 px box.
+const CONNECTOR = 'M240 64C231.164 64 224 56.8363 224 48C224 39.1637 216.836 32 208 32C199.164 32 192 24.8363 192 16C192 7.16375 184.836 0 176 0H80C71.1637 0 64 7.16375 64 16C64 24.8363 56.8363 32 48 32C39.1637 32 32 39.1637 32 48C32 56.8363 24.8363 64 16 64C7.16375 64 0 71.1637 0 80V176C0 184.836 7.16375 192 16 192C24.8363 192 32 199.164 32 208C32 216.836 39.1637 224 48 224C56.8363 224 64 231.164 64 240C64 248.836 71.1637 256 80 256H176C184.836 256 192 248.836 192 240C192 231.164 199.164 224 208 224C216.836 224 224 216.836 224 208C224 199.164 231.164 192 240 192C248.836 192 256 184.836 256 176V80C256 71.1637 248.836 64 240 64Z';
+
+// A point every "spacing" px along the outline, centered on 0,0 and running clockwise.
+function samplePoints(d, spacing) {
+  const path = node('path', { d }), length = path.getTotalLength(), count = Math.round(length / spacing);
+  const points = Array.from({ length: count }, (_, i) => {
+    const p = path.getPointAtLength(length * i / count);
+    return [p.x - 128, p.y - 128];
+  });
+  return points.reverse(); // the brand path itself runs anticlockwise
+}
+
+// A closed Catmull-Rom spline through the points. u counts turns, so 0 and 1 are the same place.
+// Gives [x, y, dx, dy]: the position, and the direction of travel.
+function splineThrough(points) {
+  const n = points.length;
+  return (u) => {
+    const at = (u - Math.floor(u)) * n, i = Math.floor(at) % n, t = at - Math.floor(at), out = [0, 0, 0, 0];
+    const a = points[(i + n - 1) % n], b = points[i], c = points[(i + 1) % n], d = points[(i + 2) % n];
+    for (let k = 0; k < 2; k++) {
+      const p = c[k] - a[k], q = 2 * a[k] - 5 * b[k] + 4 * c[k] - d[k], r = 3 * b[k] - a[k] - 3 * c[k] + d[k];
+      out[k] = 0.5 * (2 * b[k] + p * t + q * t * t + r * t * t * t);
+      out[k + 2] = 0.5 * n * (p + 2 * q * t + 3 * r * t * t);
+    }
+    return out;
+  };
+}
+
+const POINTS = samplePoints(CONNECTOR, 1);
+const OUTLINE = splineThrough(POINTS);
+
+/* ==================== Bot: the connector wound into a spiral ==================== */
+
+// Depth of one turn. The picture only ever uses depth / D, so D cancels out.
+const D = 1;
+const shrink = (M, depth) => Math.pow(M, -depth / D);
+
+// The spiral starts at the foot of the right side and winds anticlockwise into depth. Turning it clockwise
+// then looks like it is drawing inward.
+const TAIL = POINTS.reduce((best, p, i) => {
+  const away = Math.hypot(p[0] - 128, p[1] - 48);
+  return away < best.away ? { away, i } : best;
+}, { away: Infinity, i: 0 }).i / POINTS.length;
+
+// The lerp leans every side of the spiral by this one angle, in degrees. Turning back by it levels the icon.
+const leanOf = (M) => Math.atan(128 * Math.log(M) / POINTS.length) * 180 / Math.PI;
+
+// The filled outline of the stroke between two turns, with round ends. "step" is the distance between
+// points in px. Position and width shrink by the same factor at every point.
+function ribbon(M, from, to, width, step) {
+  const lnM = Math.log(M), left = [], right = [], ends = [];
+  for (let turn = from; ;) {
+    const s = shrink(M, turn * D), [x, y, dx, dy] = OUTLINE(TAIL - turn), half = width * s / 2;
+    const tx = -dx - lnM * x, ty = -dy - lnM * y, k = half / Math.hypot(tx, ty); // the direction of the shrinking path
+    left.push((x * s - ty * k).toFixed(2) + ' ' + (y * s + tx * k).toFixed(2));
+    right.push((x * s + ty * k).toFixed(2) + ' ' + (y * s - tx * k).toFixed(2));
+    if (turn === from || turn >= to) ends.push(half.toFixed(2));
+    if (turn >= to) break;
+    turn = Math.min(to, turn + Math.min(1 / 60, step / (POINTS.length * s)));
+  }
+  const cap = (r, p) => `A${r} ${r} 0 0 0 ${p}`;
+  return `M${left.join('L')}${cap(ends[1], right[right.length - 1])}L${right.reverse().join('L')}${cap(ends[0], left[0])}Z`;
+}
+
+// The fade is a mask: the same spiral, a little wider, cut into greys from clear to solid. The greys sit
+// closer together at the dark end, where the eye catches a step.
+const FADE = 112, CURVE = 1.3;
+const GREYS = Array.from({ length: FADE }, (_, i) => {
+  const v = i === FADE - 1 ? 255 : Math.round(255 * Math.pow((i + 0.5) / FADE, CURVE));
+  return `rgb(${v},${v},${v})`;
+});
+
+// The drawings for one set of values. Every icon at those values shares them.
+const drawings = new Map();
+function botDrawing({ m, turns, stroke }, small) {
+  const key = [m, turns, stroke, small].join();
+  if (drawings.has(key)) return drawings.get(key);
+  if (drawings.size > 8) drawings.clear();
+  const width = stroke * 32 / 3;              // "stroke" is for a 32 px icon, where the connector is 24 px wide
+  const reach = Math.log(1.2) / Math.log(m);  // how many turns it takes to grow or shrink by 1.2
+  const from = -reach, to = turns + reach, step = small ? 3 : 2, cuts = 1600, greys = Array(FADE).fill('');
+  const solid = (turn) => ease((turn - from) / (1.6 * reach)) * ease((to - turn) / (0.6 * to));
+  const greyAt = (turn) => Math.min(FADE - 1, Math.floor(FADE * Math.pow(solid(turn), 1 / CURVE)));
+  for (let i = 1, start = from, grey = greyAt(from); i <= cuts; i++) {
+    const turn = from + (to - from) * i / cuts, next = i < cuts ? greyAt(turn) : -1;
+    if (next === grey) continue;
+    greys[grey] += ribbon(m, Math.max(from, start - 0.004), Math.min(to, turn + 0.004), width * 1.35, step);
+    start = turn;
+    grey = next;
+  }
+  const drawing = { still: ribbon(m, 0, turns, width, step), endless: ribbon(m, from, to, width, step), greys };
+  drawings.set(key, drawing);
+  return drawing;
+}
+
+class BotIcon {
+  static made = 0;
+
+  constructor(svg, size, on) {
+    const id = 'bot-fade-' + ++BotIcon.made;
+    Object.assign(this, { svg, on, small: size < 64, angle: 0, speed: 0, mix: on ? 1 : 0 });
+    set(svg, { viewBox: '-16 -16 32 32', width: size, height: size });
+    this.art = node('g', {}, svg);
+    const mask = node('mask', { id }, this.art);
+    this.greys = GREYS.map((fill) => node('path', { fill }, mask));
+    this.endless = node('path', { fill: 'currentColor', mask: `url(#${id})` }, this.art);
+    this.still = node('path', { fill: 'currentColor' }, this.art);
+  }
+
+  draw(values) {
+    this.fullSpeed = 360 / values.turnSeconds;
+    const mine = this.small ? values.small : values.large, drawing = botDrawing(mine, this.small);
+    if (drawing === this.drawing) return;
+    this.drawing = drawing;
+    set(this.still, { d: drawing.still });
+    set(this.endless, { d: drawing.endless });
+    this.greys.forEach((path, i) => set(path, { d: drawing.greys[i] }));
+    const scale = 3 / 32 * Math.pow(mine.m, 0.25); // about as wide as the Connect icon
+    set(this.art, { transform: `scale(${scale.toFixed(5)}) rotate(${leanOf(mine.m).toFixed(2)})` });
+  }
+
+  tick(dt, moving) {
+    if (!moving) {
+      if (!this.on) this.angle = this.speed = 0;
+      this.mix = this.on ? 1 : 0;
+    } else {
+      if (this.on) {
+        this.speed += (this.fullSpeed - this.speed) * Math.min(1, dt * 4);
+        this.angle = (this.angle + this.speed * dt) % 360;
+      } else if (this.angle) { // finish the turn, slowing down, so the tail always rests in the same place
+        this.speed = Math.min(this.fullSpeed, Math.max(this.speed, this.fullSpeed * 0.3), (360 - this.angle) * 2 + 8);
+        this.angle += this.speed * dt;
+        if (this.angle >= 360) this.angle = this.speed = 0;
+      }
+      this.mix = clamp(this.mix + (this.on ? dt : -dt) / 0.6);
+    }
+    // The drawing never changes while it turns, only its angle.
+    this.svg.style.transform = this.angle ? `rotate(${this.angle.toFixed(2)}deg)` : '';
+    if (this.mix === this.mixShown) return;
+    this.mixShown = this.mix;
+    // The two drawings match except at the ends. Bringing one in fully before the other leaves avoids a dip.
+    set(this.endless, { opacity: clamp(this.mix * 2) });
+    set(this.still, { opacity: clamp(2 - this.mix * 2) });
+  }
+}
+
+/* ==================== Burner: a wheel of faces ==================== */
+
+// Shapes in a face of radius 1, y down. Each is a filled outline, so eyes and mouths are real holes.
+const num = (v) => String(+v.toFixed(3));
+const polar = (r, deg, cx = 0, cy = 0) => num(cx + r * Math.cos(deg * Math.PI / 180)) + ' ' + num(cy + r * Math.sin(deg * Math.PI / 180));
+const dot = (x, y, r) => `M${num(x - r)} ${num(y)}a${r} ${r} 0 1 0 ${num(2 * r)} 0a${r} ${r} 0 1 0 ${num(-2 * r)} 0Z`;
+const box = (x, y, w, h) => `M${x} ${y}h${w}v${h}h${-w}Z`;
+const bar = (x1, x2, y, w) => {
+  const h = w / 2, cap = `A${h} ${h} 0 0 0 `;
+  return `M${num(x1)} ${num(y + h)}H${num(x2)}${cap}${num(x2)} ${num(y - h)}H${num(x1)}${cap}${num(x1)} ${num(y + h)}Z`;
+};
+const curve = (cx, cy, r, a, b, w) => { // part of a circle from angle a to b, with round ends
+  const o = r + w / 2, i = r - w / 2, h = w / 2;
+  return `M${polar(o, a, cx, cy)}A${o} ${o} 0 0 1 ${polar(o, b, cx, cy)}A${h} ${h} 0 0 1 ${polar(i, b, cx, cy)}A${i} ${i} 0 0 0 ${polar(i, a, cx, cy)}A${h} ${h} 0 0 1 ${polar(o, a, cx, cy)}Z`;
+};
+const moustache = (k) => {
+  const p = (x, y) => num(x * k) + ' ' + num(0.3 + (y - 0.3) * k);
+  return `M${p(0, 0.2)}C${p(0.12, 0.05)} ${p(0.44, 0.1)} ${p(0.58, 0.42)}C${p(0.38, 0.5)} ${p(0.12, 0.5)} ${p(0, 0.36)}C${p(-0.12, 0.5)} ${p(-0.38, 0.5)} ${p(-0.58, 0.42)}C${p(-0.44, 0.1)} ${p(-0.12, 0.05)} ${p(0, 0.2)}Z`;
+};
+
+// A hairline crosses the head from angle a on the left to angle b on the right. "hair" is the part of the
+// head above it and "head" the part below.
+const above = (line, a, b) => `M${polar(1, a)}${line}${polar(1, b)}A1 1 0 0 0 ${polar(1, a)}Z`;
+const below = (line, a, b) => `M${polar(1, a)}${line}${polar(1, b)}A1 1 0 1 1 ${polar(1, a)}Z`;
+const parted = (y) => `C-.6 ${num(-0.2 + y)} -.2 ${num(-0.36 + y)} .1 ${num(-0.62 + y)}C.3 ${num(-0.36 + y)} .62 ${num(-0.22 + y)} `;
+const pulled = (y) => `C-.5 ${num(-0.62 + y)} .5 ${num(-0.62 + y)} `;
+
+const BUN = { y: -1.2, r: 0.3 };
+
+// Six people. "bold" is the drawing for small sizes: heavier, with one feature each. eyes(y) places a pair
+// of eyes and w is the thickness of a mouth.
+const PEOPLE = [
+  { name: 'smile', features: (bold, eyes, w) => eyes(-0.1) + curve(0, -0.06, 0.52, 36, 144, w) },
+  { name: 'glasses', features: (bold, eyes, w) => bar(bold ? -0.18 : -0.19, bold ? 0.18 : 0.19, 0.48, w) + (bold
+    ? dot(-0.37, -0.08, 0.27) + dot(0.37, -0.08, 0.27) + box(-0.115, -0.17, 0.23, 0.13)
+    : dot(-0.36, -0.06, 0.3) + dot(-0.36, -0.06, 0.2) + dot(0.36, -0.06, 0.3) + dot(0.36, -0.06, 0.2) + box(-0.066, -0.13, 0.132, 0.1)) },
+  { name: 'parting', features: (bold, eyes, w) => eyes(0.12) + curve(0, 0.12, 0.42, 50, 130, w),
+    hair: above(parted(0), 190, -10), head: below(parted(0.13), 182, -2), boldHead: below(parted(0.2), 178, 2) },
+  { name: 'moustache', features: (bold, eyes) => eyes(-0.18) + moustache(bold ? 1.16 : 1) },
+  { name: 'wink', features: (bold, eyes, w) => dot(bold ? -0.37 : -0.34, -0.1, bold ? 0.17 : 0.115) + bar(0.22, 0.5, -0.1, w) + curve(0.06, -0.06, 0.52, 32, 126, w) },
+  { name: 'topknot', features: (bold, eyes, w) => eyes(0.04) + curve(0, 0.06, 0.42, 48, 132, w),
+    bun: BUN, hair: above(pulled(0), 201, -21) + dot(0, BUN.y, BUN.r), head: below(pulled(0.13), 193, -13), boldHead: below(pulled(0.2), 189, -9) },
+];
+
+// Two drawings of a person: "off" is a ring with features inside, "lit" a solid head with the features cut out.
+function drawPerson(person, large) {
+  const eyes = (y) => { const x = large ? 0.34 : 0.37, r = large ? 0.115 : 0.17; return dot(-x, y, r) + dot(x, y, r); };
+  const features = person.features(!large, eyes, large ? 0.12 : 0.17), ring = dot(0, 0, 1) + dot(0, 0, large ? 0.87 : 0.66);
+  return {
+    off: ring + (large ? features : dot(-0.33, 0, 0.19) + dot(0.33, 0, 0.19)), offHair: large ? person.hair || '' : '',
+    lit: ((large ? person.head : person.boldHead) || dot(0, 0, 1)) + features, litHair: person.hair || '',
+  };
+}
+
+// Where everything sits in a 32 px box after "turn" faces have gone by. Turn 0 has the first person on top.
+const WHEEL = { radius: 9.6, face: 3.45, active: 5.2, lift: 0.4, y: 1.1 };
+function wheelAt(turn) {
+  const n = PEOPLE.length, R = WHEEL.radius;
+  const faces = PEOPLE.map(({ bun }, k) => {
+    const angle = 2 * Math.PI * (k + turn) / n, stepsAway = Math.acos(clamp(Math.cos(angle), -1, 1)) * n / (2 * Math.PI);
+    const near = ease(1 - stepsAway), r = WHEEL.face + (WHEEL.active - WHEEL.face) * near, out = R + WHEEL.lift * near;
+    return { angle, r, out, bun, lit: ease((near - 0.35) / 0.3), transform: `translate(${num(out * Math.sin(angle))} ${num(WHEEL.y - out * Math.cos(angle))}) scale(${num(r)})` };
+  });
+  const point = (a) => num(R * Math.sin(a)) + ' ' + num(WHEEL.y - R * Math.cos(a));
+  // The rim stops short of a face: "blank" is the angle left empty after it (side 1) or before it (side -1)
+  // by a circle of the given size drawn at 0,y in the face.
+  const blank = (f, side, y, size) => {
+    const cx = f.out * Math.sin(f.angle), cy = y * f.r - f.out * Math.cos(f.angle), far = Math.hypot(cx, cy);
+    const cos = (R * R + far * far - Math.pow(size * f.r, 2)) / (2 * R * far), off = Math.atan2(cx, -cy) - f.angle;
+    return cos < 1 ? side * Math.atan2(Math.sin(off), Math.cos(off)) + Math.acos(cos) : 0;
+  };
+  const gap = (f, side) => Math.max(blank(f, side, 0, 1.2), f.bun ? blank(f, side, f.bun.y, f.bun.r + 0.2) : 0);
+  const rim = faces.map((f, k) => { // a piece shorter than 0.6 would look like a speck
+    const a = f.angle + gap(f, 1), b = f.angle + 2 * Math.PI / n - gap(faces[(k + 1) % n], -1);
+    return (b - a) * R > 0.6 ? `M${point(a)}A${R} ${R} 0 0 1 ${point(b)}` : '';
+  }).join('');
+  return { faces, rim };
+}
+
+class BurnerIcon {
+  constructor(svg, size, on) {
+    const large = size >= 64, lit = { style: 'fill:var(--highlight)' };
+    Object.assign(this, { svg, on, clock: 0, dim: large ? 0.62 : 0.8 });
+    set(svg, { viewBox: '-16 -16 32 32', width: size, height: size, fill: 'currentColor' });
+    if (large) this.rim = node('path', { fill: 'none', stroke: 'currentColor', 'stroke-width': 0.42, opacity: 0.4 }, svg);
+    this.faces = PEOPLE.map((person) => {
+      const art = drawPerson(person, large), place = node('g', {}, svg), face = { place, off: node('g', {}, place), lit: node('g', lit, place) };
+      node('path', { d: art.off, 'fill-rule': 'evenodd' }, face.off);
+      if (art.offHair) node('path', { d: art.offHair }, face.off);
+      node('path', { d: art.lit, 'fill-rule': 'evenodd' }, face.lit);
+      if (art.litHair) node('path', { d: art.litHair }, face.lit);
+      return face;
+    });
+  }
+
+  draw(values) { this.seconds = values.faceSeconds; this.smooth = values.smooth; }
+
+  tick(dt, moving) {
+    const n = this.faces.length, toNext = Math.ceil(this.clock) - this.clock;
+    if (!moving) { if (!this.on) this.clock = Math.round(this.clock) % n; }
+    else if (this.on) this.clock = (this.clock + dt / this.seconds) % n;
+    else if (toNext) this.clock = (this.clock + Math.min(toNext, dt / this.seconds * (this.smooth ? Math.min(1, toNext * 3 + 0.15) : 1))) % n; // always stop on a face
+    // One face at a time: move for the first 55% of the time, then hold.
+    const whole = Math.floor(this.clock), turn = this.smooth ? this.clock : whole + ease((this.clock - whole) / 0.55);
+    if (turn === this.shown) return;
+    this.shown = turn;
+    const { faces, rim } = wheelAt(turn);
+    if (this.rim) set(this.rim, { d: rim });
+    faces.forEach((f, k) => {
+      set(this.faces[k].place, { transform: f.transform });
+      set(this.faces[k].off, { opacity: num((1 - f.lit) * this.dim) });
+      set(this.faces[k].lit, { opacity: num(f.lit) });
+    });
+  }
+}
+
+/* ==================== Page: sliders, tab bar, construction drawings ==================== */
+
+const $ = (query) => document.querySelector(query), $$ = (query) => [...document.querySelectorAll(query)];
+const icons = $$('svg[data-icon]').map((svg) => new (svg.dataset.icon === 'bot' ? BotIcon : BurnerIcon)(svg, +svg.dataset.size, 'on' in svg.dataset));
+
+function readSliders() {
+  const value = (id) => +$('#' + id).value, size = (name) => ({ m: value(name + '-m'), turns: value(name + '-turns'), stroke: value(name + '-stroke') });
+  return { large: size('large'), small: size('small'), turnSeconds: value('turn-seconds'), faceSeconds: value('face-seconds'), smooth: $('#wheel-smooth').checked };
+}
+
+function drawSteps({ m, turns, stroke }) {
+  const xy = (p) => p[0].toFixed(2) + ' ' + p[1].toFixed(2), whole = Array.from({ length: Math.floor(turns) + 1 }, (_, k) => k);
+  const spiral = (turn) => { const [x, y] = OUTLINE(TAIL - turn), s = shrink(m, turn * D); return xy([x * s, y * s]); };
+  const line = 'M' + Array.from({ length: Math.ceil(turns * 300) + 1 }, (_, i) => spiral(Math.min(turns, i / 300))).join('L');
+  set($('#dots'), { d: POINTS.filter(([x, y]) => x > 40 && y < -40).map((p) => `M${xy(p)}h.01`).join('') });
+  set($('#outline'), { d: 'M' + Array.from({ length: 440 }, (_, i) => xy(OUTLINE(i / 440))).join('L') + 'Z' });
+  set($('#normals'), { d: Array.from({ length: 72 }, (_, i) => { const [x, y, dx, dy] = OUTLINE(i / 72), k = 13 / Math.hypot(dx, dy); return `M${xy([x, y])}L${xy([x + dy * k, y - dx * k])}`; }).join('') });
+  set($('#lerp-line'), { d: line });
+  set($('#ray'), { d: `M${spiral(0)}L0 0` });
+  set($('#marks'), { d: whole.map((k) => `M${spiral(k)}h.01`).join('') });
+  set($('#body'), { d: ribbon(m, 0, turns, stroke * 32 / 3, 2) });
+  set($('#body-line'), { d: line });
+  $$('.level').forEach((g) => set(g, { transform: `rotate(${leanOf(m).toFixed(2)})` }));
+  $('#count').textContent = POINTS.length;
+  $('#scales').textContent = whole.slice(0, 4).map((k) => +shrink(m, k * D).toFixed(2)).join(', ');
+  $('#lean').textContent = leanOf(m).toFixed(1);
+}
+
+let stale = true;
+function redraw() {
+  const values = readSliders();
+  $$('input[type=range]').forEach((input) => { input.previousElementSibling.value = +input.value + (input.dataset.unit || ''); });
+  document.documentElement.style.setProperty('--highlight', $('#highlight').value);
+  icons.forEach((icon) => icon.draw(values));
+  drawSteps(values.large);
+  stale = false;
+}
+$$('.knobs input').forEach((input) => input.addEventListener('input', () => { stale = true; }));
+$('#reset').addEventListener('click', () => {
+  $$('.knobs input').forEach((input) => { if (input.type === 'radio') input.checked = input.defaultChecked; else input.value = input.defaultValue; });
+  stale = true;
+});
+
+const tabs = $$('.tabs button');
+tabs.forEach((tab) => tab.addEventListener('click', () => tabs.forEach((t) => t.setAttribute('aria-pressed', t === tab))));
+for (const [id, Icon] of [['#bot-busy', BotIcon], ['#burner-running', BurnerIcon]]) {
+  const icon = icons.find((one) => one instanceof Icon && one.svg.closest('.tabs')), follow = () => { icon.on = $(id).checked; };
+  $(id).addEventListener('change', follow);
+  follow();
+}
+
+// Motion starts paused for anyone who asks their system for less of it.
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let moving = !calm.matches, last = 0;
+const showMotion = () => { $('#motion').textContent = moving ? 'Pause motion' : 'Play motion'; };
+$('#motion').addEventListener('click', () => { moving = !moving; showMotion(); });
+calm.addEventListener('change', () => { moving = !calm.matches; showMotion(); });
+showMotion();
+
+function frame(now) {
+  if (stale) redraw();
+  const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+  last = now;
+  icons.forEach((icon) => icon.tick(dt, moving));
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

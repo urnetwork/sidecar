@@ -15,7 +15,14 @@ import (
 // Add the same remote harness registration a complete device receives.
 func testRemoteHarnessController(t *testing.T) (*Sidecar, *testEnclaveNet) {
 	t.Helper()
-	core, net := newTestRemoteHarnessRoster(t)
+	net := newTestEnclaveNet(t)
+	return testRemoteHarnessControllerOn(t, net), net
+}
+
+// The controller of the sponsor's device on net.
+func testRemoteHarnessControllerOn(t *testing.T, net *testEnclaveNet) *Sidecar {
+	t.Helper()
+	core := newTestRemoteHarnessRosterOn(t, net)
 	for _, registration := range sidecarComputeRegistrations {
 		if registration.name == remoteHarnessComponentName {
 			component := newSidecarComputeComponents(core, []*sidecarComputeRegistration{registration})
@@ -24,11 +31,11 @@ func testRemoteHarnessController(t *testing.T) (*Sidecar, *testEnclaveNet) {
 				core.compute.Store(old)
 				component.close()
 			})
-			return core, net
+			return core
 		}
 	}
 	t.Fatal("missing remote harness component")
-	return nil, nil
+	return nil
 }
 
 // Enrollment alone proves neither reach nor state. Only an authorized,
@@ -177,6 +184,38 @@ func TestRemoteHarnessesAttachDevice(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The app's own core says which of the network's settings keeps the person's
+// device apart, joining or managing, as ur does. A device of nobody's has no
+// such answer.
+func TestRemoteHarnessesNameTheSettingForTheirOwnDevice(t *testing.T) {
+	early := newTestConfigNet(t)
+	member, sponsor := early.consentedMember("sponsor")
+	for _, net := range []*testEnclaveNet{{testConfigNet: early, member: member, sponsorDevice: sponsor}, newTestEnclaveNet(t)} {
+		core := testRemoteHarnessControllerOn(t, net)
+		name, want := "device:"+net.admitRemoteHarnessDevice("desktop").sidecarId.String(), ""
+		if !net.log.State().AuthFeatureOn(AuthFeatureEnclaves) {
+			want = RemoteHarnessDeniedByFeature
+		}
+		joining := context.WithValue(t.Context(), sshJoinTarget{}, NewId())
+		for act, open := range map[string]func(name string) error{
+			"manage": func(name string) error { _, err := core.ManageRemoteHarness(t.Context(), name); return err },
+			"join":   func(name string) error { _, err := core.openRemoteHarness(joining, name, NewId()); return err },
+		} {
+			reason := ""
+			err := open(name)
+			if refusal := (*HarnessLinkRefusal)(nil); errors.As(err, &refusal) {
+				reason = refusal.Reason
+			}
+			if err == nil || reason != want {
+				t.Errorf("%s of their device with the setting %q: %v", act, want, err)
+			}
+			if err := open("device:" + NewId().String()); !errors.Is(err, ErrRemoteHarnessUnavailable) {
+				t.Errorf("%s of a device of nobody's with the setting %q: %v", act, want, err)
+			}
+		}
 	}
 }
 
