@@ -7739,9 +7739,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Not built yet (2026-12-24), so every build still refuses every compute policy.
 
 1200. **What signs a release?**
-    - Statement: “all release signings need to be done by the factury/release/main.go tool” (2026-12-24).
-    - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149).
-    - The lead's reading, not the owner's words: this covers the compute policy too (1199), since the same keys sign it.
+    - Statement: on the question of 1199, the owner added: “all release signings need to be done by the factury/release/main.go tool” (2026-12-24).
+    - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149), and the compute policy's (1199).
     - Not built yet for `ur` and the compute policy (2026-12-24).
 
 1201. **Where does a person find their Go apps?**
