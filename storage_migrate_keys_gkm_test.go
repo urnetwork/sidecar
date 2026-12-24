@@ -273,6 +273,52 @@ func TestStorageMigrateKeysFollowAHolderTheDestinationLost(t *testing.T) {
 	}
 }
 
+// A cut whose repo then failed to activate leaves its plan, and the destination's holders change before the next one: a
+// device joins, one goes and its owner takes it back. Nothing was delivered by that plan, so each later cut plans anew
+// for the holders as they are and passes, where it once refused the repo for good; a REMOVE an earlier cut asked for
+// stays.
+func TestStorageMigrateKeysPlansAnewForALaterCut(t *testing.T) {
+	carry := newStorageMigrateKeysCarry(t)
+	source, keys := carry.source, carry.keys
+	holders := []*gkmWorldDevice{source.a, source.c, source.p, source.x}
+	carry.destination.devices = append(carry.destination.devices, holders...)
+	carry.destination.grant(true, holders...)
+	carry.destinationView()
+	if err := keys.Form(source.ctx, carry.migrationId, source.repoId); err != nil {
+		t.Fatal(err)
+	}
+	joined := carry.destination.admit("joined")
+	planned := 0
+	for _, step := range []struct {
+		name   string
+		change func()
+		more   int
+		remove bool
+	}{
+		{"the first cut", func() {}, 0, false},
+		{"a device joined", func() { carry.destination.grant(true, joined) }, 1, false},
+		{"a source holder went", func() { carry.destination.drop(source.c) }, 0, true},
+		{"the source holder is back", func() { carry.destination.grant(true, source.c) }, 1, true},
+		{"nothing changed", func() {}, 1, true},
+	} {
+		step.change()
+		carry.destinationView()
+		if err := keys.TestPrepareActivation(source.ctx, carry.migrationId, source.repoId); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		count, remove, err := keys.TestPlan(carry.migrationId, source.repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if planned == 0 {
+			planned = count
+		}
+		if count != planned+step.more || remove != step.remove || carry.frozen {
+			t.Fatalf("%s: a plan for %d recipients, REMOVE %t, the source still fenced %t; the first cut's was for %d", step.name, count, remove, carry.frozen, planned)
+		}
+	}
+}
+
 func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T) {
 	for _, atCutover := range []bool{false, true} {
 		func(t *testing.T) {
