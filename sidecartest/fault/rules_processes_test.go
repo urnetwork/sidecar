@@ -1,6 +1,7 @@
 // The rules' independent runs in child processes (rules_processes.go): the child's entry, toys a child rebuilds by
 // name, and the tests that hold a report made with children to the one made with every run here, a failing or crashing
-// run in a child to a failure of the report, and a child that loses its parent to its end. The toys are run_test.go's
+// run in a child to a failure of the report, as well as a child that fails once its runs are answered
+// (rules_processes_race_test.go's by a data race), and a child that loses its parent to its end. The toys are run_test.go's
 // race, two writers committing to one head with barriers around each swap, which the explorer interleaves and whose
 // puts the unknown rule loses one at a time.
 
@@ -13,10 +14,12 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -54,6 +57,17 @@ func init() {
 		schedule.Steps[0] = &Step{Actor: "setup", Action: seedToyHeadEndingAChild}
 		return schedule
 	}
+	ruleChildTestBuilders["race failing its child after its answers"] = ruleChildEndingAs(func(t *testing.T) {
+		t.Fatal("the toy fails its child after its answers")
+	})
+	ruleChildTestBuilders["race holding its child's end"] = ruleChildEndingAs(func(t *testing.T) {
+		fmt.Fprintln(os.Stderr, "the toy holds its child's end")
+		select {
+		case <-make(chan struct{}):
+		case <-time.After(sidecartest.Scaled(time.Minute)):
+			t.Fatal("nothing ended the child that holds its end")
+		}
+	})
 	ruleChildTestBuilders["blocking"] = func(net *Net) *Schedule {
 		ends := ruleChildBlocking.Load()
 		return &Schedule{Id: "toy-blocking", Steps: []*Step{{Actor: "writerA", Action: func(ctx context.Context, net *Net) error {
@@ -77,6 +91,23 @@ func TestRuleChildProcess(t *testing.T) {
 	}
 	if err := serveRuleChild(t.Context(), os.Stdin, os.NewFile(3, "results"), os.Exit); err != nil {
 		t.Fatal(err)
+	}
+	if end := ruleChildEnd.Load(); end != nil {
+		(*end)(t)
+	}
+}
+
+// How a child process ends once its parent is done with it, set by a toy it ran; nil in this process.
+var ruleChildEnd atomic.Pointer[func(t *testing.T)]
+
+// The toy race, whose runs all pass, and which has a child process that ran it end by end.
+func ruleChildEndingAs(end func(t *testing.T)) Builder {
+	return func(net *Net) *Schedule {
+		schedule := raceSchedule(&toyWriter{}, &toyWriter{})
+		if os.Getenv(ruleChildEnvironment) != "" {
+			ruleChildEnd.Store(&end)
+		}
+		return schedule
 	}
 }
 
@@ -244,6 +275,109 @@ func TestAChildProcessEndingUnderARunFailsItAndTheRestRun(t *testing.T) {
 	}
 	if !slices.Equal(children.Explore.Seeds, MergeSeeds()) || !slices.Equal(children.LostWrites, here.LostWrites) {
 		t.Errorf("not every run ran: seeds %v, lost %v of %v", children.Explore.Seeds, children.LostWrites, here.LostWrites)
+	}
+}
+
+// A child process that fails once its runs are answered, as a data race in one of them has it do, fails the report, with
+// how it ended, the runs it had answered and what it printed. No run fails by it.
+func TestAChildFailingAfterItsAnswersFailsTheReport(t *testing.T) {
+	const toy = "race failing its child after its answers"
+	if here := checkToyRules(t, toy, t.TempDir(), 1, nil); here.Failed() {
+		t.Fatalf("the toy fails in this process: %s", here)
+	}
+	children := checkToyRules(t, toy, t.TempDir(), 2, nil)
+	if len(children.Failures) != 0 || len(children.Errors) == 0 || children.Costs.ChildProcesses < len(children.Errors) {
+		t.Fatalf("%d failures and %d errors of %d child processes: %s", len(children.Failures), len(children.Errors), children.Costs.ChildProcesses, children)
+	}
+	text := errors.Join(children.Errors...).Error()
+	for _, want := range []string{"toy-race: a child process ended (exit status 1)", "the toy fails its child after its answers"} {
+		if strings.Count(text, want) != len(children.Errors) {
+			t.Errorf("not each child's error says %q: %s", want, text)
+		}
+	}
+	// the explorer's first seed runs in this process
+	for _, seed := range MergeSeeds()[1:] {
+		name := fmt.Sprintf("toy-race seed %d", seed)
+		if !strings.Contains(text, name+", ") || !strings.Contains(text, ruleChildRunText+name+"\n") {
+			t.Errorf("no error names %s among the runs its child answered and printed: %s", name, text)
+		}
+	}
+}
+
+// A child process this one kills, its context over, after its runs are answered fails nothing by its end, and one killed
+// otherwise does, though both end the same way.
+func TestAChildKilledByItsParentFailsNothing(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, byParent := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		runs := []*ruleRun{{Seed: 1}, {Seed: 2}}
+		child := &ruleChild{
+			executable: executable, name: &ruleChildName{Test: "race holding its child's end"}, scheduleId: "toy-race",
+			runs: runs, outcomes: make([]*ruleOutcome, len(runs)), settings: DefaultRuleProcessSettings(),
+		}
+		if !child.start(ctx) {
+			t.Fatal("the child did not start")
+		}
+		queue := make(chan int, len(runs))
+		for index := range runs {
+			queue <- index
+		}
+		close(queue)
+		served := make(chan error, 1)
+		go func() {
+			served <- child.serve(queue)
+		}()
+		deadline := time.After(sidecartest.Scaled(30 * time.Second))
+		for !strings.Contains(child.output.String(), "the toy holds its child's end") {
+			select {
+			case <-deadline:
+				t.Fatalf("the child did not come to its end: %s", child.output)
+			default:
+				runtime.Gosched()
+			}
+		}
+		if byParent {
+			cancel()
+		} else if err := child.command.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-served; (err == nil) != byParent {
+			t.Errorf("killed by its parent %t: %v", byParent, err)
+		}
+		cancel()
+		for index, outcome := range child.outcomes {
+			if outcome == nil || outcome.result.Err != nil {
+				t.Errorf("killed by its parent %t: run %d left %+v", byParent, index, outcome)
+			}
+		}
+	}
+}
+
+// What a failure carries of a child's output: its end, or, where it printed a data race, however many writes that took,
+// everything from the run that raced on, up to the bound.
+func TestRuleChildOutputKeepsARaceWithItsRun(t *testing.T) {
+	write := func(output *ruleChildOutput, texts ...string) string {
+		for _, text := range texts {
+			if count, err := output.Write([]byte(text)); count != len(text) || err != nil {
+				t.Fatalf("wrote %d of %d, %v", count, len(text), err)
+			}
+		}
+		return output.String()
+	}
+	quiet := &ruleChildOutput{tailByteCount: 40, raceByteCount: 100}
+	if text := write(quiet, strings.Repeat("a", 50), "the end"); text != "[17 bytes before]\n"+strings.Repeat("a", 33)+"the end" {
+		t.Errorf("no race: %q", text)
+	}
+	report := ruleChildRunText + "toy seed 2\n" + ruleChildRaceText + "\nwrite\n"
+	raced := &ruleChildOutput{tailByteCount: 64, raceByteCount: 100}
+	if text := write(raced, ruleChildRunText+"toy seed 1\n", report[:35], report[35:], "previous write\n"); text != "[27 bytes before]\n"+report+"previous write\n" {
+		t.Errorf("a race: %q", text)
+	}
+	if text := write(raced, strings.Repeat("b", 200)); !strings.HasPrefix(text, "[27 bytes before]\n"+report) || !strings.HasSuffix(text, "b\n[167 bytes after]") {
+		t.Errorf("a race and much after it: %q", text)
 	}
 }
 
