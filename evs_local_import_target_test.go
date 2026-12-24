@@ -89,3 +89,36 @@ func TestEvsLocalImportTakesNobodysPushOffItsTarget(t *testing.T) {
 		}
 	}
 }
+
+// A branch that came over counts as there though the island went on from it while another branch of its repo waited, and
+// an import that a stop cut off at its end leaves nothing.
+func TestEvsQueueOfALeftDeviceCountsABranchTheIslandWentOnFrom(t *testing.T) {
+	own, sync := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	left.writer.world.otherRef([]byte("topic"))
+	dir := left.receiver.clone()
+	topic := left.receiver.commit(dir, map[string]string{"edit.txt": "on topic"})
+	if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/topic"); !ok {
+		t.Fatal(output)
+	}
+	left.leave(t)
+	resume := evsTestStopImportAfter(t, 2)
+	if taken, stays, err := left.take(t); err == nil || taken || stays != 0 {
+		t.Fatalf("the cut off pass has the queue taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	resume()
+	pushed := own.pushOnTop("main", sync, map[string]string{"edit.txt": "waiting", "own.txt": "a line"})
+
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 {
+		t.Errorf("the queue is taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	for name, tip := range map[string]EvsGitOid{"main": pushed, "topic": topic} {
+		if _, exported := own.export(name); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
+			t.Errorf("%s stands on the island at %+v, want %v", name, exported.Refs, tip)
+		}
+	}
+	status, err := own.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), own.writer.world.repoId)
+	if err != nil || len(status.Unfinished) != 0 || len(status.Leftover) != 0 {
+		t.Errorf("the island's imports are %+v, %v", status, err)
+	}
+}
