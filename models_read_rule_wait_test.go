@@ -106,3 +106,30 @@ func TestEnclaveLaunchIsJudgedByTheHeadsPolicy(t *testing.T) {
 		t.Fatalf("the launch was judged %v with the policy installed at %v, after %d waits", err, installedAtRead, waits)
 	}
 }
+
+// A paid call between any member's statement and the policy compiled from it waits for that policy (MODEL-9, whose
+// first call goes out as the network's other devices still join it). A device without a policy refuses it at once.
+func TestInferNetworkModelsWaitForTheHeadsPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	clock := &testReadRuleClock{now: testAttestNow}
+	fixture.core.clock = clock
+	source := &sidecarComputeBlockSource{sidecar: fixture.core}
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	waits := 0
+	clock.waited = func() {
+		waits += 1
+		if waits == 2 {
+			fixture.compileACL()
+		}
+	}
+	if models, err := source.ComputeNetworkModels(t.Context()); models == nil || err != nil || waits != 2 {
+		t.Fatalf("while the policy was installed: %+v, %v after %d waits", models, err, waits)
+	}
+	clock.waited = func() { t.Fatal("a device without a policy waited for one") }
+	fixture.replica.follower.aclEngine = nil
+	if _, err := source.ComputeNetworkModels(t.Context()); !errors.Is(err, ErrComputePolicyUnread) {
+		t.Fatalf("a device without a policy: %v", err)
+	}
+}

@@ -425,9 +425,15 @@ type sidecarComputeBlockSource struct {
 }
 
 // See InferComputeBlockSource: ErrComputePolicyUnread until the device has read its head, which refuses every remote
-// call and never a local one.
+// call and never a local one. A call in the moment between a statement and the policy compiled from it waits for that
+// policy (see settledPolicy): it is no answer about the network's models.
 func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context) (*ComputeNetworkModels, error) {
-	state, installed, err := self.sidecar.computePolicySnapshot()
+	var state *ConfigState
+	var installed *aclEngineInstall
+	err := self.sidecar.settledPolicy(ctx, self.sidecar.settings.ModelsKey, func() (err error) {
+		state, installed, err = self.sidecar.computePolicySnapshot()
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
