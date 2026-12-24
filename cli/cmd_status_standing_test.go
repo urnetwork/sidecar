@@ -184,7 +184,7 @@ func TestUrLoginShowsTheNumberToCompare(t *testing.T) {
 		daemon := startTestControlDaemon(t, target, nil)
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 		cli.settings.LoginStandingTimeout = test.wait
-		cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 			return "ur-authkey-synthetic", nil, nil
 		}
 		cli.offerPresenceKey = nil

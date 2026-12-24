@@ -74,6 +74,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"mail.store.receiver", "mail.unread", "member.review.auto_approvals", "member.review.current",
 		"member.review.devices", "member.review.devices.list", "member.review.devices.preview",
 		"member.review.network_disclosures", "member.review.pending", "member.review.personal_disclosures",
+		"members.join.state",
 		"models.egresses", "models.list", "models.settings", "plan.ls", "program.finishes", "program.items",
 		"program.list", "program.show", "program.status", "program.template.checks", "program.template.finding",
 		"program.template.preview", "program.template.report", "record.cost", "record.disclose.plan",
@@ -107,7 +108,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "compute.budget.raise",
 		"git_hosts.host.check", "id.create", "mail.attach_file", "mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
-		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "tls.publish",
+		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "members.invite.inviter",
+		"members.invite.list", "members.joins.read", "members.joins.take", "tls.publish",
 	},
 	daemonNeedsNoYesProof: {
 		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",

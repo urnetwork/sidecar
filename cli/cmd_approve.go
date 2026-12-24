@@ -433,11 +433,22 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		// §7.9's proposal_id, never an approval id's form
 		return runUrApproveProposal(ctx, cli, approvalIdText, options)
 	}
+	joinsErr := error(nil)
+	if approvalIdText == "" {
+		// the invited people's devices, which api alone knows of until this device has read them
+		joinsErr = cli.callDaemon(ctx, sidecar.DaemonMethodMembersJoinsRead, &sidecar.DaemonMembersParams{}, false, &sidecar.DaemonMembersJoinsTakeReply{})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
 	reply := &urApprovalsReply{}
 	if err := cli.callDaemon(ctx, urMethodApprovalsList, nil, false, reply); err != nil {
 		return err
 	}
 	if approvalIdText == "" {
+		if joinsErr != nil {
+			fmt.Fprintf(cli.stderr, "ur approve: devices of people you invited can't be listed now: %s\n", joinsErr)
+		}
 		requests, requestsErr := urPendingRequests(ctx, cli)
 		if len(reply.Items) == 0 && len(requests) == 0 {
 			cli.printf("nothing waits for this device's decision\n")

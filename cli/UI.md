@@ -225,6 +225,28 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
 - Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
   with the page's own access.
 
+## ur login --invite and ur admin members invite (§7.5)
+
+```text
+ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]
+                                    an Owner's or Admin's: makes the invite and prints its link, once
+ur login --invite='<link>'          joins that team, and asks for this device to be let in
+```
+
+- The inviting device must be in, since it is the one that can check the link and let the person's first device in. It
+  is asked first, so a device that may not makes no invite. The command names its network, so a sign-in to another one
+  is refused.
+- The link's part after `#` is added on this device and goes to no server. The daemon seals what it needs to check the
+  link before the link is shown. Where it couldn't, no link is shown and the person has to be invited again.
+- The invited person signs in as the address the invite was sent to. The one command they allow names the invite and a
+  hash of its bearer. The bearer itself goes in a header that the server logs nowhere, and nothing ur prints holds the
+  link.
+- A team with no free seat takes the person in without a key: a mail says when one is free, and the same command then
+  goes on. A key whose answer was lost comes with the same command run again, five times at most.
+- The device then asks to be let in, and `ur login` prints its safety number. `ur approve` on the inviting device reads
+  who asked, lists them by the address that was invited, and asks for the number to be compared, as for every device.
+- A link of another network than the one the person got into asks for nothing and says so.
+
 ## ur id (§15.8)
 
 A network's mail addresses, thin over the daemon's mail component. §15.8 gives `ur id create <name>`, `ur id
