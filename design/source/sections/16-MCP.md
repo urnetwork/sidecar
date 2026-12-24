@@ -2228,6 +2228,9 @@ endorse     directory_request is O: §5.4's Authorize builds a CanonicalAction o
             endorsement (owner decision 142); a tagged or ephemeral sidecar's request goes to its sponsor as 16.8
             routes approvals, and is filed after the sponsor's decision, which reaches it as an ApprovalDelivery
             (16.8)
+            One decision endorses one request: the same ask again answers that request while it is pending, and says
+            so where the approved access stands or an approver denied it; once it expired or was cancelled, or the
+            approved access is over, the ask waits for a new decision of the member's
 limits      §20.4's sidecar_abuse keys (D-QUOTA-11), which the requesting daemon and the directory's readers read
             through QuotaLimits (GET /sidecar/limits; §20.7), so a §21 tightening by network_sidecar_limit rows
             reaches both (§21.7), and which they apply only while its enforced is true (§20.5; owner decision

@@ -76,6 +76,8 @@ var (
 	errMcpDirectoryLimit       = NewMcpError(McpCodeRefused, "a directory request limit is reached: wait for pending requests to be decided", false)
 	errMcpDirectoryNoApprover  = NewMcpError(McpCodeFailedPrecondition, "nobody in the network approves requests for that target", false)
 	errMcpDirectoryUnendorsed  = NewMcpError(McpCodeRefused, "the member's endorsement is not available here: a person files it with ur directory request in their own terminal", false)
+	errMcpDirectoryApproved    = NewMcpError(McpCodeFailedPrecondition, "this access was asked for and approved already: use it, or ask again once it has ended", false)
+	errMcpDirectoryDenied      = NewMcpError(McpCodeRefused, "an approver denied this access: do not ask again; the member can file it with ur directory request in their own terminal", false)
 	errMcpDirectoryUnavailable = NewMcpError(McpCodeUnavailable, "the directory cannot be read now: send the call again", true)
 )
 
@@ -262,7 +264,12 @@ func mcpDirectoryTarget(target string, access string) (*protocol.RequestTarget, 
 
 // A filing's error as the tool answers it: constant text, never the request's.
 func mcpDirectoryRequestError(err error) error {
+	var decided *sidecar.DirectoryRequestDecidedError
 	switch {
+	case errors.As(err, &decided) && decided.State == sidecar.DirectoryRequestApproved:
+		return errMcpDirectoryApproved
+	case errors.As(err, &decided) && decided.State == sidecar.DirectoryRequestDenied:
+		return errMcpDirectoryDenied
 	case errors.Is(err, sidecar.ErrDirectoryNone):
 		return errMcpDirectoryNone
 	case errors.Is(err, sidecar.ErrDirectoryRequestsClosed):

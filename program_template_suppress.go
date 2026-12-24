@@ -146,7 +146,7 @@ func (self *ProgramScheduler) templateAnswers(ctx context.Context, start *Progra
 		header := entry.Header.Header
 		writer := recordIdOf(header.GetWriterSidecarId())
 		member, ordinary := auth.Member(writer)
-		versions[entry.EntryId] = &ThreadVersion{Thread: thread, EntryId: entry.EntryId, Replaces: replaces, WriterSidecarId: writer, TimeMillis: header.GetTimeMillis()}
+		versions[entry.EntryId] = &ThreadVersion{Thread: thread, EntryId: entry.EntryId, Replaces: replaces, Joins: threadJoinsOf(body), WriterSidecarId: writer, TimeMillis: header.GetTimeMillis()}
 		approved[entry.EntryId] = ordinary && member == scope.memberId && RecordSource(header.GetSource()) == RecordSourceApprover
 	}
 	return templateAnswers(versions, approved, start.Approval.Schedule.ScheduleId), store.checkReadVault(ctx, scope.vaultId)

@@ -311,12 +311,19 @@ func TestTemplateThreadsFollowTheBranch(t *testing.T) {
 	}
 }
 
-// Two devices that read the same run each write a first version: one thread, which the person can still answer.
+// Two devices that read the same run each write a first version: one thread, which the person can still answer. A yes on
+// one device and a no on another stay marked, so that neither is taken for the person's answer.
 func TestTemplateThreadsOfTwoDevicesAreOne(t *testing.T) {
-	first := &ThreadVersion{Thread: &Thread{Id: NewId()}, EntryId: NewId(), TimeMillis: 5}
-	second := &ThreadVersion{Thread: &Thread{Id: first.Thread.Id}, EntryId: NewId(), TimeMillis: 6}
-	answer := &ThreadVersion{Thread: &Thread{Id: first.Thread.Id}, EntryId: NewId(), TimeMillis: 4, Replaces: &first.EntryId}
-	other := &ThreadVersion{Thread: &Thread{Id: first.Thread.Id}, EntryId: NewId(), TimeMillis: 7, Replaces: &first.EntryId}
+	first := &ThreadVersion{Thread: &Thread{Id: NewId(), State: ThreadStateOpen}, EntryId: NewId(), TimeMillis: 5}
+	second := &ThreadVersion{Thread: first.Thread.Clone(), EntryId: NewId(), TimeMillis: 6}
+	answered := func(text string) *Thread {
+		thread := first.Thread.Clone()
+		thread.State = ThreadStateFinished
+		thread.Close = &ThreadClose{By: ThreadCloserPerson, AtMillis: 7, Evidence: ThreadEvidenceAnswer, Text: text}
+		return thread
+	}
+	answer := &ThreadVersion{Thread: answered(templateAnswerYes), EntryId: NewId(), TimeMillis: 4, Replaces: &first.EntryId}
+	other := &ThreadVersion{Thread: answered(templateAnswerNo), EntryId: NewId(), TimeMillis: 7, Replaces: &first.EntryId}
 	newest := func(list ...*ThreadVersion) *ThreadVersion {
 		versions := map[Id]*ThreadVersion{}
 		for _, version := range list {

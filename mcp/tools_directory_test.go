@@ -407,6 +407,8 @@ func TestDirectoryRequestAnswersPendingOrApprovalPending(t *testing.T) {
 		{err: sidecar.ErrDirectoryRequestLimit, code: McpCodeRefused, part: "limit is reached"},
 		{err: sidecar.ErrDirectoryRequestUnendorsed, code: McpCodeRefused, part: "endorsement is not available"},
 		{err: sidecar.ErrDirectoryRequestTarget, code: McpCodeFailedPrecondition, part: "no such target"},
+		{err: &sidecar.DirectoryRequestDecidedError{RequestId: requestId, State: sidecar.DirectoryRequestApproved}, code: McpCodeFailedPrecondition, part: "approved already"},
+		{err: &sidecar.DirectoryRequestDecidedError{RequestId: requestId, State: sidecar.DirectoryRequestDenied}, code: McpCodeRefused, part: "an approver denied"},
 	} {
 		env.directory.requestErr = refusal.err
 		wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_request", arguments), refusal.code, refusal.part)
