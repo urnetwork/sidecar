@@ -199,10 +199,10 @@ type SidecarSettings struct {
 	// api read its clock somewhere inside the round trip, so a reading is off by at most half of it and a Date's
 	// whole second, 16 s here against §7.4's 60 s window; a longer answer leaves the reading before it standing.
 	ApiClockMaxRoundTrip time.Duration
-	// How far a refused DPoP proof's reading of the api's clock must lie from the one the refusal's own Date
-	// gives for the request to go once more, signed by the newer reading (§7.4, QD-757): 5 s. Past the 1 s a
-	// Date's whole seconds move a reading by, so a proof refused for anything but its iat is not sent again, and
-	// far inside §7.4's 60 s window, so one refused for its iat always is.
+	// How far a refused DPoP proof's iat must lie from the one a new proof would carry, by the refusal's own Date
+	// and the time the request took, for the request to go once more with that new proof (§7.4, QD-757): 5 s. Past
+	// the 1 s a Date's whole seconds move a reading by, so a proof refused at once for anything but its iat is not
+	// sent again, and far inside §7.4's 60 s window, so one refused for its iat always is.
 	ApiClockRetryShift time.Duration
 	// How long a statement this sidecar signs may wait to land: its StatementHeader's not_after, and so how long a
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
