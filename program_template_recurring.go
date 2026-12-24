@@ -29,30 +29,17 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 		}
 		before, _ := base[i].withoutPaused(check, paused)
 		after, _ := candidate[i].withoutPaused(check, paused)
-		remaining := map[string]int{}
-		for _, finding := range after.findings {
-			remaining[templateFindingKey(finding)]++
+		gone, whole := templateGoneFindings(before.findings, after.findings)
+		if !whole {
+			return errTemplateReport
 		}
-		for _, finding := range before.findings {
-			if index < len(self.observations) {
-				// an earlier attempt's work may have fixed it
-				self.observations[index].Fixed = false
-			}
+		for j, finding := range before.findings {
 			if index >= len(self.observations) || self.observations[index].Rule != templateFindingCheck(check, finding) {
 				return errTemplateReport
 			}
-			key := templateFindingKey(finding)
-			if remaining[key] == 0 {
-				self.observations[index].Fixed = true
-			} else {
-				remaining[key]--
-			}
+			// an earlier attempt's work may have fixed it
+			self.observations[index].Fixed = gone[j]
 			index++
-		}
-		for _, count := range remaining {
-			if count != 0 {
-				return errTemplateReport
-			}
 		}
 	}
 	if index != len(self.observations) {

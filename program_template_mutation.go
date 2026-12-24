@@ -22,6 +22,8 @@ type templateMutant struct {
 	Line   int
 	Id     string
 	Status string
+	// What the tool wrote there, by which its fault is put back (program_template_seed.go).
+	Edit templateMutantEdit
 }
 
 // Read a complete mutation report. Missing fields and unknown outcomes cannot
@@ -65,7 +67,8 @@ func templateReadMutants(reader string, data []byte) ([]templateMutant, error) {
 					Id          string
 					MutatorName string
 					Status      string
-					Location    struct{ Start struct{ Line int } }
+					Replacement string
+					Location    struct{ Start, End struct{ Line, Column int } }
 				}
 			}
 		}
@@ -78,7 +81,12 @@ func templateReadMutants(reader string, data []byte) ([]templateMutant, error) {
 			}
 			for _, item := range report.Files[file].Mutants {
 				// its id only counts the mutants of one run
-				mutants = append(mutants, templateMutant{File: file, Line: item.Location.Start.Line, Id: cmp.Or(item.MutatorName, item.Id), Status: item.Status})
+				mutant := templateMutant{File: file, Line: item.Location.Start.Line, Id: cmp.Or(item.MutatorName, item.Id), Status: item.Status}
+				if start, end := item.Location.Start, item.Location.End; item.Replacement != "" && item.Replacement != item.MutatorName {
+					// a report may hold the mutator's name there in place of the code
+					mutant.Edit = templateMutantEdit{Form: templateEditUtf16, Line: start.Line, Column: start.Column, EndLine: end.Line, EndColumn: end.Column, Text: item.Replacement}
+				}
+				mutants = append(mutants, mutant)
 			}
 		}
 	case "gremlins":
@@ -190,9 +198,26 @@ type ProgramTemplateMutantTest struct {
 	CoverageDelta  int
 }
 
-// All five unchanged runs must pass, not merely the last one.
-func (self ProgramTemplateMutantTest) accepted() bool {
-	return self.Built && !slices.Contains(self.Passes[:], false) && self.FailedOnMutant && self.Asserts && !self.Duplicate && !self.Equivalent
+// The first filter the test fails, "" for one that counts. All five unchanged runs must pass, not merely the last one.
+func (self ProgramTemplateMutantTest) refused() string {
+	mutant := cmp.Or(self.Mutant, "its mutant")
+	switch {
+	case self.Equivalent:
+		return mutant + " changes nothing a test could see"
+	case self.Test == "":
+		return "no test of the work fails on " + mutant
+	case !self.Built:
+		return self.Test + " doesn't run on the unchanged code"
+	case slices.Contains(self.Passes[:], false):
+		return self.Test + " didn't pass five runs on the unchanged code"
+	case !self.FailedOnMutant:
+		return self.Test + " doesn't fail on " + mutant
+	case !self.Asserts:
+		return self.Test + " asserts nothing"
+	case self.Duplicate:
+		return self.Test + " says what another test says"
+	}
+	return ""
 }
 
 // The candidate's tests that the base suite lacks, sorted.

@@ -74,10 +74,30 @@ type ProgramTemplatePropertyEvidence struct {
 	Replays            bool
 }
 
-// A property with too many discarded cases cannot support a bug fix.
-func (self ProgramTemplatePropertyEvidence) accepted(tree map[string]string) bool {
-	return self.Generated > 0 && self.Discarded <= (self.Generated-1)/10 && self.SeededMutantCaught &&
-		(self.Quiet || templatePath(self.Regression) && tree[self.Regression] != "" && self.Replays)
+// What a property lacks beside the fault it has to notice, "" for nothing. One with too many discarded cases cannot
+// support a bug fix.
+func (self ProgramTemplatePropertyEvidence) short(tree map[string]string) string {
+	switch {
+	case self.Generated == 0:
+		return "nothing says how many inputs it tried"
+	case self.Discarded > (self.Generated-1)/10:
+		return fmt.Sprintf("it discarded %d of %d inputs, and fewer than one in ten may be", self.Discarded, self.Generated)
+	case self.Quiet:
+		return ""
+	case !templatePath(self.Regression) || tree[self.Regression] == "":
+		return "it keeps no input that failed"
+	case !self.Replays:
+		return "the input it keeps doesn't fail on the code before the fix"
+	}
+	return ""
+}
+
+// The first thing the property lacks, "" for one that counts.
+func (self ProgramTemplatePropertyEvidence) refused(tree map[string]string) string {
+	if lacks := self.short(tree); lacks != "" || self.SeededMutantCaught {
+		return lacks
+	}
+	return "it noticed no fault put into the code it calls"
 }
 
 // Independent replay of a minimized input. An unreproducible finding belongs
@@ -171,8 +191,8 @@ func (self ProgramTemplateFinishEvidence) check(id string, tree map[string]strin
 			return fmt.Errorf("unproved mutation progress")
 		}
 		for _, test := range self.Mutants {
-			if !test.accepted() {
-				return fmt.Errorf("mutant test failed its filters")
+			if lacks := test.refused(); lacks != "" {
+				return fmt.Errorf("mutant test failed its filters: %s", lacks)
 			}
 		}
 	case "properties":
@@ -180,8 +200,8 @@ func (self ProgramTemplateFinishEvidence) check(id string, tree map[string]strin
 			return fmt.Errorf("missing regression evidence")
 		}
 		for _, property := range self.Properties {
-			if !property.accepted(tree) {
-				return fmt.Errorf("invalid property or missing regression")
+			if lacks := property.refused(tree); lacks != "" {
+				return fmt.Errorf("invalid property or missing regression: %s: %s", property.Test, lacks)
 			}
 		}
 		for _, crash := range self.Crashes {
