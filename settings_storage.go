@@ -210,7 +210,8 @@ type SidecarStorageDeviceSettings struct {
 	HolderStatusInterval time.Duration
 	// 1 s, doubling to HolderRetryInterval: the wait before a device that holds the network's store tries again to
 	// listen for the others, while its gate, its engines or its registration are not ready. No other device finds the
-	// store until it listens, so the first tries after a designation or a start come soon.
+	// store until it listens, so the first tries after a designation or a start come soon. The wait before a device asks
+	// a store again that the listeners list names as serving and that did not answer, too.
 	ListenRetryInterval time.Duration
 	// 64: the most projection pages a join reads from one holder per pass.
 	JoinReadPageCount int

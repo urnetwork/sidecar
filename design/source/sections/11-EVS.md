@@ -3426,7 +3426,8 @@ join      a device learns that its network has a network store, and its holder, 
           (POST /socket/listeners), which answers a client of the network every live registration of that name in its
           own network with its mark, network or island, and store_genesis, its store's Genesis hash, under the
           holder's signed claim, the network store's holder registering it marked network (owner decision 816's answer
-          23); a device holding an island lists it at each start and foreground and every 10 minutes while it runs; a
+          23); a device holding an island lists it at each start and foreground and every 10 minutes while it runs, and
+          from 1 s on, doubling to 30 s, while a holder it names does not answer, as one whose listener comes up again; a
           listing is a hint, never trusted alone, an offline holder is not listed, and api keeps no row naming a
           holder: the device joins by an ordinary admission there (§7.9's join row), the person comparing the safety
           number over that store's Genesis on it and on a device of the store (§5.6's safety row), and acts on that
