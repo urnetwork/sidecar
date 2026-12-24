@@ -108,8 +108,8 @@ func (self *harnessAgent) toolActivity(call *HarnessCall, activity harnessToolAc
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
 func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall, args []byte, job *harnessJob) *harnessCallResult {
 	result := &harnessCallResult{toolCall: toolCall, keep: true}
-	if self.lease != nil && !self.lease.verify(ctx) {
-		result.text = ErrSessionClaimUnavailable.Error()
+	if err := self.lease.work(ctx); err != nil {
+		result.text = err.Error()
 		result.isError = true
 		return result
 	}

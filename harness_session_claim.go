@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,23 @@ func (self *SessionClaimHeldError) Error() string {
 // Preserves the typed refusal through ordinary error handling.
 func (self *SessionClaimHeldError) Unwrap() error {
 	return ErrSessionClaimHeld
+}
+
+// A claim that could not be read or written, with why. The text doesn't name the cause: it can end up with a model.
+type sessionClaimError struct {
+	cause error
+}
+
+func (self *sessionClaimError) Error() string {
+	return ErrSessionClaimUnavailable.Error()
+}
+
+func (self *sessionClaimError) Is(target error) bool {
+	return target == ErrSessionClaimUnavailable
+}
+
+func (self *sessionClaimError) Unwrap() error {
+	return self.cause
 }
 
 // The signed push identifies the holder independently of these sealed bytes.
@@ -137,14 +155,20 @@ func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *Har
 	}
 	buffer := &approvalNoticeBuffer{limit: settings.SessionClaimByteCount}
 	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount)}, buffer)
-	if ctx.Err() != nil || !self.current(false) {
+	if !self.current(false) {
 		return nil, 0, ErrSessionClaimUnavailable
+	}
+	if ctx.Err() != nil {
+		return nil, 0, &sessionClaimError{cause: cmp.Or(err, ctx.Err())}
 	}
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, 0, nil
 	}
+	if err != nil {
+		return nil, 0, &sessionClaimError{cause: err}
+	}
 	var claim sessionClaim
-	if err != nil || info == nil || info.Version == 0 || info.Offline != nil || info.IgnoredAbove != 0 || info.RuleState != "" || info.Drop != nil || len(buffer.data) > settings.SessionClaimByteCount ||
+	if info == nil || info.Version == 0 || info.Offline != nil || info.IgnoredAbove != 0 || info.RuleState != "" || info.Drop != nil || len(buffer.data) > settings.SessionClaimByteCount ||
 		json.Unmarshal(buffer.data, &claim) != nil || claim.Format != 1 || claim.RunId != runId ||
 		claim.Holder == (Id{}) || claim.Holder != info.SignerSidecarId || claim.LeaseId == (Id{}) ||
 		claim.DurationMillis <= 0 || claim.DurationMillis > settings.SessionClaimMaxDuration.Milliseconds() {
@@ -175,6 +199,9 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
 		Options: &EvsWriteOptions{Versioning: versioning},
 	}}})
+	if err := cmp.Or(err, ctx.Err()); err != nil && self.current(true) {
+		return 0, &sessionClaimError{cause: err}
+	}
 	if err != nil || result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= version ||
 		ctx.Err() != nil || !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
@@ -201,6 +228,7 @@ type harnessSessionClaims struct {
 	clock    Clock
 	settings *HarnessSettings
 	owner    context.Context // The native Sidecar's lifetime, when installed on one.
+	silence  *storeSilence   // Shared with the settings file's reads, nil for none.
 
 	stateLock    sync.Mutex
 	observations map[Id]sessionClaimObservation
@@ -274,18 +302,23 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 		self.stateLock.Unlock()
 		return Id{}, 0, err
 	}
+	return self.heldBy(vault, runId, claim, version), version, nil
+}
+
+// Who holds a claim just read, zero for nobody: absent, released, or unchanged for its whole term.
+func (self *harnessSessionClaims) heldBy(vault *sessionClaimVault, runId Id, claim *sessionClaim, version uint64) Id {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if claim == nil || claim.Released {
 		delete(self.observations, runId)
-		return Id{}, version, nil
+		return Id{}
 	}
 	seen, ok := self.observations[runId]
 	if ok && seen.attached == (vault.attached != nil) && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
 		seen.version == version && seen.claim == *claim && !now.Before(seen.since) {
 		if now.Sub(seen.since) >= time.Duration(claim.DurationMillis)*time.Millisecond {
-			return Id{}, version, nil
+			return Id{}
 		}
 	} else if self.settings.SessionClaimObservationCount > 0 {
 		if self.observations == nil {
@@ -305,7 +338,7 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 			version: version, claim: *claim, since: now,
 		}
 	}
-	return claim.Holder, version, nil
+	return claim.Holder
 }
 
 // T9 and AN-18 get the existing device:<id> identifier, never a lease id

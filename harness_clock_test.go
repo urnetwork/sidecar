@@ -166,6 +166,13 @@ func (self *harnessTestClock) advanceIfDue(by time.Duration) {
 	}
 }
 
+// Whether a timer waits for exactly at.
+func (self *harnessTestClock) isArmedAt(at time.Time) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.timers, func(timer *harnessTestTimer) bool { return timer.at.Equal(at) })
+}
+
 // Returns once count timers are armed, or ctx ends.
 func (self *harnessTestClock) AwaitTimers(ctx context.Context, count int) error {
 	for {

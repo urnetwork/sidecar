@@ -107,6 +107,8 @@ var _ HarnessRunStore = (*RunStore)(nil)
 // What a run is built on.
 type HarnessRunArgs struct {
 	harness *Harness
+	// The claim of the run's session, which its outward actions need.
+	lease   *harnessSessionLease
 	RunId   Id
 	AgentId Id
 	// The signed registration this run spends against, when the skill holds one.
@@ -136,6 +138,7 @@ type HarnessRun struct {
 	// Serialize the private and container transitions on a measured guest.
 	crossingLock sync.Mutex
 	harness      *Harness
+	lease        *harnessSessionLease
 	// Set only from the local scheduler after a durable claim.
 	schedule *programScheduledRun
 	// A resumed file can retain the restriction without authority to proceed.
@@ -169,6 +172,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	run := &HarnessRun{
 		harness:        args.harness,
+		lease:          args.lease,
 		runId:          args.RunId,
 		agentId:        args.AgentId,
 		billingAgentId: args.billingAgentId,

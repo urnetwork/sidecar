@@ -531,7 +531,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		succeeded = "the editor released the file and the checked write ran: "
 	}
 
-	claim := entry.agent.workspaceRef.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
+	var claim *harnessKeyClaim
 	release := func() { entry.agent.workspaceRef.keyQueue.release(claim) }
 	transferred := false
 	defer func() {
@@ -539,19 +539,34 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			release()
 		}
 	}()
-	if err := claim.acquireUntil(ctx, entry.agent, entry.view.Expires); err != nil {
-		if ctx.Err() == nil {
-			self.settle(ctx, entry, HarnessParkedExpired, expired)
+	var stopped error
+	for {
+		isHeld := entry.agent.awaitSession(ctx, entry)
+		claim = entry.agent.workspaceRef.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
+		if err := claim.acquireUntil(ctx, entry.agent, entry.view.Expires); err != nil {
+			if ctx.Err() == nil {
+				self.settle(ctx, entry, HarnessParkedExpired, expired)
+			}
+			return true
 		}
-		return true
+		// Remaking bypasses invokeCall. The approval and the invocation keys cannot
+		// prove a suspended device still holds the session after another device took over.
+		stopped = entry.agent.sessionResumes(ctx, entry)
+		if !isHeld || !errors.Is(stopped, ErrSessionActionWaits) || !self.harness.clock.Now().Before(entry.view.Expires) {
+			break
+		}
+		// the network went while the call waited for its keys: others may have them until it is back
+		release()
 	}
-	// Remaking bypasses invokeCall. The approval and the invocation keys cannot
-	// prove a suspended device still holds the session after another device took over.
-	if entry.agent.lease != nil && !entry.agent.sessionHeld(ctx) {
+	if stopped != nil && (ctx.Err() != nil || !entry.agent.lease.open()) {
 		return true
 	}
 	if !self.harness.clock.Now().Before(entry.view.Expires) {
 		self.settle(ctx, entry, HarnessParkedExpired, expired)
+		return true
+	}
+	if stopped != nil {
+		self.settle(ctx, entry, HarnessParkedRefused, stopped.Error())
 		return true
 	}
 	if !entry.timer.available() {
@@ -763,7 +778,7 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 	}
 	agent := entry.agent
 	// A denial can also wake a suspended agent, without going through remake.
-	if agent.lease != nil && !agent.sessionHeld(ctx) {
+	if !agent.sessionHears(ctx) {
 		return
 	}
 	origin := HarnessRunOrigin(agent.run.Id(), agent.id, agent.run.Tainted())

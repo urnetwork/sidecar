@@ -203,6 +203,9 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	defer func() { resumeWork() }()
 	for {
 		resumeWork()
+		if !self.lease.admitsAction(ctx) {
+			return nil, ErrSessionActionWaits
+		}
 		err := self.gate.Authorize(ctx, action, nil)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {

@@ -187,8 +187,8 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 
 // Takes up a run paused at an item boundary when the app left the foreground.
 func (self *harnessAgent) Resume(ctx context.Context) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
-		return ErrSessionClaimUnavailable
+	if err := self.lease.work(ctx); err != nil {
+		return err
 	}
 	runCtx, paused, err := func() (context.Context, *harnessPause, error) {
 		self.stateLock.Lock()
@@ -444,7 +444,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	for {
 		hasMoreToolCalls := true
 		for hasMoreToolCalls || 0 < len(pending) {
-			if ctx.Err() != nil || !self.lease.live() {
+			if ctx.Err() != nil || !self.lease.open() {
 				self.harness.questions.stopPaused(ctx, self.questionPrompt, paused)
 				return self.aborted()
 			}
@@ -984,8 +984,8 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 // callOnce, taking a pending model change first only where applyPending: a retry of a call whose selection changed
 // before admission stays on its model, and a later change waits for the next call.
 func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*HarnessPiMessage, *InferError, error) {
-	if self.lease != nil && !self.lease.verify(ctx) {
-		return nil, nil, ErrSessionClaimUnavailable
+	if err := self.lease.work(ctx); err != nil {
+		return nil, nil, err
 	}
 	if applyPending {
 		if err := self.applyPendingModel(ctx); err != nil {

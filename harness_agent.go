@@ -521,7 +521,11 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if scheduled != nil && start.parent == nil {
 		runId = scheduled.root
 	}
-	lease, err := self.sessionClaims.acquire(ctx, runId)
+	acquire := self.sessionClaims.acquire
+	if profile != HarnessProfileEnclave && scheduled == nil && start.remoteParent == "" && start.parent.ownSession() {
+		acquire = self.sessionClaims.acquireOwn
+	}
+	lease, err := acquire(ctx, runId)
 	if err != nil {
 		return nil, err
 	}
@@ -546,7 +550,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	runArgs := &HarnessRunArgs{harness: self, lease: lease, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
 	if continuation != nil {
@@ -1299,8 +1303,8 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
-		return ErrSessionClaimUnavailable
+	if err := self.lease.work(ctx); err != nil {
+		return err
 	}
 	runCtx, err := self.startRun()
 	if err != nil {
@@ -1373,7 +1377,7 @@ func (self *harnessAgent) closeAgent() bool {
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
 	// a closed run is not reopened (harness_reopen.go)
-	if self.lease.live() {
+	if self.lease.open() {
 		self.harness.openRunClosed(self)
 	}
 	// before the lease, so a reopen elsewhere in this process never meets it half freed

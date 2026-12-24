@@ -380,6 +380,9 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	}
 	harness.hosts = sidecar.nativeHarnessHosts(harness)
 	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
+	if models, err := sidecar.models(); err == nil {
+		harness.sessionClaims.silence = models.silence
+	}
 	if hasObserver {
 		observed.bind(harness)
 	}

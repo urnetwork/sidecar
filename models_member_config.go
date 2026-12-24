@@ -174,6 +174,8 @@ type MemberHarnessConfigArgs struct {
 	Alarm func(alarm *RecordAlarm)
 	// Nil is DefaultModelsKeySettings.
 	Settings *ModelsKeySettings
+	// The copy that this device keeps (models_member_held.go), nil for none.
+	held *memberHarnessConfigHeld
 }
 
 // What a write needs of its caller (DESIGN-COMPUTE §16.4, DESIGN §16.6): who asked, and whether a harness runs above it.
@@ -213,6 +215,8 @@ type MemberHarnessConfigRead struct {
 	// The versions passed over above the one taken, newest first: an enclave's, a tagged sidecar's or another
 	// writer's the store takes nothing from.
 	PassedOver []uint64
+	// The store didn't answer, and this is the copy that this device keeps (ReadOnDevice).
+	OnDevice bool
 	// The path's newest version, which a write is made on: 0 where evs shows nothing of the path.
 	base uint64
 	// the file's bytes and its object, nil for the defaults
@@ -345,6 +349,24 @@ func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnes
 // The same authenticated version selection and size limit serve the
 // separate memory file. Neither path is supplied by a tool or a caller.
 func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
+	read, err := self.readVersionsAt(ctx, place, path)
+	if err == nil {
+		self.keepHeld(place, path, read)
+	}
+	return read, err
+}
+
+// Keeps the config as this device just read or wrote it, for ReadOnDevice.
+func (self *MemberHarnessConfig) keepHeld(place *memberHarnessConfigPlace, path string, read *MemberHarnessConfigRead) {
+	if self.args.held == nil || path != MemberHarnessConfigPath {
+		return
+	}
+	if err := self.args.held.keep(place, read); err != nil && self.args.held.failed != nil {
+		self.args.held.failed(err)
+	}
+}
+
+func (self *MemberHarnessConfig) readVersionsAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
 	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
 	if errors.Is(err, ErrEvsPathAbsent) {
@@ -534,6 +556,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		}
 		if result != nil && 0 < len(result.PathVersions) {
 			written.Version, written.base = result.PathVersions[0], result.PathVersions[0]
+			self.keepHeld(place, path, written)
 		}
 		return written, nil
 	}
