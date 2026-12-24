@@ -127,12 +127,13 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 	}
 }
 
-// Requests the daemon can't read now are told apart from none, so that the app never shows an unread list as an empty one.
+// Requests the daemon can't read now are told apart from none, so that the app never shows an unread list as an empty one;
+// a device that is no reader of the record has none.
 func TestApprovalsAppMethodsSayThatTheRequestsAreUnread(t *testing.T) {
 	world := newTestApproverWorld(t)
 	daemon := newTestApprovalsAppDaemon(t, world)
 	world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
-	for _, pendingErr := range []error{context.DeadlineExceeded, nil} {
+	for _, pendingErr := range []error{context.DeadlineExceeded, ErrRecordNotReader, nil} {
 		world.log.stateLock.Lock()
 		world.log.pendingErr = pendingErr
 		world.log.stateLock.Unlock()
@@ -140,7 +141,7 @@ func TestApprovalsAppMethodsSayThatTheRequestsAreUnread(t *testing.T) {
 		if refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequests, &DaemonApprovalsAppParams{}, false, reply); refusal != nil {
 			t.Fatal(refusal)
 		}
-		if unread := pendingErr != nil; reply.Unread != unread || unread != (len(reply.Items) == 0) {
+		if reply.Unread != (pendingErr == context.DeadlineExceeded) || (pendingErr == nil) != (len(reply.Items) == 1) {
 			t.Errorf("read with %v: %d items, unread %t", pendingErr, len(reply.Items), reply.Unread)
 		}
 	}
