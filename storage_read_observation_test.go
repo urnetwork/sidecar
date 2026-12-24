@@ -62,7 +62,8 @@ func TestStorageReadLedgerQueued(t *testing.T) {
 	}
 }
 
-// The store these tests' transports are of: its link counts what the holder answers, and dials nothing here.
+// The store these tests' transports are of. Its link counts what the holder answers, and dials nothing here; its holder
+// answered before, so an answer changes nothing that it would announce or ask a status for.
 func newTestStorageReadStore(t *testing.T) *storageRemoteStore {
 	t.Helper()
 	link, err := NewStorageHolderLink(&StorageHolderLinkArgs{Dial: func(context.Context, protocol.StoreOpenKind) (net.Conn, error) {
@@ -72,7 +73,7 @@ func newTestStorageReadStore(t *testing.T) *storageRemoteStore {
 		t.Fatal(err)
 	}
 	t.Cleanup(link.Close)
-	return &storageRemoteStore{link: link}
+	return &storageRemoteStore{link: link, answered: true}
 }
 
 // A stand-in for the first lookup during ref resolution. It only sends an
