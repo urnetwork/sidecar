@@ -47,7 +47,7 @@ const (
 	copyMoveNameSpanSize = 8 + 4
 )
 
-func newCopyMoveIndex(directory string) (*copyMoveIndex, error) {
+func newCopyMoveIndex(place spoolPlace) (*copyMoveIndex, error) {
 	index := &copyMoveIndex{slots: copyMoveInitialSlots}
 	var sealKey [chacha20poly1305.KeySize]byte
 	if _, err := rand.Read(sealKey[:]); err != nil {
@@ -63,7 +63,7 @@ func newCopyMoveIndex(directory string) (*copyMoveIndex, error) {
 		return nil, err
 	}
 	for _, target := range []**evacuateSpool{&index.data, &index.order, &index.points} {
-		*target, err = newEvacuateSpool(directory)
+		*target, err = newEvacuateSpool(place)
 		if err != nil {
 			index.close()
 			return nil, err
@@ -73,7 +73,7 @@ func newCopyMoveIndex(directory string) (*copyMoveIndex, error) {
 		index.close()
 		return nil, err
 	}
-	index.names, err = newPathMapReadScratch(directory)
+	index.names, err = newPathMapReadScratch(place)
 	if err != nil {
 		index.close()
 		return nil, err
@@ -326,7 +326,7 @@ func (self *copyMoveIndex) put(ctx context.Context, epoch uint64, path sidecar.E
 }
 
 func (self *copyMoveIndex) grow(ctx context.Context) error {
-	next, err := newEvacuateSpool(self.points.directory)
+	next, err := newEvacuateSpool(self.points.place)
 	if err != nil {
 		return err
 	}

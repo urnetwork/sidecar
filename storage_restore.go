@@ -52,6 +52,8 @@ var (
 	ErrStorageRestoreInUse = errors.New("storage: the store the export brought back is in use")
 	// Nothing was brought back, or it was given up.
 	ErrStorageRestoreAbsent = errors.New("storage: no export was brought back here")
+	// The copy was ended part way, by this device's lock or close, or by the store's giving up.
+	ErrStorageRestoreStopped = errors.New("storage: the import was stopped part way")
 )
 
 // The import row: restores a checked export of another log beside the island in use. ErrStorageRefused for an act no
@@ -123,7 +125,13 @@ func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageI
 	if err != nil {
 		return err
 	}
-	_, err = RestoreStorageRecovery(ctx, &StorageRecoverRestoreArgs{
+	copyCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	if !self.beginRestoreCopy(stop) {
+		return errors.Join(ErrStorageRestoreStopped, backend.Close())
+	}
+	defer self.endRestoreCopy()
+	_, err = RestoreStorageRecovery(copyCtx, &StorageRecoverRestoreArgs{
 		Backend: backend, Offer: offer, RecoveryId: restored.RecoveryId, Origin: origin,
 		Barrier: func(barrier StorageRecoverBarrier, recoveryId Id) error {
 			// each under its own name, which the barriers' inventory reads
@@ -137,6 +145,9 @@ func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageI
 		},
 	})
 	if err := errors.Join(err, backend.Close()); err != nil {
+		if copyCtx.Err() != nil && ctx.Err() == nil {
+			return ErrStorageRestoreStopped
+		}
 		return err
 	}
 	return self.sidecar.updateStorageStateRecordFor(&networkId, func(record *StorageStateRecord) {
@@ -157,6 +168,8 @@ func (self *Sidecar) StorageRestoreGiveUp(ctx context.Context, origin SidecarAct
 	if component == nil || networkId == nil {
 		return ErrStorageRestoreAbsent
 	}
+	// an import still copying ends first: what it brought back is what goes
+	component.stopRestoreCopy()
 	// no recovery files at the store meanwhile, and no join pass takes it into use
 	self.recoveries.flowLock.Lock()
 	defer self.recoveries.flowLock.Unlock()
