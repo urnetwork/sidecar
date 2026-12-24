@@ -132,6 +132,8 @@ type urInAppDaemon struct {
 	draining  bool
 	// when Close was first called
 	closeAt time.Time
+	// waits for each Sidecar that did not close within its bound
+	late []func(context.Context) error
 	// set before done closes
 	err error
 }
@@ -285,6 +287,34 @@ func (self *urInAppDaemon) closeContext() (context.Context, context.CancelFunc) 
 		from = time.Now()
 	}
 	return context.WithDeadline(context.Background(), from.Add(urInAppCloseTimeout))
+}
+
+// Notes a Sidecar that still closes past its bound, by its wait. Nil is ur, whose process ends now, and the Sidecar with
+// it.
+func (self *urInAppDaemon) closedLate(wait func(context.Context) error) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.late = append(self.late, wait)
+}
+
+// Waits for each of those, with no bound, before the instance's lock goes back and Done closes: this process lives on, so
+// a daemon that started now would open a store that is still being written. An app that quits doesn't wait for it, and
+// its process's end is the Sidecar's.
+func (self *urInAppDaemon) waitForLate() {
+	if self == nil {
+		return
+	}
+	late := func() []func(context.Context) error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.late
+	}()
+	for _, wait := range late {
+		wait(context.Background())
+	}
 }
 
 func (self *urInAppDaemon) ended() bool {

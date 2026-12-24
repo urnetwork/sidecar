@@ -59,6 +59,9 @@ type MailConfigActionArgs struct {
 	Summary string
 	// A decision already in hand, nil for none.
 	Decision *bridge.Signed
+	// A send that may already have been done, and that this one may repeat, nil for none: only a person who is told of it lets
+	// this one go (approval_earlier_act.go). A Go app's run sets it (go_app_act.go).
+	earlier *ApprovalEarlierAct
 }
 
 // What CreateAddress creates.

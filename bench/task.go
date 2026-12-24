@@ -35,6 +35,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -83,7 +84,9 @@ type Task struct {
 }
 
 // An id: its kind and its number.
-var taskIdPattern = regexp.MustCompile(`^([a-z]+)-[1-9][0-9]?$`)
+var taskIdPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^([a-z]+)-[1-9][0-9]?$`)
+})
 
 // Reads one task file.
 func ReadTask(data []byte) (*Task, error) {
@@ -122,7 +125,7 @@ func ReadTask(data []byte) (*Task, error) {
 			return nil, fmt.Errorf("%w: the line %q", ErrTask, line)
 		}
 	}
-	match := taskIdPattern.FindStringSubmatch(task.Id)
+	match := taskIdPattern().FindStringSubmatch(task.Id)
 	if _, err := time.Parse(time.DateOnly, task.Date); err != nil || match == nil || match[1] != task.Kind || !slices.Contains(Kinds, task.Kind) ||
 		task.License == "" || task.Prompt == "" {
 		return nil, fmt.Errorf("%w: the head of %q", ErrTask, task.Id)
@@ -302,14 +305,16 @@ func csvCells(data []byte) ([][]string, error) {
 }
 
 // A plain number, as a table holds one.
-var cellNumber = regexp.MustCompile(`^-?[0-9]{1,18}(\.[0-9]{1,18})?$`)
+var cellNumber = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^-?[0-9]{1,18}(\.[0-9]{1,18})?$`)
+})
 
 // Whether two cells say the same: 12.5 is 12.50.
 func cellSame(a string, b string) bool {
 	if a == b {
 		return true
 	}
-	if !cellNumber.MatchString(a) || !cellNumber.MatchString(b) {
+	if !cellNumber().MatchString(a) || !cellNumber().MatchString(b) {
 		return false
 	}
 	first, _ := new(big.Rat).SetString(a)
@@ -330,7 +335,9 @@ func sortedLines(data []byte) []string {
 }
 
 // A file's first line in an archive.
-var archiveName = regexp.MustCompile(`^-- (\S+) --$`)
+var archiveName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^-- (\S+) --$`)
+})
 
 // What comes before the first file, and each file.
 func readArchive(text string) (string, map[string][]byte, error) {
@@ -343,7 +350,7 @@ func readArchive(text string) (string, map[string][]byte, error) {
 		}
 	}
 	for line := range strings.Lines(text) {
-		match := archiveName.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
+		match := archiveName().FindStringSubmatch(strings.TrimSuffix(line, "\n"))
 		if match == nil {
 			builder.WriteString(line)
 			continue

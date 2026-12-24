@@ -157,6 +157,8 @@ type urNetworkStatus struct {
 	// Why none of them can come back now: take_back_shared, take_back_machines, take_back_admitted or take_back_unchecked
 	// (Sidecar.DaemonTakeBackState).
 	TakeBackState string `json:"take_back_state,omitempty"`
+	// Which storage this device goes on in after it started over: own, joined, or "" (Sidecar.StorageStart).
+	StorageStart string `json:"storage_start,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -424,6 +426,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
 			TakeBackState: network.Sidecar.DaemonTakeBackState(),
+			StorageStart:  string(network.Sidecar.StorageStart()),
 		}
 		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
@@ -953,6 +956,8 @@ func decodeUrParams(call *sidecar.DaemonCall, params any) error {
 
 // A host of one Sidecar: the instance's store for its network, and the key store's wrap of U.
 type urSidecarHost struct {
+	// Where its agents' private questions wait for the person's terminal. Nil in an enclave, which has no person.
+	*sidecar.HumanInputQueue
 	store    sidecar.SidecarStore
 	keyStore sidecar.SidecarKeyStore
 }
@@ -1048,6 +1053,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		if daemon == nil {
 			return
 		}
+		cli.inApp.waitForLate()
 		if cli.beforeDaemonUnlock != nil {
 			cli.beforeDaemonUnlock(stateDirectory)
 		}
@@ -1218,7 +1224,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		tunes.Release(running)
 		closeCtx, cancel := cli.closeContext()
 		defer cancel()
-		running.CloseAndWait(closeCtx)
+		if err := running.CloseAndWait(closeCtx); err != nil {
+			cli.inApp.closedLate(running.CloseAndWait)
+		}
 	}
 	defer func() {
 		runningLock.Lock()
@@ -1312,7 +1320,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			if cli.inApp.refusesSidecars() {
 				return nil, errUrInAppEnding
 			}
-			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
+			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{HumanInputQueue: sidecar.NewHumanInputQueue(daemon.PresencePrompt), store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
 			if err != nil {
 				return nil, err
 			}

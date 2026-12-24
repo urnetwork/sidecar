@@ -98,6 +98,8 @@ func TestProviderKeyScheduleStops(t *testing.T) {
 		"a model that is gone": {err: &InferError{Code: InferErrorModelUnavailable}, want: ErrScheduledKeyEnded},
 		"no price":             {err: &InferError{Code: InferErrorModelRefused, Reason: inferRefusedRuleKeyPriceUnknown}, want: ErrScheduledKeyUnbounded},
 		"a rule":               {err: &InferError{Code: InferErrorModelRefused}, want: ErrScheduledKeyEnded},
+		"no money left there":  {err: &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonProvider}, want: ErrScheduledKeyEnded},
+		"a key not read yet":   {err: &InferError{Code: InferErrorModelRefused, Reason: inferRefusedRuleKeyUnread}},
 		"a failed engine":      {err: &InferError{Code: InferErrorEngineFailed}},
 		"a plan's limit":       {err: &InferError{Code: InferErrorPlanLimit}},
 	} {
@@ -150,6 +152,9 @@ func TestProviderKeyScheduleCheck(t *testing.T) {
 	}
 	if err := run(desktop, good, &InferError{Code: InferErrorKeyLimit}); err != ErrScheduledKeyLimit {
 		t.Errorf("a limit reached: %v", err)
+	}
+	if err := run(desktop, good, &InferError{Code: InferErrorModelRefused, Reason: InferRefusedRuleConnection}); err != ErrScheduledModelAway {
+		t.Errorf("a device that is offline: %v", err)
 	}
 	if err := run(desktop, good, errors.New("anything else")); err != ErrScheduledKeyEnded {
 		t.Errorf("a check that failed: %v", err)

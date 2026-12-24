@@ -326,9 +326,9 @@ func (self *goAppRun) answer(key string, grants *GoAppGrants, denied bool) {
 }
 
 // Does what the gate has to pass, as often as the person's decision asks for: act answers *ApprovalPendingError while
-// the approval stands open, and is called again once it moved. The run waits for the person meanwhile, and a publish's
-// question stays with the approval's id in it.
-func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func() error) error {
+// the approval stands open, and is called again with it once it moved. The run waits for the person meanwhile, and a
+// publish's question stays with the approval's id in it.
+func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func(approvalId *Id) error) error {
 	approvals, err := self.network.approvals()
 	if err != nil {
 		approvals = nil
@@ -343,8 +343,9 @@ func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func() 
 		})()
 	}
 	defer self.showApproval(need, nil)
+	var decidedId *Id
 	for {
-		err := act()
+		err := act(decidedId)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			return err
@@ -353,6 +354,7 @@ func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func() 
 			return newGoAppError(GoAppCodeRefused, "this device can't ask for approvals", err)
 		}
 		approvalId := pending.ApprovalId
+		decidedId = &approvalId
 		self.showApproval(need, &approvalId)
 		before, err := approvals.Status(approvalId)
 		if err != nil {

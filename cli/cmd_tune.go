@@ -188,7 +188,9 @@ func urTunedLine(row *sidecar.HarnessTunedView) string {
 	line := ""
 	switch {
 	case row.Stale == sidecar.HarnessTunedStaleDevice:
-		line = "yours were last changed on a device you removed, so the release's settings are used"
+		line = "yours were last changed on a device that can no longer change them, so the release's settings are used"
+	case row.Stale == sidecar.HarnessTunedStaleOther:
+		line = "yours were last changed by something other than your devices, so the release's settings are used"
 	case row.Stale != "":
 		line = "yours no longer fit, so the release's settings are used. Tune again: ur tune " + row.Model
 	default:
@@ -243,8 +245,13 @@ func urTuneEstimateText(view *tuning.EstimateView) string {
 	switch {
 	case estimate.PriceUnknown:
 		lines = append(lines, "The price isn't known.")
+	case view.Subject.Charged() && estimate.Limit == (tuning.Limit{}):
+		// an agent asked, which hears of no amount
+		lines = append(lines, "The person's own key pays.")
 	case view.Subject.Charged():
 		lines = append(lines, fmt.Sprintf("About %s, at most %s.", tuning.Dollars(estimate.LikelyNanoUsd), tuning.Dollars(estimate.MostNanoUsd)))
+	case view.Subject.Counting == tuning.CountEntered:
+		lines = append(lines, "It costs nothing, by the price you entered.")
 	case view.Subject.Counting == tuning.CountTime:
 		lines = append(lines, "Free, on this computer.")
 	default:
@@ -317,8 +324,12 @@ var urTunePauses = map[tuning.Pause]string{
 	tuning.PauseLimit:     "It reached your limit. Go on with a higher one.",
 	tuning.PausePlanLimit: "Your plan reached its limit.",
 	tuning.PauseBalance:   "The balance is used up.",
+	tuning.PauseKeyLimit:  "Your key reached its limit: the one you set, or its account's at the provider.",
+	tuning.PauseLost:      "The last try was lost and may have been charged. Going on plays it again.",
+	tuning.PauseTurn:      "It waits for the other tuning, and goes on after it.",
+	tuning.PauseAway:      "The app was left. It goes on when you are back.",
 	tuning.PauseRefused:   "The provider refused the model or the credential.",
-	tuning.PauseOutage:    "The model gave no answer, three times in a row.",
+	tuning.PauseOutage:    "The model gives no answer.",
 	tuning.PauseComputer:  "This computer couldn't go on. Check its disk and that ur is unlocked.",
 	tuning.PauseChanged:   "The model, ur or the tasks changed. Start a new tuning.",
 }
@@ -326,20 +337,24 @@ var urTunePauses = map[tuning.Pause]string{
 // A tuning in words.
 func urTuneViewText(view *tuning.View, summary string) string {
 	lines := []string{fmt.Sprintf("%s  %s", view.Id, view.Subject.Model)}
-	spent := fmt.Sprintf("%d of %s", view.Tries, view.Limit)
-	if view.Subject.Charged() {
-		spent = fmt.Sprintf("%s of %s", tuning.Dollars(view.SpentNanoUsd), view.Limit)
+	used := fmt.Sprintf("Used %d of %s.", view.Tries, view.Limit)
+	switch {
+	case view.Limit == (tuning.Limit{}):
+		// an agent asked, which hears of no amount of a person's own key
+		used = "The person's own key pays."
+	case view.Subject.Charged():
+		used = fmt.Sprintf("Used %s of %s.", tuning.Dollars(view.SpentNanoUsd), view.Limit)
 	}
 	switch view.State {
 	case tuning.StateRunning:
-		lines = append(lines, fmt.Sprintf("Running. %d runs done, about %d to go. Used %s.", view.Runs, view.Left.LikelyRuns, spent),
+		lines = append(lines, fmt.Sprintf("Running. %d runs done, about %d to go. %s", view.Runs, view.Left.LikelyRuns, used),
 			"About "+urTuneTime(view.Left.LikelySeconds)+" left.")
 	case tuning.StatePaused:
 		line := urTunePauses[view.Pause]
 		if 0 < view.UntilMs {
 			line += " Goes on at " + time.UnixMilli(view.UntilMs).Local().Format("15:04") + "."
 		}
-		lines = append(lines, line, fmt.Sprintf("%d runs done. Used %s.", view.Runs, spent), "Go on with ur tune go "+view.Id.String())
+		lines = append(lines, line, fmt.Sprintf("%d runs done. %s", view.Runs, used), "Go on with ur tune go "+view.Id.String())
 	case tuning.StateEnded:
 		lines = append(lines, urTunePauses[view.Pause])
 	}
@@ -347,7 +362,7 @@ func urTuneViewText(view *tuning.View, summary string) string {
 		lines = append(lines, summary)
 	}
 	if view.State == tuning.StateDone {
-		lines = append(lines, fmt.Sprintf("%d runs, used %s.", view.Runs, spent))
+		lines = append(lines, fmt.Sprintf("%d runs, %s", view.Runs, strings.ToLower(used[:1])+used[1:]))
 	}
 	if view.SentDay != "" {
 		lines = append(lines, "Sent on "+view.SentDay+".")

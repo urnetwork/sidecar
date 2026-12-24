@@ -69,7 +69,12 @@ func newTestListenGateWorld(t *testing.T) *testListenGateWorld {
 // newTestListenGateWorld with its component on settings.
 func newTestListenGateWorldWith(t *testing.T, settings *SidecarSocketSettings) *testListenGateWorld {
 	t.Helper()
-	fileWorld := newTestBridgeFileWorld(t, false)
+	return newTestListenGateWorldOf(t, newTestBridgeFileWorld(t, false), settings)
+}
+
+// newTestListenGateWorld over fileWorld's device, with its component on settings.
+func newTestListenGateWorldOf(t *testing.T, fileWorld *testBridgeFileWorld, settings *SidecarSocketSettings) *testListenGateWorld {
+	t.Helper()
 	instance, _, _ := enrolledInstance(t)
 	localStore := instance.Store(&testNetworkId)
 	mcpSettings := defaultSidecarMcpSettings()

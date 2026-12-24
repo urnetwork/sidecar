@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !windows
 
 // network.waiting over a real control socket (daemon_network_waiting.go): an app reads there what the core says of a
 // device that waits, for its own person alone, and hears of a log that couldn't be read.

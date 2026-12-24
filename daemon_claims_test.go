@@ -79,6 +79,8 @@ func newTestClaimsWorld(t *testing.T, team bool) *testClaimsWorld {
 	if err := os.MkdirAll(filepath.Join(project, "src"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// at work, so that a call finds it open
+	sidecar.lifecycle = sidecarLifecycle{state: SidecarStateOnline, generation: 1}
 	daemon := newDispatchTestDaemon(t)
 	daemon.settings.Home = home
 	if err := daemon.AddSidecar(networkId, sidecar); err != nil {

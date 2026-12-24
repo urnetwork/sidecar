@@ -2023,7 +2023,7 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Create or buy a Team | everywhere |
 | Use programs, templates and skills; choose a model, its providers, a mentor or a reviewer | iPhone, Mac, Windows, Linux and ur.io, which only lists programs |
 | Manage a Team, and use Bridge | iPhone, Mac, Windows, Linux and ur.io. On ur.io Bridge first shows devices, what they offer and the rules, and then adds a rule with the person's passkey (owner decision 1165). The Team's page is to have a switch “Members' own keys”, one extra name in the Team's list of allowed providers (DESIGN-COMPUTE.md §16.4), so that providers added later aren't switched off with it (owner decision 1210; not built yet) |
-| Tune a model's settings (DESIGN-COMPUTE.md §55) | computers, and a phone while its app is open; ur.io shows the settings in use, takes them back, and runs none (owner decisions 1207, 1226; in the core, in no released app) |
+| Tune a model's settings (DESIGN-COMPUTE.md §55) | computers, and a phone while its app is open; ur.io shows the settings in use, takes them back, and runs none itself (owner decisions 1207, 1226; in the core, in no released app). From ur.io and every app a tuning on another computer of the person is to be possible (DESIGN-COMPUTE.md §55.16; not built to the end yet) |
 | Rent a cloud computer from URnetwork | not on a free network: it keeps its own log, so our server can't check the approval. The page says so and offers the person's own Google Cloud or AWS (owner decision 1213; not built yet) |
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
