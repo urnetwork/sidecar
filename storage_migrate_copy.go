@@ -67,6 +67,9 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 		// the destination places no repo its own log does not name (§7.9's merge row)
 		if err := self.mergeAccess.CreateRepo(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
 			if errors.Is(err, ErrConfigRefused) || errors.Is(err, errStorageMergeRepoDiffers) || errors.Is(err, errStorageMergePresence) {
+				if met := self.meetSingleton(ctx, repo, err); met != nil {
+					return met
+				}
 				// nothing was copied, cut or freed: this repo waits, the others go on
 				return &storageMigrateClashError{reason: SidecarMigrationClashRefused, err: err}
 			}

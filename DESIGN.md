@@ -15630,7 +15630,9 @@ fence     a merge reads its source's ladder with the source's GKM writes stopped
 create    before it places a repo, a merge files the repo's RepoCreate in the destination's log under the same id, by
           the mover's own device, an owner-bound repo only for that device's own member. A creation the log refuses,
           or a repo of that id with another kind or owner, is a clash of its own, answered by a retry or a skip, and
-          the repo stays whole in its source
+          the repo stays whole in its source; where the log by then names another of what a network or a member holds
+          one of, as when a second device made the network's listeners repo since the detection, it is that clash (the
+          next row), asked as detection would have
 clash     the two logs each name their own of what a network or a member holds one of, so a source's mailcfg, mailbox,
           vault or agents repo that stands meets the destination's of its kind and owner by the logs' rows, whatever
           their ids, and is never placed beside it, where the first by log position alone is read. The addresses and
