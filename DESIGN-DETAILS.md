@@ -8752,7 +8752,8 @@ round(job, r):
 ```text
 Names(P)   for each entry version E of push P that is live: every segment id of a kind-1 or kind-5 locator of
            E, and every slot id E names; and, when the ref is git mode, every segment id of P's new-objects list
-           (its history segments are named by nothing else: G11)
+           (its history segments are named by nothing else: G11). An E that came to this store as zeros
+           (11.13's re-seed row) names nothing, whichever drop took it: no reader can follow what it named
 live       E is live unless a list file holds h(E) under a drop this job covers and did not refuse, or under one
            the table shows done or held, or no longer shows and holds no void record for: §11.13's "no executing
            or done drop lists", by entry hash. A pending, cancelled, refused or observed drop's versions are live
