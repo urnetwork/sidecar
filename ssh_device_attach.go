@@ -153,8 +153,8 @@ func (self *sshDeviceGrant) verify() error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
 	}
-	if !self.authorized(acl, time.UnixMilli(at)) {
-		return fmt.Errorf("%w: no rule allows it at %d", ErrHarnessRpcRefused, state.Pin().GetVersion())
+	if err := self.authorized(acl, time.UnixMilli(at)); err != nil {
+		return fmt.Errorf("%w at %d: %w", ErrHarnessRpcRefused, state.Pin().GetVersion(), err)
 	}
 	key := state.IdentityKey(self.source.Id)
 	if len(key) == 0 || self.identity != nil && !bytes.Equal(key, self.identity) {
@@ -178,7 +178,7 @@ func (self *sshDeviceGrant) verifyFollowed(ctx context.Context) error {
 	if self == nil {
 		return ErrSshDeviceKeyRefused
 	}
-	return self.local.checkFollowed(ctx, self.verify)
+	return self.local.checkFollowed(ctx, func() error { return self.verifyRead(ctx) })
 }
 
 // Make a check of the configuration, and make it again after each change

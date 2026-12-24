@@ -137,3 +137,29 @@ func TestBridgeHarnessRequestedCompilation(t *testing.T) {
 		t.Fatal("caller lost exact grant scope or expiry")
 	}
 }
+
+// Under a document the sponsor's own ssh rule opens the private route at both
+// ends, and opens none to another member.
+func TestBridgeHarnessDocumentCompilation(t *testing.T) {
+	net, compile, host := testBridgeHarnessNetwork(t)
+	for _, c := range []struct {
+		rules []string
+		count int
+	}{{count: 0}, {rules: []string{sshEnclaveSponsorRule}, count: 1}} {
+		state, policy := testSshEnclaveDocument(t, net.log.State(), testSshEnclaveGrants(nil, c.rules...))
+		view, local := compile.view(), compile.local()
+		view.state, view.acl, view.aclLocal = state, testConsentReplayAcl(t, state), policy
+		local.DedicatedHarness = true
+		if _, sender := testBridgeCompile(t, view, local); len(sender.GetHarnessTargets()) != c.count {
+			t.Errorf("%d rules give the sponsor %d targets", len(c.rules), len(sender.GetHarnessTargets()))
+		}
+		local.SidecarId = host.sidecarId
+		if _, receiver := testBridgeCompile(t, view, local); len(receiver.GetHarnessCallers()) != c.count {
+			t.Errorf("%d rules give the enclave %d callers", len(c.rules), len(receiver.GetHarnessCallers()))
+		}
+		local.SidecarId = net.owner.sidecarId
+		if _, other := testBridgeCompile(t, view, local); len(other.GetHarnessTargets()) != 0 {
+			t.Error("another member's device got a target")
+		}
+	}
+}
