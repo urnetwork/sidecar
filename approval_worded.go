@@ -15,10 +15,11 @@ import (
 )
 
 // Whether the render's page can say all its text does: every field of its kind has a form, the render holds their lines,
-// and the text holds neither an import's disclosure nor the card of the device's own check, whose sentences have no ids.
+// and the text holds neither a disclosure without a line nor the card of the device's own check, whose sentences have no ids.
 func (self *ApprovalRender) finished() bool {
 	return slices.Contains(approvalLineKinds, self.Kind) && len(self.Lines) != 0 &&
-		(self.Compute == nil || self.Compute.Auto == nil && self.Compute.DisclosureId == "")
+		(self.Compute == nil || self.Compute.Auto == nil && (self.Compute.DisclosureId == "" ||
+			slices.ContainsFunc(self.Lines, func(line *ApprovalLine) bool { return line.Id == ApprovalLineDisclosure })))
 }
 
 // Whether this build has words for all the page says: a finished kind, each note, each line, each named choice. cards
@@ -162,7 +163,11 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineSocketName: true, ApprovalLineLocalPort: true, ApprovalLineProtocols: true, ApprovalLineWeight: true,
 	ApprovalLineSupportItem: true, ApprovalLineSupportKind: true, ApprovalLineReadBy: true,
 	ApprovalLineLogEvents: true, ApprovalLineLogFrom: true, ApprovalLineLogTo: true, ApprovalLineLogSize: true,
-	ApprovalLineFileType: true, ApprovalLineFileSize: true,
+	ApprovalLineFileType: true, ApprovalLineFileSize: true, ApprovalLineEnclaveFor: true, ApprovalLineIdleStop: true,
+	ApprovalLineImportSource: true, ApprovalLineImportVersion: true, ApprovalLineImportFormats: true,
+	ApprovalLineFeatured: true, ApprovalLineLicence: true, ApprovalLineTurnedOn: true, ApprovalLineTurnedOff: true,
+	ApprovalLineSetting: true, ApprovalLineSetupSites: true, ApprovalLineLaterSites: true,
+	ApprovalLineImportRepository: true,
 }
 
 // The named choices.
@@ -197,7 +202,8 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordMayRunHere: true, ApprovalWordBug: true, ApprovalWordFeature: true, ApprovalWordQuestion: true,
 	ApprovalWordPraise: true, ApprovalWordSecurity: true, ApprovalWordOtherTopic: true,
 	ApprovalWordReadByPerson: true, ApprovalWordReadByTriage: true, ApprovalWordTextFile: true,
-	ApprovalWordPicture: true,
+	ApprovalWordPicture: true, ApprovalWordRunsAgents: true, ApprovalWordRunsSearch: true,
+	ApprovalWordInternetListed: true, ApprovalWordAsksLater: true,
 }
 
 // The kinds of value.

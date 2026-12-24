@@ -83,7 +83,8 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 	}
 	// what the kind's sealed detail may hold
 	detail := (&protocol.CanonicalActionDetail5{}).ProtoReflect().Descriptor().Fields()
-	for _, name := range map[SidecarActionKind][]protoreflect.Name{SidecarActionComputeBudgetRaise: {"grant_id"}}[row.Kind] {
+	for _, name := range map[SidecarActionKind][]protoreflect.Name{SidecarActionComputeBudgetRaise: {"grant_id"},
+		SidecarActionEnclaveCreate: {"name", "role", "harness", "import"}}[row.Kind] {
 		add(detail.ByName(name))
 	}
 	if slices.Contains([]SidecarActionKind{SidecarActionForward, SidecarActionAccessRequest}, row.Kind) {
@@ -119,11 +120,15 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 	}
 	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordYes: true, ApprovalWordNo: true, ApprovalWordNoEnd: true}, map[string]bool{}
 	for _, row := range canonicalActionKindRows {
+		// owner decision 1161: no kind a request may have is without its lines
+		if !slices.Contains(approvalLineKinds, row.Kind) {
+			t.Errorf("%s is not finished", approvalKindName(row.Kind))
+		}
 		for _, field := range testApprovalLineFields(row) {
 			key := string(field.ContainingMessage().Name()) + "." + string(field.Name())
 			declared[key], declared[approvalKindName(row.Kind)+":"+key] = true, true
 			form, ok := approvalLineFormOf(row.Kind, field)
-			if slices.Contains(approvalLineKinds, row.Kind) && !ok {
+			if !ok {
 				t.Errorf("%s: %s has no form", approvalKindName(row.Kind), key)
 			}
 			if ok && !form.support && form.said != (form.id == "") || form.id != "" && !slices.Contains(ids, form.id) {
@@ -792,6 +797,8 @@ var testApprovalSupportTexts = map[string]string{
 	"program_schedule:DeviceActionFields.target": "the program",
 	"threads_finish:DeviceActionFields.target":   "each step",
 	"SupportFields.product":                      "the request's name",
+	"ImportFields.commit":                        "where it is from, and the version asked for",
+	"ImportFields.update_of":                     "where it is from",
 	"BundleCodeCount.component":                  "how many events, from when to when",
 	"BundleCodeCount.code":                       "how many events, from when to when",
 }
@@ -999,6 +1006,41 @@ func TestApprovalLinesSupport(t *testing.T) {
 		"log_to | time 1764205200000", "log_size | count 2048", "file | content build.log", "file_type | word text_file", "file_size | count 120"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Values(said)), func(lines []string) bool { return slices.Contains(lines, line) }) {
 			t.Errorf("no message says %q: %q", line, said)
+		}
+	}
+}
+
+// An enclave's requests: what it is for, where, at what price and with which internet access, the provider's
+// disclosure, and what an import brings: from where, what it holds, which sites it needs and what it may spend.
+func TestApprovalLinesEnclave(t *testing.T) {
+	renders := testApprovalLineRenders(t)
+	for name, want := range map[string][]string{
+		"v5_19_enclave_create": {"enclave_for | word runs_agents", "size | content cpu-2", "provider | content hippius", "price_per_hour | amount 120000000USD",
+			"internet | word internet_exits", "disclosure | content Hippius's machines run your enclave; the provider sees its traffic's size and timing."},
+		"v5_19_enclave_create_indexer": {"enclave_for | word runs_search"},
+		"v5_19_import": {"enclave | content paper-folding", "import_source | content https://source.example/skills.git", "import_version | content main",
+			"import_formats | content Agent Skills", "harness | content codex", "setup_sites | content source.example", "import_repository | word asks_later",
+			"turned_on | content skills/fold", "turned_off | content setup", "idle_stop | count 30", "month_budget | amount 20000000000USD",
+			"licence | content MIT", "path | content skills/fold", "disclosure | content An import runs skills in your enclave."},
+	} {
+		render := renders[name]
+		if render == nil {
+			t.Errorf("no render of %s", name)
+			continue
+		}
+		got := []string{}
+		for _, line := range render.Page().Lines {
+			got = append(got, testApprovalLineText(line))
+		}
+		for _, line := range want {
+			if !slices.Contains(got, line) {
+				t.Errorf("%s does not say %q:\n%s", name, line, strings.Join(got, "\n"))
+			}
+		}
+	}
+	for name, kind := range map[string]SidecarActionKind{"v5_20_enclave_egress_direct": SidecarActionEnclaveEgressDirect, "v5_22_enclave_delete": SidecarActionEnclaveDelete} {
+		if render := renders[name]; render == nil || render.Kind != kind || render.Page().Subject == "" {
+			t.Errorf("%s names no enclave", name)
 		}
 	}
 }

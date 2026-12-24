@@ -282,6 +282,23 @@ const (
 	ApprovalLineLogSize     = "log_size"
 	ApprovalLineFileType    = "file_type"
 	ApprovalLineFileSize    = "file_size"
+	// What a new enclave is for, and after how many minutes without work it stops.
+	ApprovalLineEnclaveFor = "enclave_for"
+	ApprovalLineIdleStop   = "idle_stop"
+	// Skills taken from the internet into an enclave: where they are from, which version, what they hold and under which
+	// licence, which parts are on, and the settings they get.
+	ApprovalLineImportSource  = "import_source"
+	ApprovalLineImportVersion = "import_version"
+	ApprovalLineImportFormats = "import_formats"
+	ApprovalLineFeatured      = "featured"
+	ApprovalLineLicence       = "licence"
+	ApprovalLineTurnedOn      = "turned_on"
+	ApprovalLineTurnedOff     = "turned_off"
+	ApprovalLineSetting       = "setting"
+	// The sites it needs while it is set up and those it may reach afterwards, and the repository it works on.
+	ApprovalLineSetupSites       = "setup_sites"
+	ApprovalLineLaterSites       = "later_sites"
+	ApprovalLineImportRepository = "import_repository"
 )
 
 // The kinds of a line's value, beside a note's (approval_note.go).
@@ -424,6 +441,12 @@ const (
 	ApprovalWordReadByTriage = "read_by_triage"
 	ApprovalWordTextFile     = "text_file"
 	ApprovalWordPicture      = "picture"
+	// What an enclave is for, an import's internet access beside ApprovalWordInternetExits and ApprovalWordInternetNone,
+	// and a repository it has not named yet.
+	ApprovalWordRunsAgents     = "runs_agents"
+	ApprovalWordRunsSearch     = "runs_search"
+	ApprovalWordInternetListed = "internet_listed"
+	ApprovalWordAsksLater      = "asks_later"
 )
 
 // How one field stands on the page.
@@ -459,6 +482,7 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish,
 	SidecarActionPublish, SidecarActionListen, SidecarActionForward, SidecarActionExpose, SidecarActionEgressChange,
 	SidecarActionAccessRequest, SidecarActionSupportSend,
+	SidecarActionEnclaveCreate, SidecarActionEnclaveEgressDirect, SidecarActionEnclaveDelete,
 }
 
 // The words of a run's taint reasons, which several fields hold. Those in quotes are declared in files that are not on
@@ -579,6 +603,39 @@ var approvalLineForms = map[string]approvalLineForm{
 	// a budget: kind 21
 	"compute_budget_raise:BudgetFields.agent_id": {id: ApprovalLineAgent, kind: ApprovalValueCode},
 	"CanonicalActionDetail5.grant_id":            {id: ApprovalLineGatewayAccess, kind: ApprovalValueCode},
+
+	// an enclave: kinds 19, 20 and 22, and what an import brings into one
+	"enclave_egress_direct:CanonicalAction.subject": {support: true},
+	"enclave_delete:CanonicalAction.subject":        {support: true},
+	"CanonicalActionDetail5.name":                   {id: ApprovalLineEnclave},
+	"CanonicalActionDetail5.role": {id: ApprovalLineEnclaveFor, words: map[uint64]string{uint64(approvalComputeDetailRoleAgents): ApprovalWordRunsAgents,
+		uint64(approvalComputeDetailRoleIndexer): ApprovalWordRunsSearch}},
+	"CanonicalActionDetail5.harness": {id: ApprovalLineHarness},
+	"ImportFields.source":            {id: ApprovalLineImportSource},
+	"ImportFields.ref":               {id: ApprovalLineImportVersion},
+	"ImportFields.commit":            {support: true},
+	"ImportFields.tree_sha256":       {support: true},
+	"ImportFields.formats":           {id: ApprovalLineImportFormats},
+	"ImportFields.harness":           {id: ApprovalLineHarness},
+	"ImportFields.model":             {id: ApprovalLineModel},
+	"ImportFields.size":              {id: ApprovalLineSize},
+	"ImportFields.setup_hosts":       {id: ApprovalLineSetupSites},
+	"ImportFields.egress": {id: ApprovalLineInternet, texts: map[string]string{"default": ApprovalWordInternetExits, "none": ApprovalWordInternetNone,
+		"hosts": ApprovalWordInternetListed}},
+	"ImportFields.runtime_hosts": {id: ApprovalLineLaterSites},
+	"ImportEnv.name":             {id: ApprovalLineSetting},
+	"ImportEnv.value":            {id: ApprovalLineRecordValue},
+	"ImportFields.repo":          {id: ApprovalLineImportRepository, texts: map[string]string{"ask": ApprovalWordAsksLater, "none": ApprovalWordNone}},
+	"ImportFields.on":            {id: ApprovalLineTurnedOn},
+	"ImportFields.off":           {id: ApprovalLineTurnedOff},
+	"ImportFields.idle_stop":     {id: ApprovalLineIdleStop, kind: ApprovalValueCount},
+	"ImportFields.budget_month":  {id: ApprovalLineMonthBudget, kind: ApprovalValueAmount},
+	"FeaturedRef.name":           {id: ApprovalLineFeatured},
+	"FeaturedRef.release":        {id: ApprovalLineVersion},
+	"FeaturedRef.sha256":         {support: true},
+	"ImportLicence.path":         {id: ApprovalLinePath},
+	"ImportLicence.spdx":         {id: ApprovalLineLicence},
+	"ImportFields.update_of":     {support: true},
 
 	// a calendar's events: kind 25, whose cards say each field (approval_compute_calendar.go)
 	"CanonicalAction.calendar_label":    {said: true},
