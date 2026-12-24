@@ -42,7 +42,6 @@ import (
 	"io"
 	"slices"
 	"sync"
-
 )
 
 // The component's name (compute_sidecar.go).
