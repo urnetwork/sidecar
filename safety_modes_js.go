@@ -3,7 +3,8 @@
 package sidecar
 
 // A browser reads the member's approvals setting and can set it to ask. It turns nothing automatic on: that is an app's
-// or ur's, whatever the page asks for.
+// or ur's, whatever the page asks for. The member's config store refuses it any other write that would, an
+// acknowledgment of approvals:auto too (safetyApprovalTurnedOn).
 const safetyApprovalTurnsAutoOn = false
 
 // Only a daemon decides for an enclave.
