@@ -50,12 +50,18 @@ func newVersionlessWorldOf(t *testing.T, kind protocol.RepoKind) *epochWorld {
 func newVersionlessWorldWithInbox(t *testing.T, kind protocol.RepoKind, inbox protocol.RepoInbox) *epochWorld {
 	t.Helper()
 	world := newEpochWorldWithInbox(t, kind, inbox)
-	network := connect.Id(world.networkId).String()
-	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", network, network)
-	if err := world.host.Gates.Set(gates); err != nil {
-		t.Fatal(err)
-	}
+	world.admitFormat2(world.host, "")
 	return world
+}
+
+// Admits the network to evs and format 2 on host, with further gates of its own, one a line.
+func (self *epochWorld) admitFormat2(host *FakeHost, further string) {
+	self.t.Helper()
+	network := connect.Id(self.networkId).String()
+	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", network, network)
+	if err := host.Gates.Set(gates + further); err != nil {
+		self.t.Fatal(err)
+	}
 }
 
 // A device that writes and reads format 2.

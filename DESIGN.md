@@ -15020,7 +15020,9 @@ contents  a full mirror holds every record and object a committed push names (st
           packs' contents), the repo's slot objects as their wrapped bytes (fek-wrapped or drop-HPKE), the RK ladder
           in its keychain (§10.5) and the ERASE pushes; the device that signs an ERASE keeps it for §19.10's 30-day
           re-seed window; for a versionless path, only its newest version's content, a replaced version's dropped
-          when the mirror applies the replacing push; for an executed drop's listed versions, only their statements
+          when the mirror applies the replacing push; a staged segment whose record carries it no more, since evs
+          evacuated the record or took it by a re-seed or a store's move, from seg/ as any segment, and so on to the
+          next store; for an executed drop's listed versions, only their statements
           and served entry versions (11.11)
 status    `ur status` reports each repo's coverage: full when every ref is mirrored within 1 h of its head, objects
           and slots are complete, erasures are applied and a hash check ran within 7 days, the check streaming each
