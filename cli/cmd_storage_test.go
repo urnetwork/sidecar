@@ -150,7 +150,7 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		t.Errorf("this device's network store: %q", this)
 	}
 	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
-	if len(hosted) != 2 || hosted[0] != "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
+	if len(hosted) != 2 || hosted[0] != "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
 		hosted[1] != "mode:       hosted" {
 		t.Errorf("hosted: %q", hosted)
 	}
