@@ -58,7 +58,7 @@ type RecordVerifiedHeader struct {
 	// Its writer's right at a pin before what the state retains is not checked (record_unchecked.go).
 	RightUnchecked bool
 	// what the rows say of its writer at its position, nil for an entry a retained state judged
-	past *recordPastRight
+	past *recordPastEntry
 }
 
 // Steps 2 and 3 of RECORD.md section 5.5 for one entry of logId, given the state now: the header's Signed verifies
@@ -130,7 +130,7 @@ func verifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	if recordProgramKind(header.Kind()) {
 		vaultId, ok := recordProgramVault(judged, writerId)
 		if past != nil {
-			vaultId, ok = logId, past.right.ownVault == recordPastYes
+			vaultId, ok = logId, past.ownVault == recordPastYes
 		}
 		if !ok && recordProgramRunnerHeader(header) {
 			_, vaultId, ok = recordProgramRunnerVault(judged, writerId)
@@ -142,7 +142,7 @@ func verifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	}
 	verified := &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}
 	if past != nil {
-		verified.RightUnchecked, verified.past = past.unchecked, &past.right
+		verified.RightUnchecked, verified.past = past.unchecked, past
 	}
 	return verified, nil
 }

@@ -66,23 +66,22 @@ func (self *configRecordAuth) deviceAdmitted(sidecarId Id) (uint64, int64) {
 	return row.GetAdmittedAt(), row.GetAdmittedTimeMs()
 }
 
-// What sidecarId held in the vault logId at position, from this state's rows (the file header).
-func (self *configRecordAuth) vaultRightAt(logId Id, sidecarId Id, position uint64) recordPastRight {
-	right := self.vaultRowsRightAt(logId, sidecarId, position)
+func (self *configRecordAuth) ownVault(logId Id, sidecarId Id) recordPastAnswer {
 	repo, sidecar := self.acl.repos[logId], self.acl.sidecarState(sidecarId)
 	if repo == nil || repo.kind != protocol.RepoKind_REPO_KIND_VAULT || sidecar == nil || configRowEnclave(self.state.SidecarRow(sidecarId)) {
-		return right
+		return recordPastUnknown
 	}
 	if sidecar.tagged || sidecar.memberId != repo.ownerId {
-		right.ownVault = recordPastNo
-	} else if vaultId, ok := self.Vault(repo.ownerId); ok && vaultId == logId {
-		right.ownVault = recordPastYes
+		return recordPastNo
 	}
-	return right
+	if vaultId, ok := self.Vault(repo.ownerId); ok && vaultId == logId {
+		return recordPastYes
+	}
+	return recordPastUnknown
 }
 
-// The right alone.
-func (self *configRecordAuth) vaultRowsRightAt(logId Id, sidecarId Id, position uint64) recordPastRight {
+// What sidecarId held in the vault logId at position, from this state's rows (the file header).
+func (self *configRecordAuth) vaultRightAt(logId Id, sidecarId Id, position uint64) recordPastRight {
 	repo := self.acl.repos[logId]
 	if repo == nil || repo.deleted || repo.kind != protocol.RepoKind_REPO_KIND_VAULT || self.state.n < position ||
 		position < directoryRepoCreatedAt(repo.row) {

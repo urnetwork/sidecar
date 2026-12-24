@@ -565,9 +565,6 @@ type recordPastRight struct {
 	writes   recordPastAnswer
 	deposits recordPastAnswer
 	receipts recordPastAnswer
-	// whether the log is its own member's vault now, which that member's devices alone write programs, keys and
-	// membership into (RECORD.md section 6.3)
-	ownVault recordPastAnswer
 }
 
 // Whether the rows say it held no right of any kind.
@@ -584,6 +581,9 @@ func recordPastNone() recordPastRight {
 // does not leaves such a position unjudged, as before.
 type recordPastRights interface {
 	vaultRightAt(logId Id, sidecarId Id, position uint64) recordPastRight
+	// ownVault says whether logId is the vault of sidecarId's member now, which that member's devices alone write
+	// programs, keys and membership into (RECORD.md section 6.3). It is no question of a position.
+	ownVault(logId Id, sidecarId Id) recordPastAnswer
 }
 
 // A member's device whose revocation the state's rows hold.

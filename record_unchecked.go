@@ -81,6 +81,8 @@ type recordPastEntry struct {
 	// where the writer's right was asked of the rows, which a compromise revocation is held to
 	position uint64
 	right    recordPastRight
+	// whether the log is its writer's member's own vault now
+	ownVault recordPastAnswer
 	// neither the rows with the right today nor its ingester judge it
 	unchecked bool
 }
@@ -98,7 +100,8 @@ func judgeRecordPast(auth RecordAuthView, logId Id, writerId Id, policyVersion u
 			return nil, fmt.Errorf("%w: its writer wrote no stream here at its pin", ErrRecordEntryRefused)
 		}
 		return &recordPastEntry{
-			position: pushPosition, right: right, unchecked: right.writes != recordPastYes || !auth.Writes(logId, writerId),
+			position: pushPosition, right: right, ownVault: rows.ownVault(logId, writerId),
+			unchecked: right.writes != recordPastYes || !auth.Writes(logId, writerId),
 		}, nil
 	}
 	ingesterId := arrival.StreamSidecarId
@@ -124,7 +127,8 @@ func judgeRecordPast(auth RecordAuthView, logId Id, writerId Id, policyVersion u
 	held := (right.writes == recordPastYes || right.deposits == recordPastYes || right.receipts == recordPastYes) &&
 		(auth.Writes(logId, writerId) || auth.Deposits(logId, writerId))
 	return &recordPastEntry{
-		position: policyVersion, right: right, unchecked: ingesterWrote != recordPastYes || !ingested && !held,
+		position: policyVersion, right: right, ownVault: rows.ownVault(logId, writerId),
+		unchecked: ingesterWrote != recordPastYes || !ingested && !held,
 	}, nil
 }
 

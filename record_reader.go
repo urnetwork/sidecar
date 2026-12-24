@@ -1810,7 +1810,7 @@ func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, writerId I
 	observedRead := kind == RecordKindRead && RecordSource(header.Header.GetSource()) == RecordSourceObserved
 	if past := verified.past; past != nil {
 		// where the rows do not say, the entry is not judged, and nothing takes it for one of that kind
-		return (past.receipts != recordPastYes || observedRead) &&
+		return (past.right.receipts != recordPastYes || observedRead) &&
 			(kind != RecordKindMembership && kind != RecordKindKey || past.ownVault != recordPastNo)
 	}
 	judged, err := auth.AtPosition(max(header.Header.GetPolicyVersion(), 1))

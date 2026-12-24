@@ -4,9 +4,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -23,6 +25,7 @@ const testRecordPastLogs = 200
 // What a generated log's member devices, agents and paired devices are: the counts of each question's answers, by what
 // the state of the position said.
 type testRecordPastCounts struct {
+	logs     int
 	compared int
 	// by question, then the state's answer, then the rows'
 	answers map[string]map[bool]map[recordPastAnswer]int
@@ -30,7 +33,16 @@ type testRecordPastCounts struct {
 	loose map[string]int
 	// positions a compromise reaches, which are refused before the right is asked
 	voided int
+	// what the logs' own statements did, by testRecordPastEvents
+	events map[string]int
 	kinds  map[string]int
+}
+
+// What every run of the generator has to reach, or its comparison proves nothing about it.
+var testRecordPastEvents = []string{
+	"admitted", "consented by its owner", "confirmed by an admin", "removed", "unpaired", "paired again", "joined in full",
+	"compromised", "parked", "park lifted", "suspended", "suspension lifted", "sponsor changed", "delegation revoked", "vault deleted",
+	"vault restored", "vault shared", "deposits by a rule", "role changed", "member removed", "member admitted again", "base",
 }
 
 // One generated log: three vaults, whose owners' devices, agents and paired devices come, stand and end by random
@@ -47,7 +59,10 @@ type testRecordPastLog struct {
 	createdAt   map[Id]uint64
 	delegations []*testConfigDelegation
 	deletions   map[Id]Id
-	count       int
+	events      map[string]int
+	// the vault owners removed from the network, by their place in firsts
+	gone  map[int]bool
+	count int
 }
 
 func (self *testRecordPastLog) pick(count int) int {
@@ -66,9 +81,100 @@ func (self *testRecordPastLog) keep() {
 }
 
 func (self *testRecordPastLog) post(signer testConfigDevice, signedType bridge.SignedType, body proto.Message) bool {
+	parked := self.parked()
 	accepted := self.net.post(signer, signedType, body).Accepted()
 	self.keep()
+	now := self.parked()
+	for sidecarId := range now {
+		if !parked[sidecarId] {
+			self.events["parked"] += 1
+		}
+	}
+	for sidecarId := range parked {
+		if !now[sidecarId] && self.net.log.State().SidecarRow(sidecarId).GetRevokedAt() == 0 {
+			self.events["park lifted"] += 1
+		}
+	}
 	return accepted
+}
+
+// Posts and counts event where the statement took effect.
+func (self *testRecordPastLog) act(event string, signer testConfigDevice, signedType bridge.SignedType, body proto.Message) bool {
+	accepted := self.post(signer, signedType, body)
+	if accepted {
+		self.events[event] += 1
+	}
+	return accepted
+}
+
+// The sidecars that stand parked, neither admitted again nor revoked.
+func (self *testRecordPastLog) parked() map[Id]bool {
+	parked := map[Id]bool{}
+	for _, device := range self.devices {
+		if row := self.net.log.State().SidecarRow(device.sidecarId); row.GetParkedAt() != 0 && row.GetRevokedAt() == 0 {
+			parked[device.sidecarId] = true
+		}
+	}
+	return parked
+}
+
+// A member of the vaults' owners but the network's leaves, or comes back with a new first device, or gets another role.
+func (self *testRecordPastLog) stepMember(member int) {
+	net, first := self.net, self.firsts[member]
+	admit := func(role bridge.MemberRole) *protocol.MemberAdmit {
+		return &protocol.MemberAdmit{Header: net.header(), MemberId: first.memberId.Bytes(), Role: role}
+	}
+	switch {
+	case member == 0:
+	case self.gone[member]:
+		if !self.act("member admitted again", net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, admit(bridge.MemberRole_MEMBER_ROLE_MEMBER)) {
+			return
+		}
+		delete(self.gone, member)
+		device := net.device(self.label("first device again"), first.memberId)
+		if self.act("admitted", net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))) {
+			self.add(device, "first device")
+			self.firsts[member] = device
+		}
+	case self.pick(4) == 0:
+		if self.act("member removed", net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: first.memberId.Bytes()}) {
+			self.gone[member] = true
+		}
+	default:
+		roles := []bridge.MemberRole{bridge.MemberRole_MEMBER_ROLE_MEMBER, bridge.MemberRole_MEMBER_ROLE_AUDITOR, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN}
+		role := roles[self.pick(len(roles))]
+		if net.log.State().Member(first.memberId).GetRole() != role {
+			self.act("role changed", net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, admit(role))
+		}
+	}
+}
+
+// The same key admitted a second time, which only a paired device can be (config_admit.go's canAdmitSidecar): paired
+// again after its unpairing, or in full by its network's join, for which a store indexer stands a moment.
+func (self *testRecordPastLog) stepPaired(target testConfigDevice) {
+	net := self.net
+	row := net.log.State().SidecarRow(target.sidecarId)
+	if self.kinds[target.sidecarId] != "paired" {
+		return
+	}
+	if row.GetRevokedAt() != 0 {
+		self.act("paired again", net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(target, nil, false, 0, configCapabilityPaired))
+		return
+	}
+	if self.pick(2) == 0 {
+		self.act("unpaired", net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(target, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+		return
+	}
+	store := net.device(self.label("store"), net.ownerMemberId)
+	if !self.act("admitted", net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(store, nil, false, 0, 0)) {
+		return
+	}
+	self.add(store, "device")
+	if !self.post(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, storeIndexerStatement(net, store, testConfigSealKey(3))) {
+		return
+	}
+	self.act("joined in full", net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(target, nil, false, 0, 0))
+	self.post(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(store, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true))
 }
 
 func (self *testRecordPastLog) add(device testConfigDevice, kind string) {
@@ -80,6 +186,7 @@ func newTestRecordPastLog(t *testing.T, seed uint64) *testRecordPastLog {
 	self := &testRecordPastLog{
 		net: newTestConfigNet(t), random: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
 		views: map[uint64]*configRecordAuth{}, kinds: map[Id]string{}, createdAt: map[Id]uint64{}, deletions: map[Id]Id{},
+		events: map[string]int{}, gone: map[int]bool{},
 	}
 	for i := range 3 {
 		first := self.net.owner
@@ -110,7 +217,12 @@ func (self *testRecordPastLog) step() {
 	member := self.pick(len(self.firsts))
 	first, tagId, vaultId := self.firsts[member], self.tagIds[member], self.vaultIds[member]
 	target := self.devices[self.pick(len(self.devices))]
-	switch self.pick(20) {
+	act := self.pick(24)
+	if target.sidecarId == net.owner.sidecarId && slices.Contains([]int{12, 13, 16}, act) {
+		// the network's one config writer stays, or nothing after it is signed
+		return
+	}
+	switch act {
 	case 0, 1:
 		signer, capabilities := self.devices[self.pick(len(self.devices))], uint32(0)
 		if self.pick(4) == 0 {
@@ -120,17 +232,17 @@ func (self *testRecordPastLog) step() {
 		if self.pick(2) == 0 {
 			signer = net.owner
 		}
-		if self.post(signer, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, capabilities)) {
+		if self.act("admitted", signer, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, capabilities)) {
 			self.add(device, "device")
 		}
 	case 2:
 		device := net.device(self.label("ephemeral"), first.memberId)
-		if self.post(first, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, true, net.timeMs+int64(1+self.pick(200))*testConfigHourMs, 0)) {
+		if self.act("admitted", first, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, true, net.timeMs+int64(1+self.pick(200))*testConfigHourMs, 0)) {
 			self.add(device, "ephemeral")
 		}
 	case 3, 4:
 		device := net.device(self.label("agent"), Id{})
-		if self.post(first, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, []Id{tagId}, self.pick(2) == 0, net.timeMs+int64(1+self.pick(200))*testConfigHourMs, 0)) {
+		if self.act("admitted", first, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, []Id{tagId}, self.pick(2) == 0, net.timeMs+int64(1+self.pick(200))*testConfigHourMs, 0)) {
 			self.add(device, "agent")
 		}
 	case 5:
@@ -150,6 +262,7 @@ func (self *testRecordPastLog) step() {
 		accepted := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, device, false, delegation.notAfter)).Accepted()
 		self.keep()
 		if accepted {
+			self.events["admitted"] += 1
 			self.add(device, "delegated agent")
 		}
 	case 7:
@@ -158,53 +271,49 @@ func (self *testRecordPastLog) step() {
 		}
 		// a leaked bundle parks what it admitted since
 		delegation := self.delegations[self.pick(len(self.delegations))]
-		self.post(net.owner, bridge.SignedType_SIGNED_DELEGATION_REVOKE, net.delegationRevoke(delegation.id, 1+uint64(self.pick(int(net.n)))))
+		self.act("delegation revoked", net.owner, bridge.SignedType_SIGNED_DELEGATION_REVOKE, net.delegationRevoke(delegation.id, 1+uint64(self.pick(int(net.n)))))
 	case 8:
 		sponsor := self.firsts[self.pick(len(self.firsts))]
-		self.post(net.owner, bridge.SignedType_SIGNED_SPONSOR_SET,
+		self.act("sponsor changed", net.owner, bridge.SignedType_SIGNED_SPONSOR_SET,
 			&protocol.SponsorSet{Header: net.header(), SidecarId: target.sidecarId.Bytes(), SponsorMemberId: sponsor.memberId.Bytes()})
 	case 9:
 		device := net.device(self.label("paired"), net.ownerMemberId)
-		if self.post(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, configCapabilityPaired)) {
+		if self.act("admitted", net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, configCapabilityPaired)) {
 			self.add(device, "paired")
 		}
 	case 10, 11:
-		self.post(first, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(target))
+		self.act("consented by its owner", first, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(target))
 	case 12:
-		reason := bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST
-		if self.kinds[target.sidecarId] == "paired" && self.pick(2) == 0 {
-			reason = bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED
-		}
-		self.post(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(target, reason))
+		self.act("removed", net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(target, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	case 13:
-		self.post(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(target, 1+uint64(self.pick(int(net.n)))))
+		self.act("compromised", net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(target, 1+uint64(self.pick(int(net.n)))))
 	case 14, 15:
-		self.post(net.owner, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{Header: net.header(), SidecarId: target.sidecarId.Bytes()})
+		self.act("confirmed by an admin", net.owner, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{Header: net.header(), SidecarId: target.sidecarId.Bytes()})
 	case 16:
 		if net.log.State().Suspended(target.sidecarId) {
-			self.post(net.owner, bridge.SignedType_SIGNED_UNSUSPEND,
+			self.act("suspension lifted", net.owner, bridge.SignedType_SIGNED_UNSUSPEND,
 				&bridge.Unsuspend{Header: net.header(), Subject: target.sidecarId.Bytes(), SuspendId: aclTestSuspendId("past")})
 			return
 		}
-		self.post(net.owner, bridge.SignedType_SIGNED_SUSPEND,
+		self.act("suspended", net.owner, bridge.SignedType_SIGNED_SUSPEND,
 			&bridge.Suspend{Header: net.header(), Subject: target.sidecarId.Bytes(), SuspendId: aclTestSuspendId("past")})
 	case 17:
 		if self.pick(4) != 0 {
 			return
 		}
 		if deletionId, deleted := self.deletions[vaultId]; deleted {
-			if self.post(first, bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{Header: net.header(), RepoId: vaultId.Bytes(), DeletionId: deletionId.Bytes()}) {
+			if self.act("vault restored", first, bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{Header: net.header(), RepoId: vaultId.Bytes(), DeletionId: deletionId.Bytes()}) {
 				delete(self.deletions, vaultId)
 			}
 			return
 		}
 		deletionId := testConfigId(self.label("deletion"))
-		if self.post(first, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: net.header(), RepoId: vaultId.Bytes(), DeletionId: deletionId.Bytes()}) {
+		if self.act("vault deleted", first, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: net.header(), RepoId: vaultId.Bytes(), DeletionId: deletionId.Bytes()}) {
 			self.deletions[vaultId] = deletionId
 		}
 	case 18:
 		if self.pick(4) == 0 {
-			self.post(first, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{Header: net.header(), RepoId: vaultId.Bytes(), Subject: target.sidecarId.Bytes()})
+			self.act("vault shared", first, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{Header: net.header(), RepoId: vaultId.Bytes(), Subject: target.sidecarId.Bytes()})
 		} else if self.pick(3) == 0 {
 			net.withAclRows(func(rows *protocol.AclRows) {
 				rows.Rules = append(rows.Rules, &protocol.AclRule{
@@ -215,6 +324,16 @@ func (self *testRecordPastLog) step() {
 				})
 			})
 			self.keep()
+			self.events["deposits by a rule"] += 1
+		}
+	case 19, 20:
+		self.stepMember(member)
+	case 21, 22:
+		for _, device := range self.devices {
+			if self.kinds[device.sidecarId] == "paired" && self.pick(2) == 0 {
+				self.stepPaired(device)
+				return
+			}
 		}
 	default:
 		self.fold()
@@ -223,7 +342,9 @@ func (self *testRecordPastLog) step() {
 
 // A base at the tip over everything before it.
 func (self *testRecordPastLog) fold() {
-	self.net.fold(self.net.owner, self.net.n, self.net.log.State().Base().GetConfigVersion()+1)
+	if self.net.fold(self.net.owner, self.net.n, self.net.log.State().Base().GetConfigVersion()+1).Accepted() {
+		self.events["base"] += 1
+	}
 	self.keep()
 }
 
@@ -287,7 +408,10 @@ func (self *testRecordPastLog) compare(t *testing.T, seed uint64, counts *testRe
 func testRecordPastLeftOut(state *configRecordAuth, started *configRecordAuth, vaultId Id, sidecarId Id, position uint64) string {
 	then, now := state.acl.sidecarState(sidecarId), started.acl.sidecarState(sidecarId)
 	switch {
-	case then.suspended && !now.suspended:
+	case then.suspended && !slices.ContainsFunc(started.acl.Rows().GetSuspensions(), func(row *protocol.AclSuspension) bool {
+		return bytes.Equal(row.GetSubject(), sidecarId.Bytes()) && row.GetAt() <= position
+	}):
+		// also where a later Suspend stands now
 		return "a lifted Suspend"
 	case state.acl.repos[vaultId].deleted && !recordDeletedAt(started.acl.repos[vaultId].row.GetDeletion(), position):
 		return "a replaced deletion"
@@ -310,7 +434,7 @@ func TestVaultRightAtAPastPositionMatchesItsState(t *testing.T) {
 		}
 		logs = count
 	}
-	counts := &testRecordPastCounts{answers: map[string]map[bool]map[recordPastAnswer]int{}, loose: map[string]int{}, kinds: map[string]int{}}
+	counts := &testRecordPastCounts{answers: map[string]map[bool]map[recordPastAnswer]int{}, loose: map[string]int{}, events: map[string]int{}, kinds: map[string]int{}}
 	for _, name := range []string{"writes", "deposits", "receipts"} {
 		counts.answers[name] = map[bool]map[recordPastAnswer]int{false: {}, true: {}}
 	}
@@ -321,15 +445,41 @@ func TestVaultRightAtAPastPositionMatchesItsState(t *testing.T) {
 		}
 		// a restored vault can be judged; one still deleted answers nothing
 		for i, vaultId := range log.vaultIds {
-			if deletionId, deleted := log.deletions[vaultId]; deleted {
-				log.post(log.firsts[i], bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{Header: log.net.header(), RepoId: vaultId.Bytes(), DeletionId: deletionId.Bytes()})
+			deletionId, deleted := log.deletions[vaultId]
+			if !deleted {
+				continue
+			}
+			restore := func(deletionId Id) {
+				log.act("vault restored", log.firsts[i], bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{Header: log.net.header(), RepoId: vaultId.Bytes(), DeletionId: deletionId.Bytes()})
+			}
+			restore(deletionId)
+			if seed%5 == 0 {
+				// deleted twice, so the row keeps the second deletion alone
+				again := testConfigId(log.label("deletion"))
+				if log.act("vault deleted", log.firsts[i], bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: log.net.header(), RepoId: vaultId.Bytes(), DeletionId: again.Bytes()}) {
+					restore(again)
+				}
 			}
 		}
 		log.fold()
 		log.fold()
+		compared := counts.compared
 		log.compare(t, seed, counts)
+		if counts.compared == compared {
+			t.Errorf("seed %d: nothing was compared", seed)
+		}
+		counts.logs += 1
+		for event, count := range log.events {
+			counts.events[event] += count
+		}
 	}
-	t.Logf("%d logs, %d rights compared, %d positions reached by a compromise; sidecars %v", logs, counts.compared, counts.voided, counts.kinds)
+	for _, event := range testRecordPastEvents {
+		t.Logf("%-24s %d", event, counts.events[event])
+		if counts.events[event] == 0 && !t.Failed() {
+			t.Errorf("no log reaches %q", event)
+		}
+	}
+	t.Logf("%d logs, %d rights compared, %d positions reached by a compromise; sidecars %v", counts.logs, counts.compared, counts.voided, counts.kinds)
 	for name, byState := range counts.answers {
 		t.Logf("%s: the state said yes, the rows %v; the state said no, the rows %v", name, byState[true], byState[false])
 	}
@@ -338,6 +488,9 @@ func TestVaultRightAtAPastPositionMatchesItsState(t *testing.T) {
 		if byState[true][recordPastYes] == 0 || byState[false][recordPastNo] == 0 {
 			t.Errorf("the logs do not reach every case of %s: %v", name, byState)
 		}
+	}
+	if counts.logs != logs {
+		t.Errorf("%d of %d logs were compared", counts.logs, logs)
 	}
 	if counts.voided == 0 || len(counts.loose) != 3 || len(counts.kinds) != 6 {
 		t.Errorf("the logs do not reach every case: %d voided, loose %v, sidecars %v", counts.voided, counts.loose, counts.kinds)
