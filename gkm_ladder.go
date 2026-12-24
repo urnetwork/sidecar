@@ -132,9 +132,13 @@ func (self *gkmGroupManager) generationsPage(ctx context.Context, groupId Id, si
 
 // The refresh row: brings what this device holds of the repo's generations up to gkm's newest, then walks the
 // ladder down from any it newly opened. ErrGkmAuthOffChain, alarmed as a fork, when gkm no longer serves this
-// device's own newest generation as it pinned it; ErrGkmAuthAhead while a newer generation's pin is above state.
+// device's own newest generation as it pinned it, and with no alarm where the records are of another log than state
+// (gkm_log.go); ErrGkmAuthAhead while a newer generation's pin is above state.
 func (self *gkmGroupManager) refreshGenerationsInFlow(ctx context.Context, state GkmAuthView) error {
 	client := self.client
+	if err := self.checkRecordsLog(state); err != nil {
+		return err
+	}
 	pins, err := client.repoPins(self.repoId)
 	if err != nil {
 		return err

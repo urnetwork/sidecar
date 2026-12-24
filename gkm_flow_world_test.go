@@ -44,6 +44,8 @@ type gkmFlowDevice struct {
 	unconfirmed bool
 	// the fork its log stopped at, nil while it follows
 	authFork error
+	// A_0 of the log it enrolled in, nil while it isn't known
+	enrolledLog []byte
 }
 
 type gkmFlowWorld struct {
@@ -168,12 +170,13 @@ func (self *gkmFlowDevice) restart() {
 			}
 			return self.sealAllowed(groupId)
 		},
-		ReportFork: func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
-		AuthFork:   func() error { return self.authFork },
-		HoldsState: func() bool { return !self.stateless },
-		Jitter:     func(max time.Duration) time.Duration { return min(world.jitter, max) },
-		Settings:   world.settings,
-		Clock:      world.clock,
+		ReportFork:  func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
+		AuthFork:    func() error { return self.authFork },
+		HoldsState:  func() bool { return !self.stateless },
+		EnrolledLog: func() []byte { return self.enrolledLog },
+		Jitter:      func(max time.Duration) time.Duration { return min(world.jitter, max) },
+		Settings:    world.settings,
+		Clock:       world.clock,
 	}
 	if len(self.row.GetTagIds()) == 0 && self.mls != nil {
 		args.Mls = self.mls

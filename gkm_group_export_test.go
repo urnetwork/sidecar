@@ -55,6 +55,16 @@ func (self *GkmGroupClient) TestPins(repoId Id) (groupId Id, epoch uint64, gener
 	return pins.groupId, pins.epoch, pins.generation, nil
 }
 
+// The log the repo's records are named of, nil for none.
+func (self *GkmGroupClient) TestRecordsLog(repoId Id) ([]byte, error) {
+	return self.recordsLog(repoId)
+}
+
+// Names the log the repo's records are of, as a flow at a state of it does.
+func (self *GkmGroupClient) TestNameRecordsLog(repoId Id, log []byte) error {
+	return self.putRecordsLog(repoId, log)
+}
+
 // Whether the keychain holds a rotation draft for the repo.
 func (self *GkmGroupClient) TestHasRotateDraft(repoId Id) bool {
 	_, err := self.args.Secrets.Get(gkmRepoRecordName(repoId, "draft"))

@@ -44,11 +44,21 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		SealAllowed:            self.groupSealAllowed(),
 		ReportFork:             self.reportHeadFork,
 		AuthFork:               self.configFork,
+		EnrolledLog:            self.enrolledLog,
 		Settings:               self.settings.Gkm,
 		Clock:                  self.clock,
 		Log:                    self.log,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
+}
+
+// A_0 of the log this sidecar enrolled in, whatever store it joined since; nil while none is recorded.
+func (self *Sidecar) enrolledLog() []byte {
+	anchor, err := self.Anchor()
+	if err != nil {
+		return nil
+	}
+	return anchor.GenesisSha256
 }
 
 // The fork the network's verified log stopped at, nil while it follows and for a hold, which is no fork.

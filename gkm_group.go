@@ -142,6 +142,9 @@ type GkmGroupClientArgs struct {
 	// (gkm_deliver.go), so no delivery gives it. Taken only for the very statement it was kept with: C_g, group and
 	// authorization pin. Nil looks nowhere, as for a merge's destination.
 	HeldKey func(repoId Id, generation uint64) *EvsRepoKey
+	// A_0 of the log this sidecar enrolled in, nil while it isn't known: the log of records that name none and whose pin
+	// the state retains no longer (gkm_log.go). Nil takes them as the state's.
+	EnrolledLog func() []byte
 	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
 	ReaderKeySha256 func() []byte
 	// Asks the ReaderKey upkeep for a pass now (GkmUpkeep.Refresh), which uploads the current ReaderKey where gkm does
@@ -714,8 +717,9 @@ func (self *GkmGroupClient) newestHeldGeneration(repoId Id) (*gkmHeldGeneration,
 	return decodeGkmHeldGeneration(encoded)
 }
 
-// Keeps a generation. A record already there at g with another commitment is a fork and is never replaced; one with
-// the same commitment gains the key or the poison this one carries, and loses neither.
+// Keeps a generation. A record already there at g of another statement is a fork and is never replaced, its key with
+// it, even where both name one C_g: a commitment says nothing of a statement's log or holders. One of the same
+// statement gains the key or the poison this one carries, and loses neither.
 func (self *GkmGroupClient) putHeldGeneration(repoId Id, held *gkmHeldGeneration) error {
 	defer lockGkmRepoRecords(repoId)()
 	if err := self.records.checkForgotten(repoId); err != nil {
@@ -725,9 +729,9 @@ func (self *GkmGroupClient) putHeldGeneration(repoId Id, held *gkmHeldGeneration
 	existing, err := self.heldGeneration(repoId, rotate.GetGeneration())
 	switch {
 	case err == nil:
-		if !bytes.Equal(existing.generation.Rotate.GetCommitment(), rotate.GetCommitment()) {
-			self.alarm(&GkmAlarm{Kind: GkmAlarmHead, RepoId: repoId, Generation: rotate.GetGeneration(), Reason: GkmRefusalFork, Detail: "a second commitment at a generation this device holds"})
-			return fmt.Errorf("%w: generation %d holds another commitment", ErrGkmAuthOffChain, rotate.GetGeneration())
+		if !proto.Equal(existing.generation.Rotate, rotate) {
+			self.alarm(&GkmAlarm{Kind: GkmAlarmHead, RepoId: repoId, Generation: rotate.GetGeneration(), Reason: GkmRefusalFork, Detail: "a second statement at a generation this device holds"})
+			return fmt.Errorf("%w: generation %d holds another statement", ErrGkmAuthOffChain, rotate.GetGeneration())
 		}
 		if held.key == nil {
 			held.key = existing.key
