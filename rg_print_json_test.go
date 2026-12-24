@@ -122,6 +122,40 @@ func TestRgEvsJsonHidesNoText(t *testing.T) {
 	}
 }
 
+// A terminal's diagnostics are answered apart from what was found, and pass the same redaction and the same check for
+// secrets; elsewhere they stay in the text.
+func TestRgEvsDiagnosticsApartAreCheckedAsText(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "a.txt", "needle\n", false)
+	query := &RgArgs{Args: []string{"-f", "ur://fixture/repo/orchard.txt", "-e", "needle", "ur://fixture/repo/a.txt"}}
+	joined, err := world.access(false).Search(t.Context(), query)
+	if err != nil || joined.Errors != "" || !strings.Contains(joined.Text, "orchard.txt: No such file") {
+		t.Fatalf("joined %+v, %v", joined, err)
+	}
+	access := world.access(false)
+	access.Apart = true
+	apart, err := access.Search(t.Context(), query)
+	if err != nil || apart.ExitCode != 2 || strings.Contains(apart.Text, "rg: ") || !strings.HasPrefix(apart.Errors, "rg: ") || !strings.Contains(apart.Errors, "orchard.txt: No such file") {
+		t.Fatalf("apart %+v, %v", apart, err)
+	}
+	list := newTestRedactionList(t, nil, 99)
+	access.Redactor = newTestRedactor(t)
+	access.Redactor.SetList(list, func() bool { return true })
+	if _, err := list.Redact([]byte("orchard")); err != nil {
+		t.Fatal(err)
+	}
+	masked, err := access.Search(t.Context(), query)
+	if err != nil || strings.Contains(masked.Errors, "orchard") || !strings.Contains(masked.Errors, "[REDACTED:") {
+		t.Fatalf("masked %+v, %v", masked, err)
+	}
+	unmasked := world.access(false)
+	unmasked.Apart = true
+	unmasked.Secret = func(text []byte) bool { return strings.Contains(string(text), "orchard") }
+	if out, err := unmasked.Search(t.Context(), query); out != nil || !errors.Is(err, errHarnessDesignSecret) {
+		t.Fatalf("a secret in a diagnostic answered %+v, %v", out, err)
+	}
+}
+
 // The output cap ends --json after a whole object, with no end or summary that would count what it left out.
 func TestRgEvsJsonStopsAfterAWholeObject(t *testing.T) {
 	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)

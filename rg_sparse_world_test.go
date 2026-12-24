@@ -97,9 +97,9 @@ func TestRgSparseCloneTaintsBeforeItReads(t *testing.T) {
 	_, _, worktree, _ := gitWorldClone(t, world, bundled, "main", "docs")
 	network := &gitDaemonNetwork{device: bundled, store: newGitMemoryStore()}
 	unknown, _ := rgSparseWorldSearch(t, network, 0, worktree, "needle")
-	if unknown.ExitCode != 2 || strings.Contains(unknown.Text, "from the web") || !strings.Contains(unknown.Text, "[sidecar] 1 file of a sparse clone is not fetched") ||
-		len(network.tainted()) != 0 {
-		t.Fatalf("a caller the daemon cannot name: %q (exit %d), tainted %v", unknown.Text, unknown.ExitCode, network.tainted())
+	if unknown.ExitCode != 2 || strings.Contains(unknown.Text+unknown.Errors, "from the web") ||
+		!strings.Contains(unknown.Errors, "[sidecar] 1 file of a sparse clone is not fetched") || len(network.tainted()) != 0 {
+		t.Fatalf("a caller the daemon cannot name: %q, %q (exit %d), tainted %v", unknown.Text, unknown.Errors, unknown.ExitCode, network.tainted())
 	}
 	result, _ := rgSparseWorldSearch(t, network, 4242, worktree, "needle")
 	if result.ExitCode != 0 || result.Text != "web/page.txt:needle from the web\n" {

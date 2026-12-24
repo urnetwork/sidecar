@@ -23,7 +23,9 @@ type RgArgs struct {
 
 // The output includes any omission notices and the command's trusted status.
 type RgResult struct {
-	Text      string `json:"text"`
+	Text string `json:"text"`
+	// What rg prints on its standard error, for a terminal (RgAccess.Apart); elsewhere it is in Text.
+	Errors    string `json:"errors,omitempty"`
 	ExitCode  int    `json:"exit_code"`
 	Stop      string `json:"stop,omitempty"`
 	Untrusted bool   `json:"untrusted,omitempty"`
@@ -40,7 +42,7 @@ func (self *RgAccess) Search(ctx context.Context, in *RgArgs) (*RgResult, error)
 		read.NoSession = true
 	}
 	ctx = WithEvsReadContext(ctx, &read)
-	tool := &harnessRgTool{settings: DefaultHarnessSettings(), search: defaultHarnessRgSettings(), access: self}
+	tool := &harnessRgTool{settings: DefaultHarnessSettings(), search: defaultHarnessRgSettings(), access: self, apart: self.Apart}
 	return tool.searchArgs(ctx, in)
 }
 
@@ -69,6 +71,7 @@ func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResul
 		status = harnessRgQuietMatch
 	}
 	out.Text = strings.TrimSuffix(result.Text, status)
+	out.Errors = result.diagnostics
 	out.Untrusted = result.Trust == HarnessToolUntrusted
 	return out, nil
 }
@@ -186,7 +189,7 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err := plan.usable(ctx); err != nil {
 		return nil, err
 	}
-	if err := self.withheld(ctx, access, out.Text, output.encoded); err != nil {
+	if err := self.withheld(ctx, access, out.Text+out.diagnostics, output.encoded); err != nil {
 		return nil, err
 	}
 	return out, nil
