@@ -187,6 +187,12 @@ func TestSidecarRefreshesAcross21Days(t *testing.T) {
 func TestRefusedRefreshThenLoginKeepsTheSidecarId(t *testing.T) {
 	net := newTestNet(t)
 	ctx := coreScheduleContext(t)
+	// the re-enrollment is the same person's
+	fakeApi, err := net.Api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeApi.SetPersonalOwner(net.DefaultNetworkId(), sidecar.NewId())
 	laptop := addCoreSidecar(t, net, "laptop")
 	api := laptop.Api
 	first := coreNetworkRecord(t, laptop)

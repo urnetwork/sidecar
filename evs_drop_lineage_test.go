@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -41,6 +42,8 @@ type evsTestDropServer struct {
 	linked    *bool
 	requests  []*protocol.EvsDropPreviewRequest
 	drops     []*protocol.EvsDropStatus
+	// evs's clock as its drop list's Date gives it; none while zero
+	dropsAt time.Time
 }
 
 func (self *evsTestDropServer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -88,6 +91,9 @@ func (self *evsTestDropServer) ServeHTTP(writer http.ResponseWriter, request *ht
 	case request.Method == http.MethodGet && strings.HasSuffix(path, "/drops"):
 		self.stateLock.Lock()
 		reply := &protocol.EvsDropsReply{Drops: self.drops}
+		if !self.dropsAt.IsZero() {
+			writer.Header().Set("Date", self.dropsAt.UTC().Format(http.TimeFormat))
+		}
 		self.stateLock.Unlock()
 		answer(http.StatusOK, reply)
 	default:

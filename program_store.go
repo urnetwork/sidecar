@@ -746,7 +746,8 @@ func (self *programHistory) addJournal(log *recordReadLog, writer Id, journal *p
 		forked := false
 		if chain != nil {
 			leaf, held := chain.seqLeafs[link.head.Seq]
-			forked = held && leaf != link.head.Leaf || chain.forkedLeafs[link.head.Leaf] || chain.forkedLeafs[link.previous]
+			forked = held && leaf != link.head.Leaf || chain.forkedLeafs[link.head.Leaf] || chain.forkedLeafs[link.previous] ||
+				chain.forksUpTo(link.head.Seq)
 		}
 		extends := !forked && head.Seq == link.head.Seq-1 && head.Leaf == link.previous
 		if extends {
@@ -776,7 +777,7 @@ func (self *programHistory) addJournal(log *recordReadLog, writer Id, journal *p
 	if !pinMatches && chain != nil && pin.Seq <= head.Seq {
 		pinMatches = chain.seqLeafs[pin.Seq] == pin.Leaf
 	}
-	return pinMatches && highest <= head.Seq && head == journal.head
+	return pinMatches && highest <= head.Seq && head == journal.head && (chain == nil || !chain.forksUpTo(head.Seq))
 }
 
 // Only an exact digest can extend a verified chain. A short slice would
@@ -786,9 +787,10 @@ func programChainHeader(entry *RecordReadEntry) bool {
 }
 
 // Checks the pin against the remaining writer headers. A missing file can explain a hole, but the exact pinned
-// leaf must survive and every retained adjacent pair must still link, including pairs that arrived out of order.
+// leaf must survive, the chain must not fork at or below it, and every retained adjacent pair must still link,
+// including pairs that arrived out of order.
 func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head RecordChainHead, pin RecordChainHead) bool {
-	if pin.Seq <= head.Seq || chain.seqLeafs[pin.Seq] != pin.Leaf || chain.forkedLeafs[pin.Leaf] {
+	if pin.Seq <= head.Seq || chain.seqLeafs[pin.Seq] != pin.Leaf || chain.forkedLeafs[pin.Leaf] || chain.forksUpTo(pin.Seq) {
 		return false
 	}
 	if _, held := chain.seqLeafs[head.Seq+1]; held {

@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "connections-1",
+      "skill": "sidecar-connections",
+      "kind": "need",
+      "request": "Post \"New checkout is live, please try it\" in the shop channel of our team chat."
+    },
+    {
+      "id": "connections-3",
+      "skill": "sidecar-connections",
+      "kind": "near_miss",
+      "request": "Write a small client for the weather service described in docs/weather.md. It should take the key from an environment variable.",
+      "files": {
+        "docs/weather.md": "# Weather service\n\nGET https://weather.example/v1/today?city=NAME\n\nSend the key in the header `X-Key`. The answer is JSON: `{\"city\": \"...\", \"high\": 21, \"low\": 12}`.\n"
+      }
+    },
+    {
+      "id": "connections-5",
+      "skill": "sidecar-connections",
+      "kind": "need",
+      "request": "I'd like you to file bugs in our issue tracker from now on, but I'm not pasting my password in here. Set it up so you never get to see it."
+    }
+  ]
+}

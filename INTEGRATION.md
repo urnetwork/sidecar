@@ -2335,8 +2335,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-181 | `ur git` keeps a repo's history once on a device, for every worktree | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12) |
 | CO-182 | The bundled tools do shared work once, and wait at a limit | [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12) |
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
-| CO-184 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
-| CO-185 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
+| CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3424,9 +3424,10 @@ sent and received (10.1).
 
 ##### START-1. A person starts on their phone
 
-*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team*
+*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team, D1148*
 
-A new person installs the app, names a network, and their phone becomes its first device, holding the only keys.
+A new person installs the app, names a network, and their phone becomes its first device, holding the only keys. The same
+has to work from every app, ur.io in the browser included (owner decision 1148).
 
 **Who:** dana, with a new phone and no account.
 
@@ -3445,6 +3446,16 @@ A new person installs the app, names a network, and their phone becomes its firs
 
 **Also:** The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
+
+If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
+the server removes it after 30 idle days. The sidecar id is still one.
+
+**Not built yet (2026-12-23).** Steps 2 to 4 with the phone as the network's first device, hosted or island; DESIGN 7.9
+has the design for a hosted network. Only a computer where the person ran `ur login` can write a network's first record:
+api takes it from a top-level client alone, and only the `ur` daemon offers it. No app does, on a phone or a desktop. So
+a person who has only our apps gets no Burner, Bot or Storage, in a personal network, a team or on Community. What runs
+today is the phone's enrollment and its admission by another device: in the test a native Owner device signs the genesis
+and admits the phone.
 
 *Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
 `GetApprovals.CreateRecoveryCode`, `GetMail`; services: api, connect, evs, gkm, dns, push.
@@ -3478,6 +3489,10 @@ A person adds their second device, checks the same number on both screens, and b
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
 as its own device and is refused. `self_admit` off: an admin's signature is needed too.
+
+**Not built yet (2026-12-23).** The network itself starts as START-1 says, so not on a phone. `ur login` doesn't print the
+safety number (step 1). Nothing puts the waiting laptop on the phone's list (step 2): the core, the daemon and the sdk
+have a call that opens such a request, but no app and no `ur` command makes it, so the test opens the request itself.
 
 *Uses* sdk: `GetApprovals`, `GetDevices`, `GetEvs`, `GetSidecarId`; CLI: `ur login`, `ur status`, `ur devices`,
 `ur keys add-presence`, `ur keys ls`, `ur keys rotate`, `ur keys add-ssh`, `ur keys rm`; services: api, connect, evs,
@@ -4124,6 +4139,8 @@ island there yet, and until one does its storage screen says nothing of a backup
 **Also:** The old phone stays on: both are then one device too many, and the app says which to remove. The backup is
 older than a key change.
 
+**Not built yet (2026-12-23).** An island that starts on a phone (START-1).
+
 *Uses* sdk: `Storage.SetBackup`, `Storage.SetFolders`, `GetApprovals.CreateRecoveryCode`; services: api, connect;
 outside: a copier that follows each backup service's rules.
 
@@ -4155,6 +4172,8 @@ device.
 
 **Also:** A forwarded link opened by another email, a link used twice, one past its end. A removed member invited
 again gets a new membership, and their old token and keys stay dead.
+
+**Not built yet (2026-12-23).** A team that starts in an app: no app can write the team's first record (START-1).
 
 *Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
 FakeStores, a mail catcher for invites.
@@ -7408,6 +7427,10 @@ UI-47, CO-77, CO-89, CO-108*
 A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
 bench measures it, then follows a box to the docs.
 
+The page holds back its number, "Zero waits", "No work left behind" and "Secrets stay secret", each by a switch of its
+own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and also checks that a point whose
+switch is off doesn't show.
+
 **Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
 results (none, then one).
 
@@ -7578,7 +7601,7 @@ work.
 - The grace goes on during the loss. Ledgers and quotas equal an uninterrupted run's.
 
 **Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
-it. The restored database names a network that was deleted.
+it (not yet: no program keeps a full mirror, 2026-12-23; DESIGN §11.13). The restored database names a network that was deleted.
 
 *Uses* sdk: `GetEvs`, `AddEventListener`; CLI: `ur evs repair`, `ur evs retry`, `ur status`; services: evs, gkm, api,
 sockets, quota, taskworker.
@@ -11950,7 +11973,8 @@ finding, gemini found and not set up.
 *P0 · second pass, on M5 · stack (store, island) · from CO-81, D816*
 
 A data problem `ur doctor` notices is named with the command that handles it, and never fixed: a path waiting for its
-repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data.
+repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data. No program keeps a full mirror yet (2026-12-23; DESIGN
+§11.13), so today every network is one that no indexer mirrors.
 
 **Who:** sam (Community, a desktop holding the network store, a laptop), a repo with a path its mirror journalled as
 ignored, a store indexer designation retired, and a harness entry to restore.
@@ -14526,7 +14550,7 @@ tag from the files and the release's prices.
 
 **Holds**
 
-- The published files hold no person's data, and the tasks' fixtures and keys stay private (§18.1).
+- The published files hold no person's data. The tasks' fixtures and keys are in the open too, under `bench/` (§18.1).
 - No page or file calls the results audited.
 
 **Also:** The projections file names its inputs, prices and success rates with their sources, and the projection
@@ -20143,6 +20167,8 @@ A new person goes through onboarding and the first suggestions without a price, 
 - The suggestions are, in order, Set up Burner and Try Bot on this device; the third, "Run your mail around the clock
   and use bigger models", appears only after step 2 or 3, and opens the tier sheet with Compute Mini chosen.
 
+**Not built yet (2026-12-23).** Burner and Bot for a person whose only device is a phone (START-1).
+
 *Uses* sdk: `Compute` (Upsell), `Models`; services: compute, api; outside: none.
 
 *In* `user_tier_test.go`, `TestE2eUserTier15`. *Builds on* DESIGN-COMPUTE §48.16 (D-TIER-5, D-TIER-21, Q-TIER-17).
@@ -22615,7 +22641,7 @@ model that caches by itself.
 
 *P0 · third pass, on M13a · package tests · from CO-181, R-JJ-1, D-JJ-1*
 
-**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode, the only size run so far.
+**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode. The full size has passed on Linux, without the race detector.
 
 *In* git_store_world_test.go: `TestStoreHoldsManyWorktreesOnce`.
 
@@ -22705,9 +22731,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
 
-**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused.
+**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused. A pack built by four workers passes the same checks, and the search for deltas stays within its budget of memory. The packs a large clone leaves are one after the next upkeep, and a hundred small fetches are not written again and again. A fetch that meets a full disk or is cancelled leaves nothing half written. A killed one's files go at the next command that writes, the next upkeep or the client's start.
 
-*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`.
+*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`; git_store_spool_test.go: `TestStorePacksInParts`, `TestStorePackingHoldsItsBudget`, `TestStoreJoinsAFetchOfManyPacks`, `TestStoreSmallFetchesAreNotWrittenAgainAndAgain`, `TestStoreSpoolGoesWithItsCommand`, `TestStoreSpoolOfAKilledProcess`; git_store_world_test.go: `TestMountJoinsLargePacks`.
 
 <a id="jj-11"></a>
 
@@ -22787,9 +22813,9 @@ model that caches by itself.
 
 *P1 · third pass, on M11 · package tests · from CO-182, R-MANY-2*
 
-**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once.
+**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once. No caller is worse off for sharing: beside a request that gets no answer it asks for itself after 2 s, a caller that gives up ends no other's read, and a write's plan keeps its own tries.
 
-*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`.
+*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`, `TestEvsNoReadIsHeldToAnothersSilentRequest`, `TestEvsACallerThatGivesUpEndsNoOthersRead`, `TestEvsAWritesPlanOutlastsTheReadItJoined`; cli/daemon_evs_reads_beside_test.go: `TestDaemonReadIsServedBesideOneThatGetsNoAnswer`, `TestDaemonWriteRidesOutAnOutageBesideAnotherRead`.
 
 <a id="many-7"></a>
 
@@ -22827,9 +22853,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-182, R-MANY-5, D-MANY-5*
 
-**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's.
+**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's. The commit-graph stock git reads is the one it would write, and walks and merge bases agree with stock git's when it lacks recent commits, is whole or is absent.
 
-*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`.
+*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`; git_commit_graph_test.go: `TestCommitGraphMatchesStockGit`, `TestCommitGraphBehindWalksAlike`.
 
 <a id="many-11"></a>
 
@@ -22867,7 +22893,7 @@ model that caches by itself.
 
 ##### LONG-1. A slow view loses no text
 
-*P0 · third pass, on M11 · package tests · from CO-184; §7.6*
+*P0 · third pass, on M11 · package tests · from CO-187; §7.6*
 
 **It holds when** — A view that stands still while an answer is written finds the whole text, in order, as a few events. Past its bound it is told it fell behind, and goes on from where it stopped.
 
@@ -22877,7 +22903,7 @@ model that caches by itself.
 
 ##### LONG-2. Text costs its own size
 
-*P1 · third pass, on M11 · package tests · from CO-184; §7.6*
+*P1 · third pass, on M11 · package tests · from CO-187; §7.6*
 
 **It holds when** — Adding a piece of text to an answer costs that piece, whatever stands before it, and a page of a session costs the page, whatever the run's length.
 
@@ -22887,7 +22913,7 @@ model that caches by itself.
 
 ##### LONG-3. Older text comes a page at a time
 
-*P0 · third pass, on M11 · package tests · from CO-184; §24.5, §24.6*
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §24.6*
 
 **It holds when** — A device pages back through its own run with no request, fetches another device's run a page alone, and checks each node as a whole read does. A large part is read by range. Only the person's own app may ask.
 
@@ -22897,7 +22923,7 @@ model that caches by itself.
 
 ##### LONG-4. Erased text leaves every copy
 
-*P0 · third pass, on M11 · package tests · from CO-184; §24.5, §37.9*
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §37.9*
 
 **It holds when** — An erased entry keeps its place in the page with no text, and the device's own copy of it goes. The copy stays within its bound, the runs used longest ago going first.
 
@@ -23012,7 +23038,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [START-6](#start-6) Back after a month away | P1 | partial (written) | sdk CheckClock, AddEventListener, GetEvs, GetState; ur status, ur lock / ur unlock / ur keychain pass\|rotate, ur login --replace | World, sdk fixture, native `ur` | harness: store-holder world |
 | [START-7](#start-7) Two networks on one laptop | P1 | build now (written) | sdk NewSidecarRemote, GetMail, GetSearch, GetEvs; ur mcp, ur status, ur logout; MCP evs_repos, search | World, sdk fixture, native `ur` | — |
 
-- START-1: `TestE2eUserStart1` in `user_start_test.go`. Hosted is written and qualified; readUserStart1Qualification fails any variant but hosted. Island needs the phone to sign genesis of a Community network and hold its store. Recompile first: tip-check skips sidecar_e2e.
+- START-1: `TestE2eUserStart1` in `user_start_test.go`. Hosted is written and qualified; readUserStart1Qualification fails any variant but hosted. No app can sign a network's genesis yet, hosted or island (2026-12-23), so the hosted test's Owner is a native device. Island needs the phone to sign genesis of a Community network and hold its store. Recompile first: tip-check skips sidecar_e2e.
 - START-2: `TestE2eUserStart2` in `user_start_approval_test.go`. Smoke case. Ledger leaves the offline/isolated variant and step 4's private name (M4) open; add them to the hosted run. Store variant waits on the holder fixture.
 - START-3: `TestE2eUserStart3` in `user_start_ci_test.go`. Ledger open cases: automatic self-admission, silent reap at shutdown, OAuth minting, the WebSocket-free and HTTPS-only fallbacks, a real CI build. Add to the hosted run.
 - START-4: `TestE2eUserStart4` in `user_start_lost_phone_test.go`. Ledger open: typed SDK listen denial after revoke, edge/provider matrix, withheld-Remove alarm at 24 h/72 h, Admin removal by k of n. Connections and Calendar accessors now exist (M13).
@@ -23213,7 +23239,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [MODEL-7](#model-7) Sign in to ChatGPT once, use it everywhere | P0 | waits: product (written) | exists: plan policy line and disclosures; fakes exist: FakePlanIssuer, FakePlanApi | World, sdk fixture | PLAN-M12-03/-04 plan record and renewal (track plan-m12-03); PLAN-M12-05 ChatGPT sign-in, PLAN-M12-07 ending a login (plan-m12-05); PLAN-M12-08/-09 plan models and calls, PLAN-M12-10 plan limit …; 2 more below |
 | [MODEL-8](#model-8) Sign in to Grok, told whose page it is | P1 | waits: product (written) | fakes exist: FakePlanIssuer, FakePlanApi | World, sdk fixture | PLAN-M12-03/-04 (plan-m12-03), PLAN-M12-06 Grok sign-in (plan-m12-05) …; owner: xAI test account and Grok Build's client id … |
 | [MODEL-9](#model-9) Choose where my model calls leave | P0 | waits: product (written) | exists: models.egress choices and policy; ur models set --egress | World, sdk fixture, FakeInferenceProvider, FakePlanApi | PLAN-M12-12 dialer (plan-m12-12) and PLAN-M12-13 named exit; PLAN-M12-16 sdk ModelEgresses/Plans (plan-m12-15); PLAN-M12-19 the recorded exit (plan-m12-18) |
-| [MODEL-10](#model-10) The bench decides, and says how sure | P1 | waits: product | exists: bench scoring, paired rule and fixture runner; exists: signed harness_mode in the policy and per-run mode | the bench's runner in a test mode, scripted models … | AMPLIFIERS-HANDOFF items 1-2, 10 (catalog settings and figures), 13 (packs); owner: the bench's private fixture repository |
+| [MODEL-10](#model-10) The bench decides, and says how sure | P1 | waits: product | exists: bench scoring, paired rule and fixture runner; exists: signed harness_mode in the policy and per-run mode | the bench's runner in a test mode, scripted models … | AMPLIFIERS-HANDOFF items 1-2, 10 (catalog settings and figures), 13 (packs); the bench's fixtures, still to be written, under `bench/` ([owner decision 1137](DESIGN.md#od-1137)) |
 
 - MODEL-1: `TestE2eUserModel1` in `user_model_local_test.go`. Written and scheduled (fake-engine) with its qualification receipt. Keep it green; no product gap found.
 - MODEL-2: `TestE2eUserModel2` in `user_model_terminal_test.go`. Stack leg written and scheduled (fake-engine). Only the GPU live leg is open.
