@@ -99,6 +99,57 @@ func TestSshDeviceProbeInterval(t *testing.T) {
 	}
 }
 
+// A device that refused its probe while it woke, and then took the link a person opened, reads as answering at once, under
+// the configuration the link opened in, and not for its interval as the probe left it (IMP-7).
+func TestSshDeviceProbeHearsAnOpenedLink(t *testing.T) {
+	probes := &sshDeviceProbes{}
+	before, state := &ConfigState{}, &ConfigState{}
+	target := RemoteHarnessTarget{DeviceId: NewId(), CallerId: NewId(), scope: &MemberTeamScope{state: before}}
+	target.writer = target.DeviceId
+	now := time.Unix(10, 0)
+	interval := DefaultSshSettings().RemoteHarnessProbeInterval
+	calls := 0
+	refused := func() bool {
+		calls += 1
+		return false
+	}
+	if answered, known := probes.observe(t.Context(), target, now, interval, refused); answered || !known {
+		t.Fatal("a refused probe was no answer")
+	}
+	if !probes.newCause(target.DeviceId, "refused") {
+		t.Fatal("the refusal was not told")
+	}
+
+	probes.opened(target, state, now, interval)
+	target.scope = &MemberTeamScope{state: state}
+	if answered, known := probes.observe(t.Context(), target, now.Add(interval/2), interval, refused); !answered || !known || calls != 1 {
+		t.Fatalf("after the link opened the device answers %t, known %t, asked %d times", answered, known, calls)
+	}
+	if !probes.newCause(target.DeviceId, "refused") {
+		t.Fatal("the same refusal after an answer was not told again")
+	}
+	// the answer stands for no other caller, no other configuration and no longer than a probe's
+	other := target
+	other.CallerId = NewId()
+	if answered, known := probes.observe(t.Context(), other, now, interval, nil); answered || known {
+		t.Fatal("another caller read the opened link's answer")
+	}
+	other = target
+	other.scope = &MemberTeamScope{state: before}
+	if answered, known := probes.observe(t.Context(), other, now, interval, nil); answered || known {
+		t.Fatal("another configuration read the opened link's answer")
+	}
+	if answered, known := probes.observe(t.Context(), target, now.Add(interval), interval, refused); answered || !known || calls != 2 {
+		t.Fatal("the opened link's answer outlived the interval")
+	}
+	// a target whose enrollment no longer stands leaves nothing
+	target.writer = NewId()
+	probes.opened(target, nil, now, interval)
+	if len(probes.entries) != 1 {
+		t.Fatalf("%d devices are held", len(probes.entries))
+	}
+}
+
 // Why a device does not answer is told once for each device and cause, and again once it has answered in between.
 func TestSshDeviceProbeTellsACauseOnce(t *testing.T) {
 	probes := &sshDeviceProbes{}
