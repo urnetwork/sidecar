@@ -429,7 +429,7 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
                                                                      // once (D-MCP-11); uses > 1 only with a
                                                                      // scope = true template (16.6)
   bytes approver_member_id = 7;
-  uint32 channel = 8;                       // device, presence, harness, auto or standing
+  uint32 channel = 8;                       // device, presence, harness, auto, standing or unlock
   bytes sshsig = 9;
   bytes evidence_sha256 = 10;               // harness: the matched hook event, which stays in the record;
                                             // device and presence: empty, a presence decision's assertion riding
@@ -437,8 +437,9 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
   bytes requester_sidecar_id = 11;          // the only sidecar that may spend it (16.6)
   AuthPin auth_pin = 12;                    // §7.9's pin the approver evaluated the request under
   uint32 version = 13;                      // 1; 2 adds selected; 3, channel 4 alone, adds auto and auto_verdict;
-                                            // 4, channel 5 alone, adds basis; a reader that does not know a version
-                                            // refuses it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10)
+                                            // 4, channel 5 alone, adds basis; 5, channel 6 alone, an approval of
+                                            // one use, adds no field; a reader that does not know a version refuses
+                                            // it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10; 16.6)
   repeated uint32 selected = 14;            // version 2's: the indexes of the events a kind-25 decision approves,
                                             // ascending, an empty list approving none (§23.9)
   bool auto = 15;                           // version 3's: the requesting sidecar's classifier decided, not a person
@@ -546,6 +547,7 @@ enum ApprovalChannel {
   APPROVAL_CHANNEL_HARNESS = 3;
   APPROVAL_CHANNEL_AUTO = 4;                // DESIGN-COMPUTE.md §27.9: decision version 3 alone
   APPROVAL_CHANNEL_STANDING = 5;            // DESIGN-COMPUTE.md §29.10: decision version 4 alone
+  APPROVAL_CHANNEL_UNLOCK = 6;              // the requesting computer's own unlock (16.6): decision version 5 alone
 }
 
 // RECORD.md section 5.4: a deposit file's one message, sealed under its object key (§11.12).

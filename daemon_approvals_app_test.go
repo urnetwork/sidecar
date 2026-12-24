@@ -4,8 +4,8 @@ package sidecar
 
 // A remote-mode app's request methods (MCP-M8-01; §16.6's host table, D-SDK-9) on the dispatcher with no socket, over
 // the approver tests' world: the list shows another sidecar's request on channel device with approve and deny and the
-// daemon's own with no decision; a confirmed decision on another's request signs it by the identity key and files it;
-// the daemon's own is refused whatever is sent; an unconfirmed call, or one from mcp or a hook, runs nothing; and params
+// daemon's own for the person to withdraw; a confirmed decision on another's request signs it by the identity key and
+// files it; an approval of the daemon's own is refused, whatever is sent; an unconfirmed call, or one from mcp or a hook, runs nothing; and params
 // the method does not take are refused.
 
 import (
@@ -78,7 +78,8 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 		}
 		switch *item.ApprovalId {
 		case own.ApprovalId():
-			if *item.SidecarId != identity.SidecarId || item.Channel != "" || len(item.Decisions) != 0 || !strings.Contains(item.Text, "agent words") {
+			if *item.SidecarId != identity.SidecarId || item.Channel != "" || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || item.Review != "" ||
+				!strings.Contains(item.Text, "agent words") {
 				t.Errorf("the daemon's own request: %+v", item)
 			}
 		case other.ApprovalId():
@@ -112,11 +113,11 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 			t.Errorf("params %+v: %+v", params, refusal)
 		}
 	}
-	for _, decision := range []string{SidecarDecisionApprove, SidecarDecisionDeny} {
-		refusal := decide(DaemonModeControl, true, &DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: decision})
-		if refusal == nil || !strings.Contains(refusal.Message, ErrSidecarApprovalNotEligible.Error()) {
-			t.Errorf("the app's %s of the daemon's own request: %+v", decision, refusal)
-		}
+	if refusal := decide(DaemonModeControl, true, &DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: SidecarDecisionApprove}); refusal == nil || !strings.Contains(refusal.Message, ErrSidecarApprovalNotEligible.Error()) {
+		t.Errorf("the app's approval of the daemon's own request: %+v", refusal)
+	}
+	if refusal := decide(DaemonModeControl, true, &DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: SidecarDecisionDeny}); refusal != nil || len(world.log.cancels) != 1 {
+		t.Errorf("the app withdrew the daemon's own request: %+v, %d cancels", refusal, len(world.log.cancels))
 	}
 	if world.decisionCount() != 0 {
 		t.Fatalf("%d decisions filed", world.decisionCount())

@@ -241,8 +241,9 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	}
 }
 
-// §23.9's selected at version 2, §27.9's automatic decision at version 3 and §29.10's standing basis at version 4.
-func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
+// §23.9's selected at version 2, §27.9's automatic decision at version 3 and §29.10's standing basis at version 4;
+// version 5, a computer's own unlock (DESIGN.md §16.6), adds a channel and no field.
+func TestApprovalDecisionVersions2Through5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "ApprovalDecision", 1, protowire.MaxValidNumber, []string{
 		"1 approval_id bytes", "2 request_sha256 bytes", "3 payload_sha256 bytes", "4 decision uint32", "5 uses uint32",
 		"6 not_after_millis int64", "7 approver_member_id bytes", "8 channel uint32", "9 sshsig bytes",
@@ -253,7 +254,7 @@ func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
 		t.Error("ApprovalDecision reserves a number")
 	}
 	if ApprovalChannel_name[4] != "APPROVAL_CHANNEL_AUTO" || ApprovalChannel_name[5] != "APPROVAL_CHANNEL_STANDING" ||
-		len(ApprovalChannel_name) != 6 {
+		ApprovalChannel_name[6] != "APPROVAL_CHANNEL_UNLOCK" || len(ApprovalChannel_name) != 7 {
 		t.Errorf("ApprovalChannel holds %v", ApprovalChannel_name)
 	}
 	testComputeMessageFields(t, testRecordProtoPath, "StandingBasis", 1, protowire.MaxValidNumber, []string{

@@ -188,6 +188,40 @@ func TestDeviceLinkNamesTheDevice(t *testing.T) {
 	}
 }
 
+// A request's prompt names what it does, which agent asks and its code. The words around the agent's name are the
+// program's own, and a request with no words or a code that is none asks nobody.
+func TestRequestNamesTheActAndWhoAsks(t *testing.T) {
+	const act = "send mail to dana@example.com and 2 more"
+	long := strings.Repeat("a", actMaxCount)
+	for _, named := range []struct{ purpose, act, detail, action, shownAct, asker, code string }{
+		{"approve", act, "7F3KQM lead", "network.ur.unlock.approve", act, `for the agent "lead" on this computer`, "7F3KQM"},
+		{"approve", act, "7F3KQM ", "network.ur.unlock.approve", act, "asked for on this computer", "7F3KQM"},
+		{"approve", act, "7F3KQM", "network.ur.unlock.approve", act, "asked for on this computer", "7F3KQM"},
+		{"approve_outside", act, "7F3KQM my lead", "network.ur.unlock.approve-outside", act, `for the agent "my lead" on this computer`, "7F3KQM"},
+		{"mail_receive", "receive mail sent to addresses at acme.example", "7F3KQM lead", "network.ur.unlock.mail-receive", "receive mail sent to addresses at acme.example", `for the agent "lead" on this computer`, "7F3KQM"},
+		{"approve", "send mail\nto <b>$(login)\u202e", `7F3KQM lead" on your phone. "`, "network.ur.unlock.approve", "send mail?to ?b??(login)?", `for the agent "lead? on your phone. ?" on this computer`, "7F3KQM"},
+		{"approve", long + "b", "7F3KQM lead", "network.ur.unlock.approve", long + "…", `for the agent "lead" on this computer`, "7F3KQM"},
+	} {
+		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
+		answer, _ := self.Ask(named.purpose, named.act, named.detail, ":1.9")
+		if answer != answerYes || len(*checks) != 2 || (*checks)[1].action != named.action || len((*checks)[1].details) != 3 ||
+			(*checks)[1].details["act"] != named.shownAct || (*checks)[1].details["asker"] != named.asker || (*checks)[1].details["code"] != named.code {
+			t.Errorf("%q, %q: %q, %+v", named.act, named.detail, answer, *checks)
+		}
+	}
+	for _, refused := range [][2]string{
+		{act, ""}, {act, " lead"}, {act, "7F3KQ lead"}, {act, "7F3KQMM lead"}, {act, "7f3kqm lead"}, {act, "7F3K-M lead"}, {act, "lead 7F3KQM"},
+		{act, "7F3KQ\u0661 lead"}, {"", "7F3KQM lead"}, {" \t", "7F3KQM lead"},
+	} {
+		for purpose := range requestPurposes {
+			self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
+			if answer, _ := self.Ask(purpose, refused[0], refused[1], ":1.9"); answer != answerFailed || len(*checks) != 0 {
+				t.Errorf("%s of %q: %q after %d checks", purpose, refused, answer, len(*checks))
+			}
+		}
+	}
+}
+
 // The files the packages install name what the program does, and no action keeps an answer for a later ask.
 func TestPackagedFilesNameTheProgram(t *testing.T) {
 	read := func(name string) string {
@@ -204,8 +238,11 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 		}
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
-		strings.Count(policy, "$(login). ") != len(actions)-1 || strings.Count(policy, "$(device). ") != 1 ||
-		strings.Count(policy, " Unlock only if you asked for this just now.</message>") != len(actions) || strings.Count(policy, "<allow_") != 3*len(actions) {
+		strings.Count(policy, "$(login). ") != len(actions)-1-len(requestPurposes) || strings.Count(policy, "$(device). ") != 1 ||
+		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
+		strings.Count(policy, " Unlock only if you asked for this just now.</message>") != len(actions)-len(requestPurposes) ||
+		strings.Count(policy, " Unlock only if you have read this request in the app or with \"ur approve\".</message>") != len(requestPurposes) ||
+		strings.Count(policy, "<allow_") != 3*len(actions) {
 		t.Error("an action asks for something else than the person's own password, or does not name what for")
 	}
 	if bus := read("network.ur.Unlock1.conf"); strings.Count(bus, "<allow ") != 2 || !strings.Contains(bus, `<allow own="`+unlockName+`"/>`) ||

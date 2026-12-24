@@ -293,7 +293,9 @@ message AclRows {
   repeated uint32 evidence_default = 10;  // the document's effective evidenceDefault, compiled at each base
                                           // as each AclRequestRule's evidence is: the ApprovalDecision.channel
                                           // values accepted for an action no requests rule names; default
-                                          // all three (owner decision 342)
+                                          // device, presence and harness (owner decision 342), which admits
+                                          // unlock too: a list without unlock is told from no list on devices
+                                          // alone (§16.6; owner decision 1151)
   AclComputeRows compute_rows = 11;       // DESIGN-COMPUTE.md §16.4's compute block as the broker enforces it,
                                           // once the network's compute_policy feature is on (§7.9); unset, the
                                           // broker applies DESIGN-COMPUTE.md §16.5's defaults (owner decision 750)

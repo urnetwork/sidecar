@@ -35,6 +35,7 @@ func TestDaemonServesTheAppRequestMethods(t *testing.T) {
 	}{
 		{name: sidecar.DaemonMethodApprovalsAppRequests, confirm: false},
 		{name: sidecar.DaemonMethodApprovalsAppRequest, confirm: true},
+		{name: sidecar.DaemonMethodApprovalsUnlock, confirm: true},
 	} {
 		index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == want.name })
 		if index < 0 {

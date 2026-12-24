@@ -81,8 +81,11 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 		return urUnlockRefusal(sidecar.PersonUnlockNotInstalled, fmt.Errorf("user %d holds the helper's name", user))
 	}
 	name, detail := prompt.Site, prompt.Account
-	if prompt.Purpose == sidecar.PersonUnlockDeviceLink {
+	switch prompt.Purpose {
+	case sidecar.PersonUnlockDeviceLink:
 		name, detail = prompt.Device, prompt.DeviceShortId
+	case sidecar.PersonUnlockApprove, sidecar.PersonUnlockApproveOutside, sidecar.PersonUnlockMailReceive:
+		name, detail = prompt.Act, prompt.Code+" "+prompt.Agent
 	}
 	answer, err := bus.ask(ctx, connection, string(prompt.Purpose), name, detail)
 	switch {

@@ -655,10 +655,13 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 			return false, err
 		}
 		if request.Request.GetVersion() == approvalRequestVersion3 {
-			switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
-			case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-			default:
+			if !approvalPersonChannel(protocol.ApprovalChannel(decision.Decision.GetChannel())) {
 				return false, fmt.Errorf("%w: completion requires a person's decision", ErrApprovalRefused)
+			}
+		}
+		if approvalChannelUnlock(decision) {
+			if err := approvalUnlockTakes(request.Action, self.args.SidecarId); err != nil {
+				return false, fmt.Errorf("%w: %w", ErrApprovalRefused, err)
 			}
 		}
 		if SidecarActionKind(request.Action.Action.GetKind()) == SidecarActionDeliveryReview && !deliveryReviewPerson(decision) {
@@ -707,10 +710,10 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 // That a decision is its channel's at P, as spendable's signer steps judge it: verified under the keys the channel
 // names, the identity key of its signer on every channel and, for presence, the countersignature beside it of a key
 // registered to the approver (D-MCP-43), and that signer the channel's (a device: an approval-capable device of the
-// approver other than the spender; harness: the spender itself, an approval-capable device of the approver; presence:
-// an approval-capable device of the approver, the spender included), so an approver's decision is never crowded out by
-// one its signer could not give. No signCount is compared (§16.6's countersign row). Nil, or the *SpendRefusal of the
-// step that failed.
+// approver other than the spender; harness: the spender itself, an approval-capable device of the approver; unlock:
+// the same; presence: an approval-capable device of the approver, the spender included), so an approver's decision is
+// never crowded out by one its signer could not give. No signCount is compared (§16.6's countersign row). Nil, or the
+// *SpendRefusal of the step that failed.
 func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState, spender Id) error {
 	approver := recordIdOf(decision.Decision.GetApproverMemberId())
 	channel := protocol.ApprovalChannel(decision.Decision.GetChannel())
@@ -730,6 +733,8 @@ func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState,
 		return spendRefuse(SpendRefusalSigner, errors.New("a device decision the requester signed itself"))
 	case channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS && signerId != spender:
 		return spendRefuse(SpendRefusalSigner, errors.New("a harness decision another sidecar signed"))
+	case channel == ApprovalChannelUnlock && signerId != spender:
+		return spendRefuse(SpendRefusalSigner, errors.New("an unlock's decision another sidecar signed"))
 	case !states.ApprovalCapable(signerId, approver):
 		return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s is no approval-capable device of member %s", signerId, approver))
 	}

@@ -2,7 +2,7 @@
 
 // MCP-M8-01: §16.6's host table for apps on the approver tests' world (record_approval_decide_test.go): an app in local
 // mode signs others' requests by device and its own by presence; a remote-mode desktop app signs other sidecars' by
-// device and lists its daemon's own with no decision, refusing it whatever check it is given (D-SDK-9); an app host
+// device and approves its daemon's own on no word of the app's, whatever check it is given (D-SDK-9); an app host
 // lists a template with deny alone; a page Worker, a quick burner and a tagged sidecar list and sign nothing on any
 // host; an installed approver log stands in for the record's. Then the phone's approval part on a fake leaser: it
 // leases each approval log, raises approval_pending once for each request newly waiting, renews a lease at its age and
@@ -51,9 +51,10 @@ func TestApprovalHostChannelTable(t *testing.T) {
 	}
 }
 
-// A desktop app in remote mode signs other sidecars' requests by device after the app's confirmation, and lists its
-// daemon's own request with no decision, refusing it with or without a presence check, nothing filed (D-SDK-9); the
-// same request on the daemon's own host takes presence.
+// A desktop app in remote mode signs other sidecars' requests by device after the app's confirmation. Its daemon's own
+// request it approves on no word of the app's, with or without a presence check (D-SDK-9): here no policy is read, so no
+// unlock approves it either (record_approval_unlock_test.go has that), and the app can only withdraw it. The same
+// request on the daemon's own host takes presence.
 func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 	world := newTestApproverWorld(t)
 	identity := world.sidecar.currentIdentity()
@@ -70,7 +71,7 @@ func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 	for _, item := range items {
 		switch item.ApprovalId {
 		case own.ApprovalId():
-			if item.Render == nil || item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED || len(item.Decisions) != 0 {
+			if item.Render == nil || item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || item.Review != "" {
 				t.Errorf("the daemon's own request on the app: %+v", item)
 			}
 		case other.ApprovalId():
@@ -92,11 +93,11 @@ func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 			t.Errorf("the app decided its daemon's own request: %v", err)
 		}
 	}
-	if err := remote.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalRemoteOwnRequest) {
-		t.Errorf("the app denied its daemon's own request: %v", err)
+	if err := remote.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+		t.Errorf("the app withdrew its daemon's own request: %v", err)
 	}
-	if world.decisionCount() != 0 || len(seen) != 0 {
-		t.Fatalf("%d decisions filed, presence asked over %d bytes", world.decisionCount(), len(seen))
+	if world.decisionCount() != 0 || len(world.log.cancels) != 1 || len(seen) != 0 {
+		t.Fatalf("%d decisions and %d cancels filed, presence asked over %d bytes", world.decisionCount(), len(world.log.cancels), len(seen))
 	}
 	// an unconfirmed call signs nothing on the app's path either
 	if err := remote.Decide(t.Context(), other.ApprovalId(), approve, SidecarActUnconfirmed, nil); !errors.Is(err, ErrSidecarActMode) {
