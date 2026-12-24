@@ -157,6 +157,9 @@ func (self *ConfigState) HeadSettings() (settings *protocol.ServiceSettings, kno
 
 // Whether the network's self_admit is on (owner decision 112): unset or on. Every verifier knows it from rows.
 func (self *ConfigState) SelfAdmit() bool {
+	if unrecorded := self.asksUnrecorded(); unrecorded != nil {
+		return unrecorded.lets(func(base *ConfigState) bool { return base.SelfAdmit() })
+	}
 	return self.Settings().GetSelfAdmit() != uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)
 }
 
@@ -225,7 +228,7 @@ func (self *ConfigState) TeamSettings() *ConfigTeamSettings {
 
 // Whether the state names a team record or a team directory, live, deleted or shredded (ConfigTeamSettings.Team).
 func (self *ConfigState) teamNetwork() bool {
-	acl, err := self.Acl()
+	acl, err := self.aclOf(nil)
 	if err != nil {
 		return false
 	}

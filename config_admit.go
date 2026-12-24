@@ -305,18 +305,13 @@ func configCheckMemberRevoke(state *ConfigState, statement *configStatement) err
 // parked or expired, its member still a member where it is a member device, and neither suspended nor read_only. The
 // caller has established that the MemberRevoke's member is outside the AdminSet.
 func configScimSignerSigns(state *ConfigState, signers []ConfigSigner, timeMs int64) bool {
-	scimSigner, ok := state.ScimSigner()
-	if !ok {
-		return false
-	}
-	for _, signer := range signers {
-		if signer.Kind != ConfigSignerSidecar || signer.SidecarId != scimSigner {
-			continue
+	return slices.ContainsFunc(signers, func(signer ConfigSigner) bool {
+		if signer.Kind != ConfigSignerSidecar {
+			return false
 		}
-		row, standing := state.standingSidecar(scimSigner, timeMs)
-		return standing && !configRowReadOnly(row) && !state.Suspended(scimSigner)
-	}
-	return false
+		row, standing := state.standingSidecar(signer.SidecarId, timeMs)
+		return standing && !configRowReadOnly(row) && !state.Suspended(signer.SidecarId) && state.isScimSigner(signer.SidecarId)
+	})
 }
 
 // A MemberRevoke's effect: the member's row goes, and each of its untagged devices is revoked at this position, its
@@ -428,7 +423,7 @@ func (self *ConfigState) admitSigners(signers []ConfigSigner, admission *configA
 		return signerId != admission.sidecarId
 	}
 	if admission.tagged {
-		acl, err := self.Acl()
+		acl, err := self.aclOf(signers)
 		if err != nil {
 			return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigRule, err)
 		}
@@ -437,7 +432,7 @@ func (self *ConfigState) admitSigners(signers []ConfigSigner, admission *configA
 				return false
 			}
 			for _, tagId := range admission.tagIds {
-				if !acl.CanApplyTag(signerId, tagId) {
+				if !self.canApplyTag(acl, signerId, tagId) {
 					return false
 				}
 			}
@@ -469,7 +464,7 @@ func (self *ConfigState) admitSigners(signers []ConfigSigner, admission *configA
 	}); ok {
 		return signer, nil
 	}
-	acl, err := self.Acl()
+	acl, err := self.aclOf(signers)
 	if err != nil {
 		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
@@ -606,7 +601,7 @@ func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission
 		return false
 	}
 	memberId, _ := configRowMember(row)
-	acl, err := self.Acl()
+	acl, err := self.aclOf(nil)
 	if err != nil || self.members[memberId] == nil || acl.Suspended(id) || acl.Suspended(memberId) || acl.Suspended(admission.memberId) {
 		return false
 	}
@@ -728,7 +723,7 @@ func (self *ConfigState) implicitTagAdmitSigner(statement *configStatement, admi
 	if self.RequireAuthFeature(AuthFeatureImplicitTagOwners, statement.n) != nil {
 		return ConfigSigner{}, false
 	}
-	rows := self.aclRows
+	rows := self.policyRows()
 	if rows == nil || rows.GetHasDocument() || !admission.tagged || len(admission.tagIds) == 0 ||
 		len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar {
 		return ConfigSigner{}, false
@@ -742,7 +737,7 @@ func (self *ConfigState) implicitTagAdmitSigner(statement *configStatement, admi
 			return ConfigSigner{}, false
 		}
 	}
-	acl, err := self.Acl()
+	acl, err := self.aclOf(statement.signers)
 	if err != nil {
 		return ConfigSigner{}, false
 	}
@@ -962,7 +957,7 @@ func (self *ConfigState) revokeSigners(signers []ConfigSigner, admission *config
 	}); ok {
 		return nil
 	}
-	acl, err := self.Acl()
+	acl, err := self.aclOf(signers)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
@@ -972,7 +967,7 @@ func (self *ConfigState) revokeSigners(signers []ConfigSigner, admission *config
 		}
 		if admission.tagged {
 			for _, tagId := range admission.tagIds {
-				if !acl.CanApplyTag(signerId, tagId) {
+				if !self.canApplyTag(acl, signerId, tagId) {
 					return false
 				}
 			}

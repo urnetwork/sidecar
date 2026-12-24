@@ -286,6 +286,46 @@ func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	}
 }
 
+// What this device took from a saved version alone stands under that version in the change audit, with the device and the
+// person it is about, and ur doctor points there.
+func TestAclLogAndDoctorNameWhatAVersionDecided(t *testing.T) {
+	signerId, sidecarId, memberId, baseSignerId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	target := &testUrAclTarget{logEntry: []sidecar.AclLogEntry{{ConfigVersion: 3, N: 17}, {ConfigVersion: 5, N: 42, Decided: []*sidecar.ConfigBaseDecided{
+		{SignedType: uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE), N: 21, SignerId: &signerId, SidecarId: &sidecarId, MemberId: &memberId, BaseN: 42, BaseSignerId: baseSignerId},
+		{SignedType: uint32(bridge.SignedType_SIGNED_MEMBER_REVOKE), N: 22, MemberId: &memberId, BaseN: 42, BaseSignerId: baseSignerId},
+		{SignedType: uint32(bridge.SignedType_SIGNED_SIDECAR_ADMIT), N: 23, SignerId: &signerId, SidecarId: &sidecarId, MemberId: &memberId, Took: true, BaseN: 42, BaseSignerId: baseSignerId},
+	}}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "acl", "log"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	version := "; this version, signed by " + baseSignerId.String() + ", "
+	_, after, _ := strings.Cut(stdout.String(), "config version 5")
+	for _, want := range []string{
+		"removing device " + sidecarId.String() + " of person " + memberId.String() + ", signed by " + signerId.String() + " at 21" + version + "says it did not take effect\n",
+		"removing person " + memberId.String() + ", signed by a recovery key at 22" + version + "says it did not take effect\n",
+		"letting in device " + sidecarId.String() + " of person " + memberId.String() + ", signed by " + signerId.String() + " at 23" + version + "counts it, ",
+	} {
+		if !strings.Contains(after, want) {
+			t.Errorf("no %q in\n%s", want, stdout)
+		}
+	}
+	doctor := &urDoctor{cli: cli}
+	notes := func() bool {
+		return slices.ContainsFunc(doctor.identity(t.Context()), func(finding urDoctorFinding) bool {
+			return finding.note && strings.Contains(finding.message, "ur acl log")
+		})
+	}
+	if !notes() {
+		t.Error("ur doctor says nothing of it")
+	}
+	target.logEntry[1].Decided = nil
+	if notes() {
+		t.Error("ur doctor points at an audit with nothing in it")
+	}
+}
+
 // A target that files ur evs lock's RepoVersioning as a test records it.
 type testUrEvsLockTarget struct {
 	testUrDaemonTarget

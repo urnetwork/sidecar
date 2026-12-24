@@ -221,6 +221,19 @@ func (self *SigningKeyStore) forget(keyHash [bridge.SigningKeyHashSize]byte) {
 	self.order = slices.DeleteFunc(self.order, func(held [bridge.SigningKeyHashSize]byte) bool { return held == keyHash })
 }
 
+// Takes every key out of memory that keep does not hold: for a store of a replay's own, whose keys no disk keeps.
+func (self *SigningKeyStore) retain(keep map[[bridge.SigningKeyHashSize]byte]bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.order = slices.DeleteFunc(self.order, func(held [bridge.SigningKeyHashSize]byte) bool {
+		if keep[held] {
+			return false
+		}
+		delete(self.memory, held)
+		return true
+	})
+}
+
 // Puts publicKey in memory, the oldest going past MemoryKeyCount. False when memory held it already.
 func (self *SigningKeyStore) remember(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte) bool {
 	self.stateLock.Lock()

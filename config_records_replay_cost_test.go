@@ -1,0 +1,143 @@
+// What a first start costs: the replay of a long log's records (config_records_replay.go), its time and its heap.
+
+package sidecar
+
+import (
+	"fmt"
+	"runtime"
+	"runtime/debug"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A log of count entries over standing devices: people's own devices let in short-lived ones, ticks take them away, an
+// admin's device removes one now and then, and a base folds every 500 entries and at the end. Whoever signs is known.
+func newTestConfigLongLog(t testing.TB, count int, standing int) *testConfigNet {
+	net := newTestConfigNet(t)
+	push := func(entryBytes []byte) {
+		if verdict := net.push(entryBytes); !verdict.Accepted() {
+			t.Fatalf("entry %d: %v", verdict.Pin.GetVersion(), verdict.Refusal)
+		}
+		// only the newest state folds
+		delete(net.statesAt, net.n-1)
+		delete(net.verdicts, net.n-600)
+	}
+	configVersion := uint64(1)
+	fold := func() {
+		configVersion += 1
+		push(net.makeBase(net.owner, net.log.State().Rows(), net.n, configVersion, net.log.State().threshold))
+	}
+	statement := func(signer testConfigDevice, signedType bridge.SignedType, body proto.Message) {
+		push(net.makeEntry(bridge.AuthEntryKindStatement, net.sign(signer, signedType, body)))
+	}
+	members := []testConfigDevice{}
+	for i := range 20 {
+		_, first := net.consentedMember(fmt.Sprintf("long log member %d", i))
+		members = append(members, first)
+	}
+	for i := len(members); i < standing; i += 1 {
+		device := net.device(fmt.Sprintf("long log device %d", i), members[i%len(members)].memberId)
+		statement(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, 0))
+		if net.n%500 == 499 {
+			fold()
+		}
+	}
+	for i := 0; int(net.n) < count-1; i += 1 {
+		if net.n%500 == 499 {
+			fold()
+			continue
+		}
+		owner := members[i%len(members)]
+		device := net.device(fmt.Sprintf("long log worker %d", i), owner.memberId)
+		statement(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, true, net.timeMs+60*60*1000, 0))
+		if i%8 == 0 {
+			statement(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		} else {
+			push(net.makeEntry(bridge.AuthEntryKindTick, testConfigMarshal(t, &bridge.ApiTick{ReapedSidecarIds: [][]byte{device.sidecarId.Bytes()}})))
+		}
+	}
+	fold()
+	return net
+}
+
+// The replay's time, the most heap it had beside what a start at the newest base holds anyway, and the most of it that
+// stayed after a collection. The start takes the log as api cuts it, and the head's records alone reach to the Genesis.
+func BenchmarkConfigRecordsReplay(b *testing.B) {
+	for _, size := range []struct{ records, standing int }{{1_000, 200}, {10_000, 200}, {10_000, 2_000}, {100_000, 200}} {
+		var net *testConfigNet
+		for _, small := range []bool{false, true} {
+			b.Run(fmt.Sprintf("%d records, %d devices, small %t", size.records, size.standing, small), func(b *testing.B) {
+				if testing.Short() && 10_000 < size.records {
+					b.Skip("long")
+				}
+				if net == nil {
+					net = newTestConfigLongLog(b, size.records, size.standing)
+				}
+				held := net.entries[net.log.State().RetentionPoint()-1:]
+				if small {
+					before := runtime.MemStats{}
+					runtime.GC()
+					runtime.ReadMemStats(&before)
+					// a slow phone's app: one thread, and 32 MiB beside the log
+					defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+					defer debug.SetMemoryLimit(debug.SetMemoryLimit(int64(before.Sys-before.HeapReleased) + 32<<20))
+				}
+				starts := func(every uint64, collect bool) uint64 {
+					first, most := uint64(0), uint64(0)
+					source := net.recordsSource()
+					source.progress = func(done uint64, total uint64) {
+						if done%every != 0 && done != configRecordsReplayStep {
+							return
+						}
+						b.StopTimer()
+						defer b.StartTimer()
+						if collect || done == configRecordsReplayStep {
+							runtime.GC()
+						}
+						during := runtime.MemStats{}
+						runtime.ReadMemStats(&during)
+						if done == configRecordsReplayStep {
+							first = during.HeapAlloc
+						}
+						most = max(most, during.HeapAlloc-min(during.HeapAlloc, first))
+					}
+					if _, err := net.startsAt(source, held); err != nil {
+						b.Fatal(err)
+					}
+					return most
+				}
+				peak := uint64(0)
+				b.ResetTimer()
+				for range b.N {
+					peak = max(peak, starts(configRecordsReplayStep, false))
+				}
+				b.StopTimer()
+				b.ReportMetric(float64(b.Elapsed().Microseconds())/float64(b.N)/float64(size.records), "µs/record")
+				b.ReportMetric(float64(peak)/(1<<20), "peak-MiB")
+				live := starts(8*configRecordsReplayStep, true)
+				b.StopTimer()
+				b.ReportMetric(float64(live)/(1<<20), "live-MiB")
+			})
+		}
+	}
+}
+
+// One signature of an entry checked, the least a record that carries one costs.
+func BenchmarkConfigRecordsSignature(b *testing.B) {
+	net := newTestConfigNet(b)
+	member, _ := net.consentedMember("signature cost")
+	signedType := bridge.SignedType_SIGNED_SIDECAR_ADMIT
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(net.sign(net.owner, signedType, net.admission(net.device("signature cost second", member), nil, false, 0, 0)), signed); err != nil {
+		b.Fatal(err)
+	}
+	purpose, _ := ConfigStatementPurpose(signedType)
+	for b.Loop() {
+		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, net.owner.publicKey()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

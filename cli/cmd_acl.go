@@ -251,6 +251,8 @@ type urAclLogEntry struct {
 	Signer        string `json:"signer"`
 	// The records of heads pushed before it that this device's writer left out.
 	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
+	// The statements this device took from the base's rows, where they don't agree with the log.
+	Decided []*sidecar.ConfigBaseDecided `json:"decided,omitempty"`
 }
 
 type urAclLogReply struct {
@@ -334,7 +336,7 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				reply := &urAclLogReply{Entries: []*urAclLogEntry{}}
 				for _, entry := range entries {
-					reply.Entries = append(reply.Entries, &urAclLogEntry{ConfigVersion: entry.ConfigVersion, N: entry.N, TimeMs: entry.TimeMs, Signer: entry.SignerSidecarId.String(), LeftOut: entry.LeftOut})
+					reply.Entries = append(reply.Entries, &urAclLogEntry{ConfigVersion: entry.ConfigVersion, N: entry.N, TimeMs: entry.TimeMs, Signer: entry.SignerSidecarId.String(), LeftOut: entry.LeftOut, Decided: entry.Decided})
 				}
 				return reply, nil
 			},
@@ -642,6 +644,48 @@ func runUrAclLog(ctx context.Context, cli *urCli) error {
 				cli.printf("  %s\n", urConfigLeftOutLine(record))
 			}
 		}
+		for _, decided := range entry.Decided {
+			if decided != nil {
+				cli.printf("  %s\n", urConfigDecidedLine(decided))
+			}
+		}
 	}
 	return nil
+}
+
+// One statement whose outcome this device has from the saved version alone, as ur prints it.
+func urConfigDecidedLine(decided *sidecar.ConfigBaseDecided) string {
+	what := urConfigDecidedWhat(bridge.SignedType(decided.SignedType))
+	switch {
+	case decided.SidecarId != nil && decided.MemberId != nil:
+		what += " " + decided.SidecarId.String() + " of person " + decided.MemberId.String()
+	case decided.SidecarId != nil:
+		what += " " + decided.SidecarId.String()
+	case decided.MemberId != nil:
+		what += " " + decided.MemberId.String()
+	}
+	signer := "a recovery key"
+	if decided.SignerId != nil {
+		signer = decided.SignerId.String()
+	}
+	outcome := "says it did not take effect"
+	if decided.Took {
+		outcome = "counts it, which the settings and the policy it names don't allow"
+	}
+	return fmt.Sprintf("to check: %s, signed by %s at %d; this version, signed by %s, %s", what, signer, decided.N, decided.BaseSignerId, outcome)
+}
+
+// The act a statement of signedType is, before the id it names.
+func urConfigDecidedWhat(signedType bridge.SignedType) string {
+	switch signedType {
+	case bridge.SignedType_SIGNED_SIDECAR_ADMIT:
+		return "letting in device"
+	case bridge.SignedType_SIGNED_ADMISSION_CONFIRM:
+		return "confirming device"
+	case bridge.SignedType_SIGNED_SIDECAR_REVOKE:
+		return "removing device"
+	case bridge.SignedType_SIGNED_MEMBER_REVOKE:
+		return "removing person"
+	}
+	return strings.ToLower(strings.TrimPrefix(signedType.String(), "SIGNED_"))
 }

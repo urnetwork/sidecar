@@ -187,13 +187,14 @@ func TestNoStartBeginsPastARefusedBase(t *testing.T) {
 	world.projection.retainedFrom = refusedAt + 1
 	world.projection.stateLock.Unlock()
 
-	// the control: a device that refused nothing starts there and believes the forged roles
+	// a device that refused nothing finds no such roles in the records of that base's head, and names who signed it
 	fresh := world.store
 	world.store = newTestConfigClientStore()
 	stranger := world.client(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
-	if err := stranger.CatchUp(ctx); err != nil || stranger.State().Member(world.itAdmin.memberId).GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
+	err = stranger.CatchUp(ctx)
+	if refused := testConfigRefusedStart(err); refused == nil || refused.BaseSignerId == nil || *refused.BaseSignerId != world.itAdmin.sidecarId || stranger.State() != nil {
 		t.Fatalf("a new device at the later base: %v", err)
 	}
 	stranger.Close()

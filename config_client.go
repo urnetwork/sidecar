@@ -319,6 +319,8 @@ type ConfigClient struct {
 	starting atomic.Pointer[ConfigLog]
 	// a joining device's rows-only log (the file header's rows-only pass), nil outside one and once a base is confirmed
 	unconfirmed atomic.Pointer[ConfigLog]
+	// how far a start's replay of the head's records has come, nil outside one (StartProgress)
+	startProgress atomic.Pointer[ConfigStartProgress]
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -352,6 +354,8 @@ type ConfigClient struct {
 	heldVetoes [][]byte
 	// the records this device's writer left out of the heads it pushed (config_records_in_force.go), oldest first
 	leftOut []*ConfigLeftOutRecord
+	// what this client's starts took from a base's rows (config_records_evidence.go), oldest first
+	decided []*ConfigBaseDecided
 	// where a reader that started at a base began, which entry callbacks fire after
 	startBase uint64
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
@@ -399,7 +403,10 @@ func (self *ConfigClient) ConfirmedWriter() *ConfigWriter {
 
 // A config head this device verified at a base.
 type configVerifiedHead struct {
-	configVersion   uint64
+	configVersion uint64
+	// the base it was checked at (ConfigHeadCheck.baseChain): it stands for a start at that base alone, whose rows were
+	// held to the head's records
+	baseChain       [sha256.Size]byte
 	settings        *protocol.ServiceSettings
 	recoveryBodies  map[Id]*configRecoveryBody
 	recoveryKnown   bool
@@ -1313,6 +1320,13 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 		self.starting.Store(started)
 		defer self.starting.Store(nil)
 	}
+	if refused := self.refusedBase.Load(); refused != nil && refused.N < first {
+		// the log begins past the base this device refused, so it can't show another entry there
+		fork := refused.fork()
+		self.onApplyError(started, fork)
+		self.startFork.CompareAndSwap(nil, fork)
+		return nil, nil, fork
+	}
 	atBase := first != 1
 	if atBase && log != nil {
 		// fell behind api's retention point: the old pin is the floor, and the restart's anchor links it
@@ -1736,7 +1750,7 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 		return nil, fmt.Errorf("%w: a config_head_sha256 of %d bytes", ErrConfigHeadMismatch, len(headSha256))
 	}
 	if check.Previous == nil {
-		if verified := self.client.verifiedHead(headSha256, check.Header.GetConfigVersion()); verified != nil {
+		if verified := self.client.verifiedHead(headSha256, check.Header.GetConfigVersion(), check.baseChain); verified != nil {
 			needsRecovery := false
 			if !verified.recoveryKnown {
 				rows := check.anchorRows
@@ -1767,6 +1781,10 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	if err != nil {
 		return nil, err
 	}
+	if check.records != nil {
+		check.records.ctx, check.records.progress = self.ctx, self.client.noteStartProgress
+		defer self.client.startProgress.Store(nil)
+	}
 	facts, err := checkConfigBase(head, check, check.CompileRows)
 	if errors.Is(err, ErrConfigCompileUnavailable) {
 		// no acl compile is registered (C-05): this reader cannot judge the base, which withholds it, never a fork
@@ -1775,28 +1793,47 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	if err != nil {
 		return nil, err
 	}
-	self.client.rememberHead(headSha256, check.Header.GetConfigVersion(), facts, true)
+	self.client.rememberHead(headSha256, check.Header.GetConfigVersion(), check.baseChain, facts, true)
+	self.client.keepDecided(facts.decided)
 	self.client.localHead.Store(&configClientLocalHead{version: check.Header.GetConfigVersion(), chain: [sha256.Size]byte(headSha256), head: head})
 	return facts, nil
 }
 
-// A head this device verified at configVersion, nil for none.
-func (self *ConfigClient) verifiedHead(headSha256 []byte, configVersion uint64) *configVerifiedHead {
+// How far a start's replay of the head's records has come, for a page that shows it.
+type ConfigStartProgress struct {
+	// The entries applied so far, and how many there are.
+	Done  uint64
+	Total uint64
+}
+
+func (self *ConfigClient) noteStartProgress(done uint64, total uint64) {
+	self.startProgress.Store(&ConfigStartProgress{Done: done, Total: total})
+}
+
+// The replay under way, nil for none: a start at a base this device hasn't checked before applies every entry of the
+// network's log (config_records_replay.go), which takes a while for a long one.
+func (self *ConfigClient) StartProgress() *ConfigStartProgress {
+	return self.startProgress.Load()
+}
+
+// A head this device verified at configVersion, for a base with the digest baseChain; nil for none.
+func (self *ConfigClient) verifiedHead(headSha256 []byte, configVersion uint64, baseChain [sha256.Size]byte) *configVerifiedHead {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	verified := self.verifiedHeads[[sha256.Size]byte(headSha256)]
-	if verified == nil || verified.configVersion != configVersion {
+	if verified == nil || verified.configVersion != configVersion || verified.baseChain != baseChain {
 		return nil
 	}
 	return verified
 }
 
 // Remembers a head this device verified, keeping only those its current and previous bases name once more land.
-func (self *ConfigClient) rememberHead(headSha256 []byte, configVersion uint64, facts *ConfigHeadFacts, recoveryKnown bool) {
+func (self *ConfigClient) rememberHead(headSha256 []byte, configVersion uint64, baseChain [sha256.Size]byte, facts *ConfigHeadFacts, recoveryKnown bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.verifiedHeads[[sha256.Size]byte(headSha256)] = &configVerifiedHead{
 		configVersion:               configVersion,
+		baseChain:                   baseChain,
 		settings:                    facts.Settings,
 		versioningRules:             facts.VersioningRules,
 		recoveryBodies:              facts.recoveryBodies,

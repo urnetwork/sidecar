@@ -783,6 +783,10 @@ type AclLogEntry struct {
 	// The records of heads pushed since the entry before that this device's writer left out, their signers not ones who
 	// may sign them (config_records_in_force.go); nil for none, and on every other device. Sidecar.AclLog's alone.
 	LeftOut []*ConfigLeftOutRecord
+	// The statements this device could judge by the base's rows alone, where they don't agree with the log it replayed
+	// (config_records_evidence.go); nil for none, and on every device that followed the log past them. Sidecar.AclLog's
+	// alone.
+	Decided []*ConfigBaseDecided
 }
 
 // The heads the state's log keeps the bases of, oldest first: the change audit over the log's retained window.
@@ -1007,6 +1011,18 @@ func (self *Sidecar) AclLog() ([]AclLogEntry, error) {
 			})
 			if named || 0 < i && i < len(entries) {
 				entries[i].LeftOut = append(entries[i].LeftOut, record)
+			}
+		}
+		for _, decided := range authority.client.BaseDecided() {
+			// the base's own entry, or the one before it that first named the same head
+			i, named := slices.BinarySearchFunc(entries, decided.BaseN, func(entry AclLogEntry, n uint64) int {
+				return cmp.Compare(entry.N, n)
+			})
+			if !named && 0 < i {
+				i -= 1
+			}
+			if i < len(entries) {
+				entries[i].Decided = append(entries[i].Decided, decided)
 			}
 		}
 	}

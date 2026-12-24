@@ -268,6 +268,10 @@ type ConfigState struct {
 	// the keys rows name by hash (ConfigLogSettings.SigningKeys), shared by every state of the log; nil for none,
 	// where every look-up fails closed
 	signingKeys *SigningKeyStore
+
+	// Set in a replay of a head's records alone, which hold neither the settings nor the policy at their positions
+	// (config_unrecorded.go). Nil for every other state.
+	unrecorded *configUnrecorded
 }
 
 // The network the log is of.
@@ -945,6 +949,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		basePins:            state.basePins,
 		history:             state.history,
 		signingKeys:         state.signingKeys,
+		unrecorded:          state.unrecorded,
 
 		headSettingsRecordSha256:        state.headSettingsRecordSha256,
 		headVersioningRulesRecordSha256: state.headVersioningRulesRecordSha256,
@@ -1141,6 +1146,34 @@ func (self *configStateBuilder) closeProposal(proposalId [sha256.Size]byte, n ui
 	self.putProposal(&closed)
 }
 
+// Drops the proposals that dropped names.
+func (self *configStateBuilder) dropProposals(dropped func(proposal *configProposal) bool) {
+	for proposalId, proposal := range self.state.proposals {
+		if !dropped(proposal) {
+			continue
+		}
+		if !self.proposalsOwned {
+			self.state.proposals = configCloneMap(self.state.proposals)
+			self.proposalsOwned = true
+		}
+		delete(self.state.proposals, proposalId)
+	}
+}
+
+// Drops the Delegations that dropped names.
+func (self *configStateBuilder) dropDelegations(dropped func(row *bridge.DelegationRow) bool) {
+	for key, row := range self.state.delegations {
+		if !dropped(row) {
+			continue
+		}
+		if !self.delegationsOwned {
+			self.state.delegations = configCloneMap(self.state.delegations)
+			self.delegationsOwned = true
+		}
+		delete(self.state.delegations, key)
+	}
+}
+
 // Sets the AclRows, which ACL's statement rules write (configAclRules).
 func (self *configStateBuilder) setAclRows(rows *protocol.AclRows) {
 	self.state.aclRows = rows
@@ -1156,6 +1189,13 @@ func (self *configStateBuilder) addRing(n uint64, statementId [sha256.Size]byte)
 		dropCount += 1
 	}
 	self.state.ring = ring[dropCount:]
+}
+
+// Lets this builder write into the maps from made, which nothing reads any more but the state it began with. Copying
+// them for every entry would cost a long log the square of its length.
+func (self *configStateBuilder) takeMaps(from *configStateBuilder) {
+	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned = from.membersOwned, from.sidecarsOwned, from.delegationsOwned, from.keysOwned
+	self.proposalsOwned, self.indexersOwned, self.tagClaimsOwned = from.proposalsOwned, from.indexersOwned, from.tagClaimsOwned
 }
 
 // The built state, which the builder must not change afterward.
