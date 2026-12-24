@@ -277,9 +277,10 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	replica.presenceLock.Unlock()
 	options := &memberReplicaStoreJoin{presence: presence}
 	replica.storeLock.Lock()
-	RetireStorageClientEndpoints(replica.storeEvs, replica.storeGkm)
+	writes := RetireStorageClientEndpoints(replica.storeEvs, replica.storeGkm)
 	replica.storeEvs, replica.storeGkm = nil, nil
 	replica.storeLock.Unlock()
+	self.AwaitRetiredStorageWrites(writes)
 	if self.detachMemberEvsForJoin(replica.evs) {
 		options.attach = func(replacement *MemberReplica) error {
 			remove, err := self.AddComponent(replacement.EvsComponent())
@@ -319,15 +320,38 @@ func (retiredStorageEndpoint) RoundTrip(request *http.Request) (*http.Response, 
 	return nil, ErrStorageStoreUnreachable
 }
 
-// Prevents retained clients from contacting the store after the host retires it. What evs was sent before is answered
-// or given up when it returns, which each request's own timeout bounds.
-func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) {
+// Prevents retained clients from contacting the store after the host retires it. What evs was sent before may still
+// write: the channel is closed once each such request is answered or given up, and nil where none is under way
+// (AwaitRetiredStorageWrites).
+func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) <-chan struct{} {
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: retiredStorageEndpoint{}, PeerAuthenticated: true}
-	if evs != nil {
-		_ = evs.SetStoreEndpoint(endpoint)
-		_ = evs.http.awaitWrites(context.Background())
-	}
 	if gkm != nil {
 		_ = gkm.SetStoreEndpoint(endpoint)
 	}
+	if evs == nil {
+		return nil
+	}
+	_ = evs.SetStoreEndpoint(endpoint)
+	return evs.http.writesUnderWay()
+}
+
+// Waits until the writes a retired client had under way are over (RetireStorageClientEndpoints), with the join's status
+// saying so (StorageJoinStatus.FinishingWrites). Each is one request, a part of a large file and not the file, and ends
+// within EvsSettings.RequestTimeout. Called with no lock held.
+func (self *Sidecar) AwaitRetiredStorageWrites(writes <-chan struct{}) {
+	if writes == nil {
+		return
+	}
+	join := self.storageJoin()
+	finishing := func(finishing bool) {
+		func() {
+			join.stateLock.Lock()
+			defer join.stateLock.Unlock()
+			join.finishingWrites = finishing
+		}()
+		join.changed()
+	}
+	finishing(true)
+	defer finishing(false)
+	<-writes
 }

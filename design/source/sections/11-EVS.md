@@ -3318,7 +3318,12 @@ join      a device learns that its network has a network store, and its holder, 
           holder: the device joins by an ordinary admission there (§7.9's join row), the person comparing the safety
           number over that store's Genesis on it and on a device of the store (§5.6's safety row), and acts on that
           store only once the admission and the store's signed designation verify; until then it keeps using its
-          island, which shows the bar
+          island, which shows the bar; as the join completes the move of what the island holds is recorded, but none
+          for an island that holds no more than a vault nobody wrote to (11.12), decided once the device's clients of
+          the island are retired and evs answered the writes they had sent, one request each and at most its 55 s,
+          which the join's status shows as finishing the last upload, a write still waiting here for its push counting
+          too, and an island that doesn't answer then being moved as known; a repo other than the vault that is made
+          during the join, after a move recorded early for the repos that stood, is not in that move's list
 move      moving store to another indexer, or removing the store indexer, moves the whole store to the new indexer or
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
