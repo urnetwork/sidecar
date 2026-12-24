@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The history rewrite of a session's part of more than one piece (DESIGN-COMPUTE §37.9; RECORD.md section 6.4): one a
-// device left between two pieces, and one two devices replaced at once. Every value is made up.
+// device left between two pieces, one with a piece that never comes, and one whose next piece may still come. Every value
+// is made up.
 
 package sidecar_test
 
@@ -183,6 +184,137 @@ func TestRedactionRewriteStoppedBetweenPieces(t *testing.T) {
 			t.Fatalf("restart %t: %d parts are whole, not 1", restart, parts)
 		}
 		testShareAlarms(t, reading, session.device)
+	}
+}
+
+// A device whose spool dropped the first piece of a part and sent the second never sends the first: a value in the second
+// goes from it by itself, and neither its redaction nor another waits for what never comes.
+func TestRedactionRewriteOfAPartWithADroppedPiece(t *testing.T) {
+	const asks, holds = "harbor-51c0de-south", "orchard-7f3a9c-north"
+	const pieceByteCount = 16 * 1024
+	session, laptop, recorder, asked := newTestSharePartWorld(t, pieceByteCount, "Is "+asks+" in big.txt?")
+	world, runId := session.world, recorder.run.RunId
+	if err := session.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	holding := true
+	session.record.SetBodyHold(func(sidecar.Id) bool { return holding })
+	large := strings.Repeat("a large line\n", 1500) + "it says " + holds + "\n" + strings.Repeat("a large line\n", 500)
+	result := recorder.message(asked, testSessionRebuildResult("call_b", "evs_read", large), "")
+	if err := session.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	held, err := session.record.HeldBodies(world.vaultId)
+	if err != nil || len(held) != 3 {
+		t.Fatalf("held %v, not two pieces and their node: %v", held, err)
+	}
+	if dropped, err := session.record.DropHeldBodies(world.vaultId, held[:1]); err != nil || len(dropped) != 1 {
+		t.Fatalf("dropped %v: %v", dropped, err)
+	}
+	gap, err := sidecar.RecordCoverageGap(sidecar.RecordCoverageGapSpoolDrop, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testRecordAppend(t, session.record, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindCoverage, Source: sidecar.RecordSourceObserved, RunId: &runId,
+		Body: &protocol.Coverage{RunId: runId.Bytes(), Sources: []string{sidecar.RecordCoverageSourceHarness}, Gaps: []string{gap},
+			BodiesDropped: []*protocol.SeqRange{{First: held[0], Last: held[0]}}},
+	})
+	holding = false
+	recorder.message(result, testSessionRebuildUser("Thanks."), "")
+	if err := session.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if pieces := world.pieces(); len(pieces) != 2 || pieces[0].State != sidecar.RecordEntryDropped || pieces[1].State != sidecar.RecordEntryLive {
+		t.Fatalf("the vault holds %d pieces, not one dropped and one live", len(pieces))
+	}
+	laptop.redact(asks)
+	laptop.redact(holds)
+	if err := laptop.attempt(6); err != nil || !laptop.done() {
+		t.Fatalf("the redactions end as %+v: %v", laptop.view().Progress, err)
+	}
+	// a body that came after its header, or never, is not where requireGone looks for it
+	reader := world.newReader(nil, nil)
+	reader.sync(t, world)
+	if _, err := reader.reader.FetchBodies(t.Context(), world.vaultId, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range reader.reader.Entries(world.vaultId) {
+		if body := entry.BodyBytes(); bytes.Contains(body, []byte(asks)) || bytes.Contains(body, []byte(holds)) {
+			t.Fatalf("a %s of the vault still shows a redacted value", entry.Kind())
+		}
+	}
+	alone := world.pieces()[1]
+	piece := testSharePiece(t, alone)
+	if sum := sha256.Sum256(piece.GetContent()); alone.State != sidecar.RecordEntryRedacted || !bytes.Equal(piece.GetPartSha256(), sum[:]) ||
+		piece.GetIndex() != 0 || piece.GetCount() != 1 || !strings.HasPrefix(string(piece.GetContent()), large[pieceByteCount:pieceByteCount+1000]) {
+		t.Fatalf("the piece that came reads %s, as %d of %d", alone.State, piece.GetIndex(), piece.GetCount())
+	}
+	reading, _, view := session.openOn(t, runId)
+	for _, node := range view.Nodes {
+		if node.Invalid != nil {
+			t.Fatal(node.Invalid)
+		}
+	}
+	testShareAlarms(t, reading, session.device)
+}
+
+// A part whose next piece its writer may be about to push is left until it came, since a value may stand across the cut
+// between the two. A writer that wrote on without it never sends it, and the piece it left goes by itself.
+func TestRedactionRewriteWaitsForAPieceThatMayCome(t *testing.T) {
+	for _, comes := range []bool{true, false} {
+		world := newTestRecordWorld(t)
+		laptop := world.shareDevice(1, nil)
+		world.admit(laptop.testRecordDevice)
+		if err := laptop.list.JoinKeysForTest(laptop.list); err != nil {
+			t.Fatal(err)
+		}
+		const value = "orchard-7f3a9c-north"
+		runId := sidecar.NewId()
+		world.runs.StartRun(runId)
+		contents := []string{"it says " + value + " and " + value[:9], value[9:] + " at the end"}
+		sum := sha256.Sum256([]byte(contents[0] + contents[1]))
+		write := func(index int) {
+			laptop.write(&sidecar.RecordDraft{
+				Kind: sidecar.RecordKindSessionBlob, Source: sidecar.RecordSourceObserved, RunId: &runId, Rides: true,
+				Body: &protocol.SessionBlobBody{PartSha256: sum[:], Index: uint32(index), Count: 2, Content: []byte(contents[index])},
+			})
+		}
+		write(0)
+		laptop.redact(value)
+		if err := laptop.attempt(4); !errors.Is(err, sidecar.ErrRedactionHistoryLeft) || laptop.done() {
+			t.Fatalf("a part whose next piece may come is done: %v", err)
+		}
+		if piece := world.pieces()[0]; piece.State != sidecar.RecordEntryLive {
+			t.Fatalf("the first piece reads %s before the next may have come", piece.State)
+		}
+		if comes {
+			write(1)
+		} else {
+			world.clock.Advance(sidecar.DefaultScrubSettings().RewriteTakeoverTimeout)
+		}
+		if err := laptop.attempt(4); err != nil || !laptop.done() {
+			t.Fatalf("the next piece comes, %t: the redaction ends as %+v: %v", comes, laptop.progress(), err)
+		}
+		world.requireGone(value, laptop)
+		pieces, whole := world.pieces(), []byte{}
+		for index, entry := range pieces {
+			piece := testSharePiece(t, entry)
+			if entry.State != sidecar.RecordEntryRedacted || int(piece.GetIndex()) != index || int(piece.GetCount()) != len(pieces) {
+				t.Fatalf("the next piece comes, %t: piece %d reads %s, as %d of %d", comes, index, entry.State, piece.GetIndex(), piece.GetCount())
+			}
+			whole = append(whole, piece.GetContent()...)
+		}
+		markers := 1
+		if comes {
+			markers = 2
+			world.requireGone(value[9:], laptop)
+		}
+		sum = sha256.Sum256(whole)
+		if !bytes.Equal(testSharePiece(t, pieces[0]).GetPartSha256(), sum[:]) || strings.Count(string(whole), "[REDACTED:") != markers {
+			t.Fatalf("the next piece comes, %t: the part reads %q", comes, whole)
+		}
+		testShareAlarms(t, laptop.testRecordDevice)
 	}
 }
 

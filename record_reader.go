@@ -2220,10 +2220,7 @@ func (self *RecordReader) checkBodies(auth RecordAuthView, log *recordReadLog) {
 		writerId := recordIdOf(entry.Header.Header.GetWriterSidecarId())
 		removed, judged := gone[writerId]
 		if !judged {
-			_, member := auth.Member(writerId)
-			_, sponsored := auth.Sponsor(writerId)
-			_, compromised := auth.CompromisedSince(writerId)
-			removed = (!member && !sponsored) || compromised
+			removed = recordWriterGone(auth, writerId)
 			gone[writerId] = removed
 		}
 		if removed {
@@ -2231,6 +2228,14 @@ func (self *RecordReader) checkBodies(auth RecordAuthView, log *recordReadLog) {
 			log.searchChangedWithLock()
 		}
 	}
+}
+
+// Whether nothing more of writerId's comes: it is revoked or removed.
+func recordWriterGone(auth RecordAuthView, writerId Id) bool {
+	_, member := auth.Member(writerId)
+	_, sponsored := auth.Sponsor(writerId)
+	_, compromised := auth.CompromisedSince(writerId)
+	return !member && !sponsored || compromised
 }
 
 // Whether an entry is the run's.

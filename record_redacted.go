@@ -560,6 +560,42 @@ func (self *RecordReader) rewriteRows(logId Id) []*recordRewriteRow {
 	return rows
 }
 
+// Whether logId may still take a further piece of a session's part, the last of which it holds is the entry pieceId: a
+// piece follows the one before it, and the part's node follows them all. So none comes once the writer's chain holds a
+// later node of the run, once the writer is gone or its chain was another log's, or where the writer wrote on and the piece
+// is older than untilMillis: a device that stopped between two pieces writes the part again from the first.
+func (self *RecordReader) partMayGrow(auth RecordAuthView, logId Id, pieceId Id, untilMillis int64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return false
+	}
+	at := slices.IndexFunc(log.ordered, func(entry *RecordReadEntry) bool { return entry.EntryId == pieceId })
+	if at < 0 {
+		return false
+	}
+	piece := log.ordered[at].Header.Header
+	if _, merged := log.ordered[at].SourceLogId(); merged || recordWriterGone(auth, recordIdOf(piece.GetWriterSidecarId())) {
+		return false
+	}
+	wroteOn := false
+	for _, entry := range log.ordered {
+		if entry.Header == nil || entry.Header.Header == nil || entry.State == RecordEntryForked {
+			continue
+		}
+		header := entry.Header.Header
+		if _, merged := entry.SourceLogId(); merged || !bytes.Equal(header.GetWriterSidecarId(), piece.GetWriterSidecarId()) || header.GetSeq() <= piece.GetSeq() {
+			continue
+		}
+		if entry.Kind() == RecordKindSessionEntry && bytes.Equal(header.GetRunId(), piece.GetRunId()) {
+			return false
+		}
+		wroteOn = true
+	}
+	return !wroteOn || untilMillis <= piece.GetTimeMillis()
+}
+
 // Shows visit the body, as it is shown now, of each entry of logId that wants names: those this reader holds, in read
 // order and at most pageCount copied at once, then those filed apart, fetched and not kept. visit gets nil for a body
 // that cannot be read. It must neither sync nor fetch this log.
