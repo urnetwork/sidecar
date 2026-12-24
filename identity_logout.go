@@ -105,6 +105,9 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+	// the sessions still open end as erased, and every folder of this device goes at once, one kept for its unsaved work
+	// included: this Sidecar may run on for days before a next start would take them. Cut short, the next start does
+	self.endErasedSessions(ctx)
 	if err := self.instance.forgetNetwork(*networkId); err != nil {
 		return err
 	}

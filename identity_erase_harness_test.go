@@ -116,3 +116,45 @@ func TestAnEraseCutShortTakesTheFoldersAtTheNextStart(t *testing.T) {
 	}
 	starts.holdsItsCommit(theirs)
 }
+
+// A plain sign-out on a device whose Harness runs on, as a phone's app does: the folder of a session closed long ago,
+// kept until now for the work it hadn't saved, goes with the network, and the Sidecar can enroll again.
+func TestASignOutTakesTheFoldersWhileTheHarnessRunsOn(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	// a verified log that never admitted it: nothing to sign out of
+	world.installAuthority(t, nil)
+	starts := newTestHarnessStarts(t)
+	component, err := sidecarComputeComponent[sidecarHarness](world.sidecar, harnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.harness.workspaceParent = starts.parent
+	otherNetworkId := NewId()
+	enrollTestNetwork(t, world.instance, otherNetworkId)
+	kept := starts.unsaved(world.sidecar.workspaceOwners().owner)
+	theirs := starts.unsaved((&Sidecar{instance: world.instance, networkId: &otherNetworkId, log: NewNoopLogger()}).workspaceOwners().owner)
+
+	if err := world.sidecar.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if starts.stands(kept) || starts.stands(kept+harnessWorkspaceLockSuffix) {
+		t.Error("a folder of the network signed out of stayed")
+	}
+	starts.holdsItsCommit(theirs)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	after, err := sidecarComputeComponent[sidecarHarness](world.sidecar, harnessComponentName)
+	if err != nil || after.harness != component.harness {
+		t.Errorf("the Harness did not run on: %v", err)
+	}
+	mine := starts.unsaved(world.sidecar.workspaceOwners().owner)
+	component.harness.sweepWorkspacesOf(t.Context(), true)
+	starts.holdsItsCommit(mine)
+}
