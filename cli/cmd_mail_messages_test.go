@@ -28,6 +28,8 @@ const testUrMailHostileShown = "a[31mb[2J]8;;https://evil.example/https://bank.e
 type testUrMailTerminalClient struct {
 	testUrMailAppClient
 	inbox testUrMailInboxClient
+	// everything else a mailbox does: inbox, unless a test stands its own in
+	urMailInboxClient
 
 	blockLock sync.Mutex
 	card      sidecar.MailBlockCard
@@ -143,6 +145,7 @@ func newTestUrMailTerminalClient() *testUrMailTerminalClient {
 	message.TimeMillis = 1794312000000
 	client := &testUrMailTerminalClient{card: sidecar.MailBlockCard{Key: "address:ada@sender.example", Name: "Ada " + testUrMailHostile, Kind: "person", Unsubscribe: "none"}}
 	client.people = newTestUrMailAppClient().people
+	client.urMailInboxClient = &client.inbox
 	client.inbox.page = &sidecar.MailInboxPage{Messages: []*sidecar.MailInboxMessage{message}, NextCursor: "1794312000000." + sidecar.Id{0x4d, 1}.String(), Unreadable: 2}
 	client.inbox.unread = &sidecar.MailInboxUnread{
 		Complete: true, Addresses: []*sidecar.MailInboxUnreadAddress{{Address: "bo@acme.root.example", Unread: 3}},
