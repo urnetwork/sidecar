@@ -7722,3 +7722,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The phone, or the browser, makes the proof itself. It replaces owner decision 1153, which left that for later.
     - So the proof's key files are made only once the circuits that a phone can prove are settled.
     - Not built yet (2026-12-24).
+
+1198. **What does the privacy page say about Burner and Bot?**
+    - Statement: shown the texts for ur.io's privacy page, sections A to L, the owner chose “Yes, as written (Recommended)” (2026-12-24).
+    - Answer: A to C say what the mail servers see of mail a person receives, what is kept of it and how it is checked. D to H say the same of mail they send, with reports and signing keys. I to L say where what is kept in Burner and Bot is, what the storage servers see, how long it is kept and what is recorded about it.
+    - Each section goes live only once it is true of the running servers. D to H go live with sending, which is in this release (1195).
+    - If code changes what a section says, the text is corrected, and the owner sees the old and the new words before it goes live. Counsel may read it alongside (1196).
+    - None of it is live yet (2026-12-24).
