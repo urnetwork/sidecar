@@ -254,14 +254,18 @@ func TestDaemonTakesAStartOverBack(t *testing.T) {
 	fault := errors.New("the log is not reachable")
 	authority.fault.Store(&fault)
 	refused(ErrSidecarStartOverUnchecked, memberId, world.words, "")
-	authority.fault.Store(nil)
-	stored := func(*Sidecar, SidecarNetworkRecord) (bool, error) { return true, nil }
-	world.stored.Store(&stored)
-	refused(ErrSidecarStartOverStored, memberId, world.words, "")
-	if _, err := call(client, memberId, world.words, "", true); !errors.Is(err, ErrSidecarStartOverStored) {
+	if _, err := call(client, memberId, world.words, "", true); !errors.Is(err, ErrSidecarStartOverUnchecked) {
 		t.Errorf("an app reads %v", err)
 	}
-	world.stored.Store(nil)
+	authority.fault.Store(nil)
+	// the one named is taken as it is said: its keys were lost, so its id alone isn't enough
+	named := func(oldSidecarId Id) error {
+		return client.Call(t.Context(), DaemonMethodKeychainTakeBack, &DaemonKeychainTakeBackParams{
+			DaemonRecoveryScope: DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: memberId.String()}, OldSidecarId: &oldSidecarId,
+		}, true, nil)
+	}
+	requireTestDaemonRefusal(t, named(world.oldSidecarId), ErrSidecarStartOverNeedsSecret)
+	requireTestDaemonRefusal(t, named(newSidecarId), ErrSidecarStartOverNothingKept)
 	world.requireStillReplaced(t, newSidecarId)
 
 	reply, err := call(client, memberId, "", pass, true)
