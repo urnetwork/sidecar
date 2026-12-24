@@ -239,7 +239,7 @@ func TestSupportSentBundleAcceptsEquivalentIdentityDuringRead(t *testing.T) {
 func TestSupportSentBundleRefusesRevocationDuringRead(t *testing.T) {
 	fixture := newSupportSentReadFixture(t)
 	revoke := func() {
-		fixture.running.enterRevoked(1)
+		fixture.running.enterRevoked(1, fixture.running.currentIdentity().SidecarId)
 		awaitSupportSentReadGeneration(t, fixture.running, 0)
 	}
 	fixture.backend.afterOpen.Store(&revoke)

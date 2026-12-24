@@ -184,7 +184,7 @@ func (self *Sidecar) VerifyRevocationClaim(ctx context.Context) (bool, error) {
 		}
 	}
 	if authorityRemoved(authority, identity.SidecarId) {
-		self.enterRevoked(generation)
+		self.enterRevoked(generation, identity.SidecarId)
 		return true, nil
 	}
 	if authority != nil {
@@ -223,7 +223,7 @@ func (self *Sidecar) checkRemoval(generation int64, byJwt string) <-chan struct{
 	}
 	if sidecarLogHeldLocally != nil && sidecarLogHeldLocally(self) {
 		if authorityRemoved(self.authority(), identity.SidecarId) {
-			self.enterRevoked(generation)
+			self.enterRevoked(generation, identity.SidecarId)
 		}
 		return nil
 	}
@@ -235,6 +235,10 @@ func (self *Sidecar) checkRemoval(generation int64, byJwt string) <-chan struct{
 		ctx, cancel := context.WithTimeout(self.ctx, settings.RemovalCheckTimeout)
 		defer cancel()
 		for {
+			if current := self.currentIdentity(); current == nil || current.SidecarId != identity.SidecarId {
+				// signed out meanwhile: there is no device left to be removed
+				return
+			}
 			answered := self.askRemoval(ctx, generation, identity.SidecarId, api)
 			if answered || self.lifecycleGeneration() != generation {
 				return
@@ -256,7 +260,7 @@ func (self *Sidecar) askRemoval(ctx context.Context, generation int64, sidecarId
 		return false
 	}
 	if authorityRemoved(authority, sidecarId) {
-		self.enterRevoked(generation)
+		self.enterRevoked(generation, sidecarId)
 		return true
 	}
 	remover, ok := authority.(SidecarRemovalAuthority)
@@ -274,20 +278,30 @@ func (self *Sidecar) askRemoval(ctx context.Context, generation int64, sidecarId
 	switch {
 	case authorityRemoved(authority, sidecarId):
 		// held, whatever its store answered: the log's next save keeps it
-		self.enterRevoked(generation)
+		self.enterRevoked(generation, sidecarId)
 	case errors.Is(takeErr, ErrConfigRemovalNoState) || ctx.Err() != nil:
 		return false
 	default:
+		if current := self.currentIdentity(); current == nil || current.SidecarId != sidecarId {
+			// a logout took the log away under the check
+			return true
+		}
 		self.log.Infof("[identity]the removal a refusal carried did not verify: %v", takeErr)
 		self.revocationUnverified(generation)
 	}
 	return true
 }
 
-// Revoked(signed), from a SidecarRevoke the verified state holds. The run loop then ends the generation; the keychain
-// and the identity stay this sidecar's own (owner decision 64).
-func (self *Sidecar) enterRevoked(generation int64) {
-	self.applyTransition(sidecarTransition{to: SidecarStateRevoked, reason: SidecarReasonSigned, generation: generation, verifiedRevocation: true})
+// Revoked(signed), from a SidecarRevoke of sidecarId the verified state holds. The run loop then ends the generation; the
+// keychain and the identity stay this sidecar's own (owner decision 64). Nothing once a logout took the identity away: a
+// device's own sign-out is a SidecarRevoke too, which a check begun before the wipe can read after it.
+func (self *Sidecar) enterRevoked(generation int64, sidecarId Id) {
+	moved := self.applyTransition(sidecarTransition{
+		to: SidecarStateRevoked, reason: SidecarReasonSigned, generation: generation, verifiedRevocation: true, revokedSidecarId: &sidecarId,
+	})
+	if !moved && self.lifecycleState() != SidecarStateRevoked {
+		return
+	}
 	self.log.Warningf("[identity]revoked: a SidecarRevoke of this sidecar verified against the config")
 	self.wake()
 }
