@@ -48,6 +48,7 @@ func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context
 	t.Cleanup(net.Close)
 	world := &testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: enginenet.NewEngines(t, net, nil), networkId: sidecar.NewId(), memberId: sidecar.NewId(),
 		instances: map[string]*sidecartest.TestInstance{}}
+	world.engines.Api().SetPersonalOwner(world.networkId, world.memberId)
 	instance, first := world.device("first", nil)
 	keys, err := urDaemonGkmClient(first)
 	if err != nil {
@@ -135,6 +136,24 @@ func (self *testMemberVaultWorld) await(what string, done func() (bool, string))
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
+}
+
+// Runs act, which may wait on the network's clock, while that clock goes on.
+func (self *testMemberVaultWorld) during(what string, act func() error) {
+	self.t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- act() }()
+	self.await(what, func() (bool, string) {
+		select {
+		case err := <-done:
+			if err != nil {
+				self.t.Fatalf("%s: %v", what, err)
+			}
+			return true, ""
+		default:
+			return false, "under way"
+		}
+	})
 }
 
 // The member's live vaults and the admins that stand in them, as running's config says.
@@ -262,10 +281,17 @@ func (self *testMemberVaultWorld) awaitChat(running *sidecar.Sidecar, runId side
 func TestMemberChatArrivesOnTheOtherDevice(t *testing.T) {
 	world, first := newTestMemberVaultWorld(t)
 	vaultId := world.awaitVault(first)
-	// made with nothing written to it
-	if listing, err := first.MemberReplica().Evs().Repo(vaultId).ListRefs(world.ctx, nil); err != nil || !listing.All || len(listing.Refs) != 0 {
-		t.Fatalf("the new vault's refs: %+v %v", listing, err)
-	}
+	// made with nothing written to it; the network's log names it a moment before its store has it
+	world.await("the new vault at its store", func() (bool, string) {
+		listing, err := first.MemberReplica().Evs().Repo(vaultId).ListRefs(world.ctx, nil)
+		if err != nil {
+			return false, err.Error()
+		}
+		if !listing.All || len(listing.Refs) != 0 {
+			t.Fatalf("the new vault's refs: %+v", listing)
+		}
+		return true, ""
+	})
 	// as a join's own clients of the store it leaves see it (storage_migrate_designate.go)
 	if world.vaultRefCount(first, vaultId) != 0 {
 		t.Fatal("the new vault holds something")
@@ -325,9 +351,7 @@ func TestMemberDevicesMakingAVaultAtOnceLeaveOne(t *testing.T) {
 	world, first := newTestMemberVaultWorld(t)
 	second := world.join("second", first, 0)
 	vaultId := world.awaitVault(first, second)
-	if err := first.MemberReplica().Evs().Repo(vaultId).Delete(world.ctx, true); err != nil {
-		t.Fatal(err)
-	}
+	world.during("the vault's deletion", func() error { return first.MemberReplica().Evs().Repo(vaultId).Delete(world.ctx, true) })
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	world.say(first, run, "0000000a", "", "written with no vault")
 	made := world.awaitVault(first, second)
