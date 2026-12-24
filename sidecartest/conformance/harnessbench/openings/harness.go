@@ -51,6 +51,10 @@ func newHarnessRunner(settings *openingSettings, pair *openingPair) (*harnessRun
 }
 
 func (self *harnessRunner) version() string {
+	if sidecar.Version == "" {
+		// only a release's own build has a version
+		return "sidecar's Harness of this checkout"
+	}
 	return "sidecar's Harness " + sidecar.Version
 }
 
