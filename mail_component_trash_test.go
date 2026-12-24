@@ -256,6 +256,43 @@ func TestMailComponentGoesOnWithAnErasureCutOff(t *testing.T) {
 	}
 }
 
+// An erasure with a part that evs doesn't show is not the mailbox's last: the day's look ends whole, the trash due later
+// goes, and the open one is tried again each day until it ends.
+func TestMailComponentGoesOnBesideAnErasureWithAPartLeft(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	ids := world.erase.ingestMessages("Short", "Later", "Kept")
+	path := MailMessagePath(world.erase.month, ids[0])
+	store := world.erase.eraseStore.mailVaultTestStore
+	testEraseWriteVersions(t, store, path, testEraseVersionCount)
+	store.withheldPath, store.withheldBelow = path, 100
+	world.setTrash(world.client, true, ids[0])
+	world.advance(testMailTrashDay)
+	world.setTrash(world.client, true, ids[1])
+
+	world.advance(29 * testMailTrashDay)
+	if wait := world.pass(); wait != 0 || len(world.erase.rowIds()) != 2 {
+		t.Fatalf("day 30: the next look in %s, %d rows; %v", wait, len(world.erase.rowIds()), world.log.snapshot())
+	}
+	if last := world.events[len(world.events)-1].Erasure; last.State != SidecarErasureRewriting || !last.Unreached.Equal(world.erase.clock.now) {
+		t.Errorf("day 30, the event: %+v", last)
+	}
+	if len(store.openableVersions(path)) == 0 {
+		t.Fatal("day 30: nothing was left open")
+	}
+	world.advance(testMailTrashDay)
+	if wait := world.pass(); wait != 0 || !slices.Equal(world.erase.rowIds(), ids[2:]) {
+		t.Fatalf("day 31: the next look in %s, %d rows; %v", wait, len(world.erase.rowIds()), world.log.snapshot())
+	}
+	store.withheldPath, store.withheldBelow = "", 0
+	world.advance(testMailTrashDay)
+	if wait := world.pass(); wait != 0 || len(store.openableVersions(path)) != 0 {
+		t.Fatalf("day 32: the next look in %s, %d versions open; %v", wait, len(store.openableVersions(path)), world.log.snapshot())
+	}
+	if last := world.events[len(world.events)-1].Erasure; last.State != SidecarErasureDone {
+		t.Errorf("day 32, the event: %+v", last)
+	}
+}
+
 // An erasure begun while the clock was confirmed is finished though it no longer is, since its messages are half gone;
 // nothing else in trash is erased by that clock.
 func TestMailComponentFinishesAnErasureWhateverTheClockSays(t *testing.T) {

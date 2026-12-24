@@ -24,7 +24,8 @@
 //	         mailbox (mail_flags.go) and its body is the group repo's: it goes when the group's admins erase it there,
 //	         and until then it stands in that member's Trash, holding back nothing
 //	one bad  a message no ERASE of slot keys can destroy is passed over, and a month whose segments do not read is left,
-//	         each for the next shred, and neither holds back another message or month
+//	         each for the next shred, and neither holds back another message or month. Nor does an erasure with a part
+//	         that evs doesn't show (MailErasure.Unreached), which stays open for the next Resume
 //	holds    a preservation hold blocks none of it (owner decision 133): the keys go as ever, evs keeping only the
 //	         ciphertext the hold covers, and nothing here can tell one stands (owner decision 184)
 //	clock    our server's time says what is 30 days old, and an ERASE, which this device's clock dates, goes only while
@@ -176,7 +177,7 @@ func mailTrashBatchRefused(err error) bool {
 
 // Erases a month's due messages, batchCount an erasure, the clock judged and f/ read again before each. A refused
 // erasure is tried again with half its messages, so what refuses it is found and passed over alone. True where an
-// erasure waits, which ends the shred.
+// erasure holds up the next (MailErasure.holdsUp), which ends the shred.
 func (self *MailEraser) shredMonth(ctx context.Context, flags mailStore, month MailYearMonth, dates *mailTrashDates, batchCount int, shred *MailTrashShred) (bool, error) {
 	refused := map[Id]bool{}
 	size := batchCount
@@ -223,7 +224,7 @@ func (self *MailEraser) shredMonth(ctx context.Context, flags mailStore, month M
 		if err != nil {
 			return false, err
 		}
-		if erasure.State != MailErasureDone {
+		if erasure.holdsUp() {
 			return true, nil
 		}
 	}

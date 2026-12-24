@@ -566,6 +566,50 @@ func TestMailShredTrashDecidesMessageByMessage(t *testing.T) {
 	}
 }
 
+// An erasure with a part that evs doesn't show stays open and holds up no other: the next message goes in the same shred
+// and one due later in a later one, and the first ends once evs shows its history whole.
+func TestMailShredTrashGoesOnBesideAPartLeft(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("Short", "Whole", "Later")
+	slices.SortFunc(ids[:2], mailIdCompare)
+	short, whole, later := ids[0], ids[1], ids[2]
+	path := MailMessagePath(world.month, short)
+	store := world.eraseStore.mailVaultTestStore
+	testEraseWriteVersions(t, store, path, testEraseVersionCount)
+	store.withheldPath, store.withheldBelow = path, 100
+	world.trash(true, short, whole)
+	world.clock.now = world.clock.now.Add(testMailTrashDay)
+	world.trash(true, later)
+
+	world.clock.now = world.clock.now.Add(29 * testMailTrashDay)
+	eraser := world.eraser()
+	settings := *eraser.settings
+	settings.ShredMessageMaxCount = 1
+	eraser.settings = &settings
+	shred, err := eraser.ShredTrash(ctx)
+	if err != nil || len(shred.Erasures) != 2 || !slices.Equal(testMailTrashShredded(shred), testMailIdsSorted(short, whole)) || shred.Waiting != 1 {
+		t.Fatalf("shred: %+v, %v", shred, err)
+	}
+	if left := shred.Erasures[0]; left.State != MailErasureRewriting || !left.Unreached.Equal(world.clock.now) || shred.Erasures[1].State != MailErasureDone {
+		t.Fatalf("the erasures: %+v and %+v", left, shred.Erasures[1])
+	}
+	if !slices.Equal(world.rowIds(), []Id{later}) {
+		t.Errorf("%d rows left", len(world.rowIds()))
+	}
+
+	world.clock.now = world.clock.now.Add(testMailTrashDay)
+	shred, err = world.eraser().ShredTrash(ctx)
+	if err != nil || !slices.Equal(testMailTrashShredded(shred), []Id{later}) || shred.Erasures[0].State != MailErasureDone {
+		t.Fatalf("the next shred: %+v, %v", shred, err)
+	}
+	store.withheldPath, store.withheldBelow = "", 0
+	resumed, err := world.eraser().Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].State != MailErasureDone || len(store.openableVersions(path)) != 0 {
+		t.Fatalf("the resume with the history whole: %+v, %d open, %v", resumed, len(store.openableVersions(path)), err)
+	}
+}
+
 // A month whose flags do not read whole is left, since what follows the fault may take a message out of trash, and the
 // months after it are erased all the same. The shred says so.
 func TestMailShredTrashPassesOverAMonthThatDoesNotRead(t *testing.T) {

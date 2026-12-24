@@ -15,7 +15,8 @@
 //	         beside it, for the dates below
 //	resume   a due repo's open erasures are finished first (MailEraser.Resume), with this device's journal of those cut
 //	         off before their first ERASE. A shred that failed, that was cut off or whose erasure waits keeps no time, so it
-//	         goes on at the next start, or here after TrashRetryInterval, or at the time the erasure names if later
+//	         goes on at the next start, or here after TrashRetryInterval, or at the time the erasure names if later. One
+//	         left with a part that evs doesn't show is tried again with the next day's, and the trash goes on beside it
 //	dates    a trash is dated by our server's time where it is known, and one that a clock ahead dated counts its days
 //	         from this device's first look at it, as every trash does where the network's own devices hold its storage
 //	         (mail_trash_dates.go). Until api told who holds it, no trash is judged, and the next look comes soon
@@ -190,7 +191,7 @@ func (self *MailClient) trashRepoIds(state *AclState, authority MailEraseAuthori
 }
 
 // One repo's open erasures finished and its trash shredded, as one work item: the erasure that ended it short of done,
-// waiting for its allowance or for another device's turn, nil where every one is done.
+// waiting for its allowance or for another device's turn, nil where none did.
 func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding, parts mailClientParts, authority MailEraseAuthority, repoId Id) (*MailErasure, error) {
 	if self.sidecar != nil {
 		release, err := self.sidecar.awaitWorkItem(ctx)
@@ -225,9 +226,9 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 	if err != nil {
 		return nil, err
 	}
-	// a call ends at its first erasure short of done
+	// a call ends at its first erasure that holds up the next
 	unfinished := func(erasures []*MailErasure) *MailErasure {
-		if index := slices.IndexFunc(erasures, func(erasure *MailErasure) bool { return erasure.State != MailErasureDone }); 0 <= index {
+		if index := slices.IndexFunc(erasures, (*MailErasure).holdsUp); 0 <= index {
 			return erasures[index]
 		}
 		return nil
