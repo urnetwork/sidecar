@@ -36,16 +36,18 @@ func DefaultPageApprovalSettings() *PageApprovalSettings {
 // A card is the information presented to the person before a decision. It has
 // display fields and a confirmation digest, but no stored statement or credential.
 type PageApprovalItem struct {
-	Id           string               `json:"approval_id"`
-	Kind         string               `json:"kind"`
-	SidecarId    string               `json:"sidecar_id,omitempty"`
-	MemberId     string               `json:"member_id,omitempty"`
-	RaisedMillis int64                `json:"raised_millis,omitempty"`
-	Position     string               `json:"position,omitempty"`
-	SafetyNumber string               `json:"safety_number,omitempty"`
-	Action       string               `json:"action,omitempty"`
-	Channel      string               `json:"channel,omitempty"`
-	Text         string               `json:"text,omitempty"`
+	Id           string `json:"approval_id"`
+	Kind         string `json:"kind"`
+	SidecarId    string `json:"sidecar_id,omitempty"`
+	MemberId     string `json:"member_id,omitempty"`
+	RaisedMillis int64  `json:"raised_millis,omitempty"`
+	Position     string `json:"position,omitempty"`
+	SafetyNumber string `json:"safety_number,omitempty"`
+	Action       string `json:"action,omitempty"`
+	Channel      string `json:"channel,omitempty"`
+	Text         string `json:"text,omitempty"`
+	// What approving allows, in one sentence, which Text holds too (ApprovalRender.Meaning). "" where a kind has none.
+	Meaning      string               `json:"meaning,omitempty"`
 	Decisions    []string             `json:"decisions"`
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
@@ -208,7 +210,7 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
-			Text: item.Render.Text(), Decisions: slices.Clone(item.Decisions),
+			Text: item.Render.Text(), Meaning: item.Render.Meaning, Decisions: slices.Clone(item.Decisions),
 			Calendar: item.Calendar,
 			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
 		switch item.Channel {
