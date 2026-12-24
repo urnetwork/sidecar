@@ -604,8 +604,9 @@ func (self *Daemon) runBounded(handler func(ctx context.Context) (any, error)) (
 
 // Runs a Long method's handler to its end, however long that takes. Its context ends once the session's caller is gone,
 // ended closing, so work a person stopped stops on this device too. A Finishes method's has a nil ended, and runs on.
+// Somebody waits for either's answer, as for any other call's (storage_holder_wait.go).
 func (self *Daemon) runForSession(ended <-chan struct{}, handler func(ctx context.Context) (any, error)) (any, error, bool) {
-	ctx, cancel := context.WithCancel(self.ctx)
+	ctx, cancel := context.WithCancel(WithHolderWait(self.ctx))
 	defer cancel()
 	go func() {
 		select {

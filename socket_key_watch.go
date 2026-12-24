@@ -3,7 +3,8 @@
 // The device that watches for a due rotation of K_sock (§9.4; socket_key_rotate.go), beside its config follower. Every
 // config writer's device that is on saves a head for a rotation still due, after a random delay, so one that was off, or
 // that restarted, does what it missed; one of several does, since each plans on the head it finds. The device that made
-// the removal has saved one at once. Member devices raise socket_key_overdue once no writer has for AlarmDelay.
+// the removal has saved one at once. Member devices raise socket_key_overdue once no writer has for AlarmDelay, and the
+// follower's status names it until a head has.
 
 package sidecar
 
@@ -55,7 +56,13 @@ func (self *SidecarConfigFollower) watchSocketKey(sidecarId Id, client *ConfigCl
 		}
 		if rotation != nil {
 			verdict := rotation.verdict
-			if verdict.Alarm && verdict.AlarmAtMs != alarmedAtMs && configRowMemberDevice(state.SidecarRow(sidecarId)) {
+			alarmed := verdict.Alarm && configRowMemberDevice(state.SidecarRow(sidecarId))
+			if alarmed {
+				self.socketKeyOverdueMs.Store(verdict.DueAtMs)
+			} else {
+				self.socketKeyOverdueMs.Store(0)
+			}
+			if alarmed && verdict.AlarmAtMs != alarmedAtMs {
 				alarmedAtMs = verdict.AlarmAtMs
 				self.log.Warningf("[config]%s K_sock has been due to rotate since %d and no config writer has", client.NetworkId(), verdict.DueAtMs)
 				self.sidecar.emitEvent(SidecarEvent{Kind: SidecarEventSocketKeyOverdue})

@@ -137,6 +137,79 @@ func TestTemplateThreadsAskAboutWhatTheAgentLeft(t *testing.T) {
 	}
 }
 
+// A run's notes are what it said of some findings. One it left without a word still stands, so its question stays its
+// person's, and only the record's own list of what stands ends it (§41.8, §41.11).
+func TestTemplateThreadsKeepAQuestionWhoseFindingStands(t *testing.T) {
+	clock := newTemplateTestDelivery(t).clock
+	const title = "Suppress SA4006 at api/user.go:42?"
+	note := templateTestQuestion("\tvalue := parse()")
+	owner := ProgramTemplateRunNote{Kind: ProgramTemplateNoteOwner, Rule: "deadcode", Place: "api/user.go:9", Text: "deadcode finds no use of total. Remove it?", Line: templateLineDigest("func total() {}")}
+	stands, other := templateStandingKey(note.Rule, "api/user.go", note.Line), templateStandingKey("SA4006", "api/user.go", templateLineDigest("other := parse()"))
+	asks := &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Words: "w", Left: 2, Notes: []ProgramTemplateRunNote{note, owner},
+		Standing: []string{stands, templateStandingKey(owner.Rule, "api/user.go", owner.Line)}}
+	for name, row := range map[string]struct {
+		result *ProgramTemplateRunResult
+		open   []string
+	}{
+		"left without a word":     {result: &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Fixed: 2, Left: 1, Standing: []string{stands}}, open: []string{title}},
+		"its check paused":        {result: &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Checks: []ProgramTemplateRunCheck{{Name: "staticcheck", State: "paused"}}, Standing: []string{stands}}, open: []string{title}},
+		"the owner's stands":      {result: &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Left: 1, Standing: asks.Standing[1:]}, open: []string{owner.Text}},
+		"another one left":        {result: &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Fixed: 1, Left: 1, Standing: []string{other}}},
+		"none left":               {result: &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Fixed: 1, Standing: []string{}}},
+		"unknown, one left":       {result: &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Fixed: 2, Left: 1}, open: []string{title, owner.Text}},
+		"unknown, a check paused": {result: &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Checks: []ProgramTemplateRunCheck{{Name: "staticcheck", State: "paused"}}}, open: []string{title, owner.Text}},
+		"unknown, none left":      {result: &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet}},
+	} {
+		store, _ := newThreadTestStore(clock)
+		world := newTemplateTestHistory()
+		world.run(t, asks)
+		if threads := world.threads(t, store); len(threads) != 2 || threads[title] == nil || threads[owner.Text] == nil {
+			t.Fatalf("%s: the first run asks %+v", name, threads)
+		}
+		row.result.Words = "w"
+		world.run(t, row.result)
+		for asked, version := range world.threads(t, store) {
+			held := version.Thread
+			if slices.Contains(row.open, asked) != (held.State == ThreadStateOpen) || held.State != ThreadStateOpen && (held.State != ThreadStateFinished || held.Close.Evidence != ThreadEvidenceCleared) {
+				t.Errorf("%s: %q is %+v", name, asked, held)
+			}
+		}
+	}
+}
+
+// A run knows each finding its reports have by what its question would be known by, explained or not, and one that
+// nothing could prove a fix of as the base had it.
+func TestTemplateStandingNamesEveryFinding(t *testing.T) {
+	run, _ := testTemplateRepair("clean")
+	run.checks = []ProgramTemplateCheck{{Tool: "golangci-lint", Reader: "golangci"}}
+	finding := `{"FromLinter":"staticcheck","Text":"SA4006: this value is never used","Pos":{"Filename":"api/user.go","Line":2}}`
+	reports := []*templateMachineReport{{findings: []string{finding}}}
+	run.guard.base = map[string]string{"api/user.go": "package api\n\tvalue := parse()\n"}
+	notes, _ := templateQuestions(run.checks, reports, nil, "SA4006 api/user.go:2: the value is read by reflection", 100)
+	templateNoteLines(notes, run.guard.base)
+	if len(notes) != 1 {
+		t.Fatalf("the reply asks %+v", notes)
+	}
+	asked, _ := notes[0].asked()
+	if keys := run.standing(reports, run.guard.base, nil); len(keys) != 1 || (&ProgramTemplateRunResult{Standing: keys}).cleared(asked) {
+		t.Fatalf("%q lacks the finding asked about", keys)
+	}
+	work := map[string]string{"api/user.go": "package api\n\tother := parse()\n"}
+	if keys := run.standing(reports, work, nil); len(keys) != 1 || !(&ProgramTemplateRunResult{Standing: keys}).cleared(asked) {
+		t.Fatalf("%q has the finding of a line that is gone", keys)
+	}
+	if keys := run.standing(reports, work, map[templateRowFinding]string{{row: 0, finding: finding}: "no suite shows it"}); (&ProgramTemplateRunResult{Standing: keys}).cleared(asked) {
+		t.Fatalf("%q lacks a finding nothing proved fixed", keys)
+	}
+	if keys := run.standing([]*templateMachineReport{{}}, work, nil); keys == nil || len(keys) != 0 {
+		t.Fatalf("nothing left is %#v", keys)
+	}
+	run.settings.TemplateResultStandingMaxCount = 0
+	if keys := run.standing(reports, work, nil); keys != nil {
+		t.Fatalf("%q is more than the settings name", keys)
+	}
+}
+
 func TestTemplateThreadsTellWhatIsBroken(t *testing.T) {
 	clock := newTemplateTestDelivery(t).clock
 	store, _ := newThreadTestStore(clock)

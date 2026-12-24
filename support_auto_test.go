@@ -619,7 +619,7 @@ func TestSupportAgentReportNeedsAGrantThatCoversIt(t *testing.T) {
 	}
 
 	// the person turns their agents' support off: refused, and the agent's own grant is gone with it
-	if err := setSupportPersonKey(t.Context(), configWorld.store, &SupportPersonKey{}); err != nil {
+	if _, err := changeSupportPersonKey(t.Context(), configWorld.store, supportPersonChangeOf(&SupportPersonKey{})); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.client.SetPersonKey(&SupportPersonKey{}); err != nil {
@@ -764,14 +764,30 @@ func TestSupportAutomaticGrantsInTheHarnessConfig(t *testing.T) {
 		t.Fatalf("the grants: %+v", held)
 	}
 	// logs off keeps the agents' grants; agents off ends them, and leaves the network's
-	if err := setSupportPersonKey(t.Context(), world.store, &SupportPersonKey{Agents: true}); err != nil || len(grants()) != 2 {
+	if _, err := changeSupportPersonKey(t.Context(), world.store, supportPersonChangeOf(&SupportPersonKey{Agents: true})); err != nil || len(grants()) != 2 {
 		t.Fatalf("logs off: %v, %v", grants(), err)
 	}
-	if err := setSupportPersonKey(t.Context(), world.store, &SupportPersonKey{AgentLogs: true}); err != nil {
+	if _, err := changeSupportPersonKey(t.Context(), world.store, supportPersonChangeOf(&SupportPersonKey{AgentLogs: true})); err != nil {
 		t.Fatal(err)
 	}
 	if held := grants(); len(held) != 1 || held[0].AgentId != nil {
 		t.Fatalf("agents off: %+v", held)
+	}
+
+	// a switch the person did not name stays as the file has it; where the file's key does not read, only both write it
+	off, on := false, true
+	if key, err := changeSupportPersonKey(t.Context(), world.store, &SupportPersonChange{AgentLogs: &off}); err != nil || *key != (SupportPersonKey{}) {
+		t.Fatalf("logs off with the agents off: %+v, %v", key, err)
+	}
+	if key, err := changeSupportPersonKey(t.Context(), world.store, &SupportPersonChange{Agents: &on}); err != nil || *key != (SupportPersonKey{Agents: true}) {
+		t.Fatalf("agents on with the logs off: %+v, %v", key, err)
+	}
+	world.vault.put(world.phone, []byte(`{"version":1,"support":"off"}`))
+	if key, err := changeSupportPersonKey(t.Context(), world.store, &SupportPersonChange{Agents: &off}); err == nil {
+		t.Fatalf("one switch over a key that does not read: %+v", key)
+	}
+	if key, err := changeSupportPersonKey(t.Context(), world.store, &SupportPersonChange{Agents: &off, AgentLogs: &on}); err != nil || *key != (SupportPersonKey{AgentLogs: true}) {
+		t.Fatalf("both switches over a key that does not read: %+v, %v", key, err)
 	}
 
 	keep := func(held []*SupportAutoGrant) []*SupportAutoGrant { return held }

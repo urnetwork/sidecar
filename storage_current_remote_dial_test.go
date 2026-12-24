@@ -1,0 +1,97 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"sync"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+type storageStaleDialTestKey struct{}
+
+// A device whose network comes back has dials under way that began while it was gone. One that fails after the holder
+// answered a newer one says nothing of the holder now: the store stays reachable, and the caller's dial is made once
+// more. Where that one fails too, the holder is away.
+func TestStorageCurrentRemoteOldDialFailsAfterANewerAnswer(t *testing.T) {
+	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	if handle := device.CurrentStore(); handle.Err() != nil {
+		t.Fatal(handle.Err())
+	}
+	inUse := device.storageRemoteInUse()
+	if inUse == nil {
+		t.Fatal("the store in use is not dialed")
+	}
+	noListener := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
+	for _, away := range []bool{false, true} {
+		began, end := make(chan struct{}), make(chan struct{})
+		stateLock, oldDials := sync.Mutex{}, 0
+		answer := func() (net.Conn, error) {
+			near, far := net.Pipe()
+			t.Cleanup(func() { far.Close() })
+			return near, nil
+		}
+		store, err := newStorageRemoteStore(device, inUse.holder, "nas", func(*StorageHolder) StorageHolderDial {
+			return func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+				switch ctx.Value(storageStaleDialTestKey{}) {
+				case "old":
+					stateLock.Lock()
+					oldDials += 1
+					first := oldDials == 1
+					stateLock.Unlock()
+					if first {
+						close(began)
+						<-end
+						return nil, noListener
+					}
+					if away {
+						return nil, noListener
+					}
+					return answer()
+				case "new":
+					return answer()
+				}
+				// the store's own reading of its holder's report, which says nothing here
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(store.close)
+		old := make(chan error, 1)
+		go func() {
+			conn, err := store.dial(context.WithValue(t.Context(), storageStaleDialTestKey{}, "old"), protocol.StoreOpenKind_STORE_OPEN_HTTP)
+			if err == nil {
+				conn.Close()
+			}
+			old <- err
+		}()
+		testSocketAwait(t, began, "the dial that began while the network was gone")
+		conn, err := store.dial(context.WithValue(t.Context(), storageStaleDialTestKey{}, "new"), protocol.StoreOpenKind_STORE_OPEN_HTTP)
+		if err != nil {
+			t.Fatalf("the newer dial: %v", err)
+		}
+		conn.Close()
+		close(end)
+		err = <-old
+		if errors.Is(err, ErrEvsHolderOffline) != away || (err == nil) == away {
+			t.Errorf("away %t: the older dial answered %v", away, err)
+		}
+		if store.reachable() == away || store.link.Offline() != away {
+			t.Errorf("away %t: the store is reachable %t, its link offline %t", away, store.reachable(), store.link.Offline())
+		}
+		stateLock.Lock()
+		if oldDials != 2 {
+			t.Errorf("away %t: the older dial was made %d times", away, oldDials)
+		}
+		stateLock.Unlock()
+	}
+}

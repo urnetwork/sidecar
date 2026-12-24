@@ -38,7 +38,8 @@
 //	          meets the holder away leaves the vault as this device holds it
 //	share     the network's one member's share is all of it, whatever the compute block says
 //
-// Check runs at each CapCheckInterval on a Sidecar (session_component.go), reading the vault as its reader holds it,
+// Check runs at each CapCheckInterval on a Sidecar, and shortly while none has read the store in use
+// (session_component.go), reading the vault as its reader holds it,
 // and after a storage view and an expiry, each syncing it first; the storage limit is read again past
 // LimitReadInterval, the holder's status at each check. A run made past a cap continues only on its own device until
 // its bodies leave, since its newest nodes are withheld (session_continue.go's tip row).
@@ -364,6 +365,28 @@ func (self *SessionCaps) active(state *SessionCapState) bool {
 		return state == nil || (state.StoreSize == "" && !state.StatusUnavailable)
 	}
 	return state != nil && selection != 0 && state.selection == selection
+}
+
+// Whether history has what it needs of the store in use: a hosted one before any check, any other once a check read it.
+// Until then the bodies wait.
+func (self *SessionCaps) read() bool {
+	self.stateLock.Lock()
+	state := self.state
+	self.stateLock.Unlock()
+	return self.active(state) && (state == nil || !state.StatusUnavailable)
+}
+
+// Whether history waits for a check: none has read the store in use, or none has run here and bodies wait that an
+// earlier process held back.
+func (self *SessionCaps) awaited() bool {
+	if !self.read() {
+		return true
+	}
+	if self.State() != nil {
+		return false
+	}
+	held, err := self.record.writer.holdsBodies()
+	return err == nil && held
 }
 
 // The last check's state, nil before the first.

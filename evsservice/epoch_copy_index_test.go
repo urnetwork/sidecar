@@ -31,7 +31,7 @@ func addTestCopyMove(t *testing.T, index *copyMoveIndex, move *protocol.EvsPathM
 }
 
 func TestEpochCopyMoveIndexMergesOrderAndKeepsTheLastSourceLookup(t *testing.T) {
-	index, err := newCopyMoveIndex(t.TempDir())
+	index, err := newCopyMoveIndex(spoolPlace{directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestEpochCopyIndexesOpaqueNamesSeparatelyFromMoveRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := newCopyMoveIndex(t.TempDir())
+	index, err := newCopyMoveIndex(spoolPlace{directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestEpochCopyIndexesOpaqueNamesSeparatelyFromMoveRows(t *testing.T) {
 }
 
 func TestEpochCopyMoveIndexRetainsOnlyFinalActiveTailSources(t *testing.T) {
-	index, err := newCopyMoveIndex(t.TempDir())
+	index, err := newCopyMoveIndex(spoolPlace{directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

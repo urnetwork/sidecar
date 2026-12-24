@@ -16,22 +16,110 @@ import (
 	"sync"
 )
 
-// Public reads and connections through a device's own exits (§8.2), one session for each. No request carries a
-// credential, and every address an answer gives is checked before it is dialed.
+// Public reads and connections through a device's own exits (§8.2). No request carries a credential, and every address
+// an answer gives is checked before it is dialed. A read has a session of its own. Lookups and connections that overlap
+// share one: a device holds few sessions and refuses the next at once, and a package manager opens more connections than
+// that.
 type ProgramImportExits struct {
-	device *Sidecar
+	egress func() (*SidecarEgress, error)
+	// Holds one value while the shared session is looked for or opened, so what comes meanwhile joins it.
+	turn chan struct{}
+
+	stateLock sync.Mutex
+	shared    *programImportExit
+}
+
+// A session that lookups and connections share. The last one's end closes it.
+type programImportExit struct {
+	session *SidecarEgressSession
+	// Both under the lock of ProgramImportExits. How many use it, and whether one of them reached nothing through it, so
+	// the next leaves by another exit where there is one.
+	uses   int
+	failed bool
 }
 
 var _ ProgramImportRoomExits = (*ProgramImportExits)(nil)
 
 // The exits of device.
 func NewProgramImportExits(device *Sidecar) *ProgramImportExits {
-	return &ProgramImportExits{device: device}
+	return newProgramImportExits(device.SidecarEgress)
+}
+
+// The exits of the egress that egress answers at each use.
+func newProgramImportExits(egress func() (*SidecarEgress, error)) *ProgramImportExits {
+	return &ProgramImportExits{egress: egress, turn: make(chan struct{}, 1)}
+}
+
+// The shared session for one more use, nil where none stands. One that failed is joined only where anyway says so, and
+// else answered as failed.
+func (self *ProgramImportExits) join(anyway bool) (exit *programImportExit, failed bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	exit = self.shared
+	if exit == nil || exit.session.ended() || exit.session.exitChanged() {
+		return nil, false
+	}
+	if exit.failed && !anyway {
+		return nil, true
+	}
+	exit.uses += 1
+	return exit, exit.failed
+}
+
+// Begins a use of the shared session, opening one where none stands. Its caller ends the use (leave).
+func (self *ProgramImportExits) enter(ctx context.Context) (*programImportExit, error) {
+	egress, err := self.egress()
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case self.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-self.turn }()
+	standing, failed := self.join(false)
+	if standing != nil {
+		return standing, nil
+	}
+	session, err := egress.Session(ctx, &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto, Fresh: failed})
+	if err != nil {
+		if exit, _ := self.join(true); exit != nil {
+			// no other exit opens, and what failed through this one may have been its host's own fault
+			return exit, nil
+		}
+		return nil, err
+	}
+	exit := &programImportExit{session: session, uses: 1}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	// what uses the one before keeps it to its end
+	self.shared = exit
+	return exit, nil
+}
+
+// Ends a use of exit, and exit with its last. err is what the use came to.
+func (self *ProgramImportExits) leave(exit *programImportExit, err error) error {
+	code := SidecarEgressCodeOf(err)
+	last := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		exit.failed = exit.failed || code == SidecarEgressCodeTimeout || code == SidecarEgressCodeUnreachable
+		exit.uses -= 1
+		if exit.uses == 0 && self.shared == exit {
+			self.shared = nil
+		}
+		return exit.uses == 0
+	}()
+	if !last {
+		return nil
+	}
+	return exit.session.Close()
 }
 
 // Runs read over one session, within the time a fetch has.
 func (self *ProgramImportExits) session(ctx context.Context, read func(ctx context.Context, session *SidecarEgressSession, settings *FetchSettings) error) error {
-	egress, err := self.device.SidecarEgress()
+	egress, err := self.egress()
 	if err != nil {
 		return err
 	}
@@ -65,12 +153,13 @@ func (self *ProgramImportExits) AddressCheck(ctx context.Context) (check *Egress
 }
 
 // See ProgramImportResolver.
-func (self *ProgramImportExits) PublicAddresses(ctx context.Context, host string) (addresses []netip.Addr, err error) {
-	err = self.session(ctx, func(ctx context.Context, session *SidecarEgressSession, _ *FetchSettings) error {
-		addresses, err = session.Resolve(ctx, host)
-		return err
-	})
-	return addresses, err
+func (self *ProgramImportExits) PublicAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
+	exit, err := self.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	addresses, err := exit.session.Resolve(ctx, host)
+	return addresses, errors.Join(err, self.leave(exit, err))
 }
 
 // See ProgramImportReader.
@@ -95,34 +184,30 @@ func (self *ProgramImportExits) PublicResource(ctx context.Context, address stri
 	return self.read(ctx, target, limit)
 }
 
-// Dials host at one of addresses on TCP 443, each checked again. The session ends with the connection.
+// Dials host at one of addresses on TCP 443, each checked again. The connection uses the session until it is closed.
 func (self *ProgramImportExits) DialPublic(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error) {
-	egress, err := self.device.SidecarEgress()
+	exit, err := self.enter(ctx)
 	if err != nil {
 		return nil, err
 	}
-	session, err := egress.Session(ctx, &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto})
+	conn, err := exit.session.DialPinned(ctx, host, serviceEgressHttpsPort, addresses)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, self.leave(exit, err))
 	}
-	conn, err := session.DialPinned(ctx, host, 443, addresses)
-	if err != nil {
-		return nil, errors.Join(err, session.Close())
-	}
-	return &programImportConn{Conn: conn, session: session}, nil
+	return &programImportConn{Conn: conn, leave: func() error { return self.leave(exit, nil) }}, nil
 }
 
-// A connection whose egress session ends with it.
+// A connection that uses a shared egress session.
 type programImportConn struct {
 	net.Conn
-	session *SidecarEgressSession
-	once    sync.Once
+	leave func() error
+	once  sync.Once
 }
 
-// Closes the connection, and its egress session once.
+// Closes the connection, and ends its use of the session once.
 func (self *programImportConn) Close() error {
 	err := self.Conn.Close()
-	self.once.Do(func() { err = errors.Join(err, self.session.Close()) })
+	self.once.Do(func() { err = errors.Join(err, self.leave()) })
 	return err
 }
 
