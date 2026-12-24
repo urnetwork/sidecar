@@ -8,24 +8,25 @@
 //     device lacks the memory, a build or an accelerator for is refused with the catalog's reason, never pulled.
 //   - The model's file is the one the engine would load on this device (inferLocalModelFile: the GPU build where the
 //     device and the model have one), taken from the api in chunks each checked against the index the signed manifest
-//     pins, resumed at the first chunk missing, Hugging Face's pinned commit the fallback by ranges; it is opened only
-//     once whole (InferModelFile.OpenWhole), which WholePath is how an engine finds it.
+//     pins, resumed at the first chunk missing, and from nowhere else; it is opened only once whole (InferModelFile.OpenWhole), which WholePath is how an engine finds it.
 //   - On a desktop the engine's files come first, whole, from the manifest's https URLs (LiteRT-LM's release): its C
-//     library, its GPU plugins where the model runs on the GPU, and Dawn where the version needs it; each is written to
-//     a part, its size held to the manifest's and its SHA-256 checked before it is moved into place, a mismatch
-//     deleted and refused, and the helper checks it again before it loads it (§6.5's desktop row). A file already in
-//     place is checked, and one off its pin deleted and fetched again.
+//     library, its GPU plugins where the model runs on the GPU, and Dawn where the version needs it, each its url's
+//     whole file or the part of a zip there that holds it (InferManifestDeflated); each is written to a part, its size
+//     held to the manifest's and its SHA-256 checked before it is moved into place, a mismatch deleted and refused, and
+//     the helper checks it again before it loads it (§6.5's desktop row). A file already in place is checked, and one
+//     off its pin deleted and fetched again.
 //   - Progress is the model's chunks done, and an engine file's bytes, one call at a time, in order.
 //   - Remove deletes a model's every state: its part, its list of chunks done, its whole file and its kept index.
 //
 // A pull starts only when its caller asks, at the person's first pick, never at install (§6.12), and goes from the
-// device itself with no credential: no token, cookie or member id reaches the api, a cache, the hub or the engine's
+// device itself with no credential: no token, cookie or member id reaches the api, a cache or the engine's
 // release, so the api sees a file and an address and no member. Nothing here is an inference's request (IC-5). Safe for
 // concurrent use: one file's fetch and removal run one at a time.
 
 package sidecar
 
 import (
+	"compress/flate"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -68,15 +69,18 @@ type InferPullProgress struct {
 	// Its size, and the bytes done, in bytes.
 	ByteCount     int64 `json:"byte_count"`
 	DoneByteCount int64 `json:"done_byte_count"`
-	// Where its bytes come from now: the api or the hub for the model, the engine's release for an engine file.
+	// Where its bytes come from: api for the model, release for an engine file.
 	Source string `json:"source"`
 	// The file's place among the pull's, from 1.
 	FileIndex int `json:"file_index"`
 	FileCount int `json:"file_count"`
 }
 
-// Where an engine file's bytes come from.
-const inferPullSourceRelease = "release"
+// Where a pull's bytes come from: the model's from the api, an engine file's from the engine's release.
+const (
+	inferPullSourceApi     = "api"
+	inferPullSourceRelease = "release"
+)
 
 // What a model file of this device's is: whole, a part a download began, or nothing.
 type InferPullFileState string
@@ -275,7 +279,7 @@ func (self *InferPull) engineFiles(device *InferDeviceCapabilities, backend Infe
 
 // Pulls name's local model, and on a desktop its engine's files, reporting progress to listener where it is not nil,
 // one call at a time, in order; it should return promptly. An error is ctx's, the catalog's refusal, an
-// *InferDownloadError (download_corrupt naming its chunk, download_unavailable, download_no_space), or a local file's;
+// *InferDownloadError (download_corrupt naming its chunk, download_absent, download_unavailable, download_no_space), or a local file's;
 // what was done is kept for the next try.
 func (self *InferPull) Pull(ctx context.Context, name string, listener func(*InferPullProgress)) error {
 	resolution, device, err := self.resolve(ctx, name)
@@ -327,7 +331,7 @@ func (self *InferPull) Pull(ctx context.Context, name string, listener func(*Inf
 			DoneChunkCount: progress.DoneChunkCount,
 			ByteCount:      progress.ByteCount,
 			DoneByteCount:  progress.DoneByteCount,
-			Source:         string(progress.Source),
+			Source:         inferPullSourceApi,
 			FileIndex:      fileCount,
 		})
 	})
@@ -456,6 +460,60 @@ func (self *inferPullCounter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// An engine file's bytes as its url gives them, fetchCtx bounding the request within ctx: the answer's own, of the
+// manifest's size where it names one; or, for a file in an archive, the part of it that holds the file, inflated, whose
+// answer must be a 206 of exactly that part. The caller reads at most a byte past the manifest's size, whatever a stream
+// inflates to, and checks the bytes.
+func (self *InferPull) openEngineFile(ctx context.Context, fetchCtx context.Context, target *url.URL, file *InferManifestFile) (io.ReadCloser, error) {
+	request, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	want, byteCount := http.StatusOK, file.ByteCount
+	if deflated := file.Deflated; deflated != nil {
+		want, byteCount = http.StatusPartialContent, deflated.ByteCount
+		request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", deflated.Offset, deflated.Offset+deflated.ByteCount-1))
+		// so no encoding changes what the range covers
+		request.Header.Set("Accept-Encoding", "identity")
+	}
+	response, err := self.engineClient.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, inferEngineFileError(InferDownloadErrorUnavailable, file, "the engine's release did not answer")
+	}
+	refuse := func(code InferDownloadErrorCode, format string, a ...any) (io.ReadCloser, error) {
+		response.Body.Close()
+		return nil, inferEngineFileError(code, file, format, a...)
+	}
+	if response.StatusCode != want {
+		return refuse(InferDownloadErrorUnavailable, "the engine's release answered %d", response.StatusCode)
+	}
+	if 0 <= response.ContentLength && response.ContentLength != byteCount {
+		return refuse(InferDownloadErrorCorrupt, "the engine's release offered %d bytes, not the manifest's %d", response.ContentLength, byteCount)
+	}
+	deflated := file.Deflated
+	if deflated == nil {
+		return response.Body, nil
+	}
+	if !inferDownloadContentRangeIs(response.Header.Get("Content-Range"), deflated.Offset, deflated.Offset+deflated.ByteCount-1, deflated.ArchiveByteCount) {
+		return refuse(InferDownloadErrorCorrupt, "the engine's release offered another part of its archive")
+	}
+	return &inferDeflatedBody{Reader: flate.NewReader(io.LimitReader(response.Body, deflated.ByteCount)), body: response.Body}, nil
+}
+
+// The inflated bytes of an answer's body, which closes the body.
+type inferDeflatedBody struct {
+	io.Reader
+	body io.Closer
+}
+
+// See io.Closer.
+func (self *inferDeflatedBody) Close() error {
+	return self.body.Close()
+}
+
 // Takes one engine file whole into the engine directory: kept where it is there on its pin, else fetched to a part,
 // its size and SHA-256 checked before it is moved into place, a mismatch deleted and refused. report hears the bytes
 // done and, once, that it is whole.
@@ -498,24 +556,11 @@ func (self *InferPull) pullEngineFile(ctx context.Context, file *InferManifestFi
 	if err != nil || target.Scheme != "https" {
 		return inferEngineFileError(InferDownloadErrorUnavailable, file, "its url is not https")
 	}
-	request, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, target.String(), nil)
+	body, err := self.openEngineFile(ctx, fetchCtx, target, file)
 	if err != nil {
 		return err
 	}
-	response, err := self.engineClient.Do(request)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return inferEngineFileError(InferDownloadErrorUnavailable, file, "the engine's release did not answer")
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return inferEngineFileError(InferDownloadErrorUnavailable, file, "the engine's release answered %d", response.StatusCode)
-	}
-	if 0 <= response.ContentLength && response.ContentLength != file.ByteCount {
-		return inferEngineFileError(InferDownloadErrorCorrupt, file, "the engine's release offered %d bytes, not the manifest's %d", response.ContentLength, file.ByteCount)
-	}
+	defer body.Close()
 	written, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -526,11 +571,15 @@ func (self *InferPull) pullEngineFile(ctx context.Context, file *InferManifestFi
 	}
 	counter := &inferPullCounter{digest: sha256.New(), report: func(count int64) { report(count, false) }}
 	// one byte past the manifest's size tells a longer answer from a whole one, which is refused, never cut
-	copied, err := io.Copy(io.MultiWriter(written, counter), io.LimitReader(response.Body, file.ByteCount+1))
+	copied, err := io.Copy(io.MultiWriter(written, counter), io.LimitReader(body, file.ByteCount+1))
 	if err != nil {
 		removePart()
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		var corrupt flate.CorruptInputError
+		if errors.As(err, &corrupt) {
+			return inferEngineFileError(InferDownloadErrorCorrupt, file, "it was not the manifest's file, so it was deleted")
 		}
 		return inferEngineFileError(InferDownloadErrorUnavailable, file, "the engine's release stopped answering")
 	}
@@ -558,7 +607,7 @@ func (self *InferPull) pullEngineFile(ctx context.Context, file *InferManifestFi
 	return nil
 }
 
-// Why a pull failed, as every surface shows it: its code (download_corrupt, download_unavailable or download_no_space,
+// Why a pull failed, as every surface shows it: its code (download_corrupt, download_absent, download_unavailable or download_no_space,
 // model_refused, canceled, or pull_failed), the chunk download_corrupt names, -1 for the index, and why in the pull's
 // own words.
 type InferPullError struct {

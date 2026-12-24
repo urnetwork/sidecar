@@ -979,3 +979,38 @@ func TestInferCatalogHarnessStrengthRefusesMalformedManifest(t *testing.T) {
 		t.Errorf("local catalog with a malformed manifest strength: %v", err)
 	}
 }
+
+// A device is judged by the memory it was sold with, not by the part its system reports: a laptop of 16 GiB says 15.4 or
+// less, a phone of 6 GiB about 5.4. One sold with less than a model needs is still told so.
+func TestInferLocalModelsAtTheMemoryASystemReports(t *testing.T) {
+	const gib = 1024 * 1024 * 1024
+	for _, c := range []struct {
+		platform string
+		class    InferDeviceClass
+		reported float64
+		want     string
+	}{
+		{platform: "linux/amd64", class: InferDeviceClassLaptop, reported: 15.4, want: "local-gemma-4-e4b-off"},
+		{platform: "windows/amd64", class: InferDeviceClassLaptop, reported: 14, want: "local-gemma-4-e4b-off"},
+		{platform: "linux/amd64", class: InferDeviceClassLaptop, reported: 11.6, want: "local-gemma-4-e2b-off"},
+		{platform: "android/arm64", class: InferDeviceClassPhone, reported: 5.4, want: "local-gemma-4-e2b-off"},
+		{platform: "ios/arm64", class: InferDeviceClassPhone, reported: 5.5, want: "local-gemma-4-e2b-off"},
+		{platform: "android/arm64", class: InferDeviceClassPhone, reported: 3.7, want: ""},
+	} {
+		manifest := testInferManifest()
+		if manifest.Engine(c.platform) == nil {
+			manifest.Engines = append(manifest.Engines, &InferManifestEngine{Platform: c.platform, Version: "v0.21.0", Libraries: manifest.Engines[0].Libraries})
+		}
+		device := testInferDevice(c.platform, c.class, 0, false)
+		device.MemoryByteCount = int64(c.reported * gib)
+		catalog := testInferLocalCatalog(t, manifest, device)
+		if name, _ := catalog.Recommended(); name != c.want {
+			t.Errorf("%s with %.1f GiB reported: %q, want %q", c.platform, c.reported, name, c.want)
+		}
+		for _, entry := range catalog.Entries() {
+			if entry.Model == "gemma-4-26b-a4b" && entry.Unavailable == "" {
+				t.Errorf("%s with %.1f GiB is offered the largest model", c.platform, c.reported)
+			}
+		}
+	}
+}

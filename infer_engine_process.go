@@ -173,7 +173,8 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 	}, nil
 }
 
-// See InferLocalEngine: the device as the args gave it, else as its OS reports it; an error where this host cannot run
+// See InferLocalEngine: the device as the args gave it, else as its OS reports it, without a GPU this build has no plugin
+// for; an error where this host cannot run
 // a confined helper, so the router lists local inference unavailable with why (§6.5).
 func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceCapabilities, error) {
 	if err := self.confineAvailable(); err != nil {
@@ -182,10 +183,20 @@ func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceC
 	if _, err := os.Stat(self.helperPath); err != nil {
 		return nil, fmt.Errorf("no ur-engine helper at its place beside ur, so this build runs no local model: %w", err)
 	}
-	if self.capabilities != nil {
-		return self.capabilities.clone(), nil
+	device := self.capabilities.clone()
+	if device == nil {
+		var err error
+		if device, err = inferEngineDeviceCapabilities(); err != nil {
+			return nil, err
+		}
 	}
-	return inferEngineDeviceCapabilities()
+	// the engine's library runs on the CPU alone, so a GPU counts only where the release pins its plugin
+	if engine := self.manifest.Engine(device.Platform); engine == nil || len(engine.GpuPlugins) == 0 {
+		device.Accelerators = slices.DeleteFunc(device.Accelerators, func(accelerator InferAccelerator) bool {
+			return accelerator == InferAcceleratorGpu
+		})
+	}
+	return device, nil
 }
 
 // What runs one local model on this device: the backend, the model's file and the engine's files, and how many engines
@@ -264,7 +275,7 @@ func (self *InferEngineProcess) plan(ctx context.Context, call *InferCall) (*inf
 	// a second engine only where the device holds the model twice over
 	instances := 1
 	for count := 2; count <= self.settings.EngineInstanceMaxCount; count += 1 {
-		if int64(count)*local.MinMemoryByteCount <= device.MemoryByteCount {
+		if device.holdsMemory(int64(count)*local.MinMemoryByteCount, self.settings) {
 			instances = count
 		}
 	}

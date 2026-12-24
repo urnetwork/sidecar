@@ -6,9 +6,10 @@
 //
 // Fetch takes one local file the signed manifest names:
 //
-//   - the index first, from the api, GET <api>/compute/models/{sha256}/index, the api's address the host list's
-//     (SidecarSettings.ApiUrl, which SidecarHostList.ApplyServiceUrls fills), checked against the manifest's
-//     index_sha256 by ParseInferModelIndex and kept beside the file, where it is read again only through that pin;
+//   - the index first, the one this build carries beside its manifest, else from the api, GET
+//     <api>/compute/models/{sha256}/index, the api's address the host list's (SidecarSettings.ApiUrl, which
+//     SidecarHostList.ApplyServiceUrls fills), checked against the manifest's index_sha256 by ParseInferModelIndex and
+//     kept beside the file, where it is read again only through that pin;
 //   - then the chunks, GET <api>/compute/models/{sha256}/chunks/{n}, at most ModelChunkFetchConcurrency at a time, from
 //     the first chunk not done on, each read whole and no longer than its index entry, checked against the index,
 //     written at its offset in the part, the part synced, and only then marked done (infer_download_state.go);
@@ -17,12 +18,15 @@
 //   - once every chunk is done the part becomes the whole file, the one state InferModelFile.OpenWhole opens.
 //
 // A dropped connection, a crash or a restart costs at most the chunks in flight: the next Fetch resumes at the first
-// chunk not marked done and fetches nothing done again. Where the api cannot be reached, the chunks come from the
-// manifest's Hugging Face URL at its pinned commit by Range requests, checked against the same index, and go back to
-// the api once it answers (infer_download_fallback.go). The index comes from the api alone, since the hub serves none:
-// a download with no index kept whose api cannot give one stops.
+// chunk not marked done and fetches nothing done again.
 //
-// No request carries a credential: no token, cookie, DPoP proof or member id reaches the api, a cache or the hub, so
+// The api is the only place a model comes from (owner, 1278): the manifest's url names where the publisher keeps the
+// file and is never asked. The api that holds no copy of a file answers 404, and the download stops at once with
+// download_absent, which a page says as a model that is not available yet. The api that cannot be reached stops it with
+// download_unavailable: at once for a connection refused, no route or no name, else after ModelApiUnreachableCount
+// timeouts, 5xx answers or dropped connections in a row, any answer of the api's starting that count again.
+//
+// No request carries a credential: no token, cookie, DPoP proof or member id reaches the api or a cache, so
 // the api learns a file and an address and never a member (CO-49), and no request is an inference's (IC-5). Every
 // request goes through the host's transport, the daemon's egress-bound SidecarApi transport, never net/http's default
 // one. Every count, size, time and retry is an InferSettings field (QD-702).
@@ -60,8 +64,10 @@ type InferDownloadErrorCode string
 const (
 	// A chunk, or the index, failed its check every time it was fetched: Chunk names it, -1 for the index.
 	InferDownloadErrorCorrupt InferDownloadErrorCode = "download_corrupt"
-	// Neither the api nor the hub gave what the download asked for: unreachable, refusing, or past its retries.
+	// The api did not give what the download asked for: unreachable, refusing, or past its retries.
 	InferDownloadErrorUnavailable InferDownloadErrorCode = "download_unavailable"
+	// The api holds no copy of the file: this model is not available yet.
+	InferDownloadErrorAbsent InferDownloadErrorCode = "download_absent"
 	// The directory's volume lacks room for what is left to write and the margin, or tells nothing of its room.
 	InferDownloadErrorNoSpace InferDownloadErrorCode = "download_no_space"
 )
@@ -112,22 +118,13 @@ func (self *InferDownloadError) Unwrap() error {
 var (
 	ErrInferDownloadCorrupt     = &InferDownloadError{Code: InferDownloadErrorCorrupt, Chunk: -1}
 	ErrInferDownloadUnavailable = &InferDownloadError{Code: InferDownloadErrorUnavailable, Chunk: -1}
+	ErrInferDownloadAbsent      = &InferDownloadError{Code: InferDownloadErrorAbsent, Chunk: -1}
 	ErrInferDownloadNoSpace     = &InferDownloadError{Code: InferDownloadErrorNoSpace, Chunk: -1}
 )
 
 // A model file that is not whole: none, a part, one a download of is running, or one whose check found a chunk changed,
 // which it was returned to its part for. A fetch makes it whole.
 var ErrInferModelNotWhole = errors.New("model file not whole")
-
-// Where a download's chunks come from.
-type InferModelDownloadSource string
-
-const (
-	// The api's model routes: every download's first.
-	InferModelDownloadSourceApi InferModelDownloadSource = "api"
-	// The manifest's Hugging Face URL, by ranges, while the api cannot be reached.
-	InferModelDownloadSourceHub InferModelDownloadSource = "hub"
-)
 
 // How far a download is, as Pull and the bot tab show it (§15.4): by chunks done, and bytes.
 type InferModelDownloadProgress struct {
@@ -138,8 +135,6 @@ type InferModelDownloadProgress struct {
 	// The file's size, and the bytes of the chunks done, in bytes.
 	ByteCount     int64
 	DoneByteCount int64
-	// Where the chunks come from now.
-	Source InferModelDownloadSource
 }
 
 // What a download needs from its host.
@@ -147,7 +142,7 @@ type InferModelDownloadArgs struct {
 	// The api's base url, https://<host>[:<port>]: the host list's (SidecarSettings.ApiUrl, which
 	// SidecarHostList.ApplyServiceUrls fills). Refused unless https, with a host and no user, query or fragment.
 	ApiUrl string
-	// What every request goes through, the api's and the hub's: the daemon's SidecarApi transport, bound to its egress,
+	// What every request goes through: the daemon's SidecarApi transport, bound to its egress,
 	// or the sdk's. Required: the download never takes net/http's default transport, whose sockets would follow a
 	// tunnel's route back into this process.
 	Transport http.RoundTripper
@@ -161,6 +156,9 @@ type InferModelDownloadArgs struct {
 	Log Logger
 	// The bytes free to this process on the volume of a directory; nil reads the OS's (infer_download_space_*.go).
 	FreeByteCount func(directory string) (int64, error)
+	// The index the host holds for the file of a SHA-256, nil for none, which its pin checks as the api's; nil takes the
+	// build's own (inferReleaseModelIndex).
+	Index func(fileSha256 string) []byte
 }
 
 // Downloads local model files into one directory (see the file's comment). A directory has one download: the slots
@@ -175,6 +173,7 @@ type InferModelDownload struct {
 	clock         Clock
 	log           Logger
 	freeByteCount func(directory string) (int64, error)
+	carriedIndex  func(fileSha256 string) []byte
 	// the api's client, which follows no redirect, since the api sends none
 	apiClient *http.Client
 
@@ -209,6 +208,10 @@ func NewInferModelDownload(args *InferModelDownloadArgs) (*InferModelDownload, e
 	if freeByteCount == nil {
 		freeByteCount = inferDownloadFreeByteCount
 	}
+	carriedIndex := args.Index
+	if carriedIndex == nil {
+		carriedIndex = inferReleaseModelIndex
+	}
 	return &InferModelDownload{
 		apiUrl:        apiUrl,
 		transport:     args.Transport,
@@ -217,6 +220,7 @@ func NewInferModelDownload(args *InferModelDownloadArgs) (*InferModelDownload, e
 		clock:         clock,
 		log:           loggerOrDefault(args.Log),
 		freeByteCount: freeByteCount,
+		carriedIndex:  carriedIndex,
 		apiClient: &http.Client{
 			Transport: args.Transport,
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
@@ -328,15 +332,17 @@ type inferFetchOutcome int
 const (
 	// the bytes, whole and checked
 	inferFetchOk inferFetchOutcome = iota
-	// an answer the source gave whole that is not what was asked: another hash or length, or a longer body
+	// an answer the api gave whole that is not what was asked: another hash or length, or a longer body
 	inferFetchCorrupt
-	// the source could not be reached: a connection refused, no route, no name
+	// the api could not be reached: a connection refused, no route, no name
 	inferFetchUnreachable
 	// no answer in time, a 5xx answer, or a connection dropped mid-answer
 	inferFetchUnanswered
-	// the source's rate limit: a 429, asked again after its wait
+	// the api's rate limit: a 429, asked again after its wait
 	inferFetchLimited
-	// an answer the download refuses outright: another 4xx, a redirect it may not follow, a whole file to a range
+	// the api holds no copy of the file: a 404
+	inferFetchAbsent
+	// an answer the download refuses outright: another 4xx, or a redirect, which the api never sends
 	inferFetchRefused
 	// the caller's context ended
 	inferFetchCanceled
@@ -351,7 +357,7 @@ type inferFetchResult struct {
 	data []byte
 	// ok: the index
 	index *InferModelIndex
-	// limited: the wait the source asked for, 0 for none given, and when its answer was read, which the wait runs from
+	// limited: the wait the api asked for, 0 for none given, and when its answer was read, which the wait runs from
 	retryAfter time.Duration
 	answeredAt time.Time
 	// what went wrong, in the download's words
@@ -364,7 +370,7 @@ type inferFetchResult struct {
 
 // One request through client, its answer read by answer while the request's timeout runs. A transport's failure,
 // before an answer or as its body is read, is classified: unreachable for a dial or a name that failed, unanswered for a
-// timeout or a dropped connection, refused for a redirect the client may not follow, canceled for ctx's end.
+// timeout or a dropped connection, canceled for ctx's end.
 func (self *InferModelDownload) exchange(ctx context.Context, client *http.Client, method string, target string, header http.Header, timeout time.Duration, answer func(response *http.Response) *inferFetchResult) *inferFetchResult {
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -407,8 +413,6 @@ func (self *InferModelDownload) transportFailure(ctx context.Context, timedOut b
 		return &inferFetchResult{outcome: inferFetchCanceled, err: ctx.Err()}
 	case timedOut:
 		return &inferFetchResult{outcome: inferFetchUnanswered, why: "no answer in time"}
-	case errors.Is(err, errInferDownloadRedirectRefused):
-		return &inferFetchResult{outcome: inferFetchRefused, why: "a redirect it may not follow"}
 	case errors.As(err, &dnsError) && !dnsError.IsTimeout:
 		return &inferFetchResult{outcome: inferFetchUnreachable, why: "no name"}
 	case errors.As(err, &opError) && opError.Op == "dial" && !opError.Timeout():
@@ -419,19 +423,21 @@ func (self *InferModelDownload) transportFailure(ctx context.Context, timedOut b
 	return &inferFetchResult{outcome: inferFetchUnanswered, why: "the connection dropped"}
 }
 
-// nil when response's status is want, else what it counts as: a 429 limited, with its Retry-After; a 5xx unanswered;
-// anything else refused.
-func (self *InferModelDownload) statusResult(response *http.Response, source InferModelDownloadSource, want int) *inferFetchResult {
+// nil when response's status is 200, else what it counts as: a 429 limited, with its Retry-After; a 5xx unanswered; a
+// 404 absent; anything else refused.
+func (self *InferModelDownload) statusResult(response *http.Response) *inferFetchResult {
 	switch {
-	case response.StatusCode == want:
+	case response.StatusCode == http.StatusOK:
 		return nil
 	case response.StatusCode == http.StatusTooManyRequests:
 		answeredAt := self.clock.Now()
 		return &inferFetchResult{outcome: inferFetchLimited, retryAfter: self.retryAfterOf(response, answeredAt), answeredAt: answeredAt, why: "its rate limit"}
 	case http.StatusInternalServerError <= response.StatusCode:
-		return &inferFetchResult{outcome: inferFetchUnanswered, why: fmt.Sprintf("the %s answered %d", source, response.StatusCode)}
+		return &inferFetchResult{outcome: inferFetchUnanswered, why: fmt.Sprintf("the api answered %d", response.StatusCode)}
+	case response.StatusCode == http.StatusNotFound:
+		return &inferFetchResult{outcome: inferFetchAbsent, why: "the api holds no copy of it"}
 	}
-	return &inferFetchResult{outcome: inferFetchRefused, why: fmt.Sprintf("the %s answered %d", source, response.StatusCode)}
+	return &inferFetchResult{outcome: inferFetchRefused, why: fmt.Sprintf("the api answered %d", response.StatusCode)}
 }
 
 // The wait a 429's Retry-After asks for, in seconds or as a date on this download's clock, read at now; 0 for none or
@@ -490,9 +496,6 @@ type inferDownloadRun struct {
 	file      *InferManifestModelFile
 	settings  *InferSettings
 	listener  func(*InferModelDownloadProgress)
-	// the fallback's url, nil for none, and the client that follows its redirects
-	hubUrl    *url.URL
-	hubClient *http.Client
 
 	// set before the chunks are fetched, then only read
 	index    *InferModelIndex
@@ -512,27 +515,19 @@ type inferDownloadRun struct {
 	// the chunks not done, in order, and the next of them to take
 	missing     []int
 	nextMissing int
-	// the source: the api until it cannot be reached, then the hub until it answers again
-	onHub              bool
-	apiUnansweredCount int
-	hubFailureCount    int
-	apiProbeTime       time.Time
+	// the requests in a row the api did not answer
+	unansweredCount int
 }
 
 // A run of file's fetch.
 func newInferDownloadRun(download *InferModelDownload, modelFile *InferModelFile, listener func(*InferModelDownloadProgress)) *inferDownloadRun {
-	run := &inferDownloadRun{
+	return &inferDownloadRun{
 		download:  download,
 		modelFile: modelFile,
 		file:      modelFile.file,
 		settings:  download.settings,
 		listener:  listener,
-		hubUrl:    inferDownloadHubUrl(modelFile.file, download.settings),
 	}
-	if run.hubUrl != nil {
-		run.hubClient = &http.Client{Transport: download.transport, CheckRedirect: run.checkHubRedirect}
-	}
-	return run
 }
 
 // The fetch: the whole file's check, the room, the index, the part, the chunks, then whole.
@@ -620,17 +615,27 @@ func (self *inferDownloadRun) checkRoom(leftByteCount int64) error {
 	return nil
 }
 
-// The index, from the api alone: kept beside the file once it passes its pin. One off its pin is fetched again
-// ModelChunkRetryCount times, then download_corrupt; the api unreachable, refusing, or past its unanswered count or its
-// 429s is download_unavailable, since the hub serves no index.
+// The index, the build's own where it carries one that passes the pin, else the api's: kept beside the file once it
+// passes its pin. One of the api's off its pin is fetched again
+// ModelChunkRetryCount times, then download_corrupt; the api holding none is download_absent; the api unreachable,
+// refusing, or past its unanswered count or its 429s is download_unavailable.
 func (self *inferDownloadRun) fetchIndex(ctx context.Context) (*InferModelIndex, error) {
+	if data := self.download.carriedIndex(self.file.Sha256); data != nil {
+		if index, err := ParseInferModelIndex(data, self.file, self.settings); err == nil {
+			if err := self.modelFile.keepIndexWithLock(index); err != nil {
+				return nil, err
+			}
+			return index, nil
+		}
+		self.download.log.Warningf("[infer_download]%s's index in this build is off its pin, so the api is asked\n", self.file.Sha256)
+	}
 	target := self.download.apiObjectUrl(self.file.Sha256, "index")
 	corruptCount := 0
 	limitedCount := 0
 	unansweredCount := 0
 	for {
 		result := self.download.exchange(ctx, self.download.apiClient, http.MethodGet, target, nil, self.settings.ModelIndexTimeout, func(response *http.Response) *inferFetchResult {
-			if result := self.download.statusResult(response, InferModelDownloadSourceApi, http.StatusOK); result != nil {
+			if result := self.download.statusResult(response); result != nil {
 				return result
 			}
 			maxByteCount := int64(max(0, self.settings.ModelIndexMaxByteCount))
@@ -672,13 +677,15 @@ func (self *inferDownloadRun) fetchIndex(ctx context.Context) (*InferModelIndex,
 				return nil, err
 			}
 		case inferFetchUnreachable:
-			return nil, self.unavailable(-1, "the api cannot be reached for the index (%s), which only it serves", result.why)
+			return nil, self.unavailable(-1, "the api cannot be reached for the index (%s)", result.why)
+		case inferFetchAbsent:
+			return nil, self.absent(-1)
 		case inferFetchRefused:
 			return nil, self.unavailable(-1, "the api refused the index: %s", result.why)
 		default:
 			unansweredCount += 1
 			if max(1, self.settings.ModelApiUnreachableCount) <= unansweredCount {
-				return nil, self.unavailable(-1, "the api did not answer for the index (%s), which only it serves", result.why)
+				return nil, self.unavailable(-1, "the api did not answer for the index (%s)", result.why)
 			}
 			if err := self.wait(ctx, self.settings.ModelFetchRetryInterval); err != nil {
 				return nil, err
@@ -690,6 +697,11 @@ func (self *inferDownloadRun) fetchIndex(ctx context.Context) (*InferModelIndex,
 // download_unavailable at chunk, -1 for none.
 func (self *inferDownloadRun) unavailable(chunk int, format string, a ...any) *InferDownloadError {
 	return &InferDownloadError{Code: InferDownloadErrorUnavailable, Sha256: self.file.Sha256, Chunk: chunk, Message: fmt.Sprintf(format, a...)}
+}
+
+// download_absent at chunk, -1 for none.
+func (self *inferDownloadRun) absent(chunk int) *InferDownloadError {
+	return &InferDownloadError{Code: InferDownloadErrorAbsent, Sha256: self.file.Sha256, Chunk: chunk, Message: "the api holds no copy of it"}
 }
 
 // Waits timeout on the download's clock, or until ctx ends.
@@ -774,36 +786,29 @@ func (self *inferDownloadRun) takeMissing() (*InferModelChunk, bool) {
 	return self.index.Chunk(n)
 }
 
-// Fetches one chunk until it is written and marked done, from the source the run is on: fetched again for a failed
-// check ModelChunkRetryCount times, waited out for a 429 ModelRateLimitedMaxCount times, and asked again, here or at the
-// other source, after a timeout, a 5xx or a dropped connection, as the source's counts allow.
+// Fetches one chunk until it is written and marked done: fetched again for a failed check ModelChunkRetryCount times,
+// waited out for a 429 ModelRateLimitedMaxCount times, and asked again after a timeout, a 5xx or a dropped connection
+// until ModelApiUnreachableCount of them came in a row.
 func (self *inferDownloadRun) fetchChunk(ctx context.Context, chunk *InferModelChunk, buffer []byte) error {
 	corruptCount := 0
 	limitedCount := 0
-	for attempt := 0; ; attempt += 1 {
+	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// the api is asked again only before a chunk's first request: a chunk moved to the hub stays there
-		source := self.source(ctx, attempt == 0)
-		var result *inferFetchResult
-		if source == InferModelDownloadSourceHub {
-			result = self.fetchHubChunk(ctx, chunk, buffer)
-		} else {
-			result = self.fetchApiChunk(ctx, chunk, buffer)
-		}
+		result := self.fetchApiChunk(ctx, chunk, buffer)
 		switch result.outcome {
 		case inferFetchCanceled:
 			return result.err
 		case inferFetchOk:
-			self.answered(source)
+			self.answered()
 			return self.writeChunk(chunk, result.data)
 		case inferFetchCorrupt:
-			// the source answered, so it is reached
-			self.answered(source)
+			// the api answered, so it is reached
+			self.answered()
 			corruptCount += 1
-			self.download.log.Warningf("[infer_download]%s's chunk %d from the %s failed its check (%s), %d of %d\n",
-				self.file.Sha256, chunk.Number, source, result.why, corruptCount, max(0, self.settings.ModelChunkRetryCount)+1)
+			self.download.log.Warningf("[infer_download]%s's chunk %d failed its check (%s), %d of %d\n",
+				self.file.Sha256, chunk.Number, result.why, corruptCount, max(0, self.settings.ModelChunkRetryCount)+1)
 			if max(0, self.settings.ModelChunkRetryCount) < corruptCount {
 				return &InferDownloadError{Code: InferDownloadErrorCorrupt, Sha256: self.file.Sha256, Chunk: chunk.Number,
 					Message: fmt.Sprintf("it failed its check %d times", corruptCount)}
@@ -811,33 +816,48 @@ func (self *inferDownloadRun) fetchChunk(ctx context.Context, chunk *InferModelC
 		case inferFetchLimited:
 			limitedCount += 1
 			if max(0, self.settings.ModelRateLimitedMaxCount) < limitedCount {
-				return self.unavailable(chunk.Number, "the %s kept refusing it for its rate limit", source)
+				return self.unavailable(chunk.Number, "the api kept refusing it for its rate limit")
 			}
 			if err := self.waitUntil(ctx, result.answeredAt.Add(self.limitedWait(result))); err != nil {
 				return err
 			}
+		case inferFetchAbsent:
+			return self.absent(chunk.Number)
 		case inferFetchRefused:
-			return self.unavailable(chunk.Number, "the %s refused it: %s", source, result.why)
+			return self.unavailable(chunk.Number, "the api refused it: %s", result.why)
+		case inferFetchUnreachable:
+			return self.unavailable(chunk.Number, "the api cannot be reached (%s)", result.why)
 		default:
-			stop, wait := self.failed(source, result)
-			if stop != nil {
-				stop.Chunk = chunk.Number
-				return stop
+			if self.unanswered() {
+				return self.unavailable(chunk.Number, "the api did not answer (%s)", result.why)
 			}
-			if wait {
-				if err := self.wait(ctx, self.settings.ModelFetchRetryInterval); err != nil {
-					return err
-				}
+			if err := self.wait(ctx, self.settings.ModelFetchRetryInterval); err != nil {
+				return err
 			}
 		}
 	}
+}
+
+// The api answered, so its count of unanswered requests starts again.
+func (self *inferDownloadRun) answered() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.unansweredCount = 0
+}
+
+// Counts a request the api did not answer, and whether there are now ModelApiUnreachableCount in a row.
+func (self *inferDownloadRun) unanswered() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.unansweredCount += 1
+	return max(1, self.settings.ModelApiUnreachableCount) <= self.unansweredCount
 }
 
 // One chunk from the api: GET <api>/compute/models/{sha256}/chunks/{n}, a 200 answered whole.
 func (self *inferDownloadRun) fetchApiChunk(ctx context.Context, chunk *InferModelChunk, buffer []byte) *inferFetchResult {
 	target := self.download.apiObjectUrl(self.file.Sha256, "chunks", strconv.Itoa(chunk.Number))
 	return self.download.exchange(ctx, self.download.apiClient, http.MethodGet, target, nil, self.settings.ModelChunkTimeout, func(response *http.Response) *inferFetchResult {
-		if result := self.download.statusResult(response, InferModelDownloadSourceApi, http.StatusOK); result != nil {
+		if result := self.download.statusResult(response); result != nil {
 			return result
 		}
 		return readInferChunkAnswer(response, chunk, buffer)
@@ -914,17 +934,12 @@ func (self *inferDownloadRun) report() {
 
 // Where the download is.
 func (self *inferDownloadRun) progressWithLock() *InferModelDownloadProgress {
-	source := InferModelDownloadSourceApi
-	if self.onHub {
-		source = InferModelDownloadSourceHub
-	}
 	return &InferModelDownloadProgress{
 		Sha256:         self.file.Sha256,
 		ChunkCount:     len(self.done),
 		DoneChunkCount: self.doneChunkCount,
 		ByteCount:      self.file.ByteCount,
 		DoneByteCount:  self.doneByteCount,
-		Source:         source,
 	}
 }
 
@@ -943,6 +958,5 @@ func (self *inferDownloadRun) reportWhole(index *InferModelIndex) {
 		DoneChunkCount: chunkCount,
 		ByteCount:      self.file.ByteCount,
 		DoneByteCount:  self.file.ByteCount,
-		Source:         InferModelDownloadSourceApi,
 	})
 }

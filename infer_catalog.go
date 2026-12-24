@@ -231,8 +231,19 @@ type InferDeviceCapabilities struct {
 	Accelerators []InferAccelerator `json:"accelerators"`
 }
 
+// Whether the device was sold with at least byteCount of memory. A system keeps part of its memory for itself and for its
+// graphics and reports the rest: a laptop of 16 GiB says 15.4 or less and a phone of 6 GiB about 5.5. A floor names what a
+// device is sold with, so what it reports may lie below it by the settings' DeviceMemoryHeldFraction.
+func (self *InferDeviceCapabilities) holdsMemory(byteCount int64, settings *InferSettings) bool {
+	held := min(max(settings.DeviceMemoryHeldFraction, 0), 1)
+	return byteCount-int64(float64(byteCount)*held) <= self.MemoryByteCount
+}
+
 // A copy sharing nothing.
 func (self *InferDeviceCapabilities) clone() *InferDeviceCapabilities {
+	if self == nil {
+		return nil
+	}
 	clone := *self
 	clone.Accelerators = slices.Clone(self.Accelerators)
 	return &clone
@@ -243,11 +254,11 @@ func (self *InferDeviceCapabilities) clone() *InferDeviceCapabilities {
 type InferLocalModel struct {
 	// The manifest's files that serve this device's platform; a build per accelerator where there are several.
 	Files []*InferManifestModelFile `json:"files"`
-	// The least memory it runs in, in bytes.
+	// The least memory a device that runs it is sold with, in bytes.
 	MinMemoryByteCount int64 `json:"min_memory_byte_count"`
 	// What it runs on.
 	Accelerators []InferAccelerator `json:"accelerators"`
-	// Decode rates measured on reference devices.
+	// Decode rates measured on reference devices, on what this device has too.
 	DecodeRates []*InferDecodeRate `json:"decode_rates,omitempty"`
 }
 
@@ -796,13 +807,20 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		switch {
 		case device.MemoryByteCount <= 0:
 			unavailable = "this device's memory is unknown"
-		case device.MemoryByteCount < model.MinMemoryByteCount:
+		case !device.holdsMemory(model.MinMemoryByteCount, settings):
 			unavailable = fmt.Sprintf("it needs %.1f GiB of memory, and this device has %.1f GiB",
 				float64(model.MinMemoryByteCount)/inferGibByteCount, float64(device.MemoryByteCount)/inferGibByteCount)
 		case len(files) == 0:
 			unavailable = "no build of it serves this device's platform"
 		case !runnable:
 			unavailable = "no build of it runs on this device's accelerators"
+		}
+		// a rate measured on what this device lacks, a GPU's on a device that runs on its CPU alone, promises too much
+		decodeRates := []*InferDecodeRate{}
+		for _, rate := range model.DecodeRates {
+			if rate != nil && slices.Contains(deviceAccelerators, rate.Accelerator) {
+				decodeRates = append(decodeRates, rate)
+			}
 		}
 		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false, model.LegacyHarness)
 		// newInferCatalog copies each entry, so the catalog shares none of the manifest's slices
@@ -826,7 +844,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 				Files:              files,
 				MinMemoryByteCount: model.MinMemoryByteCount,
 				Accelerators:       model.Accelerators,
-				DecodeRates:        model.DecodeRates,
+				DecodeRates:        decodeRates,
 			},
 			Unavailable: unavailable,
 		})
@@ -957,7 +975,7 @@ func (self *InferCatalog) localDefault(includeUnavailable bool) (string, *InferC
 	}
 	for _, localDefault := range self.settings.LocalDefaults {
 		if localDefault == nil || !slices.Contains(localDefault.DeviceClasses, device.Class) ||
-			device.MemoryByteCount < localDefault.MinMemoryByteCount ||
+			!device.holdsMemory(localDefault.MinMemoryByteCount, self.settings) ||
 			(localDefault.UnifiedMemory && !device.UnifiedMemory) {
 			continue
 		}

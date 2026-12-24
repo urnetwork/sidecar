@@ -271,7 +271,7 @@ func TestDaemonModelsPullReportsCorruptChunk(t *testing.T) {
 	world := newTestInferDownloadWorld(t, 3*4096+5, 4096)
 	world.settings.ModelChunkFetchConcurrency = 1
 	world.setAnswer(func(asked string, attempt int) testInferDownloadAnswer {
-		if asked == "api chunk 1" || asked == "hub chunk 1" {
+		if asked == "api chunk 1" {
 			return testInferDownloadAlter
 		}
 		return testInferDownloadServe
