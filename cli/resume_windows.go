@@ -6,7 +6,7 @@
 // every one and PBT_APMRESUMESUSPEND where a person woke the host, has every bridge read the clock again. Where the
 // call is missing or refused, nothing watches, and the bridges' capped waits cover the host.
 
-package main
+package cli
 
 import (
 	"context"

@@ -5,7 +5,7 @@
 // no longer stands, and who files another with which command. Where the daemon could not read the head's records now,
 // the show says so rather than saying nothing, which would read as a signer who stands.
 
-package main
+package cli
 
 import (
 	"context"

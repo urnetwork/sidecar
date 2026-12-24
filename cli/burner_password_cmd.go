@@ -8,7 +8,7 @@
 // <login> is a login's id, address, user name or title, and must name one login. The value goes to the terminal alone,
 // never to stdout, so no script or pipe takes it, and with no terminal nothing is asked.
 
-package main
+package cli
 
 import (
 	"context"

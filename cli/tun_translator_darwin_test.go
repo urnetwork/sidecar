@@ -4,7 +4,7 @@
 // <netinet6/in6_var.h> has it, 128 bytes, so SIOCAIFADDR_IN6's number, which encodes that size, is the kernel's; and a
 // kernel that takes no IPv6 address leaves the translator refused.
 
-package main
+package cli
 
 import (
 	"net/netip"

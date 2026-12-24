@@ -5,7 +5,7 @@
 // and unconfirmed calls never reach it; ur admin idp add refuses a client secret before any consent; and an answer a
 // replay gave without its credential says how to make another.
 
-package main
+package cli
 
 import (
 	"context"
@@ -412,11 +412,13 @@ func TestAdminAnswersWithoutTheirCredentialSayWhatToDo(t *testing.T) {
 		}
 		return `{}`
 	})
-	cli, stdout, _ := newTestUrCli("")
-	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "invite", "new.person@example.com"}); code != urExitOk || !strings.Contains(stdout.String(), "invite the person again") {
-		t.Errorf("a replayed invite: exit %d: %s", code, stdout.String())
+	// an invite is made for a link, which the daemon's device vouches for
+	members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersInviter: newTestUrInviter()}}
+	inviting, _, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrDaemonTarget{}, members).socketPath)
+	if code := inviting.main(context.Background(), []string{"ur", "admin", "members", "invite", "new.person@example.com"}); code == urExitOk || !strings.Contains(stderr.String(), "Invite new.person@example.com again") {
+		t.Errorf("a replayed invite: exit %d: %s", code, stderr.String())
 	}
-	stdout.Reset()
+	cli, stdout, _ := newTestUrCli("")
 	if code := cli.main(context.Background(), []string{"ur", "admin", "audit-webhook", "add", "https://siem.example/hook"}); code != urExitOk || !strings.Contains(stdout.String(), "remove this webhook and add another") {
 		t.Errorf("a replayed webhook: exit %d: %s", code, stdout.String())
 	}

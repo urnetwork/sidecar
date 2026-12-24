@@ -128,9 +128,7 @@ func (self *threadScan) evsSnapshot(connect ThreadScanEvs) (*ThreadRemoteSnapsho
 		if err := replayer.finish(ctx, ref); err != nil {
 			return nil, err
 		}
-		if ref.stoppedAt != 0 {
-			return nil, ErrEvsGitRef
-		}
+		// a branch stopped at a version that no reader takes has what stood before it, and the rest counts as not there
 		if ref.tip == nil {
 			continue
 		}

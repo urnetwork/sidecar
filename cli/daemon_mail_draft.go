@@ -9,7 +9,7 @@
 // They are for the person's own app: a caller under a harness, or one nobody can name, gets none of them, so an agent
 // neither reads what a person is writing nor writes into it. None of them sends, signs or asks for an approval.
 
-package main
+package cli
 
 import (
 	"context"

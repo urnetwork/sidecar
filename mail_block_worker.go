@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The holder grants one device a ten-minute claim. A lost claim cannot
 // replace another device's result. An approved POST is an idempotent job,

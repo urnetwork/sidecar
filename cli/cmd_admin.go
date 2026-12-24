@@ -36,7 +36,7 @@
 // CI and a webhook's signing key for its receiver. A replay's answer carries none of them, since the server never
 // keeps them, and the part says how to make another.
 
-package main
+package cli
 
 import (
 	"context"

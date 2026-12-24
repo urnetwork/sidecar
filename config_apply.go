@@ -664,6 +664,11 @@ func (self *ConfigLog) applyEntry(entry *bridge.AuthEntry, entryBytes []byte, ro
 		self.endRederive(kept.n)
 	case bridge.AuthEntryKindStatement:
 		next = self.applyStatement(state, kept)
+		// a reader with no spend check can't say what an approval came to where nothing else refuses it, so it holds
+		// nothing against the next base
+		if errors.Is(kept.verdict.Refusal, ErrAclSpendCheckUnbuilt) {
+			kept.verdictHeld = false
+		}
 	case bridge.AuthEntryKindTick:
 		next, err = self.applyTick(state, kept)
 		if err != nil {

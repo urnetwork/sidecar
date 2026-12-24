@@ -1,0 +1,483 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A member's vault whose maker was lost before it finished it (record_vault_unfinished.go), on the app's replica over
+// the real evs, gkm and access rules.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/enginenet"
+)
+
+// What stands of a vault when the device making it is lost.
+const (
+	// its RepoCreate alone
+	testVaultFiled = "filed"
+	// and its place at evs
+	testVaultPlaced = "placed"
+	// and its first key, which that device alone holds
+	testVaultFormed = "formed"
+)
+
+var errTestVaultMakerLost = errors.New("the device that makes the vault is lost here")
+
+// The key client of a device that is lost as it makes a repo's first key: before gkm has it, or once formed after.
+type testLostKeyMaker struct {
+	sidecar.GkmClient
+	formed bool
+}
+
+func (self *testLostKeyMaker) KeyDeliveryOnly() bool { return true }
+
+func (self *testLostKeyMaker) CreateGroup(ctx context.Context, args *sidecar.GkmCreateGroupArgs) (*sidecar.EvsRepoKey, error) {
+	if self.formed {
+		if _, err := self.GkmClient.CreateGroup(ctx, args); err != nil {
+			return nil, err
+		}
+	}
+	return nil, errTestVaultMakerLost
+}
+
+// A network whose member's first device got as far as stands with the vault, let their others in, and is gone. Those
+// aren't open yet. The vault it began comes with them.
+func newTestUnfinishedVaultWorld(t *testing.T, stands string, others ...string) (*testMemberVaultWorld, sidecar.Id, []*sidecar.Sidecar) {
+	t.Helper()
+	world, first := newTestMemberVaultNetwork(t)
+	keys := world.follow(first)
+	if stands == testVaultFiled {
+		if _, err := world.engines.PostStatement(world.ctx, first, bridge.SignedType_SIGNED_REPO_CREATE, func(header *bridge.StatementHeader) proto.Message {
+			return &protocol.RepoCreate{Header: header, RepoId: sidecar.NewEvsRepoId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		world.during("the vault's beginning", func() error {
+			_, err := world.engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
+				Sidecar: first, Gkm: &testLostKeyMaker{GkmClient: keys, formed: stands == testVaultFormed},
+				Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &world.memberId,
+			})
+			if !errors.Is(err, errTestVaultMakerLost) {
+				return fmt.Errorf("the first device wasn't lost as it made the key: %w", err)
+			}
+			return nil
+		})
+	}
+	begun := world.oneVault(first)
+	devices := []*sidecar.Sidecar{}
+	for _, name := range others {
+		devices = append(devices, world.admitStanding(name, first))
+	}
+	world.instances["first"].Close()
+	delete(world.instances, "first")
+	return world, begun, devices
+}
+
+// Has running follow the network with nothing that makes a vault by itself, until its config stands; its key client.
+func (self *testMemberVaultWorld) follow(running *sidecar.Sidecar) sidecar.GkmClient {
+	self.t.Helper()
+	keys, err := urDaemonGkmClient(running)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	follower, err := running.FollowConfig(&sidecar.SidecarConfigFollowerArgs{Heads: urDaemonConfigHeads(running), Gkm: keys, Settings: urConfigFollowerSettings()})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.during("the device's config stands", func() error {
+		_, err := follower.WaitStanding(self.ctx)
+		return err
+	})
+	return keys
+}
+
+// A further device of the member, which by admits and which got the key of the network's config, as one that was there
+// before the vault was. Its replica isn't open yet.
+func (self *testMemberVaultWorld) admitStanding(name string, by *sidecar.Sidecar) *sidecar.Sidecar {
+	self.t.Helper()
+	running := self.admit(name, by, 0)
+	keys := self.follow(running)
+	configRepoId, err := sidecar.IdFromBytes(running.ConfigFollower().VerifiedState().Genesis().GetConfigRepoId())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.await("the "+name+" device has the config's key", func() (bool, string) {
+		key, err := keys.CurrentRepoKey(self.ctx, configRepoId)
+		return err == nil && key != nil, fmt.Sprint(err)
+	})
+	if err := self.instances[name].Restart(); err != nil {
+		self.t.Fatal(err)
+	}
+	return self.instances[name].Sidecar(self.networkId)
+}
+
+// The member's one live vault as running sees it.
+func (self *testMemberVaultWorld) oneVault(running *sidecar.Sidecar) sidecar.Id {
+	self.t.Helper()
+	vaults := self.vaults(running)
+	if len(vaults) != 1 {
+		self.t.Fatalf("the member's vaults are %v", vaults)
+	}
+	for vaultId := range vaults {
+		return vaultId
+	}
+	return sidecar.Id{}
+}
+
+// Waits until the member has one vault, another than begun, which each of devices administers; that vault.
+func (self *testMemberVaultWorld) awaitVaultAfter(begun sidecar.Id, devices ...*sidecar.Sidecar) sidecar.Id {
+	self.t.Helper()
+	self.await("another vault than the one nobody finished", func() (bool, string) {
+		for _, running := range devices {
+			vaults := self.vaults(running)
+			if _, stands := vaults[begun]; stands || len(vaults) != 1 {
+				return false, fmt.Sprintf("begun %s, now %v", begun, vaults)
+			}
+		}
+		return true, ""
+	})
+	return self.awaitVault(devices...)
+}
+
+// A member's first device is lost between filing their vault and anybody having its key, however far it got. The next
+// device of theirs has a vault that takes writes without a person doing anything, and a third reads what it holds.
+func TestVaultOfALostMakerIsFinishedByTheNextDevice(t *testing.T) {
+	for _, stands := range []string{testVaultFiled, testVaultPlaced, testVaultFormed} {
+		t.Run(stands, func(t *testing.T) {
+			world, begun, devices := newTestUnfinishedVaultWorld(t, stands, "second")
+			second := devices[0]
+			world.open(second)
+			// written while there is no key
+			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+			world.say(second, run, "0000000a", "", "the delivery comes on Tuesday")
+			vaultId := world.awaitVaultAfter(begun, second)
+			world.await("the chat in the vault", func() (bool, string) { return 0 < world.vaultRefCount(second, vaultId), "no ref" })
+
+			third := world.join("third", second, 0)
+			if again := world.awaitVault(second, third); again != vaultId {
+				t.Fatalf("the member's vault was %s and is %s", vaultId, again)
+			}
+			world.awaitChat(third, run.RunId, "the delivery comes on Tuesday")
+		})
+	}
+}
+
+// Two devices of the member meet the unfinished vault at the same time, each with a chat waiting. One vault with one key
+// is left, each reads the other's chat in it, and it stays the member's.
+func TestVaultOfALostMakerReplacedByTwoDevicesAtOnceIsOne(t *testing.T) {
+	for _, stands := range []string{testVaultFiled, testVaultFormed} {
+		t.Run(stands, func(t *testing.T) {
+			world, begun, devices := newTestUnfinishedVaultWorld(t, stands, "second", "third")
+			second, third := devices[0], devices[1]
+			for _, running := range devices {
+				if _, err := running.OpenMemberReplica(world.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			world.await("both devices stand", func() (bool, string) {
+				return !slices.ContainsFunc(devices, func(running *sidecar.Sidecar) bool { return running.MemberReplica().Config() == nil }), ""
+			})
+			run, reply := &sidecar.SessionRun{RunId: sidecar.NewId()}, &sidecar.SessionRun{RunId: sidecar.NewId()}
+			world.say(second, run, "0000000a", "", "the delivery comes on Tuesday")
+			world.say(third, reply, "0000000b", "", "I will be home on Tuesday")
+			vaultId := world.awaitVaultAfter(begun, devices...)
+			world.awaitChat(third, run.RunId, "the delivery comes on Tuesday")
+			world.awaitChat(second, reply.RunId, "I will be home on Tuesday")
+			if again := world.awaitVaultAfter(begun, devices...); again != vaultId {
+				t.Fatalf("the member's vault was %s and is %s", vaultId, again)
+			}
+		})
+	}
+}
+
+// The device making the vault stops in between and starts again: it finishes the vault it began, and what was written
+// meanwhile is in it.
+func TestVaultOfARestartedMakerIsFinishedByIt(t *testing.T) {
+	for _, c := range testVaultMakerStops {
+		t.Run(c.name, func(t *testing.T) {
+			world, first := newTestMemberVaultNetwork(t)
+			begun := world.stopMaker(first, c.plan)
+			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+			if err := world.instances["first"].Restart(); err != nil {
+				t.Fatal(err)
+			}
+			world.net.Faults().Clear()
+			first = world.instances["first"].Sidecar(world.networkId)
+			world.open(first)
+			if vaultId := world.awaitVault(first); vaultId != begun {
+				t.Fatalf("the vault begun was %s and is %s", begun, vaultId)
+			}
+			second := world.join("second", first, 0)
+			if again := world.awaitVault(first, second); again != begun {
+				t.Fatalf("the member's vault was %s and is %s", begun, again)
+			}
+			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
+		})
+	}
+}
+
+// Where the making of a vault stops for as long as the store refuses a write.
+var testVaultMakerStops = []struct {
+	name string
+	plan sidecartest.FaultPlan
+}{
+	{name: "not placed", plan: sidecartest.FaultPlan{KeyPrefix: sidecar.EvsPlaceKeyPrefix}},
+	{name: "placed alone", plan: sidecartest.FaultPlan{KeyPrefix: "repo/"}},
+	{name: "no key", plan: sidecartest.FaultPlan{KeyPrefix: "gkm/repo/"}},
+	testVaultStopKeyed,
+}
+
+// The vault's second write of repo/, by which evs takes it as active, once it has its key.
+var testVaultStopKeyed = struct {
+	name string
+	plan sidecartest.FaultPlan
+}{name: "keyed", plan: sidecartest.FaultPlan{KeyPrefix: "repo/", Nth: 2}}
+
+// Opens first, whose store refuses the write plan names, and waits until its vault is filed and stuck there; that vault.
+func (self *testMemberVaultWorld) stopMaker(first *sidecar.Sidecar, plan sidecartest.FaultPlan) sidecar.Id {
+	self.t.Helper()
+	plan.Op, plan.Result, plan.Repeat = sidecartest.FaultOpPut, sidecartest.FailBeforeApply, -1
+	fired, err := self.net.Faults().Add(&plan)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.open(first)
+	self.await("the vault's making stopped", func() (bool, string) {
+		select {
+		case <-fired:
+			return len(self.vaults(first)) == 1, fmt.Sprintf("%v", self.vaults(first))
+		default:
+			return false, "nothing refused"
+		}
+	})
+	return self.oneVault(first)
+}
+
+// The device that began the vault comes back after another put a new one in its place: it takes that one, and what it
+// had written before it went is read on the other.
+func TestVaultMakerBackAfterAnotherDeviceReplacedItsVault(t *testing.T) {
+	for _, c := range testVaultMakerStops {
+		t.Run(c.name, func(t *testing.T) {
+			world, maker := newTestMemberVaultNetwork(t)
+			first, second := world.admitStandingBy("second", maker)
+			begun := world.stopMaker(first, c.plan)
+			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+			if err := first.CloseAndWait(world.ctx); err != nil {
+				t.Fatal(err)
+			}
+			world.net.Faults().Clear()
+			world.open(second)
+			made := world.awaitVaultAfter(begun, second)
+
+			if err := world.instances["first"].Restart(); err != nil {
+				t.Fatal(err)
+			}
+			first = world.instances["first"].Sidecar(world.networkId)
+			world.open(first)
+			if again := world.awaitVaultAfter(begun, first, second); again != made {
+				t.Fatalf("the member's vault was %s and is %s", made, again)
+			}
+			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
+		})
+	}
+}
+
+// The device that began the vault comes back and finishes it, with a chat in it, just as another one's RepoDelete of it
+// lands. The vault is restored with what it holds, and stays the member's one vault: also where the other device stops
+// before it hears what it deleted, and goes on at its next start.
+func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
+	for _, stops := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stops %v", stops), func(t *testing.T) {
+			world, maker := newTestMemberVaultNetwork(t)
+			first, second := world.admitStandingBy("second", maker)
+			begun := world.stopMaker(first, testVaultStopKeyed.plan)
+			if err := first.CloseAndWait(world.ctx); err != nil {
+				t.Fatal(err)
+			}
+			world.net.Faults().Clear()
+
+			api := world.engines.Api()
+			held, release, landed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var holds, lands sync.Once
+			api.RouteConfigDelta(world.networkId, func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
+				signed := &bridge.Signed{}
+				if err := proto.Unmarshal(signedBytes, signed); err != nil {
+					return nil, err
+				}
+				if signed.GetType() != uint32(bridge.SignedType_SIGNED_REPO_DELETE) {
+					return api.AppendStatement(ctx, world.networkId, signedBytes)
+				}
+				holds.Do(func() { close(held) })
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				pin, err := api.AppendStatement(ctx, world.networkId, signedBytes)
+				if err != nil {
+					return nil, err
+				}
+				lands.Do(func() {
+					close(landed)
+					if stops {
+						// its answer never comes
+						<-ctx.Done()
+						err = ctx.Err()
+					}
+				})
+				return pin, err
+			})
+			t.Cleanup(func() { api.RouteConfigDelta(world.networkId, nil) })
+			world.open(second)
+			world.awaitClosed("the other device's RepoDelete", held)
+
+			if err := world.instances["first"].Restart(); err != nil {
+				t.Fatal(err)
+			}
+			first = world.instances["first"].Sidecar(world.networkId)
+			world.open(first)
+			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+			world.await("the chat in the vault", func() (bool, string) {
+				vaults := world.vaults(first)
+				if _, stands := vaults[begun]; !stands {
+					t.Fatalf("the member's vault was %s and is %v", begun, vaults)
+				}
+				active, err := first.MemberReplica().Evs().Repo(begun).Activated(world.ctx)
+				if err != nil || !active {
+					return false, fmt.Sprintf("%v", err)
+				}
+				return 0 < world.vaultRefCount(first, begun), "no ref"
+			})
+			close(release)
+			world.awaitClosed("the RepoDelete in the log", landed)
+			if stops {
+				if err := world.instances["second"].Restart(); err != nil {
+					t.Fatal(err)
+				}
+				second = world.instances["second"].Sidecar(world.networkId)
+				world.open(second)
+			}
+			world.await("the vault restored", func() (bool, string) {
+				deletion := second.ConfigFollower().VerifiedState().Repo(begun).GetDeletion()
+				return deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() != 0, fmt.Sprintf("%v", deletion)
+			})
+			if vaultId := world.awaitVault(first, second); vaultId != begun {
+				t.Fatalf("the member's vault was %s and is %s", begun, vaultId)
+			}
+			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
+		})
+	}
+}
+
+// Waits until closed is.
+func (self *testMemberVaultWorld) awaitClosed(what string, closed <-chan struct{}) {
+	self.t.Helper()
+	self.await(what, func() (bool, string) {
+		select {
+		case <-closed:
+			return true, ""
+		default:
+			return false, "not yet"
+		}
+	})
+}
+
+// admitStanding by the first device, whose replica isn't open yet; both, started again.
+func (self *testMemberVaultWorld) admitStandingBy(name string, first *sidecar.Sidecar) (*sidecar.Sidecar, *sidecar.Sidecar) {
+	self.t.Helper()
+	self.follow(first)
+	running := self.admitStanding(name, first)
+	if err := self.instances["first"].Restart(); err != nil {
+		self.t.Fatal(err)
+	}
+	return self.instances["first"].Sidecar(self.networkId), running
+}
+
+// A store that lost its repos and is given them back says of a vault in use what it says of one nobody finished. A
+// device without its key leaves it as it is, for as long as the store's config is younger than the vault.
+func TestVaultInAStoreThatLostItsReposIsLeftAlone(t *testing.T) {
+	world, first := newTestMemberVaultWorld(t)
+	vaultId := world.awaitVault(first)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.await("the chat in the vault", func() (bool, string) { return 0 < world.vaultRefCount(first, vaultId), "no ref" })
+	configRepoId, err := sidecar.IdFromBytes(first.ConfigFollower().VerifiedState().Genesis().GetConfigRepoId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := world.admit("second", first, 0)
+	world.instances["first"].Close()
+	delete(world.instances, "first")
+
+	// two days on, the store has the config back, and the vault placed again with nothing in it yet
+	world.net.Clock().Advance(48 * time.Hour)
+	now := world.net.Clock().Now()
+	world.changeRepoObject(configRepoId, func(object *protocol.EvsRepoObject) { object.StateMs = now.UnixMilli() })
+	world.changeRepoObject(vaultId, func(object *protocol.EvsRepoObject) {
+		object.State, object.StateMs = protocol.EvsRepoState_EVS_REPO_KEYING, now.UnixMilli()
+	})
+	world.open(second)
+	looksEnd := world.net.Clock().Now().Add(15 * time.Minute)
+	world.await("the second device's looks", func() (bool, string) { return looksEnd.Before(world.net.Clock().Now()), "" })
+	if left := world.oneVault(second); left != vaultId {
+		t.Fatalf("the member's vault was %s and is %s", vaultId, left)
+	}
+	if admins := world.vaults(second)[vaultId]; slices.Contains(admins, second.Identity().SidecarId) {
+		t.Fatalf("the second device made itself an admin of a vault it has to leave alone: %v", admins)
+	}
+}
+
+// Rewrites repoId's repo/ at its store.
+func (self *testMemberVaultWorld) changeRepoObject(repoId sidecar.Id, change func(object *protocol.EvsRepoObject)) {
+	self.t.Helper()
+	blobs := self.net.Fakes().Blobs
+	placement, err := blobs.FirstCluster()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	place, err := sidecar.ReadEvsRepoPlace(self.ctx, placement, repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	cluster, err := blobs.Cluster(place.ClusterId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	stored, err := cluster.Get(self.ctx, sidecar.EvsRepoObjectKey(repoId))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	storedBytes, err := io.ReadAll(stored.Body)
+	stored.Body.Close()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	object, err := sidecar.ParseEvsRepoObject(repoId, storedBytes)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	change(object)
+	objectBytes, err := sidecar.MarshalEvsRepoObject(object)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := cluster.PutIfMatch(self.ctx, sidecar.EvsRepoObjectKey(repoId), stored.Etag, objectBytes, nil); err != nil {
+		self.t.Fatal(err)
+	}
+}

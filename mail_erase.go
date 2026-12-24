@@ -25,7 +25,7 @@
 //	         alone once its pass left nothing, its deposits' inventory taken again first (settleFormat1)
 //	left     where evs doesn't show a message's or a segment's oldest versions, what it shows goes and nothing says
 //	         complete: the erasure stays rewriting, its state gives the time of the try (MailErasure.Unreached), each
-//	         Resume tries again, and it holds up no other erasure
+//	         Resume tries again, and it holds up no other erasure, as none does that ends short with no time to try again
 //	wait     a part evs refuses 429, past the eraser's closure rate, its turn or its day's allowance, stops the
 //	         erasure there with the time to try again (retry_after_ms) and §11.13's estimate of its end: the rows
 //	         still listed stay openable to key holders until their part commits, and the bodies are gone already
@@ -229,10 +229,12 @@ type MailErasure struct {
 	Finish time.Time
 }
 
-// Whether the erasure, not done, holds up those after it. One with a part that evs doesn't show (Unreached) doesn't: its
-// end may never come, and each Resume tries it again.
+// Whether the erasure, not done, holds up those after it: one that evs's allowance or another device's turn makes wait,
+// since the next would meet the same. One left rewriting with no time to try again doesn't. A part that evs doesn't show
+// (Unreached), an index file that doesn't read (Unproven) or a completion that evs doesn't take may never end, and each
+// Resume tries it again.
 func (self *MailErasure) holdsUp() bool {
-	return self.State != MailErasureDone && (self.Unreached.IsZero() || self.State == MailErasureWaiting)
+	return self.State == MailErasureWaiting || self.State != MailErasureDone && !self.NextTry.IsZero()
 }
 
 // The erasure as §5.4's erasure event carries it.
@@ -860,8 +862,10 @@ func mailErasureComplete(erasures []*EvsErasure, erasureId Id) bool {
 
 // Finishes every erasure of the repo no ERASE completed: see the file header's resume row. Each erasure it took up is
 // returned with where it stands; the first that waits or fails ends the call, since the next would meet the same
-// allowance, but one with a part left that evs doesn't show holds up none. In a format-2 mailbox an erasure this device journaled and did not begin runs first, and an erasure
-// another device began is taken up by the index's role rule (mail_erase_index.go), one not yet this device's left
+// allowance, but one left with no time to try again holds up none (MailErasure.holdsUp), and one that a segment of its
+// own months or a file of it that does not read ends short is passed over, its error returned once the others are done
+// (mailTrashMonthUnread). In a format-2 mailbox an erasure this device journaled and did not begin runs first, and an
+// erasure another device began is taken up by the index's role rule (mail_erase_index.go), one not yet this device's left
 // rewriting with the time it becomes so.
 func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 	self.eraseLock.Lock()
@@ -877,12 +881,15 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 		return nil, err
 	}
 	resumed := []*MailErasure{}
+	// the errors of the erasures passed over
+	var unread error
 	if index != nil {
 		journaled, err := self.resumeJournaled(ctx, index)
 		resumed = append(resumed, journaled...)
-		if err != nil || slices.ContainsFunc(journaled, func(erasure *MailErasure) bool { return erasure.State != MailErasureDone }) {
+		if err != nil && !mailTrashMonthUnread(err) || slices.ContainsFunc(journaled, (*MailErasure).holdsUp) {
 			return resumed, err
 		}
+		unread = err
 	}
 	committed, err := self.readCommitted(ctx)
 	if err != nil {
@@ -941,7 +948,12 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 			// taken up, and not over
 			erasure.State = MailErasureRewriting
 			self.report(erasure)
-			return append(resumed, erasure), err
+			resumed = append(resumed, erasure)
+		}
+		if err != nil && mailTrashMonthUnread(err) {
+			unread = errors.Join(unread, err)
+			began = append(began, erasure)
+			continue
 		}
 		if err != nil {
 			return resumed, err
@@ -966,11 +978,15 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 		}
 		err = self.parts(ctx, erasure, state.messages, index, self.resumeRole(state.eraserId), state.erasedKeys)
 		self.report(erasure)
+		if err != nil && mailTrashMonthUnread(err) {
+			unread = errors.Join(unread, err)
+			continue
+		}
 		if err != nil || erasure.holdsUp() {
 			return resumed, err
 		}
 	}
-	return resumed, nil
+	return resumed, unread
 }
 
 // The erasure's standing to the caller's sink.

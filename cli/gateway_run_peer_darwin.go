@@ -1,7 +1,7 @@
 // The far end of a runner's connection on macOS (gateway_run_peer.go): lsof's listing of the established sockets with
 // an end at the connection's remote address, this process's own left out.
 
-package main
+package cli
 
 import (
 	"context"

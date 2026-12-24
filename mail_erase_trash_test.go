@@ -537,6 +537,34 @@ func TestMailShredTrashWaitsForAPutBackInTheQueue(t *testing.T) {
 	}
 }
 
+// A month 60 days before the world's own, with a message in trash that is not in the repo: the shred goes through it
+// first.
+func testMailTrashEarlierMonth(t *testing.T, world *mailEraseTestWorld) MailYearMonth {
+	t.Helper()
+	earlier := MailYearMonthOf(testMailIngestReceiveMillis - uint64((60 * testMailTrashDay).Milliseconds()))
+	if world.month <= earlier {
+		t.Fatal("the earlier month does not come first")
+	}
+	testMailTrashFlag(t, world.eraseStore, world.clock, earlier, NewId(), protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+	return earlier
+}
+
+// A month with a change in this device's queue is left, and the months after it are erased all the same, since the
+// change may never be delivered. The shred says so.
+func TestMailShredTrashPassesOverAMonthWithAChangeInTheQueue(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ids := world.ingestMessages("Trashed", "Kept")
+	earlier := testMailTrashEarlierMonth(t, world)
+	world.trash(true, ids[0])
+	world.clock.now = world.clock.now.Add(30 * testMailTrashDay)
+	eraser := world.eraser()
+	eraser.store = &mailTrashQueuedTestStore{mailEraseTestStore: world.eraseStore, queued: []string{MailFlagPath(earlier, 0)}}
+	shred, err := eraser.ShredTrash(t.Context())
+	if !errors.Is(err, ErrMailStoreQueued) || !slices.Equal(testMailTrashShredded(shred), ids[:1]) || !slices.Equal(world.rowIds(), ids[1:]) {
+		t.Fatalf("shred: %+v, %v, %d rows", shred, err, len(world.rowIds()))
+	}
+}
+
 // What this repo cannot erase holds back nothing it can: a group's message, whose flag is the member's and whose body
 // is the group repo's, stays in the member's trash, and a body whose key is in no slot is passed over. The next shred
 // meets both again and still erases what is new.

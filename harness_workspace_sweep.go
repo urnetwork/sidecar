@@ -91,6 +91,10 @@ func (self *harnessFolderSweep) run(ctx context.Context) (int, error) {
 		if !isLock || !harnessWorkspaceFolderName(name) || open[name] {
 			continue
 		}
+		if mark, err := self.mark(name); err == nil && mark.Kept && self.fate(mark) != harnessFolderErased {
+			// it stays, and its lock is for what the person does with it
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return count, errors.Join(append(errs, err)...)
 		}
@@ -184,6 +188,34 @@ func (self *harnessFolderSweep) keeps(name string, mark *harnessFolderMark) bool
 		return err == nil && !open[name]
 	}
 	return false
+}
+
+// Whether a folder is one to show the person, and theirs to act on: one that keeps says of, and a kept one of which nobody
+// can tell whether an open run names it. Whoever works in it has its lock.
+func (self *harnessFolderSweep) shows(name string, mark *harnessFolderMark) bool {
+	if self.keeps(name, mark) {
+		return true
+	}
+	if !mark.Kept || self.fate(mark) != harnessFolderMayBeOpen {
+		return false
+	}
+	_, err := self.named()
+	return err != nil
+}
+
+// Whether the folder an open run names was being removed as the app ended. Only a run that somebody closed gives its
+// folder up, once what is in it is saved, so that run is over.
+func (self *Harness) workspaceGoing(open *harnessOpenRun) bool {
+	if self.profile() != HarnessProfileLocal || !harnessWorkspaceFolderName(open.Workspace) {
+		return false
+	}
+	parent, err := os.OpenRoot(self.workspaceArgs().parent())
+	if err != nil {
+		return false
+	}
+	defer parent.Close()
+	mark, err := readHarnessFolderMark(parent, open.Workspace)
+	return err == nil && mark.Going
 }
 
 // Removes what no open run needs of the workspaces an earlier process left, and the outside repositories' stores that

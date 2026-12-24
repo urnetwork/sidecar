@@ -1,6 +1,6 @@
 // A synthetic working directory and a test control socket. The remote
 // reader receives only a raw argument vector, never the working directory.
-package main
+package cli
 
 import (
 	"context"

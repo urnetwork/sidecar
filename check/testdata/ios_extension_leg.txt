@@ -42,6 +42,7 @@ acl_reach.go
 acl_request.go
 acl_seats.go
 acl_selector.go
+acl_spend_default_extension.go
 acl_state.go
 acl_statement.go
 acl_statement_repo.go

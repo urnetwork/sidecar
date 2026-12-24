@@ -10,7 +10,7 @@
 // has its run tainted first, since an invitation from anyone puts text in a calendar. Every string an event carries is
 // untrusted, so the text output goes through HarnessSanitizeLine and --json through HarnessJsonTerminalSafe.
 
-package main
+package cli
 
 import (
 	"context"

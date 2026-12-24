@@ -132,8 +132,9 @@ func main() {
 // http.Serve over a listener in memory, with a handler that waits, a client timeout and a server's read timeout.
 func serve() {
 	listener := &pipeListener{conns: make(chan net.Conn)}
+	// on a busy machine a request may come later than a short timeout, so only the last check's server has one
 	server := &http.Server{
-		ReadHeaderTimeout: 40 * time.Millisecond,
+		ReadHeaderTimeout: late,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/slow" {
 				select {
@@ -179,8 +180,11 @@ func serve() {
 	check("http.Client.Timeout", time.Since(start), 50*time.Millisecond)
 
 	// a visitor who opens a connection and sends nothing is dropped by the server's own deadline
+	impatient := &pipeListener{conns: make(chan net.Conn)}
+	go (&http.Server{ReadHeaderTimeout: 40 * time.Millisecond, Handler: server.Handler}).Serve(impatient)
 	start = time.Now()
-	idle, _ := dial(context.Background(), "", "")
+	idle, far := net.Pipe()
+	impatient.conns <- far
 	if _, err := io.ReadAll(idle); err != nil {
 		fail("ReadHeaderTimeout", err)
 	}

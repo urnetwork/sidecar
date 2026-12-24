@@ -26,12 +26,13 @@
 // design names the commands' flags nowhere: --network is this file's, as cli/UI.md records (plan-CORE-cli-ui-missing).
 // Nothing here prints an address or an alias but to the person's own terminal, and nothing logs one (I-13).
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -165,6 +166,48 @@ type urMailStatusReply struct {
 	Prompt           string               `json:"prompt,omitempty"`
 	// What another device began of turning mail on and never finished, nil for nothing.
 	Unfinished *urMailUnfinishedReply `json:"unfinished,omitempty"`
+	// Where the trash isn't emptied as promised, nil where it is.
+	Trash *urMailTrashReply `json:"trash,omitempty"`
+}
+
+// mail.status's part of the trash (sidecar.MailTrashStatus).
+type urMailTrashReply struct {
+	// a sidecar.MailTrashLeft* value, "" where every message due is erased but those of UnerasedCount
+	Left string `json:"left,omitempty"`
+	// since when, 0 where Left is ""
+	SinceTimeMillis int64 `json:"since_time_ms,omitempty"`
+	// the deleted messages that could not be erased whole
+	UnerasedCount int `json:"unerased_count,omitempty"`
+}
+
+// The trash's lines of ur mail status, with what the person can do.
+func (self *urMailTrashReply) words() []string {
+	words := []string{}
+	if self.Left != "" {
+		line := "not emptied since " + urMailTime(uint64(max(self.SinceTimeMillis, 0))) + ": "
+		switch self.Left {
+		case sidecar.MailTrashLeftClock:
+			line += "this device's clock is ahead. Set it right, and the trash is emptied within minutes"
+		case sidecar.MailTrashLeftOffline:
+			line += "this device hasn't reached URnetwork. Connect it to the internet"
+		case sidecar.MailTrashLeftBusy:
+			line += "an erasure waits for its turn. It goes on by itself"
+		case sidecar.MailTrashLeftQueued:
+			line += "a change waits on this device for the network's storage. Turn on the device that holds the storage"
+		case sidecar.MailTrashLeftUnreadable:
+			line += "a part of the mailbox can't be read on this device. Update ur on it"
+		default:
+			line += "an error, which the log names. It is tried again every few minutes"
+		}
+		words = append(words, line)
+	}
+	switch {
+	case self.UnerasedCount == 1:
+		words = append(words, "1 deleted message couldn't be erased completely. It is tried again every day")
+	case 1 < self.UnerasedCount:
+		words = append(words, strconv.Itoa(self.UnerasedCount)+" deleted messages couldn't be erased completely. They are tried again every day")
+	}
+	return words
 }
 
 // mail.status's part of what another device left (sidecar.MailUnfinished).
@@ -267,6 +310,12 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 	}
 	if unfinished := status.Unfinished; unfinished != nil {
 		reply.Unfinished = &urMailUnfinishedReply{RepoId: unfinished.RepoId, Device: unfinished.Device, MayReplace: unfinished.MayReplace}
+	}
+	if trash := status.Trash; trash != nil {
+		reply.Trash = &urMailTrashReply{Left: trash.Left, UnerasedCount: trash.UnerasedCount}
+		if !trash.SinceTime.IsZero() {
+			reply.Trash.SinceTimeMillis = trash.SinceTime.UnixMilli()
+		}
 	}
 	return reply
 }
@@ -407,12 +456,23 @@ func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) err
 	}
 }
 
+// What a mail command says once it waited in vain.
+var errUrMailUnready = errors.New("mail isn't ready on this computer yet, and nothing was done. ur status says what it waits for")
+
+// Whether err is the daemon's answer while a network's mail has nothing to work on, as in the first seconds after a
+// start: it did nothing, so the same call can go again. A computer that isn't signed in answers with its reason beside it.
+func isUrMailUnready(err error) bool {
+	rpcErr := (*sidecar.DaemonRpcError)(nil)
+	return errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrMailUnbound.Error()
+}
+
 // Runs a mail command and says what it means for mail that no ur was running to take it, or that none could be started.
 func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.daemonStarted = func() {
 		fmt.Fprintf(cli.stderr, "ur wasn't running on this computer, so it was started. Mail sent meanwhile arrives when its senders try again.\n")
 	}
-	defer func() { cli.daemonStarted = nil }()
+	cli.waitsForMail = true
+	defer func() { cli.daemonStarted, cli.waitsForMail = nil, false }()
 	err := runUrMailCommand(ctx, cli, options)
 	var noDaemon *urNoDaemonError
 	if errors.As(err, &noDaemon) {
@@ -537,6 +597,11 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 	}
 	if words := urMailInternetWords(reply.Internet); words != "" {
 		lines = append(lines, "internet:   "+words)
+	}
+	if reply.Trash != nil {
+		for _, words := range reply.Trash.words() {
+			lines = append(lines, "trash:      "+words)
+		}
 	}
 	if reply.Prompt != "" {
 		lines = append(lines, "note:       "+reply.Prompt)

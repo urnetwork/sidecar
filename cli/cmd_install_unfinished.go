@@ -2,7 +2,7 @@
 // say of it, and how the person has it put back. Nothing is put back without a yes: the terminal's, or
 // ur uninstall --yes, which an agent's program may not give (decision 1171). Files are named, never what they hold.
 
-package main
+package cli
 
 import (
 	"context"

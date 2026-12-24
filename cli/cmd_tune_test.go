@@ -1,7 +1,7 @@
 // ur tune over a daemon standing in for the tuning methods: what each form asks, what the person reads before a yes, and
 // that a no calls nothing.
 
-package main
+package cli
 
 import (
 	"context"

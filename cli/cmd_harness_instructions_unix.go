@@ -2,7 +2,7 @@
 
 // Editing standing instructions on the Unix controlling terminal.
 
-package main
+package cli
 
 import (
 	"context"

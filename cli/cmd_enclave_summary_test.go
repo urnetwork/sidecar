@@ -1,7 +1,7 @@
 // The local control socket and docopt route both list and show to the same
 // terminal-safe read. No real provider or daemon network is used.
 
-package main
+package cli
 
 import (
 	"context"

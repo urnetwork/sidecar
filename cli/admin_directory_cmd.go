@@ -18,7 +18,7 @@
 // that signer, as every reader holds them, until an Owner or Admin files another record, which --runs or --workers
 // does too; a device that could not read the head's records now says so.
 
-package main
+package cli
 
 import (
 	"context"
