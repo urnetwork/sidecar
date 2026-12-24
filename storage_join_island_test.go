@@ -6,12 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -46,6 +48,8 @@ func TestStorageJoinMovesWhatIsSavedWhileItJoins(t *testing.T) {
 		world.net.admitDevice(world.net.owner, joiner, 0)
 		device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
 		sidecar := device.sidecar
+		clock := newTestClockAt().clock
+		sidecar.clock = clock
 		sidecar.installStorageJoinHolder()
 		sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(island))
 		engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
@@ -81,6 +85,9 @@ func TestStorageJoinMovesWhatIsSavedWhileItJoins(t *testing.T) {
 			if inUse := device.inUse(); !inUse.Equal(source) || source.Mode != StorageModeIsland {
 				t.Fatalf("%s: the island %+v was asked with %+v in use", c.name, source, inUse)
 			}
+			if !sidecar.StoreJoinStatus().Switching {
+				t.Fatalf("%s: the join's status doesn't say that the storage is moving", c.name)
+			}
 			if c.err != nil {
 				return nil, false, c.err
 			}
@@ -91,12 +98,20 @@ func TestStorageJoinMovesWhatIsSavedWhileItJoins(t *testing.T) {
 			networkId: world.net.networkId, joiningSidecarId: joiner.sidecarId, joiningKeySha256: sha256.Sum256(joiner.publicKey()),
 			Verified: true, Confirmed: true, Admitted: true,
 		}
+		if sidecar.StoreJoinStatus().Switching {
+			t.Fatalf("%s: the storage is moving before the join", c.name)
+		}
 		if sidecar.storageJoinComplete(ctx, candidate) {
 			t.Fatalf("%s: the join completed before its follower stood", c.name)
 		}
 		if asked != 1 || !device.inUse().Equal(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &candidate.HolderId, GenesisSha256: candidate.GenesisSha256}) {
 			t.Fatalf("%s: the island was asked %d times, and %+v is in use", c.name, asked, device.inUse())
 		}
+		// until the joined store's follower stands
+		if !sidecar.StoreJoinStatus().Switching {
+			t.Fatalf("%s: the join's status says too early that the storage moved", c.name)
+		}
+		checkStorageSwitchingNamed(t, sidecar, clock, candidate.HolderId)
 		migrations, err := engine.List()
 		if err != nil || len(migrations) != c.moves {
 			t.Fatalf("%s: %d moves recorded, %v", c.name, len(migrations), err)
@@ -107,6 +122,61 @@ func TestStorageJoinMovesWhatIsSavedWhileItJoins(t *testing.T) {
 			}
 		}
 	}
+}
+
+// While the storage moves, a read or a save that reached no store says so, whatever it failed at, and once the move has
+// gone on for a minute it names the device it waits for, unless that device answers. Nothing else is named so, and once
+// the move is over nothing is.
+func checkStorageSwitchingNamed(t *testing.T, sidecar *Sidecar, clock *testEnvelopeClock, holderId Id) {
+	t.Helper()
+	answers := false
+	defer sidecar.RegisterStorageStatusSource("a holder that answers", func(state *SidecarStorageState) {
+		state.HolderReachable = answers
+	})()
+	check := func(when string, reason string, waitsFor *Id) {
+		t.Helper()
+		for _, failure := range []error{
+			ErrStorageStoreUnreachable, &EvsHolderOfflineError{HolderId: holderId}, fmt.Errorf("a push: %w", ErrGkmUnavailable),
+			errHeadCheckStoreSeal, ErrThreadVaultUnavailable, ErrProgramVaultUnavailable, ErrRecordVaultNotReady, ErrRecordVaultKeyNoDevice,
+		} {
+			err := sidecar.StorageFailure(failure)
+			switching := (*StorageSwitchingError)(nil)
+			errors.As(err, &switching)
+			if !errors.Is(err, failure) || (reason != "") != (switching != nil) {
+				t.Fatalf("%s: %v is answered as %v", when, failure, err)
+			}
+			if switching == nil {
+				continue
+			}
+			if RecordVaultWaitingReason(err) != reason || (switching.HolderId == nil) != (waitsFor == nil) ||
+				(waitsFor != nil && *switching.HolderId != *waitsFor) {
+				t.Fatalf("%s: %v is named %q for %v", when, failure, RecordVaultWaitingReason(err), switching.HolderId)
+			}
+		}
+		for _, failure := range []error{nil, ErrProgramNotFound, ErrProgramInvalid, context.Canceled, ErrHeadStop} {
+			if err := sidecar.StorageFailure(failure); err != failure {
+				t.Fatalf("%s: %v is answered as %v", when, failure, err)
+			}
+		}
+		if status := sidecar.StoreJoinStatus(); status.Switching != (reason != "") || (status.SwitchingWaitsFor == nil) != (waitsFor == nil) {
+			t.Fatalf("%s: the join's status is %+v", when, status)
+		}
+	}
+	waitsAfter := sidecar.storageSwitchingWaitsAfter()
+	check("at once", StorageSwitching, nil)
+	clock.Advance(waitsAfter - time.Second)
+	check("just before a minute", StorageSwitching, nil)
+	clock.Advance(time.Second)
+	// told without anybody asking
+	if _, err := sidecar.WaitStoreJoin(t.Context(), func(status *StorageJoinStatus) bool { return status.SwitchingWaitsFor != nil }); err != nil {
+		t.Fatal(err)
+	}
+	check("after a minute", StorageSwitchingWaits, &holderId)
+	answers = true
+	check("with a holder that answers", StorageSwitching, nil)
+	answers = false
+	sidecar.storageJoin().endSwitching()
+	check("once it is over", "", nil)
 }
 
 // A round trip that answers when released.

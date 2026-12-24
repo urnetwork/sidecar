@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // The join pass owns this state until the selected store's follower stands.
@@ -45,9 +46,12 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 		return false
 	}
 	join.rebinding.Store(true)
+	join.switchingSince = self.clock.Now()
+	join.stopSwitching = self.clock.AfterFunc(self.storageSwitchingWaitsAfter(), join.changed)
 	join.stateLock.Unlock()
+	join.changed()
 	if err := self.keepStorageJoinAnchor(candidate); err != nil {
-		join.rebinding.Store(false)
+		join.endSwitching()
 		self.log.Warningf("[storage]the join anchor was not kept: %s", err)
 		return false
 	}
@@ -142,8 +146,50 @@ func (self *Sidecar) finishStorageJoinTransition(cancelled bool) {
 	join := self.storageJoin()
 	join.transition = nil
 	self.finishStoreJoinSealing(cancelled)
-	join.rebinding.Store(false)
+	join.endSwitching()
 	self.memberReplicaChanged()
+}
+
+// The change of stores is over, or was given up.
+func (self *storageJoin) endSwitching() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.rebinding.Store(false)
+		if self.stopSwitching != nil {
+			self.stopSwitching()
+			self.stopSwitching = nil
+		}
+	}()
+	self.changed()
+}
+
+func (self *Sidecar) storageSwitchingWaitsAfter() time.Duration {
+	if device := self.storageSettings().Device; device != nil && 0 < device.SwitchingWaitsAfter {
+		return device.SwitchingWaitsAfter
+	}
+	return DefaultSidecarStorageSettings().Device.SwitchingWaitsAfter
+}
+
+// The change of stores under way as a failure and the join's status tell it, nil for none (storageJoinSwitching).
+func (self *Sidecar) storageSwitching() *StorageSwitchingError {
+	join := self.storageJoin()
+	since, switching := func() (time.Time, bool) {
+		join.stateLock.Lock()
+		defer join.stateLock.Unlock()
+		return join.switchingSince, join.rebinding.Load()
+	}()
+	if !switching {
+		return nil
+	}
+	if self.clock.Now().Sub(since) < self.storageSwitchingWaitsAfter() {
+		return &StorageSwitchingError{}
+	}
+	state := self.StorageStatus()
+	if state.HolderId == nil || state.HolderThis || state.HolderReachable {
+		return &StorageSwitchingError{}
+	}
+	return &StorageSwitchingError{Waits: true, HolderId: state.HolderId}
 }
 
 // Retires the old follower and obtains a function to start the replacement clients.

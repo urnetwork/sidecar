@@ -95,6 +95,7 @@ func init() {
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
 	}
+	storageJoinSwitching = (*Sidecar).storageSwitching
 	memberReplicaJoinPending = func(sidecar *Sidecar) bool {
 		return sidecar.storageJoin().rebinding.Load()
 	}
@@ -215,8 +216,16 @@ type StorageJoinStatus struct {
 	ListError string
 	// The join that verified, nil before.
 	Joined *StorageJoinCandidate
-	// This device is leaving the store it used and waits for that store's answer to a write it had sent, which a person
-	// sees as the last upload being finished: at most EvsSettings.RequestTimeout.
+	// This device is changing over from the store it used to the joined one, and its clients reach neither until that
+	// ends: a read or a save fails as if the store were out of reach (ErrStorageStoreUnreachable), which a page words as
+	// the storage moving.
+	Switching bool
+	// Within Switching, once it has gone on for SidecarStorageDeviceSettings.SwitchingWaitsAfter: the device that holds
+	// the joined store, which doesn't answer, so the change goes on once it is online. Nil otherwise. A holder that
+	// answers, or goes away again, is told by the storage event, not by the join's own.
+	SwitchingWaitsFor *Id
+	// Within Switching: this device waits for the left store's answer to a write it had sent, which a person sees as the
+	// last upload being finished, at most EvsSettings.RequestTimeout.
 	FinishingWrites bool
 }
 
@@ -281,6 +290,10 @@ type storageJoin struct {
 	completing *StorageJoinCandidate
 	// a retired client's writes are being waited for (AwaitRetiredStorageWrites)
 	finishingWrites bool
+	// when the change of stores under way began, for as long as rebinding is set, and what stops its look at
+	// SwitchingWaitsAfter
+	switchingSince time.Time
+	stopSwitching  func() bool
 	// the mode and holder the last pass read, so a change reconciles once
 	observed     bool
 	observedMode StorageMode
@@ -401,6 +414,7 @@ func (self *Sidecar) RefreshStoreJoin() {
 // The join as it stands now.
 func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
 	join := self.storageJoin()
+	switching := self.storageSwitching()
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
 	status := &StorageJoinStatus{
@@ -412,7 +426,11 @@ func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
 		Lists:          join.lists,
 		ListError:      join.listError,
 
+		Switching:       switching != nil,
 		FinishingWrites: join.finishingWrites,
+	}
+	if switching != nil {
+		status.SwitchingWaitsFor = switching.HolderId
 	}
 	if join.joined != nil {
 		status.Joined = join.joined.clone()
