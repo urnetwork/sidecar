@@ -913,6 +913,72 @@ func TestNoSummaryOrPreviewInAnyLog(t *testing.T) {
 	}
 }
 
+// Streams that hint of one log as the test says so.
+type testApprovalHintStreams struct {
+	RecordStreamsUnavailable
+
+	stateLock sync.Mutex
+	callbacks map[Id]func(repoId Id)
+	// closes as a log is first followed, and as none is
+	followed, released chan struct{}
+}
+
+func (self *testApprovalHintStreams) Subscribe(repoId Id, callback func(repoId Id)) func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.callbacks[repoId] = callback
+	close(self.followed)
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.callbacks, repoId)
+		close(self.released)
+	}
+}
+
+func (self *testApprovalHintStreams) hint(repoId Id) {
+	self.stateLock.Lock()
+	callback := self.callbacks[repoId]
+	self.stateLock.Unlock()
+	callback(repoId)
+}
+
+// The approval log of a device that reads its answers from testApprovalLogId.
+type testApprovalHintLog struct {
+	*testApprovalLog
+	streams *testApprovalHintStreams
+}
+
+func (self *testApprovalHintLog) AnswerLogs() (RecordStreams, uint64, []Id) {
+	return self.streams, 1, []Id{testApprovalLogId}
+}
+
+// An answer is heard as its log hints of it, with no poll between: the world's clock ends no wait. The log is followed
+// from the request's filing until its answer, and no longer (RECORD-M3-07).
+func TestInboxHearsAnAnswerAsItsLogMoves(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	streams := &testApprovalHintStreams{callbacks: map[Id]func(repoId Id){}, followed: make(chan struct{}), released: make(chan struct{})}
+	world.args.Approvals = &testApprovalHintLog{testApprovalLog: world.log, streams: streams}
+	world.args.Settings.ApprovalHintInterval = 0
+	decided := make(chan struct{})
+	defer world.inbox.AddUpdateCallback(func(Id) { close(decided) })()
+	ctx, cancel := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { world.inbox.Run(ctx) })
+	defer running.Wait()
+	defer cancel()
+
+	request := world.pendingRequest(world.gate.Authorize(ctx, world.action(world.mailAction("ben@friend.example")), nil))
+	testAwait(t, streams.followed, "the log to be followed once the request is filed")
+	world.log.putDecision(request.ApprovalId(), world.approve(request))
+	streams.hint(testApprovalLogId)
+	testAwait(t, decided, "the answer the hint told of")
+	if state := world.status(request.ApprovalId()); state != ApprovalStatusApproved {
+		t.Fatalf("the request reads %s", state)
+	}
+	testAwait(t, streams.released, "the log to be let go once nothing waits")
+}
+
 // The update callbacks run for a kept decision, a cancel the log reports and a use's outcome, and a removed callback
 // runs no more.
 func TestUpdateCallbacksOnDecisionCancelAndUse(t *testing.T) {

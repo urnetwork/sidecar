@@ -590,28 +590,48 @@ func (self *RecordApprovals) Cancel(ctx context.Context, approvalId Id) ([]byte,
 	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
 }
 
-// The log a requester's request of approvalId is in, synced, and its request entry: the author's vault, or the team
-// record where this device reads it. ErrRecordApprovalUndeliverable to a deposit-only requester and to one whose
-// request went to a team record it does not read, and ErrRecordApprovalUnknown where no read log holds it.
-func (self *RecordApprovals) requestLog(ctx context.Context, approvalId Id) (Id, *RecordReadEntry, error) {
+// See ApprovalAnswerLog: the logs requestLog reads.
+func (self *RecordApprovals) AnswerLogs() (streams RecordStreams, streamsVersion uint64, logIds []Id) {
+	streams, streamsVersion, _ = self.writer.binding()
+	logIds, _, _ = self.answerLogs()
+	return streams, streamsVersion, logIds
+}
+
+// The logs an answer to this device's requests is read from: the author's vault and the team record, each where this
+// device reads it. unreadTeam where the network has a team record that it does not read, whose decisions cannot reach it
+// here. ErrRecordApprovalUndeliverable for a requester that reads neither.
+func (self *RecordApprovals) answerLogs() (logIds []Id, unreadTeam bool, err error) {
 	auth := self.writer.auth()
 	teamRecordId, _ := recordTeamLogs(auth)
 	readsTeam := teamRecordId != nil && auth.Reads(*teamRecordId, self.writer.sidecarId)
 	route, err := self.route()
-	logIds := []Id{}
 	switch {
 	case err == nil && !route.deposit:
 		logIds = append(logIds, route.logId)
 	case err == nil && !readsTeam:
-		return Id{}, nil, fmt.Errorf("%w: %s", ErrRecordApprovalUndeliverable, approvalId)
+		return nil, false, ErrRecordApprovalUndeliverable
 	case err != nil && (!errors.Is(err, ErrRecordApprovalTeamRoute) || teamRecordId == nil):
-		return Id{}, nil, err
+		return nil, false, err
 	case err != nil && !readsTeam:
 		// a tagged sidecar with no sponsor filed to the team record, which it does not read
-		return Id{}, nil, fmt.Errorf("%w: %s", ErrRecordApprovalUndeliverable, approvalId)
+		return nil, false, ErrRecordApprovalUndeliverable
 	}
 	if readsTeam {
 		logIds = append(logIds, *teamRecordId)
+	}
+	return logIds, teamRecordId != nil && !readsTeam, nil
+}
+
+// The log a requester's request of approvalId is in, synced, and its request entry: the author's vault, or the team
+// record where this device reads it. ErrRecordApprovalUndeliverable to a deposit-only requester and to one whose
+// request went to a team record it does not read, and ErrRecordApprovalUnknown where no read log holds it.
+func (self *RecordApprovals) requestLog(ctx context.Context, approvalId Id) (Id, *RecordReadEntry, error) {
+	logIds, unreadTeam, err := self.answerLogs()
+	if errors.Is(err, ErrRecordApprovalUndeliverable) {
+		return Id{}, nil, fmt.Errorf("%w: %s", err, approvalId)
+	}
+	if err != nil {
+		return Id{}, nil, err
 	}
 	for _, logId := range logIds {
 		if err := self.reader.Sync(ctx, logId); err != nil {
@@ -621,7 +641,7 @@ func (self *RecordApprovals) requestLog(ctx context.Context, approvalId Id) (Id,
 			return logId, requestEntry, nil
 		}
 	}
-	if teamRecordId != nil && !readsTeam {
+	if unreadTeam {
 		// filed to the team record, which this device does not read: an admin's decision cannot reach it here
 		return Id{}, nil, fmt.Errorf("%w: %s", ErrRecordApprovalUndeliverable, approvalId)
 	}
