@@ -96,6 +96,8 @@ type EvsLfsObject struct {
 	SignedAt time.Time
 	// The object's removal stands: it was pruned at SignedAt.
 	Removed bool
+	// The stored bytes of its content, its entry's padded size: 0 for one removed, never held or just written.
+	ByteCount int64
 }
 
 // Whether the store holds the object.
@@ -127,6 +129,19 @@ func NewEvsLfsStore(repo *EvsRepo) *EvsLfsStore {
 		repo: repo, settings: repo.client.settings, clock: repo.client.clock,
 		cached: map[EvsLfsOid]*list.Element{}, order: list.New(),
 	}
+}
+
+// Whether the repo keeps git-lfs objects at all: its ur/lfs has a version, read from evs now.
+func (self *EvsLfsStore) Exists(ctx context.Context) (bool, error) {
+	refId, err := self.repo.resolveRefId(ctx, EvsLfsRefName, nil)
+	if err != nil {
+		return false, err
+	}
+	head, err := self.repo.readHeadSummary(ctx, refId, true)
+	if err != nil {
+		return false, err
+	}
+	return head.Version != 0, nil
 }
 
 // The store's write options: the reserved writer, whose versioning EvsVersioningFor fixes.
@@ -327,6 +342,7 @@ func evsLfsObjectOf(oid EvsLfsOid, verified *EvsVerifiedPath) *EvsLfsObject {
 	case verified == nil || verified.Absent || verified.Ignored:
 	case verified.Entry != nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE):
 		object.Version = verified.Entry.GetVersion()
+		object.ByteCount = int64(verified.Entry.GetPaddedSize())
 		object.SignedAt = time.UnixMilli(verified.Statement.Push.GetTimeMs())
 	case verified.Removal != nil:
 		object.Version = verified.Removal.GetPathVersion()

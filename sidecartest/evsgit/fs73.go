@@ -132,10 +132,10 @@ func (self *Device) lfsNewest(t testing.TB, oids ...sidecar.EvsLfsOid) []*sideca
 }
 
 // Whether a world's admin signed as sidecarId: what a prune holds the settings file's signer to.
-func (self *World) isAdmin(sidecarId sidecar.Id, signedAt time.Time) bool {
+func (self *World) isAdmin(sidecarId sidecar.Id, _ uint64) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return slices.Contains(self.admins, sidecarId)
+	return slices.Contains(self.admins, sidecarId), nil
 }
 
 // The prune's window as the store's settings file sets it now, read by device.
@@ -148,13 +148,15 @@ func (self *World) fs73Window(t testing.TB, device *Device) time.Duration {
 	return max(window, device.clientSettings.LfsPruneWindowFloor)
 }
 
-// The daily prune run by device, its start read the device's mount (sidecar.EvsLfsMountTips).
+// The daily prune run by device, its start read the device's mount (sidecar.EvsLfsMountTips, sidecar.EvsLfsMountPushedSince).
 func (self *World) fs73Prune(ctx context.Context, device *Device) (*sidecar.EvsLfsPruneResult, error) {
+	repo := device.Client.Repo(self.repoId)
 	return sidecar.EvsLfsPrune(ctx, &sidecar.EvsLfsPruneArgs{
-		Store:   device.Lfs,
-		Git:     &sidecar.EvsLfsGitRepo{Git: device.Mount.GitRunner(), Dir: device.Mount.BareDir, Settings: device.clientSettings},
-		Tips:    sidecar.EvsLfsMountTips(device.Mount, device.Client.Repo(self.repoId)),
-		IsAdmin: self.isAdmin,
+		Store:       device.Lfs,
+		Git:         &sidecar.EvsLfsGitRepo{Git: device.Mount.GitRunner(), Dir: device.Mount.BareDir, Settings: device.clientSettings},
+		Tips:        sidecar.EvsLfsMountTips(device.Mount, repo),
+		PushedSince: sidecar.EvsLfsMountPushedSince(device.Mount, repo, nil),
+		IsAdmin:     self.isAdmin,
 	})
 }
 

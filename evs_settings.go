@@ -426,11 +426,14 @@ type EvsSettings struct {
 	// The daily prune (evs_lfs_prune.go; plan-EVS2-lfs-settings, QD-258): N, the window, is LfsPruneWindow, 30 days,
 	// while the settings file sets none, and never under LfsPruneWindowFloor, 7 days, on which the tip check's 5-day
 	// freshness rests; `ur evs lfs window` takes 7 to LfsWindowMaxDays, 365; and a prune whose removal loses
-	// path-level CAS runs again from its start read at most LfsPruneRerunCount times, 3.
-	LfsPruneWindow      time.Duration
-	LfsPruneWindowFloor time.Duration
-	LfsWindowMaxDays    uint32
-	LfsPruneRerunCount  int
+	// path-level CAS runs again from its start read at most LfsPruneRerunCount times, 3. One push removes up to
+	// LfsPruneRemoveCount objects, 256, and a ref's log is walked LfsPruneWalkVersionCount versions at a time, 1,024.
+	LfsPruneWindow           time.Duration
+	LfsPruneWindowFloor      time.Duration
+	LfsWindowMaxDays         uint32
+	LfsPruneRerunCount       int
+	LfsPruneRemoveCount      int
+	LfsPruneWalkVersionCount int
 
 	// The drop engine (evs_drop_lineage.go, evs_drop_preview.go). A head-mode device walks at most this much history
 	// for one drop, 4 MiB, counted at a statement's bound a version, past which a device that mirrors the repo drops
@@ -673,6 +676,8 @@ func DefaultEvsSettings() *EvsSettings {
 		LfsPruneWindowFloor:            7 * 24 * time.Hour,
 		LfsWindowMaxDays:               365,
 		LfsPruneRerunCount:             3,
+		LfsPruneRemoveCount:            256,
+		LfsPruneWalkVersionCount:       1024,
 		HeadDropFetchByteCount:         4 * 1024 * 1024,
 		DropPreviewPollInterval:        2 * time.Second,
 		DropPreviewPollCount:           300,
