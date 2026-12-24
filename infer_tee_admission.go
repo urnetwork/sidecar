@@ -398,7 +398,8 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 			publicKey: candidate.instance.E2ePublicKey, attestation: candidate.pass.ResultCopy(), expires: candidate.expires,
 			selection: selection, loadHint: candidate.instance.LoadHint,
 		}
-		if proof := candidate.pass.custody; proof.valid(candidate.pass, scope.policy, state.verifier.clock.Now()) {
+		if proof := candidate.pass.custody; proof != nil {
+			// one that no longer holds is refused at the send, never taken for an anonymous holder's
 			invocations[i].custody = proof
 			invocations[i].holder = proof.name
 		}

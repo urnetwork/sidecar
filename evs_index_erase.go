@@ -1085,6 +1085,13 @@ func (self *IndexEraser) reenterAttempt(ctx context.Context, args *IndexReenterA
 	}
 	root := view.writeRoot()
 	result.SkippedCount = 0
+	if root.settingsUnread {
+		// the index may be on: the cards wait until that is known, and no file of the erasure waits for them
+		waiting := indexReenterWaiting(args.ErasureId, self.clock.Now(), len(args.Cards)-len(entered), self.settings)
+		result.Waiting, result.NextTry = true, waiting.NextTry
+		self.raise(waiting)
+		return indexReenterDone, nil
+	}
 	if root.off() {
 		// an index turned off holds no card: the build that turns it on folds them from the streams
 		result.SkippedCount = len(args.Cards) - len(entered)

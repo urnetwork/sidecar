@@ -1073,6 +1073,8 @@ recorded sessions and scripted models. The check itself, on real models, costs m
 misses its goal is fixed and holds no release (DESIGN-COMPUTE §54.4). SKO-2, SKO-3 and SKO-6 to SKO-9 wait with the
 rest of that entry.
 
+Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
+
 Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-14, which gate this release. They need the real apps, so 10.7's
 leg-runs and hours don't count them either.
 
@@ -1178,7 +1180,7 @@ pass:
 
 | Leg | What runs |
 |---|---|
-| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
+| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is the hosted EVS of a network on a compute plan or Team, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
 | `live` | the same Go test against the outside party itself, in a test account, on a schedule and before a release. The world then runs where that party can reach it |
 
 ### 10.3 What every test checks
@@ -2118,6 +2120,26 @@ parentheses.
 | [SKO-1](#sko-1) | An opening is text that arrived | P0 | before launch, on M13a | package tests |
 | [SKO-4](#sko-4) | A description decides whether its skill is opened | P1 | before launch, on M13a | package tests |
 | [SKO-5](#sko-5) | The judging half stays unseen | P1 | before launch, on M13a | package tests |
+| [GITH-1](#gith-1) | One repository | P0 | third pass, on M13a | package tests |
+| [GITH-2](#gith-2) | The second one asks | P0 | third pass, on M13a | package tests |
+| [GITH-3](#gith-3) | Nothing before the yes | P0 | third pass, on M13a | package tests |
+| [GITH-4](#gith-4) | One program | P0 | third pass, on M13a | package tests |
+| [GITH-5](#gith-5) | Only what was listed | P0 | third pass, on M13a | package tests |
+| [GITH-6](#gith-6) | The approved push | P0 | third pass, on M13a | package tests |
+| [GITH-7](#gith-7) | One answer, one push | P0 | third pass, on M13a | package tests |
+| [GITH-8](#gith-8) | The person alone | P0 | third pass, on M13a | package tests |
+| [GITH-9](#gith-9) | The key is seen by nobody | P0 | third pass, on M13a | package tests |
+| [GITH-10](#gith-10) | One key, all devices | P0 | third pass, on M13a | package tests |
+| [GITH-11](#gith-11) | A removed device | P0 | third pass, on M13a | package tests |
+| [GITH-12](#gith-12) | The way out | P0 | third pass, on M13a | package tests |
+| [GITH-13](#gith-13) | The host's words | P0 | third pass, on M13a | package tests |
+| [GITH-14](#gith-14) | Out of an agent's reach | P0 | third pass, on M13a | package tests |
+| [GITH-15](#gith-15) | The app ends anywhere | P1 | third pass, on M13a | package tests |
+| [GITH-16](#gith-16) | Too big | P1 | third pass, on M13a | package tests |
+| [GITH-17](#gith-17) | On a phone | P0 | third pass, on M13a | the phone apps |
+| [GITH-18](#gith-18) | Port 22 | P0 | third pass, on M13a | package tests |
+| [GITH-19](#gith-19) | What the host will run | P0 | third pass, on M13a | package tests |
+| [GITH-20](#gith-20) | It leaves | P0 | third pass, on M13a | package tests |
 | [WASM-1](#wasm-1) | The API on a phone | P0 | this release, on M13a | the phone apps, a desktop and a visitor's browser |
 | [WASM-2](#wasm-2) | Every app builds, every app runs | P0 | this release, on M13a | every app |
 | [WASM-3](#wasm-3) | One source, one file | P0 | this release, on M13a | every app |
@@ -2369,6 +2391,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-186 | The opening check on our own skills, before launch | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-191 | Agents use GitHub and other git hosts with the person's own SSH key, on a phone too | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-8](#gith-8), [GITH-9](#gith-9), [GITH-10](#gith-10), [GITH-17](#gith-17) |
 | CO-192 | `ur`'s releases on the sidecar repository, signed by the keys that sign the apps' releases | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-13](#upd-13) |
 | CO-193 | Go's compiler in every app, and a runtime for what it builds | [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-13](#wasm-13) |
 | CO-194 | Go apps built and run on every app, none of it in the VPN | [WASM-2](#wasm-2), [WASM-8](#wasm-8), [WASM-11](#wasm-11), [WASM-12](#wasm-12) |
@@ -2482,7 +2505,14 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
-| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-15 to D-UI-57) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-150) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-117 | On a computer ur.io/app suggests the desktop app first and can still be used; "Remember my choice" ends the question | [SITE-1](#site-1) |
+| UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
+| UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
+| UI-123 | First setup and full use from any single app, the browser and `ur` included | [START-1](#start-1), [SITE-3](#site-3) |
+| UI-124 | ur.io/app receives a person's mail while its page is open | [SITE-6](#site-6), [START-1](#start-1) |
+| UI-125 | An address made, a mail sent and a mail received with `ur` alone | [START-1](#start-1), [MAIL-1](#mail-1) |
+| UI-126 | An agent's request approved on the same computer with its own unlock, one request at a time | [NOTICE-12](#notice-12) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -2493,7 +2523,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | L3 | Work while the store indexer is away | [HOME-3](#home-3), [DAY-4](#day-4) |
 | L4 | Cap a store or a cache | [HOME-5](#home-5) |
 | L5 | Move a store through the wizard | [HOME-4](#home-4) |
-| L6 | Upgrade to Pro or Team | [HOME-7](#home-7) |
+| L6 | Upgrade to a compute plan or Team | [HOME-7](#home-7) |
 | L7 | Downgrade to Community, chosen or by a lapse | [HOME-8](#home-8), [LIFE-5](#life-5) |
 | L8 | Receive mail and deposits with no hosted store | [HOME-9](#home-9) |
 | L9 | Export and restore | [HOME-6](#home-6), [DAY-3](#day-3) |
@@ -3243,6 +3273,7 @@ itself (10.1).
 | Many agents at once | [MANY-3](#many-3), [MANY-4](#many-4), [MANY-7](#many-7), [MANY-10](#many-10), [MANY-14](#many-14) |
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| Git on outside hosts | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-9](#gith-9), [GITH-17](#gith-17), [GITH-18](#gith-18) |
 | Go apps | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-4](#wasm-4), [WASM-6](#wasm-6), [WASM-8](#wasm-8), [WASM-14](#wasm-14) |
 
 ### 10.7 Order, cadence and gates
@@ -3303,6 +3334,7 @@ and fewer once the first runs measure real times.
 - JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
 - SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
   (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 212.
+- GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
 - WASM-1 to WASM-14 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. None of them is written yet (2026-12-24).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
@@ -3490,7 +3522,9 @@ has to work from every app, ur.io in the browser included (owner decision 1148).
 - The token is admin-refused and lasts 7 days: `POST /auth/code-create` and every administering route answer it 403.
 - No key, recovery word or token appears in any server store, log or push payload.
 
-**Also:** The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
+**Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
+one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
+yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
 
 If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
@@ -4509,17 +4543,19 @@ of the name joins and drains. A certificate the laptop never ordered shows in th
 
 ##### WEB-2. One switch: anyone signed in with URnetwork
 
-*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, PLAN-tls*
+*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, UI-119, PLAN-tls*
 
 A person shares an app they made with one switch: visitors sign in with URnetwork, the app learns who they are, and
 visitors can pay for their own traffic.
 
-**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, a stranger.
+**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, yan in a team, a
+stranger.
 
 1. Dana turns the switch on, marks `/admin` invited, `/` optional and `/health` public, and has visitors pay.
 2. Vic opens the link, signs in, accepts the charge and uses the app. Wes refuses the charge. The stranger opens
    `/health` and `/admin`.
 3. Vic closes the page, then opens Account › Connected apps and revokes it.
+4. Yan, a member of a team, opens the link and accepts the charge. The team's Billing admin turns such payments off.
 
 **Holds**
 
@@ -4535,6 +4571,9 @@ visitors can pay for their own traffic.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
 - After Vic revokes, the session ends and remembered consent clears.
+- Yan's bytes are charged to the team's balance. Once payments are off, the permissions already given end and the
+  consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145;
+  not built yet).
 - Change a live publication on its publisher and replay the approved tail. One transition replaces the
   exact grant without extending it. A stale generation, changed policy, second effective grant or old
   approver refuses the change. The listener keeps serving while approval waits (QD-1867).
@@ -6239,7 +6278,7 @@ reaches its storage share: it stops, mail still lands, and Dana prunes the large
 
 ##### BOT-5. Drive my desktop's agent from my phone
 
-*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4*
+*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4, UI-118*
 
 A person attaches to the agent running on their own desktop from the phone or from ur.io and steers it.
 
@@ -6248,10 +6287,15 @@ A person attaches to the agent running on their own desktop from the phone or fr
 1. The phone lists the desktop and its agents. Dana attaches, steers, follows up and stops. An agent asks for an
    approval. The link drops and returns.
 2. The same from ur.io's page Worker. The second member tries.
+3. Dana's network becomes a team. Dana opens the desktop's session and one on Dana's own cloud computer. An admin
+   turns this off while both are open.
 
 **Holds**
 
 - The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
+- In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
+  link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
+  it. Dana's devices still read Dana's synced sessions (owner decision 1144; not built yet).
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
@@ -7302,6 +7346,9 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
    Dana runs the install command from the page.
+2. On the computer a page first suggests the app for Sam's system (UI-117; not joined yet). Sam picks Use the web app with
+   "Remember my choice" not ticked, and a new visit asks again. Ticked, no later visit asks, until Sam presses the row in
+   Settings that forgets the answer.
 
 **Holds**
 
@@ -7313,7 +7360,10 @@ A person who types any of the old addresses lands on one page, signs in, and get
   or platform icons. The audit note is on the install page instead (UI-43).
 - Every page that frames the key origin names no third-party script, and its headers forbid one.
 
-**Also:** Two tabs. The session ends in one.
+**Also:** Two tabs. The session ends in one. The page that suggests the desktop app never comes on a sign-in link, an
+invitation, the way back from a payment, inside a frame or in an app's own web view. A computer's narrow window gets it
+and never the phone page; an iPad that asks for desktop pages gets the phone page. A browser that can't store the answer
+still opens the web app.
 
 *Uses* sdk: the page Worker; CLI: `ur login`; services: api, auth, evs, lb.
 
@@ -7459,7 +7509,9 @@ when the page closes.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
 **Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online.
+store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not built yet) gets mail while the page is
+open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
+is open again.
 
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
@@ -13298,6 +13350,10 @@ resolver.
    swap, and the old one is retired.
 4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
    absence as by design.
+5. An agent on her laptop asks to turn mail off for the network and is refused, with or without a standing permission
+   (D-UI-140; not built yet). A message sent while mail is off is refused at once. Dana turns mail on again: the same
+   addresses receive, her saved logins and stored mail are there, and no message accepted before or during the change
+   is lost.
 
 **Holds**
 
@@ -20675,10 +20731,10 @@ and a write that would raise the reserve by more than 1 credit shows its estimat
 
 **Holds**
 
-- T7 reads "Reserved for storage retention: 5.92 credits" beside "Reserved for mail-indexer until Jan 14 · $4.32".
-- ST3 reads "120 GB stored · 5.92 credits set aside for retention" and its why.
-- The 40 GB copy shows "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"
-  once before it starts; the 10 GB copy, 0.49 credits, shows none.
+- T7 reads "Reserved for storage retention: $5.92" beside "Reserved for mail-indexer until Jan 14 · $4.32".
+- ST3 reads "120 GB stored · $5.92 set aside for retention" and its why.
+- The 40 GB copy shows "This adds about 40 GB: $1.97 set aside for retention, and $2.00 a month to store"
+  once before it starts; the 10 GB copy, $0.49, shows none.
 
 *Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs.
 
@@ -22597,6 +22653,7 @@ model that caches by itself.
 1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
 2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
 3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
+4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; not joined yet). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
 
 <a id="notice-8"></a>
 
@@ -22658,6 +22715,9 @@ model that caches by itself.
 1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
 2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
 3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
+4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
+5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
+6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
 
 <a id="notice-13"></a>
 
@@ -23008,6 +23068,210 @@ model that caches by itself.
 **It holds when** — A mark in each request shows where its words go. What whoever rewrites a description is given holds the rewriting half and nothing of the judging half. Nor does the judging report, or anything the check prints, also when a judging file is broken.
 
 *In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko5WriterSeesOneHalf`.
+
+#### GITH. Git on outside hosts, with the person's own SSH key
+
+*From DESIGN-COMPUTE.md §57. The host is our own: an SSH server in Go in front of stock git's `upload-pack` and `receive-pack`. No real host and no real person's key is used. The P0 entries also gate the first build that shows the feature. The functions named are package `sidecar`'s own Go tests, joined on 2026-12-24.*
+
+<a id="gith-1"></a>
+
+##### GITH-1. One repository
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — With two repositories on the key and one on the list, each spelling of the other one's address asks the person, their no opens nothing, and the host is never dialed for it. A remote written into a worktree by hand is asked about too.
+
+*In* `TestGitHostOpen`, `TestGitHostOpenRefusesUndialed`, `TestGitToolOutsideHostOtherRepository`, `TestGitToolOutsideHostRemoteChanged`.
+
+<a id="gith-2"></a>
+
+##### GITH-2. The second one asks
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — A run that has cloned one repository asks before it opens a second one of the list, and so do its child agents and a session continued from it.
+
+*In* `TestGitHostOpenSecondRepositoryAsks`.
+
+<a id="gith-3"></a>
+
+##### GITH-3. Nothing before the yes
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — A refused address, a team's switch, a list that can't be read and a missing approval each end before the host is dialed. A wrong or changed host key ends before the person's key is opened.
+
+*In* `TestGitHostOpenRefusesUndialed`, `TestGitHostOpenChangedHostKey`, `TestGitHostOpenUnknownHost`.
+
+<a id="gith-4"></a>
+
+##### GITH-4. One program
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — The host hears `git-upload-pack` or `git-receive-pack` with the listed path in quotes, and nothing else, whatever it asks for.
+
+*In* `TestGitHostOpenNoProgram`, `TestGitHostOpenServesNothing`.
+
+<a id="gith-5"></a>
+
+##### GITH-5. Only what was listed
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — An id the host didn't list for this repository is never asked for.
+
+*In* `TestGitHostFetchUnlisted`.
+
+<a id="gith-6"></a>
+
+##### GITH-6. The approved push
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — What arrives is what the card showed. After a branch that moved here or there, or a commit that isn't counted, nothing is sent.
+
+*In* `TestGitHostPrepareHoldsTheApproval`, `TestGitHostSendPushMovedRef`, `TestGitToolOutsideHostChangedAfterTheApproval`.
+
+<a id="gith-7"></a>
+
+##### GITH-7. One answer, one push
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — A push cut before, in and after the pack is found done or not by asking the host, and never goes out again without a new card. The same push after a finished one asks again.
+
+*In* `TestGitHostSendPushCut`, `TestGitToolOutsideHostEachPushAsks`.
+
+<a id="gith-8"></a>
+
+##### GITH-8. The person alone
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — A harness's prompt, a classifier's verdict, a standing answer and a decision for several uses are refused for kinds 33 and 34.
+
+*In* `TestGitHostApprovalPersonAlone`.
+
+<a id="gith-9"></a>
+
+##### GITH-9. The key is seen by nobody
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A canary key is in no log, error, record, listing, stored file or tool result after a save, a use, a failed store, a refused key and a removal.
+
+*In* `TestGitHostKeyInNoWords`, `TestGitHostInNoSupportBundle`, `TestDaemonGitHostKeySaveClears`.
+
+<a id="gith-10"></a>
+
+##### GITH-10. One key, all devices
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A key made on one device signs on the person's others, and never on another member's, a tagged sidecar, a cloud computer or a page, even where one asks for a copy.
+
+*In* `TestGitHostKeyOnOwnDevicesOnly`, `TestGitHostSetupOnAPage`.
+
+<a id="gith-11"></a>
+
+##### GITH-11. A removed device
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.4*
+
+**It holds when** — A repository, a host's key and a name it wrote don't count any more. The page names it beside the key until a new key stands there.
+
+*In* `TestGitHostSetupOfARemovedDevice`.
+
+<a id="gith-12"></a>
+
+##### GITH-12. The way out
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.5*
+
+**It holds when** — A name that answers a loopback, private or link-local address, alone or beside a public one, is never dialed. A way that fails is not replaced by another.
+
+*In* `TestGitHostDial`, `TestGitHostDialAddresses`.
+
+<a id="gith-13"></a>
+
+##### GITH-13. The host's words
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — What a host says of a refused push reaches the agent between the marks of untrusted text and cut to length, also where it holds the marks itself.
+
+*In* `TestGitToolOutsideHostWords`, `TestGitToolOutsideHostPushRefused`.
+
+<a id="gith-14"></a>
+
+##### GITH-14. Out of an agent's reach
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.2*
+
+**It holds when** — On every leg, no tool writes the list, a run's repositories or an answer.
+
+*In* `TestGitHostSetupOutOfAnAgentsReach`.
+
+<a id="gith-15"></a>
+
+##### GITH-15. The app ends anywhere
+
+*P1 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — Killed at each step of a clone, a fetch and a push, the same command run again makes everything whole, and a directory with a person's file in it is never cleared.
+
+*In* `TestGitHostKilledAtEveryStep`, `TestGitHostCloneClearsOnlyItsOwn`.
+
+<a id="gith-16"></a>
+
+##### GITH-16. Too big
+
+*P1 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — A repository over the limit stops as it arrives, and nothing of it is left.
+
+*In* `TestGitHostFetchBounds`.
+
+<a id="gith-17"></a>
+
+##### GITH-17. On a phone
+
+*P0 · third pass, on M13a · the phone apps · from CO-191; §57.1*
+
+**It holds when** — On an Android device and an iPhone, the app's own harness clones, commits and pushes at our own host.
+
+*Not written yet:* it needs a real Android device and an iPhone.
+
+<a id="gith-18"></a>
+
+##### GITH-18. Port 22
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.5*
+
+**It holds when** — This device's own connection opens only the host and port the person said yes to, and only for git's SSH. Without the yes, with another port, after the host is removed, on a cloud computer, and in a team whose git goes by its exits, nothing is dialed. No other caller in the core can reach it.
+
+*In* `TestGitHostOwnConnection`, `TestGitHostOwnConnectionOfATeam`, `TestGitHostOwnConnectionRefuses`, `TestGitHostOwnConnectionCallers`, `TestServiceEgressDirectGitHost`.
+
+<a id="gith-19"></a>
+
+##### GITH-19. What the host will run
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.3*
+
+**It holds when** — The card lists a changed workflow file for a new tag, a moved tag, a new branch on somebody's unmerged branch, and a merge of two histories whichever of them has it, also where the default branch's commit isn't on the device. After the default branch moved between the card and the send, nothing goes out and the agent is told to push again.
+
+*In* `TestGitHostMakePushTagRuns`, `TestGitHostMakePushRunsOnAnUnmergedBranch`, `TestGitHostMakePushRunsOfAMerge`, `TestGitToolOutsideHostDefaultMovedAfterTheApproval`.
+
+<a id="gith-20"></a>
+
+##### GITH-20. It leaves
+
+*P0 · third pass, on M13a · package tests · from CO-191; §57.7*
+
+**It holds when** — With the last worktree gone, nothing of the repository's objects or refs is left in the store, half-made files included. It stays whole while one worktree stands or a command holds it.
+
+*In* `TestGitHostStoreLeavesWithItsLastWorktree`, `TestGitHostStoreStaysWithAMovedWorktree`.
 
 #### WASM. Go apps: built and run on every app (this release)
 

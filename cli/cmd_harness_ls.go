@@ -130,7 +130,7 @@ func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if len(result.Harnesses) == 0 {
 		cli.printf("No remote harnesses.\n")
 	}
-	if words := urHarnessDeniedWords[result.DevicesDeniedBy]; words != "" {
+	if words := urHarnessLinkReason(result.DevicesDeniedBy); words != "" {
 		cli.printf("Your other devices can't be opened from here: %s.\n", words)
 	}
 	for _, row := range result.Harnesses {

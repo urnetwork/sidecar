@@ -153,6 +153,19 @@ func (self *harnessTestClock) Advance(by time.Duration) {
 	}
 }
 
+// Moves the clock forward by, where a timer fires within that time. A wait for work of other goroutines asks again and again, and the
+// clock doesn't run away under it.
+func (self *harnessTestClock) advanceIfDue(by time.Duration) {
+	isDue := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.ContainsFunc(self.timers, func(timer *harnessTestTimer) bool { return !timer.at.After(self.now.Add(by)) })
+	}()
+	if isDue {
+		self.Advance(by)
+	}
+}
+
 // Returns once count timers are armed, or ctx ends.
 func (self *harnessTestClock) AwaitTimers(ctx context.Context, count int) error {
 	for {

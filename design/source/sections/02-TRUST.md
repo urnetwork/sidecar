@@ -115,6 +115,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM (owner decision 49
 | Release signing keys (changing to the keys that sign the apps' releases, for `ur` and the compute policy alike: owner decisions 1149 and 1199, not built, 2026-12-24) | Two offline two-person keys over `SHA256SUMS`, RSA-4096 and ML-DSA-87 (owner decision 821's answer 6, as owner decision 822 amends it); code signing (§4.10); no GPG key, since no apt or yum repository ships (owner decision 213) | Holders; the build pipeline |
 | Compute keys (DESIGN-COMPUTE.md §2.5): an enclave incarnation's identity, client, reader, SSH host and provisioning keys and an indexer enclave's mail-host key; a device's SSH key; gateway tokens; a calendar link's secret and a connection's OAuth credentials; URnetwork's provider API keys, hotkeys, mint coldkey, treasury reserve and Prime account, compute-policy and staging keys, unreleased freshness tickets, x402 payer key and treasury USDC | An enclave's keys made in its VM, bound in its evidence and never leaving it; a device's SSH key in its keychain, registered by `KeyRegister`; gateway tokens hashed in the daemon's sealed store; calendar links and connections in the member's owner-bound `secret` repos, sealed again to their consented devices, their agents' enclaves among them (owner decisions 756, 769, 775); URnetwork's in vault, on the compute, taskworker and signer hosts, a 2-of-3 multisig and Coinbase as that table says (owner decisions 742, 759) | An enclave's by its VM's software or a physical attack on its machine until its incarnation is revoked, an agents' enclave's reaching everything its sponsor's devices read (owner decision 775); a member's by their devices and the issuing provider; URnetwork's by insiders, each bounded by its float, rate limit or whitelist |
 | A cloud credential (owner decision 817): the least-privilege credential the apps' cloud wizard keeps for the VMs it made in the person's own GCP project or AWS account (start, stop, resize, delete) | The device's keychain; never URnetwork's servers, which no cloud credential, token or key reaches | The device and its same-user processes: stopping, resizing or deleting those VMs, a store holder's deletion losing its store if no move or export came first, never reading their memory or their disks' plaintext; the person's cloud account itself |
+| A person's own SSH key for outside git hosts (owner decisions 1146, 1147; DESIGN-COMPUTE.md §57) | Sealed to each of the person's own devices, in an owner-bound `secret` repo; opened in the app or the daemon for one handshake; never on a cloud computer or in ur.io's page | The holder of an unlocked device, and the git host for its public half; removing it here doesn't end it at the host |
 | Sealed copies of a phone's Community island (owner decision 816's answer 16) | The phone's iCloud or Google backup, where its switch is on, as by default: sealed objects only, never a key but where the platform's own keychain backup carries the device's keys; no app writes it yet (owner decision 1122) | Apple or Google hold ciphertext, opened only by whoever restores it with the member's recovery code or the platform's keychain backup (§10.5); without either the restored objects stay unreadable |
 
 **Algorithms (owner decision 821; D-TRUST-14).** On 2026-12-01 the NSA advised moving to post-quantum algorithms at once, and asked for an inventory of every elliptic curve but P-384 and P-521, which reads as a weakness in the 256-bit curves (https://words.filippo.io/nsa-advisory/, 2026-12-02). No attack is public. The design assumes that someone who sees a public key on a 256-bit curve (Ed25519, X25519, P-256, BN254, secp256k1, sr25519) may find its private key, and that ML-KEM-768, ML-DSA-65 and ML-DSA-87, RSA, P-384, hashes, MACs and AEADs hold. What each thing rests on:
@@ -202,7 +203,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v91; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v92; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -615,6 +616,10 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v91, updated 2026-12-23 for mail in the browser (owner decision 1150). ext-3's resolvers also learn that ur.io's page
 # asks. Not built yet. ext-3 also says what a receiver's questions about a message carry, which is as before. mx-1: the mail
 # edge is to ask no resolver about a sender. Built, not joined yet.
+# v92, updated 2026-12-24 for an application's end, a team's charges and deleted accounts (owner decisions 1131, 1145,
+# 1167). api-11 gains the mark of an application's end, api-2 a team's switch for charges at other people's sites. evs-*,
+# gkm-* and api-7's rows of a deleted account go from 20 minutes after the deletion. Built in the server, not joined yet.
+# ext-18 is new: a git host outside URnetwork that a person listed (owner decision 1146). In the core, in no app yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -625,8 +630,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # evs-24, gkm-10, api-7's {acl_}e); no backup of key slots or wraps (owner decision 90); no off-site copy
 # (owner decision 94); the metadata tier grows by whole clusters, never pools, each repo placed on one at
 # its creation (owner decision 145; evs-25).
-# Community (owner decision 816), and Pro without a compute plan (CO-125; the gates don't treat it so yet,
-# 2026-12-24): a Community network's EVS repos, control repos included, and gkm's objects live only in its
+# Community (owner decision 816), and Pro without a compute plan (CO-125; the servers' gates don't treat it so
+# yet, 2026-12-24): a Community network's EVS repos, control repos included, and gkm's objects live only in its
 # local stores, on its own devices (and sealed in a phone's iCloud or Google backup where its switch is on,
 # or on its indexer enclave's disk in the person's own cloud; owner decision 817), which
 # no URnetwork service holds or reads, so the evs-* and gkm-* rows, and api-7's log, rows and
@@ -699,7 +704,7 @@ api-1:
 api-2:
   service: api, dns
   store: network (existing; network_name), network_name_reclaim (existing), network_team, dns_label
-  sees: network_id, network_name and its reclaim tombstones; the opaque label and the opt-in alias (owner decision 14), each with kind and state (live, retiring, tombstoned), and dns_label.certified_time, set by certs when a chain naming the alias is issued or registered; team settings; the team's SCIM bearer's SHA-256, while SCIM is on
+  sees: network_id, network_name and its reclaim tombstones; the opaque label and the opt-in alias (owner decision 14), each with kind and state (live, retiring, tombstoned), and dns_label.certified_time, set by certs when a chain naming the alias is issued or registered; team settings, whether the team pays at other people's sites and when it last stopped among them; the team's SCIM bearer's SHA-256, while SCIM is on
   why: naming and routing (§12.5); takeover protection (I-14)
   ttl: labels and aliases never deleted (tombstoned), a changed alias retiring 90 d first (D-DNS-10); released names held 24 h (§7.12); team settings for the network's life (§7.5)
   owner: §12.5
@@ -761,10 +766,10 @@ api-10:
   owner: §8.10
 api-11:
   service: api (issuer auth.bringyour.com)
-  store: network_auth_key, network_oauth_client, account_api_key (scopes, expiry, creator), auth_code (api_key_id), admin_token_use, oauth_authorization_code (ur_client_id, charge_grant_seal); Redis {dpop_<client_id>} (proof jti), {oauthdev_<device_code_sha256>} and {oauthuser_<user_code>} (device authorizations); Redis enrollment attempt histories; api's service log
+  store: network_auth_key, network_oauth_client, account_api_key (scopes, expiry, creator), auth_code (api_key_id), admin_token_use, oauth_authorization_code (ur_client_id, charge_grant_seal); Redis {dpop_<client_id>} (proof jti), {oauthdev_<device_code_sha256>} and {oauthuser_<user_code>} (device authorizations); Redis {oauth_end_<network_id>_<user_id>}, and the same with _<sha256 of the client id>, the second an application's access ended; Redis enrollment attempt histories; api's service log
   sees: auth keys (hashed secret, creator, tags, expiry, uses, ephemeral, pre-approved); network OAuth clients (hashed secret, scopes, creating member); API-key scopes, expiry and creator; token exchanges (client, subject client, sidecar, member, audience, scope such as repo:<id>:rw, projection version, act, the DPoP key); DPoP proofs' jti and key thumbprints; admin tokens (member, scopes, command digest, 1 h) and their uses (jti, member, command digest, result, time); edge logins for members, accounts and invited audiences (member or visitor user, network, network name and signing-in client, published origin, time, nonce); an authorization code's signing-in client, and for an accept-charge consent its charge grant sealed under a key derived from the code, until the code's redemption; device authorizations in progress (device code's SHA-256, user code, the ur-cli request with its DPoP key thumbprint and command digest, poll times, and once approved the user, network and sign-in time; 10 min, taken once); enrollment attempts per auth key and per caller address hash, for 10 minutes (§7.8's limits; keyed by the key's id and the address's peppered hash, no address held); a Community network's exchanges carry projection version 0 and no evs or gkm audience outside its downgrade's grace (§7.8; owner decision 816)
   why: authenticate and scope access (§7.8); proof of possession (§7.4); evs and gkm capabilities (owner decision 2); members-audience logins (owner decision 42)
-  ttl: credentials until revoked or expired (auth keys at most 90 d, API keys 365 d, legacy API keys until revoked); auth codes die with their api_key_id; a code's seal until its redemption or expiry; tokens never stored; {dpop_} jti keys 120 s; admin_token_use rows 1 h after the token's exp; exchanges and edge logins only in api's 7-day service log (ops-1); enrollment attempt histories 10 min
+  ttl: credentials until revoked or expired (auth keys at most 90 d, API keys 365 d, legacy API keys until revoked); auth codes die with their api_key_id; a code's seal until its redemption or expiry; tokens never stored; {dpop_} jti keys 120 s; {oauth_end_} marks 75 minutes; admin_token_use rows 1 h after the token's exp; exchanges and edge logins only in api's 7-day service log (ops-1); enrollment attempt histories 10 min
   owner: §7.8
 api-12:
   withdrawn: bridge rules, the overlay /16, LAN prefixes and port maps live in the config repo (owner decision 5); gates see api-7's ids and egress modes
@@ -1371,6 +1376,13 @@ ext-17:
   why: a release's artifacts are assets of its GitHub release, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45)
   ttl: GitHub's
   owner: §4.10
+ext-18:
+  service: a git host outside URnetwork that a person listed, such as GitHub, GitLab or Bitbucket
+  store: external
+  sees: over SSH, when it was reached and how much went each way; the public half of the person's SSH key, so whose account it is; the repository's path and whether it was read or pushed; what is pushed, with the name and mail address the person set in each commit; the address the connection comes from, which is the way out's, and the device's own for a host where the person allowed another port such as 22 (owner decision 1157); before the person confirms a host's key, a connection alone, without theirs; never another repository's name, the agent, the prompt or that an agent made the commit
+  why: the person listed that host and repository, and their agents clone and push there (owner decision 1146; DESIGN-COMPUTE.md §57)
+  ttl: the host's own; a key or repository removed here ends nothing there
+  owner: DESIGN-COMPUTE.md §57
 compute-1:
   service: compute (the broker, computeservice on server/cli/compute) and taskworker (compute_settle, compute_op_recover, compute_direct_settle, compute_rollup_day)
   store: compute_op, compute_charge (daily partitions), compute_charge_day and compute_direct_mismatch (MG-C1); compute_direct_usd_request and compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>} (the holds and unsettled charges, each under its operation key), {cmpd_<k_p>} (direct calls in flight, nonce to hash and hold, and the nonces used in the last 15 seconds) and {cmpp_<k_p>} (direct calls pending while their provider's lookup fails, nonce to hold, no hash; and each UTC day's counts of the provider's settled calls and failed receipts, the failures by network)

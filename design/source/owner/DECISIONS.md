@@ -7334,6 +7334,12 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
     - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
 
+1131. **May somebody end the access of an application they approved?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. A person sees the applications they approved and can end each one. In a team, Owners and Admins see and can end every member's.
+    - Removing a member ends the applications they approved, and so does a role that may no longer approve any.
+    - Built in the server, not joined yet (2026-12-24). No app or page shows the list yet.
+
 1136. **May people connect their own provider API keys?**
     - Statement: asked whether people may connect their own provider API key, for example Anthropic's, OpenAI's or that of a provider of open models, for tuning runs only, the owner chose “Yes, for agents too” (2026-12-23). Asked the same day whether other agent programs, such as Claude Code or Codex, may use such a key through the gateway, they chose “Yes, off at first”.
     - Answer: Yes. Tuning runs may use such a key, and so may the person's own agents. Another agent program may use it through the gateway once the person turns that on, with one switch for each program and computer. That the key must have a monthly limit for it is the design's rule, not the owner's words.
@@ -7399,20 +7405,21 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: asked which people in a team may agree that the team pays for the data of a site that asks its visitors to pay, the owner chose “Everyone, team can turn it off” (2026-12-23).
     - Answer: Every role may. One switch for the team, which an Owner, Admin or Billing admin sets, turns it off for all. Turning it off also ends the permissions already given.
     - It amends owner decisions 812 and 813, which don't say who may agree in a team.
-    - The switch is not built (2026-12-23). Until then every role may, and nobody can turn it off.
+    - A team's own sites aren't affected, and turning it on again brings no permission back.
+    - The switch is built in the server, not joined yet (2026-12-24). Until then every role may, and nobody can turn it off.
 
 1146. **May agents on a phone clone from and push to GitHub and other git hosts, and whose name does git use?**
     - Statement: “Is it possible for the mobile appharness to clone a git repo, make a commit, and push using the bundled tools? also can we prompt the user to set git@\<you>.ur.network and \<your network name> as the default git credentials, and have a settings section to edit the git credentials and other tool credentials?” Asked then whether agents on a phone should also reach GitHub and other git hosts: “The user should be able to add their ssh keys as the access to github and others. I want to avoid access tokens” (2026-12-23).
     - Answer: Yes, over SSH, with keys the person adds, and never with an access token. The app asks the person once for git's name and address, with the network's name and `git@<you>.ur.network` filled in. A section of the settings edits these and the other tools' sign-ins.
     - It amends Q-GIT-2 (QD-1305), which kept the local Harness to repositories stored in URnetwork.
     - Cost: a key on a git host usually opens everything its owner can reach there, so the design has to hold an agent to the repositories the person allows.
-    - Not built (2026-12-23). Until then the app's git reaches repositories stored in URnetwork alone.
+    - In the core (2026-12-24), in no app yet. DESIGN-COMPUTE.md §57 has the design.
 
 1147. **One SSH key for all of a person's devices, or one for each device?**
     - Statement: asked about the SSH key that opens git hosts outside URnetwork (owner decision 1146), the owner chose “One key for all devices” (2026-12-23).
     - Answer: One key, sealed to each of the person's devices, so they add it at a host once.
     - Cost: a lost device had the key, and only the git host can end that. The person then makes a new key and removes the old one at each host. One key for each device would confine the loss to that device.
-    - Not built (2026-12-23).
+    - In the core (2026-12-24), in no app yet. DESIGN-COMPUTE.md §57 has the design.
 
 1148. **What does a person need to start and to use the product?**
     - Statement: told that Burner, Bot and Storage can't be set up from our apps alone, the owner wrote: “we need to fix this so that the product is fully usable from any app - android, ios, mmm/ur.io /app, windows, linux, ur cli” (2026-12-23).
@@ -7483,7 +7490,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes, for a git host the person listed. Only git's SSH may use the port the person typed, and only over the device's own connection, after the page has told the person that the host sees this device's address. Every exit and all other traffic keep the port rule. Loopback, private and link-local addresses stay refused.
     - It extends owner decision 1146.
     - Cost: the git host learns the device's own address, which an exit would have hidden.
-    - Not built (2026-12-24).
+    - In the core (2026-12-24), in no app yet. DESIGN-COMPUTE.md §57 has the design.
 
 1158. **How does somebody on the free plan go on when their only device is lost?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it. It is part of owner decision 1148.
@@ -7495,7 +7502,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: The person's saved logins stay within reach. A line at the top says that mail is off, the logins stand below it, and nothing there acts on mail. Every app shows it the same way, through the sdk's shared controller.
     - Limit: a login can be saved only once mail was turned on in the network, since the vault that keeps logins is part of the mailbox that turning mail on makes. For a network that never had mail nothing is built, on any plan.
-    - Not built (2026-12-24).
+    - In the sdk's shared controller (2026-12-24). No app's page has it yet.
 
 1160. **Do the events of a calendar request count from 0 or from 1?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7539,26 +7546,26 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - There is no time to take it back. The deletion of the hosted storage starts 20 minutes after the account's, when the last tokens have run out, and the keys go first.
     - A preservation hold changes neither the day nor what the person sees. It keeps only what can't be read any more (owner decisions 133 and 184).
     - Accounts deleted before this existed are counted first. Their storage is deleted only on the operator's word, given with the exact number.
-    - Not joined yet (2026-12-24).
+    - Built in the server, not joined yet (2026-12-24).
 
 1168. **What happens to the folder a Bot session works in when the app is closed or killed?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: A session that is still open keeps its folder, and takes it back when it is opened again on that device. Folders left over from sessions that are over are deleted at the next start.
     - The folder belongs to the device where it stands. A device that takes the session over starts with an empty one and says so.
-    - Not in the code yet (2026-12-24).
+    - In the core (2026-12-24).
 
 1169. **What happens to a closed session's folder when its work could not be saved?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: It stays, with no time limit. The person finds it under “Left open”, with Push, where the work belongs on a git host outside URnetwork, and Delete. When the device is online again it saves the work by itself. It is never deleted without a word.
     - Closing the app or stopping `ur`'s daemon in the ordinary way ends no open session.
-    - Not in the code yet (2026-12-24).
+    - In the core (2026-12-24), but for the rows under “Left open” with their two buttons.
 
 1170. **When somebody deletes their account on a device, what happens to the data on that device?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: That network's data and keys are erased from the device too, only once the server has confirmed the deletion. Other networks on the device stay.
     - The person's other devices erase nothing by themselves. They say that the account is gone, and offer “Erase from this device”.
     - It adds to owner decision 1167. As first taken it offered an export before the deletion; owner decision 1172 took that out.
-    - Not in the code yet (2026-12-24).
+    - In the core and in `ur` (2026-12-24). No app has the page yet, and the server's answer that tells the other devices isn't joined.
 
 1171. **May a program that an agent started use the calls of `ur`'s daemon that change the person's devices, keys, mail or tunnel?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7572,7 +7579,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: No, and the person's other devices don't either. An exported copy is sealed, and nothing opens it once the account and its keys are gone. The page says instead: “Save what you want to keep first. An exported copy stays encrypted, and nothing can open it once the account is gone.”
     - It amends owner decision 1170. An export that a person can read, with mail, logins, files and sessions in common formats, is a task of its own for later. Then the offer comes back.
-    - Not in the code yet (2026-12-24).
+    - No app has the page yet (2026-12-24).
 
 1173. **May an agent's program sign a machine in anywhere at all?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7597,14 +7604,14 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes: from the Storage page of every app, with “New repository”, and from `ur`. Until now nothing could make one.
     - It is the person's own act, as owner decision 1171 says of other calls. A program below an agent's is refused, and so is an agent, in the first version.
-    - Not in the code yet (2026-12-24).
+    - In the core and in `ur` (2026-12-24). No app has the button yet, and a fault still keeps `ur`'s daemon from making one.
 
 1177. **What may delete a session's folder that holds unsaved work?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Only an act that the person confirmed on that device: signing out there, “Erase from this device”, deleting the account there, or Delete under “Left open”.
     - It stays when another device removed this one, when the keys were lost or the person started over, when the network isn't known any more, and when the account ended elsewhere.
     - It narrows owner decisions 1168 and 1169.
-    - Built, not joined yet (2026-12-24), but for “Left open” itself.
+    - In the core (2026-12-24), but for “Left open” itself.
 
 1178. **Who may set `ur`'s first pass, and which more calls of its daemon need the person's own yes?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7627,7 +7634,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: The device where the Owner confirmed it erases that Team's data and keys, once the server has confirmed the deletion. It extends owner decision 1170.
     - Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
-    - Not in the code yet (2026-12-24).
+    - In the core (2026-12-24). No app has the page yet.
 
 1182. **What does ur.io/app show in a narrow window?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7681,7 +7688,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1189. **Does a run say when a note it kept couldn't be stored?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes. The run's result says so, under an id of its own, and a one-shot `ur` prompt prints one line.
-    - Not in the code yet (2026-12-24).
+    - In the core and in `ur` (2026-12-24).
 
 1190. **What does the approval show of a device that asks to be let in?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7739,12 +7746,17 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Not built yet (2026-12-24), so every build still refuses every compute policy.
 
 1200. **What signs a release?**
-    - Statement: “all release signings need to be done by the factury/release/main.go tool” (2026-12-24).
-    - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149).
-    - The lead's reading, not the owner's words: this covers the compute policy too (1199), since the same keys sign it.
+    - Statement: on the question of 1199, the owner added: “all release signings need to be done by the factury/release/main.go tool” (2026-12-24).
+    - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149), and the compute policy's (1199).
     - Not built yet for `ur` and the compute policy (2026-12-24).
 
 1201. **Where does a person find their Go apps?**
     - Statement: the owner chose “On the Programs page (Recommended)” (2026-12-24; DESIGN-UI.md's Q-UI-138).
     - Answer: Go apps are a second group on the Programs page, with its own heading, below the programs already there.
     - Not built yet (2026-12-24).
+1202. **Does the export of a mailbox go on past deleted history that may have held a saved login?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No, the export stops and says why. An export leaves saved logins out, also one that was moved out of `vault/`, which it recognizes by what its older versions say. Where that history was deleted, evs no longer serves what a small file held, so a moved login could no longer be recognized and would be written into the export.
+    - It stops at such a version under `vault/`, and at any path once the export has met a login. One that comes before any login leaves its stub, as in any other repo. Nothing raises a tamper alarm.
+    - What it costs: a person whose mailbox has such history gets no plain git export of it. The store's own export, a replica and a backup are untouched.
+    - In the core, not joined yet (2026-12-24).

@@ -1353,7 +1353,7 @@ func TestCalendarEventCardStates(t *testing.T) {
 		"Calendar event waiting to be written 2026-12-04T10:00:00Z to 2026-12-04T11:00:00Z",
 		"Declined calendar event 2026-12-04T11:00:00Z to 2026-12-04T12:00:00Z",
 		"Calendar event uncertain 2026-12-04T12:00:00Z to 2026-12-04T13:00:00Z: check your calendar, then answer with " +
-			"ur calendar reconcile " + approvalId.String() + " 3 --applied, or --send to send it again",
+			"ur calendar reconcile " + approvalId.String() + " 4 --applied, or --send to send it again",
 	}
 	for i, want := range wants {
 		if lines, err := render(notices[i]); err != nil || !slices.Equal(lines, []string{want}) {

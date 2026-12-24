@@ -13,16 +13,30 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Exercise the actual tool call and error shaping. No source field or document label can assert authority.
+// A search handler whose search_agents answers one group of hit.
+type testMcpSearchOfHit struct {
+	testMcpSearch
+	hit *sidecar.SearchToolHit
+}
+
+func (self *testMcpSearchOfHit) Agents(context.Context, *sidecar.SearchToolEnv, *sidecar.SearchAgentsToolArgs) (*sidecar.SearchAgentsToolResult, error) {
+	return &sidecar.SearchAgentsToolResult{
+		Groups:   []*sidecar.SearchToolGroup{{Key: "one", Trust: "own", HitCount: 1, Top: []*sidecar.SearchToolHit{self.hit}}},
+		Complete: true, Trust: "own",
+	}, nil
+}
+
+// Exercise the actual tool calls and error shaping. No source field or document label can assert authority.
 func TestSearchDocumentNeedsLocalProof(t *testing.T) {
 	const key = "0123456789abcdef0123456789abcdef"
 	const version = "2025-06-18"
-	search := &testMcpSearch{}
+	search := &testMcpSearchOfHit{}
 	env := newTestSearchToolEnv(t, search)
 	hit := testMcpSearchHit("own")
 	hit.Network = env.networkId.String()
 	hit.Doc.Key = key
 	hit.Ref = sidecar.NewId().String()
+	search.hit = hit
 	search.answer = func(context.Context, *sidecar.SearchToolEnv, *sidecar.SearchToolArgs) (*sidecar.SearchToolResult, error) {
 		return &sidecar.SearchToolResult{
 			Hits:     []*sidecar.SearchToolHit{hit},
@@ -30,11 +44,17 @@ func TestSearchDocumentNeedsLocalProof(t *testing.T) {
 			Status:   sidecar.SearchToolStatus{Complete: true, Trust: "own"},
 		}, nil
 	}
-	response := env.callTool(env.conn(version), version, "search", map[string]any{"query": "limiter"})
-	wantMcpError(t, response, McpCodeResultRefused, "credential")
-	wire, err := json.Marshal(response)
-	if err != nil || strings.Contains(string(wire), key) || len(response.Result) > 0 && string(response.Result) != "null" {
-		t.Fatal("a refused search returned document bytes")
+	conn := env.conn(version)
+	for _, call := range []struct {
+		tool      string
+		arguments map[string]any
+	}{{tool: "search", arguments: map[string]any{"query": "limiter"}}, {tool: "search_agents", arguments: map[string]any{"task": "limiter"}}} {
+		response := env.callTool(conn, version, call.tool, call.arguments)
+		wantMcpError(t, response, McpCodeResultRefused, "credential")
+		wire, err := json.Marshal(response)
+		if err != nil || strings.Contains(string(wire), key) || len(response.Result) > 0 && string(response.Result) != "null" {
+			t.Fatalf("a refused %s returned document bytes", call.tool)
+		}
 	}
 	if env.network.runs.Tainted(env.runId) || len(env.sink.sunk()) != 0 {
 		t.Fatal("the refused read caused a write")

@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // Where a network's stores are (DESIGN-COMPUTE §52.2) and when they are packed and pruned, on the legs whose instance has
-// a disk; git_store_directory_none.go answers the others.
+// a disk; evs_git_directory_none.go answers the others.
 
 package sidecar
 
@@ -48,6 +48,16 @@ func (self *EvsClient) gitStoreDirectory(repoId Id) string {
 	return filepath.Join(self.args.GitDirectory, evsUrlId(repoId)+evsLocalBareRepoExtension)
 }
 
+// The store of a repository on an outside git host, by its address (git_host_remote.go): "" for none.
+func (self *EvsClient) gitHostStoreDirectory(url string) string {
+	settings := DefaultGitHostSettings()
+	address, err := ParseGitHostAddress(url, DefaultGitHosts(), settings)
+	if err != nil || self.args.GitDirectory == "" {
+		return ""
+	}
+	return filepath.Join(self.args.GitDirectory, gitHostStoreName(address.Name())+evsLocalBareRepoExtension)
+}
+
 // The settings of the network's git repositories on this device.
 func (self *EvsClient) gitSettings() *GitSettings {
 	if self.args.Git == nil {
@@ -78,7 +88,8 @@ func (self *EvsClient) runGitStores(ctx context.Context) {
 }
 
 // Takes what commands that died left half written in each of the network's stores, a mount's among them, however new it
-// is (GitStore.sweep). A store with none is not opened. What fails is left to the store's next command or upkeep.
+// is (GitStore.sweep). A store with none is not opened. An outside repository's is emptied where its last worktree is
+// gone. What fails is left to the store's next command or upkeep.
 func (self *EvsClient) sweepGitStores(ctx context.Context) {
 	entries, err := os.ReadDir(self.args.GitDirectory)
 	if err != nil {
@@ -88,6 +99,9 @@ func (self *EvsClient) sweepGitStores(ctx context.Context) {
 		directory := filepath.Join(self.args.GitDirectory, entry.Name())
 		if ctx.Err() != nil {
 			return
+		}
+		if gitHostStoreEntry(entry) {
+			leaveGitHostStore(ctx, directory, self.gitSettings())
 		}
 		packs, err := os.ReadDir(filepath.Join(directory, "objects", "pack"))
 		if err != nil || !slices.ContainsFunc(packs, func(pack fs.DirEntry) bool { return strings.HasPrefix(pack.Name(), gitStoreTempPrefix) }) {
@@ -103,6 +117,41 @@ func (self *EvsClient) sweepGitStores(ctx context.Context) {
 		}
 		store.Close()
 	}
+}
+
+// Empties each outside repository's store whose last worktree is gone, as removed workspaces leave them. The stores'
+// first look and each upkeep do the same.
+func (self *EvsClient) leaveGitHostStores(ctx context.Context) {
+	entries, err := os.ReadDir(self.args.GitDirectory)
+	if self.args.GitDirectory == "" || err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if ctx.Err() == nil && gitHostStoreEntry(entry) {
+			leaveGitHostStore(ctx, filepath.Join(self.args.GitDirectory, entry.Name()), self.gitSettings())
+		}
+	}
+}
+
+// Whether an entry of the network's stores is an outside repository's.
+func gitHostStoreEntry(entry fs.DirEntry) bool {
+	return entry.IsDir() && strings.HasPrefix(entry.Name(), gitHostStorePrefix) && strings.HasSuffix(entry.Name(), evsLocalBareRepoExtension)
+}
+
+// Empties an outside repository's store where its last worktree is gone (GitStore.leaveHost). One a command holds now
+// waits for the next look.
+func leaveGitHostStore(ctx context.Context, directory string, settings *GitSettings) error {
+	unwaited := *settings
+	unwaited.StoreLockTimeout = 0
+	store, err := openGitStore(directory, &unwaited)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if err := store.leaveHost(ctx); !errors.Is(err, ErrGitStoreBusy) {
+		return err
+	}
+	return nil
 }
 
 // The packs in a bare repository's directory of at least byteCount bytes: 0 where byteCount is not positive.
@@ -144,7 +193,8 @@ func gitStorePackerOf(tier gitStoreTier) GitStorePacker {
 
 // Packs and prunes what is due in each of the network's stores on this device but a mount's, whose sync engine does,
 // with the system git where the device has one and in this process elsewhere. A store a command holds now waits for the
-// next look. One store's failure stops no other's. What they hold then counts against the device's cache cap.
+// next look. An outside repository's is emptied first where its last worktree is gone. One store's failure stops no
+// other's. What they hold then counts against the device's cache cap.
 func (self *EvsClient) UpkeepGitStores(ctx context.Context) error {
 	if self.args.GitDirectory == "" {
 		return nil
@@ -169,6 +219,9 @@ func (self *EvsClient) UpkeepGitStores(ctx context.Context) error {
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if gitHostStoreEntry(entry) {
+			errs = append(errs, leaveGitHostStore(ctx, directory, &settings))
 		}
 		if tier == nil || !tier.mountedAt(directory) {
 			errs = append(errs, func() error {
