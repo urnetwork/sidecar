@@ -70,12 +70,15 @@ func NewEvsComponent(client *EvsClient) *EvsComponent {
 	component := &EvsComponent{client: client}
 	if register := client.args.RegisterStatus; register != nil {
 		// the storage status's fields this client fills, once for the client's life (§5.4): the write queue's count,
-		// the quiet sync status (evs_queue.go), and the cache's bytes (evs_mirror_cache.go)
+		// the quiet sync status (evs_queue.go), the cache's bytes (evs_mirror_cache.go), and what an
+		// import took (evs_imported_aside.go)
 		removeQueue := register("queue", client.fillQueueStatus)
 		removeCache := register("cache", client.FillCacheStatus)
+		removeImport := register("import", client.fillImportStatus)
 		component.removeStatus = func() {
 			removeQueue()
 			removeCache()
+			removeImport()
 		}
 	}
 	return component

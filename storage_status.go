@@ -107,6 +107,12 @@ type SidecarStorageState struct {
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
 	Restored       string
 	RestoredExport time.Time
+	// When the newest export was taken that brought a repo of the store in use back to an older history than this device
+	// had read, the zero time for none; with it how many files' later versions and undelivered changes this device keeps
+	// aside, which Left counts too, and how many it knew of and does not hold (evs_imported_aside.go).
+	ImportExport time.Time
+	ImportKept   int
+	ImportUnkept int
 }
 
 // What the store an export brought back waits for, on every leg.

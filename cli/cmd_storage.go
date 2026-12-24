@@ -451,8 +451,11 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
-	if 0 < state.Left {
-		lines = append(lines, fmt.Sprintf("left over:  %s made for the storage that left this device, which its own cannot take: ur storage left shows them", urStorageChangesText(state.Left)))
+	if state.ImportExportMs != 0 {
+		lines = append(lines, "older:      "+urStorageImportText(state))
+	}
+	if left := state.Left - state.ImportKept; 0 < left {
+		lines = append(lines, fmt.Sprintf("left over:  %s made for the storage that left this device, which its own cannot take: ur storage left shows them", urStorageChangesText(left)))
 	}
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
@@ -475,4 +478,16 @@ func urStorageChangesText(count int) string {
 		return "1 change"
 	}
 	return fmt.Sprintf("%d changes", count)
+}
+
+// What a store that came back from an older export says of what this device had after it (evs_imported_aside.go).
+func urStorageImportText(state *sidecar.DaemonStorageState) string {
+	text := fmt.Sprintf("this storage came back from the export of %s, and what was made after it is not in it", time.UnixMilli(state.ImportExportMs).UTC().Format(time.DateOnly))
+	if 0 < state.ImportKept {
+		text += fmt.Sprintf("; this device keeps %s of it aside: ur storage left shows them", urStorageChangesText(state.ImportKept))
+	}
+	if 0 < state.ImportUnkept {
+		text += fmt.Sprintf("; %s this device had read, it no longer holds", urStorageChangesText(state.ImportUnkept))
+	}
+	return text
 }

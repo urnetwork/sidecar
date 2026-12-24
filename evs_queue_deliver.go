@@ -104,7 +104,7 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 			client.log.Infof("[evs]the write queue's round: %v", err)
 		}
 		var retry <-chan time.Time
-		if err != nil || 0 < queue.waitingCount.Load() {
+		if err != nil || 0 < queue.waitingCount.Load()-queue.keptCount.Load() {
 			retry = client.clock.After(client.settings.QueueRetryInterval)
 		}
 		select {
@@ -187,6 +187,11 @@ func (self *evsQueue) deliver(ctx context.Context, record *evsQueueRecord) error
 	testHookBarrier(evsQueueBarrierDeliver, record.QueueId.String())
 	if err := self.killed("deliver"); err != nil {
 		return err
+	}
+	if record.Kept != nil && record.Kept.CommitVersion != 0 {
+		// its store is in use again, whose history holds it
+		record.State, record.CommitVersion = EvsQueueCommitted, record.Kept.CommitVersion
+		return self.end(record)
 	}
 	switch record.Kind {
 	case EvsQueueKindGit:
