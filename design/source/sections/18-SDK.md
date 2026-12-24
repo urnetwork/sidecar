@@ -391,7 +391,8 @@ func (self *SidecarStorage) GiveUpImport(callback SidecarResultCallback) // dele
 	// the 12 words took it into use; the person's act; remote: storage.import with give_up, confirmed
 func (self *SidecarStorage) ExportLeft(dir string, callback SidecarResultCallback) // writes what stays on this device
 	// for a store that left it (§11.13.1's left row) into a new folder under dir, Value that folder, "" with nothing to
-	// write; the person's act; remote: storage.left.export, confirmed
+	// write, Message how many items could not be read and so are not there; the person's act; remote:
+	// storage.left.export, confirmed
 func (self *SidecarStorage) GetStoreJoin(refresh bool, callback SidecarResultCallback) // this device's join of the
 	// store the network uses (§7.9's D-TEAM-37; DESIGN-UI ST7's first step), Value its JSON: the stage, each store found
 	// with its holder and the safety number to compare, the network's hosted storage marked, and whose store was joined;

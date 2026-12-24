@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -254,8 +255,15 @@ func TestHarnessMentorStandInAcceptsNoOtherLabel(t *testing.T) {
 			if err := agent.Prompt(t.Context(), "Plan the week "+when+".", nil); err != nil {
 				t.Fatalf("%s: %v", test.name, err)
 			}
-			if err := agent.WaitForIdle(t.Context()); err != nil {
-				t.Fatalf("%s: %v", test.name, err)
+			// a consult past the script would wait for an answer that never comes
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			if err := agent.WaitForIdle(ctx); err != nil {
+				models := []string{}
+				for _, request := range router.made()[before:] {
+					models = append(models, request.Model)
+				}
+				t.Fatalf("%s, %s the restart: %v after calls to %q", test.name, when, err, models)
 			}
 			current := worker
 			if test.moveTo != "" {

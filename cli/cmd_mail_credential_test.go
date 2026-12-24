@@ -55,6 +55,8 @@ type testUrMailCredentialTarget struct {
 	credential *sidecar.MailLocalCredential
 	networks   []string
 	starts     int
+	// IMAP listens beyond this computer
+	lanExposed bool
 }
 
 func newTestUrMailCredentialTarget(t *testing.T) *testUrMailCredentialTarget {
@@ -78,7 +80,7 @@ func (self *testUrMailCredentialTarget) startMailImap() (*sidecar.DaemonLocalLis
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.starts += 1
-	return &sidecar.DaemonLocalListenerStatus{Service: sidecar.DaemonLocalImap, Addresses: []string{"127.0.0.1:17003"}}, nil
+	return &sidecar.DaemonLocalListenerStatus{Service: sidecar.DaemonLocalImap, Addresses: []string{"127.0.0.1:17003"}, LanExposed: self.lanExposed}, nil
 }
 
 // The password line ur wrote to the terminal.
@@ -125,6 +127,26 @@ func TestUrMailCredentialShowsTheSecretOnTheTerminalAlone(t *testing.T) {
 	}
 	if len(target.networks) != 1 || target.networks[0] != "acme" || target.starts != 1 {
 		t.Fatalf("networks %v, IMAP starts %d", target.networks, target.starts)
+	}
+}
+
+// Where IMAP listens beyond this computer, making the credential says which mail apps connect there without
+// post-quantum protection and where they are named; where it does not, it says nothing of them.
+func TestUrMailCredentialSaysWhichMailAppsAreNotPostQuantum(t *testing.T) {
+	for _, lanExposed := range []bool{false, true} {
+		target := newTestUrMailCredentialTarget(t)
+		target.lanExposed = lanExposed
+		daemon := startTestControlDaemon(t, target, nil)
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+		if code := cli.main(context.Background(), []string{"ur", "mail", "credential"}); code != urExitOk {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		for _, words := range []string{"needs TLS 1.3", "without post-quantum protection", "ur mail status names it"} {
+			if strings.Contains(stdout.String(), words) != lanExposed {
+				t.Errorf("exposed %v, and %q: %q", lanExposed, words, stdout.String())
+			}
+		}
 	}
 }
 

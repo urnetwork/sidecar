@@ -68,6 +68,8 @@ var _ EnclaveInspector = (*EnclaveProvisioner)(nil)
 // closed catalog. Only this installation has the approved offer source.
 type EnclaveProvisioner struct {
 	EnclaveProvisionSource
+	// Which device may keep an enclave, and what the enclave has reserved.
+	*EnclaveKeeperHost
 	device    *Sidecar
 	client    *EnclaveClient
 	store     *EnclaveSettingsStore
@@ -123,9 +125,13 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 	if err != nil {
 		return nil, err
 	}
+	keeper, err := self.EnclaveKeeperHost()
+	if err != nil {
+		return nil, err
+	}
 	client := newEnclaveClient(&enclaveClientArgs{Compute: base.compute, Shapes: source, Formats: base.formats, Settings: base.settings})
 	lifecycle := *controls
-	host := &EnclaveProvisioner{EnclaveProvisionSource: source, device: self, client: client, store: store, verifier: verifier,
+	host := &EnclaveProvisioner{EnclaveProvisionSource: source, EnclaveKeeperHost: keeper, device: self, client: client, store: store, verifier: verifier,
 		admitter: admitter, recorder: record, stops: stops, gate: gate, lifecycle: &lifecycle}
 	lifecycle.RecordStop = record.Stop
 	host.bindLifecycle()

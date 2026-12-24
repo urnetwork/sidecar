@@ -13,9 +13,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The same change begun again within the repeat time is the one that stands, with its id and its time; a change of
-// another kind takes its place, so one made again after its undo is new; one that ended, and one past the repeat time,
-// are new too; and ending a change another replaced ends nothing.
+// The same change begun again within the repeat time is the one that stands, with its id and its time, on a host whose
+// clock is behind the first one's too; a change of another kind takes its place, so one made again after its undo is
+// new; one that ended, and one past the repeat time, are new too; and ending a change another replaced ends nothing.
 func TestComputeTierAttemptIsTheSameChangeUntilItEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -41,6 +41,9 @@ func TestComputeTierAttemptIsTheSameChangeUntilItEnds(t *testing.T) {
 	}
 	if again, fresh := begin("pro", "ultra", time.Minute); fresh || *again != *first {
 		t.Fatalf("a repeat is %+v, want %+v", again, first)
+	}
+	if again, fresh := begin("pro", "ultra", -50*time.Millisecond); fresh || *again != *first {
+		t.Fatalf("a repeat by a clock that is behind is %+v, want %+v", again, first)
 	}
 	undo, fresh := begin("ultra", "pro", 2*time.Minute)
 	if !fresh {

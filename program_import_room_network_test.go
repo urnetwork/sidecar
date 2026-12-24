@@ -52,6 +52,8 @@ type importGateTestWorld struct {
 	answers   map[string][]netip.Addr
 	// What each dial was for, "host address".
 	dials []string
+	// How many addresses each was given.
+	offered []int
 	// Serves the public side of a dial.
 	serve func(conn net.Conn)
 }
@@ -78,6 +80,7 @@ func (self *importGateTestWorld) dial(ctx context.Context, host string, addresse
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.dials = append(self.dials, host+" "+addresses[0].String())
+	self.offered = append(self.offered, len(addresses))
 	go self.serve(far)
 	return near, nil
 }
@@ -273,6 +276,54 @@ func TestProgramImportGateOverlappingLookups(t *testing.T) {
 		if code, addresses := importGateTestAnswer(t, <-answers); code != dnsmessage.RCodeSuccess || len(addresses) != 1 {
 			t.Fatal(code, addresses)
 		}
+	}
+}
+
+// A package manager opens many connections to one host at once. The lookup of the next takes no address from the one
+// before it, so each is dialed at every address its own lookup gave.
+func TestProgramImportGateOverlappingConnections(t *testing.T) {
+	gate, world, network := newImportGateTest(t)
+	// so many that another connection's lookup would begin before they are all permitted
+	answers := []netip.Addr{}
+	for address := netip.MustParseAddr("192.0.2.1"); address != netip.MustParseAddr("192.0.2.255"); address = address.Next() {
+		answers = append(answers, address)
+	}
+	world.answers["registry.example"] = answers
+	_, addresses := world.ask(t, dnsmessage.TypeA, "registry.example")
+	if len(addresses) != 1 {
+		t.Fatal(addresses)
+	}
+	const connections = 64
+	results := make(chan error, connections)
+	for range connections {
+		go func() {
+			results <- func() error {
+				conn, err := world.connect(netip.AddrPortFrom(addresses[0], serviceEgressHttpsPort).String())
+				if err != nil {
+					return err
+				}
+				defer conn.Close()
+				if _, err := conn.Write([]byte("hello")); err != nil {
+					return err
+				}
+				if body, err := io.ReadAll(conn); err != nil || string(body) != "package bytes" {
+					return errors.Join(errors.New("it carried "+string(body)), err)
+				}
+				return nil
+			}()
+		}()
+	}
+	for range connections {
+		if err := <-results; err != nil {
+			t.Errorf("a connection beside others: %v", err)
+		}
+	}
+	gate.Close()
+	if want := slices.Repeat([]int{len(answers)}, connections); !slices.Equal(world.offered, want) {
+		t.Errorf("the connections were dialed at %v of their %d addresses", world.offered, len(answers))
+	}
+	if usage := network.close(); !slices.Equal(usage, []ProgramImportUsage{{Host: "registry.example", Bytes: connections * 18}}) {
+		t.Errorf("the setup's log is %+v", usage)
 	}
 }
 

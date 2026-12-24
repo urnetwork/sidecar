@@ -92,6 +92,146 @@ func TestThreadVersionsWrittenApartAreJoined(t *testing.T) {
 	}
 }
 
+// Of two decisions the later stands, by when the person made each: neither a version that only saw the thread nor the end
+// of a Finish or of the work itself makes the earlier one later than it was.
+func TestThreadLaterDecisionStandsWhateverCameAfterIt(t *testing.T) {
+	finishing := func(thread *Thread) { thread.State, thread.DropMillis = ThreadStateFinishing, 0 }
+	stopped := func(thread *Thread) { thread.State, thread.Next = ThreadStateOpen, threadFinishStopped }
+	waiting := func(thread *Thread) { thread.DropMillis, thread.Next = 1, "Drop waits for sam-laptop" }
+	seen := func(thread *Thread) { thread.SeenMillis += 1000 }
+	gone := func(thread *Thread) {
+		thread.State, thread.DropMillis = ThreadStateGoneUnmerged, 0
+		thread.Close = &ThreadClose{By: ThreadCloserEvidence, AtMillis: 1, Evidence: ThreadEvidenceCleared}
+	}
+	back := func(thread *Thread) { thread.State, thread.Close = ThreadStateOpen, nil }
+	type step struct {
+		// the person's phone, or the laptop that holds the work
+		phone  bool
+		change func(*Thread)
+	}
+	for _, test := range []struct {
+		name string
+		// what both had seen before they parted, then what each wrote, in order
+		both  []func(*Thread)
+		steps []step
+		state ThreadState
+		waits bool
+		next  string
+	}{
+		{name: "a drop after a Finish the laptop saw since", steps: []step{{change: finishing}, {phone: true, change: waiting}, {change: seen}},
+			state: ThreadStateOpen, waits: true, next: "Drop waits for sam-laptop"},
+		{name: "a drop after a Finish that stopped since", steps: []step{{change: finishing}, {phone: true, change: waiting}, {change: stopped}},
+			state: ThreadStateOpen, waits: true, next: "Drop waits for sam-laptop"},
+		{name: "a Finish after a drop, stopped since", steps: []step{{phone: true, change: waiting}, {change: finishing}, {change: stopped}},
+			state: ThreadStateOpen, next: threadFinishStopped},
+		{name: "a drop of work found gone and back since", steps: []step{{phone: true, change: waiting}, {change: gone}, {change: back}},
+			state: ThreadStateOpen, waits: true, next: "Drop waits for sam-laptop"},
+		{name: "a Finish that stopped, seen running since", both: []func(*Thread){finishing}, steps: []step{{change: stopped}, {phone: true, change: seen}},
+			state: ThreadStateOpen, next: threadFinishStopped},
+	} {
+		clock := newHarnessTestClock()
+		store, _ := newThreadTestStore(clock)
+		ctx, holder := t.Context(), NewId()
+		put := func(held *ThreadVersion, change func(*Thread)) *ThreadVersion {
+			clock.Advance(time.Second)
+			thread := held.Thread.Clone()
+			change(thread)
+			written, err := store.Put(ctx, &ThreadPutArgs{Thread: thread, Replaces: held})
+			if err != nil {
+				t.Fatalf("%s: %v", test.name, err)
+			}
+			return written
+		}
+		filed := threadActionFixture(t, store, &Thread{
+			Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "A branch",
+			Source: ThreadSource{Kind: ThreadSourceFolder, Folder: "/home/example/src", SidecarId: &holder}, Where: ThreadWhere{Repository: "/home/example/src/app", Branch: "feature"},
+		})
+		for _, change := range test.both {
+			filed = put(filed, change)
+		}
+		ends := map[bool]*ThreadVersion{false: filed, true: filed}
+		for _, step := range test.steps {
+			ends[step.phone] = put(ends[step.phone], step.change)
+		}
+		held, err := store.Get(ctx, filed.Thread.Id)
+		if err != nil || held.Thread.State != test.state || (held.Thread.DropMillis != 0) != test.waits || held.Thread.Next != test.next {
+			t.Errorf("%s: the thread reads %+v, %v", test.name, held.Thread, err)
+		}
+	}
+}
+
+// Two devices settled the same fork, and on one of them the person then said Finish, which takes the place of the drop
+// that waited: the drop does not come back with the other's version once that Finish stopped.
+func TestThreadDecisionAfterTwoDevicesSettledStands(t *testing.T) {
+	clock := newHarnessTestClock()
+	store, _ := newThreadTestStore(clock)
+	ctx, holder := t.Context(), NewId()
+	put := func(held *ThreadVersion, change func(*Thread)) *ThreadVersion {
+		clock.Advance(time.Second)
+		thread := held.Thread.Clone()
+		change(thread)
+		written, err := store.Put(ctx, &ThreadPutArgs{Thread: thread, Replaces: held})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return written
+	}
+	filed := threadActionFixture(t, store, &Thread{
+		Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "A branch",
+		Source: ThreadSource{Kind: ThreadSourceFolder, Folder: "/home/example/src", SidecarId: &holder}, Where: ThreadWhere{Repository: "/home/example/src/app", Branch: "feature"},
+	})
+	put(filed, func(thread *Thread) { thread.DropMillis = 1 })
+	put(filed, func(thread *Thread) { thread.SeenMillis += 1000 })
+	held, err := store.Get(ctx, filed.Thread.Id)
+	if err != nil || !held.Forked || held.Thread.DropMillis == 0 {
+		t.Fatalf("the drop beside a scan %+v, %v", held, err)
+	}
+	settled := put(held, func(*Thread) {})
+	put(held, func(*Thread) {})
+	finishing := put(settled, func(thread *Thread) { thread.State, thread.DropMillis = ThreadStateFinishing, 0 })
+	put(finishing, func(thread *Thread) { thread.State, thread.Next = ThreadStateOpen, threadFinishStopped })
+	if held, err := store.Get(ctx, filed.Thread.Id); err != nil || held.Thread.DropMillis != 0 || held.Thread.Next != threadFinishStopped {
+		t.Errorf("the drop waits again: %+v, %v", held.Thread, err)
+	}
+}
+
+// The person closed a problem after its last report. A device that had seen the reports alone settles them later, which
+// reports nothing: the problem stays closed.
+func TestThreadProblemStaysClosedBesideASettledFork(t *testing.T) {
+	clock := newHarnessTestClock()
+	store, _ := newThreadTestStore(clock)
+	ctx := t.Context()
+	filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindProblem, Title: "The proxy refuses npm", Source: ThreadSource{Kind: ThreadSourceRun, RunId: new(NewId())}})
+	put := func(held *ThreadVersion, source RecordSource, change func(*Thread)) *ThreadVersion {
+		clock.Advance(time.Second)
+		thread := held.Thread.Clone()
+		change(thread)
+		written, err := store.Put(ctx, &ThreadPutArgs{Thread: thread, Replaces: held, Source: source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return written
+	}
+	report := func(thread *Thread) {
+		thread.Source.RunId = new(NewId())
+		thread.ActivityMillis, thread.SeenMillis = clock.Now().UnixMilli(), clock.Now().UnixMilli()
+	}
+	first := put(filed, RecordSourceObserved, report)
+	put(filed, RecordSourceObserved, report)
+	reports, err := store.Get(ctx, filed.Thread.Id)
+	if err != nil || !reports.Forked {
+		t.Fatalf("two reports apart %+v, %v", reports, err)
+	}
+	put(first, RecordSourceApprover, func(thread *Thread) {
+		thread.State, thread.ActivityMillis = ThreadStateFinished, clock.Now().UnixMilli()
+		thread.Close = &ThreadClose{By: ThreadCloserPerson, AtMillis: clock.Now().UnixMilli(), Evidence: ThreadEvidenceFinished, Text: "Fixed"}
+	})
+	put(reports, RecordSourceObserved, func(*Thread) {})
+	if held, err := store.Get(ctx, filed.Thread.Id); err != nil || held.Thread.State != ThreadStateFinished {
+		t.Errorf("opened by no report: %+v, %v", held.Thread, err)
+	}
+}
+
 // A drop that its holder answered by asking again does not come back with a version another device wrote while it waited.
 func TestThreadDropAskedAgainStaysAnsweredAcrossAFork(t *testing.T) {
 	clock := newHarnessTestClock()

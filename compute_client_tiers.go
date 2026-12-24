@@ -12,6 +12,7 @@ import (
 	"io"
 	"math/bits"
 	"net/http"
+	"net/url"
 	"slices"
 )
 
@@ -63,6 +64,11 @@ func (self ComputeUnits) CacheUseBasisPoints() *int64 {
 // Get a read or send a typed change. No route accepts caller-selected
 // identity or an arbitrary URL.
 func (self *ComputeClient) planCall(ctx context.Context, path string, operation string, body any, result any) error {
+	return self.planQuery(ctx, path, nil, operation, body, result)
+}
+
+// As planCall, with a query.
+func (self *ComputeClient) planQuery(ctx context.Context, path string, query url.Values, operation string, body any, result any) error {
 	api, err := self.api()
 	if err != nil {
 		return err
@@ -74,7 +80,7 @@ func (self *ComputeClient) planCall(ctx context.Context, path string, operation 
 		method = http.MethodPost
 	}
 	return api.sendJson(ctx, &sidecarApiRequest{
-		route: method + " " + path, operation: operation, method: method, url: api.computeUrl(path, nil), bearer: true,
+		route: method + " " + path, operation: operation, method: method, url: api.computeUrl(path, query), bearer: true,
 	}, body, result)
 }
 
@@ -302,6 +308,33 @@ func (self *ComputeClient) Reserve(ctx context.Context, enclaveId Id, on bool) (
 		self.Refresh()
 	}
 	return answer, nil
+}
+
+// What is left of the enclave's open month, which is set aside for it alone: zero where it has none. This reads the
+// network's ledger and changes nothing there.
+func (self *ComputeClient) EnclaveMonthLeft(ctx context.Context, enclaveId Id) (int64, error) {
+	if enclaveId == (Id{}) {
+		return 0, computeArgsError("GET /compute/reserve", "missing enclave")
+	}
+	answer := struct {
+		Reserves []*ComputeReserve `json:"reserves"`
+	}{}
+	query := url.Values{"enclave_id": []string{enclaveId.String()}}
+	if err := self.planQuery(ctx, "/compute/reserve", query, "compute_reserves", nil, &answer); err != nil {
+		return 0, err
+	}
+	if answer.Reserves == nil {
+		return 0, computeReplyError("GET /compute/reserve", "no list of months")
+	}
+	for _, row := range answer.Reserves {
+		if row != nil && row.Open && row.EnclaveId == enclaveId {
+			if row.LeftNanoUsd < 0 {
+				return 0, computeReplyError("GET /compute/reserve", "a negative month")
+			}
+			return row.LeftNanoUsd, nil
+		}
+	}
+	return 0, nil
 }
 
 // Only the person's balance view includes enclave ids. An older API or

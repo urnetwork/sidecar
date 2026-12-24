@@ -50,6 +50,7 @@ func (self *Sidecar) evsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 		ForgetServiceToken: endpoint.ForgetToken,
 		PeerAuthenticated:  endpoint.PeerAuthenticated,
 		observeStoreMove:   endpoint.observeStoreMove,
+		observeStoreStop:   endpoint.observeStoreStop,
 		Sign:               self.Sign,
 		Identity:           self.currentIdentity,
 		Out:                self.out,

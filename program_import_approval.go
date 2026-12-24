@@ -368,7 +368,7 @@ func (self *programImportOwner) rollbackImport(ctx context.Context, state *Progr
 	if state == nil || state.rollback == nil || state.installedEntryId != (Id{}) {
 		return ErrProgramImportChanged
 	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultProgramImportSettings().SetupTimeout)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultProgramImportSettings().RollbackTimeout)
 	defer cancel()
 	if err := state.rollback(cleanup); err != nil {
 		return err

@@ -9,7 +9,8 @@
 //	listen    DaemonLocalListen's submission listener: every interface unless --listen narrows it, implicit TLS
 //	          (RFC 8314 §3) off loopback, chosen per connection by its local address, and plaintext only on 127.0.0.1
 //	          and ::1; a connection that is neither is closed unanswered (mailImapListener's rule). Off loopback the
-//	          certificate is the device's for the address the client reached (D-TRUST-8)
+//	          certificate is the device's for the address the client reached (D-TRUST-8), and the TLS is IMAP's
+//	          (mail_app_tls.go)
 //	greet     go-smtp's ordinary Serve: a local client gets a greeting, unlike a receiver's session after STARTTLS
 //	auth      AUTH PLAIN on every connection, loopback included (I-17), over the one local credential IMAP takes
 //	          (MailLocalLogin, shared with IMAP, so alternating the two buys a guesser nothing): the matching secret
@@ -115,6 +116,8 @@ type MailSubmissionServerArgs struct {
 	Accounts func() []*MailSubmissionAccount
 	// The check and its cost, IMAP's. Nil: one of the server's own.
 	Login *MailLocalLogin
+	// What is told of mail apps whose TLS falls short, IMAP's. Nil tells nothing.
+	Apps *MailAppTls
 	// Nil: real time.
 	Clock Clock
 	// Nil: DefaultMailSubmissionSettings.
@@ -127,6 +130,7 @@ type MailSubmissionServer struct {
 	cancel   context.CancelFunc
 	accounts func() []*MailSubmissionAccount
 	login    *MailLocalLogin
+	apps     *MailAppTls
 	clock    Clock
 	settings *MailSubmissionSettings
 	server   *smtp.Server
@@ -167,6 +171,7 @@ func NewMailSubmissionServer(ctx context.Context, args *MailSubmissionServerArgs
 		cancel:    cancel,
 		accounts:  args.Accounts,
 		login:     login,
+		apps:      args.Apps,
 		clock:     clock,
 		settings:  settings,
 		sessions:  NewMonitorValue(0),
@@ -366,9 +371,11 @@ func (self *DaemonMailSubmission) Start() (*DaemonLocalListenerStatus, error) {
 	if len(self.accounts()) == 0 {
 		return nil, ErrMailSubmissionNoAccount
 	}
+	apps := self.daemon.MailImap().apps
 	server, err := NewMailSubmissionServer(self.ctx, &MailSubmissionServerArgs{
 		Accounts: self.accounts,
 		Login:    self.daemon.MailImap().Login(),
+		Apps:     apps,
 		Clock:    self.daemon.clock,
 	})
 	if err != nil {
@@ -376,10 +383,7 @@ func (self *DaemonMailSubmission) Start() (*DaemonLocalListenerStatus, error) {
 	}
 	listener, err := self.daemon.LocalListen(&DaemonLocalListenArgs{
 		Service: DaemonLocalSubmission,
-		Tls: &tls.Config{
-			MinVersion:     tls.VersionTLS12,
-			GetCertificate: self.certificate,
-		},
+		Tls:     apps.config(DaemonLocalSubmission, self.certificate),
 	})
 	if err != nil {
 		server.Close()

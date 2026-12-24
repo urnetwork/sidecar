@@ -44,6 +44,7 @@ type ProgramImportOptions struct {
 	Repo         string            `json:"repo,omitempty"`
 	Items        map[string]bool   `json:"items,omitempty"`
 	IdleStop     uint32            `json:"idle_stop,omitempty"`
+	SetupMinutes uint32            `json:"setup_minutes,omitempty"`
 	BudgetMonth  uint64            `json:"budget_month,omitempty"`
 }
 
@@ -54,6 +55,12 @@ type ProgramPackReview struct {
 	Items     []ProgramImportItem     `json:"items"`
 	Hosts     map[string]string       `json:"setup_host_reasons"`
 	Notices   []string                `json:"notices"`
+}
+
+// The minutes its setup has for all four phases together (K-122). An import signed before its values had them keeps the
+// unspecified ones, and its signed values stay as they are.
+func (self *ProgramImportReference) SetupMinutes() uint32 {
+	return cmp.Or(self.Fields.GetSetupMinutes(), DefaultProgramImportSettings().SetupMinutes)
 }
 
 // Carries a private, fully typed representation to kind 19. No field is duplicated in the clear.
@@ -207,6 +214,7 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 		Harness: harness, Model: model, Size: cmp.Or(options.Size, "cpu-2"), Egress: cmp.Or(options.Egress, "default"),
 		RuntimeHosts: slices.Clone(options.RuntimeHosts), Repo: cmp.Or(options.Repo, "ask"),
 		IdleStop: cmp.Or(options.IdleStop, settings.IdleMinutes), BudgetMonth: cmp.Or(options.BudgetMonth, settings.MonthNanoUsd),
+		SetupMinutes: cmp.Or(options.SetupMinutes, settings.SetupMinutes),
 	}
 	name := options.Name
 	if name == "" {
@@ -325,7 +333,7 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 // Reconstructs the choices from the sealed data instead of trusting a sharer's item labels.
 func (self *ProgramImportReference) options() ProgramImportOptions {
 	fields := self.Fields
-	result := ProgramImportOptions{Name: self.Name, Harness: fields.Harness, Model: fields.Model, Size: fields.Size, SetupHosts: append([]string{}, fields.SetupHosts...), Egress: fields.Egress, RuntimeHosts: slices.Clone(fields.RuntimeHosts), Repo: fields.Repo, IdleStop: fields.IdleStop, BudgetMonth: fields.BudgetMonth, Items: map[string]bool{}, Env: map[string]string{}}
+	result := ProgramImportOptions{Name: self.Name, Harness: fields.Harness, Model: fields.Model, Size: fields.Size, SetupHosts: append([]string{}, fields.SetupHosts...), Egress: fields.Egress, RuntimeHosts: slices.Clone(fields.RuntimeHosts), Repo: fields.Repo, IdleStop: fields.IdleStop, SetupMinutes: fields.SetupMinutes, BudgetMonth: fields.BudgetMonth, Items: map[string]bool{}, Env: map[string]string{}}
 	for _, item := range fields.On {
 		result.Items[item] = true
 	}
@@ -380,6 +388,10 @@ func (self *ProgramSettings) verifyImport(ctx context.Context, reader ProgramImp
 		return nil, nil, err
 	}
 	review.Reference.Fields.UpdateOf = reference.Fields.UpdateOf
+	if reference.Fields.SetupMinutes == 0 {
+		// signed before the values had a setup's minutes: it is checked as it was signed
+		review.Reference.Fields.SetupMinutes = 0
+	}
 	if !proto.Equal(reference.detail(), review.Reference.detail()) {
 		return nil, nil, ErrProgramImportChanged
 	}

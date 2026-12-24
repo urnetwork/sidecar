@@ -13,8 +13,13 @@
 //	          device took, or is taking, is never handed back beside it
 //	kept      the tip of a claim is kept in storage.state from before the cut until the repo was opened again. A claim that
 //	          is kept is ended first at the next try, whatever became of the log, which goes on once api answered: under
-//	          its new tip the id is another one. The claim of a device that never came back any other ends, which holds an
-//	          entry past the claim's tip: api sequences none before it answered, so no hand-back waits under that claim
+//	          its new tip the id is another one. One of the tip as it stands is gone on with, never opened between, since
+//	          another device may be asking under it
+//	left      the claim of a device that did not come back is ended by any other that meets it: one that hands the log
+//	          back too, a move down that finds the config repo stopped, or a device whose push the config repo refused as
+//	          moving, though it never saw the log stop. Its id is an entry's past which the log went on: api sequences
+//	          none before it answered, so no hand-back waits under it. Only where the plan names the hosted store, and
+//	          the log stands not stopped here, is the tip's own ended too, as the hand-back of this device's would be
 //	refused   an answer that api takes no such hand-back ends the asking until the log is seen stopped again: it was
 //	          handed back already, or another device's store continues it
 
@@ -47,20 +52,17 @@ func (self *Sidecar) handBackHostedLog(ctx context.Context) error {
 	hosted := storageRefHosted(self.currentStoreRef())
 	follower := self.ConfigFollower()
 	if !record.HostedLogStopped && (!hosted || self.sidecarApi.hostedLogStopped()) {
-		var verified *bridge.AuthPin
-		if follower != nil && follower.Client() != nil && follower.Client().State() != nil {
-			verified = follower.Client().State().Pin()
-		}
-		if err := self.keepHostedLogStopped(verified); err != nil {
+		if err := self.keepHostedLogStopped(); err != nil {
 			return err
 		}
 		record.HostedLogStopped = true
 	}
 	due := hosted && record.HostedLogStopped && !record.StoreMoveOpen
-	if !due && record.HostedLogClaim == nil || follower == nil || follower.Client() == nil {
+	left := hosted && !record.HostedLogStopped && !record.StoreMoveOpen && self.hostedConfigStopped() && self.storageGraceOwnerDevice()
+	if !due && !left && record.HostedLogClaim == nil || follower == nil || follower.Client() == nil {
 		return nil
 	}
-	if due {
+	if due || left {
 		if err := follower.Client().CatchUp(ctx); err != nil {
 			return err
 		}
@@ -83,8 +85,10 @@ func (self *Sidecar) handBackHostedLog(ctx context.Context) error {
 		return err
 	}
 	if !due {
-		_, err := self.endHostedLogClaim(ctx, from, configRepoId)
-		return err
+		if _, err := self.endHostedLogClaim(ctx, from, configRepoId); err != nil || !left {
+			return err
+		}
+		return self.endHostedLogClaimMet(ctx, from, configRepoId, state.Pin().GetVersion(), state.pinAt)
 	}
 	return self.handBackHostedLogAt(ctx, from, configRepoId, state.Pin(), state.pinAt)
 }
@@ -108,9 +112,10 @@ func (self *Sidecar) endHostedLogClaim(ctx context.Context, from *EvsClient, con
 	return moved, self.updateStorageStateRecord(func(record *StorageStateRecord) { record.HostedLogClaim = nil })
 }
 
-// Ends the claim another device left on the config repo, and answers whether it found one: each entry below tip that
-// pinAt still has is asked for once (the file header's kept row).
-func (self *Sidecar) endHostedLogClaimLeft(ctx context.Context, from *EvsClient, configRepoId Id, tip uint64, pinAt func(n uint64) *bridge.AuthPin) (bool, error) {
+// Ends the claim another device left on the config repo, and answers whether it found one: each entry below end that pinAt
+// still has is asked for once until one is found, the newest first, HandbackClaimCount of them a call (the file header's
+// left row).
+func (self *Sidecar) endHostedLogClaimLeft(ctx context.Context, from *EvsClient, configRepoId Id, end uint64, pinAt func(n uint64) *bridge.AuthPin) (bool, error) {
 	record, err := self.storageStateRecord()
 	if err != nil {
 		return false, err
@@ -119,22 +124,63 @@ func (self *Sidecar) endHostedLogClaimLeft(ctx context.Context, from *EvsClient,
 	if settings := self.storageMigrateSettings(); settings != nil && 0 < settings.HandbackClaimCount {
 		most = settings.HandbackClaimCount
 	}
-	n, ended := record.HostedLogClaimsFrom, false
-	for asked := 0; n < tip && asked < most && !ended; n += 1 {
-		pin := pinAt(n)
-		if pin == nil {
+	n, ended := end, false
+	for asked := 0; 0 < n && asked < most && !ended; {
+		if n == record.HostedLogClaimsEnd && record.HostedLogClaimsFrom < n {
+			// what a call before asked for
+			n = record.HostedLogClaimsFrom
 			continue
 		}
-		asked += 1
-		// one try each: a repo stopped under another id answers busy, which no wait changes
-		err := from.http.callMessage(ctx, storageMigrateMoveCall(storageLogHandbackClaimId(pin), configRepoId,
-			protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED), nil)
-		if err != nil && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY) {
+		pin := pinAt(n - 1)
+		if pin == nil {
+			// nor any before it
+			break
+		}
+		n, asked = n-1, asked+1
+		if ended, err = self.openHostedConfig(ctx, from, configRepoId, pin); err != nil {
 			return false, err
 		}
-		ended = err == nil
 	}
-	return ended, self.updateStorageStateRecord(func(record *StorageStateRecord) { record.HostedLogClaimsFrom = n })
+	return ended, self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.HostedLogClaimsFrom, record.HostedLogClaimsEnd = n, end
+		if ended {
+			// what stops the repo from here on is another claim
+			record.HostedLogClaimsFrom, record.HostedLogClaimsEnd = 0, 0
+		}
+	})
+}
+
+// Opens the config repo where the claim of the log that stopped at pin is what stops it, and answers whether evs did. One
+// try: a repo stopped under another id answers busy, which no wait changes, and one a device's store took, moved.
+func (self *Sidecar) openHostedConfig(ctx context.Context, from *EvsClient, configRepoId Id, pin *bridge.AuthPin) (bool, error) {
+	err := from.http.callMessage(ctx, storageMigrateMoveCall(storageLogHandbackClaimId(pin), configRepoId,
+		protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED), nil)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Ends the claim that may stop the config repo beside a log that goes on, whose newest entry is tip: a push of this
+// device's was refused as moving.
+func (self *Sidecar) endHostedLogClaimMet(ctx context.Context, from *EvsClient, configRepoId Id, tip uint64, pinAt func(n uint64) *bridge.AuthPin) error {
+	// asked for each time: a device that sees the log stop at this tip again stops the repo under the same id
+	if pin := pinAt(tip); pin != nil {
+		ended, err := self.openHostedConfig(ctx, from, configRepoId, pin)
+		if err != nil {
+			return err
+		}
+		if ended {
+			self.setHostedConfigStopped(false)
+			return nil
+		}
+	}
+	if _, err := self.endHostedLogClaimLeft(ctx, from, configRepoId, tip, pinAt); err != nil {
+		return err
+	}
+	// where none was found, the next push refused so has older entries asked for
+	self.setHostedConfigStopped(false)
+	return nil
 }
 
 // Asks evs to stop the config repo, or to open it, under the claim of the log that stopped at pin.
@@ -145,12 +191,18 @@ func storageLogHandbackMove(ctx context.Context, from *EvsClient, configRepoId I
 // The claim, the answer and the claim's end, for the log that stopped at pin. pinAt answers the log's entries before it,
 // nil for one this device no longer has.
 func (self *Sidecar) handBackHostedLogAt(ctx context.Context, from *EvsClient, configRepoId Id, pin *bridge.AuthPin, pinAt func(n uint64) *bridge.AuthPin) error {
-	moved, err := self.endHostedLogClaim(ctx, from, configRepoId)
+	record, err := self.storageStateRecord()
 	if err != nil {
 		return err
 	}
-	if moved {
-		return self.keepHostedLogHandedBack()
+	if kept := record.HostedLogClaim; kept != nil && !equalConfigAdoptionPin(kept.pin(), pin) {
+		moved, err := self.endHostedLogClaim(ctx, from, configRepoId)
+		if err != nil {
+			return err
+		}
+		if moved {
+			return self.keepHostedLogHandedBack()
+		}
 	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.HostedLogClaim = newStorageStatePin(pin) }); err != nil {
 		return err
@@ -185,19 +237,26 @@ func (self *Sidecar) handBackHostedLogAt(ctx context.Context, from *EvsClient, c
 	return errors.Join(adoptErr, self.keepHostedLogHandedBack())
 }
 
-// Keeps that the hosted log this device uses was seen stopped, by when it had verified the log up to verified, nil for
-// none of it.
-func (self *Sidecar) keepHostedLogStopped(verified *bridge.AuthPin) error {
+// Keeps that the hosted log this device uses was seen stopped.
+func (self *Sidecar) keepHostedLogStopped() error {
 	return self.updateStorageStateRecord(func(record *StorageStateRecord) {
-		record.HostedLogStopped, record.HostedLogClaimsFrom = true, verified.GetVersion()
+		record.HostedLogStopped, record.HostedLogClaimsFrom, record.HostedLogClaimsEnd = true, 0, 0
 	})
+}
+
+// Whether the hosted config repo refused a push of this device's as stopped since a claim was last looked for.
+func (self *Sidecar) hostedConfigStopped() bool {
+	tracker := self.storeTracker()
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	return tracker.hostedConfigStopped
 }
 
 // Keeps that no hand-back of the hosted log is due any more, and no claim of this device's stands.
 func (self *Sidecar) keepHostedLogHandedBack() error {
 	self.sidecarApi.setHostedLogStopped(false)
 	return self.updateStorageStateRecord(func(record *StorageStateRecord) {
-		record.HostedLogStopped, record.HostedLogClaim, record.HostedLogClaimsFrom = false, nil, 0
+		record.HostedLogStopped, record.HostedLogClaim, record.HostedLogClaimsFrom, record.HostedLogClaimsEnd = false, nil, 0, 0
 	})
 }
 
