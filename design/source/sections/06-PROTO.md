@@ -92,7 +92,8 @@ witness  refreshes witnessed_at only when, after reconciliation, the peer is adm
            with entries I cannot fetch, never counts
 stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealing new content at
            witness_bound_hours; PROOF OF WITHHOLDING: alarm and stop sealing in shared groups at once, until
-           api serves the entries; rotations, Removes and revocations never stop
+           api serves the entries; rotations, Removes and revocations never stop; what else a device
+           stopped at a refused base does and leaves is in §7.9 (What a base must hold)
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
            withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the

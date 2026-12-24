@@ -7578,3 +7578,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: In one case, the exception to owner decision 1171. `ur connect --token-file <path> --ephemeral` may sign a machine in below an agent's program where `ur`'s daemon has no network and never had one, and only as an ephemeral device. A cloud agent's machine starts that way (owner decision 49).
     - Not in the code yet (2026-12-24).
+
+1174. **How does a device check a network's log when the old entries are gone?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: By the records in the network's config repo, which hold every entry whole. A device that starts at a base replays them from the genesis, and refuses the base if its members, roles or devices are not what they give.
+    - Limit accepted: a few kinds of statement depended on settings that are no longer kept. For those the base decides whether they took effect. Nobody gets a role by it, and an Owner sees where the base decided.
+    - The server deletes no old entries until every released app, `ur` and the local service have this check.
+    - Not in the code yet (2026-12-24).
