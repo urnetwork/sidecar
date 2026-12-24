@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -217,5 +218,86 @@ func TestSmtpCancelledOutcomesTakesBackOnlyWhatNobodyGot(t *testing.T) {
 		if !slices.Equal(kinds, c.want) {
 			t.Errorf("%s: %v", c.name, kinds)
 		}
+	}
+}
+
+// The same act asked of the receiver a paired device has its mail on, and of ur daemon by an app, which confirms it.
+func TestMailCancelSendOverThePairAndTheDaemon(t *testing.T) {
+	world := newMailSendResultTestWorld(t)
+	ctx := context.Background()
+	send := func() Id {
+		t.Helper()
+		sent, err := world.client.Send(ctx, testMailSubmitDraft())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent.SendId
+	}
+	request, err := mailRemoteJson(&mailRemoteSendResultRequest{SendId: send()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mailRemoteSendCallKnown(MailRemoteCallCancelSend) {
+		t.Error("the receiver knows no cancel_send")
+	}
+	if _, _, err := world.client.serveRemoteSendCall(ctx, MailRemoteCallCancelSend, request); err != nil {
+		t.Fatalf("the receiver's cancel: %v", err)
+	}
+	_, _, err = world.client.serveRemoteSendCall(ctx, MailRemoteCallCancelSend, request)
+	if _, code := mailRemoteErrorCode(err); !errors.Is(err, ErrMailSendNotWaiting) || !errors.Is(mailRemoteCodeError(code), ErrMailSendNotWaiting) {
+		t.Errorf("the receiver's second cancel: %v, code %q", err, code)
+	}
+
+	daemon := newMailSendDaemonTestWorld(t, nil)
+	daemon.sidecar.mail.Store(world.client)
+	sendId := send()
+	params, err := json.Marshal(&DaemonMailSendResultParams{Network: daemon.networkId.String(), SendId: &sendId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(confirmed bool) *daemonRpcResponse {
+		t.Helper()
+		line, err := json.Marshal(&daemonRpcRequest{JsonRpc: "2.0", Id: json.RawMessage("1"), Method: DaemonMethodMailCancelSend, Params: params, UrConfirmed: confirmed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dispatchTest(daemon.daemon, DaemonModeControl, string(line))
+	}
+	// what ur and a desktop app read before a person takes a mail back
+	read := func(method string, reply any) {
+		t.Helper()
+		response := daemon.call(t, method, &DaemonMailNetworkParams{Network: daemon.networkId.String()})
+		if response.Error != nil {
+			t.Fatalf("%s: %+v", method, response.Error)
+		}
+		if err := json.Unmarshal(response.Result, reply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waiting := func() []*DaemonMailWaitingSend {
+		t.Helper()
+		reply := &DaemonMailWaitingSendsReply{}
+		read(DaemonMethodMailWaitingSends, reply)
+		return reply.Sends
+	}
+	sender := &DaemonMailOutsideSenderReply{Sender: "unread"}
+	if read(DaemonMethodMailOutsideSender, sender); sender.Sender != string(MailOutsideSenderNone) {
+		t.Errorf("a computer that proves nothing says %q sends", sender.Sender)
+	}
+	if sends := waiting(); len(sends) != 1 || sends[0].SendId != sendId || len(sends[0].Recipients) == 0 || sends[0].CreateTimeMillis == 0 {
+		t.Errorf("what waits: %+v", sends)
+	}
+	if response := call(false); response.Error == nil {
+		t.Error("an unconfirmed cancel ran")
+	}
+	if result, err := world.client.SendResult(ctx, sendId); err != nil || result.Domains[0].Outcome != SmtpOutcomeQueued {
+		t.Errorf("after an unconfirmed cancel: %+v, %v", result, err)
+	}
+	if response := call(true); response.Error != nil {
+		t.Errorf("a confirmed cancel: %+v", response.Error)
+	}
+	testMailSendDaemonRefused(t, "a second cancel", call(true), ErrMailSendNotWaiting)
+	if sends := waiting(); len(sends) != 0 {
+		t.Errorf("a cancelled mail waits: %+v", sends)
 	}
 }

@@ -72,16 +72,17 @@ func testMailSendDaemonRefused(t *testing.T, when string, response *daemonRpcRes
 	}
 }
 
-// Three methods on a network, none a Confirm one: two reads and a submission the gate holds.
+// Eight methods on a network: five reads, a submission the gate holds, and a person's two own acts, a cancel and mail
+// off, the Confirm ones.
 func TestDaemonMailSendMethodsAreReadsAndASubmission(t *testing.T) {
 	names := []string{}
 	for _, method := range DaemonMailSendMethods(nil) {
 		names = append(names, method.Name)
-		if !method.Network || method.Confirm || method.Handler == nil {
+		if !method.Network || method.Confirm != (method.Name == DaemonMethodMailCancelSend || method.Name == DaemonMethodMailDisable) || method.Handler == nil {
 			t.Errorf("%s: network %t, confirm %t", method.Name, method.Network, method.Confirm)
 		}
 	}
-	if !slices.Equal(names, []string{"mail.check_send", "mail.send_result", "mail.send"}) {
+	if !slices.Equal(names, []string{"mail.outside_sender", "mail.waiting_sends", "mail.other_receivers", "mail.disable", "mail.check_send", "mail.send_result", "mail.cancel_send", "mail.send"}) {
 		t.Errorf("the methods %v", names)
 	}
 }

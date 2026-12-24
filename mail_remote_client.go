@@ -281,7 +281,7 @@ func (self *mailRemoteCall) status(ctx context.Context) (*MailClientStatus, erro
 	if err := mailRemoteReplyInto(reply, status); err != nil {
 		return nil, err
 	}
-	status.Receiver = MailClientReceiverStatus{Problem: "the mail is on the receiver this device is paired with, read through it"}
+	status.Receiver = MailClientReceiverStatus{NotReceiver: true, Problem: "the mail is on the receiver this device is paired with, read through it"}
 	status.Sender = MailClientSenderStatus{Problem: "this device sends through the receiver it is paired with"}
 	return status, nil
 }

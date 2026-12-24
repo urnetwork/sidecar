@@ -100,7 +100,7 @@ func TestAgentReposTeamStartDeposit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rows.GetHasDocument() || len(rows.GetRules()) != 3 || len(rows.GetRequests()) != 1 {
+	if !rows.GetHasDocument() || len(rows.GetRules()) != 3 || len(rows.GetRequests()) != 2 {
 		t.Fatalf("has_document %t, %d rules, %d requests", rows.GetHasDocument(), len(rows.GetRules()), len(rows.GetRequests()))
 	}
 	testAgentsRowsGolden(t, testAgentReposTeamStartRowsPath, rows)

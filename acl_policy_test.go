@@ -198,7 +198,7 @@ func TestParseAclPolicyImplicitDocument(t *testing.T) {
 			{
 				Src: []AclSelector{testAutogroupNetwork},
 				Dst: []AclResource{
-					testNamed(AclResourceDns, "*"), testNamed(AclResourceSocket, "tls/*"), testNamed(AclResourceSocket, "smtp/*"),
+					testNamed(AclResourceDns, "*"), testNamed(AclResourceSocket, "tls/*"),
 				},
 				Allow:     []protocol.AclAction{testActionListen, testActionPublish},
 				Approver:  []AclSelector{testAutogroupAdmin},
@@ -235,6 +235,14 @@ func TestParseAclPolicyImplicitDocument(t *testing.T) {
 				Approvers: 1,
 				MaxExpiry: 30 * 24 * time.Hour,
 				Evidence:  testEvidenceTwo,
+			},
+			{
+				Src:       []AclSelector{testAutogroupNetwork},
+				Dst:       []AclResource{testNamed(AclResourceSocket, "smtp/*")},
+				Allow:     []protocol.AclAction{testActionListen},
+				Approver:  []AclSelector{testAutogroupAdmin},
+				Approvers: 1,
+				MaxExpiry: AclMaxExpiryNone,
 			},
 		},
 		ExpiresDefault:  time.Hour,

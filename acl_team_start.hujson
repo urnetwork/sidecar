@@ -34,6 +34,10 @@
     { "src": ["autogroup:member", "autogroup:tagged"],
       "dst": ["autogroup:member", "autogroup:tagged", "sock:*"], "allow": ["dial"],
       "approver": ["autogroup:dst-owner"], "evidence": ["device", "presence"], "maxExpiry": "30d" },
+    // a device asks to receive the network's mail, or a Team scope's (§15.5): an admin approves it on a device or with
+    // a presence key, until it is taken back, as the implicit document's rule for these names gives
+    { "src": ["autogroup:member", "autogroup:tagged"], "dst": ["sock:smtp/*"], "allow": ["listen"],
+      "approver": ["autogroup:admin"], "evidence": ["device", "presence"], "maxExpiry": "none" },
   ],
   "tests": [
     // a member dials its own devices and routes through them, and dials no other member's device or tagged one

@@ -6,7 +6,7 @@
     { "src": ["autogroup:tagged"], "dst": ["evs:*"], "allow": ["deposit"] },
     { "src": ["autogroup:tagged"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] } ],
   "requests": [
-    { "src": ["autogroup:network"], "dst": ["dns:*", "sock:tls/*", "sock:smtp/*"], "allow": ["publish", "listen"],
+    { "src": ["autogroup:network"], "dst": ["dns:*", "sock:tls/*"], "allow": ["publish", "listen"],
       "approver": ["autogroup:admin"], "maxExpiry": "7d" },                             // §13.9
     { "src": ["autogroup:tagged"], "dst": ["*", "sock:*", "evs:*", "mail:*"],
       "allow": ["dial", "route", "listen", "read", "write", "send"],
@@ -16,4 +16,6 @@
     { "src": ["autogroup:member", "autogroup:tagged"],                                  // the team directory's
       "dst": ["autogroup:member", "autogroup:tagged", "sock:*"], "allow": ["dial"],     // reach requests
       "approver": ["autogroup:dst-owner"], "evidence": ["device", "presence"],          // (§16.11; owner
-      "maxExpiry": "30d" } ] }                                                          // decisions 179, 180)
+      "maxExpiry": "30d" },                                                             // decisions 179, 180)
+    { "src": ["autogroup:network"], "dst": ["sock:smtp/*"], "allow": ["listen"],        // receiving mail, until it
+      "approver": ["autogroup:admin"], "maxExpiry": "none" } ] }                        // is taken back (§15.5)

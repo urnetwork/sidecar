@@ -407,7 +407,7 @@ func TestAclShareGrantNamingAnotherNetworkFailsClosed(t *testing.T) {
 	if _, _, err := y.check(t, approve(y, y.outbound(t, sharesRule, y.laptop, y.networkId)), y.laptop); !errors.Is(err, ErrConfigAuthority) || !errors.Is(err, ErrAclRequestNoMatch) {
 		t.Errorf("a share with the network itself: %v", err)
 	}
-	// and a share is taken by no rule whose src names no network: the directory's reach rule, the implicit document's last
+	// and a share is taken by no rule whose src names no network: the directory's reach rule
 	directory := y.inbound(t, aclImplicitRuleId(7), y.laptop, y.ownerDevice, x.networkId)
 	if _, _, err := y.check(t, approve(y, directory), y.laptop); !errors.Is(err, ErrConfigAuthority) || !errors.Is(err, ErrAclRequestNoMatch) {
 		t.Errorf("a share under the directory's rule: %v", err)

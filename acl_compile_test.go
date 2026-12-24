@@ -446,7 +446,7 @@ func TestCompileAclImplicitDocumentIsFrozen(t *testing.T) {
 		}
 	}
 	for i, request := range rows.GetRequests() {
-		if !slices.ContainsFunc([]uint32{4, 5, 6, 7}, func(index uint32) bool { return bytes.Equal(request.GetRuleId(), aclImplicitRuleId(index).Bytes()) }) {
+		if !slices.ContainsFunc([]uint32{4, 5, 6, 7, 8}, func(index uint32) bool { return bytes.Equal(request.GetRuleId(), aclImplicitRuleId(index).Bytes()) }) {
 			t.Errorf("requests[%d] takes no implicit request's id", i)
 		}
 	}

@@ -3,8 +3,8 @@
 // What a device's mail is tuned by (MAIL-M7-17): MailSettings, one object for every part of §15 on a device, the
 // mailcfg table, ingest, the mailbox view and its writers, the component's own waits, and on the legs a receiver
 // builds on its receiver, sessions and checks (MailReceiveSettings, mail_settings_receive.go). DefaultMailSettings is
-// the one default, the leg's: a daemon's, and on the phone legs their app's, which ApplyMobileMailSettings makes of it
-// rather than keeping a second copy of a number (owner decision 815).
+// the one default, the leg's: a daemon's, and on the phone legs their app's and on a Worker ur.io's page's, which
+// ApplyMobileMailSettings makes of it rather than keeping a second copy of a number (owner decisions 815, 1150).
 
 package sidecar
 
@@ -130,6 +130,8 @@ func DefaultMailSettings() *MailSettings {
 		ApplyMobileMailSettings(settings, MailHostProfileIos)
 	case sidecarLegAndroid:
 		ApplyMobileMailSettings(settings, MailHostProfileAndroid)
+	case sidecarLegWorker:
+		ApplyMobileMailSettings(settings, MailHostProfilePage)
 	}
 	return settings
 }
@@ -149,7 +151,7 @@ func (self *MailSettings) valid() bool {
 // is never a mail indexer, and on the legs a receiver builds on its phone values: max_streams' 16 sessions and the 4
 // check slots as §15.5 fixes them, and 2 deposits at once, the spool keeping every message off the heap
 // (applyMobileMailSettings). The phone legs' DefaultMailSettings applies it with their app's profile (owner decision
-// 815); exported so a host keeps no second copy of a number.
+// 815), a Worker's with ur.io's page's; exported so a host keeps no second copy of a number.
 func ApplyMobileMailSettings(settings *MailSettings, profile MailHostProfile) {
 	if settings == nil {
 		return
