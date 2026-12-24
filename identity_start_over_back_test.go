@@ -206,7 +206,8 @@ func TestAStartOverIsTakenBack(t *testing.T) {
 		"after the login, the code":  {login: true, secret: (*takeBackTestWorld).code},
 		"after the login, the pass":  {login: true, secret: (*takeBackTestWorld).pass},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world := newStartedOverTestWorld(t, c.login)
 			world.restart(t)
 			if c.login {
@@ -242,7 +243,7 @@ func TestAStartOverIsTakenBack(t *testing.T) {
 			requireStoreFile(t, storeOf(t, world.instance, otherTestNetworkId, "evs"), startOverTestFileName, []byte("second synthetic network"))
 			requireNoLostKey(t, world.instance)
 			world.requireBack(t)
-		})
+		}()
 	}
 }
 
@@ -691,7 +692,8 @@ func TestTakingAStartOverOfAnEarlierBuildBack(t *testing.T) {
 		"a receipt that names nobody": {},
 		"nobody, and after the login": {login: true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world := newWorld(t, c.login, c.named)
 			world.install(t)
 			// the old device's own token says whose it is
@@ -718,7 +720,7 @@ func TestTakingAStartOverOfAnEarlierBuildBack(t *testing.T) {
 			world.requireBack(t)
 			world.restart(t)
 			world.requireBack(t)
-		})
+		}()
 	}
 
 	world := newWorld(t, true, true)
@@ -894,7 +896,8 @@ func TestTakingAStartOverBackSurvivesAKillAtEveryStep(t *testing.T) {
 		login  bool
 		rotate bool
 	}{{name: "before the login"}, {name: "after the login", login: true}, {name: "after a rotation", login: true, rotate: true}} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			machine := newCrashWorld(t)
 			first := machine.open(machine.keyStore())
 			if err := first.Unlock(nil); err != nil {
@@ -971,7 +974,7 @@ func TestTakingAStartOverBackSurvivesAKillAtEveryStep(t *testing.T) {
 				world.requireOpens(t, instance, 1)
 				requireNoLostKey(t, instance)
 			})
-		})
+		}()
 	}
 }
 
@@ -984,7 +987,8 @@ func TestTakingBackOneOfTwoNetworksOfOneLostKey(t *testing.T) {
 			return instance.UnlockLostNetworks(testPass)
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world, backend, keyStore, _ := newLostKeyTestStore(t, testPass)
 			instance := reopenLostKey(t, backend, keyStore, ErrSidecarKeystoreLost)
 			if err := world.startOver(instance, 0); err != nil {
@@ -1025,6 +1029,6 @@ func TestTakingBackOneOfTwoNetworksOfOneLostKey(t *testing.T) {
 				instance.Close()
 				instance = reopenLostKey(t, backend, keyStore, nil)
 			}
-		})
+		}()
 	}
 }

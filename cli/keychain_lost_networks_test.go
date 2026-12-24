@@ -63,8 +63,12 @@ func bindTestUrRecoveryCode(t *testing.T, ctx context.Context, engines *enginene
 // Regression test for ur unlock, which answered done and never took the pass once the first network was back, since ur was
 // open again then.
 func TestEachNetworkOfALostKeyComesBackByItsOwnWay(t *testing.T) {
-	t.Run("the pass after a wrong one", func(t *testing.T) { testNetworksOfALostKey(t, false) })
-	t.Run("no pass is taken for a while", func(t *testing.T) { testNetworksOfALostKey(t, true) })
+	testNetworksOfALostKey(t, false)
+}
+
+// Too many wrong passes hold the pass of a lost key back too, and the status says for how long.
+func TestNoPassOpensALostKeysNetworkForAWhile(t *testing.T) {
+	testNetworksOfALostKey(t, true)
 }
 
 // Networks whose key is lost: one comes back by its code, one by the pass that the key had, or not, where wrong passes used
