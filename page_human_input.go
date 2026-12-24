@@ -71,7 +71,9 @@ const (
 )
 
 // A request's correlation id's letters: what the page Worker takes, letters, digits, _ and -.
-var pageHumanInputRequestIdPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var pageHumanInputRequestIdPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+})
 
 var (
 	// A request's shape, or an answer that does not fit the dialog's fields.
@@ -581,7 +583,7 @@ func PageHumanInputOperation(op string) bool {
 
 // Whether a reply may repeat id.
 func (self *PageHumanInput) readableId(id string) bool {
-	return len(id) <= self.settings.RequestIdMaxByteCount && pageHumanInputRequestIdPattern.MatchString(id)
+	return len(id) <= self.settings.RequestIdMaxByteCount && pageHumanInputRequestIdPattern().MatchString(id)
 }
 
 // Answers one request's JSON with its reply's JSON.

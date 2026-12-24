@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	_ "embed"
 )
@@ -46,9 +47,13 @@ const cloudAwsDeviceNameDigitCount = 16
 
 var (
 	// A Roles Anywhere profile's ARN, its region and account.
-	cloudAwsProfileArnPattern = regexp.MustCompile(`^arn:aws:rolesanywhere:([a-z0-9-]+):([0-9]{12}):profile/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	cloudAwsProfileArnPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^arn:aws:rolesanywhere:([a-z0-9-]+):([0-9]{12}):profile/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	})
 	// A device stack's name: the managed stack's, then its device's digits.
-	cloudAwsDeviceStackNamePattern = regexp.MustCompile(`^ur-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{16}$`)
+	cloudAwsDeviceStackNamePattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^ur-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{16}$`)
+	})
 )
 
 // A copy of the device template the release publishes: for the release's pipeline and sidecartest's AWS fake.
@@ -107,7 +112,7 @@ func cloudAwsDeviceLink(settings *cloudAwsConfig, record *CloudStackRecord, iden
 	}
 	resources := record.Resources
 	profileArn := resources.Names[cloudAwsNameProfile]
-	match := cloudAwsProfileArnPattern.FindStringSubmatch(profileArn)
+	match := cloudAwsProfileArnPattern().FindStringSubmatch(profileArn)
 	if match == nil || match[1] != record.Region || match[2] != resources.Account ||
 		resources.Names[cloudAwsNameRole] != cloudAwsRoleArn(resources.Account, cloudAwsStackName(record.StackId)) {
 		return "", ErrCloudStackUnreadable

@@ -65,7 +65,7 @@ func scrubFindCandidates(text []byte, pii bool, settings *ScrubSettings, windows
 			candidates = append(candidates, candidate)
 		}
 	}
-	markers := redactMarkerPattern.FindAllIndex(text, -1)
+	markers := redactMarkerPattern().FindAllIndex(text, -1)
 	kept := candidates[:0]
 	for _, candidate := range candidates {
 		if !slices.ContainsFunc(markers, func(marker []int) bool { return marker[0] < candidate.end && candidate.start < marker[1] }) {

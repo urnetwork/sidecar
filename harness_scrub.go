@@ -225,7 +225,7 @@ func (self *harnessScrubStream) release(final bool) {
 	for cut < len(self.tail) && cut > 0 && !utf8.RuneStart(self.tail[cut]) {
 		cut--
 	}
-	for _, span := range redactMarkerPattern.FindAllStringIndex(self.tail, -1) {
+	for _, span := range redactMarkerPattern().FindAllStringIndex(self.tail, -1) {
 		if span[0] < cut && cut < span[1] {
 			cut = span[1]
 		}

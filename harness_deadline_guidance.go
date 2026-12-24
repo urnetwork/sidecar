@@ -163,7 +163,7 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage, result
 		for _, name := range harnessNamedFiles(step.Title) {
 			keys = append(keys, harnessWorkspaceKey(name, true))
 		}
-		checks = checks || harnessCheckStep.MatchString(step.Title)
+		checks = checks || harnessCheckStep().MatchString(step.Title)
 		lint = lint || harnessLint.MatchString(step.Title)
 	}
 	passed := map[string]bool{}
@@ -199,7 +199,7 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage, result
 				within = within || ok
 			}
 			if in.Command != "" {
-				checking := harnessCheckStep.MatchString(in.Command)
+				checking := harnessCheckStep().MatchString(in.Command)
 				if checking {
 					// A check that passed tells nothing new until a file changes, and lint counts only where the
 					// first pass asks for it (§35.8).

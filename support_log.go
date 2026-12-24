@@ -107,7 +107,9 @@ const supportLogKeyFileName = "key"
 // A version as a version field takes it: digits and dots, an optional leading v, and an optional build suffix of
 // lowercase hex after + or -, as yyyy.m.d+code and a harness's semver are written. Anything else is held as invalid,
 // so no word reaches the ring through a version.
-var supportLogVersionPattern = regexp.MustCompile(`^v?[0-9]{1,6}(\.[0-9]{1,6}){0,3}([+-][0-9a-f]{1,16})?$`)
+var supportLogVersionPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^v?[0-9]{1,6}(\.[0-9]{1,6}){0,3}([+-][0-9a-f]{1,16})?$`)
+})
 
 // One field of an event. Only the registry's constructors build one (support_log_registry.go), and Event takes nothing
 // else: the zero value names no field and is refused.
@@ -1233,5 +1235,5 @@ func SupportLogDirectory(stateDirectory string) string {
 
 // Whether text is a version a version field keeps, by settings' bound.
 func supportLogVersionValid(text string, settings *SupportSettings) bool {
-	return len(text) <= settings.VersionMaxByteCount && supportLogVersionPattern.MatchString(text)
+	return len(text) <= settings.VersionMaxByteCount && supportLogVersionPattern().MatchString(text)
 }

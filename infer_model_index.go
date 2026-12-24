@@ -182,7 +182,7 @@ func ParseInferModelIndex(data []byte, file *InferManifestModelFile, settings *I
 	}
 	digest := sha256.Sum256(data)
 	indexSha256 := hex.EncodeToString(digest[:])
-	if !inferManifestSha256Pattern.MatchString(file.IndexSha256) || indexSha256 != file.IndexSha256 {
+	if !inferManifestSha256Pattern().MatchString(file.IndexSha256) || indexSha256 != file.IndexSha256 {
 		return nil, inferModelIndexFault("off its pin")
 	}
 	canonical, err := CanonicalJson(data)
@@ -223,7 +223,7 @@ func ParseInferModelIndex(data []byte, file *InferManifestModelFile, settings *I
 	}
 	digests := make([][sha256.Size]byte, 0, len(chunks))
 	for n, chunk := range chunks {
-		if !inferManifestSha256Pattern.MatchString(chunk) {
+		if !inferManifestSha256Pattern().MatchString(chunk) {
 			return nil, inferModelIndexFault("chunk %d's hash is not a lowercase hex SHA-256", n)
 		}
 		decoded, err := hex.DecodeString(chunk)

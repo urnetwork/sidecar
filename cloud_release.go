@@ -46,6 +46,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -69,13 +70,19 @@ const (
 )
 
 // The lowercase digest, two spaces and plain file name that build/all/ursums emits.
-var cloudReleaseSumLine = regexp.MustCompile(`^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+-]*$`)
+var cloudReleaseSumLine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+-]*$`)
+})
 
 // The manifest's own patterns, its tool's.
 var (
-	cloudReleaseSha256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	cloudReleaseMeasurementPattern = regexp.MustCompile(`^[0-9a-f]{96}$`)
-	cloudReleaseMachinePattern     = regexp.MustCompile(`^[a-z][a-z0-9]*\.[0-9]*[a-z]+$`)
+	cloudReleaseSha256Pattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-f]{64}$`)
+	})
+	cloudReleaseMeasurementPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-f]{96}$`)
+	})
+	cloudReleaseMachinePattern = regexp.MustCompile(`^[a-z][a-z0-9]*\.[0-9]*[a-z]+$`)
 )
 
 // The sums do not list the manifest's exact bytes once, in ursums' form.
@@ -123,7 +130,7 @@ func cloudReleaseSumsHold(sums []byte, artifact string, data []byte) error {
 	found := false
 	for line := range bytes.Lines(sums) {
 		row, terminated := bytes.CutSuffix(line, []byte("\n"))
-		if !terminated || !cloudReleaseSumLine.Match(row) {
+		if !terminated || !cloudReleaseSumLine().Match(row) {
 			return fmt.Errorf("%w: malformed SHA256SUMS row", errCloudReleaseManifestHash)
 		}
 		digest, name, _ := bytes.Cut(row, []byte("  "))
@@ -341,7 +348,7 @@ func parseCloudReleaseManifest(manifest []byte, version string) (*CloudReleaseMa
 			return refuse("image %s is unknown or listed twice", key)
 		}
 		seen = append(seen, key)
-		if !cloudReleaseSha256Pattern.MatchString(image.Sha256) {
+		if !cloudReleaseSha256Pattern().MatchString(image.Sha256) {
 			return refuse("image %s's digest is not a SHA-256", key)
 		}
 		if 0 < len(image.SnpMeasurements) && key != cloudReleaseRoleEnclave+"/"+CloudReleaseCloudAws {
@@ -350,7 +357,7 @@ func parseCloudReleaseManifest(manifest []byte, version string) (*CloudReleaseMa
 		machines := []string{}
 		for _, measurement := range image.SnpMeasurements {
 			if measurement == nil || !cloudReleaseMachinePattern.MatchString(measurement.MachineType) || slices.Contains(machines, measurement.MachineType) ||
-				measurement.Vcpus == 0 || measurement.VmmType != cloudReleaseVmmTypeEc2 || !cloudReleaseMeasurementPattern.MatchString(measurement.Measurement) {
+				measurement.Vcpus == 0 || measurement.VmmType != cloudReleaseVmmTypeEc2 || !cloudReleaseMeasurementPattern().MatchString(measurement.Measurement) {
 				return refuse("image %s lists a measurement that is not one machine type's, once, at a vCPU count and 48 bytes", key)
 			}
 			machines = append(machines, measurement.MachineType)

@@ -106,11 +106,13 @@ type recordHolds struct {
 	passSaid  bool
 }
 
-var recordHoldQuery = regexp.MustCompile(`(://[^\s"'?]*)\?[^\s"']*`)
+var recordHoldQuery = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(://[^\s"'?]*)\?[^\s"']*`)
+})
 
 // err as a hold's reason: see the file's header.
 func recordHoldReason(err error, byteCount int) string {
-	reason := strings.Join(strings.Fields(recordHoldQuery.ReplaceAllString(err.Error(), "$1")), " ")
+	reason := strings.Join(strings.Fields(recordHoldQuery().ReplaceAllString(err.Error(), "$1")), " ")
 	if len(reason) <= byteCount {
 		return reason
 	}

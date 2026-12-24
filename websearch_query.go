@@ -23,13 +23,16 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // The personal-data rules' ids: identifiers of record_redact_rules.go's list.
 var webSearchPersonalRules = []string{"pii-email", "pii-phone"}
 
 // A URL, or a bare host of labels ending in a letters-only top-level label.
-var webSearchUrlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'\x60]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b`)
+var webSearchUrlPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'\x60]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b`)
+})
 
 // One finding: the field it was in and the rule that matched.
 type WebSearchQueryFinding struct {
@@ -80,7 +83,7 @@ func CheckWebSearchQuery(objective string, queries []string) *WebSearchQueryChec
 				check.Secrets = append(check.Secrets, finding)
 			}
 		}
-		for _, named := range webSearchUrlPattern.FindAllString(text, -1) {
+		for _, named := range webSearchUrlPattern().FindAllString(text, -1) {
 			if strings.Contains(strings.ToLower(named), "://") {
 				if !seenUrls[named] {
 					seenUrls[named] = true

@@ -52,7 +52,9 @@ const (
 )
 
 // A request's correlation id's letters: what the page Worker takes, letters, digits, _ and -.
-var disclosurePageRequestIdPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var disclosurePageRequestIdPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+})
 
 var (
 	// A request's shape the page host does not take.
@@ -203,7 +205,7 @@ func (self *DisclosurePageHost) handle(ctx context.Context, requestJson []byte) 
 
 // Whether a reply may repeat id.
 func (self *DisclosurePageHost) readableId(id string) bool {
-	return len(id) <= self.settings.RequestIdMaxByteCount && disclosurePageRequestIdPattern.MatchString(id)
+	return len(id) <= self.settings.RequestIdMaxByteCount && disclosurePageRequestIdPattern().MatchString(id)
 }
 
 // The code a refusal answers.

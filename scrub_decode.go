@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strconv"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -31,7 +32,9 @@ const (
 
 var (
 	scrubPercentRunPattern = regexp.MustCompile(`[^\s"'<>]*%[0-9A-Fa-f]{2}[^\s"'<>]*`)
-	scrubHtmlEntityPattern = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos|#39);`)
+	scrubHtmlEntityPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos|#39);`)
+	})
 )
 
 // One decoded form of part of a text: its bytes, and for each byte the span of the original text it came from.
@@ -208,7 +211,7 @@ func scrubDecodeOnce(outer *scrubDecoded, settings *ScrubSettings, budget *scrub
 			add(scrubFormEscape, data, starts, ends)
 		}
 	}
-	if bytes.IndexByte(text, '&') >= 0 && scrubHtmlEntityPattern.Match(text) {
+	if bytes.IndexByte(text, '&') >= 0 && scrubHtmlEntityPattern().Match(text) {
 		data, starts, ends := scrubDecodeHtml(text, outer)
 		add(scrubFormHtml, data, starts, ends)
 	}
@@ -346,7 +349,7 @@ func scrubDecodeHtml(text []byte, outer *scrubDecoded) ([]byte, []int32, []int32
 	starts := make([]int32, 0, len(text))
 	ends := make([]int32, 0, len(text))
 	at := 0
-	for _, span := range scrubHtmlEntityPattern.FindAllIndex(text, -1) {
+	for _, span := range scrubHtmlEntityPattern().FindAllIndex(text, -1) {
 		for i := at; i < span[0]; i += 1 {
 			data = append(data, text[i])
 			starts, ends = append(starts, outer.startAt(i)), append(ends, outer.endAt(i))
