@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -54,6 +55,9 @@ import (
 type EnginesSettings struct {
 	// Catch the service gate up before pricing an exchange. Used when the fixture drives the unmodified CLI.
 	FollowBeforeExchange bool
+	// Catch the gate up before a repo's deletion or restore too, each of which consumes the statement its caller has just
+	// filed. A device asks again until evs knows the statement (§8.9), and on a clock that stands still it waits for good.
+	FollowBeforeLifecycle bool
 	// The evs storage balance each opened network starts with: 1 TiB, so no test write meets quota.
 	NetworkBalanceByteCount int64
 	// The EVS binary the service runs. An unspecified format exercises the format-1 rollout.
@@ -96,6 +100,8 @@ type Engines struct {
 	evs   *enginesEvsHost
 
 	stateLock sync.Mutex
+	// each network OpenNetwork opened
+	networkIds []sidecar.Id
 	// every request the exchange asked the scope source, in order
 	scopeRequests []*sidecartest.FakeApiScopeRequest
 	// each statement a bootstrap signed, by the SHA-256 of its signer's id and its signed bytes (signOnce)
@@ -169,7 +175,11 @@ func NewEngines(t testing.TB, net *sidecartest.Net, settings *EnginesSettings) *
 	}
 	self.evs = evsEngine.(*enginesEvsHost)
 
-	api.ServeService(evsservice.EvsAudience, self.evs.Handler())
+	evsHandler := self.evs.Handler()
+	if settings.FollowBeforeLifecycle {
+		evsHandler = self.followedLifecycle(evsHandler)
+	}
+	api.ServeService(evsservice.EvsAudience, evsHandler)
 	api.ServeService(gkmservice.GkmAudience, self.gkm.Handler())
 	t.Cleanup(func() {
 		api.ServeService(evsservice.EvsAudience, nil)
@@ -222,6 +232,27 @@ func (self *Engines) OpenNetwork(networkId sidecar.Id) {
 	fakes.Gates.AddServiceNetworks(sidecar.ServiceGateEvs, connect.Id(networkId))
 	fakes.Gates.AddServiceNetworks(sidecar.ServiceGateGkm, connect.Id(networkId))
 	fakes.Quota.SetBalance(connect.Id(networkId), self.settings.NetworkBalanceByteCount)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.networkIds = append(self.networkIds, networkId)
+}
+
+// evs's handler, the gate caught up with every opened network first where a request deletes or restores a repo. One that
+// can't be caught up goes on, and evs answers it by what the gate holds.
+func (self *Engines) followedLifecycle(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		repo, isRepo := strings.CutPrefix(request.URL.Path, "/evs/v1/repos/")
+		repo, restores := strings.CutSuffix(repo, "/restore")
+		if isRepo && !strings.Contains(repo, "/") && (request.Method == http.MethodDelete || restores && request.Method == http.MethodPost) {
+			self.stateLock.Lock()
+			networkIds := slices.Clone(self.networkIds)
+			self.stateLock.Unlock()
+			for _, networkId := range networkIds {
+				self.Sync(request.Context(), networkId)
+			}
+		}
+		handler.ServeHTTP(writer, request)
+	})
 }
 
 // Tells the gate the network's log moved and waits until it holds api's tip, so evs, gkm and the exchange judge by

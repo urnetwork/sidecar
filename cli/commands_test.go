@@ -104,6 +104,30 @@ func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.Pro
 	return started
 }
 
+// A daemon that hosts a test's Sidecars and never runs, so it answers no call. Closed at the test's end.
+func newTestUrHostingDaemon(t *testing.T) *sidecar.Daemon {
+	t.Helper()
+	directory := shortTestDirectory(t)
+	settings := sidecar.DefaultSidecarSettings()
+	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
+		Instance:       "test",
+		StateDirectory: directory,
+		SocketPath:     filepath.Join(directory, "s"),
+		Local:          settings.LocalSettings,
+		Ingest:         settings.Ingest,
+		Version:        sidecar.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		daemon.Close()
+		// Run gives it back, and this daemon never ran
+		daemon.ReleaseLock()
+	})
+	return daemon
+}
+
 // A terminal that answers the lines a test gives it, recording what ur wrote to it.
 type testTty struct {
 	stateLock sync.Mutex
