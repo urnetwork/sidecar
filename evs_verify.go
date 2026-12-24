@@ -165,11 +165,13 @@ type EvsVerifier struct {
 	// the client's merged refs' verified boundaries, one set shared by every verifier of the client
 	// (evs_moved_statement.go)
 	moved *evsMovedBoundaries
+	// the forks the client has alarmed, one set shared as moved is (evs_fork_alarms.go)
+	forks *evsForkAlarms
 }
 
 // The verifier of client's reads.
 func newEvsVerifier(client *EvsClient) *EvsVerifier {
-	return &EvsVerifier{client: client, moved: newEvsMovedBoundaries()}
+	return &EvsVerifier{client: client, moved: newEvsMovedBoundaries(), forks: newEvsForkAlarms()}
 }
 
 // This verifier, withholding at once a statement pinned above the reader's state rather than waiting for its log to
@@ -177,7 +179,7 @@ func newEvsVerifier(client *EvsClient) *EvsVerifier {
 // on the follow, under its followLock, that the wait would wait on. A base's head holds no push pinned at or past the
 // base, whose chain value covers that head, so its reader loses nothing by not waiting.
 func (self *EvsVerifier) withholdingAhead() *EvsVerifier {
-	return &EvsVerifier{client: self.client, withholdAhead: true, moved: self.moved}
+	return &EvsVerifier{client: self.client, withholdAhead: true, moved: self.moved, forks: self.forks}
 }
 
 // One statement as the walk verified it: its parse, its version and C at that version.
@@ -1169,8 +1171,13 @@ func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentBy
 	return self.client.spoolLog(ctx, read.RepoId, read.RefId, read.FromVersion+1, limits, evsLogHead)
 }
 
-// head_alarm's fork (plan-EVS1-evs-events): SidecarId nil, Evidence this device's RefHead and evs's.
+// head_alarm's fork (plan-EVS1-evs-events): SidecarId nil, Evidence this device's RefHead and evs's. Raised once for the
+// two heads, however many reads meet them (evs_fork_alarms.go).
 func (self *EvsVerifier) alarmFork(repoId Id, refId Id, pin *EvsPin, version uint64, chain [sha256.Size]byte) {
+	pair := evsForkPair{pinVersion: pin.Version, pinChain: pin.Chain, servedVersion: version, servedChain: chain}
+	if !self.forks.raises(repoId, refId, pair, self.client.settings.HeadForkAlarmCount) {
+		return
+	}
 	mine, _ := proto.Marshal(&protocol.RefHead{RepoId: repoId.Bytes(), RefId: refId.Bytes(), Version: pin.Version, Chain: pin.Chain[:]})
 	served, _ := proto.Marshal(&protocol.RefHead{RepoId: repoId.Bytes(), RefId: refId.Bytes(), Version: version, Chain: chain[:]})
 	self.client.log.Warningf("[evs]a head of repo %s ref %s does not extend the pin", repoId, refId)

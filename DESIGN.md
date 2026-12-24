@@ -5995,7 +5995,10 @@ stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealin
            hosted store as the page Worker and a local store's devices do; while it is offline there, sealing what it
            queues, its persisted stops judge, and a stops file that does not open stops sealing
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
-           withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
+           withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id, each standing one once:
+           a head evs or a holder serves off a ref's pin is refused at every read and alarmed at the first, and
+           another such head is another fork, at most 16 while the pin stands
+           (EvsSettings.HeadForkAlarmCount), the count anew once the pin rises; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
            event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree;
            so does a log rolled back: api or the store's holder names, on a page with no entry past my pin, a

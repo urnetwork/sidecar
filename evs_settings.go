@@ -59,6 +59,10 @@ type EvsSettings struct {
 	// behind, the reader re-pins at the head and marks the gap. Framing, the retained slice across pages
 	// and the verifier's decoded objects make the operation's live memory a separate measure.
 	CatchUpByteCount int64
+	// How many heads that do not extend a ref's pin raise head_alarm (fork) while the pin stands where it is, each once
+	// (evs_fork_alarms.go): 16, so a store that answers another head at every read cannot bury the alarm in alarms.
+	// Non-positive bounds nothing.
+	HeadForkAlarmCount int
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
 	HeadReadRecordCount int
@@ -552,6 +556,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LogReplyMaxByteCount:     5 * 1024 * 1024,
 		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
+		HeadForkAlarmCount:       16,
 		HeadReadRecordCount:      16384,
 		HeadReadEvictCount:       1024,
 		HeadReadChangeCount:      256,
