@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -22,6 +23,12 @@ func newTestUrPosterDevice(t *testing.T) (device *testUrGitDevice, world *testUr
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
 	device = newTestUrGitDevice(t, world, pairs[0].writer, urEvsRepoMethods, urMailMethods, urIdMethods, urBurnerMethods)
 	device.awaitVault()
+	// right after a start ur says that mail has nothing to work on yet, and refuses to turn it on whoever asks
+	world.member(engines, 5, 2*time.Minute).await("mail has started", func() (bool, string) {
+		status := &urMailStatusReply{}
+		err := device.client.Call(device.ctx, urMethodMailStatus, &urNetworkParams{}, false, status)
+		return err == nil && status.NetworkKnown && !strings.Contains(status.Problem, "nothing to work on yet"), fmt.Sprintf("%+v, %v", status, err)
+	})
 	return device, world, func(method string, params any, reply any) {
 		t.Helper()
 		world.member(engines, 1, 30*time.Second).during(method, func() error { return device.client.Call(device.ctx, method, params, true, reply) })
