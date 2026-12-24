@@ -271,6 +271,7 @@ var testFiles = map[string]string{
 	"tls_fuzz_test.go": aboutStatement, "tls_vectors_test.go": aboutStatement, "honest_mail_test.go": aboutStatement,
 	// the harness alone is Groth16's; what it is asked holds for any proof system
 	"forged_proof_test.go": aboutStatement, "real_proof_export_test.go": aboutGroth16, "throwaway_keys_test.go": aboutGroth16,
+	"measure_shape_test.go": aboutGroth16, "fs31_rows_test.go": aboutStatement,
 
 	"backend_test.go": aboutCircuit, "private_wires_test.go": aboutCircuit, "circuit_agreement_test.go": aboutCircuit, "circuit_commit_test.go": aboutCircuit,
 	"circuit_headers_test.go": aboutCircuit, "circuit_records_test.go": aboutCircuit, "circuit_replies_test.go": aboutCircuit,

@@ -234,14 +234,26 @@ func writeRules(out string) error {
 	return os.WriteFile(filepath.Join(out, "rules.md"), []byte(report), 0o644)
 }
 
-// The digests of the module's sources and of its tests.
+// The digests of the sources and of the tests: smtpproof's own files and every other group's.
 func sourcesDigest(module string, tags string) (string, string, error) {
 	sources := sha256.New()
 	suite := sha256.New()
-	fmt.Fprintf(sources, "%s\n%s\n", tags, switchSource)
+	fmt.Fprintf(sources, "%s\n%s\n", tags, switchTemplate)
 	names, err := filepath.Glob(filepath.Join(module, "*.go"))
 	if err != nil {
 		return "", "", err
+	}
+	for _, group := range mutatedGroups {
+		if group.dir == "" {
+			continue
+		}
+		files, err := group.list(module)
+		if err != nil {
+			return "", "", err
+		}
+		for _, name := range files {
+			names = append(names, filepath.Join(module, group.dir, name))
+		}
 	}
 	for _, name := range names {
 		content, err := os.ReadFile(name)
@@ -597,7 +609,7 @@ func (self *measurement) report(mutants []*mutant, only string, unfinished bool)
 		fmt.Fprintf(&out, "\nLeft out, since each takes longer than one run may: %s. What only they would notice stands below as not noticed.\n", strings.Join(self.aside, ", "))
 	}
 	out.WriteString("\n| Part | Taken away | Mutations | Noticed | By a digest or size alone | Not noticed | No test comes there | Not measured |\n|---|---|---|---|---|---|---|---|\n")
-	kinds := []string{kindAssert, kindWire, kindPublic, kindRefusal, kindPassedOn, kindAlternative, kindBound, kindState}
+	kinds := []string{kindAssert, kindWire, kindTerm, kindConstant, kindPublic, kindRefusal, kindPassedOn, kindAlternative, kindBound, kindState, kindTranscript, kindCall}
 	total := make([]int, 6)
 	row := func(name string, kind string, counts []int) {
 		fmt.Fprintf(&out, "| %s | %s | %d | %d | %d | %d | %d | %d |\n", name, kind, counts[0], counts[1], counts[2], counts[3], counts[4], counts[5])
@@ -611,7 +623,7 @@ func (self *measurement) report(mutants []*mutant, only string, unfinished bool)
 					continue
 				}
 				result := self.Results[strconv.Itoa(mutant.Id)]
-				if result != nil && result.Tests == 0 && kind == kindWire {
+				if result != nil && result.Tests == 0 && (kind == kindWire || kind == kindTerm) {
 					// the value is no wire, or no circuit has it: there is nothing to take away
 					continue
 				}

@@ -6,13 +6,17 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -34,19 +38,98 @@ const (
 	kindBound = "bound"
 	// An update of the gate's state.
 	kindState = "state"
+	// One term of an F2 circuit's XOR, left out.
+	kindTerm = "term"
+	// A public bit of an F2 circuit, the other bit.
+	kindConstant = "constant"
+	// One field of a transcript's hash, empty.
+	kindTranscript = "transcript field"
+	// A call of the proof system that returns nothing, not made.
+	kindCall = "call"
 )
 
-// The sources by what they are, in the report's order. A file a changed set of circuits adds belongs here.
-var mutatedGroups = []struct {
-	name  string
-	files []string
-}{
+// The package the F2 circuits are written against (plan/PROOF-V2.md section 1).
+const f2Path = "github.com/urnetwork/sidecar/zk/f2"
+
+// A transcript's hash is a call whose first argument is a label that begins so (plan/PROOF-V2.md section 4).
+const transcriptLabelPrefix = `"urnetwork `
+
+// A group of sources, in the report's order.
+type mutatedGroup struct {
+	name string
+	// The folder, from smtpproof's own; empty is smtpproof's.
+	dir string
+	// The files. Nil is every source of the folder that this build compiles, or with importing, every one of
+	// smtpproof's that imports it and that no other group names.
+	files     []string
+	importing string
+	// The proof system's code, where a call that returns nothing can be left out.
+	calls bool
+}
+
+// The sources by what they are, in the report's order. A file a changed set of circuits adds belongs here, or
+// is found by its folder or its import: the new proof's packages are listed whole, so their files need no entry.
+var mutatedGroups = []*mutatedGroup{
 	{name: "circuit", files: []string{"circuit_part.go", "circuit_message.go", "circuit_replies.go", "circuit_scan.go", "circuit_keys.go", "circuit_commit.go", "circuit_bits.go", "circuit_sha256.go", "circuit_cipher.go"}},
+	{name: "F2 gadgets", dir: "../zk/f2"},
+	{name: "part circuits", importing: f2Path},
+	{name: "proof system", dir: "../zk/vole", calls: true},
 	{name: "edge", files: []string{"edge.go", "verifier.go", "backend.go", "commit.go", "settings.go"}},
 	{name: "TLS parsing", files: []string{"tls_wire.go", "tls_keys.go"}},
 	{name: "relation", files: []string{"relation.go"}},
 	{name: "key set", files: []string{"setup.go", "setup_keys.go", "setup_cache.go", "setup_fetch.go"}},
 	{name: "sender", files: []string{"prover.go", "tls_client.go"}},
+}
+
+// The group's files in module, each as its folder takes it. A folder that isn't there yet has none, and a
+// named file that isn't there is an error.
+func (self *mutatedGroup) list(module string) ([]string, error) {
+	if self.files != nil {
+		return self.files, nil
+	}
+	dir := filepath.Join(module, self.dir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	named := map[string]bool{}
+	for _, group := range mutatedGroups {
+		if group.dir == self.dir {
+			for _, name := range group.files {
+				named[name] = true
+			}
+		}
+	}
+	files := []string{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || named[name] || name == switchFileName {
+			continue
+		}
+		// a file of another platform or of the test hooks' build isn't in the test binary
+		if matched, err := build.Default.MatchFile(dir, name); err != nil || !matched {
+			continue
+		}
+		if self.importing != "" {
+			parsed, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.ImportsOnly)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.ContainsFunc(parsed.Imports, func(spec *ast.ImportSpec) bool { return spec.Path.Value == strconv.Quote(self.importing) }) {
+				continue
+			}
+		}
+		files = append(files, name)
+	}
+	return files, nil
+}
+
+// How the report names a file of the group.
+func (self *mutatedGroup) display(name string) string {
+	return path.Join(strings.TrimPrefix(filepath.ToSlash(self.dir), "../"), name)
 }
 
 // One mutation.
@@ -72,7 +155,8 @@ type edit struct {
 
 // A source file being read for mutations.
 type instrumenter struct {
-	group    string
+	group string
+	// The file as the report names it.
 	name     string
 	source   []byte
 	files    *token.FileSet
@@ -129,7 +213,8 @@ func refuses(statements []ast.Stmt) bool {
 	}
 	switch last := result.Results[len(result.Results)-1].(type) {
 	case *ast.Ident:
-		return last.Name == "err" || last.Name == "false" || strings.HasPrefix(last.Name, "err")
+		// an error of the package's own, as ErrRefused is inside its package
+		return last.Name == "err" || last.Name == "false" || strings.HasPrefix(last.Name, "err") || strings.HasPrefix(last.Name, "Err")
 	case *ast.CallExpr:
 		return true
 	case *ast.SelectorExpr:
@@ -227,6 +312,102 @@ func (self *instrumenter) circuitFunction(function *ast.FuncDecl) {
 	})
 }
 
+// Whether a function is F2 circuit code: it takes the Builder the circuits are written against.
+func takesBuilder(function *ast.FuncDecl) bool {
+	for _, field := range function.Type.Params.List {
+		switch builder := field.Type.(type) {
+		case *ast.Ident:
+			// in package f2 itself
+			if builder.Name == "Builder" {
+				return true
+			}
+		case *ast.SelectorExpr:
+			if owner, ok := builder.X.(*ast.Ident); ok && owner.Name == "f2" && builder.Sel.Name == "Builder" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// An F2 circuit: each assertion, each term of a XOR, each public bit and each wire it computes. Its structure
+// is the statement's alone (plan/PROOF-V2.md section 1), so a public bit changed is another circuit, which
+// the prover and the verifier then share: only a test that knows the true circuit's answer notices.
+func (self *instrumenter) f2CircuitFunction(function *ast.FuncDecl) {
+	headers := map[ast.Stmt]bool{}
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.ForStmt:
+			headers[node.Init], headers[node.Post] = true, true
+		case *ast.ExprStmt:
+			if call, ok := node.X.(*ast.CallExpr); ok && isAssertion(calledName(call)) {
+				self.add(kindAssert, node, "if mutantOff(#) { ", " }")
+			}
+		case *ast.CallExpr:
+			switch name := calledName(node); {
+			case (name == "Xor" || name == "XorAll") && 2 <= len(node.Args) && !node.Ellipsis.IsValid():
+				for _, term := range node.Args {
+					self.add(kindTerm, term, "mutantWire(#, ", ")")
+				}
+			case name == "Constant" && len(node.Args) == 1:
+				// Builder.Constant takes a uint64, whatever the argument's own type
+				self.add(kindConstant, node.Args[0], "mutantBit(#, uint64(", "))")
+			}
+		case *ast.AssignStmt:
+			if headers[node] {
+				return true
+			}
+			if len(node.Lhs) == 1 && len(node.Rhs) == 1 && (node.Tok == token.ASSIGN || node.Tok == token.DEFINE) && mayBeWire(node.Rhs[0]) {
+				self.add(kindWire, node.Rhs[0], "mutantWire(#, ", ")")
+			}
+		case *ast.IfStmt:
+			headers[node.Init] = true
+			if refuses(node.Body.List) {
+				self.condition(node.Cond)
+			}
+		}
+		return true
+	})
+}
+
+// Each field of each transcript hash in a function: a call whose first argument is a label of the proof's
+// own. A literal is left as it is, since its type comes from the call.
+func (self *instrumenter) transcripts(function *ast.FuncDecl) {
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) < 2 || call.Ellipsis.IsValid() {
+			return true
+		}
+		label, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || label.Kind != token.STRING || !strings.HasPrefix(label.Value, transcriptLabelPrefix) {
+			return true
+		}
+		for _, field := range call.Args[1:] {
+			if _, literal := field.(*ast.BasicLit); !literal {
+				self.add(kindTranscript, field, "mutantField(#, ", ")")
+			}
+		}
+		return true
+	})
+}
+
+// The calls in a function that return nothing and are statements of their own: an accumulation, a check
+// that panics, an update. Those that only start or end a goroutine's work, or give up, stay.
+func (self *instrumenter) calls(function *ast.FuncDecl) {
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		statement, ok := node.(*ast.ExprStmt)
+		if !ok {
+			return true
+		}
+		call, ok := statement.X.(*ast.CallExpr)
+		if !ok || slices.Contains([]string{"panic", "close", "Wait", "Done", "Add", "Unlock", "Lock", "RUnlock", "RLock", "Go", "Put", "clear", "copy"}, calledName(call)) {
+			return true
+		}
+		self.add(kindCall, statement, "if mutantOff(#) { ", " }")
+		return true
+	})
+}
+
 func (self *instrumenter) checkFunction(function *ast.FuncDecl, state bool) {
 	ast.Inspect(function.Body, func(node ast.Node) bool {
 		switch node := node.(type) {
@@ -304,13 +485,19 @@ func (self *instrumenter) apply() []byte {
 }
 
 // Reads every group's files in module and writes their copies into directory. Returns the mutations and
-// each source's copy, by path, as go build's -overlay takes them.
+// each source's copy, by path, as go build's -overlay takes them, with a switch file in each package.
 func instrument(module string, directory string) ([]*mutant, map[string]string, error) {
 	mutants := []*mutant{}
 	copies := map[string]string{}
+	// the package name of each folder with a mutated file
+	packages := map[string]string{}
 	for _, group := range mutatedGroups {
-		for _, name := range group.files {
-			path := filepath.Join(module, name)
+		names, err := group.list(module)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, name := range names {
+			path := filepath.Join(module, group.dir, name)
 			source, err := os.ReadFile(path)
 			if err != nil {
 				return nil, nil, err
@@ -320,45 +507,82 @@ func instrument(module string, directory string) ([]*mutant, map[string]string, 
 			if err != nil {
 				return nil, nil, err
 			}
-			instrumenter := &instrumenter{group: group.name, name: name, source: source, files: files, mutants: &mutants}
+			packages[group.dir] = parsed.Name.Name
+			instrumenter := &instrumenter{group: group.name, name: group.display(name), source: source, files: files, mutants: &mutants}
 			for _, declaration := range parsed.Decls {
 				function, ok := declaration.(*ast.FuncDecl)
 				if !ok || function.Body == nil || function.Name.Name == "init" {
 					continue
 				}
 				instrumenter.function = function.Name.Name
-				if group.name == "circuit" {
+				switch {
+				case group.name == "circuit":
 					instrumenter.circuitFunction(function)
-				} else {
+				case takesBuilder(function):
+					instrumenter.f2CircuitFunction(function)
+				default:
 					instrumenter.checkFunction(function, name == "edge.go")
+					instrumenter.transcripts(function)
+					if group.calls {
+						instrumenter.calls(function)
+					}
 				}
 			}
-			copied := filepath.Join(directory, name)
+			copied := filepath.Join(directory, copyFolder(group.dir), name)
+			if err := os.MkdirAll(filepath.Dir(copied), 0o755); err != nil {
+				return nil, nil, err
+			}
 			if err := os.WriteFile(copied, instrumenter.apply(), 0o644); err != nil {
 				return nil, nil, err
 			}
 			copies[path] = copied
 		}
 	}
-	runtime := filepath.Join(directory, "mutate_switch.go")
-	if err := os.WriteFile(runtime, []byte(switchSource), 0o644); err != nil {
-		return nil, nil, err
+	_, f2Err := os.Stat(filepath.Join(module, "../zk/f2"))
+	for dir, name := range packages {
+		runtime := filepath.Join(directory, copyFolder(dir), switchFileName)
+		if err := os.WriteFile(runtime, []byte(switchSource(name, f2Err == nil)), 0o644); err != nil {
+			return nil, nil, err
+		}
+		copies[filepath.Join(module, dir, switchFileName)] = runtime
 	}
-	copies[filepath.Join(module, "mutate_switch.go")] = runtime
 	return mutants, copies, nil
 }
 
-// The switch the copies call. It is in the test binary alone, never in the tree. SMTPPROOF_MUTANT names the
-// mutation that is on; SMTPPROOF_REACHED names a file that takes the id of every mutation a run comes to.
-const switchSource = `package smtpproof
+// Where a folder's copies go in the measurement's sources: smtpproof's in the top, another's in a folder of
+// its own path.
+func copyFolder(dir string) string {
+	return strings.ReplaceAll(strings.TrimPrefix(filepath.ToSlash(dir), "../"), "/", "_")
+}
+
+// The switch file each mutated package gets, beside its sources.
+const switchFileName = "mutate_switch.go"
+
+// The switch the copies of a package call. It is in the test binary alone, never in the tree. SMTPPROOF_MUTANT
+// names the mutation that is on; SMTPPROOF_REACHED names a file that takes the id of every mutation a run comes
+// to. A wire taken away is the zero of its kind: gnark's 0, or the F2 wire that is the constant 0 to the prover
+// and the verifier alike.
+func switchSource(name string, withF2 bool) string {
+	imports := []string{`"fmt"`, `"os"`, `"strconv"`, `"sync"`}
+	zeros := []string{}
+	switch {
+	case name == "f2":
+		zeros = append(zeros, "case *Wire:\n\t\t*wire = Wire{}")
+	case withF2:
+		imports = append(imports, strconv.Quote(f2Path))
+		zeros = append(zeros, "case *f2.Wire:\n\t\t*wire = f2.Wire{}")
+	}
+	if name == "smtpproof" {
+		imports = append(imports, `"github.com/consensys/gnark/frontend"`)
+		zeros = append(zeros, "case *frontend.Variable:\n\t\t*wire = 0")
+	}
+	return strings.NewReplacer("PACKAGE", name, "IMPORTS", strings.Join(imports, "\n\t"), "ZEROS", strings.Join(zeros, "\n\t")).Replace(switchTemplate)
+}
+
+const switchTemplate = `package PACKAGE
 
 import (
-	"fmt"
-	"os"
-	"strconv"
-	"sync"
-
-	"github.com/consensys/gnark/frontend"
+	IMPORTS
 )
 
 var mutantSwitch = func() *mutantSwitches {
@@ -394,19 +618,36 @@ func mutantOff(id int) bool {
 	return id != mutantSwitch.on
 }
 
-// 0 in place of a wire while the mutation is on. A value that is no wire stays, and does not count as
-// reached.
+// The zero wire in place of a wire while the mutation is on. A value that is no wire stays, and does not count
+// as reached.
 func mutantWire[T any](id int, value T) T {
 	var zero T
-	wire, ok := any(&zero).(*frontend.Variable)
-	if !ok {
+	switch wire := any(&zero).(type) {
+	ZEROS
+	default:
 		return value
 	}
 	mutantSwitch.reach(id)
 	if id != mutantSwitch.on {
 		return value
 	}
-	*wire = 0
+	return zero
+}
+
+// The other bit while the mutation is on.
+func mutantBit(id int, bit uint64) uint64 {
+	if mutantOff(id) {
+		return bit
+	}
+	return bit ^ 1
+}
+
+// The empty value of a transcript's field while the mutation is on.
+func mutantField[T any](id int, value T) T {
+	if mutantOff(id) {
+		return value
+	}
+	var zero T
 	return zero
 }
 `
