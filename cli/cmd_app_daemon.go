@@ -166,6 +166,12 @@ func (self *urAppDaemon) start(ctx context.Context) (*urAppDaemonAnswer, error) 
 		answer.Result = urAppDaemonOtherVersion
 		return answer, nil
 	}
+	if answers, err := self.cli.awaitDaemonLock(ctx); err != nil || answers {
+		if err != nil {
+			return nil, err
+		}
+		return self.look(ctx)
+	}
 	self.refreshSignIn(ctx)
 	if self.startUnit(ctx) {
 		if answer, err = self.await(ctx); err != nil || answer.Result != urAppDaemonNone {

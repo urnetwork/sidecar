@@ -82,7 +82,7 @@ type EnclaveSettings struct {
 	Tiers *EnclaveTierLimits
 	// The sponsor's settings file, enclaves/<id>.json (enclave_store.go): at most this many bytes. 256 KiB.
 	SettingsFileMaxByteCount int
-	// The versions of the file a read walks back past ones it takes nothing from before it reads as unreadable. 32.
+	// The most versions of the file one read passes over, each a round with evs; the next goes on from there. 256.
 	SettingsReadVersionMaxCount int
 	// Incarnations' provisioning states the file keeps. 16.
 	SettingsIncarnationMaxCount int
@@ -169,7 +169,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		AuthKeyDuration:             15 * time.Minute,
 		Tiers:                       DefaultEnclaveTierLimits(),
 		SettingsFileMaxByteCount:    256 * 1024,
-		SettingsReadVersionMaxCount: 32,
+		SettingsReadVersionMaxCount: 256,
 		SettingsIncarnationMaxCount: 16,
 		SettingsChipIdMaxCount:      64,
 		SettingsReleasedMaxCount:    1024,

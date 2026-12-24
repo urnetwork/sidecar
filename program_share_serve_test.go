@@ -9,6 +9,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -367,7 +368,8 @@ func TestProgramShareServeDirectPath(t *testing.T) {
 	}
 	requireProgramShareHeaders(t, "/<id>", response)
 	for _, want := range []string{"Example", "Reviews the example&#39;s files.", "<dd>2</dd>", "2026-12-16", "example-network",
-		`href="/` + id + `/graph"`, "Sign in with URnetwork", `href="/` + id + `/share.css"`} {
+		`href="/` + id + `/graph"`, "Sign in with URnetwork", `href="/` + id + `/share.css"`,
+		"Members only. The account must belong to <bdi>example-network</bdi>.", testProgramShareSees} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/<id> lacks %q", want)
 		}
@@ -396,7 +398,7 @@ func TestProgramShareServeDirectPath(t *testing.T) {
 	requireProgramShareHeaders(t, "/<id>/graph", response)
 	for _, want := range []string{`id="program-share-graph-data"`, `"name":"entry"`, `"name":"helper"`, `"kind":"launches"`, `"seen":2`,
 		"Declared steps", "Review synthetic records", "Read the files", `href="/` + id + `/program.agentx"`,
-		`href="/` + id + `/program.agentx?download=1"`, `src="/` + id + `/share.js"`} {
+		`href="/` + id + `/program.agentx?download=1"`, `src="/` + id + `/share.js"`, testProgramShareSees} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/<id>/graph lacks %q", want)
 		}
@@ -596,6 +598,88 @@ func TestProgramShareServeTeamModeTakesMembers(t *testing.T) {
 	world.server.pass(t.Context())
 	if len(world.server.Hosts()) != 0 {
 		t.Error("serving under a policy not read")
+	}
+}
+
+// What the edge can tell of a visitor: its connection's address, times and bytes, and the account that a sign-in names.
+// The TLS ends on this device, and a sign-in names the site alone (tls_edge_login.go).
+const testProgramShareSees = "URnetwork carries this site encrypted and never sees this page or the program. " +
+	"It does see your network address, when you connect, how much data passes and which account signs in."
+
+// The public page says that members alone may sign in exactly where the front holds the sign-in to them.
+func TestProgramSharePageSaysWhoMaySignIn(t *testing.T) {
+	archive := testProgramShareServeArchive(t, "")
+	preview, err := readAgentxWorkPreview(bytes.NewReader(archive), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := &programShareServed{id: "share", body: testProgramShareBinding(archive)}
+	for _, test := range []struct {
+		audience protocol.AclAudience
+		network  string
+		want     string
+	}{
+		{audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, network: "studio", want: "Members only. The account must belong to <bdi>studio</bdi>."},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, network: "", want: "Members only. The account must belong to the network that shared this."},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, network: "studio", want: ""},
+	} {
+		var page strings.Builder
+		if err := programSharePageTemplate.ExecuteTemplate(&page, "public", programSharePublicViewOf(share, test.audience, preview, test.network)); err != nil {
+			t.Fatal(err)
+		}
+		if test.want == "" && strings.Contains(page.String(), "Members only") || !strings.Contains(page.String(), test.want) {
+			t.Errorf("%s from %q: %s", test.audience, test.network, page.String())
+		}
+	}
+}
+
+// A shared import is its reference alone. Anyone with the link sees its name; a signed-in visitor sees where it comes
+// from and the commit that their app will check, with no graph, steps or script, and gets the frozen reference.
+func TestProgramShareServeImportShowsItsSource(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	commit := strings.Repeat("b", 40)
+	archive, err := DefaultProgramSettings().ExportImportReference(&ProgramImportReference{
+		Name: "folding", Task: "build", Fields: &protocol.ImportFields{
+			Source: "https://source.example/fixtures.git", Commit: commit, TreeSha256: bytes.Repeat([]byte{0x71}, 32),
+			Formats: []string{"Agent Skills"}, Harness: "codex", Model: "fixture-model", Size: "cpu-2", SetupHosts: []string{"source.example"}, Egress: "default",
+			Env:  []*protocol.ImportEnv{{Name: "DISABLE_TELEMETRY", Value: "1"}, {Name: "DO_NOT_TRACK", Value: "1"}},
+			Repo: "ask", On: []string{"skills/fold"}, IdleStop: 30, BudgetMonth: 20_000_000_000,
+			Licences: []*protocol.ImportLicence{{Path: "skills/fold", Spdx: "MIT"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := world.source.add(world.host, archive, "Folds proteins.", false, 1)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	response, public := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true))
+	if response.StatusCode != http.StatusOK || !strings.Contains(public, "<bdi>folding</bdi>") || !strings.Contains(public, "Folds proteins.") {
+		t.Fatalf("/<id>: %d %s", response.StatusCode, public)
+	}
+	for _, refused := range []string{"<dt>Agents</dt>", "source.example", commit} {
+		if strings.Contains(public, refused) {
+			t.Errorf("/<id> holds %q", refused)
+		}
+	}
+	session := world.memberSession(world.host)
+	response, page := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", session, true))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("/<id>/graph: %d", response.StatusCode)
+	}
+	for _, want := range []string{"<bdi>https://source.example/fixtures.git</bdi>", "<code>" + commit + "</code>", testProgramShareSees,
+		`href="/` + id + `/program.agentx"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("/<id>/graph lacks %q", want)
+		}
+	}
+	for _, refused := range []string{"<script", "program-share-graph", "Declared steps", `href="https://`} {
+		if strings.Contains(page, refused) {
+			t.Errorf("/<id>/graph holds %q", refused)
+		}
+	}
+	if response, body := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/program.agentx", session, true)); response.StatusCode != http.StatusOK || body != string(archive) {
+		t.Errorf("Import: %d, %d bytes", response.StatusCode, len(body))
 	}
 }
 

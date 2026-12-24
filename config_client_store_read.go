@@ -194,7 +194,8 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 	document := &configClientDocument{}
 	var pin *bridge.AuthPin
 	err := readConfigClientFields(wire, []string{
-		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "verified_heads", "auth_features",
+		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "verified_heads", "auth_features", "left_out",
+		"refused_base",
 	}, func(name string) error {
 		var err error
 		switch name {
@@ -216,6 +217,49 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 			})
 		case "auth_features":
 			return readConfigClientScalar(wire, &document.AuthFeatures)
+		case "left_out":
+			return readConfigClientRecords(wire, &document.LeftOut, func(record *ConfigLeftOutRecord) error {
+				return readConfigClientFields(wire, []string{"record", "config_version", "left_out_version", "signer_id", "member_id"}, func(name string) error {
+					switch name {
+					case "record":
+						return readConfigClientScalar(wire, &record.Record)
+					case "config_version":
+						return readConfigClientScalar(wire, &record.ConfigVersion)
+					case "left_out_version":
+						return readConfigClientScalar(wire, &record.LeftOutVersion)
+					case "signer_id":
+						return readConfigClientScalar(wire, &record.SignerId)
+					case "member_id":
+						return readConfigClientScalar(wire, &record.MemberId)
+					default:
+						return wire.SkipValue()
+					}
+				})
+			})
+		case "refused_base":
+			if absent, err := wire.ReadNull(); err != nil || absent {
+				document.RefusedBase = nil
+				return err
+			}
+			if document.RefusedBase == nil {
+				document.RefusedBase = &configRefusedBase{}
+			}
+			refused := document.RefusedBase
+			return readConfigClientFields(wire, []string{"n", "chain", "signer_id", "reason"}, func(name string) error {
+				switch name {
+				case "n":
+					return readConfigClientScalar(wire, &refused.N)
+				case "chain":
+					refused.Chain, err = wire.ReadBytes(sha256.Size)
+				case "signer_id":
+					return readConfigClientScalar(wire, &refused.SignerId)
+				case "reason":
+					refused.Reason, err = wire.ReadBytes(configRefusedReasonMaxByteCount)
+				default:
+					return wire.SkipValue()
+				}
+				return err
+			})
 		default:
 			return wire.SkipValue()
 		}

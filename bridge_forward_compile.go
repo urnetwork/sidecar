@@ -271,7 +271,9 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if err != nil {
 		self.markCompileOutcome()
 		var runError *ConfigRunError
-		if errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigEntryMalformed) || errors.Is(err, ErrConfigRowsUnavailable) || errors.As(err, &runError) {
+		if forwarderRefusedBase(err) {
+			// the stored log is api's own and stays: api would serve the same base again, perhaps with nothing before it
+		} else if errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigEntryMalformed) || errors.Is(err, ErrConfigRowsUnavailable) || errors.As(err, &runError) {
 			// what the store holds is no log this network's rule table accepts: it starts again from api's retention
 			// point, and the posture keeps what it has verified
 			if resetErr := self.records.resetLog(); resetErr == nil {
@@ -566,6 +568,10 @@ func (self *Forwarder) judge(settings *ConfigLogSettings, signedGenesis []byte, 
 				err = fork
 			}
 		}
+		if forwarderRefusedBase(err) {
+			// a start at the refused base would believe what this reader just refused
+			return nil, nil, err
+		}
 		if err != nil {
 			// a store whose previous base does not restore is judged from its newest, as a new device judges it
 			self.log.Warningf("[forward]%s the log did not restore at its previous base, so the compile judges from its newest: %v", self.args.NetworkId, err)
@@ -600,6 +606,12 @@ func (self *Forwarder) judge(settings *ConfigLogSettings, signedGenesis []byte, 
 		return nil, nil, err
 	}
 	return log, anchor, nil
+}
+
+// Whether err is the log's refusal of a base, not another log.
+func forwarderRefusedBase(err error) bool {
+	fork := &ConfigForkError{}
+	return errors.As(err, &fork) && fork.RefusedBase
 }
 
 // Step 3: the head the base names, from the store or its reader, held to the base (the file's comment), and kept. A

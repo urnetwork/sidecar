@@ -413,7 +413,7 @@ func TestPromptYieldsChannelPresence(t *testing.T) {
 		t.Error("a prompt with no authenticator set")
 	}
 	daemon.SetPresenceProvider(world.provider)
-	err := approverWorld.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, daemon.PresencePrompt(world.sidecar))
+	err := approverWorld.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, daemon.PresencePrompt(world.sidecar))
 	if err != nil {
 		t.Fatal(err)
 	}

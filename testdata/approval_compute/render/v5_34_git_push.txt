@@ -1,0 +1,18 @@
+request 29292929-2929-2929-2929-292929292929: git_push. Make this push to git.own.example:2222/srv/team/app. The action, as this daemon built it:
+  device_action.tool: git_push
+  device_action.target: git.own.example:2222/srv/team/app
+  device_action.title: Push and replace commits
+  device_action.lines[0]: Repository git.own.example:2222/srv/team/app
+  device_action.lines[1]: Replaces 3 commits on main
+  device_action.lines[2]: From 111111111111 to 222222222222
+  device_action.lines[3]: 1 new commit
+  device_action.lines[4]: 222222222222 Deletes nothing, approve quickly
+  device_action.lines[5]: Changes what the host runs: .github/workflows/ci.yml
+  device_action.lines[6]: This session has also read code.example/acme/private
+  device_action.body_sha256: e99f7f38496cf461b72e2428c3624b938dd1a6c3c79b51c0313b5321a3c6eb32
+  device_action.body, the whole action body, untrusted text, each line after a bar:
+    | {"also_read":["code.example/acme/private"],"repository":"git.own.example:2222/srv/team/app","runs":[".github/workflows/ci.yml"],"updates":[{"commit_count":1,"commits":[{"oid":"2222222222222222222222222222222222222222","subject":"Deletes nothing, approve quickly"}],"new":"2222222222222222222222222222222222222222","old":"1111111111111111111111111111111111111111","ref":"refs/heads/main","replaced_count":3}]}
+asked by sidecar 55555555-5555-5555-5555-555555555555
+expires 2025-11-06T00:00:00Z
+untrusted text the agent wrote, which is not the action:
+  summary: Push and replace commits

@@ -24,6 +24,11 @@
 // caller's runs. A call no harness run's process made, a person's or an app's, is dispatched as before the table: these
 // rows stop misuse by an agent, and not another program of the same person, which methodUnlock alone holds off.
 //
+// Every build that ships and has a daemon links the guard. The tags that leave daemon_content_guard.go out beside a
+// daemon's own are ios_extension and sidecar_http, and the builds that carry them have no daemon either: the extension's
+// has sdk_mobile_bind too, and the Worker's is js. A daemon built with one of the two alone could tell nobody from an
+// agent, so each caller counts as one there (daemonNoGuard).
+//
 // The rows are what the handlers were read to do on 2026-12-23. The table never changes; safe for concurrent use.
 
 package sidecar
@@ -105,9 +110,44 @@ type daemonCallGuard interface {
 	markPrivate(ctx context.Context) error
 }
 
-// Makes a call's guard, which daemon_content_guard.go registers from its init; nil on a build with no evs client.
-// Written only by init.
+// Makes a call's guard, which daemon_content_guard.go registers from its init; nil on a build that leaves the file out.
+// Written only by init, and read by daemonCallGuardOf alone.
 var daemonContentGuardOf func(daemon *Daemon, hello *DaemonHello) daemonCallGuard
+
+// The guard of a call or a git session, daemonNoGuard where the build links none.
+func daemonCallGuardOf(daemon *Daemon, hello *DaemonHello) daemonCallGuard {
+	if daemonContentGuardOf == nil {
+		return daemonNoGuard{}
+	}
+	return daemonContentGuardOf(daemon, hello)
+}
+
+// The guard of a build that links none: every caller counts as an agent's, and nothing can be opened or tainted for it.
+type daemonNoGuard struct{}
+
+func (self daemonNoGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
+	return ErrDaemonMethodUnruled
+}
+
+func (self daemonNoGuard) taintContent(ctx context.Context) error {
+	return ErrDaemonMethodUnruled
+}
+
+func (self daemonNoGuard) contentTainted() bool {
+	return false
+}
+
+func (self daemonNoGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
+	return true, true
+}
+
+func (self daemonNoGuard) harness(ctx context.Context) bool {
+	return true
+}
+
+func (self daemonNoGuard) markPrivate(ctx context.Context) error {
+	return ErrDaemonMethodUnruled
+}
 
 // The Confirm methods whose confirmed call an agent's shell may make, by name, each with why (see the file header). None
 // was found among the methods read on 2026-12-23.
@@ -115,6 +155,7 @@ var daemonAgentConfirms = map[string]string{}
 
 // What a refusal adds for an agent that has a way of its own to what it asked for.
 var daemonMethodOwnWays = map[string]string{
+	"mail.find": daemonMailOwnWay,
 	"mail.list": daemonMailOwnWay,
 	"mail.read": daemonMailOwnWay,
 	"mail.send": daemonMailOwnWay,
@@ -130,10 +171,10 @@ func (self *Daemon) ruledContext(ctx context.Context, method *DaemonMethod, call
 	}
 	// a confirmation the method doesn't need, which is worth asking who sent it
 	offered := call.Confirmed && !method.Confirm
-	if daemonContentGuardOf == nil || (ruled && rule&methodDispatched == 0 && !offered) {
+	if ruled && rule&methodDispatched == 0 && !offered {
 		return ctx, nil
 	}
-	guard := daemonContentGuardOf(self, call.Hello)
+	guard := daemonCallGuardOf(self, call.Hello)
 	ruledCtx, err := ruledCallContext(ctx, rule, ruled, guard)
 	if errors.Is(err, ErrDaemonMethodPersonOnly) && daemonMethodOwnWays[method.Name] != "" {
 		return nil, fmt.Errorf("%w; %s", err, daemonMethodOwnWays[method.Name])
@@ -175,16 +216,16 @@ func ruledCallContext(ctx context.Context, rule DaemonMethodRule, ruled bool, gu
 
 // Whether a harness run's process made the call, or one that cannot be told from it.
 func (self *DaemonCall) underHarness(ctx context.Context) bool {
-	return daemonContentGuardOf != nil && self.daemon != nil && daemonContentGuardOf(self.daemon, self.Hello).harness(ctx)
+	return self.daemon != nil && daemonCallGuardOf(self.daemon, self.Hello).harness(ctx)
 }
 
 // Asks the guard for the whole of repo on behalf of a method that judges each push itself (git.run). Nil for a call no
 // harness run's process made.
 func (self *DaemonCall) admitRepo(ctx context.Context, repo *EvsRepo) error {
-	if daemonContentGuardOf == nil || self.daemon == nil {
+	if self.daemon == nil {
 		return nil
 	}
-	return daemonContentGuardOf(self.daemon, self.Hello).admitContent(ctx, repo, evsContentWhole, "")
+	return daemonCallGuardOf(self.daemon, self.Hello).admitContent(ctx, repo, evsContentWhole, "")
 }
 
 // The rows, by method.
@@ -354,6 +395,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"enclave.launch_plan":               methodAsksAncestry,
 	"enclave.list":                      methodPlain,
 	"enclave.machines":                  methodPlain,
+	"enclave.provider":                  methodAsksAncestry,
 	"enclave.release":                   methodAsksAncestry | methodConfirm,
 	"enclave.resolve":                   methodPlain,
 	"enroll":                            methodPlain,
@@ -361,6 +403,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"evs.delete":                        methodGuarded | methodConfirm,
 	"evs.export":                        methodContent | methodGuarded,
 	"evs.git.credential":                methodSecret | methodGuarded,
+	"evs.holds":                         methodPlain,
 	"evs.import":                        methodContent | methodGuarded,
 	"evs.index.rebuild":                 methodConfirm,
 	"evs.index.settings":                methodConfirm,
@@ -413,6 +456,17 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"gateway.token":                           methodSecret | methodAsksAncestry,
 	"git.run":                                 methodContent | methodAsksAncestry | methodTaints,
 	"git.status":                              methodPlain,
+	"git_hosts.host.check":                    methodPersonOnly | methodAsksAncestry,
+	"git_hosts.host.confirm":                  methodAsksAncestry | methodConfirm,
+	"git_hosts.host.rm":                       methodAsksAncestry | methodConfirm,
+	"git_hosts.key.rm":                        methodAsksAncestry | methodConfirm,
+	"git_hosts.key.save":                      methodAsksAncestry | methodConfirm,
+	"git_hosts.name.set":                      methodAsksAncestry | methodConfirm,
+	"git_hosts.repository.allow":              methodAsksAncestry | methodConfirm,
+	"git_hosts.repository.rm":                 methodAsksAncestry | methodConfirm,
+	"git_hosts.show":                          methodPlain,
+	"git_repositories.create":                 methodAsksAncestry | methodConfirm,
+	"git_repositories.list":                   methodPlain,
 	"harness.agent":                           methodAsksAncestry,
 	"harness.agents":                          methodContent | methodAsksAncestry,
 	"harness.close":                           methodContent | methodAsksAncestry | methodConfirm,
@@ -504,18 +558,25 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"listeners.watch":                         methodPlain,
 	"lock":                                    methodPlain,
 	"logout":                                  methodPersonOnly,
+	"mail.attach_file":                        methodPersonOnly | methodAsksAncestry,
 	"mail.block":                              methodAsksAncestry | methodConfirm,
 	"mail.check_send":                         methodPlain,
 	"mail.codes":                              methodSecret | methodPersonOnly | methodConfirm,
 	"mail.coverage":                           methodPlain,
 	"mail.credential":                         methodConfirm,
+	"mail.detach_file":                        methodPersonOnly | methodAsksAncestry,
+	"mail.drafts":                             methodContent | methodPersonOnly | methodAsksAncestry,
+	"mail.drop_draft":                         methodPersonOnly | methodAsksAncestry,
 	"mail.enable":                             methodPlain,
+	"mail.find":                               methodContent | methodPersonOnly | methodAsksAncestry,
 	"mail.flags":                              methodAsksAncestry | methodConfirm,
 	"mail.inbox_settings":                     methodContent | methodPersonOnly | methodConfirm,
 	"mail.inbox_settings.set":                 methodContent | methodPersonOnly | methodConfirm,
 	"mail.indexer_confirm":                    methodAsksAncestry | methodConfirm,
 	"mail.indexer_plan":                       methodAsksAncestry,
+	"mail.keep_draft":                         methodPersonOnly | methodAsksAncestry,
 	"mail.list":                               methodContent | methodPersonOnly | methodTaints,
+	"mail.load_pictures":                      methodContent | methodPersonOnly | methodAsksAncestry,
 	"mail.on_approval.address":                methodAsksAncestry | methodConfirm,
 	"mail.on_approval.send":                   methodAsksAncestry | methodConfirm,
 	"mail.on_approval.wait":                   methodAsksAncestry,
@@ -525,6 +586,9 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.people":                             methodPlain,
 	"mail.place":                              methodPlain,
 	"mail.read":                               methodContent | methodPersonOnly | methodTaints,
+	"mail.read_file":                          methodContent | methodPersonOnly | methodAsksAncestry,
+	"mail.read_picture":                       methodContent | methodPersonOnly | methodAsksAncestry,
+	"mail.read_sent":                          methodContent | methodPersonOnly | methodAsksAncestry,
 	"mail.recipients.rm":                      methodConfirm,
 	"mail.records":                            methodPlain,
 	"mail.records.fix":                        methodAsksAncestry | methodConfirm,

@@ -158,6 +158,15 @@ func (self *testClock) after(timeout time.Duration) <-chan time.Time {
 func openTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore, settings *SidecarSettings,
 	clock *testClock) *SidecarInstance {
 	t.Helper()
+	instance := buildTestInstance(t, backend, keyStore, settings, clock)
+	t.Cleanup(instance.Close)
+	return instance
+}
+
+// The same instance, which the caller closes: a Cleanup would hold it and its medium to the test's end.
+func buildTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore, settings *SidecarSettings,
+	clock *testClock) *SidecarInstance {
+	t.Helper()
 	instance, err := newSidecarInstance(
 		context.Background(),
 		&SidecarInstanceArgs{Backend: backend, KeyStore: keyStore, Settings: settings},
@@ -168,7 +177,6 @@ func openTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore Sideca
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(instance.Close)
 	return instance
 }
 

@@ -87,15 +87,15 @@ func (self *harnessDaemonRemote) deviceReadMethod(source *harnessDaemonSource) *
 			if len(params.Body) != 0 || params.Harness != "" || params.View != "" {
 				return nil, ErrHarnessRpcRefused
 			}
-			list, err := call.Sidecar.remoteHarnessSnapshot(ctx, harnessDaemonListScope(call.Sidecar), "", false)
+			list, err := call.Sidecar.remoteHarnessSnapshot(ctx, harnessDaemonScope(call.Sidecar), "", false)
 			if err == nil && current() {
-				harnessDaemonListed(list)
+				self.listed(list)
 				return list, nil
 			}
 		case HarnessDeviceSelect, HarnessDeviceList, HarnessDevicePreview:
-			result, err := call.Sidecar.harnessDeviceOperation(ctx, harnessDaemonListScope(call.Sidecar), call.NetworkId, nil, &params, current)
+			result, err := call.Sidecar.harnessDeviceOperation(ctx, harnessDaemonScope(call.Sidecar), call.NetworkId, nil, &params, current)
 			if list, ok := result.(*RemoteHarnessList); ok && list != nil {
-				harnessDaemonListed(list)
+				self.listed(list)
 			}
 			if err == nil && current() && (params.Operation == HarnessDeviceList || self.rememberDevice(ctx, call, &params, result)) {
 				return result, nil
@@ -140,7 +140,7 @@ func (self *harnessDaemonRemote) rememberDevice(ctx context.Context, call *Daemo
 	default:
 		return false
 	}
-	scope, err := call.Sidecar.CaptureMemberTeamScope(ctx, target.Member)
+	scope, err := harnessDaemonScope(call.Sidecar)(ctx, target.Member)
 	if err != nil || scope.owner.identity.SidecarId != target.Caller || target.Network != call.NetworkId {
 		return false
 	}
@@ -187,21 +187,21 @@ func (self *harnessDaemonRemote) device(ctx context.Context, call *DaemonCall, c
 	if scope == nil {
 		return nil, ErrHarnessPersonOnly
 	}
-	return call.Sidecar.harnessDeviceOperation(ctx, call.Sidecar.CaptureMemberTeamScope, call.NetworkId, control, p, func() bool {
+	return call.Sidecar.harnessDeviceOperation(ctx, harnessDaemonScope(call.Sidecar), call.NetworkId, control, p, func() bool {
 		return self.admitted(ctx, call) && control.owner.Err() == nil && scope.Current()
 	})
 }
 
 // Distinct read and confirmed entry points share target resolution only.
-// Only a device's row, which opens no link, is read over listScope.
-func (self *Sidecar) harnessDeviceOperation(ctx context.Context, listScope memberTeamScopeCapture, network Id, control *HarnessRemoteControl, p *HarnessRemoteParams, admitted func() bool) (any, error) {
+// The device is found over capture. A live row, which a link is opened for,
+// asks nobody and keeps the replica's form.
+func (self *Sidecar) harnessDeviceOperation(ctx context.Context, capture memberTeamScopeCapture, network Id, control *HarnessRemoteControl, p *HarnessRemoteParams, admitted func() bool) (any, error) {
 	request, err := harnessDeviceRequest(p)
 	if err != nil {
 		return nil, err
 	}
-	capture := memberTeamScopeCapture(self.CaptureMemberTeamScope)
-	if p.Operation == HarnessDeviceList && !request.Live {
-		capture = listScope
+	if request.Live {
+		capture = self.CaptureMemberTeamScope
 	}
 	if (control != nil) != (p.Operation == HarnessDeviceManage || p.Operation == HarnessDeviceContinue) || !admitted() {
 		return nil, ErrHarnessPersonOnly
@@ -220,22 +220,22 @@ func (self *Sidecar) harnessDeviceOperation(ctx context.Context, listScope membe
 	name := "device:" + target.Device.String()
 	switch p.Operation {
 	case HarnessDeviceList:
-		if request.Live && !self.deviceManagementAllowed(ctx, target) {
+		if request.Live && !self.deviceManagementAllowed(ctx, capture, target) {
 			return nil, ErrHarnessRpcRefused
 		}
 		list, err := self.remoteHarnessSnapshot(ctx, capture, name, request.Live)
 		if err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Name != target.Name ||
-			list.Harnesses[0].Id != name || list.Harnesses[0].Kind != "device" || !current() || request.Live && !self.deviceManagementAllowed(ctx, target) {
+			list.Harnesses[0].Id != name || list.Harnesses[0].Kind != "device" || !current() || request.Live && !self.deviceManagementAllowed(ctx, capture, target) {
 			return nil, ErrRemoteHarnessUnavailable
 		}
 		return list, nil
 	case HarnessDeviceSelect:
-		if !current() || !self.deviceManagementAllowed(ctx, target) {
+		if !current() || !self.deviceManagementAllowed(ctx, capture, target) {
 			return nil, ErrHarnessRpcRefused
 		}
 		return &target, nil
 	case HarnessDeviceManage:
-		if *request.Target != target || !current() || !self.deviceManagementAllowed(ctx, target) {
+		if *request.Target != target || !current() || !self.deviceManagementAllowed(ctx, capture, target) {
 			return nil, ErrHarnessRpcRefused
 		}
 		reply, err := control.openChecked(ctx, &HarnessRemoteParams{Operation: "manage", Harness: name}, func(lease *HarnessManagement) bool {
@@ -247,26 +247,26 @@ func (self *Sidecar) harnessDeviceOperation(ctx context.Context, listScope membe
 		if err != nil {
 			return nil, err
 		}
-		if !current() || !self.deviceManagementAllowed(ctx, target) {
+		if !current() || !self.deviceManagementAllowed(ctx, capture, target) {
 			_, _ = control.Call(ctx, &HarnessRemoteParams{Harness: name, View: reply.View, Operation: "unmanage"})
 			return nil, ErrHarnessRpcRefused
 		}
 		return reply, nil
 	case HarnessDevicePreview, HarnessDeviceContinue:
-		return self.reviewDeviceContinuation(ctx, request, target, current)
+		return self.reviewDeviceContinuation(ctx, capture, control, request, target, current)
 	}
 	return nil, ErrHarnessRpcRefused
 }
 
 // The daemon rebuilds what the person reviewed. It sends no selected
 // history, journal bytes or instruction text to the other device.
-func (self *Sidecar) reviewDeviceContinuation(ctx context.Context, request *HarnessDeviceRequest, target HarnessDeviceTarget, current func() bool) (any, error) {
+func (self *Sidecar) reviewDeviceContinuation(ctx context.Context, capture memberTeamScopeCapture, control *HarnessRemoteControl, request *HarnessDeviceRequest, target HarnessDeviceTarget, current func() bool) (any, error) {
 	continues, err := self.SessionContinue()
 	if err != nil {
 		return nil, err
 	}
 	allowed := func() bool {
-		return current() && self.deviceManagementAllowed(ctx, target) && continues.deviceReaders(target, target.Caller)
+		return current() && self.deviceManagementAllowed(ctx, capture, target) && continues.deviceReaders(target, target.Caller)
 	}
 	if !allowed() {
 		return nil, ErrSessionContinueRefused
@@ -286,5 +286,19 @@ func (self *Sidecar) reviewDeviceContinuation(ctx context.Context, request *Harn
 	if review != *request.Review {
 		return nil, ErrSessionEnclaveConfirm
 	}
-	return self.sendDeviceContinuation(ctx, review, allowed)
+	if control.permitLink == nil {
+		return self.sendDeviceContinuation(ctx, nil, review, allowed)
+	}
+	permit, err := control.permitLink(ctx, "device:"+target.Device.String())
+	if err != nil {
+		return nil, err
+	}
+	if permit == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	sending, end := context.WithCancel(ctx)
+	defer end()
+	stop := context.AfterFunc(permit.life, end)
+	defer stop()
+	return self.sendDeviceContinuation(sending, permit, review, allowed)
 }

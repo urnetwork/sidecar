@@ -11,17 +11,18 @@
 //	         and its plaintext's length and content_sha256 from its sealed fields. The settings, the one versioned
 //	         file, carry no content_sha256, so its content is read and hashed, which is what Read holds it to; a
 //	         settings version whose key a committed ERASE destroyed (ErrEvsErased) is listed with no hash, by the
-//	         version a write replacing it names, and History passes over it
+//	         version a write replacing it names, and Settings passes over it. Settings a push removed are named apart,
+//	         read with the first files, since the versions below a removal count still where no admin signed it
 //	         EvsRepo reads a directory or a file at the ref's head, or at a version of the path itself, never at an
 //	         older ref version, so a listing asked at a ref version is the head's, and where the head is no longer
 //	         that version, or moves while the walk reads, the index moved under its reader: errIndexCollected, on
 //	         which a builder reruns from its read, and errEvsIndexMoved, on which a hooked push is planned again,
 //	         never a state other than the one asked for under its name
-//	History  a path's versions at the head, newest first, those a push after the ref version asked for wrote left
-//	         out, each read and hashed the same way; one evs no longer keeps, collected, or whose key a committed
-//	         ERASE destroyed, which reads as erased (evs_read_erased.go), left out too, so the settings that count are
-//	         the newest an admin signed that still reads, and a write over an erased version plans a checkpoint
-//	         (evs_plan_erased.go)
+//	Settings the newest settings an admin signed that still read, however much others wrote over them
+//	         (evs_index_settings_walk.go), those a push after the ref version asked for wrote left out, read and
+//	         hashed the same way; one evs no longer keeps, collected, or whose key a committed ERASE destroyed, which
+//	         reads as erased (evs_read_erased.go), left out too, and a write over an erased version plans a
+//	         checkpoint (evs_plan_erased.go)
 //	Read     one version's plaintext, reconstructed and verified by evs's reader, then held to its content_sha256
 //	         where the version carries one; a replaced versionless version answers errIndexCollected. A version the
 //	         eraser's Retained names from History carries none, and is held to what evs's reader held it to, its
@@ -31,8 +32,8 @@
 //	         file (indexPathCap; D-EVS-48), before it is read past it: a file whose sealed size passes the cap is read
 //	         not at all, the settings' listed with no hash, and one whose size the read does not know first is read
 //	         no further than the cap. Past it a read answers errIndexPastCap, which every reader takes as the format's
-//	         refusal of a file past its cap, dropping it and raising index_malformed; History lists such a settings
-//	         version with no hash and a size past the cap, which Read refuses unread (owner decision 815)
+//	         refusal of a file past its cap, dropping it and raising index_malformed; Settings gives such a version
+//	         with no hash and a size past the cap, which Read refuses unread (owner decision 815)
 //	Commit   one push of index files and removals through EvsRepo's sender, each write the index's reserved
 //	         writer's (versioning 2, staged under 16 KiB; the settings versioning 0) held to the version its builder
 //	         read (IfVersion, so 5g's path CAS spans the build to the commit), naming the push's index_epoch, its
@@ -166,24 +167,33 @@ func (self *indexEvsStore) List(ctx context.Context, refVersion uint64) (*indexL
 		}
 	}
 	indexListing := &indexListing{}
-	batchCount := DefaultEvsFormatSettings().ReadMaxPathCount
+	batchCount := DefaultEvsFormatSettings().ReadMaxPathCount - 2
 	for start := 0; start < len(filePaths) || indexListing.head == nil; start += batchCount {
 		batch := filePaths[start:min(len(filePaths), start+batchCount)]
 		if len(batch) == 0 {
 			// the head alone, for an index with no file
 			batch = []string{self.rootDirectory()}
 		}
-		files, head, err := self.fileVersions(ctx, refId, batch)
+		if start == 0 {
+			// settings that don't stand, asked for with the first files: a removal says there were some
+			for _, rootNumber := range []uint32{indexRootNumber, indexMailRootNumber} {
+				if path := indexNewPaths(self.companion, rootNumber).settings(); !slices.Contains(filePaths, path) {
+					batch = append(slices.Clip(batch), path)
+				}
+			}
+		}
+		listed, err := self.fileVersions(ctx, refId, batch)
 		if err != nil {
 			return nil, err
 		}
-		if err := held(head.version); err != nil {
+		if err := held(listed.head.version); err != nil {
 			return nil, err
 		}
 		if indexListing.head == nil {
-			indexListing.head = head
+			indexListing.head = listed.head
 		}
-		indexListing.files = append(indexListing.files, files...)
+		indexListing.files = append(indexListing.files, listed.files...)
+		indexListing.removedSettings = append(indexListing.removedSettings, listed.removedSettings...)
 		if len(filePaths) <= start+batchCount {
 			break
 		}
@@ -192,29 +202,32 @@ func (self *indexEvsStore) List(ctx context.Context, refVersion uint64) (*indexL
 }
 
 // The entry versions of paths at the head, each with its sealed fields' length and content_sha256, and the head the
-// read verified. A path that does not stand, a directory among them, is left out.
-func (self *indexEvsStore) fileVersions(ctx context.Context, refId Id, paths []string) ([]*indexFileVersion, *indexRefHead, error) {
+// read verified. A path that does not stand, a directory among them, is left out, removed settings named apart.
+func (self *indexEvsStore) fileVersions(ctx context.Context, refId Id, paths []string) (*indexListing, error) {
 	result, err := self.repo.read(ctx, refId, paths, 0, false)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer result.objects.close()
 	if err := self.repo.client.preDecrypt(ctx, self.repo.repoId, refId, nil); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	files := []*indexFileVersion{}
+	listing := &indexListing{head: indexHeadOfEvs(result.head)}
 	for index, verified := range result.replies {
 		if verified.Entry == nil || verified.Removal != nil || verified.Absent ||
 			verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+			if parsed, ok := indexParsePath(paths[index], self.companion); ok && parsed.kind == indexPathSettings && verified.Removal != nil {
+				listing.removedSettings = append(listing.removedSettings, paths[index])
+			}
 			continue
 		}
 		file, err := self.fileVersion(ctx, result, paths[index], verified)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		files = append(files, file)
+		listing.files = append(listing.files, file)
 	}
-	return files, indexHeadOfEvs(result.head), nil
+	return listing, nil
 }
 
 // One verified entry version as the index reads it.
@@ -314,50 +327,38 @@ func (self *indexEvsStore) readVerified(ctx context.Context, refId Id, path stri
 	return buffer.content, nil
 }
 
-// See indexRefStore, and the file header's History row.
-func (self *indexEvsStore) History(ctx context.Context, path string, refVersion uint64) ([]*indexFileVersion, error) {
-	refId, err := self.refId(ctx)
-	if err != nil {
-		return nil, err
-	}
-	history, err := self.repo.History(ctx, &EvsReadArgs{RefId: &refId, Path: path})
-	if err != nil {
-		return nil, err
-	}
-	files := []*indexFileVersion{}
-	for _, version := range history.Versions {
-		if version.Removed || version.State != "" && version.State != "kept" {
-			continue
-		}
-		if 0 < refVersion && refVersion < version.CommitVersion {
-			// written after the version asked for
-			continue
-		}
-		maxByteCount := self.pathCap(path)
-		plaintext, err := self.readVerified(ctx, refId, path, version.Version, maxByteCount)
-		if errors.Is(err, errIndexCollected) || errors.Is(err, ErrEvsErased) {
-			// no version the ref still keeps, or one whose key a committed ERASE destroyed (the file header's History
-			// row)
-			continue
-		}
-		if errors.Is(err, errIndexPastCap) {
-			// past its path's cap, read no further: no hash, and a size past the cap, which Read refuses unread (the
-			// file header's caps row)
-			files = append(files, &indexFileVersion{
-				path: path, version: version.Version, commitVersion: version.CommitVersion, byteCount: maxByteCount + 1,
-				signerSidecarId: version.SignerSidecarId, signedTimeMs: version.Time.UnixMilli(),
-			})
-			continue
-		}
+// An admin's settings version as the index reads it: its content read and hashed, or, where this store reads metadata
+// alone, what its sealed fields say (the file header's Settings row).
+func (self *indexEvsStore) settingsFile(ctx context.Context, refId Id, path string, version *EvsHistoryVersion) (*indexFileVersion, error) {
+	if self.searchMetadata {
+		result, err := self.repo.read(ctx, refId, []string{path}, version.Version, false)
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, &indexFileVersion{
-			path: path, version: version.Version, commitVersion: version.CommitVersion, contentSha256: sha256.Sum256(plaintext),
-			byteCount: len(plaintext), signerSidecarId: version.SignerSidecarId, signedTimeMs: version.Time.UnixMilli(),
-		})
+		defer result.objects.close()
+		verified := result.replies[0]
+		if verified.Entry == nil || verified.Entry.Version != version.Version || verified.CommitVersion != version.CommitVersion {
+			return nil, errIndexCollected
+		}
+		return self.fileVersion(ctx, result, path, verified)
 	}
-	return files, nil
+	file := &indexFileVersion{
+		path: path, version: version.Version, commitVersion: version.CommitVersion,
+		signerSidecarId: version.SignerSidecarId, signedTimeMs: version.Time.UnixMilli(),
+	}
+	maxByteCount := self.pathCap(path)
+	plaintext, err := self.readVerified(ctx, refId, path, version.Version, maxByteCount)
+	if errors.Is(err, errIndexPastCap) {
+		// past its path's cap, read no further: no hash, and a size past the cap, which Read refuses unread (the file
+		// header's caps row)
+		file.byteCount = maxByteCount + 1
+		return file, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	file.contentSha256, file.byteCount = sha256.Sum256(plaintext), len(plaintext)
+	return file, nil
 }
 
 // See indexRefStore. A version Retained named carries no hash: its history gives none, and evs's reader has held the

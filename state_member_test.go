@@ -65,7 +65,8 @@ func TestSidecarStateMember(t *testing.T) {
 		{name: "a key store that fails", byJwt: testMemberClientJwt(networkId, userId, nil), asks: networkId, store: &failed, err: ErrSidecarStoreFailed},
 		{name: "a lost key store", byJwt: testMemberClientJwt(networkId, userId, nil), asks: networkId, loses: true, err: ErrSidecarKeystoreLost},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			backend, keyStore := newMemberTestState(t, networkId, c.byJwt)
 			if c.loses {
 				keyStore.lose()
@@ -74,11 +75,12 @@ func TestSidecarStateMember(t *testing.T) {
 				keyStore.answer(*c.store)
 			}
 			requireStateMember(t, backend, keyStore, c.asks, c.want, c.err)
-		})
+		}()
 	}
-	t.Run("an empty directory", func(t *testing.T) {
+	t.Log("an empty directory")
+	func() {
 		requireStateMember(t, NewSidecarMemoryBackend(), newFakeKeyStore(), networkId, Id{}, ErrSidecarStoreAbsent)
-	})
+	}()
 }
 
 func requireStateMember(t *testing.T, backend SidecarStoreBackend, keyStore *fakeKeyStore, networkId Id, want Id, wantErr error) {
@@ -151,7 +153,8 @@ func TestUnlockWithRecoveryCodeOpensForItsOwnMemberAlone(t *testing.T) {
 		{name: "a sign-in that names nobody", byJwt: token, instance: shared, want: ErrSidecarRecoveryUnlockUnavailable},
 		{name: "a state that names nobody", instance: shared, memberId: memberId, want: ErrRecoveryCopyKey},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			backend, keyStore := newMemberTestState(t, testNetworkId, c.byJwt)
 			keyStore.lose()
 			before := backendSnapshot(t, backend)
@@ -183,9 +186,10 @@ func TestUnlockWithRecoveryCodeOpensForItsOwnMemberAlone(t *testing.T) {
 					t.Fatalf("the member's own try afterwards: %v", err)
 				}
 			}
-		})
+		}()
 	}
-	t.Run("another member at their own state", func(t *testing.T) {
+	t.Log("another member at their own state")
+	func() {
 		backend, keyStore := newMemberTestState(t, testNetworkId, testMemberClientJwt(testNetworkId, NewId(), &otherId))
 		keyStore.lose()
 		before := backendSnapshot(t, backend)
@@ -195,5 +199,5 @@ func TestUnlockWithRecoveryCodeOpensForItsOwnMemberAlone(t *testing.T) {
 			t.Fatalf("got %v, want %v", err, ErrRecoveryCopyKey)
 		}
 		requireSameBackend(t, before, backend)
-	})
+	}()
 }

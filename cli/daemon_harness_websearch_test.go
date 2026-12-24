@@ -230,6 +230,8 @@ type harnessSearchToolNetwork interface {
 	mcp.McpSafetyNetwork
 	mcp.McpAgentNetwork
 	SessionServedHashes() (*sidecar.SessionServedHashes, error)
+	// The network's own floor: without it the catalog reads none it can check, and refuses every call.
+	McpModelFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error)
 }
 
 type harnessSearchNetwork struct {

@@ -86,15 +86,11 @@ func TestDaemonPeerThatEndedAtOnceIsNobody(t *testing.T) {
 func TestDaemonDispatchKeepsTheCallersProcess(t *testing.T) {
 	withoutTestDaemonRules(t)
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
-	started := startTestDaemon(t, nil)
-	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.person", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+	daemon := newDaemonOn(t.Context(), &DaemonSettings{Local: DefaultSidecarSettings().LocalSettings}, nil, nil)
+	if err := daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.person", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 		return !harnessAncestorOn(ctx, runs, SystemProcessTable(), DefaultSidecarSettings().Ingest, int(call.Hello.PeerPid)), nil
 	}}); err != nil {
 		t.Fatal(err)
-	}
-	var person bool
-	if err := dialTestDaemon(t, started, DaemonModeControl).Call(t.Context(), "synthetic.person", nil, false, &person); err != nil || !person {
-		t.Fatalf("this process's own call is the person's: %t %v", person, err)
 	}
 	process, err := SystemProcessTable().Process(os.Getpid())
 	if err != nil {
@@ -111,7 +107,7 @@ func TestDaemonDispatchKeepsTheCallersProcess(t *testing.T) {
 	} {
 		hello := &DaemonHello{Mode: DaemonModeControl}
 		hello.setPeer(ProcessIdentity{Pid: os.Getpid(), StartMillis: c.start})
-		response := started.daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":1,"method":"synthetic.person"}`), &daemonSession{hello: hello}, runUnbounded)
+		response := daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":1,"method":"synthetic.person"}`), &daemonSession{hello: hello}, runUnbounded)
 		if response.Error != nil || !json.Valid(response.Result) || string(response.Result) != c.person {
 			t.Errorf("%s: %s %+v", c.when, response.Result, response.Error)
 		}
@@ -152,6 +148,65 @@ func TestDaemonPeerIsSetWithItsStart(t *testing.T) {
 func withoutTestDaemonRules(t *testing.T) {
 	t.Helper()
 	held := daemonContentGuardOf
+	daemonContentGuardOf = func(daemon *Daemon, hello *DaemonHello) daemonCallGuard { return testPersonGuard{} }
+	t.Cleanup(func() { daemonContentGuardOf = held })
+}
+
+// A guard that takes every caller for a person.
+type testPersonGuard struct{}
+
+func (self testPersonGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
+	return nil
+}
+
+func (self testPersonGuard) taintContent(ctx context.Context) error { return nil }
+
+func (self testPersonGuard) contentTainted() bool { return true }
+
+func (self testPersonGuard) runsProvenance(ctx context.Context) (bool, bool) { return false, false }
+
+func (self testPersonGuard) harness(ctx context.Context) bool { return false }
+
+func (self testPersonGuard) markPrivate(ctx context.Context) error { return nil }
+
+// A daemon that links no guard can tell nobody from an agent. What is the person's alone, what needs a person's yes,
+// what taints first and what no row judges is refused to every caller, a confirmation nobody asked for counts for
+// nothing, and a guarded method runs with a guard that opens no repo. A plain method answers.
+func TestADaemonWithoutAGuardTakesEveryCallerForAnAgents(t *testing.T) {
+	held := daemonContentGuardOf
 	daemonContentGuardOf = nil
 	t.Cleanup(func() { daemonContentGuardOf = held })
+	daemon := newDispatchTestDaemon(t)
+	for _, test := range []struct {
+		method  string
+		confirm bool
+		refused bool
+	}{
+		{method: "history.cancel", refused: true},
+		{method: "evs.delete", confirm: true, refused: true},
+		{method: "harness.events", refused: true},
+		{method: "synthetic.unruled", refused: true},
+		{method: "status"},
+		{method: "evs.ls"},
+	} {
+		ran := 0
+		if err := daemon.RegisterMethod(&DaemonMethod{Name: test.method, Confirm: test.confirm, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			ran += 1
+			if call.Confirmed {
+				t.Errorf("%s was given a confirmation", test.method)
+			}
+			guard := evsContentGuardOf(ctx)
+			if rule, _ := DaemonMethodRuleOf(test.method); rule&methodGuarded != 0 && (guard == nil || guard.admitContent(ctx, nil, evsContentName, "a") == nil) {
+				t.Errorf("%s may open a repo", test.method)
+			}
+			return map[string]bool{"ok": true}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		line := `{"jsonrpc":"2.0","id":1,"method":"` + test.method + `","ur_confirmed":true}`
+		response := dispatchTestFrom(daemon, DaemonModeControl, line, os.Getpid())
+		if test.refused != (response.Error != nil) || test.refused != (ran == 0) {
+			t.Errorf("%s: %+v, ran %d times", test.method, response.Error, ran)
+		}
+	}
 }

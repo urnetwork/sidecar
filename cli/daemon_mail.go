@@ -32,6 +32,18 @@
 //	                     spam reason
 //	mail.read            one message (MailClient.ReadMessage): its text, headers, attachments as links, its label's
 //	                     stated basis and the address a reply goes out from
+//	mail.read_sent       the message as it was sent: its HTML as plain blocks, its links and its pictures' places
+//	                     (MailClient.ReadSent), never the HTML itself. It and mail.read_picture are for the person's
+//	                     screen: a caller under a harness reads mail.read's text
+//	mail.read_picture    one picture that came inside it, as the core wrote it anew (MailClient.ReadSentPicture), or
+//	                     with load one from the web (MailClient.ReadLoadedPicture)
+//	mail.load_pictures   begins to load its pictures from the web, which the person asked for
+//	                     (MailClient.LoadSentPictures), for the person's own app alone as well
+//	mail.read_file       one file of it, in parts (daemon_mail_file.go), for the person's own app alone
+//	mail.drafts          the messages the person has not sent, and mail.keep_draft and mail.drop_draft, which keep one and
+//	                     let one go (daemon_mail_draft.go), for the person's own app alone; mail.attach_file and
+//	                     mail.detach_file, its files (daemon_mail_attach.go), and
+//	                     mail.find, a search (daemon_mail_find.go), alike
 //	mail.unread          the Inbox folder's unread counts by address and burner (MailClient.Unread). A plain read
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
 //	                     (MailClient.SetMessageFlags): a Confirm method for a known caller outside the hosted networks'
@@ -40,7 +52,7 @@
 //	mail.inbox_settings.set  a person's change to one inbox (MailClient.SetInboxSettings)
 //	                         Both require a confirmed control call and the mailbox owner's consented device
 //
-// mail.list and mail.read are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
+// mail.list and the mail.read methods are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
 // answer holding any first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
 // the system reports and never one the caller writes (§5.8's control-mode reads, §16.7's pid ancestry), as
 // control-mode search does, and a caller whose process cannot be read gets none of it. The dispatch refuses the two, and
@@ -70,6 +82,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 
@@ -90,6 +103,10 @@ const (
 	urMethodMailCodes            = "mail.codes"
 	urMethodMailList             = "mail.list"
 	urMethodMailRead             = "mail.read"
+	urMethodMailReadSent         = "mail.read_sent"
+	urMethodMailReadPicture      = "mail.read_picture"
+	urMethodMailLoadPictures     = "mail.load_pictures"
+	urMethodMailReadFile         = "mail.read_file"
 	urMethodMailUnread           = "mail.unread"
 	urMethodMailFlags            = "mail.flags"
 	urMethodMailInboxSettings    = "mail.inbox_settings"
@@ -508,6 +525,18 @@ func urMailMillisOf(millis uint64) int64 {
 type urMailInboxClient interface {
 	ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error)
 	ReadMessage(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailInboxRead, error)
+	ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error)
+	ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error)
+	LoadSentPictures(ctx context.Context, ref sidecar.MailMessageRef) (sidecar.Id, error)
+	ReadLoadedPicture(ctx context.Context, ref sidecar.MailMessageRef, load sidecar.Id, number int) (*sidecar.MailSentImage, error)
+	OpenFile(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailOpenedFile, error)
+	CheckMessage(ctx context.Context, ref sidecar.MailMessageRef) error
+	Drafts(ctx context.Context) ([]*sidecar.MailDraft, error)
+	KeepDraft(ctx context.Context, draft *sidecar.MailDraft) error
+	DropDraft(ctx context.Context, id sidecar.Id) error
+	Find(ctx context.Context, args *sidecar.MailFindArgs) (*sidecar.MailFindResult, error)
+	AttachDraftFile(ctx context.Context, draftId sidecar.Id, name string, source io.Reader) (*sidecar.MailDraftFile, error)
+	DetachDraftFile(ctx context.Context, draftId sidecar.Id, fileId sidecar.Id) error
 	Unread(ctx context.Context) (*sidecar.MailInboxUnread, error)
 	SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error)
 }
@@ -521,6 +550,9 @@ type urMailFlagsTarget interface {
 
 // Refuses flag changes when the caller cannot be identified as outside the hosted Harness runs.
 var errUrMailFlagsPersonOnly = errors.New("changing mail flags requires a confirmed caller outside a harness")
+
+// Refuses a message as it was sent to a caller that cannot be identified as outside the hosted Harness runs.
+var errUrMailScreenPersonOnly = errors.New("a message as it was sent is for the person's own app, never under a harness")
 
 // Opens the chosen mailbox only after checking the caller against every hosted network's runs.
 func (self *urDaemonNetwork) mailFlagsClient(ctx context.Context, network string, pid int) (urMailInboxClient, error) {
@@ -595,6 +627,35 @@ type urMailReadReply struct {
 	Message *sidecar.MailInboxRead `json:"message"`
 }
 
+// mail.read_sent's reply.
+type urMailReadSentReply struct {
+	Message *sidecar.MailSentMessage `json:"message"`
+}
+
+// mail.read_picture's params: the message, and the picture by its number in mail.read_sent's reply.
+type urMailReadPictureParams struct {
+	Network string `json:"network,omitempty"`
+	Id      string `json:"id"`
+	Picture int    `json:"picture"`
+	// For one from the web, what mail.load_pictures answered.
+	Load *sidecar.Id `json:"load,omitempty"`
+}
+
+// mail.load_pictures' reply.
+type urMailLoadPicturesReply struct {
+	Load *sidecar.Id `json:"load,omitempty"`
+	// this device loads none
+	Off bool `json:"off,omitempty"`
+}
+
+// mail.read_picture's reply.
+type urMailReadPictureReply struct {
+	*sidecar.MailSentImage
+	Data []byte `json:"data,omitempty"`
+	// this device never shows it: nothing else is said
+	Refused bool `json:"refused,omitempty"`
+}
+
 // A mail read which only names its network.
 type urMailNetworkParams struct {
 	Network string `json:"network,omitempty"`
@@ -639,10 +700,21 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 		return taints.taintMailCaller(ctx, network, int(call.Hello.PeerPid))
 	}
+	// the mailbox for the person's own screen: a message as it was sent and its pictures are no agent's to read, so a
+	// caller under a harness, or one nobody can name, gets none of them
+	screen := func(ctx context.Context, call *sidecar.DaemonCall, network string) (urMailInboxClient, error) {
+		person, ok := target.(urMailFlagsTarget)
+		pid := urCallPid(call)
+		if !ok || pid <= 0 {
+			return nil, errUrMailScreenPersonOnly
+		}
+		return person.mailFlagsClient(ctx, network, pid)
+	}
+	files := newUrMailFiles(sidecar.RealClock{})
 	untrusted := func(message *sidecar.MailInboxMessage) bool {
 		return message.Trust != string(sidecar.MailTrustMember)
 	}
-	return []*sidecar.DaemonMethod{
+	return append([]*sidecar.DaemonMethod{
 		{
 			Name: urMethodMailList,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -708,6 +780,106 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
+			Name: urMethodMailReadSent,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				message, err := inbox.ReadSent(ctx, ref)
+				if err != nil {
+					return nil, err
+				}
+				return &urMailReadSentReply{Message: message}, nil
+			},
+		},
+		{
+			Name: urMethodMailReadPicture,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadPictureParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				var image *sidecar.MailSentImage
+				if params.Load == nil {
+					image, err = inbox.ReadSentPicture(ctx, ref, params.Picture)
+				} else {
+					image, err = inbox.ReadLoadedPicture(ctx, ref, *params.Load, params.Picture)
+				}
+				if errors.Is(err, sidecar.ErrMailSentPicture) {
+					// an answer and no failure: asking again changes nothing
+					return &urMailReadPictureReply{Refused: true}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &urMailReadPictureReply{MailSentImage: image, Data: image.Data}, nil
+			},
+		},
+		{
+			Name: urMethodMailLoadPictures,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				load, err := inbox.LoadSentPictures(ctx, ref)
+				if errors.Is(err, sidecar.ErrMailSentPicturesOff) {
+					return &urMailLoadPicturesReply{Off: true}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &urMailLoadPicturesReply{Load: &load}, nil
+			},
+		},
+		{
+			Name: urMethodMailReadFile,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadFileParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				return files.part(ctx, urMailFileKey{network: params.Network, ref: ref, number: params.File}, params.Offset,
+					func() error { return inbox.CheckMessage(ctx, ref) },
+					func(ctx context.Context) (*sidecar.MailOpenedFile, error) {
+						return inbox.OpenFile(ctx, ref, params.File)
+					})
+			},
+		},
+		{
 			Name: urMethodMailUnread,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urMailNetworkParams{}
@@ -750,7 +922,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return inbox.SetMessageFlags(ctx, refs, &params.MailInboxFlags)
 			},
 		},
-	}
+	}, slices.Concat(urMailDraftMethods(screen), urMailAttachMethods(screen), urMailFindMethods(screen))...)
 }
 
 // The member's private Burner settings, both operations bound to a consented device by the core.

@@ -91,6 +91,7 @@ type DaemonEvent struct {
 	Generation        int64               `json:"generation"`
 	State             string              `json:"state,omitempty"`
 	Reason            string              `json:"reason,omitempty"`
+	IdleLocked        bool                `json:"idle_locked,omitempty"`
 	GroupId           *Id                 `json:"group_id,omitempty"`
 	SidecarId         *Id                 `json:"sidecar_id,omitempty"`
 	RepoId            *Id                 `json:"repo_id,omitempty"`
@@ -167,6 +168,7 @@ func newDaemonEvent(networkId *Id, originSidecarId *Id, event *SidecarEvent) *Da
 		Generation:        event.Generation,
 		State:             string(event.State),
 		Reason:            string(event.Reason),
+		IdleLocked:        event.IdleLocked,
 		GroupId:           idOf(event.GroupId),
 		SidecarId:         idOf(event.SidecarId),
 		RepoId:            idOf(event.RepoId),
