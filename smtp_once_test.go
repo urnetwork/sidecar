@@ -117,6 +117,70 @@ func TestSmtpSendBrokenBeforeTheLastRecordStartsAgain(t *testing.T) {
 	}
 }
 
+// A dialer that finds no edge while away says so, as a device with no network does.
+type testAwayDialer struct {
+	sidecar.SmtpEdgeDialer
+	away *atomic.Bool
+}
+
+func (self *testAwayDialer) DialSmtpEdge(ctx context.Context) (sidecar.SmtpEdgeStream, error) {
+	if self.away.Load() {
+		return nil, errors.New("no network")
+	}
+	return self.SmtpEdgeDialer.DialSmtpEdge(ctx)
+}
+
+// A lost connection says nothing of the receiving server, so the mail goes on soon after it and doesn't wait for the
+// schedule's half hour: within minutes while no edge is reached, and once after an edge answered, since that attempt may
+// have cost a unit.
+func TestSmtpSendGoesOnSoonAfterALostConnection(t *testing.T) {
+	var world *testSenderWorld
+	var away, breaks atomic.Bool
+	// the commands the server had inside TLS when the present attempt began
+	var before atomic.Int64
+	secureCount := func() int64 {
+		count := int64(0)
+		for _, event := range world.mx.Events() {
+			if event.Secure {
+				count += 1
+			}
+		}
+		return count
+	}
+	world = newTestSenderWorld(t, &testSenderOptions{configureSender: func(args *sidecar.SmtpSenderArgs) {
+		args.Dialer = &testBreakingDialer{
+			SmtpEdgeDialer: &testAwayDialer{SmtpEdgeDialer: args.Dialer, away: &away},
+			broken:         func() bool { return breaks.Load() && before.Load() < secureCount() },
+		}
+	}})
+	message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	created := world.tls.clock.Now()
+	held := func(name string, want time.Duration) {
+		t.Helper()
+		before.Store(secureCount())
+		outcome := testDomainOutcome(t, world.send(message), testTlsDomain)
+		if outcome.Outcome != sidecar.SmtpOutcomeDeferred || outcome.RetryAfter != want {
+			t.Fatalf("%s: %+v, want a wait of %s", name, outcome, want)
+		}
+		world.tls.clock.Advance(outcome.RetryAfter)
+	}
+	away.Store(true)
+	for _, want := range []time.Duration{15 * time.Second, time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+		held("no network", want)
+	}
+	// never later than the schedule's own slot
+	held("no network before the half hour", created.Add(30*time.Minute).Sub(world.tls.clock.Now()))
+
+	away.Store(false)
+	breaks.Store(true)
+	held("broken after the edge answered", 15*time.Second)
+	held("broken once more", created.Add(90*time.Minute).Sub(world.tls.clock.Now()))
+	breaks.Store(false)
+	if outcome := testDomainOutcome(t, world.send(message), testTlsDomain); outcome.Outcome != sidecar.SmtpOutcomeSent || len(world.mx.Transactions()) != 1 {
+		t.Fatalf("%+v, %d transactions", outcome, len(world.mx.Transactions()))
+	}
+}
+
 // An app that ends leaves or/ queued. The same device starts it again at once, another waits the takeover time; and
 // once the server was given the whole message, no device sends it again.
 func TestSmtpSendLeftByAnEndedApp(t *testing.T) {
