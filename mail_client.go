@@ -223,6 +223,9 @@ type MailClientReceiverStatus struct {
 	Serving   bool
 	// The listen waits on this approval (§5.4), nil when it does not.
 	ApprovalId *Id
+	// The component runs and has nothing to work on yet, as right after its keychain opened. Problem names it, and nothing
+	// is wrong.
+	Starting bool
 	// Why the receiver does not run or serve, empty when it does. Names no host or key (I-13).
 	Problem string
 }

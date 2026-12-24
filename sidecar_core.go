@@ -371,6 +371,15 @@ func (self *Sidecar) Use(ctx context.Context) error {
 	return self.awaitState(ctx, func(state SidecarState) bool { return state != SidecarStateLocked })
 }
 
+// Keeps the keychain open over something the person started and watches, until release: an export, a restore, a move of
+// storage, a file sent or saved. The idle time runs from its end. Not for what retries by itself, or no lock would last.
+func (self *Sidecar) holdOpen() (release func()) {
+	if self.instance == nil {
+		return func() {}
+	}
+	return self.instance.Hold()
+}
+
 // Counts as a use of an open keychain, and says whether it is one.
 func (self *Sidecar) touchOpen() bool {
 	if self.instance == nil {
