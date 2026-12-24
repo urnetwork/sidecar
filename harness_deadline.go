@@ -376,7 +376,7 @@ func (self *Harness) ChangeDeadline(ctx context.Context, agentId, runId Id, chan
 	}
 	children := agent.boundDescendants(now)
 	if change.Stop {
-		agent.Abort()
+		agent.AbortAs(HarnessPersonOrigin())
 	}
 	if err := agent.journalDeadlines(ctx); err != nil {
 		return nil, err

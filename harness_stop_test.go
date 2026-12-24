@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -350,5 +351,111 @@ func TestHarnessStopEndsASummaryWrittenAhead(t *testing.T) {
 	}
 	if ahead.err == nil || agent.ahead != nil {
 		t.Fatalf("the summary went on: %v", ahead.err)
+	}
+}
+
+// What a stopped run still asked for is gone with it: an approval that another device gives afterwards sends nothing,
+// then or later, and the same call after the next prompt asks anew. The same for a call that held the turn.
+func TestHarnessStopTakesBackWhatItAskedFor(t *testing.T) {
+	for _, park := range []bool{true, false} {
+		for _, person := range []bool{true, false} {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			approval := newTestApprovalWorld(t)
+			spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
+				name: "held", tier: HarnessToolTierOutward,
+				outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) {
+					return &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: approval.mailAction("someone@example.com"),
+						PolicyRisk: SidecarRiskNormal, Effect: approval.effect}, nil
+				},
+			}}, false, HarnessProfileLocal)
+			settings := DefaultHarnessSettings()
+			settings.ParkCalls = park
+			world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{
+				Settings: settings, Gate: approval.gate, Approvals: &harnessGateApprovals{gate: approval.gate},
+			})
+			agent := world.agent(t, nil).(*harnessAgent)
+			log := harnessCollect(t, agent)
+			// prompts the agent, and answers the request its call files
+			asks := func(count int) Id {
+				t.Helper()
+				world.router.script(harnessToolsCall([3]string{fmt.Sprintf("send %d", count), spec.Name, "{}"}), harnessTextCall("Waiting."), harnessTextCall("Sent."))
+				if err := agent.Prompt(ctx, "send a note", nil); err != nil {
+					t.Fatal(err)
+				}
+				var id Id
+				for id == (Id{}) {
+					if ctx.Err() != nil {
+						t.Fatalf("park %t, person %t: request %d was never filed", park, person, count)
+					}
+					approval.log.stateLock.Lock()
+					if count <= len(approval.log.filed) {
+						id = approval.log.filed[count-1].ApprovalId()
+					}
+					approval.log.stateLock.Unlock()
+					time.Sleep(time.Millisecond)
+				}
+				return id
+			}
+			decide := func(id Id) {
+				t.Helper()
+				request, err := ParseStoredApprovalRequest(approval.state(id).Request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				approval.log.putDecision(id, approval.approve(request))
+				if _, err := approval.inbox.Receive(ctx, approval.approve(request)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := asks(1)
+			if park {
+				log.until(t, HarnessEventCallParked)
+			}
+			origin := (*HarnessOrigin)(nil)
+			if person {
+				origin = HarnessPersonOrigin()
+			}
+			if err := agent.abortUntilStopped(ctx, origin); err != nil {
+				t.Fatal(err)
+			}
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Fatal(err)
+			}
+			calls := len(world.router.made())
+			decide(first)
+			agent.parkedWorkers.Wait()
+			if _, effects := approval.effect.counts(); effects != 0 || agent.Running() || len(world.router.made()) != calls {
+				t.Fatalf("park %t, person %t: approved after the stop, %d effects, running %t, %d calls", park, person, effects,
+					agent.Running(), len(world.router.made())-calls)
+			}
+			if err := approval.inbox.Poll(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if told := approval.log.withdrawnIds(); person != (len(told) == 1) || person && told[0] != first {
+				t.Fatalf("person %t: told of %v", person, told)
+			}
+			world.router.stateLock.Lock()
+			world.router.calls = nil
+			world.router.stateLock.Unlock()
+			second := asks(2)
+			if second == first {
+				t.Fatalf("park %t: the next prompt took up the request of the stopped run", park)
+			}
+			if _, effects := approval.effect.counts(); effects != 0 {
+				t.Fatalf("park %t: %d effects before the second approval", park, effects)
+			}
+			decide(second)
+			for effects := 0; effects != 1; _, effects = approval.effect.counts() {
+				if ctx.Err() != nil {
+					t.Fatalf("park %t: the second approval sent nothing", park)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			agent.Abort()
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

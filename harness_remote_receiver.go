@@ -183,7 +183,7 @@ func (self *harnessAgent) remoteSessionCommand(ctx context.Context, command *Har
 		if len(command.fields) != 0 {
 			return nil, ErrHarnessRpcRefused
 		}
-		err = self.abortUntilStopped(ctx)
+		err = self.abortUntilStopped(ctx, command.Origin)
 	default:
 		return nil, ErrHarnessRpcRefused
 	}

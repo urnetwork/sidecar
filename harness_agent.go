@@ -123,6 +123,8 @@ type HarnessAgent interface {
 	Running() bool
 	// Ends the turn; the stop reason is aborted.
 	Abort()
+	// Abort from origin: only a person's own stop also tells the approvers that what the agent asked for is taken back.
+	AbortAs(origin *HarnessOrigin)
 	// Returns once the agent is idle, or ctx ends.
 	WaitForIdle(ctx context.Context) error
 	// Adds a listener of the agent's events, in order, on its own goroutine; the answer removes it.
@@ -241,6 +243,8 @@ type harnessAgent struct {
 	stopping bool
 	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt
 	stopped bool
+	// and a person did it
+	stoppedByPerson bool
 	// the idle of that next run, for who already waits on it
 	nextIdle  chan struct{}
 	steering  []*harnessQueued
@@ -1398,14 +1402,22 @@ func (self *harnessAgent) takeFollowUps() []*harnessQueued {
 // wait, for an approval too, are withdrawn as by a person's Drop. What was under way starts no turn afterwards: its
 // results wait for the next prompt.
 func (self *harnessAgent) Abort() {
-	self.stop()
+	self.AbortAs(nil)
+}
+
+// Abort from origin, nil for a program's or the Harness's own. What the stopped agents still ask approval for is taken
+// back, so that no decision can be spent on it any more; a person's stop tells the approvers too.
+func (self *harnessAgent) AbortAs(origin *HarnessOrigin) {
+	person := origin != nil && origin.Kind == HarnessOriginPerson
+	self.stop(person)
 	self.stopLaunched()
 }
 
 // Ends this agent's own turn, or its pause.
-func (self *harnessAgent) stop() {
+func (self *harnessAgent) stop(person bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.stoppedByPerson = person || self.stopped && self.stoppedByPerson
 	for _, child := range self.remoteChildren {
 		child.Cancel()
 	}
@@ -1427,13 +1439,36 @@ func (self *harnessAgent) stop() {
 // Stops what runs or waits beside the agent's own turn: its jobs, its parked calls, and the agents it launched with
 // theirs.
 func (self *harnessAgent) stopLaunched() {
+	person := self.wasStoppedByPerson()
+	self.stopWork(person)
+	for _, agent := range self.harness.launchedBy(self) {
+		agent.stop(person)
+		agent.stopWork(person)
+	}
+}
+
+// Stops the agent's jobs and its parked calls, and takes back what it still asks approval for: what a parked call, a
+// call of the turn or a message in the support outbox waits on.
+func (self *harnessAgent) stopWork(person bool) {
 	self.jobs.stop()
 	self.harness.parked.stop(self.id)
-	for _, agent := range self.harness.launchedBy(self) {
-		agent.stop()
-		agent.jobs.stop()
-		self.harness.parked.stop(agent.id)
+	if self.harness.approvals == nil || self.run == nil {
+		return
 	}
+	runId, agentId := self.run.commandOrigin()
+	if runId == nil || agentId == nil {
+		return
+	}
+	if err := self.harness.approvals.WithdrawRun(*runId, *agentId, person); err != nil {
+		self.harness.log.Warningf("[harness]what a stopped agent asks for was not all taken back: %v", err)
+	}
+}
+
+// Whether a person stopped the agent, itself or with one that launched it.
+func (self *harnessAgent) wasStoppedByPerson() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped && self.stoppedByPerson
 }
 
 // Whether the running run was stopped.
@@ -1480,8 +1515,8 @@ func (self *harnessAgent) settleStopped(ctx context.Context, paused *harnessPaus
 
 // Abort for who asks from elsewhere: it hears that the run is stopped once it is, never because it asked. An error
 // where that takes longer than AbortTimeout; the stop holds all the same.
-func (self *harnessAgent) abortUntilStopped(ctx context.Context) error {
-	self.Abort()
+func (self *harnessAgent) abortUntilStopped(ctx context.Context, origin *HarnessOrigin) error {
+	self.AbortAs(origin)
 	waitCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopWait := self.harness.clock.AfterFunc(self.harness.settings.AbortTimeout, cancel)
@@ -1489,11 +1524,11 @@ func (self *harnessAgent) abortUntilStopped(ctx context.Context) error {
 	return self.waitUntilStopped(waitCtx)
 }
 
-func harnessAbortUntilStopped(ctx context.Context, agent HarnessAgent) error {
+func harnessAbortUntilStopped(ctx context.Context, agent HarnessAgent, origin *HarnessOrigin) error {
 	if native, ok := agent.(*harnessAgent); ok {
-		return native.abortUntilStopped(ctx)
+		return native.abortUntilStopped(ctx, origin)
 	}
-	agent.Abort()
+	agent.AbortAs(origin)
 	return nil
 }
 

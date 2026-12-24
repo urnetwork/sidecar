@@ -54,7 +54,7 @@ func harnessTestParkedThread(t *testing.T, drop bool, stop bool) {
 		}
 	}
 	if stop {
-		agent.Abort()
+		agent.AbortAs(HarnessPersonOrigin())
 	}
 	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
 	ended := log.until(t, HarnessEventCallResumed)
@@ -65,6 +65,14 @@ func harnessTestParkedThread(t *testing.T, drop bool, stop bool) {
 		t.Fatalf("settled thread %v, %v", versions, err)
 	}
 	thread := versions[0].Thread
+	withdrawn := approval.approvals.withdrawals()
+	if stop {
+		if want := (harnessTestWithdrawal{runId: agent.run.Id(), agentId: agent.id, person: true}); len(withdrawn) == 0 || withdrawn[0] != want {
+			t.Fatalf("the stop took back %+v", withdrawn)
+		}
+	} else if want := (harnessTestWithdrawal{approvalId: view.ApprovalId, person: true}); drop != (len(withdrawn) == 1) || drop && withdrawn[0] != want {
+		t.Fatalf("drop %t took back %+v", drop, withdrawn)
+	}
 	if stop {
 		if result.Outcome != HarnessParkedWithdrawn || approval.effect.count() != 0 || thread.State == ThreadStateOpen ||
 			agent.Running() || len(world.router.made()) != 2 {

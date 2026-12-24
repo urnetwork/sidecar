@@ -55,7 +55,7 @@ func TestFileEditorParkedWriter(t *testing.T) {
 		case HarnessParkedExpired:
 			world.clock.Advance(limit)
 		case HarnessParkedWithdrawn:
-			if !world.harness.parked.withdraw(view.AgentId, view.RunId, view.Id, Id{}) {
+			if _, withdrawn := world.harness.parked.withdraw(view.AgentId, view.RunId, view.Id, Id{}); !withdrawn {
 				t.Fatal("parked write could not be withdrawn")
 			}
 		case stopped:

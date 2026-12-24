@@ -607,7 +607,7 @@ func (self *HarnessPageHost) prompt(ctx context.Context, request *harnessPageReq
 		if request.Text != "" {
 			return nil, ErrHarnessSpecInvalid
 		}
-		if err := harnessAbortUntilStopped(ctx, agent); err != nil {
+		if err := harnessAbortUntilStopped(ctx, agent, origin); err != nil {
 			return nil, err
 		}
 		view.Disposition = HarnessPagePromptAborted

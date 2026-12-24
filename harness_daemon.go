@@ -636,7 +636,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					if !origin.Trusted() {
 						return nil, ErrHarnessPersonOnly
 					}
-					if err := harnessAbortUntilStopped(ctx, agent); err != nil {
+					if err := harnessAbortUntilStopped(ctx, agent, origin); err != nil {
 						return nil, err
 					}
 					reply.Disposition = HarnessPromptAborted

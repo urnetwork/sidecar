@@ -239,6 +239,32 @@ func TestSupportResendAsksAgainForAnUndecidedMessage(t *testing.T) {
 	}
 }
 
+// The message of a run that was stopped before anyone decided goes nowhere, also where a person then approves its
+// request: it stands as not sent and asks for nothing by itself. Sent again by the person, it asks anew.
+func TestSupportMessageOfAStoppedRunGoesNowhere(t *testing.T) {
+	world := newTestSupportWorld(t)
+	sent, err := world.send(world.taintedArgs("the fetch tool fails", "t"))
+	if err != nil || sent.Outcome != SupportOutcomeApprovalPending || sent.ApprovalId == nil {
+		t.Fatalf("the tainted run's message: %+v, %v", sent, err)
+	}
+	world.host.takenBack = []Id{*sent.ApprovalId}
+	world.host.approved = true
+	requests := len(world.host.requests)
+	world.pass()
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message == nil || message.State != "not_sent" {
+		t.Fatalf("after the stop the message is %+v", message)
+	}
+	if posts := world.service.snapshot(); len(posts) != 0 || len(world.host.requests) != requests {
+		t.Fatalf("after the stop, %d posts and %d requests more", len(posts), len(world.host.requests)-requests)
+	}
+	world.host.approved = false
+	resent, err := world.client.Resend(context.Background(), sent.ClientRef)
+	if err != nil || resent.Outcome != SupportOutcomeApprovalPending || len(world.host.requests) != requests+1 {
+		t.Fatalf("Resend answered %+v after %d requests, %v", resent, len(world.host.requests)-requests, err)
+	}
+}
+
 // The outbox's waiting limits hold for a message sent again: past the device's bound a given-up message stays given up,
 // refused support_queue_full.
 func TestSupportResendKeepsTheOutboxsWaitingLimits(t *testing.T) {
