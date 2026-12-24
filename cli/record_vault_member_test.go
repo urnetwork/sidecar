@@ -36,6 +36,12 @@ type testMemberVaultWorld struct {
 // The network, and its first device's replica standing.
 func newTestMemberVaultWorld(t *testing.T) (*testMemberVaultWorld, *sidecar.Sidecar) {
 	t.Helper()
+	return newTestMemberVaultWorldBy(t, (*sidecar.Sidecar).OpenMemberReplica)
+}
+
+// newTestMemberVaultWorld, whose first device opens its replica with open, as the host it stands for does.
+func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context.Context) (*sidecar.MemberReplica, error)) (*testMemberVaultWorld, *sidecar.Sidecar) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
@@ -57,7 +63,7 @@ func newTestMemberVaultWorld(t *testing.T) (*testMemberVaultWorld, *sidecar.Side
 		t.Fatal(err)
 	}
 	first = instance.Sidecar(world.networkId)
-	world.open(first)
+	world.openBy(first, open)
 	return world, first
 }
 
@@ -80,7 +86,13 @@ func (self *testMemberVaultWorld) device(name string, anchor *sidecar.SidecarEnr
 // Opens the app's replica and waits until its config stands.
 func (self *testMemberVaultWorld) open(running *sidecar.Sidecar) {
 	self.t.Helper()
-	if _, err := running.OpenMemberReplica(self.ctx); err != nil {
+	self.openBy(running, (*sidecar.Sidecar).OpenMemberReplica)
+}
+
+// open, with the host's own way to open its replica.
+func (self *testMemberVaultWorld) openBy(running *sidecar.Sidecar, open func(*sidecar.Sidecar, context.Context) (*sidecar.MemberReplica, error)) {
+	self.t.Helper()
+	if _, err := open(running, self.ctx); err != nil {
 		self.t.Fatal(err)
 	}
 	self.await("the replica stands", func() (bool, string) {
@@ -290,6 +302,41 @@ func TestMemberChatArrivesOnTheOtherDevice(t *testing.T) {
 		LogId: vaultId, EntryIds: entryIds, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
 	}); err != nil {
 		t.Fatalf("the member's second device can't erase from the vault: %v", err)
+	}
+}
+
+// ur.io's page alone is a member's first device: its Worker's replica makes the vault, and a device that joins later
+// reads the page's chat.
+func TestMemberPageAloneMakesTheVault(t *testing.T) {
+	world, page := newTestMemberVaultWorldBy(t, (*sidecar.Sidecar).OpenFullPageMemberReplica)
+	vaultId := world.awaitVault(page)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(page, run, "0000000a", "", "started in the browser")
+	second := world.join("second", page, 0)
+	if again := world.awaitVault(page, second); again != vaultId {
+		t.Fatalf("the member's vault was %s and is %s", vaultId, again)
+	}
+	world.awaitChat(second, run.RunId, "started in the browser")
+}
+
+// Each of a member's devices finds the vault gone at the same entry and makes one; one vault is left, and an entry
+// written meanwhile is in it.
+func TestMemberDevicesMakingAVaultAtOnceLeaveOne(t *testing.T) {
+	world, first := newTestMemberVaultWorld(t)
+	second := world.join("second", first, 0)
+	vaultId := world.awaitVault(first, second)
+	if err := first.MemberReplica().Evs().Repo(vaultId).Delete(world.ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "written with no vault")
+	made := world.awaitVault(first, second)
+	if made == vaultId {
+		t.Fatal("the deleted vault is the member's again")
+	}
+	world.awaitChat(second, run.RunId, "written with no vault")
+	if again := world.awaitVault(first, second); again != made {
+		t.Fatalf("the member's vault was %s and is %s", made, again)
 	}
 }
 
