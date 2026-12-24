@@ -20,9 +20,9 @@ type ModelsKeySettings struct {
 	// and writer of the file shares: a version past it reads as unreadable, defaults and a config_unreadable gap, and
 	// a write that would pass it is refused with nothing written. Must be positive.
 	ConfigMaxByteCount int
-	// The most versions of the file one read walks back past versions it takes nothing from, an enclave's or a
-	// tagged sidecar's (DESIGN-COMPUTE §16.6's reading row): 32. A read that finds no version it takes within them
-	// reads as unreadable, defaults and a gap, never an older copy. Must be positive.
+	// The most versions of the file one read passes over, a removed device's, an enclave's or a tagged sidecar's
+	// (DESIGN-COMPUTE §16.6's reading row), each a round with evs: 256. The next read goes on from there, and until one
+	// reaches the end the file is not read to its end, never an older copy. Must be positive.
 	ConfigReadVersionMaxCount int
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
@@ -57,7 +57,7 @@ type ModelsKeySettings struct {
 func DefaultModelsKeySettings() *ModelsKeySettings {
 	return &ModelsKeySettings{
 		ConfigMaxByteCount:        64 * 1024,
-		ConfigReadVersionMaxCount: 32,
+		ConfigReadVersionMaxCount: 256,
 		ConfigWriteAttemptCount:   4,
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,

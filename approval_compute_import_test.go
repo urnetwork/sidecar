@@ -36,7 +36,7 @@ func TestProgramImportApproval(t *testing.T) {
 	disclosures["import:enclave"] = "An import runs skills in your enclave."
 	rendered := testComputeRender(t, stored, disclosures)
 	if !rendered.Whole() {
-		t.Fatal(rendered.Compute.Withheld)
+		t.Fatal(approvalNoteTexts(rendered.Compute.Withheld))
 	}
 	for _, value := range []string{detail.Name, detail.Import.Source, detail.Import.Commit, detail.Import.Model, "skills/fold", "DISABLE_TELEMETRY"} {
 		if bytes.Contains(stored.Bytes, []byte(value)) || !strings.Contains(rendered.Text(), value) {

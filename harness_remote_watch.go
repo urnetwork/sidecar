@@ -51,12 +51,6 @@ func harnessWatchStarts(data json.RawMessage, opts *HarnessWatchOptions) (starts
 	return starts, true
 }
 
-// Accept the canonical id spelling and no extra origin or authority fields.
-func harnessWatchId(value string) (Id, bool) {
-	id, err := ParseId(value)
-	return id, err == nil && id != (Id{}) && id.String() == value
-}
-
 // A session's target is established by the receiver, never supplied by
 // the subscription. A caller may request status instead of content.
 func harnessWatchOptions(cmd *HarnessRpcCommand, session Id) (*HarnessWatchOptions, bool) {

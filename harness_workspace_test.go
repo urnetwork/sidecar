@@ -18,7 +18,7 @@ import (
 // folders from their own Harness, with or without an app host.
 func TestHarnessWorkspacePublicationClock(t *testing.T) {
 	clock := fixedClock{at: time.Unix(978307200, 0)}
-	harness := &Harness{clock: clock, workspaceParent: t.TempDir(), workspaceCap: 1024, settings: DefaultHarnessSettings()}
+	harness := &Harness{clock: clock, workspaceParent: t.TempDir(), workspaceCap: 1024, settings: DefaultHarnessSettings(), hostSet: make(chan struct{})}
 	for _, host := range []HarnessHost{nil, &harnessTestHost{directory: t.TempDir(), mobile: true}} {
 		harness.SetHost(host)
 		args := harness.workspaceArgs()

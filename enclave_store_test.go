@@ -36,8 +36,8 @@ type testEnclaveVaultVersion struct {
 	data    []byte
 }
 
-// A vault of paths, each with its versions oldest first, as an EvsRepo serves them: History newest first and whole,
-// ReadHead by version, WritePaths held to its base version and signed by writer. Every byte a write carries is kept,
+// A vault of paths, each with its versions oldest first, as an EvsRepo serves them: History newest first, ReadHead by
+// version, WritePaths held to its base version and signed by writer. Every byte a write carries is kept,
 // for the spy.
 type testEnclaveVault struct {
 	paths  map[string][]*testEnclaveVaultVersion
@@ -74,14 +74,13 @@ func (self *testEnclaveVault) History(ctx context.Context, args *EvsReadArgs) (*
 	if len(versions) == 0 {
 		return nil, ErrEvsPathAbsent
 	}
-	history := &EvsHistory{Path: args.Path, HeadVersion: self.newest(args.Path), Whole: true}
-	for i := len(versions) - 1; 0 <= i; i -= 1 {
-		version := versions[i]
-		history.Versions = append(history.Versions, &EvsHistoryVersion{
+	listed := []*EvsHistoryVersion{}
+	for _, version := range versions {
+		listed = append(listed, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
 		})
 	}
-	return history, nil
+	return testVaultHistory(listed, args), nil
 }
 
 func (self *testEnclaveVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
@@ -241,7 +240,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"TryMaxCount":                 {settings.TryMaxCount, 3},
 		"KeeperNewMachineMaxPerWeek":  {settings.KeeperNewMachineMaxPerWeek, 2},
 		"SettingsFileMaxByteCount":    {settings.SettingsFileMaxByteCount, 256 * 1024},
-		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 32},
+		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 256},
 		"SettingsIncarnationMaxCount": {settings.SettingsIncarnationMaxCount, 16},
 		"SettingsChipIdMaxCount":      {settings.SettingsChipIdMaxCount, 64},
 		"SettingsReleasedMaxCount":    {settings.SettingsReleasedMaxCount, 1024},
@@ -470,6 +469,34 @@ func TestEnclaveSettingsIgnoresEnclaveWriter(t *testing.T) {
 	}
 	if _, err := world.storeOf(t, world.other).Write(context.Background(), read, file); err == nil {
 		t.Errorf("another member's device wrote the sponsor's settings")
+	}
+}
+
+// An enclave's file under more versions of a removed phone than one read passes over reads as unreadable, never as no
+// file, until the reads after it reach the laptop's version.
+func TestEnclaveSettingsAreReadPastARemovedDevicesVersions(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepCreate)
+	path := EnclaveSettingsPath(file.EnclaveId)
+	data, err := MarshalEnclaveSettingsFile(file, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.vault.put(path, world.laptop, data)
+	for range 300 {
+		world.vault.put(path, world.phone, data)
+	}
+	world.authority.consented[world.phone] = false
+	store := world.storeOf(t, world.laptop)
+	if read, err := store.Read(t.Context(), file.EnclaveId); !errors.Is(err, ErrEnclaveSettingsUnreadable) {
+		t.Fatalf("the first read: %+v, %v", read, err)
+	}
+	read, err := store.Read(t.Context(), file.EnclaveId)
+	if err != nil || read.Version != 1 || read.File == nil || len(read.PassedOver) != 300 {
+		t.Fatalf("the second read: %+v, %v", read, err)
+	}
+	if len(world.alarms) != 1 {
+		t.Errorf("%d alarms", len(world.alarms))
 	}
 }
 

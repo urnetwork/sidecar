@@ -220,9 +220,10 @@ func (self *ThreadStore) AddListener(listener func(*ThreadVersion)) func() {
 // The member's own vault, which only its own consented devices write.
 func (self *threadRecordLog) vault() (Id, error) {
 	writer := self.record.writer
-	vaultId, ok := recordProgramVault(writer.auth(), writer.sidecarId)
+	auth := writer.auth()
+	vaultId, ok := recordProgramVault(auth, writer.sidecarId)
 	if !ok {
-		return Id{}, ErrThreadVaultUnavailable
+		return Id{}, recordVaultWaiting(auth, writer.sidecarId, ErrThreadVaultUnavailable)
 	}
 	return vaultId, nil
 }
