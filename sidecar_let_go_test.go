@@ -14,7 +14,9 @@ import (
 // with the next one in the same process: its evs client, whose hooks lead back to it, that client's queue and cache, and
 // its own parts: the store tracker, the storage join and the migration engine.
 func TestClosedSidecarIsLetGo(t *testing.T) {
-	closed := func() weak.Pointer[Sidecar] {
+	var closed weak.Pointer[Sidecar]
+	// a test of its own, so its cleanups, which hold the instance, are gone as it ends
+	t.Run("closed", func(t *testing.T) {
 		instance, enrollment := newTestEnrolledInstance(t)
 		// a host's log may hold the Sidecar, and each part's store leads to it
 		log := &testSidecarHoldingLog{Logger: instance.log}
@@ -46,11 +48,11 @@ func TestClosedSidecarIsLetGo(t *testing.T) {
 		if err := sidecar.CloseAndWait(ctx); err != nil {
 			t.Fatal(err)
 		}
-		return weak.Make(sidecar)
-	}()
+		closed = weak.Make(sidecar)
+	})
 	runtime.GC()
 	runtime.GC()
-	if closed.Value() != nil {
+	if !t.Failed() && closed.Value() != nil {
 		t.Error("a closed Sidecar stays for the rest of the process")
 	}
 }
