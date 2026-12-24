@@ -102,8 +102,6 @@ type InferSettings struct {
 	// passed over where it is not there: the GPU's render nodes and NVIDIA's and AMD's compute nodes, and the null,
 	// zero and random devices libraries open. A device node holds no file, so nothing on disk becomes writable.
 	EngineConfineDevicePaths []string
-	// The bytes of a helper's stderr the daemon keeps for its log when the helper ends: 64 KiB. Non-positive keeps none.
-	EngineStderrMaxByteCount int
 
 	// §6.5's engine files on a desktop (INFER-M11-06's InferPull): the C library, its GPU plugins and Dawn, each whole
 	// from LiteRT-LM's release at the manifest's https url. How long one file's download may take: 30 minutes, an
@@ -370,7 +368,6 @@ func DefaultInferSettings() *InferSettings {
 			"/dev/nvidia0", "/dev/nvidia1", "/dev/nvidia2", "/dev/nvidia3",
 			"/dev/null", "/dev/zero", "/dev/urandom",
 		},
-		EngineStderrMaxByteCount:           64 * 1024,
 		EngineDownloadTimeout:              30 * time.Minute,
 		EngineDownloadRedirectMaxCount:     3,
 		EngineDownloadRedirectHostSuffixes: []string{"github.com", "githubusercontent.com"},

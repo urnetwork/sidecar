@@ -25,7 +25,6 @@ package sidecar
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -38,6 +37,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -569,9 +569,9 @@ func startInferEngineEndedHelper(err error) *inferEngineHelperProcess {
 }
 
 // Starts the helper as spec says (inferEngineStartChild: confined, with spec's environment alone and no descriptor but
-// its stdio), its stderr kept to the settings' bound.
+// its stdio). Of its stderr only the size is kept, for the log: the engine could print what it was asked.
 func startInferEngineHelperProcess(spec *inferEngineChildSpec, settings *InferSettings, clock Clock, log Logger) (*inferEngineHelperProcess, error) {
-	stderr := &inferEngineBoundedBuffer{maxByteCount: settings.EngineStderrMaxByteCount}
+	stderr := &inferEngineStderrCount{}
 	started := *spec
 	started.Stderr = stderr
 	child, err := inferEngineStartChild(&started)
@@ -599,8 +599,8 @@ func startInferEngineHelperProcess(spec *inferEngineChildSpec, settings *InferSe
 		if err == nil {
 			err = errors.New("the engine helper exited")
 		}
-		if 0 < stderr.Len() && log.V(1).Enabled() {
-			log.Infof("[infer]the engine helper ended (%s); its last words: %s", err, stderr.String())
+		if log.V(1).Enabled() {
+			log.Infof("[infer]the engine helper ended (%s) after %d bytes on its stderr", err, stderr.byteCount.Load())
 		}
 		helper.end(err)
 	}()
@@ -771,33 +771,13 @@ func (self *inferEngineHelperProcess) stop(timeout time.Duration) {
 	<-self.exited
 }
 
-// A buffer keeping the first maxByteCount bytes written to it, for the helper's stderr. Safe for concurrent use.
-type inferEngineBoundedBuffer struct {
-	stateLock    sync.Mutex
-	buffer       bytes.Buffer
-	maxByteCount int
+// The size of what a helper wrote to its stderr, and none of the words.
+type inferEngineStderrCount struct {
+	byteCount atomic.Int64
 }
 
-// Keeps what fits; always reports the whole write taken, so the helper never blocks on its stderr.
-func (self *inferEngineBoundedBuffer) Write(data []byte) (int, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if room := self.maxByteCount - self.buffer.Len(); 0 < room {
-		self.buffer.Write(data[:min(room, len(data))])
-	}
+// Takes every write whole, so the helper never blocks on its stderr.
+func (self *inferEngineStderrCount) Write(data []byte) (int, error) {
+	self.byteCount.Add(int64(len(data)))
 	return len(data), nil
-}
-
-// What it kept.
-func (self *inferEngineBoundedBuffer) String() string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.buffer.String()
-}
-
-// How much it kept.
-func (self *inferEngineBoundedBuffer) Len() int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.buffer.Len()
 }
