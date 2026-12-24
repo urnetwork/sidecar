@@ -131,7 +131,8 @@ func mailSentImageCopy(ctx context.Context, data []byte, settings *MailSentPictu
 		if sized() {
 			decodeByteCount = mailSentPngByteCount(data, config.ColorModel, int64(config.Width), int64(config.Height))
 		}
-	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
+	case bytes.HasPrefix(data, []byte("\xff\xd8")):
+		// what the decoder itself goes by: it looks past stray bytes for the next marker (mail_sent_picture_memory.go)
 		if config, err = jpeg.DecodeConfig(reader()); err != nil {
 			return nil, err
 		}

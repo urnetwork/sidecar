@@ -72,6 +72,9 @@ func (self *MailClient) sendOnApproval(ctx context.Context, memberId *Id, args *
 	}
 	defer completion.remove()
 	completion.draft = mailSendCopyArgs(args)
+	if err := self.checkDraftFiles(completion.draft); err != nil {
+		return nil, err
+	}
 	result, err := self.SubmitSend(context.WithValue(ctx, mailCompletionKey{}, completion), completion.draft)
 	completion.report(result, err)
 	return result, err
@@ -263,7 +266,7 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 			return err
 		}
 		if effect.name.key != self.localPart+"@"+zone.Domain() || config.authority == nil ||
-			!config.authority.HonorsRecord(self.sidecarId, effect.name.alias, config.clock.Now()) {
+			!config.authority.HonorsRecord(self.sidecarId, effect.name.alias, self.mailboxId, config.clock.Now()) {
 			return ErrMailConfigNoGrant
 		}
 		return config.store.Writable(ctx)

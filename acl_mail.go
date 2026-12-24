@@ -25,9 +25,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The receiver socket of a network's mail, and the prefix of a Team scope's (§9.4: smtp/25/mx.<scope>).
-const aclMailReceiverName = "smtp/25/mx"
-
 // Whether a receiver may take a network's mail: listen on smtp/25/mx, or for a Team scope smtp/25/mx.<scope>, which in
 // a member scope only that member's consented devices take, whatever the grants say. mxedge's routing gate and POST
 // /dns/key-record's ask this. A zero scope is the network's own receiver.
@@ -140,7 +137,8 @@ func (self *AclGateView) MaySendMailWithScopes(networkId Id, subject AclSubject,
 }
 
 // Whether a receiver honors a mailcfg record its creator signed for an alias (§15.10): only while policy grants the
-// creator mail:<alias>#listen, judged at each read on the installed state, so a record outlives no grant.
-func (self *AclEngine) HonorsMailcfgRecord(creatorSidecarId Id, alias string, now time.Time) bool {
-	return self.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, alias, now).Allowed
+// creator mail:<alias>#listen, judged at each read on the installed state, so a record outlives no grant. mailboxRepoId
+// is the mailbox the record names.
+func (self *AclEngine) HonorsMailcfgRecord(creatorSidecarId Id, alias string, mailboxRepoId Id, now time.Time) bool {
+	return self.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, alias, mailboxRepoId, now).Allowed
 }

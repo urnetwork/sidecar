@@ -87,21 +87,23 @@ func aclVectorWorlds(t testing.TB) map[string]func() (*protocol.AclRows, []aclVe
 				"implicit grant 2: autogroup:member writes and administers evs:*",
 				"implicit grant 3: autogroup:tagged deposits to evs:*",
 				"implicit grant 4: autogroup:tagged dials autogroup:self on tcp:443, ports_limited",
-				"implicit request 1: publishes and tls/, smtp/ listens for autogroup:network, admin-approved, 7 d (§13.9)",
+				"implicit grant 5: autogroup:member sends as and receives for its own mail addresses (§15.8)",
+				"implicit request 1: publishes and tls/ listens for autogroup:network, admin-approved, 7 d (§13.9)",
 				"implicit request 2: autogroup:tagged's self-approved reach, 30 d (owner decision 74)",
 				"implicit request 3: network:* shares, admin-approved (§8.11)",
 				"implicit request 4: the directory's dial requests, autogroup:dst-owner, device or presence (D-ACL-23)",
+				"implicit request 5: smtp/ listens for autogroup:network, admin-approved, no end (§15.5)",
 			}
 			pins := []aclVectorPinned{}
 			for i, rule := range rows.GetRules() {
-				for index := range uint32(4) {
+				for index := range uint32(5) {
 					if Id(rule.GetRuleId()) == aclImplicitRuleId(index) {
 						pins = append(pins, aclVectorPinned{row: "rules[" + strconv.Itoa(i) + "]", clause: clauses[index], message: rule})
 					}
 				}
 			}
 			for i, request := range rows.GetRequests() {
-				for index := uint32(4); index < 8; index += 1 {
+				for index := uint32(5); index < 10; index += 1 {
 					if Id(request.GetRuleId()) == aclImplicitRuleId(index) {
 						pins = append(pins, aclVectorPinned{row: "requests[" + strconv.Itoa(i) + "]", clause: clauses[index], message: request})
 					}

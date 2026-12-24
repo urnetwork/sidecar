@@ -109,7 +109,7 @@ func (self *MailConfig) burnerInfo(label string, record *mailConfigRecord, now t
 		Replying:         record.burner.GetReplying(),
 		CreatedMillis:    record.burner.GetCreated(),
 		CreatorSidecarId: record.creatorSidecarId,
-		Granted:          self.authority != nil && self.authority.HonorsRecord(record.creatorSidecarId, record.alias, now),
+		Granted:          self.authority != nil && self.authority.HonorsRecord(record.creatorSidecarId, record.alias, record.mailboxRepoId, now),
 		Name:             record.burner.GetName(),
 		Predecessor:      record.burner.GetPredecessor(),
 		Successor:        record.burner.GetSuccessor(),
@@ -276,12 +276,17 @@ func (self *mailConfigRotateBurnerEffect) Run(ctx context.Context, effectKey []b
 			}
 		}
 	}
+	// the new label leads to the old one's mailbox, which no version of a record changes
+	held, _ := config.heldRecord(self.old)
+	if held == nil {
+		return notDone(ErrMailConfigAddressAbsent)
+	}
 	refusal := fmt.Errorf("%w: no label", ErrMailConfigAddressTaken)
 	conflictCount := 0
 	epochWaitCount := 0
 	for index := 0; index < len(names); {
 		name := names[index]
-		if config.authority == nil || !config.authority.HonorsRecord(config.sidecarId, name.alias, config.clock.Now()) {
+		if config.authority == nil || !config.authority.HonorsRecord(config.sidecarId, name.alias, held.mailboxRepoId, config.clock.Now()) {
 			refusal = ErrMailConfigNoGrant
 			index += 1
 			continue

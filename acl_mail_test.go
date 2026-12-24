@@ -9,6 +9,8 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -131,6 +133,128 @@ func TestAclMailSendScopesReadOneSnapshot(t *testing.T) {
 	}
 }
 
+// mail:autogroup:self (§15.8), the default policy's rule and Team's: a member's device sends as and receives for the
+// addresses that lead to its own member's mailbox, whatever they are called, and for no colleague's, no group's inbox,
+// nothing that leads nowhere, and no repo that is no mailbox. A tagged device has no member's address. A document that
+// drops the rule leaves a member none.
+func TestAclMailOwnAddressesAreTheMembersAlone(t *testing.T) {
+	withoutTheRule := `{ "grants": [ { "src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"] } ] }`
+	for _, c := range []struct {
+		name   string
+		policy string
+		own    bool
+	}{
+		{name: "the implicit document", own: true},
+		{name: "Team's starting document", policy: string(AclTeamStartDocument()), own: true},
+		{name: "a document without the rule", policy: withoutTheRule},
+	} {
+		world := newAclCompileWorld("own mail addresses")
+		dana, amir := world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER), world.member("amir@team.example", bridge.MemberRole_MEMBER_ROLE_ADMIN)
+		danaLaptop, danaPhone, amirLaptop := world.device("dana laptop", dana), world.device("dana phone", dana), world.device("amir laptop", amir)
+		agent := world.agent("agent", dana, "worker")
+		world.tag("sidecar")
+		danaMailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, dana)
+		amirMailbox := world.repo("amir mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, amir)
+		groupInbox := world.repo("support", protocol.RepoKind_REPO_KIND_GENERAL, dana)
+		if c.policy != "" {
+			world.setPolicy(t, c.policy)
+		}
+		local, err := CompileAclLocal(world.input())
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		engine := NewAclEngine(danaLaptop, nil, nil, nil)
+		if err := engine.Install(world.state(t), local); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		for _, address := range []struct {
+			name    string
+			device  Id
+			mailbox Id
+			own     bool
+		}{
+			{name: "dana's on her laptop", device: danaLaptop, mailbox: danaMailbox, own: true},
+			{name: "dana's on her phone", device: danaPhone, mailbox: danaMailbox, own: true},
+			{name: "amir's on his laptop", device: amirLaptop, mailbox: amirMailbox, own: true},
+			{name: "amir's on dana's laptop", device: danaLaptop, mailbox: amirMailbox},
+			{name: "dana's on the laptop of amir, an admin", device: amirLaptop, mailbox: danaMailbox},
+			{name: "dana's on her agent", device: agent, mailbox: danaMailbox},
+			{name: "a group's inbox", device: danaLaptop, mailbox: groupInbox},
+			{name: "one that leads nowhere", device: danaLaptop},
+			{name: "one that leads to a repo nobody knows", device: danaLaptop, mailbox: NewId()},
+		} {
+			for _, action := range []protocol.AclAction{protocol.AclAction_ACL_ACTION_SEND, protocol.AclAction_ACL_ACTION_LISTEN} {
+				// an address may be called what a colleague is called: where it leads decides
+				for _, alias := range []string{"dana", "amir", "autogroup"} {
+					decision := engine.AllowAlias(AclSidecarSubject(address.device), action, alias, address.mailbox, aclTestNow)
+					if decision.Allowed != (c.own && address.own) {
+						t.Errorf("%s: %s, %s as %s: %+v", c.name, address.name, action, alias, decision)
+					}
+				}
+			}
+			if honored := engine.HonorsMailcfgRecord(address.device, "dana", address.mailbox, aclTestNow); honored != (c.own && address.own) {
+				t.Errorf("%s: a record %s by its maker is honored %t", c.name, address.name, honored)
+			}
+			if decision := engine.AllowAlias(AclSidecarSubject(address.device), protocol.AclAction_ACL_ACTION_DIAL, "dana", address.mailbox, aclTestNow); decision.Allowed {
+				t.Errorf("%s: %s dialed", c.name, address.name)
+			}
+		}
+	}
+}
+
+// Sending as an address of the network asks where it leads only once no rule names it, and a lookup that fails is no
+// yes: the send and the deposit both wait for a later try (MailIngestAclAuthority.MaySendAs).
+func TestAclMailSendAsAsksWhereTheAddressLeads(t *testing.T) {
+	world := newAclCompileWorld("send as")
+	dana, amir := world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER), world.member("amir@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	laptop := world.device("dana laptop", dana)
+	world.device("amir laptop", amir)
+	mailboxes := map[string]Id{
+		"dana": world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, dana),
+		"amir": world.repo("amir mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, amir),
+	}
+	local, err := CompileAclLocal(world.input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(laptop, nil, nil, nil)
+	if err := engine.Install(world.state(t), local); err != nil {
+		t.Fatal(err)
+	}
+	var lookupErr error
+	lookup := func(ctx context.Context, address MailRecipient) (Id, error) {
+		return mailboxes[address.LocalPart], lookupErr
+	}
+	ownZone := func(zone MailZone) bool { return true }
+	ingest := &MailIngestAclAuthority{Engine: engine, Root: testMailIngestRoot, OwnZone: ownZone, Mailbox: lookup, Clock: fixedClock{at: aclTestNow}}
+	send := &MailSendAclAuthority{Engine: engine, Root: testMailIngestRoot, OwnZone: ownZone, Mailbox: lookup, Clock: fixedClock{at: aclTestNow}}
+	for _, c := range []struct {
+		localPart string
+		may       bool
+	}{
+		{localPart: "dana", may: true},
+		{localPart: "amir"},
+		{localPart: "nobody"},
+	} {
+		address := c.localPart + "@acme." + testMailIngestRoot
+		for name, authority := range map[string]interface {
+			MaySendAs(ctx context.Context, sidecarId Id, fromAddress string) (bool, error)
+		}{"send": send, "ingest": ingest} {
+			if may, err := authority.MaySendAs(t.Context(), laptop, address); may != c.may || err != nil {
+				t.Errorf("%s as %s: %t, %v", name, c.localPart, may, err)
+			}
+		}
+	}
+	lookupErr = errors.New("no mailcfg yet")
+	if may, err := ingest.MaySendAs(t.Context(), laptop, "dana@acme."+testMailIngestRoot); may || !errors.Is(err, lookupErr) {
+		t.Errorf("with no answer where it leads: %t, %v", may, err)
+	}
+	unbound := &MailIngestAclAuthority{Engine: engine, Root: testMailIngestRoot, OwnZone: ownZone, Clock: fixedClock{at: aclTestNow}}
+	if may, err := unbound.MaySendAs(t.Context(), laptop, "dana@acme."+testMailIngestRoot); may || err != nil {
+		t.Errorf("with nobody to ask where it leads: %t, %v", may, err)
+	}
+}
+
 // A document's aliases: the client checks them exactly, a mailcfg record stands only on its creator's listen grant,
 // and no alias reaches the rows any gate reads.
 func TestAclMailAliasesStayOnTheDevice(t *testing.T) {
@@ -172,17 +296,17 @@ func TestAclMailAliasesStayOnTheDevice(t *testing.T) {
 		{subject: agent, action: send, alias: "ops-alerts", allowed: false},
 	}
 	for i, c := range cases {
-		if decision := engine.AllowAlias(AclSidecarSubject(c.subject), c.action, c.alias, aclTestNow); decision.Allowed != c.allowed {
+		if decision := engine.AllowAlias(AclSidecarSubject(c.subject), c.action, c.alias, Id{}, aclTestNow); decision.Allowed != c.allowed {
 			t.Errorf("case %d (%s): allowed %t (%s)", i, c.alias, decision.Allowed, decision.Reason)
 		}
 	}
-	if !engine.HonorsMailcfgRecord(creator, "ops-alerts", aclTestNow) {
+	if !engine.HonorsMailcfgRecord(creator, "ops-alerts", Id{}, aclTestNow) {
 		t.Error("a creator holding the listen grant is not honored")
 	}
-	if engine.HonorsMailcfgRecord(agent, "ops-alerts", aclTestNow) {
+	if engine.HonorsMailcfgRecord(agent, "ops-alerts", Id{}, aclTestNow) {
 		t.Error("a mailcfg record from a creator without the grant was honored")
 	}
-	if engine.HonorsMailcfgRecord(creator, "sales", aclTestNow) {
+	if engine.HonorsMailcfgRecord(creator, "sales", Id{}, aclTestNow) {
 		t.Error("a record for an alias outside the creator's grant was honored")
 	}
 
