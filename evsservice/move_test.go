@@ -2,15 +2,19 @@ package evsservice
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -269,5 +273,123 @@ func TestMoveFreesStopUnderAHold(t *testing.T) {
 	}
 	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
 		t.Fatalf("repo/ %s", object.GetState())
+	}
+}
+
+// A task queue that refuses its first refuseCount requests.
+type refusingTasks struct {
+	sidecar.Tasks
+	refuseCount int
+}
+
+func (self *refusingTasks) Schedule(ctx context.Context, request *sidecar.TaskRequest) error {
+	if 0 < self.refuseCount {
+		self.refuseCount -= 1
+		return errors.New("the queue does not answer")
+	}
+	return self.Tasks.Schedule(ctx, request)
+}
+
+// A completion whose frees the queue did not take answers 200 and is never asked again: the reconciler's walk queues
+// them, after a kill between the two passes too, until nothing of the repo is left, and then queues nothing more.
+func TestMoveFreesTheQueueDidNotTakeAreQueuedByTheReconciler(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin := testId("repo"), testId("sidecar-a")
+	fixture.activeRepo(repoId, admin)
+	fixture.plantRepoObjects(repoId)
+	migrationId := testId("migration")
+	queue := fixture.engine.host.Tasks
+	fixture.engine.host.Tasks = &refusingTasks{Tasks: queue, refuseCount: 1}
+	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	fixture.engine.host.Tasks = queue
+	if requests := fixture.shredRequests(repoId); len(requests) != 0 {
+		t.Fatalf("the refused queue holds %v", requests)
+	}
+
+	host := fixture.host.ServiceHost()
+	probe := &shredProbe{}
+	deps := probe.deps(nil)
+	recordGroup := deps.ShredGroup
+	deps.ShredGroup = func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+		if final {
+			// gkm's forms go in the final pass alone
+			if err := fixture.rawCluster("meta-1").Delete(ctx, gkmservice.GkmFormKey(repoId, 1)); err != nil {
+				return err
+			}
+		}
+		return recordGroup(ctx, cluster, repoId, final)
+	}
+	reconcile := func(queued int) {
+		t.Helper()
+		if counts, err := RunReconcile(fixture.ctx, host, nil); err != nil || counts.Failed != 0 || counts.Queued != queued {
+			t.Fatalf("reconcile: %+v %v, want %d queued", counts, err, queued)
+		}
+	}
+	shred := func(final bool, want EvsShredOutcome) {
+		t.Helper()
+		if outcome, err := RunShred(fixture.ctx, host, deps, EvsShredArgs(repoId, migrationId, final)); err != nil || outcome != want {
+			t.Fatalf("final %t: %v %v, want %v", final, outcome, err, want)
+		}
+	}
+	reconcile(1)
+	requests := fixture.shredRequests(repoId)
+	if len(requests) != 1 || !bytes.Equal(requests[0].Args, EvsShredArgs(repoId, migrationId, false)) {
+		t.Fatalf("the walk queued %v", requests)
+	}
+	fixture.clock.Advance(evsShredSettleWait)
+	shred(false, EvsShredFirstPassDone)
+	// only gkm's form is left, which a final pass lost here would leave for good
+	if families := fixture.repoFamilies(repoId); len(families) != 0 {
+		t.Fatalf("after the first pass: %v", families)
+	}
+	reconcile(1)
+	fixture.clock.Advance(evsShredStragglerWait)
+	shred(true, EvsShredFreed)
+	reconcile(0)
+	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("repo/ %s", object.GetState())
+	}
+}
+
+// Each family the frees delete keeps a moved repo queued by itself, so a family added to the deletes alone shows here.
+func TestMoveFreesAreQueuedWhileAnyFamilyIsLeft(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId := testId("repo")
+	cluster := fixture.rawCluster("meta-1")
+	segmentCluster, err := fixture.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := func() bool {
+		t.Helper()
+		left, err := EvsMovedRepoLeft(fixture.ctx, fixture.host.Blobs, cluster, repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return left
+	}
+	if left() {
+		t.Fatal("an empty repo has something left")
+	}
+	fixture.plantRepoObjects(testId("another repo"))
+	if left() {
+		t.Fatal("another repo's objects count")
+	}
+	fixture.plantRepoObjects(repoId)
+	for _, cluster := range []sidecar.BlobCluster{cluster, segmentCluster} {
+		for key := range fixture.host.Blobs.Dump() {
+			clusterId, objectKey, _ := strings.Cut(key, "/")
+			if clusterId == cluster.ClusterId() && strings.Contains(objectKey, sidecar.EvsKeyId(repoId)) {
+				if err := cluster.Delete(fixture.ctx, objectKey); err != nil {
+					t.Fatal(err)
+				}
+				if left() == (len(fixture.repoFamilies(repoId)) == 0) {
+					t.Fatalf("after %s: left %t with %v", objectKey, left(), fixture.repoFamilies(repoId))
+				}
+			}
+		}
+	}
+	if left() {
+		t.Fatal("something is left after the last delete")
 	}
 }
