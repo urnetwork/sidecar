@@ -57,6 +57,10 @@ func urServeGit(ctx context.Context, session *sidecar.DaemonGitSession) error {
 	if urDaemonEvsClient == nil {
 		return urRefuseGit(session.Stream, "ur: "+errUrNoEvsClient.Error())
 	}
+	// a store this device is changing over to answers in a moment
+	if err := session.Sidecar.AwaitStoreClients(ctx); err != nil {
+		return urRefuseGit(session.Stream, "ur: "+err.Error())
+	}
 	client, err := urDaemonEvsClient(session.Sidecar)
 	if errors.Is(err, errUrEvsNotFollowing) {
 		awaitUrStanding(ctx, session.Sidecar, defaultUrMountSettings().StandTimeout)

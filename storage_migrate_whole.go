@@ -324,8 +324,19 @@ func (self *storageMigrationRun) checkUnplaced(ctx context.Context) error {
 			continue
 		}
 		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
-		if err != nil {
-			// still not there, or with no key yet, and so with nothing in it
+		if storageMigrateUnkeyed(err) {
+			empty, err := self.emptyAtSource(ctx, repo.RepoId, err)
+			if err != nil {
+				return errors.Join(errStorageMigrateRetryPending, err)
+			}
+			if empty {
+				continue
+			}
+			if objectCount, byteCount, err = storageMigrateCountObjects(ctx, self.source, repo.RepoId); err != nil {
+				return errors.Join(errStorageMigrateRetryPending, err)
+			}
+		} else if err != nil {
+			// still not there, and so with nothing in it
 			continue
 		}
 		repo.Unplaced, repo.Step = false, SidecarMigrationStepInventoried
@@ -385,12 +396,18 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 			return SidecarMigrationStepCut, err
 		}
 		if _, err := mirror.syncMigration(ctx); err != nil {
-			if self.unplacedAtSource(repo.RepoId, err) {
+			empty, err := self.emptyAtSource(ctx, repo.RepoId, err)
+			if empty {
 				// nothing to move or to free, and asked for once more before the clients switch
 				repo.Unplaced = true
 				return SidecarMigrationStepFreed, nil
 			}
-			return SidecarMigrationStepCut, err
+			if err == nil {
+				_, err = mirror.syncMigration(ctx)
+			}
+			if err != nil {
+				return SidecarMigrationStepCut, err
+			}
 		}
 		return SidecarMigrationStepCut, self.cutOver(ctx, repo)
 	case SidecarMigrationStepCut:

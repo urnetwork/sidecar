@@ -89,7 +89,7 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 	}
 	status := self.StorageStatus()
 	review := &SidecarLogoutReview{
-		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, Queued: status.Queued,
+		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, Queued: status.Queued + status.Left,
 		OnlyCopies: logoutOnlyCopies(identity.SidecarId, status, kinds, migrations, self.logoutVaultEmpty),
 		Inboxes:    self.logoutInboxes(state, identity.SidecarId),
 	}

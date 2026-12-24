@@ -71,9 +71,14 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 		if !migration.Whole && storageMigrateUnkeyed(err) {
 			continue
 		}
-		if migration.Whole && self.unplacedAtSource(repo.RepoId, err) {
-			// the log names it, so the move does: its step judges it again once the log has stopped
-			objectCount, byteCount, err = 0, 0, nil
+		if migration.Whole && err != nil {
+			empty := false
+			if empty, err = self.emptyAtSource(ctx, repo.RepoId, err); empty {
+				// the log names it, so the move does: its step judges it again once the log has stopped
+				objectCount, byteCount = 0, 0
+			} else if err == nil {
+				objectCount, byteCount, err = storageMigrateCountObjects(ctx, self.source, repo.RepoId)
+			}
 		}
 		if err != nil {
 			return err
@@ -122,6 +127,26 @@ func (self *storageMigrationRun) unplacedAtSource(repoId Id, err error) bool {
 	}
 	pins, pinsErr := self.source.Pins().Pins(&repoId)
 	return pinsErr == nil && len(pins) == 0
+}
+
+// Whether err, the source's answer for a repo of a whole move, says that it holds nothing of it: it never held it, or
+// the repo waits for its first key, so that nobody has written to it. The log carries its row over, and its own device
+// goes on with its creation at the store it uses by then. A repo whose keys are there, whose device stopped before its
+// last call, is activated here as any admin may: false with no error, and its source answers for it from then on.
+func (self *storageMigrationRun) emptyAtSource(ctx context.Context, repoId Id, err error) (bool, error) {
+	if self.unplacedAtSource(repoId, err) {
+		return true, nil
+	}
+	if !storageMigrateUnkeyed(err) || self.source == nil {
+		return false, err
+	}
+	call := evsActivateCall(repoId)
+	call.retry = true
+	err = self.source.http.callMessage(ctx, call, nil)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY) {
+		return true, nil
+	}
+	return false, err
 }
 
 // Whether a count's answer says that the store holds nothing of a vault: none listed, or it never got its first key.

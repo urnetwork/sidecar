@@ -281,6 +281,12 @@ func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byt
 	if err != nil {
 		return false, err
 	}
+	return self.hostedRepoServed(ctx, repoId)
+}
+
+// Whether the hosted store serves this device a repo that is to have moved up: one that has not is not there, and one still
+// on its way is arriving.
+func (self *Sidecar) hostedRepoServed(ctx context.Context, repoId Id) (bool, error) {
 	handle := self.StoreHandle(StorageStoreRef{Mode: StorageModeHosted})
 	if err := handle.Err(); err != nil {
 		return false, err
@@ -288,11 +294,12 @@ func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byt
 	// calls of its own: an app that starts with no log kept has no evs client before a store that answers gives it one
 	calls := &evsHttp{settings: self.settings.Evs, clock: self.clock}
 	calls.setEndpoint(handle.Evs())
-	err = calls.callMessage(ctx, &evsCall{
+	err := calls.callMessage(ctx, &evsCall{
 		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
 		repoId: repoId, role: evsScopeRead, retry: true,
 	}, &protocol.EvsRefsReply{})
-	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) {
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
 		return false, nil
 	}
 	return err == nil, err

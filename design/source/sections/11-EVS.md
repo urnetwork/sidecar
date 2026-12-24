@@ -1654,7 +1654,9 @@ moved     GET .../refs?moved_after=<push sequence> lists only the refs whose las
           sequence (11.10) past that value, from {evsh_<repo_id>}, which keeps each ref's value beside its head;
           a value from before the sequence's restart, or a hash that lacks a ref, answers every ref, as GET
           .../refs does; a commit whose raise a crash lost (11.10's sequence row) is listed only at its ref's
-          next commit, so a reader also lists every ref, with no moved_after, at its first sync each UTC day
+          next commit, so a reader also lists every ref, with no moved_after, at its first sync each UTC day;
+          while the host's reseed gate is on (§19.10) either answer carries the header Evs-Refs-Reseed: on, since what
+          other devices still have to send back may be missing from it
 reply     one framed stream of u32 length | EvsReadFrame, each frame one of these parts by its set fields, with no
           oneof (§22.5's lint), the last with end true: the head summary (v, C_v, push id, pins, path epoch, index
           epoch); the Signed EvsPush
@@ -1983,8 +1985,8 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
-            that <dir>'s own git-lfs store holds, so the tip check refuses only what neither store
-            holds; where they require any and the network is outside the format2 gate (§19.11), whose store
+            that <dir>'s own git-lfs store holds, and touches a stale one ur/lfs alone holds, so a prune
+            running meanwhile keeps it and the tip check refuses only what neither store holds; where they require any and the network is outside the format2 gate (§19.11), whose store
             takes none, the import is refused before any evs write, saying why, unless the repo's versioning
             is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import
             that needs no such object asks for no gate
@@ -2162,7 +2164,8 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           format 2 not known to stand; no api answer yet, or a device clock over 5 minutes from api's; no verified
           state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
           (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
-          not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
+          not list, or lists at an earlier version than the mount's; a host whose reseed gate is on (11.9's moved row),
+          since the ref of another device whose tip needs an object may not be back; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
           again after a minute, doubling to 4 hours, that day staying open; the mount's git reads commits as evs
           holds them, whatever git-replace(1) keeps there
   told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
@@ -2597,7 +2600,10 @@ files      every file from both: each source path's newest version written into 
            both changed keeping both versions, the source's beside it under its name suffixed with the source's;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
-git        the source's git-lfs objects, refused outside the format2 gate, then its branches and tags imported
+git        the source's git-lfs objects, refused outside the format2 gate, one the destination holds already touched
+           where its newest version is LfsFreshAge old, so that the destination's own prune keeps it for the branch
+           that needs it, one that prune took written again, and all of them looked at again where a same-id repo's
+           replay brings a git ref; then its branches and tags imported
            beside the destination's (ur evs import, oids kept), a same-named branch with a different history coming
            over as <branch>-<device>, refnames taking no spaces; ur/index never moves
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited
@@ -3437,7 +3443,7 @@ cloud     the apps' cloud setup wizard may create the store indexer in the perso
           with it at the person's explicit word; the storage screen names the cloud and the account
 join      a device learns that its network has a network store, and its holder, by §9.6's listeners list on evs/store
           (POST /socket/listeners), which answers a client of the network every live registration of that name in its
-          own network with its mark, network or island, and store_genesis, its store's Genesis hash, under the
+          own network with its mark, network, island or moved, and store_genesis, its store's Genesis hash, under the
           holder's signed claim, the network store's holder registering it marked network (owner decision 816's answer
           23); a device holding an island lists it at each start and foreground and every 10 minutes while it runs, and
           from 1 s on, doubling to 30 s, while a holder it names does not answer, as one whose listener comes up again; a
@@ -3451,10 +3457,18 @@ move      moving store to another indexer, or removing the store indexer, moves 
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
           requires pairing again (§7.9's handoff, QD-1682). The island starts empty except for the write
-          queue's file changes, which become its first content: each general repo the queue writes is made there
-          under its name and a new id, for the store left still holds the old id with its group, keys and history,
-          and the changes are applied in the order made. Should the two stores come together again they meet as two
-          repos of one name. A git push, a deposit or a record entry stays queued for the store left. A merge of
+          queue's git pushes and file changes, which become its first content: each general repo the queue writes is
+          made there under its name and a new id, for the store left still holds the old id with its group, keys and
+          history; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
+          brings a repository in, and the file changes are applied in the order made. Should the two stores come
+          together again they meet as two repos of one name. A change of the list of what the device listens on ends,
+          for it writes its own again on its island. What an island cannot take stays on the device: a
+          deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
+          makes one of, a tag, and a branch an import refuses. It goes to the store left should that take the device
+          back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
+          repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
+          they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
+          act, for text leaves the sealed store. A merge of
           other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
@@ -3723,7 +3737,10 @@ clash     the two logs each name their own of what a network or a member holds o
           has one that holds only the list of what each device listens on besides, since each device writes its own
           again in the store it joins (the listeners row's rule; §11.12's merge table). A repo created there that
           never got its first key, its device having joined the other store right then, holds nothing either: a
-          merge goes on without it, and its device makes it again in the store it uses
+          merge goes on without it, and its device makes it again in the store it uses. A whole move takes over
+          the log's row of such a repo, and of one whose creation the store never got, and goes on: the mover tries
+          its activation first, for its keys may be there and only its device's last call not, asks for it once
+          more before the stores switch, and its device finishes the creation in the store it then uses
 names     a repo meets another of its kind by the display names the two logs' configs give them (11.12), where merge
           is offered for a general repo whose refs all hold files: a git ref's merge runs through a device's own
           mounts of the store it uses, so such a repo is kept beside the other or stays. Once every clash is
@@ -3789,6 +3806,24 @@ switch    the mover's clients take the hosted store once every repo is freed or 
           device verified, and evs serves it the config repo. After a renewal api and evs still have the start of a
           log a device's store keeps, the config repo there a tombstone. It asks when the holder falls silent, and
           then at the waits of a redial
+between   a device takes the hosted store with the first repo that moved, and the rest can wait for days, for a paused
+          move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
+          and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
+          the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
+          its cut, and its moved answer sends the call back to the hosted store. A new repo is placed in the hosted
+          store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
+          is not there
+bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
+          the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
+          HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, and shows the last
+          answer meanwhile. Done ends the asking and every call to the old holder, and stays shown until the app closes
+over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its clients took the hosted store: it closes
+          its store to the network's devices, stops listening as the network's store and listens on evs/store under
+          the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
+          whole move of that store alone; every other route, act and hint stream is refused. A device that the
+          holder refuses, as one of no Owner's, or that hears nothing from it reads the end from the hosted store: it
+          is over once each repo of the log that this device reads stands there, or once the log no longer has the
+          old holder
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
@@ -3889,7 +3924,8 @@ refused   while a tagged server or agent stands in the store, for an island admi
           compute plan; and where the store's log asks for more than this one signature
 review    `ur storage migrate` and the wizard say it in the same words (StoreRemovalNotice, the migration's notice):
           what moves and from where, that the old store stays until the keeper has checked every object, what each
-          other device keeps and loses, and where everything stored so far stays readable
+          other device keeps and loses, the mail and record entries it could not send among them, which stay on it
+          alone, and where everything stored so far stays readable
 start     signs the keeper as the network's store indexer, unless it is that already, and moves the store to it as any
           whole move to another device does. At every moment before the last step the log names a well-formed network
           store, so a stop or a give-up leaves every device a store that it reads and writes
@@ -3901,7 +3937,9 @@ give up   any device that may name a store indexer names one: the removal ends a
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
-          it finds the island that lists the store's Genesis and believes only a log that continues its own pin
+          it finds the island that lists the store's Genesis and believes only a log that continues its own pin.
+          While it goes over, a second or two, a call of the person's waits for the new island's first state
+          (Storage.Device.StoreClientsTimeout, 20 s) and is then refused in a person's words; a join does the same
 frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
           start: they free what the keeper took, which takes longer than the move (11.12's shred phases)
 back      by the ordinary pairing alone. An admission by an Admin gives a left device no consent of its member's

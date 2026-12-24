@@ -44,6 +44,8 @@ type migrateStore struct {
 	engine  *evsservice.EvsEngine
 	// The response presented to the mover, after the store completes its request.
 	reply func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error)
+	// Called with each of the mover's requests before the store takes it.
+	before func(request *http.Request)
 }
 
 // The world's current site as a store.
@@ -74,6 +76,9 @@ type migrateTransport struct {
 }
 
 func (self *migrateTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if before := self.store.before; before != nil {
+		before(request)
+	}
 	recorder := httptest.NewRecorder()
 	self.store.engine.Handler().ServeHTTP(recorder, request)
 	for {

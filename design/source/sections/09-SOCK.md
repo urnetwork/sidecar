@@ -228,8 +228,8 @@ request  {name | name_token, cursor}: a plaintext name (tls/, smtp/ or evs/store
          name it does not already hold; a <net>: prefix and ur/ names, which name another network, answer 400
 answer   {listeners: [{listener_client_id, sidecar_id, listen_id, protocol, version, alpn, app_mode,
          store_genesis, serving, draining, claim}], cursor}: every live lease of the name's group (9.8), at
-         most 1,024 a page in lease-key order, with the mark app_mode carries (network or island on
-         evs/store) and each registration's other fields, its load, weight, ejection state and certified and
+         most 1,024 a page in lease-key order, with the mark app_mode carries (network, island or, on the
+         old holder of a store that moved up, moved on evs/store, §11.13.1) and each registration's other fields, its load, weight, ejection state and certified and
          ACME names left out, which only route; claim is the Signed registration, which the caller may check
          against the listener's binding before acting (§5.5); a lease past its 45 s TTL is gone, so a
          listener that is offline is never listed, and the answer is a snapshot, true when read
@@ -443,7 +443,9 @@ paths   relayed by default, as every sidecar pair is (§6, D-PROTO-10), the byte
         one, debiting nothing; the holder's own Sidecar reaches its store in process, with no stream; a read
         from a local store debits no hosted download (§20)
 away    a dialer that finds no listener, or gets no ACCEPT within 5 s, works from its cache and queues its
-        pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min
+        pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min; while a person
+        waits, a read, list or search of theirs having found the holder away in the last minute
+        (Storage.HolderWaitWindow), it redials from 1 s, doubling to 30 s, as for a store it was just told of
 ```
 
 **Pairing (owner decision 816's answer 19).** Two Community islands' untagged devices, browser devices aside (§18's D-SDK-40), pair over `evs/store` (§7.9's pair row): one lists `evs/store`'s `island` entries (9.6), dials the chosen device's for the pairing route's `offer`, `confirm` and `cancel` forms, which that device answers only while its person has pairing open, and each island then admits the other device with capability bit 5, for reach alone. What reach needs from the other island is all a paired device gets, by the route's `reach` form, asked at each session and again when a dial it names is refused: the other device's derived overlay address with its derivation's i (§17.4), the subnet routes it serves the asker, and, for each blinded name it listens on that its island's policy lets the asker dial, that name with its token path, through a `K_sock` rotation's overlap both paths (9.4); never `K_sock`, a key, the config or the policy, so the paired device dials those names by their token paths alone, listed services' entries and badges coming by the live `LISTENERS` ask, the device's own evaluation (DESIGN-COMPUTE.md §26.8). Dialing such a name, it checks before OPEN that the listener's verified `sidecar_id` is the device it paired with and that the device's last reach answer gave that token path, in place of the `listen` grant it cannot read (9.6's dialer), and the listener admits it by its island's policy for reach at step 6. Where that device is the network's mail receiver, it answers the paired device's remote mail routes, `POST /mail/v1/remote/<call>`, on the same socket, a service call, the caller reading no repo itself (§15.4's D-MAIL-22). Every other route of the holder, evs's, gkm's and the log's, refuses a bit-5 caller, and the route's `unpair` form carries an unpairing's revocation (§7.9's unpair row).

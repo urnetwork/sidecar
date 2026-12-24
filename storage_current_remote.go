@@ -358,10 +358,10 @@ func (self *storageRemoteStore) setName(name string) {
 	self.name = name
 }
 
-// The holder's device name as the network's config has it now, else as the newest ref carried it.
+// The holder's device name as the network's config has it now or gave it last, else as the newest ref carried it.
 func (self *storageRemoteStore) holderName() string {
 	if sidecar := self.sidecar.Value(); sidecar != nil {
-		if name := sidecar.storageHolderConfigName(self.holder.SidecarId); name != "" {
+		if name := sidecar.storageHolderName(self.holder.SidecarId); name != "" {
 			return name
 		}
 	}
@@ -440,7 +440,17 @@ func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 // What a request that got no answer hands its caller. A holder that is switched off sends no end of its streams: a request
 // on one open since before ends as the holder's silence does, which alone does not tell an absent holder from a stream the
 // holder gave up. One dial asks, and its failure is the answer; a holder that takes it leaves the request's own error.
+// Somebody who waits for a holder that is away has it redialed soon.
 func (self *storageRemoteStore) unanswered(ctx context.Context, err error) error {
+	err = self.unansweredError(ctx, err)
+	if errors.Is(err, ErrEvsHolderOffline) && holderWaited(ctx) {
+		self.link.Await()
+	}
+	return err
+}
+
+// unanswered's error.
+func (self *storageRemoteStore) unansweredError(ctx context.Context, err error) error {
 	var ended *SocketCodeError
 	if errors.Is(err, ErrEvsHolderOffline) || !errors.As(err, &ended) || ended.ResetCode != protocol.StreamResetCode_RST_PEER_TIMEOUT {
 		return err

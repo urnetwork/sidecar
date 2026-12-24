@@ -30,7 +30,12 @@ func TestEvsQueueGoesOntoTheIslandOfALeftDevice(t *testing.T) {
 	queue := client.writeQueue()
 	for range 2 {
 		// noted twice, as after a stop before the store in use changed
-		if err := queue.noteLeft(left, func(repoId Id) (string, bool) { return "notes", repoId == writer.world.repoId }); err != nil {
+		if err := queue.noteLeft(left, func(repoId Id) (string, evsQueueLeftFate) {
+			if repoId != writer.world.repoId {
+				return "", evsQueueLeftStays
+			}
+			return "notes", evsQueueLeftGoes
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,7 +100,7 @@ func TestEvsQueueStaysForAStoreThatTookTheDeviceBack(t *testing.T) {
 	writer.holder.goAway()
 	change := writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
 	queue := writer.test.client.writeQueue()
-	if err := queue.noteLeft(writer.holder.genesis, func(Id) (string, bool) { return "", true }); err != nil {
+	if err := queue.noteLeft(writer.holder.genesis, func(Id) (string, evsQueueLeftFate) { return "", evsQueueLeftGoes }); err != nil {
 		t.Fatal(err)
 	}
 	taken, err := queue.takeLeft(context.Background(), writer.holder.genesis, func(context.Context, *evsQueueLeftRepo) error {
@@ -109,4 +114,27 @@ func TestEvsQueueStaysForAStoreThatTookTheDeviceBack(t *testing.T) {
 	writer.deliverAll(t, 4, false)
 	writer.requireCommitted(t, change)
 	writer.requireRead(t, "notes.txt", []byte("a line"))
+}
+
+// A change of the list a device keeps of what it listens on ends as the store leaves: the device writes its own again in
+// the store it uses. A change of another repo the network makes stays, and is listed.
+func TestEvsQueueEndsTheListenersListOfALeftDevice(t *testing.T) {
+	for fate, waits := range map[evsQueueLeftFate]int{evsQueueLeftEnds: 0, evsQueueLeftStays: 1} {
+		writer := newEvsQueueTestWriter(t)
+		writer.holder.goAway()
+		change := writer.queue(t, ListenersFilePath(writer.world.signer.sidecarId), []byte("a list"), 1, nil)
+		queue := writer.test.client.writeQueue()
+		for range 2 {
+			// again after a stop
+			if err := queue.noteLeft(writer.holder.genesis, func(Id) (string, evsQueueLeftFate) { return "", fate }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if records, _, err := queue.leftBehind([32]byte{3}); err != nil || len(records) != waits || writer.test.client.QueueCount() != waits {
+			t.Errorf("fate %d leaves %d changes listed and %d waiting, %v", fate, len(records), writer.test.client.QueueCount(), err)
+		}
+		if state := writer.entry(t, change).State; (state == EvsQueueWaiting) != (waits == 1) {
+			t.Errorf("fate %d leaves the change %s", fate, state)
+		}
+	}
 }

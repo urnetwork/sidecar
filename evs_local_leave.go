@@ -1,0 +1,213 @@
+//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// Git pushes a left device holds waiting for the store that left it, on the desktop legs (evs_queue_leave.go's git
+// row): their objects lie in the bare repository their mount kept, whole, so each branch goes into the island's repo as
+// `ur evs import` brings any repository in (evs_local_import.go), with every commit under its own oid.
+//
+//	branch   main first, then each other branch with a push waiting, at the tip its mount has: one import a branch,
+//	         which a stop resumes. A branch the island's repo has at that tip is done, one the last push deleted has
+//	         nothing to bring
+//	stays    a branch the import refuses for good (ErrEvsImportRefused, a step past a push's bounds, git's own
+//	         refusal): the pushes of its repo wait on, and are written out for the person (storage_left.go)
+//	end      once every branch is there, each push ends committed, its journal entry and its pin gone first, so no
+//	         later start sends it anywhere. One that a stop cut off before it was accepted changed nothing, and goes
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// Brings the branches records push, all of one repo, into islandRepoId and ends them. errEvsQueueGitStays where one
+// cannot go.
+func (self *EvsMounts) carryGit(ctx context.Context, islandRepoId Id, records []*evsQueueRecord) error {
+	from, ok := self.Get(records[0].RepoId)
+	if !ok || from.receiver == nil {
+		return fmt.Errorf("%w: no mount holds its commits", errEvsQueueGitStays)
+	}
+	repo := self.client.Repo(islandRepoId)
+	if _, ok := self.Get(islandRepoId); !ok {
+		if _, err := repo.Mount(ctx, &EvsMountArgs{AgentLabel: from.AgentLabel}); err != nil {
+			return err
+		}
+	}
+	return from.carryGit(ctx, repo, records)
+}
+
+// EvsMounts.carryGit from this mount.
+func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*evsQueueRecord) error {
+	branches := [][]byte{}
+	for _, record := range records {
+		if err := self.receiver.settleReserved(ctx, record); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(branches, func(branch []byte) bool { return bytes.Equal(branch, record.RefName) }) {
+			branches = append(branches, record.RefName)
+		}
+	}
+	// main first: what the others share with it is then there
+	if i := slices.IndexFunc(branches, func(branch []byte) bool { return bytes.Equal(branch, EvsMainRefName) }); 0 < i {
+		branches = slices.Insert(slices.Delete(branches, i, i+1), 0, EvsMainRefName)
+	}
+	for _, branch := range branches {
+		if err := self.carryBranch(ctx, to, branch); err != nil {
+			return err
+		}
+	}
+	for _, record := range records {
+		if err := self.receiver.endCarried(ctx, record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Imports one branch at its local tip.
+func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch []byte) error {
+	name := EvsGitRefOfName(branch)
+	tip, err := self.localRef(ctx, name)
+	if err != nil || tip == nil {
+		return err
+	}
+	has, err := to.gitTipStands(ctx, branch, *tip)
+	if err != nil || has {
+		return err
+	}
+	_, err = to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || errors.Is(err, ErrEvsGitFailed) {
+		// what the import had begun goes, and what it brought stays as the branch it is
+		if _, abandonErr := to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch, Abandon: true}); abandonErr != nil &&
+			!errors.Is(abandonErr, ErrEvsImportRefused) {
+			return errors.Join(err, abandonErr)
+		}
+		return fmt.Errorf("%w: %w", errEvsQueueGitStays, err)
+	}
+	return err
+}
+
+// Whether this repo's mount has replayed branch to tip.
+func (self *EvsRepo) gitTipStands(ctx context.Context, branch []byte, tip EvsGitOid) (bool, error) {
+	mounts := func() *EvsMounts {
+		self.client.stateLock.Lock()
+		defer self.client.stateLock.Unlock()
+		mounts, _ := self.client.localTier.(*EvsMounts)
+		return mounts
+	}()
+	if mounts == nil {
+		return false, ErrEvsNotBuilt
+	}
+	sync := mounts.gitSync()
+	if mount, ok := mounts.Get(self.repoId); sync == nil && ok && mount.sync != nil {
+		sync = mount.sync
+	}
+	if sync == nil {
+		return false, ErrEvsNotBuilt
+	}
+	refId, err := self.resolveRefId(ctx, branch, nil)
+	if err != nil {
+		return false, err
+	}
+	state, err := sync.Ref(ctx, refId)
+	if err != nil || state.Tip == nil {
+		return false, err
+	}
+	return *state.Tip == tip, nil
+}
+
+// Finishes a push that a stop cut off between its reservation and its acceptance, as delivery does.
+func (self *EvsGitReceiver) settleReserved(ctx context.Context, record *evsQueueRecord) error {
+	if record.Git.Accepted {
+		return nil
+	}
+	return self.withApply(ctx, record.Git.RefId, func() error {
+		journal, err := self.engine.state.journal(record.Git.RefId)
+		if err != nil {
+			return err
+		}
+		update := journal.linked(record)
+		if update == nil {
+			return nil
+		}
+		if err := self.recoverGit(ctx, record.Git.RefId, journal, update); err != nil {
+			return err
+		}
+		if journal.linked(record) != nil {
+			kept, err := self.client.writeQueue().gitRecord(self.mount.RepoId, record.Git.RefId, journal, update)
+			if err != nil {
+				return err
+			}
+			record.Git.Accepted = kept.Git.Accepted
+		}
+		return nil
+	})
+}
+
+// Ends a push whose branch the island has: its journal entry, its pin, then its place in the queue.
+func (self *EvsGitReceiver) endCarried(ctx context.Context, record *evsQueueRecord) error {
+	queue := self.client.writeQueue()
+	if err := self.withApply(ctx, record.Git.RefId, func() error {
+		journal, err := self.engine.state.journal(record.Git.RefId)
+		if err != nil {
+			return err
+		}
+		update := journal.linked(record)
+		if update == nil {
+			return nil
+		}
+		record.Git.Covered = true
+		if err := queue.keep(record); err != nil {
+			return err
+		}
+		journal.deleteUpdate(update.Seq)
+		return self.engine.state.writeJournal(record.Git.RefId, journal)
+	}); err != nil {
+		return err
+	}
+	if err := self.unpinGit(ctx, record); err != nil {
+		return err
+	}
+	record.State = EvsQueueCommitted
+	return queue.end(record)
+}
+
+// The update record reserved, nil once the journal holds it no more.
+func (self *EvsJournalRef) linked(record *evsQueueRecord) *EvsJournalUpdate {
+	update := self.update(record.Git.LocalSeq)
+	if update == nil || update.Queue == nil || update.Queue.Id != record.QueueId {
+		return nil
+	}
+	return update
+}
+
+// Writes the branches records push into a git bundle at path, which any git clones or fetches from; false where no
+// mount holds them.
+func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (bool, error) {
+	mount, ok := self.Get(records[0].RepoId)
+	if !ok {
+		return false, nil
+	}
+	args := []string{"bundle", "create", "--quiet", path}
+	for _, record := range records {
+		name := EvsGitRefOfName(record.RefName)
+		tip, err := mount.localRef(ctx, name)
+		if err != nil {
+			return false, err
+		}
+		if tip != nil && !slices.Contains(args, name) {
+			args = append(args, name)
+		}
+	}
+	if len(args) == 4 {
+		// each push deleted what it named
+		return false, nil
+	}
+	_, err := mount.Git(ctx, args...)
+	return err == nil, err
+}

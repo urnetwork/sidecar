@@ -29,6 +29,10 @@ type SidecarStorageSettings struct {
 	HolderRetryInterval time.Duration
 	// 10 min: where HolderRetryInterval's doubling stops.
 	HolderRetryMaxInterval time.Duration
+	// settings:"zero": 1 min: how long after somebody's read, list or search found the holder away the device redials it
+	// from Device.ListenRetryInterval on, doubling to HolderRetryInterval, in place of the schedule above. Zero means that
+	// the schedule above holds whoever waits.
+	HolderWaitWindow time.Duration `settings:"zero"`
 	// 4 http streams a device keeps to its holder, beside one hints stream; the in-process transport's too.
 	StreamCount int
 	// 60 s: an idle http stream to the holder closes.
@@ -184,6 +188,9 @@ type SidecarStorageMigrateSettings struct {
 	// 8 MiB: the largest record of one migration, its repos and clashes, about 20,000 repos, inside a driver's answer
 	// (storage_migrate_record.go). A move with more is refused as it is proposed.
 	RecordMaxByteCount int64
+	// 30 days: how long the holder of a store that moved up whole goes on telling the Owner's other devices how that move
+	// ended (storage_follow.go). A device away for longer reads it from the hosted store.
+	MovedAnswerTime time.Duration
 }
 
 // The cache's settings beyond its cap.
@@ -211,7 +218,8 @@ type SidecarStorageDeviceSettings struct {
 	// 1 s, doubling to HolderRetryInterval: the wait before a device that holds the network's store tries again to
 	// listen for the others, while its gate, its engines or its registration are not ready. No other device finds the
 	// store until it listens, so the first tries after a designation or a start come soon. The wait before a device asks
-	// a store again that the listeners list names as serving and that did not answer, too.
+	// a store again that the listeners list names as serving and that did not answer, too, and before it redials the
+	// holder of its own store while somebody waits for it (HolderWaitWindow).
 	ListenRetryInterval time.Duration
 	// 64: the most projection pages a join reads from one holder per pass.
 	JoinReadPageCount int
@@ -219,6 +227,9 @@ type SidecarStorageDeviceSettings struct {
 	JoinReadPageByteCount int64
 	// 60 s: how long one pass's read of one listed holder's log may take, its dial included.
 	JoinReadTimeout time.Duration
+	// 20 s: how long a person's call waits while this device goes over to another store, by a join or because the store
+	// it used left it, before it is refused in words for a person (Sidecar.AwaitStoreClients).
+	StoreClientsTimeout time.Duration
 	// 2^62 B: the largest cap or cache cap the person's storage acts take (storage.cap, storage.cache, an app's SetCap
 	// and SetCacheCap; storage_acts.go), past any disk, so a count read from a wire or a binding cannot overflow a sum.
 	ChoiceMaxByteCount int64
@@ -234,6 +245,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		MemoryByteCount:        64 * 1024 * 1024,
 		HolderRetryInterval:    30 * time.Second,
 		HolderRetryMaxInterval: 10 * time.Minute,
+		HolderWaitWindow:       1 * time.Minute,
 		StreamCount:            4,
 		StreamIdleTimeout:      60 * time.Second,
 		ListenStreamCount:      1024,
@@ -259,6 +271,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			DriverRequestMaxByteCount: 64 * 1024,
 			DriverAnswerMaxByteCount:  16 * 1024 * 1024,
 			RecordMaxByteCount:        8 * 1024 * 1024,
+			MovedAnswerTime:           30 * 24 * time.Hour,
 		},
 		Cache: &SidecarStorageCacheSettings{},
 		Queue: &SidecarStorageQueueSettings{},
@@ -271,6 +284,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			JoinReadPageCount:     64,
 			JoinReadPageByteCount: 16 * 1024 * 1024,
 			JoinReadTimeout:       60 * time.Second,
+			StoreClientsTimeout:   20 * time.Second,
 			ChoiceMaxByteCount:    int64(1) << 62,
 		},
 	}

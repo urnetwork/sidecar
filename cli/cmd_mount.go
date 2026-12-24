@@ -136,6 +136,10 @@ func (self *urDaemonNetwork) evsClient() (*sidecar.EvsClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	// a person's command waits for the clients of a store this device is changing over to
+	if err := running.AwaitStoreClients(context.Background()); err != nil {
+		return nil, err
+	}
 	return urDaemonEvsClient(running)
 }
 

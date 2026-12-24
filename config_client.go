@@ -240,6 +240,9 @@ type ConfigClientSettings struct {
 	// the rollback head_alarm (§6.4): 1 minute, past a holder that restarts, moves or lags for a moment and is then
 	// current.
 	RollbackConfirmInterval time.Duration
+	// The longest a write waits after a start for the log to be read to its end, before it fails and is tried again: 20 s,
+	// past the few seconds another device takes to deliver a config key made while this one was off.
+	StartReadTimeout time.Duration
 	// The most pages one follow reads before the next pass takes over: 64, some 65,000 entries, past the 4,096 a base
 	// may leave unfolded.
 	MaxPagesPerFollow int
@@ -265,6 +268,7 @@ func DefaultConfigClientSettings() *ConfigClientSettings {
 		FollowTimeout:           60 * time.Second,
 		RetryInterval:           10 * time.Second,
 		RollbackConfirmInterval: 1 * time.Minute,
+		StartReadTimeout:        20 * time.Second,
 		MaxPagesPerFollow:       64,
 		RetainedEntryByteCount:  1024 * 1024,
 	}
@@ -361,6 +365,9 @@ type ConfigClient struct {
 	// WaitFor as the position's does, since a fork leaves the position where it was. Set on the way out of every follow
 	// (noteStopped), the one applier of either log and the one start
 	stopped *MonitorValue[*ConfigForkError]
+	// when this client started, and whether a follow has read the log to its end since (config_client_start_read.go)
+	startedAt time.Time
+	startRead *MonitorValue[bool]
 
 	stateLock sync.Mutex
 	// the newest pin this device held, persisted: no restart lands below it
@@ -487,6 +494,8 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		wake:          make(chan struct{}, 1),
 		position:      NewMonitorValue[uint64](0),
 		stopped:       NewMonitorValue[*ConfigForkError](nil),
+		startedAt:     clock.Now(),
+		startRead:     NewMonitorValue(false),
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
@@ -895,6 +904,9 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 		}
 	}
 	err := self.followPages(ctx)
+	if err == nil {
+		self.noteStartRead()
+	}
 	self.dropLeftStore()
 	var removed *ConfigRemovedError
 	if errors.As(err, &removed) && self.args.sidecarId != (Id{}) {
@@ -1400,11 +1412,12 @@ func (self *ConfigClient) readProjection(ctx context.Context, after uint64) (*Co
 // position as served. Under followLock.
 func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 	position := self.appliedPosition()
-	alarm := false
+	alarm, hinted, floor := false, uint64(0), uint64(0)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		known := max(self.readHinted, self.floor.GetVersion())
+		hinted, floor = self.readHinted, self.floor.GetVersion()
+		known := max(hinted, floor)
 		if position < known {
 			if self.withheldSince.IsZero() {
 				self.withheldSince = self.clock.Now()
@@ -1416,7 +1429,7 @@ func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 	}()
 	if alarm {
 		vaultSupport{log: self.args.SupportLog}.configWithheld()
-		self.log.Warningf("[config]%s api serves through %d of what this device holds proof of", self.args.NetworkId, projection.Tip.GetVersion())
+		self.log.Warningf("[config]%s api serves through %d of what this device holds proof of: a hint of %d, a pin of %d", self.args.NetworkId, projection.Tip.GetVersion(), hinted, floor)
 		local := self.Pin()
 		if unconfirmed := self.UnconfirmedPin(); unconfirmed != nil && local.GetVersion() < unconfirmed.GetVersion() {
 			local = unconfirmed
