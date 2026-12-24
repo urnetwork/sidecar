@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // Which files of a Go app's folder are its source (DESIGN-COMPUTE.md §58.2): the Go files, go.mod and go.sum, and what a
 // //go:embed line of a Go file names. The Go app may keep its own data in the same folder, and none of that is source: it
 // neither goes into a build nor makes the source another one.

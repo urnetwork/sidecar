@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The compiler's own preparation (DESIGN-COMPUTE.md §58.3; the lead's decision of 2026-12-24): in an app that brings Go's
 // compiler as a wasm file, the compiler becomes this device's own machine code, once after an update of the app, which
 // takes a minute or more of the processor and a place on the disk. A Go app's page that is opened starts it, so that it is
