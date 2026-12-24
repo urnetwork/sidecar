@@ -28,6 +28,8 @@ type testSessionPushStreams struct {
 
 	// called as a push arrives, nil for nothing
 	appended func()
+	// what a push is answered with though evs took it, nil for its commit
+	answer error
 
 	stateLock sync.Mutex
 	pushes    []*RecordStreamPush
@@ -42,6 +44,9 @@ func (self *testSessionPushStreams) Append(ctx context.Context, repoId Id, push 
 	defer self.stateLock.Unlock()
 	self.pushes = append(self.pushes, push)
 	self.version += 1
+	if self.answer != nil {
+		return nil, self.answer
+	}
 	return &RecordStreamCommit{Version: self.version, TimeMillis: 1762387200000}, nil
 }
 
