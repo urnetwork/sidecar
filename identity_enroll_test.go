@@ -1068,7 +1068,8 @@ func TestLogoutWaitsForTheRemovalOfAReplacedClient(t *testing.T) {
 	if err := world.enroll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
 	first := world.sidecar.currentIdentity()
 	refuse := func(byJwt string) {
 		world.api.stateLock.Lock()
@@ -1080,10 +1081,12 @@ func TestLogoutWaitsForTheRemovalOfAReplacedClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuse(firstByJwt)
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
 	if err := world.enroll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 2))
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
 	second := world.sidecar.currentIdentity()
 	world.installAuthority(t, nil)
 	if err := world.sidecar.Logout(t.Context()); err == nil || world.sidecar.currentIdentity() == nil || world.sidecar.currentIdentity().ClientId != second.ClientId {
