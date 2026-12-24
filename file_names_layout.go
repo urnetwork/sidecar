@@ -16,6 +16,10 @@ type fileNamesLayout struct {
 	rows  []*fileCandidate
 	masks []uint64
 	tags  []uint16
+	// Every row's folded names one after the other, and where each row's end. A pass reads them in order, where the
+	// rows and their own names stand all over the memory.
+	texts []byte
+	ends  []int
 	// The place in folders of the large ignored folder a row is in, or is, and -1 for every other row.
 	inside  []int32
 	folders []*fileIgnoredFolder
@@ -69,16 +73,33 @@ func fileNameTag(id Id) uint16 {
 	return uint16(id[0])<<8 | uint16(id[1])
 }
 
-// Appends one row. The mask covers the names the file had before, so an old name is found by the same pass.
+// Appends one row. The mask and the text cover the names the file had before, so an old name is found by the same pass.
 func (self *fileNamesLayout) add(row *fileCandidate, folder int32) {
 	mask := fileNameMask(row.folded.full)
+	self.texts = append(self.texts, row.folded.full...)
+	// a name alone is nearly always the end of the whole, and its stem the start of the name
+	if !strings.HasSuffix(row.folded.full, row.folded.base) || !strings.HasPrefix(row.folded.base, row.folded.stem) {
+		self.texts = append(append(append(append(self.texts, '\n'), row.folded.base...), '\n'), row.folded.stem...)
+	}
 	for _, former := range row.file.Former {
-		mask |= fileNameMask(fileFold(former))
+		folded := fileFold(former)
+		mask |= fileNameMask(folded)
+		self.texts = append(append(self.texts, '\n'), folded...)
 	}
 	self.rows = append(self.rows, row)
 	self.masks = append(self.masks, mask)
+	self.ends = append(self.ends, len(self.texts))
 	self.tags = append(self.tags, fileNameTag(row.file.FileId))
 	self.inside = append(self.inside, folder)
+}
+
+// The folded names of one row.
+func (self *fileNamesLayout) text(at int) []byte {
+	from := 0
+	if 0 < at {
+		from = self.ends[at-1]
+	}
+	return self.texts[from:self.ends[at]]
 }
 
 // Judges each directory by the ignore files held for it and for those above it. Nothing here reads the host.
@@ -142,7 +163,9 @@ func (self *fileIgnoreScopes) judged(row *fileCandidate) *fileCandidate {
 func newFileNamesLayout(paths map[string]*fileCandidate, scopes *fileIgnoreScopes, settings *FileFindSettings) *fileNamesLayout {
 	layout := &fileNamesLayout{places: map[string]int32{}}
 	entries, files := map[string]int{}, map[string]int{}
+	textByteCount := 0
 	for name, row := range paths {
+		textByteCount += len(row.folded.full)
 		if folder := scopes.folder(path.Dir(name)); folder != "" {
 			entries[folder]++
 			if row.file.Kind != "folder" {
@@ -158,6 +181,8 @@ func newFileNamesLayout(paths map[string]*fileCandidate, scopes *fileIgnoreScope
 	}
 	layout.rows = make([]*fileCandidate, 0, len(paths))
 	layout.masks = make([]uint64, 0, len(paths))
+	layout.texts = make([]byte, 0, textByteCount)
+	layout.ends = make([]int, 0, len(paths))
 	layout.tags = make([]uint16, 0, len(paths))
 	layout.inside = make([]int32, 0, len(paths))
 	for _, row := range paths {
