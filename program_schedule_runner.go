@@ -39,7 +39,7 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 		return advanced && valid && !same
 	case ProgramScheduleSkippedBusy, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
 		return advanced && same
-	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 		return same && valid
 	default:
 		return false
@@ -72,7 +72,7 @@ func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 					return false
 				}
 				active = next
-			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 				if active == nil || active.writer != next.writer || !bytes.Equal(body.GetLastRunId(), active.body.GetLastRunId()) {
 					return false
 				}
