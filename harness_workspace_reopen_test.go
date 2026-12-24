@@ -32,7 +32,7 @@ func newTestHarnessStarts(t *testing.T) *testHarnessStarts {
 	return &testHarnessStarts{
 		t: t, openRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}, parent: t.TempDir(),
 		owners: &harnessWorkspaceOwners{owner: owner, networks: map[string]bool{owner.Network: true, "another network": true},
-			former: map[string]bool{"installation before": true}, erased: map[string]bool{}},
+			kept: map[string]bool{}, erased: map[string]bool{}},
 	}
 }
 
@@ -319,7 +319,7 @@ func (self *testHarnessStoreNetwork) leaveGitHostStores(ctx context.Context) {
 // The next start removes what sessions that are over left, and the outside repository's store with it. What it can't
 // prove to be that stays: a folder with unsaved work, one an open session names, one another process holds, a link,
 // another installation's and another network's, one whose lock file doesn't read, and what isn't a workspace at all.
-// Unsaved work of a network nobody here is in any more stays too, and of the installation before its keys were lost.
+// Unsaved work of a network nobody here is in any more stays too.
 // Once the device left the network the open session's goes as well, and nothing unsaved.
 func TestHarnessLeftoverWorkspaces(t *testing.T) {
 	starts := newTestHarnessStarts(t)
@@ -349,7 +349,7 @@ func TestHarnessLeftoverWorkspaces(t *testing.T) {
 	starts.world.harness.network = &testHarnessStoreNetwork{client: &EvsClient{args: &EvsClientArgs{GitDirectory: stores, Git: device.settings}, settings: &EvsSettings{}}}
 
 	nowhere := harnessWorkspaceOwner{Instance: owner.Instance, Network: "a network that is gone", Device: "a device that is gone"}
-	before := harnessWorkspaceOwner{Instance: "installation before", Network: "network before", Device: "device before"}
+	before := harnessWorkspaceOwner{Instance: owner.Instance, Network: "network before", Device: "device before"}
 	unsaved := []string{starts.unsaved(owner), starts.unsaved(nowhere), starts.unsaved(before)}
 	saves := []string{starts.leftover(nowhere), starts.leftover(before)}
 	// a removal that was cut short, whose repository no longer reads
