@@ -101,14 +101,6 @@ func DaemonMethodRuleNames() []string {
 	return names
 }
 
-var (
-	// A method an agent's shell called that is the person's alone. The text is for the person too: while a caller is judged
-	// by the names above it (daemon_content_guard.go), theirs under a node is refused as an agent's.
-	ErrDaemonMethodPersonOnly = errors.New("this is for the person alone. Run it in a terminal of its own, which neither an agent nor node started, or do it in the app. An agent asks the person to do that")
-	// A method an agent's shell called that no row judges.
-	ErrDaemonMethodUnruled = errors.New("an agent's shell can't call this method. Run it in a terminal of its own, which neither an agent nor node started, or do it in the app. An agent asks the person to do that")
-)
-
 // The guard the dispatch puts over a call: the content's (evs_content_guard.go) and what a row asks.
 type daemonCallGuard interface {
 	evsContentGuard
@@ -266,6 +258,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"admin.delegations.revoke":  methodConfirm,
 	"admin.directory":           methodAsksAncestry | methodConfirm,
 	"admin.directory.show":      methodPlain,
+	"admin.mail.disable_plan":   methodAsksAncestry,
 	"admin.members.act":         methodConfirm,
 	"admin.members.plan":        methodPlain,
 	"admin.scopes.add":          methodAsksAncestry | methodConfirm,
@@ -340,8 +333,9 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"cloud.regions":                     methodAsksAncestry | methodConfirm,
 	"cloud.resize":                      methodConfirm,
 	"cloud.share":                       methodConfirm,
-	"cloud.sign_in_begin":               methodPlain,
-	"cloud.sign_in_end":                 methodPlain,
+	"cloud.sign_in":                     methodAsksAncestry | methodConfirm,
+	"cloud.sign_in_begin":               methodAsksAncestry,
+	"cloud.sign_in_end":                 methodAsksAncestry,
 	"cloud.stacks":                      methodPlain,
 	"cloud.start":                       methodConfirm,
 	"cloud.status":                      methodPlain,
@@ -558,9 +552,14 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"indexer.retire_scope":                    methodConfirm,
 	"infer.run":                               methodContent | methodAsksAncestry,
 	"keychain.pass":                           methodConfirm,
+	"keychain.recover":                        methodConfirm,
 	"keychain.recovery_anchor":                methodPlain,
 	"keychain.recovery_bind":                  methodConfirm,
+	"keychain.recovery_bind.begin":            methodConfirm,
+	"keychain.recovery_bind.finish":           methodConfirm,
 	"keychain.rotate":                         methodConfirm,
+	"keychain.start_over":                     methodConfirm,
+	"keychain.start_over.take_back":           methodConfirm,
 	"keys.add_presence":                       methodConfirm,
 	"keys.add_ssh":                            methodConfirm,
 	"keys.list":                               methodPlain,
@@ -587,11 +586,13 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"logout":                                  methodPersonOnly | methodConfirm,
 	"mail.attach_file":                        methodPersonOnly | methodAsksAncestry,
 	"mail.block":                              methodAsksAncestry | methodConfirm,
+	"mail.cancel_send":                        methodConfirm,
 	"mail.check_send":                         methodPlain,
 	"mail.codes":                              methodSecret | methodPersonOnly | methodConfirm,
 	"mail.coverage":                           methodPlain,
 	"mail.credential":                         methodConfirm,
 	"mail.detach_file":                        methodPersonOnly | methodAsksAncestry,
+	"mail.disable":                            methodConfirm,
 	"mail.drafts":                             methodContent | methodPersonOnly | methodAsksAncestry,
 	"mail.drop_draft":                         methodPersonOnly | methodAsksAncestry,
 	"mail.enable":                             methodConfirm,
@@ -608,6 +609,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.on_approval.send":                   methodAsksAncestry | methodConfirm,
 	"mail.on_approval.wait":                   methodAsksAncestry,
 	"mail.on_approval.withdraw":               methodAsksAncestry,
+	"mail.other_receivers":                    methodPlain,
+	"mail.outside_sender":                     methodPlain,
 	"mail.password.generate":                  methodSecret | methodAsksAncestry | methodConfirm,
 	"mail.password.rotate":                    methodAsksAncestry | methodConfirm,
 	"mail.people":                             methodPlain,
@@ -636,6 +639,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.vault.put":                          methodContent | methodPersonOnly | methodConfirm,
 	"mail.vault.rm":                           methodContent | methodPersonOnly | methodConfirm,
 	"mail.vault.used_at":                      methodContent | methodPersonOnly | methodConfirm,
+	"mail.waiting_sends":                      methodContent | methodPersonOnly,
 	"member.review.auto_approvals":            methodAsksAncestry,
 	"member.review.auto_approvals.set":        methodAsksAncestry | methodConfirm,
 	"member.review.current":                   methodAsksAncestry,
@@ -656,6 +660,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"models.settings":                         methodPlain,
 	"network.erase":                           methodConfirm,
 	"network.erase_unenrolled":                methodConfirm,
+	"network.unsaved_work":                    methodPlain,
 	"pair":                                    methodConfirm,
 	"plan.confirm":                            methodAsksAncestry | methodConfirm,
 	"plan.connect":                            methodAsksAncestry | methodConfirm,
@@ -850,6 +855,17 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"tun.down":                                methodConfirm,
 	"tun.ip":                                  methodPlain,
 	"tun.up":                                  methodConfirm,
+	"tune.back":                               methodPersonOnly | methodConfirm,
+	"tune.estimate":                           methodPlain,
+	"tune.file":                               methodAsksAncestry, // numbers of our own tasks; an agent's answer leaves out a model's own name, which may be the person's word
+	"tune.forget":                             methodPersonOnly | methodConfirm,
+	"tune.go":                                 methodPersonOnly | methodConfirm,
+	"tune.models":                             methodPlain,
+	"tune.send":                               methodPersonOnly | methodConfirm,
+	"tune.start":                              methodPersonOnly | methodConfirm,
+	"tune.status":                             methodPlain, // states, counts and amounts, under the names models.list gives
+	"tune.stop":                               methodPersonOnly | methodConfirm,
+	"tune.use":                                methodPersonOnly | methodConfirm,
 	"unlock":                                  methodPlain,
 	"update.caller":                           methodAsksAncestry,
 	"web_search":                              methodContent | methodTaints,

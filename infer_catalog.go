@@ -407,6 +407,8 @@ type InferCatalogEntry struct {
 	Search *InferSearchEndpoint `json:"search,omitempty"`
 	// Why this device may not use it; empty when it may.
 	Unavailable string `json:"unavailable,omitempty"`
+	// Unavailable only for want of a connection: it is a remote model, and the person's settings can't be read now.
+	NeedsConnection bool `json:"needs_connection,omitempty"`
 	// The signed remote selection. Never part of a catalog's JSON.
 	policyModel *inferCatalogPolicyModel
 }

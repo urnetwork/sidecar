@@ -39,6 +39,8 @@ type InferModelsFilter struct {
 	Tee bool `json:"tee,omitempty"`
 	// One provider's models, and local ones; empty for every provider.
 	Provider string `json:"provider,omitempty"`
+	// With the person's own tuned settings beside the release's, which takes a read of their vault.
+	Tuned bool `json:"tuned,omitempty"`
 }
 
 // A local model's file on this device, for the list.
@@ -97,6 +99,8 @@ type InferModelsEntry struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// The person's own settings over them (§55.6), and why they don't count where they don't. Only where the filter asks.
+	Tuned *HarnessTunedView `json:"tuned,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
 	Measured   bool   `json:"measured"`
 	MeasuredOn string `json:"measured_on,omitempty"`
@@ -111,6 +115,8 @@ type InferModelsEntry struct {
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
+	// Unavailable only for want of a connection, which the app says in its own words.
+	NeedsConnection bool `json:"needs_connection,omitempty"`
 	// Its provider's disclosure (§2.8), and that disclosure's one line from the newest verified policy, empty where the
 	// policy has none.
 	DisclosureId   string `json:"disclosure_id"`
@@ -217,6 +223,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
 			Unavailable:      entry.Unavailable,
+			NeedsConnection:  entry.NeedsConnection,
 			DisclosureId:     entry.DisclosureId(),
 			DisclosureLine:   inferDisclosureLine(policy, entry.DisclosureId()),
 			Remote:           entry.Remote,
@@ -337,6 +344,9 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	self.publishInferModelsTEE(catalog, filter, listing)
 	self.appendGooglePlanModels(ctx, filter, listing)
 	self.appendAttachedModels(ctx, filter, listing)
+	if filter != nil && filter.Tuned {
+		self.addHarnessTuned(ctx, catalog, listing)
+	}
 	if filter != nil && filter.Task != "" {
 		table, err := self.pickerTable()
 		if err != nil {

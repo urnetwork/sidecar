@@ -19,7 +19,8 @@ the owner's own words carry it, which govern, and the index below lists them.
 Since 2026-12-06 every other design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)
 ([HANDOFF.md](HANDOFF.md) section 11), and nothing new is added here. The second pass's entries quote DESIGN-COMPUTE.md
 as the fold left it. The third pass has its own file, [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md). Its entries 1 and 2 were folded into
-DESIGN-COMPUTE.md §52 and §53 on 2026-12-23. Its entry 3, on skills, is not folded, and §54 is reserved for it.
+DESIGN-COMPUTE.md §52 and §53 on 2026-12-23. The opening check of its entry 3, on skills, is §54 since
+2026-12-24, and the rest of that entry waits there.
 
 **Checked again 2026-12-23.** No decided answer waits here. QD-1260 stays as the record of a refused answer, and the
 notes under "What the fold did not write" still hold. The questions of the third pass's entries 1 and 2 are

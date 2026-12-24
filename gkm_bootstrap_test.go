@@ -200,6 +200,13 @@ func TestAKeyWaitsForAnotherFlowOnlyWhileItsContextLasts(t *testing.T) {
 		{name: "a key to seal to", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) {
 			return client.EnsureWritable(ctx, world.repoId)
 		}},
+		{name: "a key to deposit to", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) {
+			_, err := client.DropKey(ctx, world.repoId)
+			return nil, err
+		}},
+		{name: "the first group", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) {
+			return client.CreateGroup(ctx, world.createArgs())
+		}},
 	} {
 		ctx, cancel := context.WithCancel(world.ctx)
 		ended := make(chan error, 1)

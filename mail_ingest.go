@@ -134,7 +134,8 @@ type MailIngestAuthority interface {
 	DepositorClass(repoId Id, depositorId Id, pin *bridge.AuthPin) MailDepositorClass
 	// Whether signerSidecarId may send as fromAddress, an address of this network (mail:<alias>#send, §15.10): a
 	// same-network deposit's label rests on it (D-MAIL-8).
-	MaySendAs(signerSidecarId Id, fromAddress string) bool
+	// An error leaves the deposit for a later pass, as no word on it.
+	MaySendAs(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error)
 }
 
 // What a merge's deposit is judged by (§11.12's mail row): an authority that does not implement it takes no merged
@@ -158,6 +159,9 @@ type MailIngestAclAuthority struct {
 	OwnZone func(zone MailZone) bool
 	// A verified custom From maps to its own network's policy alias. An unavailable answer grants no identity.
 	CustomFrom func(address string) (MailRecipient, bool)
+	// The mailbox an address of this network leads to now, zero for none (MailClient.addressMailbox), for a grant of a
+	// member's own addresses (mail:autogroup:self). Nil: such a grant takes no address.
+	Mailbox func(ctx context.Context, address MailRecipient) (Id, error)
 	// Nil is real time.
 	Clock Clock
 }
@@ -254,27 +258,41 @@ func (self *MailIngestAclAuthority) MergeWriter(repoId Id, depositorId Id, pin *
 	return rights.Has(AclEvsRead | AclEvsWrite)
 }
 
-// AclEngine.AllowAlias for the signer's send on the address's local part.
-func (self *MailIngestAclAuthority) MaySendAs(signerSidecarId Id, fromAddress string) bool {
+// AclEngine.AllowAlias for the signer's send on the address's local part. Where the address leads is asked only once no
+// grant takes it by its name.
+func (self *MailIngestAclAuthority) MaySendAs(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error) {
 	if self == nil || self.Engine == nil || self.OwnZone == nil {
-		return false
+		return false, nil
 	}
 	recipient, err := ParseMailRecipient(self.Root, fromAddress)
 	if err != nil {
 		if self.CustomFrom == nil {
-			return false
+			return false, nil
 		}
 		var ok bool
 		recipient, ok = self.CustomFrom(fromAddress)
 		if !ok {
-			return false
+			return false, nil
 		}
 	}
 	if recipient.Kind == MailAddressKindBurner || recipient.Kind == MailAddressKindReverseAlias || !self.OwnZone(recipient.Zone) {
-		return false
+		return false, nil
 	}
-	now := clockOrReal(self.Clock).Now()
-	return self.Engine.AllowAlias(AclSidecarSubject(signerSidecarId), protocol.AclAction_ACL_ACTION_SEND, recipient.LocalPart, now).Allowed
+	may := func(mailboxRepoId Id) bool {
+		return self.Engine.AllowAlias(AclSidecarSubject(signerSidecarId), protocol.AclAction_ACL_ACTION_SEND,
+			AclMailAddress{Alias: recipient.LocalPart, MailboxRepoId: mailboxRepoId, InScope: recipient.Zone.Scope != ""}, clockOrReal(self.Clock).Now()).Allowed
+	}
+	if may(Id{}) {
+		return true, nil
+	}
+	if self.Mailbox == nil {
+		return false, nil
+	}
+	mailboxRepoId, err := self.Mailbox(ctx, recipient)
+	if err != nil || mailboxRepoId == (Id{}) {
+		return false, err
+	}
+	return may(mailboxRepoId), nil
 }
 
 // What MailIngestor is tuned by (MAIL-M7-15).
@@ -934,7 +952,10 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	signerMaySendAsFrom := false
 	if sameNetwork {
 		if fromAddress := mailFromAddress(parsed.From); fromAddress != "" {
-			signerMaySendAsFrom = self.authority.MaySendAs(deposit.SignerSidecarId, fromAddress)
+			signerMaySendAsFrom, err = self.authority.MaySendAs(ctx, deposit.SignerSidecarId, fromAddress)
+			if err != nil {
+				return nil, mailDepositStands, err
+			}
 		}
 	}
 	label := MailLabelDecide(&MailLabelInput{

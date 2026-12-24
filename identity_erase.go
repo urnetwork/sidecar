@@ -14,10 +14,12 @@
 //	         without one, and it has no sessions' folders, which only a recorded device makes
 //	stop     the network's generation, the store this device serves and its open sessions end, and nothing of them writes
 //	         again. The sessions' folders go here, what isn't saved in them included: workspaces.json says first that the
-//	         person had this device's erased (state_workspaces.go; owner decision 1177)
-//	files    keychain.wrap first, so what a kill leaves is ciphertext without its key; then everything a sign-out takes, the
-//	         way it takes it (forgetNetworkWithLock); then the network's own directories outside net/, each by the network's
-//	         exact id, so another network of the instance is never touched
+//	         person had this device's erased, and those of the old devices its start overs kept (state_workspaces.go; owner
+//	         decision 1177)
+//	files    each keychain.wrap first, the old devices' included, so what a kill leaves is ciphertext without its key; then
+//	         everything a sign-out takes, the way it takes it (forgetNetworkWithLock), the old devices' folders before the
+//	         live one; then the network's own directories outside net/, each by the network's exact id, so another network
+//	         of the instance is never touched
 //	unmark   last, once every directory is gone durably
 //
 // The folders a person chose to keep the network's files in are theirs, outside the instance's state, and stay.
@@ -154,6 +156,12 @@ func (self *SidecarInstance) markNetworkErase(networkId Id, held bool) error {
 			return true
 		})
 		document.ErasingNetworks = append(document.ErasingNetworks, erasing)
+		for i := range document.RetainedNetworks {
+			// the receipts stand until the folders they name are gone, and nothing waits for a new device or comes back
+			if retained := &document.RetainedNetworks[i]; retained.NetworkId == networkId {
+				retained.ReplacementCommitted, retained.Returning, retained.Wrap = true, false, nil
+			}
+		}
 		return nil
 	})
 }
@@ -177,24 +185,24 @@ func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
 }
 
 func (self *SidecarInstance) eraseNetworkWithLock(networkId Id) error {
-	// the key first: whatever a kill leaves of the rest, nothing here opens it
-	wrapPath := keychainWrapPath(networkId)
-	self.forgetWrap(wrapPath)
-	if err := self.backend.Remove(wrapPath); err != nil {
-		return err
+	// the keys first: whatever a kill leaves of the rest, nothing here opens it
+	wrapPaths := []string{keychainWrapPath(networkId)}
+	for _, retained := range self.currentDocument().RetainedNetworks {
+		if retained.NetworkId == networkId {
+			wrapPaths = append(wrapPaths, retained.path()+"/"+keychainWrapName)
+		}
 	}
-	if err := self.backend.SyncDirectory(wrapPath); err != nil {
-		return err
+	self.forgetWrap(keychainWrapPath(networkId))
+	for _, wrapPath := range wrapPaths {
+		if err := self.backend.Remove(wrapPath); err != nil {
+			return err
+		}
+		if err := self.backend.SyncDirectory(wrapPath); err != nil {
+			return err
+		}
 	}
 	if err := self.forgetNetworkWithLock(networkId); err != nil {
 		return err
-	}
-	if retained, ok := self.retainedStartOverNetwork(networkId); ok {
-		if backend, ok := self.backend.(sidecarStartOverBackend); ok {
-			if err := backend.removeStartOverNetwork(retained.path()); err != nil {
-				return err
-			}
-		}
 	}
 	if backend, ok := self.backend.(sidecarEraseBackend); ok {
 		if err := backend.eraseNetworkDirectories(networkId); err != nil {
@@ -202,9 +210,6 @@ func (self *SidecarInstance) eraseNetworkWithLock(networkId Id) error {
 		}
 	}
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		document.RetainedNetworks = slices.DeleteFunc(document.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
-			return retained.NetworkId == networkId
-		})
 		document.ErasingNetworks = slices.DeleteFunc(document.ErasingNetworks, func(erasing sidecarErasingNetwork) bool {
 			return erasing.NetworkId == networkId
 		})

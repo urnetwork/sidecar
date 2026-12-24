@@ -564,6 +564,10 @@ func (self *testDeviceSealDevice) write(ctx context.Context, repoId Id, writes [
 	if beforeWrite != nil {
 		beforeWrite(repoId, self.id)
 	}
+	if err := ctx.Err(); err != nil {
+		// a write whose call ended meanwhile does not land, as over the network
+		return err
+	}
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	repo := self.world.repos[repoId]

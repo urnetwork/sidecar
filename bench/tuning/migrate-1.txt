@@ -1,0 +1,482 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: migrate-1
+kind: migrate
+date: 2026-12-23
+license: MPL-2.0
+json: services/billing.json
+json: services/catalog.json
+json: services/checkout.json
+json: services/email.json
+json: services/gateway.json
+json: services/images.json
+json: services/inventory.json
+json: services/ledger.json
+json: services/profiles.json
+json: services/reports.json
+json: services/search.json
+json: services/shipping.json
+
+Move the files in `services/` from version 1 to version 2, as MIGRATION.md says. Each file stays where it is.
+-- before/MIGRATION.md --
+# From version 1 to version 2
+
+A version 2 file looks like this:
+
+```json
+{
+  "version": 2,
+  "service": { "name": "example", "listen": "0.0.0.0:7000" },
+  "limits": { "timeout_ms": 5000, "retries": 3 },
+  "log_level": "info"
+}
+```
+
+- `name` moves into `service`. `port` becomes `service.listen`, on every address (`0.0.0.0`).
+- `timeout` was a number of seconds. Some files gave it as a text with a unit, such as `"250ms"`. It becomes `limits.timeout_ms`, a number of milliseconds.
+- `retries` moves into `limits`. A file that had none got 3, so write 3.
+- `debug` goes. `true` becomes the log level `debug`, `false` becomes `info`.
+- A file that is already at version 2 isn't touched.
+-- before/services/billing.json --
+{
+  "version": 1,
+  "name": "billing",
+  "port": 7000,
+  "timeout": 10,
+  "retries": 4,
+  "debug": false
+}
+-- before/services/catalog.json --
+{
+  "version": 1,
+  "name": "catalog",
+  "port": 7007,
+  "timeout": "500ms",
+  "retries": 2,
+  "debug": true
+}
+-- before/services/checkout.json --
+{
+  "version": 1,
+  "name": "checkout",
+  "port": 7014,
+  "timeout": 30,
+  "debug": false
+}
+-- before/services/email.json --
+{
+  "version": 1,
+  "name": "email",
+  "port": 7021,
+  "timeout": 5,
+  "retries": 3,
+  "debug": true
+}
+-- before/services/gateway.json --
+{
+  "version": 1,
+  "name": "gateway",
+  "port": 7028,
+  "timeout": 30,
+  "retries": 3,
+  "debug": false
+}
+-- before/services/images.json --
+{
+  "version": 1,
+  "name": "images",
+  "port": 7035,
+  "timeout": "250ms",
+  "retries": 3,
+  "debug": true
+}
+-- before/services/inventory.json --
+{
+  "version": 1,
+  "name": "inventory",
+  "port": 7042,
+  "timeout": 45,
+  "retries": 0,
+  "debug": false
+}
+-- before/services/ledger.json --
+{
+  "version": 1,
+  "name": "ledger",
+  "port": 7049,
+  "timeout": 5,
+  "debug": true
+}
+-- before/services/profiles.json --
+{
+  "version": 1,
+  "name": "profiles",
+  "port": 7056,
+  "timeout": 45,
+  "retries": 0,
+  "debug": false
+}
+-- before/services/reports.json --
+{
+  "version": 1,
+  "name": "reports",
+  "port": 7063,
+  "timeout": "750ms",
+  "retries": 1,
+  "debug": false
+}
+-- before/services/search.json --
+{
+  "version": 1,
+  "name": "search",
+  "port": 7070,
+  "timeout": 5,
+  "retries": 4,
+  "debug": true
+}
+-- before/services/shipping.json --
+{
+  "version": 1,
+  "name": "shipping",
+  "port": 7077,
+  "timeout": 30,
+  "retries": 3,
+  "debug": false
+}
+-- before/services/uploads.json --
+{
+  "version": 2,
+  "service": {
+    "name": "uploads",
+    "listen": "127.0.0.1:7100"
+  },
+  "limits": {
+    "timeout_ms": 60,
+    "retries": 0
+  },
+  "log_level": "warn"
+}
+-- after/services/billing.json --
+{
+  "version": 2,
+  "service": {
+    "name": "billing",
+    "listen": "0.0.0.0:7000"
+  },
+  "limits": {
+    "timeout_ms": 10000,
+    "retries": 4
+  },
+  "log_level": "info"
+}
+-- after/services/catalog.json --
+{
+  "version": 2,
+  "service": {
+    "name": "catalog",
+    "listen": "0.0.0.0:7007"
+  },
+  "limits": {
+    "timeout_ms": 500,
+    "retries": 2
+  },
+  "log_level": "debug"
+}
+-- after/services/checkout.json --
+{
+  "version": 2,
+  "service": {
+    "name": "checkout",
+    "listen": "0.0.0.0:7014"
+  },
+  "limits": {
+    "timeout_ms": 30000,
+    "retries": 3
+  },
+  "log_level": "info"
+}
+-- after/services/email.json --
+{
+  "version": 2,
+  "service": {
+    "name": "email",
+    "listen": "0.0.0.0:7021"
+  },
+  "limits": {
+    "timeout_ms": 5000,
+    "retries": 3
+  },
+  "log_level": "debug"
+}
+-- after/services/gateway.json --
+{
+  "version": 2,
+  "service": {
+    "name": "gateway",
+    "listen": "0.0.0.0:7028"
+  },
+  "limits": {
+    "timeout_ms": 30000,
+    "retries": 3
+  },
+  "log_level": "info"
+}
+-- after/services/images.json --
+{
+  "version": 2,
+  "service": {
+    "name": "images",
+    "listen": "0.0.0.0:7035"
+  },
+  "limits": {
+    "timeout_ms": 250,
+    "retries": 3
+  },
+  "log_level": "debug"
+}
+-- after/services/inventory.json --
+{
+  "version": 2,
+  "service": {
+    "name": "inventory",
+    "listen": "0.0.0.0:7042"
+  },
+  "limits": {
+    "timeout_ms": 45000,
+    "retries": 0
+  },
+  "log_level": "info"
+}
+-- after/services/ledger.json --
+{
+  "version": 2,
+  "service": {
+    "name": "ledger",
+    "listen": "0.0.0.0:7049"
+  },
+  "limits": {
+    "timeout_ms": 5000,
+    "retries": 3
+  },
+  "log_level": "debug"
+}
+-- after/services/profiles.json --
+{
+  "version": 2,
+  "service": {
+    "name": "profiles",
+    "listen": "0.0.0.0:7056"
+  },
+  "limits": {
+    "timeout_ms": 45000,
+    "retries": 0
+  },
+  "log_level": "info"
+}
+-- after/services/reports.json --
+{
+  "version": 2,
+  "service": {
+    "name": "reports",
+    "listen": "0.0.0.0:7063"
+  },
+  "limits": {
+    "timeout_ms": 750,
+    "retries": 1
+  },
+  "log_level": "info"
+}
+-- after/services/search.json --
+{
+  "version": 2,
+  "service": {
+    "name": "search",
+    "listen": "0.0.0.0:7070"
+  },
+  "limits": {
+    "timeout_ms": 5000,
+    "retries": 4
+  },
+  "log_level": "debug"
+}
+-- after/services/shipping.json --
+{
+  "version": 2,
+  "service": {
+    "name": "shipping",
+    "listen": "0.0.0.0:7077"
+  },
+  "limits": {
+    "timeout_ms": 30000,
+    "retries": 3
+  },
+  "log_level": "info"
+}
+-- wrong/services/billing.json --
+{
+  "version": 2,
+  "service": {
+    "name": "billing",
+    "listen": "0.0.0.0:7000"
+  },
+  "limits": {
+    "timeout_ms": 10000,
+    "retries": 4
+  },
+  "log_level": "info"
+}
+-- wrong/services/catalog.json --
+{
+  "version": 2,
+  "service": {
+    "name": "catalog",
+    "listen": "0.0.0.0:7007"
+  },
+  "limits": {
+    "timeout_ms": 500000,
+    "retries": 2
+  },
+  "log_level": "debug"
+}
+-- wrong/services/checkout.json --
+{
+  "version": 2,
+  "service": {
+    "name": "checkout",
+    "listen": "0.0.0.0:7014"
+  },
+  "limits": {
+    "timeout_ms": 30000,
+    "retries": 3
+  },
+  "log_level": "info"
+}
+-- wrong/services/email.json --
+{
+  "version": 2,
+  "service": {
+    "name": "email",
+    "listen": "0.0.0.0:7021"
+  },
+  "limits": {
+    "timeout_ms": 5000,
+    "retries": 3
+  },
+  "log_level": "debug"
+}
+-- wrong/services/gateway.json --
+{
+  "version": 2,
+  "service": {
+    "name": "gateway",
+    "listen": "0.0.0.0:7028"
+  },
+  "limits": {
+    "timeout_ms": 30000,
+    "retries": 3
+  },
+  "log_level": "info"
+}
+-- wrong/services/images.json --
+{
+  "version": 2,
+  "service": {
+    "name": "images",
+    "listen": "0.0.0.0:7035"
+  },
+  "limits": {
+    "timeout_ms": 250000,
+    "retries": 3
+  },
+  "log_level": "debug"
+}
+-- wrong/services/inventory.json --
+{
+  "version": 2,
+  "service": {
+    "name": "inventory",
+    "listen": "0.0.0.0:7042"
+  },
+  "limits": {
+    "timeout_ms": 45000,
+    "retries": 0
+  },
+  "log_level": "info"
+}
+-- wrong/services/ledger.json --
+{
+  "version": 2,
+  "service": {
+    "name": "ledger",
+    "listen": "0.0.0.0:7049"
+  },
+  "limits": {
+    "timeout_ms": 5000,
+    "retries": 3
+  },
+  "log_level": "debug"
+}
+-- wrong/services/profiles.json --
+{
+  "version": 2,
+  "service": {
+    "name": "profiles",
+    "listen": "0.0.0.0:7056"
+  },
+  "limits": {
+    "timeout_ms": 45000,
+    "retries": 0
+  },
+  "log_level": "info"
+}
+-- wrong/services/reports.json --
+{
+  "version": 2,
+  "service": {
+    "name": "reports",
+    "listen": "0.0.0.0:7063"
+  },
+  "limits": {
+    "timeout_ms": 750000,
+    "retries": 1
+  },
+  "log_level": "info"
+}
+-- wrong/services/search.json --
+{
+  "version": 2,
+  "service": {
+    "name": "search",
+    "listen": "0.0.0.0:7070"
+  },
+  "limits": {
+    "timeout_ms": 5000,
+    "retries": 4
+  },
+  "log_level": "debug"
+}
+-- wrong/services/shipping.json --
+{
+  "version": 2,
+  "service": {
+    "name": "shipping",
+    "listen": "0.0.0.0:7077"
+  },
+  "limits": {
+    "timeout_ms": 30000,
+    "retries": 3
+  },
+  "log_level": "info"
+}
+-- wrong/services/uploads.json --
+{
+  "version": 2,
+  "service": {
+    "name": "uploads",
+    "listen": "127.0.0.1:7100"
+  },
+  "limits": {
+    "timeout_ms": 60,
+    "retries": 0
+  },
+  "log_level": "warn"
+}
