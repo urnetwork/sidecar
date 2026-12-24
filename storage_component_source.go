@@ -15,6 +15,8 @@
 //	done      a finished migration still opens it: a moved repo's objects are freed by jobs of the store that held
 //	          them, which take longer than the move and go on at the next open (§11.12's shred phases). The app host's
 //	          jobs run while it is open, since they are what frees the space the person moved
+//	left      so does the network store this device held until another took it, once that one let this device go
+//	          (storage_leave.go): the move is the other device's, so no migration here names it
 //	never     where this device holds the store in use at that directory, in a measured guest, whose volume holds one
 //	          network store alone, and on a host with no engines. A store at a directory of its own, as an imported
 //	          one, opens beside the store this device holds (storage_restore_merge.go)
@@ -24,6 +26,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"sync"
@@ -41,8 +44,8 @@ type storageSourceStore struct {
 	currentOpening int
 }
 
-// The island a migration of this device's names as its source, a move still under way before a finished one; false
-// for none.
+// The island a migration of this device's names as its source, a move still under way before a finished one, and the
+// store this device held before it was let go; false for none.
 func (self *Sidecar) storageMigrationSourceIsland() (StorageStoreRef, bool, error) {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
@@ -64,10 +67,33 @@ func (self *Sidecar) storageMigrationSourceIsland() (StorageStoreRef, bool, erro
 			return migration.Source.clone(), true, nil
 		}
 	}
-	if len(migrations) == 0 {
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return StorageStoreRef{}, false, err
+	}
+	left := record.storeLeftHeld()
+	if len(migrations) != 0 {
+		// one stands open at a time: a move out of the island begun since is newer than the store that left before it
+		newest := migrations[len(migrations)-1].Source
+		if left == nil || bytes.Equal(newest.GenesisSha256, left.GenesisSha256) {
+			return newest.clone(), true, nil
+		}
+	}
+	if left == nil {
 		return StorageStoreRef{}, false, nil
 	}
-	return migrations[len(migrations)-1].Source.clone(), true, nil
+	return StorageStoreRef{Mode: StorageModeNetwork, HolderId: &identity.SidecarId, GenesisSha256: bytes.Clone(left.LeftSha256)}, true, nil
+}
+
+// The island begun last, where the store that left this device before it was held here; nil for none.
+func (self *StorageStateRecord) storeLeftHeld() *storageStateOwnStore {
+	if self == nil || len(self.StoresOwn) == 0 {
+		return nil
+	}
+	if own := &self.StoresOwn[len(self.StoresOwn)-1]; own.LeftHeld && len(own.LeftSha256) == sha256.Size {
+		return own
+	}
+	return nil
 }
 
 // Opens the island as a source where a migration names it and this device holds no current store at its directory, and
