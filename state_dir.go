@@ -26,6 +26,7 @@ const (
 	stateJsonPath       = "sidecar.json" // beside it workspaces.json (state_workspaces.go)
 	unlockWrapPath      = "unlock.wrap"
 	networkTreeName     = "net"
+	storeTreeName       = "store"
 	keychainWrapName    = "keychain.wrap"
 	keychainRecordsName = "keychain.ur"
 )

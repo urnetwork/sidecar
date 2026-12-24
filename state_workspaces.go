@@ -4,8 +4,6 @@
 // in that network as, which a later enrollment there is not.
 //
 //	workspaces.json  in the state directory beside sidecar.json, which an older build refuses with a field it doesn't know
-//	former           the installations it was before its keys were lost for good (ConfirmNewDevice): their folders are
-//	                 still this person's to look at
 //	erased           the devices a person signed out of or erased here. It is written before anything of the network is
 //	                 removed, so a start after a kill finishes with the folders, and it stays, since a folder may stand
 //	                 where only a later start looks
@@ -35,7 +33,6 @@ const (
 // workspaces.json.
 type sidecarWorkspacesDocument struct {
 	Format int      `json:"format"`
-	Former []string `json:"former,omitempty"`
 	Erased []string `json:"erased,omitempty"`
 }
 
@@ -123,8 +120,14 @@ func (self *SidecarInstance) eraseWorkspacesWithLock(networkId Id) error {
 	return nil
 }
 
-// How a folder names the device this installation is in networkId, "" where it is none.
+// How a folder names the device this installation is in networkId, "" where it is none. A network being erased has no
+// record any more, and its mark names the device, unless it never was one (identity_erase.go).
 func (self *sidecarStateDocument) workspaceDevice(networkId Id) string {
+	for _, erasing := range self.ErasingNetworks {
+		if erasing.NetworkId == networkId && erasing.SidecarId != (Id{}) {
+			return workspaceOwnerName(self.InstanceId, erasing.SidecarId)
+		}
+	}
 	for _, record := range self.NetworkRecords {
 		if record.NetworkId == networkId {
 			return workspaceOwnerName(self.InstanceId, record.SidecarId)

@@ -427,7 +427,7 @@ func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
 		return nil
 	}
 	name := func(id Id) string { return workspaceOwnerName(document.InstanceId, id) }
-	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, former: map[string]bool{}, kept: map[string]bool{}, erased: map[string]bool{}}
+	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, kept: map[string]bool{}, erased: map[string]bool{}}
 	for _, record := range document.NetworkRecords {
 		owners.networks[name(record.NetworkId)] = true
 	}
@@ -444,9 +444,6 @@ func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
 	workspaces, err := self.instance.workspacesDocument()
 	if err != nil {
 		self.log.Warningf("[harness]what was signed out of here doesn't read: %v", err)
-	}
-	for _, former := range workspaces.Former {
-		owners.former[former] = true
 	}
 	for _, erased := range workspaces.Erased {
 		owners.erased[erased] = true

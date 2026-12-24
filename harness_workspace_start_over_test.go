@@ -56,34 +56,3 @@ func TestHarnessStartOverTakenBackKeepsUnsavedWork(t *testing.T) {
 	starts.holdsItsCommit(unsaved)
 	starts.holdsItsCommit(current)
 }
-
-// A sign-out after a start over takes the old device's folders with the network, saved or not, as it takes the new device's.
-// Another network's stay.
-func TestHarnessSignOutTakesTheOldDevicesFolders(t *testing.T) {
-	instance, backend, keyStore := enrolledInstance(t)
-	enrollTestNetwork(t, instance, otherTestNetworkId)
-	starts := newTestHarnessStartsOn(t, instance, testNetworkId)
-	former := starts.unsaved(starts.device.workspaceOwners().owner)
-	theirs := starts.unsaved((&Sidecar{instance: instance, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners().owner)
-	instance.Close()
-	if err := backend.Remove(keychainWrapPath(testNetworkId)); err != nil {
-		t.Fatal(err)
-	}
-	reopened := newInstanceOn(t, backend, keyStore)
-	if err := reopened.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err != nil {
-		t.Fatal(err)
-	}
-	enrollTestNetwork(t, reopened, testNetworkId)
-	current := starts.unsaved((&Sidecar{instance: reopened, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners().owner)
-	if err := reopened.forgetNetwork(testNetworkId); err != nil {
-		t.Fatal(err)
-	}
-	starts.nextIn(reopened, otherTestNetworkId)
-	if starts.stands(former) || starts.stands(current) {
-		t.Errorf("the old device's folder stands: %t, the new one's: %t", starts.stands(former), starts.stands(current))
-	}
-	starts.holdsItsCommit(theirs)
-}

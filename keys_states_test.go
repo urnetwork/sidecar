@@ -1295,6 +1295,26 @@ func TestStateDocumentRefusesWhatIsNotOne(t *testing.T) {
 			t.Errorf("%s: err %v", c.name, err)
 		}
 	}
+	erasing := func(networkId Id, more string) error {
+		entry := `{"network_id": "` + networkId.String() + `"` + more + `}`
+		_, err := decodeStateDocument([]byte(strings.Replace(string(good), `"version": 1`, `"version": 1, "erasing_networks": [`+entry+`]`, 1)))
+		return err
+	}
+	device := `, "sidecar_id": "` + id.String() + `"`
+	for name, more := range map[string]string{"of a device": device, "of an enrollment that was cut off": ""} {
+		if err := erasing(NewId(), more); err != nil {
+			t.Errorf("a network being erased, %s, beside the recorded one: %v", name, err)
+		}
+	}
+	for name, err := range map[string]error{
+		"a recorded network being erased": erasing(id, device),
+		"an erase of no network":          erasing(Id{}, device),
+		"an erase with a word too many":   erasing(NewId(), device+`, "surprise": 1`),
+	} {
+		if !errors.Is(err, ErrSidecarStoreFailed) {
+			t.Errorf("%s: err %v", name, err)
+		}
+	}
 	twice := strings.Replace(string(good), `"networks": [`, `"networks": [{"network_id": "`+id.String()+`", "client_id": "`+id.String()+`", "sidecar_id": "`+id.String()+`", "connect_instance_id": "`+id.String()+`"},`, 1)
 	if _, err := decodeStateDocument([]byte(twice)); !errors.Is(err, ErrSidecarStoreFailed) {
 		t.Errorf("a network listed twice: %v", err)
