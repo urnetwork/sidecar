@@ -16,8 +16,8 @@
 //	         to each reading member's current binding. A verified moved form author can wrap to those bindings
 //	         under the destination's policy. Wraps to recipients the destination does not admit stay behind.
 //	waits    a holder with no key to seal to yet, a state the driver may not deliver at, or a delivery gkm itself
-//	         refuses is neither delivered nor refused: the carry goes on to the others, and a later run tries it again
-//	         (StorageMigrateKeysResult.Waiting)
+//	         refuses is neither delivered nor refused: the carry goes on to the others, and the run tries it again
+//	         (StorageMigrateKeysResult.Waiting; storageMigrationRun's retryKeys), as does a later one
 //	rotate   the first write there waits for a rotation at the destination's pin, cause REMOVE where a source holder
 //	         is no destination holder, else REQUEST. Every writer uses the signed moved form's cause and pin for
 //	         its carried generations. A destination holder lost after the form also calls for REMOVE. Before

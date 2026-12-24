@@ -15594,7 +15594,9 @@ keys      repos keep their ids and keys: each moved repo's readers under the des
           or a recovery wrap that waits is tried once more in the same run, after the driver has read the
           destination's log to its tip and, where the destination is the store its device uses, copied that device's
           own keys of that one repo into the migration's namespace; nothing leaves the device's sealed keychain, and
-          one that still waits stays for the next run. While the objects land and while the source frees them, both
+          one that still waits, as while that rotation is on its way to the store, is tried so again every 2 s for
+          2 min (Migrate.KeysRetryInterval, KeysRetryTime) before the run stops paused and leaves it to the next one.
+          While the objects land and while the source frees them, both
           stores still resolve the group and serve less than a device pins, which is no rollback: such a device asks
           again with 10.14's pinned read, refused 503 by a store that does not hold the repo whole, and neither
           alarms nor stops sealing on an absence no whole store confirms
