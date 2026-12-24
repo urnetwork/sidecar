@@ -224,28 +224,37 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 	if err != nil {
 		return err
 	}
-	scope, err := takeScope()
-	if err != nil {
-		return err
-	}
-	store, err := self.MemberHarnessConfig()
-	if err != nil {
-		return err
-	}
-	place, _, err := store.place()
-	if err != nil {
-		return err
-	}
-	if !scope.owns(place) {
-		return ErrHarnessConfigUnavailable
-	}
-	if !place.authority.ApprovalCapable(place.sidecarId) {
-		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
-	}
-
-	_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil,
-		safetyApprovalModeChange(mode))
-	return err
+	// a config that moves on under the write starts it over, whole
+	return self.harnessConfigAct(ctx, func() (func() error, error) {
+		scope, err := takeScope()
+		if err != nil {
+			return nil, err
+		}
+		stands := func() error {
+			if observeSource != nil {
+				if err := observeSource(scope); err != nil {
+					return err
+				}
+			}
+			return self.withSafetyApprovalWriteBinding(ctx, scope, checkScope, nil, nil)
+		}
+		store, err := self.MemberHarnessConfig()
+		if err != nil {
+			return stands, err
+		}
+		place, _, err := store.place()
+		if err != nil {
+			return stands, err
+		}
+		if !scope.owns(place) {
+			return stands, fmt.Errorf("%w: the network's config moved on before the write", ErrHarnessConfigUnavailable)
+		}
+		if !place.authority.ApprovalCapable(place.sidecarId) {
+			return stands, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+		}
+		_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil, safetyApprovalModeChange(mode))
+		return stands, err
+	})
 }
 
 // Binds the confirmed edit to one scope (the native replica's, or the daemon's follower and EVS component) during the
