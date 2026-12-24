@@ -7614,8 +7614,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1179. **What does ur.io ask before it saves what every agent follows?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
-    - Answer: The person's passkey, once for each save: for their instructions, a changed memory, and a default for agents that raises a limit.
-    - Switching memory off, erasing an entry and lowering a limit take none.
+    - Answer: The person's passkey, once for each save: for their instructions, a changed memory, switching memory on again, and a default for agents that raises a limit. A changed text takes it even when it is emptied, because it can hold limits the person set.
+    - Switching memory off, erasing an entry, lowering a limit and a save that changes nothing take none.
     - Not in the code yet (2026-12-24): until it is, the core refuses these saves from a page.
 
 1180. **How does a device that was let in, but lacks the vault's key, open the vault?**
