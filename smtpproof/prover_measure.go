@@ -324,12 +324,14 @@ func newMeasurePart(proof *ProofSettings, shape *partShape) (*partStatement, *pa
 	if err != nil {
 		return nil, nil, err
 	}
-	in := proverStartCarry()
+	// a run of the old proof: Pedersen carries, whatever the domain says
+	run := &proverRun{}
+	in := run.startCarry(commitHashDomainBody)
 	state, err := scanBodyRecord([]byte(content), in.state, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := newProverCarry(state)
+	out, err := run.newCarry(commitHashDomainBody, state)
 	if err != nil {
 		return nil, nil, err
 	}

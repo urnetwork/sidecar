@@ -416,10 +416,6 @@ type testScriptedEdgeStream struct {
 	aborted   bool
 }
 
-func (self *testScriptedEdgeStream) ProofChannel(sendId []byte) sidecar.SmtpProofChannel {
-	return nil
-}
-
 func (self *testScriptedEdgeStream) SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error {
 	return nil
 }

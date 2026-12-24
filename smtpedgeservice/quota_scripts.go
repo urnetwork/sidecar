@@ -8,6 +8,7 @@
 //
 //	c:<day> r:<day> b:<day>    connections and recipients debited at MAIL, bytes observed at close, on a
 //	                           UTC day counted from the epoch; 48 h
+//	v:<day>                    octets of proofs taken for a check that day, charged before it; 48 h
 //	t:<window>                 burst tokens taken in one smtp_burst_window, counted from the epoch; two
 //	                           windows
 //	cc:<member>                one live connection: "<day>:<recipients>:<debited>", its reservation of
@@ -157,6 +158,28 @@ if 0 < bytes then
   redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[4]))
 end
 return 1
+`,
+}
+
+// KEYS[1] {smq_<networkId>}. ARGV: the connection's day, the octets of one proof, the day's limit (-1 none) and the
+// key's ttl in ms. Adds the octets to that day's unless they pass the limit: {1, 0} added, {3, ms until tomorrow}
+// refused, adding nothing.
+var SmtpQuotaProofScript = &sidecar.RedisScript{
+	Name: "smtp_quota_proof",
+	Source: `
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local field = 'v:' .. ARGV[1]
+local bytes = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local used = tonumber(redis.call('HGET', KEYS[1], field) or '0')
+if limit ~= -1 and limit < used + bytes then
+  return {3, (math.floor(now / 86400000) + 1) * 86400000 - now}
+end
+redis.call('HINCRBY', KEYS[1], field, bytes)
+redis.call('HPEXPIRE', KEYS[1], tonumber(ARGV[4]), 'FIELDS', 1, field)
+redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[4]))
+return {1, 0}
 `,
 }
 

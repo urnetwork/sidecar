@@ -116,6 +116,7 @@ func (self *testSenderWorld) addHostOver(member *testOutboxMember, dataProofByte
 		Dialer: self.stub, Prover: prover, Policy: policy, Pins: pins,
 		Dkim:         sidecar.NewSmtpDkimKeys(newTestMemorySecrets(), testEchoDkimPublisher{}, self.settings, self.tls.clock, nil),
 		Mailbox:      mailbox,
+		SidecarId:    device.sidecarId,
 		MemberDevice: func(sidecarId sidecar.Id) bool { return member.key(sidecarId) != nil },
 		Measure:      host.Measure, ReadyKeySets: host.ReadyKeySets, SendHold: host.HoldForSend,
 		Settings: self.settings, Clock: self.tls.clock,
@@ -294,8 +295,41 @@ func TestSmtpOutboxHaltedQueueHoldsAndResumes(t *testing.T) {
 	}
 }
 
-// Two hosts racing on one entry, neither yet in p/ so each takes it: at most two sends, and or/ keeps one outcome.
-func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
+// The device that composed a message sends it, whichever host the hash names (owner decision 1214); another takes it
+// over once the composer has shown nothing for the takeover time.
+func TestSmtpOutboxComposerSendsItsOwn(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	phone := world.addHost(member, 1024*1024, nil)
+	computer := world.addHost(member, 1024*1024, nil)
+	// a message the hash gives the computer
+	compose := func() *sidecar.SmtpOutboundMessage {
+		for {
+			message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+			if testRendezvousPick(message.EffectKey, phone.device.sidecarId, computer.device.sidecarId) == computer.device.sidecarId {
+				world.queue(phone.device, message)
+				return message
+			}
+		}
+	}
+	compose()
+	if pass := world.runOnce(computer); pass.Sent != 0 || pass.Left != 1 {
+		t.Fatalf("the computer took the phone's mail: %+v", pass)
+	}
+	if pass := world.runOnce(phone); pass.Sent != 1 || len(world.mx.Transactions()) != 1 {
+		t.Fatalf("the phone left its own mail: %+v", pass)
+	}
+	world.runOnce(phone)
+	compose()
+	world.tls.clock.Advance(world.settings.OutboxTakeoverTimeout)
+	if pass := world.runOnce(computer); pass.Sent != 1 || len(world.mx.Transactions()) != 2 {
+		t.Fatalf("the computer did not take over: %+v", pass)
+	}
+}
+
+// Two hosts racing on one entry, neither yet in p/ so each takes it: both may prove, and one alone gives the message to
+// the server.
+func TestSmtpOutboxTwoHostsRacingSendOnce(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
 	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
 	first := world.addHost(member, 1024*1024, nil)
@@ -319,12 +353,11 @@ func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
 		}()
 	}
 	group.Wait()
-	transactionCount := len(world.mx.Transactions())
-	if transactionCount < 1 || 2 < transactionCount {
+	if transactionCount := len(world.mx.Transactions()); transactionCount != 1 {
 		t.Errorf("%d transactions", transactionCount)
 	}
 	outcomes, err := world.mailbox.ReadOutcomes(context.Background(), message.EffectKey)
-	if err != nil || len(outcomes) != 1 || (outcomes[0].Outcome != sidecar.SmtpOutcomeSent && outcomes[0].Outcome != sidecar.SmtpOutcomeQueued) {
+	if err != nil || len(outcomes) != 1 || outcomes[0].Outcome != sidecar.SmtpOutcomeSent {
 		t.Errorf("or/ %+v, %v", outcomes, err)
 	}
 }

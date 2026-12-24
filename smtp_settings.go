@@ -112,13 +112,13 @@ type SmtpSenderSettings struct {
 	// The envelope group's most commands on the one retry after the MX's replies overflowed every shape:
 	// 1, each command proven alone, and kept for the MX host beside its mode (DESIGN-DETAILS 3.2.4, 3.5).
 	EnvelopeRetryGroupCount int
-	// How long one SMTP_PROOF or SMTP_HANDSHAKE call to the edge waits for its answer: 30 s, inside
-	// §6.6's 55 s, where a part verifies in milliseconds.
-	ProofCallTimeout time.Duration
-	// Calls one part or handshake gets before the send fails: 2. A part resent under its send_id and
-	// index, byte for byte, is idempotent at the edge (§14.5), so a call that timed out goes again with
-	// its request_id.
-	ProofCallAttemptCount int
+	// How long the sender waits for the edge's answer to a part, or to the SHTS, once its last octet has gone: 4 min,
+	// under the 5 min an MX waits for the next command (RFC 5321 §4.5.3.2.7). A part verifies in a few seconds and
+	// can wait its turn behind other sends' at a busy edge.
+	ProofAnswerTimeout time.Duration
+	// The most octets of the MX's records the sender's stream keeps ahead of the prover: 1 MiB. An edge relays at
+	// most 256 KiB of them before a part has to cover them, so more is an edge outside the protocol.
+	ProofStreamMaxByteCount int
 	// How long the sender waits for SmtpPreambleResult once its preamble is written: 10 min, past the
 	// edge's own MX resolution, dial and pre-TLS dialog, each of whose replies an MX may take 5 min over
 	// (RFC 5321 §4.5.3.2). The stream is reset past it, and the send held for its next retry.
@@ -170,8 +170,8 @@ func DefaultSmtpSenderSettings() *SmtpSenderSettings {
 		EnvelopeRetryTimeout:       60 * time.Second,
 		ProverMeasureInterval:      7 * 24 * time.Hour,
 		EnvelopeRetryGroupCount:    1,
-		ProofCallTimeout:           30 * time.Second,
-		ProofCallAttemptCount:      2,
+		ProofAnswerTimeout:         4 * time.Minute,
+		ProofStreamMaxByteCount:    1024 * 1024,
 		PreambleResultTimeout:      10 * time.Minute,
 		EdgeResetRetryCount:        1,
 		OutcomeSendTimeout:         15 * time.Second,
@@ -203,9 +203,6 @@ func (self *SmtpSenderSettings) validate() error {
 	}
 	if self.HeaderBlockMaxByteCount < self.HeaderHeadMaxByteCount {
 		return fmt.Errorf("%w: Connect.SmtpSender's header head passes its header block", errInvalidSettings)
-	}
-	if MaxCallTimeout < self.ProofCallTimeout {
-		return fmt.Errorf("%w: Connect.SmtpSender's proof calls wait past §6.6's maximum", errInvalidSettings)
 	}
 	return nil
 }

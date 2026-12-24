@@ -255,6 +255,32 @@ func newSha256State(data []byte) (*sha256State, error) {
 	return state, nil
 }
 
+// crypto/sha256's marshaled form of a state that has hashed length less the tail's octets, whole blocks,
+// with an empty buffer: "sha\x03", the eight words, the 64-octet buffer and the length, as
+// newSha256State's marshal holds it.
+func marshalSha256State(state *sha256State) ([]byte, error) {
+	hashed := state.length - uint64(len(state.tail))
+	if hashed%sha256.BlockSize != 0 {
+		return nil, errors.New("a state's hashed octets are not whole blocks")
+	}
+	marshaled := []byte("sha\x03")
+	for _, word := range state.chaining {
+		marshaled = binary.BigEndian.AppendUint32(marshaled, word)
+	}
+	marshaled = append(marshaled, make([]byte, sha256.BlockSize)...)
+	marshaled = binary.BigEndian.AppendUint64(marshaled, hashed)
+	// the form is crypto/sha256's own: it must take it back
+	hash := sha256.New()
+	unmarshaler, ok := hash.(encoding.BinaryUnmarshaler)
+	if !ok {
+		return nil, errors.New("sha256 state cannot be unmarshaled")
+	}
+	if err := unmarshaler.UnmarshalBinary(marshaled); err != nil {
+		return nil, err
+	}
+	return marshaled, nil
+}
+
 // The hash of the state's input followed by more.
 func (self *sha256State) finish(more []byte) ([]byte, error) {
 	hash := sha256.New()
@@ -275,6 +301,9 @@ type sessionStatement struct {
 	version  uint16
 	suite    uint16
 	preamble *sessionPreamble
+	// The send's id, which the canonical statement carries so that a proof names its send (PROOF-V2.md
+	// section 2). No check reads it.
+	sendId []byte
 
 	// 1.3.
 	shtsHash     []byte
@@ -354,6 +383,12 @@ type partWitness struct {
 	serverIv  []byte
 	// rho: C's blind, drawn once for the connection (DESIGN-DETAILS 3.2.2).
 	keyBlind *big.Int
+	// The blinds of the hash commitments that replace the Pedersen ones with the F2 circuits (PROOF-V2.md
+	// section 8): C's, and the carries'. A commitment of 32 octets is a hash commitment and opens under
+	// these; one of 64 is a Pedersen commitment and opens under the big.Int blinds.
+	keyHashBlind      []byte
+	carryInHashBlind  []byte
+	carryOutHashBlind []byte
 	// The state a hdr or body part starts from, which the gate's carry opens to under carryInBlind, and
 	// the blind of the part's own carry. Each blind is drawn once a carry.
 	carryInState  scanState
@@ -619,6 +654,16 @@ func relationZ1(statement *partStatement, witness *partWitness) error {
 
 // Z1's second step: the witness's keys and IVs, under its blind, are what C commits to.
 func relationZ1Open(statement *partStatement, witness *partWitness) error {
+	if len(statement.keyCommitment) == hashCommitmentBytes {
+		commitment, err := commitKeysHash(witness.clientKey, witness.clientIv, witness.serverKey, witness.serverIv, witness.keyHashBlind)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(commitment, statement.keyCommitment) {
+			return errors.New("the keys and blind do not open the key commitment")
+		}
+		return nil
+	}
 	want, err := decodeCommitment(statement.keyCommitment)
 	if err != nil {
 		return fmt.Errorf("the statement's key commitment: %w", err)
@@ -1032,8 +1077,19 @@ func checkFromLine(line []byte, preamble *sessionPreamble) error {
 	return nil
 }
 
-// Whether a carry on the wire opens to state under blind.
-func checkCarryOpens(encoded []byte, state scanState, blind *big.Int) error {
+// Whether a carry on the wire opens to state under blind: a hash commitment of the domain's kind under
+// hashBlind where it is 32 octets, a Pedersen commitment under blind where it is 64.
+func checkCarryOpens(encoded []byte, domain byte, state scanState, blind *big.Int, hashBlind []byte) error {
+	if len(encoded) == hashCommitmentBytes {
+		commitment, err := commitCarryHash(domain, uint32(state), hashBlind)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(commitment, encoded) {
+			return errors.New("the state and blind do not open the carry")
+		}
+		return nil
+	}
 	want, err := decodeCommitment(encoded)
 	if err != nil {
 		return err
@@ -1401,7 +1457,7 @@ func relationZ5(statement *partStatement, witness *partWitness) error {
 		in := scanStart
 		if 1 < ordinal {
 			in = witness.carryInState
-			if err := checkCarryOpens(statement.carryIn, in, witness.carryInBlind); err != nil {
+			if err := checkCarryOpens(statement.carryIn, commitHashDomainHeader, in, witness.carryInBlind, witness.carryInHashBlind); err != nil {
 				return fmt.Errorf("the carry in: %w", err)
 			}
 		}
@@ -1410,7 +1466,7 @@ func relationZ5(statement *partStatement, witness *partWitness) error {
 		if err != nil {
 			return err
 		}
-		if err := checkCarryOpens(statement.carryOut, out, witness.carryOutBlind); err != nil {
+		if err := checkCarryOpens(statement.carryOut, commitHashDomainHeader, out, witness.carryOutBlind, witness.carryOutHashBlind); err != nil {
 			return fmt.Errorf("the carry out: %w", err)
 		}
 	}
@@ -1445,27 +1501,27 @@ func relationZ6(statement *partStatement, witness *partWitness) error {
 			}
 		case recordRoleBody:
 			opened = true
-			if err := checkCarryOpens(statement.carryIn, witness.carryInState, witness.carryInBlind); err != nil {
+			if err := checkCarryOpens(statement.carryIn, commitHashDomainBody, witness.carryInState, witness.carryInBlind, witness.carryInHashBlind); err != nil {
 				return fmt.Errorf("the carry in: %w", err)
 			}
 			out, err := scanBodyRecord(content, witness.carryInState, statement.last)
 			if err != nil {
 				return err
 			}
-			if err := checkCarryOpens(statement.carryOut, out, witness.carryOutBlind); err != nil {
+			if err := checkCarryOpens(statement.carryOut, commitHashDomainBody, out, witness.carryOutBlind, witness.carryOutHashBlind); err != nil {
 				return fmt.Errorf("the carry out: %w", err)
 			}
 		}
 	}
 	// an empty body's last part opens the end mark alone, at a line's start, and leaves the state as it was
 	if statement.mode == partModeData && statement.last && !opened {
-		if err := checkCarryOpens(statement.carryIn, witness.carryInState, witness.carryInBlind); err != nil {
+		if err := checkCarryOpens(statement.carryIn, commitHashDomainBody, witness.carryInState, witness.carryInBlind, witness.carryInHashBlind); err != nil {
 			return fmt.Errorf("the carry in: %w", err)
 		}
 		if witness.carryInState.pos() != scanPosLf {
 			return errors.New("the end mark does not start a line")
 		}
-		if err := checkCarryOpens(statement.carryOut, witness.carryInState, witness.carryOutBlind); err != nil {
+		if err := checkCarryOpens(statement.carryOut, commitHashDomainBody, witness.carryInState, witness.carryOutBlind, witness.carryOutHashBlind); err != nil {
 			return fmt.Errorf("the carry out: %w", err)
 		}
 	}

@@ -575,8 +575,8 @@ enum MessageType {
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge, the
                                               // outcome a NO_REPLY envelope to the ticket's listener
   SMTP_STATUS = 0x1604;                       // §14; push mail
-  SMTP_PROOF = 0x1605; SMTP_PROOF_RESULT = 0x1606;                            // §14; BDAT and DATA proofs, RPC to smtpedge, M9
-  SMTP_HANDSHAKE = 0x1607; SMTP_HANDSHAKE_RESULT = 0x1608;                    // §14; TLS 1.3's disclosed SHTS, RPC to smtpedge, M9
+  SMTP_PROOF = 0x1605; SMTP_PROOF_RESULT = 0x1606;                            // §14; BDAT and DATA proofs, on the stream to smtpedge, M9
+  SMTP_HANDSHAKE = 0x1607; SMTP_HANDSHAKE_RESULT = 0x1608;                    // §14; TLS 1.3's disclosed SHTS, on the stream to smtpedge, M9
   MAIL_INGRESS = 0x1701; MAIL_HINT = 0x1702;  // §15; StreamOpen metadata; push mail
   // 0x18 §16 MCP: the directory's notices ride §11's hints (§16.11); DESIGN-COMPUTE.md's support hint takes the first
   SUPPORT_HINT = 0x1801;                      // DESIGN-COMPUTE.md §28.9; push support: {product, entry, seq}
@@ -653,7 +653,7 @@ TlsChargeBindResult.status (§13)    field 1, TlsChargeBindStatus (TLS_CHARGE_BI
                                     BALANCE_EMPTY 6. Zero and unknown values are protocol errors.
 SmtpPreambleResult.code (§14)       UNSPECIFIED 0, OK 1, HALTED 2, QUOTA 3, DENIED 4, NO_MX 5, NO_TLS 6,
                                     TRY_LATER 7, KEYS 8
-SmtpProofResult.code (§14)          UNSPECIFIED 0, OK 1, INVALID 2
+SmtpProofResult.code (§14)          UNSPECIFIED 0, OK 1, INVALID 2, TRY_LATER 3, QUOTA 4
 SmtpHandshakeResult.code (§14)      UNSPECIFIED 0, OK 1, INVALID 2
 SmtpStatus.kind (§14)               UNSPECIFIED 0, HALTED 1, QUOTA 2, CLEAR 3, in PushHint.hint on topic mail
 TlsEdgeOpen (§13), MailIngress      no code of their own: the listener answers StreamAccept, or StreamReject

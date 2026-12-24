@@ -41,14 +41,14 @@ func TestDefaultSmtpSenderSettingsMatchDesign(t *testing.T) {
 		ProverMeasureInterval:   7 * 24 * time.Hour,
 		EnvelopeRetryGroupCount: 1,
 		// the driver's and the outbox's readings
-		ProofCallTimeout:      30 * time.Second,
-		ProofCallAttemptCount: 2,
-		PreambleResultTimeout: 10 * time.Minute,
-		EdgeResetRetryCount:   1,
-		OutcomeSendTimeout:    15 * time.Second,
-		OutboxPollInterval:    time.Minute,
-		ProverIdleInterval:    time.Minute,
-		StatusHoldTimeout:     24 * time.Hour,
+		ProofAnswerTimeout:      4 * time.Minute,
+		ProofStreamMaxByteCount: 1024 * 1024,
+		PreambleResultTimeout:   10 * time.Minute,
+		EdgeResetRetryCount:     1,
+		OutcomeSendTimeout:      15 * time.Second,
+		OutboxPollInterval:      time.Minute,
+		ProverIdleInterval:      time.Minute,
+		StatusHoldTimeout:       24 * time.Hour,
 	}
 	if !reflect.DeepEqual(settings, want) {
 		t.Errorf("%+v", settings)

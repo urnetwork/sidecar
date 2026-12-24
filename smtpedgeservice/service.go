@@ -1,8 +1,8 @@
 // The engine's lifecycle: construction, readiness, drain and close. It builds the outbound path's parts
 // from what its host gives: the send gate (SMTP-M9-10), quotas (SMTP-M9-11), MX and pre-TLS with the
 // sending set (SMTP-M9-12), and the preamble handler that runs them in order (preamble.go); the streams,
-// connections, proof RPCs, leases, send log and outcomes (SMTP-M9-13: splice.go, connection.go,
-// proof_rpc.go, lease.go, send_log.go, outcome.go); and §14.8's ladder for cuts and bounces (SMTP-M9-16).
+// connections, parts, leases, send log and outcomes (SMTP-M9-13: splice.go, connection.go, proof_stream.go,
+// proof_turns.go, lease.go, send_log.go, outcome.go); and §14.8's ladder for cuts and bounces (SMTP-M9-16).
 // It turns ready only when everything those need is present, so no host can route mail to it early: in
 // production server injects no verifier until SMTP-M9-27's KeySet is pinned, and a nil verifier never
 // turns ready (R-SMTP-13); with no X-UR-Ref key, no gate or world, no Redis, or no sending address whose
@@ -70,6 +70,9 @@ type SmtpEdgeService struct {
 	usage    *sidecar.QuotaUsageBatcher
 	leases   *smtpEdgeLeases
 	outcomes *smtpOutcomes
+	// what the checks of parts share (proof_turns.go)
+	proofMemory *smtpProofMemory
+	proofTurns  *smtpProofTurns
 	// nil unless the host has Quota and deps hold the ladder's reads and sink.
 	ladder   *SmtpHaltLadder
 	haltWork chan *smtpHaltWork
@@ -199,6 +202,8 @@ func NewSmtpEdgeServiceWithDeps(
 		}
 		self.usage = usage
 	}
+	self.proofMemory = newSmtpProofMemory(settings, self.clock)
+	self.proofTurns = newSmtpProofTurns(settings, self.clock)
 	self.leases = newSmtpEdgeLeases(cancelCtx, host.Quota, self.usage, settings, self.clock)
 	if host.Quota != nil && store != nil && self.deps.Lookups != nil && self.deps.Halts != nil && self.deps.Sink != nil {
 		ladder, err := NewSmtpHaltLadder(host, &SmtpHaltLadderDeps{

@@ -241,10 +241,12 @@ func testAuthorHeaderRecords(t *testing.T, capture *testCapturedParts, first str
 	testAuthorClientRecord(t, header, headerWitness, 0, []byte(second))
 	preamble := message.session.preamble
 	carry := func(state scanState) *proverCarry {
-		carry, err := newProverCarry(state)
+		carry, err := (&proverRun{}).newCarry(commitHashDomainHeader, state)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// the F2 circuit reads the carry's hash form (part_circuit_test.go)
+		testRegisterPedersenCarry(t, commitHashDomainHeader, carry.commitment, state)
 		return carry
 	}
 	outFirst, err := scanHeaderRecord(preamble, []byte(first), scanStart, true, false)

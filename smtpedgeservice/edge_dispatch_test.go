@@ -1,10 +1,9 @@
-// SMTP-M9-13's engine on real dispatchers (owner decision 624, QD-1089): the functions Serve registers on a platform
-// client's dispatcher (registerHandlers) take a sidecar's calls marked for the edge and its SendEdge NO_REPLY envelope
-// over sidecartest's Net, on connect's Required sessions and Service contracts both ways. The sidecar's own SmtpSender
-// sends over a real §6 stream the engine serves; its parts and SHTS reach SMTP_PROOF's and SMTP_HANDSHAKE's handlers as
-// calls with no Hello, and its SmtpOutcome reaches AcceptOutcome by SendEdge: taken from the dialer once, refused from
-// another sidecar and a second time. The root's TestSmtpConnectionSendsOverARealEdgeStream runs the daemon's own
-// stream and channel; this runs the engine's own functions.
+// SMTP-M9-13's engine on real dispatchers (owner decision 624, QD-1089): the function Serve registers on a platform
+// client's dispatcher (registerHandlers) takes a sidecar's SendEdge NO_REPLY envelope over sidecartest's Net, on
+// connect's Required sessions and Service contracts both ways. The sidecar's own SmtpSender sends over a real §6
+// stream the engine serves, its parts and SHTS on it, and its SmtpOutcome reaches AcceptOutcome by SendEdge: taken
+// from the dialer once, refused from another sidecar and a second time. The root's
+// TestSmtpConnectionSendsOverARealEdgeStream runs the daemon's own stream; this runs the engine's own functions.
 //
 // The sidecar's stream sends its outcome right at its own close, as the driver does, with nothing to order it after
 // the engine's end of the connection: the engine takes it from a live connection's dialer too (QD-1112), so it is
@@ -15,7 +14,6 @@
 package smtpedgeservice_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -99,12 +97,13 @@ func TestEdgeInboundRoles(t *testing.T) {
 		{messageType: protocol.MessageType_STREAM_DATA},
 		{messageType: protocol.MessageType_PING, dial: true, smtp: true},
 		{messageType: protocol.MessageType_PONG, response: true, dial: true, smtp: true},
-		{messageType: protocol.MessageType_SMTP_HANDSHAKE, smtp: true},
-		{messageType: protocol.MessageType_SMTP_PROOF, smtp: true},
 		{messageType: protocol.MessageType_SMTP_OUTCOME, smtp: true},
 		{messageType: protocol.MessageType_CANCEL, smtp: true},
-		{messageType: protocol.MessageType_SMTP_PROOF, response: true},
-		{messageType: protocol.MessageType_SMTP_PROOF, streamId: 1},
+		{messageType: protocol.MessageType_SMTP_OUTCOME, response: true},
+		{messageType: protocol.MessageType_SMTP_OUTCOME, streamId: 1},
+		// a part and the SHTS come on their send's stream alone, so neither is a call any more (owner decision 1214)
+		{messageType: protocol.MessageType_SMTP_HANDSHAKE},
+		{messageType: protocol.MessageType_SMTP_PROOF},
 		{messageType: protocol.MessageType_SEARCH},
 		{messageType: protocol.MessageType_HELLO},
 	} {
@@ -115,69 +114,12 @@ func TestEdgeInboundRoles(t *testing.T) {
 	}
 }
 
-// A sender's channel as a daemon's: each part and the SHTS a call marked for the edge, answered by its result's code.
-type testDispatchProofChannel struct {
-	subprotocol *sidecar.Subprotocol
-	edgeId      sidecar.Id
-	sendId      []byte
-}
-
-func (self *testDispatchProofChannel) DiscloseShts(ctx context.Context, shts []byte) error {
-	body, err := proto.Marshal(&protocol.SmtpHandshake{SendId: self.sendId, Shts: shts})
-	if err != nil {
-		return err
-	}
-	answer, err := self.subprotocol.Call(ctx, self.edgeId, protocol.MessageType_SMTP_HANDSHAKE, body, &sidecar.CallOptions{Edge: true})
-	if err != nil {
-		return err
-	}
-	result := &protocol.SmtpHandshakeResult{}
-	if err := proto.Unmarshal(answer, result); err != nil || result.GetCode() != uint32(protocol.SmtpHandshakeCode_SMTP_HANDSHAKE_OK) {
-		return errors.New("the handshake was refused")
-	}
-	return nil
-}
-
-func (self *testDispatchProofChannel) SubmitPart(ctx context.Context, part *sidecar.SmtpProofPart) error {
-	body, err := proto.Marshal(&protocol.SmtpProof{
-		SendId:            self.sendId,
-		Index:             part.Index,
-		Mode:              part.Mode,
-		FirstRecord:       part.FirstRecord,
-		LastRecord:        part.LastRecord,
-		Proof:             part.Proof,
-		Last:              part.Last,
-		ServerRecordCount: part.ServerRecordCount,
-		Records:           part.Records,
-		KeyCommitment:     part.KeyCommitment,
-		ReplyCount:        part.ReplyCount,
-		HeaderRecordCount: part.HeaderRecordCount,
-		Carry:             part.Carry,
-	})
-	if err != nil {
-		return err
-	}
-	answer, err := self.subprotocol.Call(ctx, self.edgeId, protocol.MessageType_SMTP_PROOF, body, &sidecar.CallOptions{Edge: true})
-	if err != nil {
-		return err
-	}
-	result := &protocol.SmtpProofResult{}
-	if err := proto.Unmarshal(answer, result); err != nil || result.GetCode() != uint32(protocol.SmtpProofCode_SMTP_PROOF_OK) {
-		return errors.New("a part was refused")
-	}
-	return nil
-}
-
 // The sidecar's end of one stream the engine serves.
 type testDispatchStream struct {
 	*sidecar.SubprotocolStream
 	subprotocol *sidecar.Subprotocol
 	edgeId      sidecar.Id
 	dialer      *testDispatchDialer
-}
-
-func (self *testDispatchStream) ProofChannel(sendId []byte) sidecar.SmtpProofChannel {
-	return &testDispatchProofChannel{subprotocol: self.subprotocol, edgeId: self.edgeId, sendId: bytes.Clone(sendId)}
 }
 
 // SendEdge at once, as the daemon's stream sends it, kept for the test.
@@ -224,22 +166,19 @@ func (self *testDispatchDialer) DialSmtpEdge(ctx context.Context) (sidecar.SmtpE
 }
 
 // Waits until source's earlier envelopes to the edge have been dispatched there: a call marked for the edge, which
-// the source's worker at the edge takes after them, in order, answered INVALID as a handshake naming no live send.
+// the source's worker at the edge takes after them, in order, of the one type it takes as NO_REPLY alone, so it is
+// answered UNIMPLEMENTED.
 func testEdgeDispatchBarrier(t *testing.T, ctx context.Context, source *sidecar.Subprotocol, edgeId sidecar.Id) {
 	t.Helper()
-	body, err := proto.Marshal(&protocol.SmtpHandshake{SendId: bytes.Repeat([]byte{0xb0}, smtpedgeservice.SmtpSendIdByteCount)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	answer, err := source.Call(ctx, edgeId, protocol.MessageType_SMTP_HANDSHAKE, body, &sidecar.CallOptions{Edge: true})
-	result := &protocol.SmtpHandshakeResult{}
-	if err != nil || proto.Unmarshal(answer, result) != nil || result.GetCode() != uint32(protocol.SmtpHandshakeCode_SMTP_HANDSHAKE_INVALID) {
-		t.Fatalf("the barrier's call: %v, %v", result, err)
+	_, err := source.Call(ctx, edgeId, protocol.MessageType_SMTP_OUTCOME, nil, &sidecar.CallOptions{Edge: true})
+	var refusal *sidecar.SubprotocolError
+	if !errors.As(err, &refusal) || refusal.Code != protocol.ErrorCode_ERR_UNIMPLEMENTED {
+		t.Fatalf("the barrier's call: %v", err)
 	}
 }
 
 // The sidecar's own SmtpSender through the engine over the Net: sent at TL4 by the message's allowance, every part
-// and the SHTS through the engine's handlers as calls with no Hello, and the SmtpOutcome by SendEdge to AcceptOutcome,
+// and the SHTS on the send's stream, and the SmtpOutcome by SendEdge to AcceptOutcome,
 // taken from the dialer once; the same outcome from another sidecar, and from the dialer again, is refused.
 func TestSmtpSenderOverRealDispatchersReachesAcceptOutcome(t *testing.T) {
 	edgeNet := newTestEngineEdgeNet(t, "laptop", "desk")
@@ -286,7 +225,7 @@ func TestSmtpSenderOverRealDispatchersReachesAcceptOutcome(t *testing.T) {
 	if transactions := w.mx.Transactions(); len(transactions) != 1 {
 		t.Fatalf("transactions %+v", transactions)
 	}
-	// every part reached the engine's session through its SMTP_PROOF handler
+	// every part reached the engine's session
 	sessions := w.verifier.Sessions()
 	if len(sessions) != 1 || !sessions[0].MailForwarded() {
 		t.Fatalf("%d sessions", len(sessions))
