@@ -31,15 +31,17 @@ func testDeliverPublish(t *testing.T, requester Id) *StoredCanonicalAction {
 	})
 }
 
-// The approver's device posts the GrantActivate of a tagged or unconsented ephemeral requester's grant, the approval it
-// filed embedded as filed, and posts nothing for a denial, for an action that asks no grant or for a device that reads
-// the vault itself; a post whose answer was lost is kept, and one the network refused says so.
+// The approver's device posts the GrantActivate of a tagged or unconsented ephemeral requester's grant, and of a member
+// device's whose request is in the team record, which it does not read, the approval it filed embedded as filed. It posts
+// nothing for a denial, for an action that asks no grant or for a device that reads the log itself; a post whose answer
+// was lost is kept, and one the network refused says so.
 func TestApproverActivatesTheGrantOfARequesterThatReadsNoVault(t *testing.T) {
 	cases := []struct {
 		name      string
 		tagged    bool
 		ephemeral bool
 		consented bool
+		unread    bool
 		noGrant   bool
 		decision  string
 		answer    string
@@ -50,6 +52,9 @@ func TestApproverActivatesTheGrantOfARequesterThatReadsNoVault(t *testing.T) {
 		{name: "an ephemeral requester no member consented to", ephemeral: true, decision: SidecarDecisionApprove, answer: "ok", posts: 1},
 		{name: "an ephemeral device of the member", ephemeral: true, consented: true, decision: SidecarDecisionApprove},
 		{name: "a device of the member", consented: true, decision: SidecarDecisionApprove},
+		{name: "a device of the member that does not read the log", consented: true, unread: true, decision: SidecarDecisionApprove, answer: "ok", posts: 1},
+		{name: "a denial in a log its device does not read", consented: true, unread: true, decision: SidecarDecisionDeny},
+		{name: "an action that asks no grant in a log its device does not read", consented: true, unread: true, noGrant: true, decision: SidecarDecisionApprove},
 		{name: "a denial", tagged: true, decision: SidecarDecisionDeny},
 		{name: "an action that asks no grant", tagged: true, noGrant: true, decision: SidecarDecisionApprove},
 		{name: "a post whose answer was lost", tagged: true, decision: SidecarDecisionApprove, answer: "lost", posts: 1},
@@ -79,6 +84,9 @@ func TestApproverActivatesTheGrantOfARequesterThatReadsNoVault(t *testing.T) {
 		action := testDeliverPublish(t, world.requesterId)
 		if c.noGrant {
 			action = testApproverDnsSet(t, "198.51.100.7")
+		}
+		if c.unread {
+			world.approver = NewApprovalApprover(world.sidecar, &testQuorumLog{testApproverLog: world.log})
 		}
 		request := world.put(world.requesterId, action, "")
 
