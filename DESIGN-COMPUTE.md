@@ -22660,7 +22660,7 @@ INTEGRATION.md's [MANY tests](INTEGRATION.md#many-2) hold what is built.
 
 **What the owner decided** (CO-191, 2026-12-23): agents on a phone reach outside hosts too, with SSH keys and without access tokens ([owner decision 1146](DESIGN.md#od-1146)), and all of a person's devices use one key ([owner decision 1147](DESIGN.md#od-1147)). **What the owner wasn't asked,** and is this design's own: the list of allowed repositories, the approval for each push, and that an SSH key is the only way in at an outside host. Nor was the owner asked Q-GITH-1, Q-GITH-2 or Q-GITH-4 (port 22). Each was settled with the answer recommended, under CO-188.
 
-**State (2026-12-24).** The core has it, and `ur`'s daemon has the methods. No app has a screen for it, so nobody can add a key in one yet. Nobody has cloned or pushed from a phone, and no real host was used in a test.
+**State (2026-12-24).** The core has it, but for the question that asks for the git name (57.6), and `ur`'s daemon has the methods `git_hosts.*`. No app has a screen for it and `ur` has no command, so nobody can add a key yet. Nobody has cloned or pushed from a phone, and no real host was used in a test.
 
 On computers agents may have a shell, and with it the computer's own git and keys. Nothing here changes that.
 
@@ -22742,7 +22742,7 @@ A key added to an account opens every repository of that person. An agent that w
 
 - **On outside hosts** author and committer are the person, by the name and address they set. Nothing says that an agent made the commit (Q-GITH-2). The app's own history shows which agent did.
 - **On `ur://`** the committer stays the client (owner decision 81) and the author becomes the person.
-- **Asked once,** at an agent's first commit for an outside host. The sheet has the network's name and `git@<you>.ur.network` filled in. In a team the name is the member's own, and `git@` isn't offered, because it would be everybody's.
+- **Asked once,** at an agent's first commit for an outside host (not joined yet, 2026-12-24). The sheet has the network's name and `git@<you>.ur.network` filled in. In a team the name is the member's own, and `git@` isn't offered, because it would be everybody's.
 
 ### 57.7 Size
 
@@ -22809,7 +22809,7 @@ An SSH client asks for a signature over the session, the user and the key. It na
 
 1. The address, the list, `gitHostOpen`, the key's record, the way out, the push and its approval, and port 22. In the core (2026-12-24).
 2. The repositories a person names at a session's start or a program's schedule. In the core (2026-12-24).
-3. The daemon's methods, `git_hosts.*`, are in. The sdk's controller and the screens, for the name, keys, hosts and repositories, are not.
+3. The daemon's methods, `git_hosts.*`, are in. The sdk's controller, the screens and a command of `ur`, for the name, keys, hosts and repositories, are not.
 4. Cloud computers and ur.io. Not built.
 
 ## 58. Go apps: built and run on every app
