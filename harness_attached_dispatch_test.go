@@ -504,11 +504,16 @@ func TestAttachedWaitingTaskKeptPastAStaleRead(t *testing.T) {
 			}
 			continue
 		}
-		clock.Advance(d.local.agents.settings.Attached.WatchTimeout)
-		cards(0)
+		// the store answers again, and the cards are withheld
+		d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: true}
+		}
 		held := d.session.tasks[d.sent.Message.Thread]
-		if task, err := d.host.begin(t.Context(), d.local, d.session, held); task != nil || !errors.Is(err, errAttachedStale) || len(d.session.tasks) != 0 {
-			t.Fatalf("a thread that stays unverified left %d runs, %+v, %v", len(d.session.tasks), task, err)
+		for _, left := range []int{1, 0} {
+			if task, err := d.host.begin(t.Context(), d.local, d.session, held); task != nil || !errors.Is(err, errAttachedStale) || len(d.session.tasks) != left {
+				t.Fatalf("a thread that stays unverified left %d runs, want %d, %+v, %v", len(d.session.tasks), left, task, err)
+			}
+			clock.Advance(d.local.agents.settings.Attached.WatchTimeout)
 		}
 	}
 }
