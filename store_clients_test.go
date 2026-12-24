@@ -51,7 +51,7 @@ func TestAPersonsCallWaitsForTheClientsOfTheStoreGoneOverTo(t *testing.T) {
 	sidecar.storageJoin().rebinding.Store(true)
 	late := call(t.Context())
 	clock.Advance(bound)
-	if err := <-late; !errors.Is(err, ErrStorageStoreUnreachable) || !errors.Is(err, errStoreClientsAwaited) {
+	if err := <-late; !errors.Is(err, ErrStorageStoreUnreachable) || err.Error() != "this device is still changing over to the storage it uses now, try again in a moment" {
 		t.Fatalf("a call past the bound is answered %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

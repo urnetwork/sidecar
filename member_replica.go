@@ -7,7 +7,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -77,8 +76,16 @@ type memberReplicaStoreJoin struct {
 // The join owns replica construction while it changes the selected store.
 var memberReplicaJoinPending func(*Sidecar) bool
 
-// AwaitStoreClients' refusal.
-var errStoreClientsAwaited = fmt.Errorf("this device is still changing over to the storage it uses now, try again in a moment: %w", ErrStorageStoreUnreachable)
+// AwaitStoreClients' refusal, an ErrStorageStoreUnreachable that says so in a person's words alone.
+type storeClientsAwaitedError struct{}
+
+func (self storeClientsAwaitedError) Error() string {
+	return "this device is still changing over to the storage it uses now, try again in a moment"
+}
+
+func (self storeClientsAwaitedError) Unwrap() error {
+	return ErrStorageStoreUnreachable
+}
 
 // Reports whether a verified join is replacing this Sidecar's store clients, or a store that left it.
 func (self *Sidecar) StorageJoinRebinding() bool {
@@ -160,7 +167,7 @@ func (self *Sidecar) AwaitStoreClients(ctx context.Context) error {
 		select {
 		case <-changed:
 		case <-timeout:
-			return errStoreClientsAwaited
+			return storeClientsAwaitedError{}
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-self.ctx.Done():
