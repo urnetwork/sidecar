@@ -388,6 +388,8 @@ type deviceSealHost interface {
 	repo(repoId Id) (*deviceSealRepo, error)
 	// Whether device is consented for memberId now (AclState.ConsentedFor).
 	consented(device Id, memberId Id) (bool, error)
+	// Whether device is an enclave's incarnation now; false for one the state does not hold.
+	enclave(device Id) (bool, error)
 	// The identity key the state admits for device; nil for none.
 	identityKey(device Id) ([]byte, error)
 	// The ReaderKey gkm serves for each device, unchecked, in order, nil for one with none; scoped by repoId, which
@@ -792,6 +794,15 @@ func (self *deviceSealSidecarHost) consented(device Id, memberId Id) (bool, erro
 		return false, err
 	}
 	return acl.ConsentedFor(device, memberId), nil
+}
+
+// See deviceSealHost.
+func (self *deviceSealSidecarHost) enclave(device Id) (bool, error) {
+	state, err := self.state()
+	if err != nil {
+		return false, err
+	}
+	return configRowEnclave(state.SidecarRow(device)), nil
 }
 
 // See deviceSealHost.
