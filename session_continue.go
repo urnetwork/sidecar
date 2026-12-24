@@ -645,24 +645,25 @@ func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinue
 	return state, isAway, err
 }
 
-// What a child of the run left open, nil for one that is open here and says so itself.
+// What a child of the run left open. One that is open here says so itself, and nothing says what it did to a run that goes on.
 func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAct, open func(runId Id) (*SessionRunView, error)) *harnessChildActs {
 	if self.harness != nil && self.harness.hasRun(child.id) {
-		return nil
+		return &harnessChildActs{isHere: true, mayDoMore: true}
 	}
 	// the claim first: a device that gave the session up has written all of it
 	known := &harnessChildActs{mayDoMore: self.available.mayAct(ctx, child.id, child.deviceId)}
+	known.isUnread = self.harness != nil && !self.harness.isSent(ctx, child.id)
 	view, err := open(child.id)
 	if err != nil {
-		known.mayDoMore = true
+		known.isUnread = known.isUnread || !harnessRunGone(err)
 		return known
 	}
-	openActs, isHeld := sessionOpenActs(view)
+	openActs, left, isHeld := sessionOpenActs(view, child)
 	switch {
 	case isHeld && openActs.isMarked:
-		known.acts, known.isRead = openActs.all(), true
-	case !isHeld && !sessionRunErased(view):
-		known.mayDoMore = true
+		known.acts, known.isRead = left, true
+	case !isHeld && !sessionRunPartGone(view):
+		known.isUnread = true
 	}
 	return known
 }

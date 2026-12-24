@@ -38,6 +38,8 @@ var (
 	ErrHarnessReopenUnread = errors.New("the run's nodes did not read back, so it is not reopened yet")
 	// A registered run whose every node was erased or expired: there is nothing left to go on from.
 	errHarnessRunErased = errors.New("the run was erased from the record")
+	// Some of it was erased or has expired, and all the rest is here.
+	errHarnessRunPartGone = errors.New("a part of the run was erased from the record")
 )
 
 // One open run as the registry keeps it.
