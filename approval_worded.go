@@ -135,7 +135,7 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineRestored: true, ApprovalLineRecordName: true, ApprovalLineRecordType: true,
 	ApprovalLineRecordValue: true, ApprovalLineRecordKept: true, ApprovalLineRepository: true,
 	ApprovalLineAlsoRead: true, ApprovalLineBranch: true, ApprovalLineTag: true, ApprovalLinePlainLetters: true,
-	ApprovalLineRefChange: true, ApprovalLineReplacedCommits: true, ApprovalLineReplacedCommitsAtLeast: true,
+	ApprovalLineRefChange: true, ApprovalLineCommitNow: true, ApprovalLineCommitAfter: true, ApprovalLineReplacedCommits: true, ApprovalLineReplacedCommitsAtLeast: true,
 	ApprovalLineNewCommits: true, ApprovalLineCommits: true, ApprovalLineOlderCommits: true,
 	ApprovalLineHostRuns: true, ApprovalLineHostRunsMore: true,
 }

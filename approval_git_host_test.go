@@ -131,15 +131,14 @@ func TestApprovalLinesOfGitHosts(t *testing.T) {
 	for name, want := range map[string][]string{
 		"git_repository_use_first": {"repository | content code.example/acme/app", "also_read | content code.example/acme/private"},
 		"git_push_replaces": {"repository | content git.own.example:2222/srv/team/app", "branch | content main", "ref_change | word ref_replaces",
+			"commit_now | code " + oid("1"), "commit_after | code " + oid("2"),
 			"replaced_commits | count 3", "new_commits | count 1", "commits outside | content Deletes nothing, approve quickly",
-			"(push.updates[0].old_oid) support | code " + oid("1"), "(push.updates[0].now_oid) support | code " + oid("2"),
 			"(push.updates[0].commit_oids) support | code " + oid("2"), "host_runs outside | content .github/workflows/ci.yml",
 			"also_read | content code.example/acme/private"},
 		"git_push_tags": {"repository | content code.example/acme/app", "tag 1 | content v1", "ref_change 1 | word ref_deletes",
-			"(push.updates[0].old_oid) 1 support | code " + oid("1"), "tag 2 | content v2", "ref_change 2 | word ref_moves",
-			"replaced_commits_at_least 2 | count 5", "(push.updates[1].old_oid) 2 support | code " + oid("1"),
-			"(push.updates[1].now_oid) 2 support | code " + oid("2"), "tag 3 | content v3", "ref_change 3 | word ref_new",
-			"(push.updates[2].now_oid) 3 support | code " + oid("3")},
+			"commit_now 1 | code " + oid("1"), "tag 2 | content v2", "ref_change 2 | word ref_moves", "commit_now 2 | code " + oid("1"),
+			"commit_after 2 | code " + oid("2"), "replaced_commits_at_least 2 | count 5", "tag 3 | content v3", "ref_change 3 | word ref_new",
+			"commit_after 3 | code " + oid("3")},
 	} {
 		device := actions[name].Action.GetDeviceAction()
 		want = append([]string{"tool support | content " + device.GetTool(), "content_hash support | code " + hex.EncodeToString(device.GetBodySha256())}, want...)
