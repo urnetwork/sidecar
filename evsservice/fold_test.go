@@ -1306,6 +1306,41 @@ func TestFoldRemovingADirectoryEmptiesItsNamedSourceBelowIt(t *testing.T) {
 	}
 }
 
+// A folder's end takes each ref's idle wait with it, ten minutes long, which would hold a closed engine and its stores
+// that long; a commit it is told of afterward arms none.
+func TestFolderEndTakesItsIdleWaits(t *testing.T) {
+	world := newEvsWorld(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clock := &stopNotingClock{FakeClock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), stopped: make(chan struct{})}
+	folder := NewFolder(ctx, clock, world.host.ClockCheck, world.budgetedBlob, world.host.Budget, world.heads, NewRecordCache(world.settings), nil,
+		NewRepoCache(world.clock, world.settings), world.folder.priceTable, world.settings, sidecar.NewNoopLogger())
+	folder.NoteCommit("meta-1", world.repoId, world.refId, &protocol.EvsHead{Version: 1})
+	if pending := clock.PendingTimers(); len(pending) != 1 {
+		t.Fatalf("%d waits after a commit, 1 wanted", len(pending))
+	}
+	cancel()
+	awaitClosed(t, clock.stopped, "the idle wait's end")
+	folder.NoteCommit("meta-1", world.repoId, world.refId, &protocol.EvsHead{Version: 2})
+	if pending := clock.PendingTimers(); len(pending) != 0 {
+		t.Errorf("%d waits outlive the folder", len(pending))
+	}
+}
+
+// A clock that tells when the one AfterFunc set on it is stopped.
+type stopNotingClock struct {
+	*sidecartest.FakeClock
+	stopped chan struct{}
+}
+
+func (self *stopNotingClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	stopTimer := self.FakeClock.AfterFunc(timeout, function)
+	return func() bool {
+		defer close(self.stopped)
+		return stopTimer()
+	}
+}
+
 // §11.7's when row: a commit leaving FoldUnfoldedTriggerCount unfolded has its process fold the oldest
 // FoldVersionCount, at most once per FoldTriggerInterval, and FoldIdleDelay after a ref's last commit the rest; the
 // horizon rises with that process's next commit, and the folds the ref owes are declared to the budget.
