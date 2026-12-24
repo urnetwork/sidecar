@@ -9746,6 +9746,7 @@ type ThreadWhere struct {
 	AtRisk        bool                   `protobuf:"varint,9,opt,name=at_risk,json=atRisk,proto3" json:"at_risk,omitempty"`                // a worktree under a temporary folder
 	RefsReadMs    int64                  `protobuf:"varint,10,opt,name=refs_read_ms,json=refsReadMs,proto3" json:"refs_read_ms,omitempty"` // the remote-tracking refs' age where the host was not read; 0 where it was
 	Fingerprint   []byte                 `protobuf:"bytes,11,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`                    // SHA-256 of the uncommitted state it names (§36.9's again)
+	ApprovalIds   [][]byte               `protobuf:"bytes,12,rep,name=approval_ids,json=approvalIds,proto3" json:"approval_ids,omitempty"` // a parked call's requests, the newest last: its Drop takes them back (§36.13)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9853,6 +9854,13 @@ func (x *ThreadWhere) GetRefsReadMs() int64 {
 func (x *ThreadWhere) GetFingerprint() []byte {
 	if x != nil {
 		return x.Fingerprint
+	}
+	return nil
+}
+
+func (x *ThreadWhere) GetApprovalIds() [][]byte {
+	if x != nil {
+		return x.ApprovalIds
 	}
 	return nil
 }
@@ -11162,7 +11170,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"sidecar_id\x18\x05 \x01(\fR\tsidecarId\x12\x18\n" +
 	"\aharness\x18\x06 \x01(\tR\aharness\x12\x14\n" +
 	"\x05model\x18\a \x01(\tR\x05model\x12\x19\n" +
-	"\bagent_id\x18\b \x01(\fR\aagentId\"\xb9\x02\n" +
+	"\bagent_id\x18\b \x01(\fR\aagentId\"\xdc\x02\n" +
 	"\vThreadWhere\x12\x1e\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\tR\n" +
@@ -11178,7 +11186,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\frefs_read_ms\x18\n" +
 	" \x01(\x03R\n" +
 	"refsReadMs\x12 \n" +
-	"\vfingerprint\x18\v \x01(\fR\vfingerprint\"t\n" +
+	"\vfingerprint\x18\v \x01(\fR\vfingerprint\x12!\n" +
+	"\fapproval_ids\x18\f \x03(\fR\vapprovalIds\"t\n" +
 	"\vThreadClose\x12\x0e\n" +
 	"\x02by\x18\x01 \x01(\rR\x02by\x12\x13\n" +
 	"\x05at_ms\x18\x02 \x01(\x03R\x04atMs\x12\x1a\n" +

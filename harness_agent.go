@@ -1503,6 +1503,13 @@ func (self *harnessAgent) stopWork(person bool) {
 	}
 }
 
+// Whether the agent was stopped since its last prompt.
+func (self *harnessAgent) wasStopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped
+}
+
 // Whether a person stopped the agent, itself or with one that launched it.
 func (self *harnessAgent) wasStoppedByPerson() bool {
 	self.stateLock.Lock()

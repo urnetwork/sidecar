@@ -313,12 +313,21 @@ func (self *harnessSidecarApprovals) WithdrawRun(runId Id, agentId Id, person bo
 }
 
 // See WithdrawRun.
-func (self *harnessSidecarApprovals) Withdraw(approvalId Id, person bool) error {
+func (self *harnessSidecarApprovals) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
 	approvals, err := self.approvals()
 	if err != nil {
 		return nil
 	}
-	return approvals.Withdraw(approvalId, person)
+	return approvals.Withdraw(runId, agentId, approvalId, person)
+}
+
+// By this device's approver, which needs no gate: the request is another device's.
+func (self *harnessSidecarApprovals) CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error) {
+	approver, err := self.sidecar.ApprovalApprover()
+	if err != nil {
+		return nil, err
+	}
+	return approver.CancelAsked(ctx, asked, origin)
 }
 
 // The Harness's compute component on a Sidecar.
@@ -595,11 +604,14 @@ type harnessSidecarThreads struct {
 	stateLock sync.Mutex
 	store     *ThreadStore
 	listeners []func(*ThreadVersion)
+
+	// holds a value once the store opened, and again when a Drop of another device's was read
+	heardDrops chan struct{}
 }
 
 // The Sidecar's threads under settings, nil taking the defaults.
 func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings) *harnessSidecarThreads {
-	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings)}
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), heardDrops: make(chan struct{}, 1)}
 }
 
 // The store, made once the record opens.
@@ -620,8 +632,30 @@ func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
 	for _, listener := range self.listeners {
 		store.AddListener(listener)
 	}
+	heard := func() {
+		select {
+		case self.heardDrops <- struct{}{}:
+		default:
+		}
+	}
+	store.WatchDrops(heard)
 	self.store = store
+	heard()
 	return store, nil
+}
+
+// Told when the store opens, and after each sync that brought a Drop of another device's.
+func (self *harnessSidecarThreads) dropsHeard() <-chan struct{} {
+	return self.heardDrops
+}
+
+// This device, the zero id while its record isn't open.
+func (self *harnessSidecarThreads) Writer() Id {
+	store, err := self.opened()
+	if err != nil {
+		return Id{}
+	}
+	return store.Writer()
 }
 
 // Files in the store, opening it first.
