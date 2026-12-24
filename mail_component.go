@@ -762,7 +762,7 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	if running {
 		return
 	}
-	ingestor, err := parts.ingestor(mailboxId, self.ingestArgs(run, binding))
+	ingestor, err := parts.ingestor(mailboxId, self.ingestArgs(run, binding, mailboxId))
 	if err != nil {
 		self.log.Warningf("[mail]no ingestor for the mailbox: %v", err)
 		return
@@ -783,8 +783,8 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	go ingestor.Run(ingestCtx)
 }
 
-// Both the personal inbox and group repositories judge deposits at their signed pins.
-func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) *MailIngestArgs {
+// The passes over repoId, the personal inbox or a group repository: both judge deposits at their signed pins.
+func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding, repoId Id) *MailIngestArgs {
 	root := self.networkRow().Root
 	return &MailIngestArgs{
 		blockDelivery: self.mailBlockIngest,
@@ -821,10 +821,11 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 			self.raiseReceiverAlarm(SidecarMailReceiverAlarmDeposit, alarm.DepositorId, alarm.RepoId)
 		},
 		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
-		Waits:    self.mailWaits,
-		Clock:    self.clock,
-		Log:      self.log,
-		Settings: self.settings.Ingest,
+		Waits:     self.mailWaits,
+		Clock:     self.clock,
+		FlagClock: self.flagClock(repoId),
+		Log:       self.log,
+		Settings:  self.settings.Ingest,
 	}
 }
 

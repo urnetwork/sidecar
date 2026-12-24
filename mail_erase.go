@@ -170,9 +170,12 @@ type mailEraseStore interface {
 	// Every retained version of path, newest first, each with the slots its records name and its push's time;
 	// ErrEvsPathAbsent where the path never stood.
 	Versions(ctx context.Context, path string) ([]*EvsHistoryVersion, error)
-	// path's content at its newest version whose push is dated by or earlier, refusing as Read refuses:
-	// ErrEvsPathAbsent where none stood by then. What dates a trash (mail_erase_trash.go).
-	ReadPushedBy(ctx context.Context, path string, by time.Time, maxByteCount int) ([]byte, error)
+	// The holder's newest content of path and its push's time, no cache and no waiting change of this device, refusing
+	// as Read refuses.
+	ReadNewest(ctx context.Context, path string, maxByteCount int) ([]byte, time.Time, error)
+	// path's content at its newest version whose push is dated by or earlier, refusing as Read refuses. A version dated
+	// later than present, by a clock that ran ahead, is passed over. What dates a trash (mail_erase_trash.go).
+	ReadPushedBy(ctx context.Context, path string, by time.Time, present time.Time, maxByteCount int) (*mailPushedContent, error)
 	// One ERASE (evs_erase.go); one naming only keys gone already counts done.
 	Erase(ctx context.Context, args *EvsEraseArgs) error
 	// The committed ERASEs after afterVersion of the repo's erasure ref, oldest first, each with its note.
@@ -183,6 +186,15 @@ type mailEraseStore interface {
 	Closure(ctx context.Context, erasureId Id, path string, content []byte, ifVersion uint64, erased []*EvsErasedKey) error
 	// The committed CLOSUREs of the main ref, oldest first, each with its erasure's id and the keys it lists.
 	Closures(ctx context.Context) ([]*EvsClosure, error)
+}
+
+// What ReadPushedBy found.
+type mailPushedContent struct {
+	// Whether a version stood by then, and its content.
+	Stood   bool
+	Content []byte
+	// The search met more versions in a row dated later than present than it passes over, so a newer one may have stood.
+	Cut bool
 }
 
 // What one call left of one erasure.
@@ -233,6 +245,9 @@ type MailEraserArgs struct {
 	// Where a format-2 mailbox's eraser journals an erasure between its CUT and its first ERASE: a directory of the
 	// mail component's sealed store. Nil journals none, and a device killed there leaves a CUT no device finishes.
 	Journal SidecarStore
+	// Where ShredTrash keeps the dates it gave the trash of a clock that ran ahead (mail_trash_dates.go), the repo's own
+	// directory of the mail component's sealed store. Nil keeps none, and such trash is never due.
+	TrashDates SidecarStore
 	// Nil is real time.
 	Clock Clock
 	// The time now by our server's clock, false where none is known: what ShredTrash judges Clock by. Nil knows none,
@@ -258,6 +273,7 @@ type MailEraser struct {
 	clock     Clock
 	// See MailEraserArgs.
 	serverTime func() (time.Time, bool)
+	trashDates SidecarStore
 	log        Logger
 	settings   *MailEraseSettings
 	// A format-2 mailbox's index side (mail_erase_index.go): opened at its first use and kept, nil from indexOpen in
@@ -321,6 +337,7 @@ func newMailEraser(repoId Id, store mailEraseStore, deposits mailEraseDeposits, 
 		progress:   args.Progress,
 		clock:      clockOrReal(args.Clock),
 		serverTime: args.ServerTime,
+		trashDates: args.TrashDates,
 		log:        log,
 		settings:   settings,
 		journal:    &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},

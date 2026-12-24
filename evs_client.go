@@ -35,6 +35,7 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -194,6 +195,8 @@ type EvsClient struct {
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
 	epochs    *evsClientEpochs
+	// each repo's newest push time that a read verified (evs_push_time.go)
+	repoIdPushTimes map[Id]time.Time
 	// the receipt gate, nil for the default that refuses (evs_read.go)
 	preDecryptHook EvsPreDecryptFunction
 	// One private installer, including its last admitted call during retirement.

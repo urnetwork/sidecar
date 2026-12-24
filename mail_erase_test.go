@@ -74,15 +74,47 @@ func (self *mailEraseTestStore) Write(ctx context.Context, writes []*mailStoreWr
 	return versions, nil
 }
 
-func (self *mailEraseTestStore) ReadPushedBy(ctx context.Context, path string, by time.Time, maxByteCount int) ([]byte, error) {
+func (self *mailEraseTestStore) ReadNewest(ctx context.Context, path string, maxByteCount int) ([]byte, time.Time, error) {
+	content, _, err := self.Read(ctx, path, maxByteCount)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	self.eraseLock.Lock()
+	defer self.eraseLock.Unlock()
+	pushTime := time.Time{}
+	if pushes := self.pushes[path]; 0 < len(pushes) {
+		pushTime = pushes[len(pushes)-1].time
+	}
+	return content, pushTime, nil
+}
+
+func (self *mailEraseTestStore) ReadPushedBy(ctx context.Context, path string, by time.Time, present time.Time, maxByteCount int) (*mailPushedContent, error) {
 	self.eraseLock.Lock()
 	defer self.eraseLock.Unlock()
 	for _, push := range slices.Backward(self.pushes[path]) {
 		if !by.Before(push.time) {
-			return bytes.Clone(push.content), nil
+			return &mailPushedContent{Stood: true, Content: bytes.Clone(push.content)}, nil
 		}
 	}
-	return nil, ErrEvsPathAbsent
+	if len(self.pushes[path]) == 0 {
+		return nil, ErrEvsPathAbsent
+	}
+	return &mailPushedContent{}, nil
+}
+
+// The newest push time of any path, zero before the first.
+func (self *mailEraseTestStore) newestPushTime() time.Time {
+	self.eraseLock.Lock()
+	defer self.eraseLock.Unlock()
+	newest := time.Time{}
+	for _, pushes := range self.pushes {
+		for _, push := range pushes {
+			if newest.Before(push.time) {
+				newest = push.time
+			}
+		}
+	}
+	return newest
 }
 
 func (self *mailEraseTestStore) Versions(ctx context.Context, path string) ([]*EvsHistoryVersion, error) {
@@ -275,6 +307,8 @@ type mailEraseTestWorld struct {
 	clock      *mailTestClock
 	// what our server's clock says, clock's time unless a test sets another
 	serverTime func() (time.Time, bool)
+	// the device's own, which outlives each eraser as a file outlives a restart
+	trashDates SidecarStore
 	events     []*SidecarErasure
 	month      MailYearMonth
 }
@@ -287,6 +321,7 @@ func newMailEraseTestWorld(t *testing.T) *mailEraseTestWorld {
 		month: MailYearMonthOf(testMailIngestReceiveMillis),
 	}
 	world.eraseStore.pushClock = world.clock
+	world.trashDates = newMailEraseTestJournalStore()
 	world.serverTime = func() (time.Time, bool) { return world.clock.now, true }
 	world.store = world.eraseStore.mailTestStore
 	world.repo.slotHeld = world.eraseStore.slotHeld
@@ -363,7 +398,8 @@ func TestMailErasureUsesTheStandingDepositSlotWithoutOpeningItsBody(t *testing.T
 func (self *mailEraseTestWorld) eraser() *MailEraser {
 	return newMailEraser(self.repoId, self.eraseStore, self.repo, &MailEraserArgs{
 		SidecarId: NewId(), Authority: self.authority, Purge: self.purge, Clock: self.clock, ServerTime: self.serverTime,
-		Progress: func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
+		TrashDates: self.trashDates,
+		Progress:   func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
 	})
 }
 

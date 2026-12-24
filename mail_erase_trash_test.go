@@ -1,10 +1,11 @@
 //go:build !ios_extension
 
 // §15.7's trash shred at the eraser (D-MAIL-5, MAIL-M7-16; mail_erase_trash.go): 30 days counted from the push that put
-// a message in trash, whatever its device's clock said and whatever else of the month changed since; a message put
-// back stays, up to the read before its own erasure; nothing goes by a clock our server does not confirm; a group's message in a member's trash, a body no key destroys and a
-// month that does not read hold back nothing else; and two admins' devices at once erase a message once. The mail
-// component's part is mail_component_trash_test.go's.
+// a message in trash, whatever its device's clock said and whatever else of the month changed since, and from the first
+// look that meets it where a clock that ran ahead dated it, kept across a restart; a message put back stays, up to the
+// read before its own erasure; nothing goes by a clock our server does not confirm; a group's message in a member's
+// trash, a body no key destroys and a month that does not read hold back nothing else; and two admins' devices at once
+// erase a message once. The mail component's part is mail_component_trash_test.go's.
 
 package sidecar
 
@@ -12,7 +13,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -126,45 +129,187 @@ func TestMailShredTrashOfAFastClockIsOnlyLater(t *testing.T) {
 	}
 }
 
-// Nothing is erased by a clock our server has not confirmed, or that is more than 10 minutes ahead of the server's; one
-// behind it erases what its own 30 days say.
-func TestMailShredTrashErasesOnlyByAClockTheServerConfirms(t *testing.T) {
-	at := func(offset time.Duration) func(world *mailEraseTestWorld) func() (time.Time, bool) {
-		return func(world *mailEraseTestWorld) func() (time.Time, bool) {
-			return func() (time.Time, bool) { return world.clock.now.Add(-offset), true }
+// A trash dated ahead of our server's time counts its 30 days from the first look that meets it, whether the op's own
+// time says so, the push that carries it, or both, and by any later edit of the month it goes no sooner. That first
+// look's date outlives the eraser, so each day's look is a restarted app's.
+func TestMailShredTrashDatedAheadCountsFromItsFirstLook(t *testing.T) {
+	for _, item := range []struct {
+		name string
+		// how far ahead the trashing device's clock dated the op, and the push
+		op   time.Duration
+		push time.Duration
+	}{
+		{name: "the op a year", op: 365 * testMailTrashDay},
+		{name: "the push a year", push: 365 * testMailTrashDay},
+		{name: "both a year", op: 365 * testMailTrashDay, push: 365 * testMailTrashDay},
+		{name: "both an hour", op: 25 * time.Hour, push: 25 * time.Hour},
+	} {
+		for _, edited := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, edited %t", item.name, edited), func(t *testing.T) {
+				world := newMailEraseTestWorld(t)
+				ctx := t.Context()
+				ids := world.ingestMessages("Trashed ahead", "Kept")
+				start := world.clock.Now()
+				world.eraseStore.pushClock = &mailTestClock{now: start.Add(item.push)}
+				testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+				world.eraseStore.pushClock = world.clock
+				for day := 1; day <= 31; day += 1 {
+					world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
+					shred, err := world.eraser().ShredTrash(ctx)
+					if err != nil {
+						t.Fatalf("day %d: %v", day, err)
+					}
+					if day < 31 && (len(shred.Erasures) != 0 || shred.Waiting != 1) || day == 31 && !slices.Equal(testMailTrashShredded(shred), ids[:1]) {
+						t.Fatalf("day %d: %d erased, %d waiting", day, len(testMailTrashShredded(shred)), shred.Waiting)
+					}
+					if edited {
+						testMailTrashFlag(t, world.eraseStore, world.clock, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_SEEN, day%2 == 0)
+					}
+				}
+				if rows := world.rowIds(); !slices.Equal(rows, ids[1:]) {
+					t.Errorf("%d rows left, want the kept", len(rows))
+				}
+			})
 		}
 	}
+}
+
+// A device that keeps no dates erases nothing a clock ahead dated, at any look. One that starts to keep them counts
+// from there.
+func TestMailShredTrashDatedAheadWaitsWhereNoDateIsKept(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ids := world.ingestMessages("Trashed ahead")
+	start := world.clock.Now()
+	testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.AddDate(1, 0, 0)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+	kept := world.trashDates
+	look := func(day int, store SidecarStore, erased int) {
+		t.Helper()
+		world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
+		world.trashDates = store
+		if shred, err := world.eraser().ShredTrash(t.Context()); err != nil || len(testMailTrashShredded(shred)) != erased {
+			t.Fatalf("day %d: %+v, %v", day, shred, err)
+		}
+	}
+	look(0, nil, 0)
+	look(100, nil, 0)
+	look(200, kept, 0)
+	look(229, kept, 0)
+	look(230, kept, 1)
+}
+
+// A date is one trashing's: a message put back and trashed again, by a clock ahead both times, counts from the first
+// look after the second.
+func TestMailShredTrashDatedAheadAgainCountsAgain(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ids := world.ingestMessages("Trashed twice")
+	start := world.clock.Now()
+	ahead := func(year int, set bool) {
+		t.Helper()
+		testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.AddDate(year, 0, 0)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, set)
+	}
+	look := func(day int, erased int) {
+		t.Helper()
+		world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
+		if shred, err := world.eraser().ShredTrash(t.Context()); err != nil || len(testMailTrashShredded(shred)) != erased {
+			t.Fatalf("day %d: %+v, %v", day, shred, err)
+		}
+	}
+	ahead(1, true)
+	look(0, 0)
+	ahead(2, false)
+	look(20, 0)
+	ahead(3, true)
+	look(25, 0)
+	look(30, 0)
+	look(54, 0)
+	look(55, 1)
+}
+
+// Two devices whose clocks differ trash one message: the later date holds, at most the first look that meets it ahead.
+func TestMailShredTrashOfTwoClocksTakesTheLaterDate(t *testing.T) {
+	const day = testMailTrashDay
 	for _, item := range []struct {
-		name       string
-		serverTime func(world *mailEraseTestWorld) func() (time.Time, bool)
-		erases     bool
+		name string
+		// what each device's clock says of its trashing
+		first  time.Duration
+		second time.Duration
+		// the first look, and the day the message goes
+		look   int
+		erased int
 	}{
-		{name: "no server", serverTime: func(world *mailEraseTestWorld) func() (time.Time, bool) { return nil }},
-		{name: "no answer yet", serverTime: func(world *mailEraseTestWorld) func() (time.Time, bool) {
-			return func() (time.Time, bool) { return time.Time{}, false }
-		}},
-		{name: "40 days ahead", serverTime: at(40 * testMailTrashDay)},
-		{name: "past 10 minutes ahead", serverTime: at(10*time.Minute + time.Second)},
-		{name: "10 minutes ahead", serverTime: at(10 * time.Minute), erases: true},
-		{name: "3 days behind", serverTime: at(-3 * testMailTrashDay), erases: true},
+		{name: "both right", first: 0, second: 5 * day, look: 6, erased: 35},
+		{name: "one a month behind", first: -30 * day, second: 5 * day, look: 6, erased: 35},
+		{name: "one a year ahead", first: 0, second: 365 * day, look: 6, erased: 36},
+		{name: "one a year ahead, trashed first", first: 365 * day, second: 5 * day, look: 6, erased: 36},
+		{name: "both ahead, by a year and by 3 days", first: 365 * day, second: 8 * day, look: 6, erased: 36},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			world := newMailEraseTestWorld(t)
+			ids := world.ingestMessages("Trashed on two devices")
+			start := world.clock.Now()
+			trash := func(at time.Duration, clock time.Duration) {
+				t.Helper()
+				world.clock.now = start.Add(at)
+				testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(clock)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+			}
+			trash(0, item.first)
+			trash(5*day, item.second)
+			for now := item.look; now <= item.erased; now += 1 {
+				world.clock.now = start.Add(time.Duration(now) * day)
+				shred, err := world.eraser().ShredTrash(t.Context())
+				if want := now == item.erased; err != nil || (len(testMailTrashShredded(shred)) == 1) != want {
+					t.Fatalf("day %d: %+v, %v", now, shred, err)
+				}
+			}
+		})
+	}
+}
+
+// Nothing is erased where our server has not said the time, or by a device whose own clock is more than 10 minutes
+// ahead of it. What is 30 days old, the server's time says, on a device whose clock is behind it too.
+func TestMailShredTrashErasesOnlyByAClockTheServerConfirms(t *testing.T) {
+	const month = 30 * testMailTrashDay
+	for _, item := range []struct {
+		name string
+		// the time since the trashing by our server's clock and by the device's
+		server  time.Duration
+		device  time.Duration
+		unknown bool
+		erases  bool
+		refused bool
+	}{
+		{name: "no answer yet", server: month, device: month, unknown: true, refused: true},
+		{name: "40 days ahead", server: testMailTrashDay, device: 41 * testMailTrashDay, refused: true},
+		{name: "past 10 minutes ahead", server: month, device: month + 10*time.Minute + time.Second, refused: true},
+		{name: "10 minutes ahead", server: month, device: month + 10*time.Minute, erases: true},
+		{name: "10 minutes ahead, a minute early", server: month - time.Minute, device: month + 9*time.Minute},
+		{name: "3 days behind", server: month, device: month - 3*testMailTrashDay, erases: true},
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			world := newMailEraseTestWorld(t)
 			ids := world.ingestMessages("Trashed")
 			world.trash(true, ids...)
-			world.clock.now = world.clock.now.Add(30 * testMailTrashDay)
-			world.serverTime = item.serverTime(world)
+			start := world.clock.now
+			world.clock.now = start.Add(item.device)
+			world.serverTime = func() (time.Time, bool) { return start.Add(item.server), !item.unknown }
 			shred, err := world.eraser().ShredTrash(context.Background())
-			if item.erases {
-				if err != nil || !slices.Equal(testMailTrashShredded(shred), ids) {
-					t.Fatalf("shred: %+v, %v", shred, err)
+			if item.refused {
+				if !errors.Is(err, ErrMailTrashClockUnsure) || shred != nil || !slices.Equal(world.rowIds(), ids) || len(world.events) != 0 {
+					t.Fatalf("shred: %+v, %v; %d rows, %d events", shred, err, len(world.rowIds()), len(world.events))
 				}
 				return
 			}
-			if !errors.Is(err, ErrMailTrashClockUnsure) || shred != nil || !slices.Equal(world.rowIds(), ids) || len(world.events) != 0 {
-				t.Fatalf("shred: %+v, %v; %d rows, %d events", shred, err, len(world.rowIds()), len(world.events))
+			if want := map[bool][]Id{true: ids, false: {}}[item.erases]; err != nil || !slices.Equal(testMailTrashShredded(shred), want) {
+				t.Fatalf("shred: %+v, %v", shred, err)
 			}
 		})
+	}
+	world := newMailEraseTestWorld(t)
+	world.trash(true, world.ingestMessages("Trashed")...)
+	world.clock.now = world.clock.now.Add(month)
+	world.serverTime = nil
+	if shred, err := world.eraser().ShredTrash(context.Background()); !errors.Is(err, ErrMailTrashClockUnsure) || shred != nil {
+		t.Fatalf("no server: %+v, %v", shred, err)
 	}
 }
 
@@ -218,6 +363,55 @@ func TestMailShredTrashLeavesAMessagePutBackBeforeItsErasure(t *testing.T) {
 	}
 	if !slices.Equal(world.rowIds(), []Id{ids[1]}) || len(world.eraseStore.openableVersions(MailMessagePath(world.month, ids[1]))) == 0 {
 		t.Error("the message put back did not stay")
+	}
+}
+
+// The erase store as another device's holder keeps it, with changes of this device waiting in its queue.
+type mailTrashQueuedTestStore struct {
+	*mailEraseTestStore
+	queued []string
+}
+
+func (self *mailTrashQueuedTestStore) readAtHolder(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	return self.Read(ctx, path, maxByteCount)
+}
+
+func (self *mailTrashQueuedTestStore) writeAtHolder(ctx context.Context, writes []*mailStoreWrite) ([]uint64, error) {
+	return self.Write(ctx, writes)
+}
+
+func (self *mailTrashQueuedTestStore) listAtHolder(ctx context.Context, directory string) ([]string, error) {
+	return self.List(ctx, directory)
+}
+
+func (self *mailTrashQueuedTestStore) queuedPaths(ctx context.Context, directory string) ([]string, error) {
+	paths := []string{}
+	for _, path := range self.queued {
+		if strings.HasPrefix(path, directory+"/") {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
+}
+
+// A message put back while the holder was away waits in this device's queue, in a new segment where the newest was
+// full, which the holder's own listing does not show. Nothing of its month goes until the queue is delivered, and then
+// it stays.
+func TestMailShredTrashWaitsForAPutBackInTheQueue(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ids := world.ingestMessages("Put back", "Trashed")
+	world.trash(true, ids...)
+	world.clock.now = world.clock.now.Add(31 * testMailTrashDay)
+	store := &mailTrashQueuedTestStore{mailEraseTestStore: world.eraseStore, queued: []string{MailFlagPath(world.month, 1)}}
+	eraser := world.eraser()
+	eraser.store = store
+	if shred, err := eraser.ShredTrash(t.Context()); !errors.Is(err, ErrMailStoreQueued) || len(shred.Erasures) != 0 || len(world.rowIds()) != 2 {
+		t.Fatalf("with a change waiting: %+v, %v", shred, err)
+	}
+	store.queued = nil
+	world.trash(false, ids[0])
+	if shred, err := eraser.ShredTrash(t.Context()); err != nil || !slices.Equal(testMailTrashShredded(shred), ids[1:]) || !slices.Equal(world.rowIds(), ids[:1]) {
+		t.Fatalf("after its delivery: %+v, %v", shred, err)
 	}
 }
 
@@ -368,34 +562,75 @@ func TestMailShredTrashOnTwoAdminDevicesAtOnce(t *testing.T) {
 }
 
 // What dates a trash, over evs's own history: a path's content at the newest push of a time or before it, however many
-// versions came after, and absent before the first.
+// versions came after, and none before the first. Pushes that a clock ahead dated between the others are passed over,
+// so what they hide stands at the next push with a time of its own; a run of them too long to pass over says so.
 func TestMailEraseStoreReadsAPathAsItStoodAtATime(t *testing.T) {
-	ctx := t.Context()
-	writer := newEvsTestWriter(t)
-	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
-	store := &mailEraseEvsStore{mailVaultEvsStore: &mailVaultEvsStore{mailEvsStore: newMailEvsStore(writer.repo, nil, nil)}}
-	path := MailFlagPath(MailYearMonthOf(testMailIngestReceiveMillis), 0)
-	content := func(version int) []byte { return bytes.Repeat([]byte("op"), version) }
-	if _, err := store.ReadPushedBy(ctx, path, writer.test.clock.Now(), 1024); !errors.Is(err, ErrEvsPathAbsent) {
-		t.Fatalf("a path never pushed: %v", err)
+	const day = testMailTrashDay
+	aheadRun := []time.Duration{0, 1 * day}
+	for range 3 * mailPushedAheadMaxCount {
+		aheadRun = append(aheadRun, 400*day)
 	}
-	// 9 versions, a day apart
-	times := []time.Time{}
-	for version := 1; version <= 9; version += 1 {
-		if _, err := writer.write(t, path, content(version)); err != nil {
-			t.Fatal(err)
-		}
-		times = append(times, writer.test.clock.Now())
-		writer.test.clock.advance(testMailTrashDay)
-	}
-	if _, err := store.ReadPushedBy(ctx, path, times[0].Add(-time.Millisecond), 1024); !errors.Is(err, ErrEvsPathAbsent) {
-		t.Errorf("before the first push: %v", err)
-	}
-	for index, pushTime := range times {
-		for _, by := range []time.Time{pushTime, pushTime.Add(testMailTrashDay - time.Millisecond)} {
-			if got, err := store.ReadPushedBy(ctx, path, by, 1024); err != nil || !bytes.Equal(got, content(index+1)) {
-				t.Errorf("version %d at %s: %d bytes, %v", index+1, by.Sub(pushTime), len(got), err)
+	aheadRun = append(aheadRun, 2*day, 3*day)
+	for _, item := range []struct {
+		name string
+		// each version's push, from the first
+		pushes []time.Duration
+		cut    bool
+	}{
+		{name: "a day apart", pushes: []time.Duration{0, 1 * day, 2 * day, 3 * day, 4 * day, 5 * day, 6 * day, 7 * day, 8 * day}},
+		{name: "one version", pushes: []time.Duration{0}},
+		{name: "ahead at the end", pushes: []time.Duration{0, 1 * day, 2 * day, 400 * day}},
+		{name: "ahead between", pushes: []time.Duration{0, 1 * day, 400 * day, 401 * day, 2 * day, 3 * day, 400 * day, 4 * day, 5 * day}},
+		{name: "ahead at first", pushes: []time.Duration{400 * day, 1 * day, 2 * day, 3 * day}},
+		{name: "ahead throughout", pushes: []time.Duration{400 * day, 401 * day, 402 * day}},
+		{name: "a long run ahead", pushes: aheadRun, cut: true},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			ctx := t.Context()
+			writer := newEvsTestWriter(t)
+			writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+			store := &mailEraseEvsStore{mailVaultEvsStore: &mailVaultEvsStore{mailEvsStore: newMailEvsStore(writer.repo, nil, nil)}}
+			path := MailFlagPath(MailYearMonthOf(testMailIngestReceiveMillis), 0)
+			content := func(version int) []byte { return bytes.Repeat([]byte("op"), version) }
+			start := writer.test.clock.Now()
+			present := start.Add(100 * day)
+			if _, err := store.ReadPushedBy(ctx, path, start, present, 1024); !errors.Is(err, ErrEvsPathAbsent) {
+				t.Fatalf("a path never pushed: %v", err)
 			}
-		}
+			for index, at := range item.pushes {
+				writer.test.clock.advance(start.Add(at).Sub(writer.test.clock.Now()))
+				if _, err := writer.write(t, path, content(index+1)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			newest, pushTime, err := store.ReadNewest(ctx, path, 1024)
+			if last := len(item.pushes) - 1; err != nil || !bytes.Equal(newest, content(last+1)) || !pushTime.Equal(start.Add(item.pushes[last])) {
+				t.Fatalf("the newest: %d bytes pushed at %s, %v", len(newest), pushTime.Sub(start), err)
+			}
+			cut := false
+			for _, by := range []time.Duration{-time.Millisecond, 0, day - time.Millisecond, day, 2 * day, 3*day - time.Millisecond, 3 * day, 5 * day, 99 * day} {
+				want := 0
+				for index, at := range item.pushes {
+					if at <= by {
+						want = index + 1
+					}
+				}
+				got, err := store.ReadPushedBy(ctx, path, start.Add(by), present, 1024)
+				if err != nil {
+					t.Fatalf("by %s: %v", by, err)
+				}
+				cut = cut || got.Cut
+				if got.Cut && len(got.Content) <= len(content(want)) {
+					// it may answer an older version, never a newer one
+					continue
+				}
+				if got.Stood != (0 < want) || !bytes.Equal(got.Content, content(want)) {
+					t.Errorf("by %s: %d bytes, stood %t, want version %d", by, len(got.Content), got.Stood, want)
+				}
+			}
+			if cut != item.cut {
+				t.Errorf("a run cut: %t, want %t", cut, item.cut)
+			}
+		})
 	}
 }

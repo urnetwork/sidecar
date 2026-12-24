@@ -135,6 +135,14 @@ func (self *mailClientTestParts) ingestor(repoId Id, args *MailIngestArgs) (*Mai
 	return newMailIngestor(repoId, source.repo, source.store, args), nil
 }
 
+// The newest push of a repo on an erase store, which keeps its pushes' times; the other stand-ins date none.
+func (self *mailClientTestParts) pushTime(repoId Id) time.Time {
+	if erase := self.world.erases[repoId]; erase != nil {
+		return erase.eraseStore.newestPushTime()
+	}
+	return time.Time{}
+}
+
 // An eraser of a repo on an erase store, each made counted; the other stand-ins hold no slots an ERASE could name.
 func (self *mailClientTestParts) eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error) {
 	erase := self.world.erases[repoId]

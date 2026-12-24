@@ -99,8 +99,9 @@ type MailBinding struct {
 	Gate MailConfigGate
 	// The mail routes, which *SidecarApi answers.
 	Api MailApi
-	// The time now by our server's clock (SidecarApi.serverTime), false before its first answer: what the trash's
-	// shred judges this device's clock by (MailEraserArgs.ServerTime). Nil shreds no trash.
+	// The time now by our server's clock (SidecarApi.serverTime), false before its first answer: what a flag is dated by
+	// where it is known (MailClient.flagClock), and what the trash's shred judges by (MailEraserArgs.ServerTime). Nil
+	// knows none, and shreds no trash.
 	ServerTime func() (time.Time, bool)
 	// Whether a mail indexer stands for the network (§7.9's IndexerSet for mail, §15.6); nil reads unknown.
 	MailIndexer func() (bool, error)
@@ -174,6 +175,8 @@ type mailClientParts interface {
 	ingestor(repoId Id, args *MailIngestArgs) (*MailIngestor, error)
 	groupRefs(groupId, mailboxId Id) (*MailGroupRefs, error)
 	eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error)
+	// The newest push time this device has verified in the repo, zero for none.
+	pushTime(repoId Id) time.Time
 	// Calls wake, which never blocks, at each change of the repo's refs until stop, as an ingestor's watch does
 	// (mailIngestRepo.Watch); an error where no watch stands.
 	watch(ctx context.Context, repoId Id, wake func()) (stop func(), err error)
@@ -211,6 +214,11 @@ func (self *mailEvsClientParts) groupRefs(groupId, mailboxId Id) (*MailGroupRefs
 func (self *mailEvsClientParts) ingestor(repoId Id, args *MailIngestArgs) (*MailIngestor, error) {
 	args.Repo = self.evs.Repo(repoId)
 	return NewMailIngestor(args)
+}
+
+// See mailClientParts.
+func (self *mailEvsClientParts) pushTime(repoId Id) time.Time {
+	return self.evs.newestPushTime(repoId)
 }
 
 // The repo's eraser.

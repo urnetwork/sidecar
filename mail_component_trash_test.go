@@ -6,7 +6,9 @@
 // among them, which erases by the mailbox as it stands and not as it last saw it; each consented device that may becomes
 // the mailbox's admin, and one that is none erases nothing; an erasure cut off goes on at the next start, or here after
 // the retry's wait; the generation's end joins the shred, and an app's pause ends its item. A clock set ahead erases
-// nothing, online or offline, and set right again changes nothing of the day a message goes.
+// nothing, online or offline, and set right again changes nothing of the day a message goes. A message trashed under a
+// wrong clock with our server not heard goes no earlier for a clock behind, and no later than 30 days from the first
+// look for one ahead, across restarts.
 
 package sidecar
 
@@ -397,6 +399,125 @@ func TestMailComponentErasesNoTrashByAClockSetAhead(t *testing.T) {
 				t.Fatalf("day 30: the next look in %s, %d rows; %v", wait, len(phone.erase.rowIds()), phone.log.snapshot())
 			}
 		})
+	}
+}
+
+// A flag is dated by our server's time alone where the app has heard it, whatever the phone's clock says. Where it has
+// not, by the latest of the phone's clock, the newest push it verified in the mailbox and its last whole shred.
+func TestMailFlagClockKnowsWhatIsPast(t *testing.T) {
+	const day = testMailTrashDay
+	for _, item := range []struct {
+		name   string
+		online bool
+		// the phone's clock from the true time, and the days since the newest push and the last shred, 0 for none
+		ahead time.Duration
+		push  int
+		shred int
+		want  time.Duration
+	}{
+		{name: "online, right", online: true},
+		{name: "online, a month behind", online: true, ahead: -30 * day},
+		{name: "online, a year ahead", online: true, ahead: 365 * day},
+		{name: "offline, right", push: 2, shred: 1},
+		{name: "offline, a year ahead", ahead: 365 * day, push: 2, shred: 1, want: 365 * day},
+		{name: "offline, a month behind the push", ahead: -30 * day, push: 2, shred: 3, want: -2 * day},
+		{name: "offline, a month behind the shred", ahead: -30 * day, push: 3, shred: 2, want: -2 * day},
+		{name: "offline, behind and nothing known", ahead: -30 * day, want: -30 * day},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			phone := newMailTrashTestPhone(t)
+			now := phone.trueTime
+			before := func(days int) time.Time { return now.Add(-time.Duration(days) * day) }
+			if item.push != 0 {
+				phone.erase.eraseStore.pushes["a path"] = []*mailEraseTestPush{{time: before(item.push + 1)}, {time: before(item.push)}}
+			}
+			if item.shred != 0 {
+				if err := phone.client.keepTrashShredTimes(map[Id]time.Time{phone.mailboxId: before(item.shred), NewId(): before(-9)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			phone.setAhead(item.ahead)
+			phone.online = item.online
+			phone.start()
+			phone.ask()
+			// an answer's date holds whole seconds
+			if got := phone.client.flagClock(phone.mailboxId).Now().Sub(now); time.Second < (got - item.want).Abs() {
+				t.Errorf("the time is %s from the true one, want %s", got, item.want)
+			}
+		})
+	}
+}
+
+// A phone whose clock is a month behind, with our server not heard since the app started, trashes a message: it is
+// dated by what the phone knows to be past, its newest push or its last shred, and not by the clock, so it is not gone
+// at the first look once the clock is right.
+func TestMailComponentTrashesOfflineAMonthBehind(t *testing.T) {
+	for _, known := range []string{"push", "shred"} {
+		t.Run(known, func(t *testing.T) {
+			phone := newMailTrashTestPhone(t)
+			ids := phone.erase.ingestMessages("Trashed", "Kept")
+			phone.advance(40 * testMailTrashDay)
+			phone.ask()
+			switch known {
+			case "push":
+				seen := true
+				ref := MailMessageRef{Month: phone.erase.month, Id: ids[1]}
+				if _, err := phone.client.SetMessageFlags(t.Context(), []MailMessageRef{ref}, &MailInboxFlags{Seen: &seen}); err != nil {
+					t.Fatal(err)
+				}
+			case "shred":
+				if wait := phone.pass(); wait != 0 {
+					t.Fatalf("the first look: the next in %s; %v", wait, phone.log.snapshot())
+				}
+			}
+			phone.advance(testMailTrashDay)
+			phone.setAhead(-31 * testMailTrashDay)
+			phone.online = false
+			phone.start()
+			phone.setTrash(phone.client, true, ids[0])
+
+			// a day later the clock is right and the server answers: by the clock at the trashing it would be 32 days
+			phone.advance(testMailTrashDay)
+			phone.setAhead(0)
+			phone.online = true
+			// dated at day 40, so gone at day 70: 28 days after day 42
+			for day := 42; day <= 70; day += 1 {
+				phone.start()
+				phone.ask()
+				wait := phone.pass()
+				if rows, want := phone.erase.rowIds(), day < 70; wait != 0 || slices.Contains(rows, ids[0]) != want || !slices.Contains(rows, ids[1]) {
+					t.Fatalf("day %d: the next look in %s, %d rows; %v", day, wait, len(rows), phone.log.snapshot())
+				}
+				phone.advance(testMailTrashDay)
+			}
+		})
+	}
+}
+
+// A phone whose clock is a year ahead, with our server not heard, trashes a message: once the clock is right it goes 30
+// days after the first look, not in a year and a month. The app starts again before every look, so the date is one it
+// kept.
+func TestMailComponentTrashesOfflineAYearAhead(t *testing.T) {
+	phone := newMailTrashTestPhone(t)
+	ids := phone.erase.ingestMessages("Trashed", "Kept")
+	phone.setAhead(365 * testMailTrashDay)
+	phone.online = false
+	phone.start()
+	phone.setTrash(phone.client, true, ids[0])
+	if wait := phone.pass(); wait != phone.client.settings.TrashRetryInterval || len(phone.erase.rowIds()) != 2 {
+		t.Fatalf("offline: the next look in %s, %d rows", wait, len(phone.erase.rowIds()))
+	}
+	phone.setAhead(0)
+	phone.online = true
+	phone.advance(testMailTrashDay)
+	for day := 1; day <= 31; day += 1 {
+		phone.start()
+		phone.ask()
+		wait := phone.pass()
+		if rows, want := phone.erase.rowIds(), day < 31; wait != 0 || slices.Contains(rows, ids[0]) != want || !slices.Contains(rows, ids[1]) {
+			t.Fatalf("day %d: the next look in %s, %d rows; %v", day, wait, len(rows), phone.log.snapshot())
+		}
+		phone.advance(testMailTrashDay)
 	}
 }
 

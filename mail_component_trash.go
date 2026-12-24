@@ -15,6 +15,8 @@
 //	resume   a due repo's open erasures are finished first (MailEraser.Resume), with this device's journal of those cut
 //	         off before their first ERASE. A shred that failed, that was cut off or whose erasure waits keeps no time, so it
 //	         goes on at the next start, or here after TrashRetryInterval, or at the time the erasure names if later
+//	dates    a trash is dated by our server's time where it is known, and one that a clock ahead dated counts its days
+//	         from this device's first look at it (mail_trash_dates.go)
 //	clock    an erasure cannot be taken back, so a device whose clock our server has not confirmed since the app started,
 //	         or whose clock is ahead, erases no trash and looks again after TrashRetryInterval (mail_erase_trash.go's
 //	         clock row). An erasure already begun goes on all the same
@@ -35,70 +37,18 @@ package sidecar
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"maps"
 	"slices"
 	"time"
 )
 
 const (
-	// The times of each repo's last whole shred, in the mail component's store.
-	mailTrashFileName = "trash.json"
-	// Under it a directory a repo, holding the erasures this device journaled (mail_erase_index.go).
+	// Under the component's store a directory a repo, holding the erasures this device journaled (mail_erase_index.go).
 	mailTrashJournalDirectoryPrefix = "erasures-"
+	// Under it a directory a repo, holding the dates this device gave its trash (mail_trash_dates.go).
+	mailTrashDatesDirectoryPrefix = "trash-"
 )
-
-// The most bytes of the kept times: a mailbox and some hundred inboxes, each an id and a time.
-const mailTrashFileMaxByteCount = 64 * 1024
-
-// Each repo's last whole shred, as its file holds it.
-type mailTrashFile struct {
-	ShredTimeMillis map[string]int64 `json:"shred_time_ms"`
-}
-
-// The kept times by repo, none where the file is absent or does not read, which makes every repo due.
-func (self *MailClient) trashShredTimes() map[Id]time.Time {
-	shredTimes := map[Id]time.Time{}
-	reader, err := self.store.Open(mailTrashFileName)
-	if err != nil {
-		return shredTimes
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, mailTrashFileMaxByteCount+1))
-	file := &mailTrashFile{}
-	if err != nil || mailTrashFileMaxByteCount < len(data) || json.Unmarshal(data, file) != nil {
-		return shredTimes
-	}
-	for text, millis := range file.ShredTimeMillis {
-		if repoId, err := ParseId(text); err == nil {
-			shredTimes[repoId] = time.UnixMilli(millis)
-		}
-	}
-	return shredTimes
-}
-
-// Keeps shredTimes, durably.
-func (self *MailClient) keepTrashShredTimes(shredTimes map[Id]time.Time) error {
-	file := &mailTrashFile{ShredTimeMillis: map[string]int64{}}
-	for repoId, shredTime := range shredTimes {
-		file.ShredTimeMillis[repoId.String()] = shredTime.UnixMilli()
-	}
-	data, err := json.Marshal(file)
-	if err != nil {
-		return err
-	}
-	writer, err := self.store.Create(mailTrashFileName)
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
-		return err
-	}
-	return writer.Commit()
-}
 
 // Makes this device an admin of the member's mailbox where it may be one and is not (the file header's admin row).
 func (self *MailClient) passRepoAdmin(run *mailComponentRun) {
@@ -231,8 +181,12 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 	if err != nil {
 		return nil, err
 	}
+	dates, err := self.store.Directory(mailTrashDatesDirectoryPrefix+repoId.String(), "")
+	if err != nil {
+		return nil, err
+	}
 	eraser, err := parts.eraser(repoId, &MailEraserArgs{
-		SidecarId: self.sidecarId, Authority: authority, Purge: &mailTrashPurge{client: self}, Journal: journal, Clock: self.clock,
+		SidecarId: self.sidecarId, Authority: authority, Purge: &mailTrashPurge{client: self}, Journal: journal, TrashDates: dates, Clock: self.clock,
 		ServerTime: binding.ServerTime, Log: self.log,
 		Progress: func(erasure *SidecarErasure) {
 			if binding.Event == nil {
