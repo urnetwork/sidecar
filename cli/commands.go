@@ -91,6 +91,9 @@ type urSettings struct {
 	SpawnRetryInterval time.Duration
 	// How long a starting daemon waits, before it answers, for its sidecars to take up the opened keychain.
 	DaemonSettleTimeout time.Duration
+	// How long ur login waits, once the device is enrolled, for the daemon to read whether the network's log names it: 15
+	// s, a connection and a read of the log on a slow link. Past it the person is pointed at ur status.
+	LoginStandingTimeout time.Duration
 	// How long a control call may take, a person's confirmation aside: SidecarLocalSettings.RequestTimeout's 30 s
 	// and a little more, so the daemon's own bound answers first, and so past an events call's wait, which the daemon
 	// caps at EventWaitTimeout's 25 s.
@@ -167,11 +170,12 @@ type urSettings struct {
 // The defaults, a fresh value each call.
 func defaultUrSettings() *urSettings {
 	return &urSettings{
-		SpawnWaitTimeout:    20 * time.Second,
-		SpawnRetryInterval:  50 * time.Millisecond,
-		DaemonSettleTimeout: 10 * time.Second,
-		CallTimeout:         35 * time.Second,
-		HostProbeTimeout:    10 * time.Second,
+		SpawnWaitTimeout:     20 * time.Second,
+		SpawnRetryInterval:   50 * time.Millisecond,
+		DaemonSettleTimeout:  10 * time.Second,
+		LoginStandingTimeout: 15 * time.Second,
+		CallTimeout:          35 * time.Second,
+		HostProbeTimeout:     10 * time.Second,
 		// the daemon's own request bound, so nothing the daemon would refuse is read whole
 		NativeHostRequestByteCount: sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount,
 		NativeHostChunkByteCount:   512 * 1024,

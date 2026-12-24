@@ -58,7 +58,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"compute.overruns", "compute.paygo", "compute.spend", "compute.statement", "compute.terms", "compute.tiers",
 		"connections.connect.check", "connections.disconnect.plan", "connections.ls", "connections.services",
 		"connections.services.shown", "connections.show", "connections.statuses", "daemon.background",
-		"devices.list", "devices.preview", "devices.proposal", "directory.claims", "directory.list",
+		"devices.list", "devices.preview", "devices.proposal", "devices.waiting", "directory.claims", "directory.list",
 		"directory.requests", "directory.runs.show", "enclave.change_plan", "enclave.egress_plan", "enclave.held",
 		"enclave.indexer_shape", "enclave.keeper_plan", "enclave.launch_plan", "enclave.list", "enclave.machines",
 		"enclave.provider",

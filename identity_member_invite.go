@@ -798,6 +798,8 @@ type sidecarMemberAsk struct {
 	InviteId  Id     `json:"invite_id"`
 	MemberId  Id     `json:"member_id"`
 	Mac       []byte `json:"mac"`
+	// When this device asked, in unix milliseconds.
+	AskedAtMs int64 `json:"asked_at_ms,omitempty"`
 	// When it was last sent, and when api last took it, in unix milliseconds; 0 for never.
 	TriedAtMs int64 `json:"tried_at_ms,omitempty"`
 	SentAtMs  int64 `json:"sent_at_ms,omitempty"`
@@ -806,7 +808,7 @@ type sidecarMemberAsk struct {
 // Asks to be let in as the first device of memberId, the membership api made when the person accepted invite with their
 // own sign-in: the MAC under the link's join secret over this network, invite, device, key and member. The secret is
 // erased here, whatever happens. A device whose network does not chain to the link's genesis asks nothing, and neither
-// does an ephemeral one, which the host names. A failed post is sent again by ResendJoin.
+// does an ephemeral one, which the host names. A failed post goes again while the device waits (followMemberAsk).
 func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, memberId Id, ephemeral bool) error {
 	if invite == nil {
 		return ErrMemberInviteMalformed
@@ -833,13 +835,29 @@ func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, member
 	if err != nil {
 		return err
 	}
+	done, err := self.takeMemberAskTurn(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err := self.putMemberAsk(&sidecarMemberAsk{
 		Version: sidecarMemberAskVersion, NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, InviteId: invite.InviteId(),
-		MemberId: memberId, Mac: mac,
+		MemberId: memberId, Mac: mac, AskedAtMs: self.clock.Now().UnixMilli(),
 	}); err != nil {
 		return err
 	}
-	return self.ResendJoin(ctx)
+	defer self.memberAsks.Update(func(count uint64) uint64 { return count + 1 })
+	return self.resendJoin(ctx)
+}
+
+// Waits for the turn to read, send and keep this device's join, and answers what gives it back.
+func (self *Sidecar) takeMemberAskTurn(ctx context.Context) (func(), error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case self.memberAskTurn <- struct{}{}:
+	}
+	return func() { <-self.memberAskTurn }, nil
 }
 
 func (self *Sidecar) putMemberAsk(ask *sidecarMemberAsk) error {
@@ -853,6 +871,16 @@ func (self *Sidecar) putMemberAsk(ask *sidecarMemberAsk) error {
 // Sends the join this device asked for again, which api answers alike, and forgets it once the log holds the device.
 // Nothing where this device asked for none.
 func (self *Sidecar) ResendJoin(ctx context.Context) error {
+	done, err := self.takeMemberAskTurn(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return self.resendJoin(ctx)
+}
+
+// ResendJoin in the caller's turn.
+func (self *Sidecar) resendJoin(ctx context.Context) error {
 	ask, err := self.memberAsk()
 	if err != nil || ask == nil {
 		return err
@@ -888,12 +916,83 @@ func (self *SidecarSettings) memberJoinInterval(taken bool) time.Duration {
 	return time.Minute
 }
 
-// Whether the join is due again: a while after api took it, and sooner after a post it did not take. A clock that was
-// set back makes it due.
-func (self *Sidecar) memberAskDue(ask *sidecarMemberAsk) bool {
-	interval := self.settings.memberJoinInterval(ask.SentAtMs != 0 && ask.SentAtMs == ask.TriedAtMs)
+// The longest a generation leaves between two posts of a join that api does not take.
+const sidecarMemberAskMaxRetryInterval = time.Hour
+
+// How long until the join is due again: a while after api took it, and sooner after a post it did not take, which each
+// further one in a row, missedCount, doubles up to an hour. 0 for now, as where the clock was set back.
+func (self *Sidecar) memberAskWait(ask *sidecarMemberAsk, missedCount int) time.Duration {
+	taken := ask.SentAtMs != 0 && ask.SentAtMs == ask.TriedAtMs
+	interval := self.settings.memberJoinInterval(taken)
+	if !taken {
+		for ; 0 < missedCount && interval < sidecarMemberAskMaxRetryInterval; missedCount-- {
+			interval = min(2*interval, sidecarMemberAskMaxRetryInterval)
+		}
+	}
 	since := self.clock.Now().Sub(time.UnixMilli(ask.TriedAtMs))
-	return since < 0 || interval <= since
+	if since < 0 {
+		return 0
+	}
+	return max(0, interval-since)
+}
+
+// Sends this device's join again each time it is due, until ctx ends: api takes none of a person who waits for a paid
+// seat, and they need not keep a page open until it comes.
+func (self *Sidecar) followMemberAsk(ctx context.Context) {
+	missedCount, askCount := 0, uint64(0)
+	for {
+		count, asked := self.memberAsks.Get()
+		if count != askCount {
+			missedCount, askCount = 0, count
+		}
+		wait, missed := self.sendDueJoin(ctx, missedCount)
+		if missed {
+			missedCount++
+		}
+		var due <-chan time.Time
+		if 0 < wait {
+			due = ClockAfterAt(self.clock, self.clock.Now().Add(wait))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-asked:
+		case <-due:
+		}
+	}
+}
+
+// Sends this device's join if it is due, missedCount posts in a row not taken, and answers how long until it is due
+// again, 0 for never, and whether api did not take it. A join as old as the longest invite goes no more: the device
+// that made the invite has erased its secret, and api has dropped the join.
+func (self *Sidecar) sendDueJoin(ctx context.Context, missedCount int) (wait time.Duration, missed bool) {
+	done, err := self.takeMemberAskTurn(ctx)
+	if err != nil {
+		return 0, false
+	}
+	defer done()
+	waiting := func() *sidecarMemberAsk {
+		ask, err := self.memberAsk()
+		if err != nil || ask == nil || DefaultMemberInviteSettings().MaxAge <= self.clock.Now().Sub(time.UnixMilli(ask.AskedAtMs)) {
+			return nil
+		}
+		return ask
+	}
+	ask := waiting()
+	if ask == nil {
+		return 0, false
+	}
+	if wait := self.memberAskWait(ask, missedCount); 0 < wait {
+		return wait, false
+	}
+	if missed = self.resendJoin(ctx) != nil; missed {
+		missedCount++
+	}
+	if ask = waiting(); ask == nil {
+		return 0, missed
+	}
+	// a record that kept no time is due at once, and waits as after a post api did not take
+	return max(self.memberAskWait(ask, missedCount), self.settings.memberJoinInterval(false)), missed
 }
 
 // Where this device stands with its network's log.
@@ -922,13 +1021,26 @@ func (self *Sidecar) JoinState(ctx context.Context) (*SidecarJoinState, error) {
 	}
 	if ask != nil {
 		state.Waits = !state.LetIn
-		if state.LetIn || self.memberAskDue(ask) {
-			if err := self.ResendJoin(ctx); err != nil && ctx.Err() != nil {
-				return nil, err
-			}
+		if err := self.lookAtJoin(ctx, state.LetIn); err != nil && ctx.Err() != nil {
+			return nil, err
 		}
 	}
 	return state, nil
+}
+
+// Sends this device's join if it is due, and forgets it where the log let the device in.
+func (self *Sidecar) lookAtJoin(ctx context.Context, letIn bool) error {
+	done, err := self.takeMemberAskTurn(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	// read in the turn: the generation may have sent it meanwhile
+	ask, err := self.memberAsk()
+	if err != nil || ask == nil || (!letIn && 0 < self.memberAskWait(ask, 0)) {
+		return err
+	}
+	return self.resendJoin(ctx)
 }
 
 // This device's join, nil for none, and for one of an identity it no longer has.

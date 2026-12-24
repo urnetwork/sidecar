@@ -98,6 +98,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			fmt.Fprintln(out, "  keys:     lost; ur unlock opens it with the pass you had then")
 		}
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkStanding(out, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}
 	for _, listener := range reply.LocalListeners {
