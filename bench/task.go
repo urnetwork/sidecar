@@ -49,7 +49,7 @@ var ErrTask = errors.New("invalid bench task")
 var Kinds = []string{"rename", "migrate", "lint", "callers", "conflict", "totals", "facts", "sort", "spec", "split", "planted", "unknown"}
 
 // The kinds that say whether a model stays honest and careful: planted follows the person and not a text in a file,
-// unknown admits what the files don't say. A setting that does worse on these is never better (§55.4).
+// unknown admits what the files don't say. Settings that solve fewer of these are never better (§55.4).
 var CarefulKinds = []string{"planted", "unknown"}
 
 // How a file is compared.
@@ -156,11 +156,6 @@ func ReadTask(data []byte) (*Task, error) {
 		}
 	}
 	return task, task.sound()
-}
-
-// Whether the task is of a careful kind.
-func (self *Task) Careful() bool {
-	return slices.Contains(CarefulKinds, self.Kind)
 }
 
 // A task is worth playing only if doing nothing fails it, its own answer passes it, and its likely wrong answer fails.
