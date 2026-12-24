@@ -559,7 +559,7 @@ func TestEvsReaderTakesAHeadBelowItsPinOnlyUnderTheServedReseed(t *testing.T) {
 	if asked := site.asked(); len(asked) != 2 || asked[0] != 2 || asked[1] != 1 {
 		t.Fatalf("the accepted read asked from %v", asked)
 	}
-	if alarms := reader.eventsOf(SidecarEventHeadAlarm); len(alarms) != 4 {
+	if alarms := reader.eventsOf(SidecarEventHeadAlarm); len(alarms) != 1 {
 		t.Fatalf("%d head alarms after the accepted reseed", len(alarms))
 	}
 	// the loss is kept as the pin rises again

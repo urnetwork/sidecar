@@ -4,9 +4,9 @@
 //	raised   head_alarm (fork) at once, at the first read that meets a served head this client has not alarmed against
 //	         that pin, with both RefHeads as evidence
 //	again    the same served head against the same pin raises nothing more: the reads stay refused, and the alarm stands
-//	other    another served head, or a fork off a pin raised since, is a fork of its own and raised as one
-//	bound    a store that answers another head at each read raises EvsSettings.HeadForkAlarmCount of them at one pin; the
-//	         count starts anew once an honest head has raised the pin, so no later fork goes unsaid for an earlier one
+//	other    another served head, or one off a pin the ref has stood at since, is a fork of its own and raised as one
+//	bound    a store that answers another head at each read raises EvsSettings.HeadForkAlarmCount of them at one pin; a
+//	         pin that moved has a count of its own, so no later fork goes unsaid for an earlier one
 //
 // Held in memory: a client that starts again meets a standing fork again and says so once.
 
@@ -17,44 +17,42 @@ import (
 	"sync"
 )
 
-// One contradiction: the head this device holds of a ref, and the one it was served.
-type evsForkPair struct {
-	pinVersion    uint64
-	pinChain      [sha256.Size]byte
-	servedVersion uint64
-	servedChain   [sha256.Size]byte
+// A ref's head at a version of it.
+type evsForkHead struct {
+	version uint64
+	chain   [sha256.Size]byte
 }
 
-// What was alarmed of one ref since its pin stood at pinVersion.
-type evsRefForkAlarms struct {
-	pinVersion uint64
-	raised     map[evsForkPair]bool
+// The pin a served head does not extend.
+type evsForkPin struct {
+	repoId Id
+	refId  Id
+	head   evsForkHead
 }
 
-// The alarmed forks of a client's refs, one set shared by every verifier of the client.
+// The heads a client has alarmed against each pin, one set shared by every verifier of the client.
 type evsForkAlarms struct {
 	stateLock sync.Mutex
-	refs      map[evsMovedRef]*evsRefForkAlarms
+	raised    map[evsForkPin]map[evsForkHead]bool
 }
 
 func newEvsForkAlarms() *evsForkAlarms {
-	return &evsForkAlarms{refs: map[evsMovedRef]*evsRefForkAlarms{}}
+	return &evsForkAlarms{raised: map[evsForkPin]map[evsForkHead]bool{}}
 }
 
-// Whether the fork is to be raised, which counts it as raised. At most count at one pin; a non-positive count bounds
-// nothing.
-func (self *evsForkAlarms) raises(repoId Id, refId Id, pair evsForkPair, count int) bool {
+// Whether served is to be alarmed against pin, which counts it as alarmed: at most count at one pin, and a non-positive
+// count bounds nothing.
+func (self *evsForkAlarms) raises(pin evsForkPin, served evsForkHead, count int) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	ref := evsMovedRef{repoId: repoId, refId: refId}
-	alarms := self.refs[ref]
-	if alarms == nil || alarms.pinVersion < pair.pinVersion {
-		alarms = &evsRefForkAlarms{pinVersion: pair.pinVersion, raised: map[evsForkPair]bool{}}
-		self.refs[ref] = alarms
-	}
-	if alarms.raised[pair] || (0 < count && count <= len(alarms.raised)) {
+	raised := self.raised[pin]
+	if raised[served] || (0 < count && count <= len(raised)) {
 		return false
 	}
-	alarms.raised[pair] = true
+	if raised == nil {
+		raised = map[evsForkHead]bool{}
+		self.raised[pin] = raised
+	}
+	raised[served] = true
 	return true
 }
