@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -30,6 +31,18 @@ type EnclaveProvisionSource interface {
 	RoomPeer(context.Context, EnclaveLifecycleTarget) (*Subprotocol, Id, error)
 	RoomHostKey(context.Context, EnclaveLifecycleTarget) ([]byte, error)
 	RoomHarnessConfig(context.Context, EnclaveLaunchReview) ([]byte, error)
+}
+
+// A source that can revoke the incarnation before the next one starts. The broker ends a machine at once, so a stopped
+// room seldom signs its own revocation, and two admitted incarnations of one enclave must never stand.
+type enclavePredecessorHost interface {
+	settlePredecessor(context.Context, EnclaveLifecycleTarget) error
+}
+
+// A source that knows the newest incarnation the broker holds of an enclave, 0 for none. It settles what a start that
+// was cut off left behind (EnclaveLauncher.nextIncarnation).
+type enclaveIncarnationHost interface {
+	latestIncarnation(context.Context, Id) (uint64, error)
 }
 
 // Values pinned by the selected current policy and image inventory.
@@ -215,8 +228,8 @@ func (self *EnclaveProvisioner) prepare(ctx context.Context, review EnclaveLaunc
 	}
 	tries := 1
 	file := read.File
-	if review.Incarnation == 1 {
-		if file != nil || read.Version != 0 {
+	if review.Incarnation == 1 && file == nil {
+		if read.Version != 0 {
 			return nil, ErrEnclaveSettingsConflict
 		}
 		file = &EnclaveSettingsFile{Version: enclaveSettingsVersion, EnclaveId: review.EnclaveId, Name: review.Name, Shape: review.Shape,
@@ -226,14 +239,29 @@ func (self *EnclaveProvisioner) prepare(ctx context.Context, review EnclaveLaunc
 			return nil, ErrEnclaveSettingsConflict
 		}
 		previous := file.Incarnations[len(file.Incarnations)-1]
-		if previous.Incarnation != review.Incarnation-1 {
+		if previous.Incarnation == review.Incarnation && enclaveUnadmitted(previous) {
+			// the start this device saved never reached the broker: the same number again, and no try was used
+			file.Incarnations = file.Incarnations[:len(file.Incarnations)-1]
+			tries = previous.Tries
+		} else if previous.Incarnation != review.Incarnation-1 {
 			return nil, ErrEnclaveSettingsConflict
-		}
-		if previous.Step != EnclaveStepRunning {
+		} else if previous.Step != EnclaveStepRunning {
 			if previous.Tries >= self.store.settings.TryMaxCount {
 				return nil, ErrEnclaveLaunchChanged
 			}
 			tries = previous.Tries + 1
+		}
+		if host, ok := self.EnclaveProvisionSource.(enclavePredecessorHost); ok {
+			if old := enclaveLastAdmitted(file); old != nil {
+				target := EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, SidecarId: *old.SidecarId, Incarnation: old.Incarnation}
+				if err := host.settlePredecessor(ctx, target); err != nil {
+					return nil, err
+				}
+			}
+		}
+		// the oldest attempts make room for this one
+		if excess := len(file.Incarnations) + 1 - self.store.settings.SettingsIncarnationMaxCount; 0 < excess {
+			file.Incarnations = slices.Delete(file.Incarnations, 0, excess)
 		}
 	}
 	compute, err := self.client.computeClient()
@@ -267,6 +295,13 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 	request.Role = self.role
 	request.Bootstrap = self.state.Bootstrap
 	request.BootstrapSha256 = self.hash[:]
+	if v.Incarnation > 1 {
+		// Saved before the broker is asked: the machine is up to a minute old when it is first admitted, and a device
+		// that stops in between would otherwise know nothing of the incarnation the broker holds.
+		if _, err := self.save(ctx, EnclaveStepCreate); err != nil {
+			return errors.Join(ErrSidecarEffectNotDone, err)
+		}
+	}
 	view, err := p.client.launchRoom(ctx, request, self.state.EffectKey, v.Incarnation > 1)
 	if err != nil {
 		return err

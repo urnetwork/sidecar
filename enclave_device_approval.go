@@ -23,7 +23,7 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 	kind := SidecarActionKind(stored.Action.GetKind())
 	risk := SidecarRiskHigh
 	switch kind {
-	case SidecarActionEnclaveCreate:
+	case SidecarActionEnclaveCreate, SidecarActionEnclaveDelete:
 		if runId != nil || agentId != nil {
 			return nil, ErrSidecarGateDenied
 		}
