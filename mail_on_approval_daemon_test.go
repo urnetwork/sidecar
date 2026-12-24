@@ -353,7 +353,7 @@ func TestMailOnApprovalDaemonSendsThreadAndFiles(t *testing.T) {
 	}
 	params := world.draft()
 	request("neither", params)
-	params.InReplyTo, params.References = "2@x.example", []string{"1@x.example"}
+	params.InReplyTo, params.References, params.ReplySubject = "2@x.example", []string{"1@x.example"}, "Lease"
 	request("a thread", params)
 	params.DraftId, params.Files = &draftId, []*MailDraftFile{file}
 	action, approved := request("both", params)

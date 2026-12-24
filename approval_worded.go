@@ -110,7 +110,8 @@ var approvalWordedLines = map[string]bool{
 	ApprovalFieldAttendees: true, ApprovalFieldDescription: true, ApprovalFieldMails: true, ApprovalFieldSource: true,
 	ApprovalFieldAddress: true, ApprovalFieldUrl: true, ApprovalLineAgentReason: true, ApprovalLinePreview: true,
 	ApprovalLineAnswerBy: true, ApprovalLineRunId: true, ApprovalLineAgentId: true, ApprovalLineTo: true,
-	ApprovalLineFrom: true, ApprovalLineGroup: true, ApprovalLineMailDomain: true, ApprovalLineUntil: true,
+	ApprovalLineFrom: true, ApprovalLineGroup: true, ApprovalLineSubject: true, ApprovalLineConversation: true,
+	ApprovalLineFiles: true, ApprovalLineFileNames: true, ApprovalLineMailDomain: true, ApprovalLineUntil: true,
 	ApprovalLineContentHash: true, ApprovalLineRepositoryId: true, ApprovalLinePath: true, ApprovalLineVersion: true,
 	ApprovalLineWhy: true, ApprovalLineContent: true, ApprovalLineInput: true, ApprovalLineTool: true,
 	ApprovalLineMember: true, ApprovalLineDevice: true, ApprovalLineMode: true, ApprovalLineWhenBusy: true,
@@ -150,5 +151,5 @@ var approvalWordedChoices = map[string]bool{
 // The kinds of value.
 var approvalWordedValues = map[string]bool{
 	ApprovalValueContent: true, ApprovalValueCount: true, ApprovalValueTime: true, ApprovalValueAmount: true,
-	ApprovalValueDevice: true, ApprovalValueMember: true, ApprovalValueWord: true, ApprovalValueCode: true,
+	ApprovalValueSize: true, ApprovalValueDevice: true, ApprovalValueMember: true, ApprovalValueWord: true, ApprovalValueCode: true,
 }

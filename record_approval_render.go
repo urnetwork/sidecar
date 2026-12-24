@@ -135,6 +135,8 @@ type ApprovalRender struct {
 	// The agent's own words and the daemon's preview, untrusted, printable.
 	Summary string
 	Preview string
+	// A mail's preview as the action holds it, for the lines of the page (approval_lines.go).
+	mailPreview string
 	// Who asks, from which run and agent, the zero Id for none.
 	RequesterSidecarId Id
 	RunId              Id
@@ -328,6 +330,9 @@ func approvalRenderHead(request *StoredApprovalRequest) *ApprovalRender {
 		Risk:               SidecarRisk(request.Request.GetRisk()),
 		Tainted:            request.Request.GetTainted(),
 		NotAfter:           time.UnixMilli(request.Request.GetNotAfterMillis()),
+	}
+	if render.Kind == SidecarActionMail {
+		render.mailPreview = action.GetPreview()
 	}
 	render.Uses, _ = request.Uses()
 	for _, approver := range request.Request.GetApprovers() {

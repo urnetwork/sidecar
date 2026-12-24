@@ -381,30 +381,3 @@ func (self *mailSendLineWriter) end() error {
 	_, err := io.WriteString(self.out, "\r\n")
 	return err
 }
-
-// The most bytes of the names an approver is shown, half of the preview.
-const mailSendPreviewFilesMaxByteCount = 1024
-
-// The preview's line for a message's files, before its text so no text can push it out: how many, how large together,
-// and their names.
-func mailSendPreviewFiles(files []*MailDraftFile) string {
-	if len(files) == 0 {
-		return ""
-	}
-	byteCount := int64(0)
-	for _, file := range files {
-		byteCount += file.ByteCount
-	}
-	line := fmt.Sprintf("Files: %d, %d bytes: ", len(files), byteCount)
-	for index, file := range files {
-		name := file.Name
-		if index != 0 {
-			name = ", " + name
-		}
-		if mailSendPreviewFilesMaxByteCount < len(line)+len(name) {
-			return line + fmt.Sprintf(" and %d more\n", len(files)-index)
-		}
-		line += name
-	}
-	return line + "\n"
-}

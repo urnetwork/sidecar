@@ -10,8 +10,8 @@
 //	          them (To, Cc, Bcc; a submission's envelope order); the From in its one form as from_alias; body_sha256,
 //	          for a draft SHA-256 over the subject, a CRLF and the text as the draft gives them (a subject holds no line
 //	          break, so its first CRLF ends it), for a submission SHA-256 over the message's bytes as submitted; and a
-//	          preview of the subject and text within MailSendSettings.PreviewMaxByteCount, which an approver renders as
-//	          untrusted text. The same draft or the same submitted bytes build the same action, so a send made again
+//	          preview of the message within MailSendSettings.PreviewMaxByteCount (mail_send_preview.go), which an approver
+//	          renders as untrusted text. The same draft or the same submitted bytes build the same action, so a send made again
 //	          after `ur approve <id>` meets its decision, and one that changes anything is another action
 //	gate      the run and agent a decision binds, the agent's words and a decision in hand, from the send's
 //	          MailConfigActionArgs; a submission and a host's call carry none, which is no run and so untainted
@@ -50,13 +50,9 @@ import (
 	"slices"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// The mark a preview cut at its bound ends with, so an approver knows more follows.
-const mailSendPreviewCutMark = "…"
 
 // Runs a planned send through the gate (see the file header), answering its delivery once the gate passes it.
 func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, content *mailSendContent, actionArgs MailConfigActionArgs, replan func(context.Context) (*mailSendPlan, error)) (*MailSendResult, error) {
@@ -146,7 +142,7 @@ func mailSendAction(args *MailSendArgs, plan *mailSendPlan, settings *MailSendSe
 		Kind:       uint32(SidecarActionMail),
 		Recipients: slices.Clone(plan.recipients),
 		BodySha256: bodySha256,
-		Preview:    mailSendPreview(args, settings.PreviewMaxByteCount),
+		Preview:    mailSendPreviewOf(args).preview(settings.PreviewMaxByteCount),
 		Alias:      plan.fromAddress,
 	})
 }
@@ -174,7 +170,7 @@ func (self *MailClient) mailSubmitAction(message BlobSource, plan *mailSendPlan)
 		Kind:       uint32(SidecarActionMail),
 		Recipients: slices.Clone(plan.recipients),
 		BodySha256: bodySha256,
-		Preview:    mailSendPreview(&MailSendArgs{Subject: parsed.Subject, Text: parsed.Text}, self.sendSettings().PreviewMaxByteCount),
+		Preview:    mailSendPreviewOfSubmitted(parsed).preview(self.sendSettings().PreviewMaxByteCount),
 		Alias:      plan.fromAddress,
 	})
 }
@@ -213,24 +209,6 @@ func mailSendPartsDigest(args *MailSendArgs) []byte {
 		put(file.Sha256)
 	}
 	return sum.Sum(nil)
-}
-
-// What an approver sees of the message: its subject, its files' line where it has any, a blank line and its text, cut at
-// a rune within maxByteCount bytes and then ending with mailSendPreviewCutMark where the mark fits.
-func mailSendPreview(args *MailSendArgs, maxByteCount int) string {
-	preview := "Subject: " + args.Subject + "\n" + mailSendPreviewFiles(args.Files) + "\n" + args.Text
-	if len(preview) <= maxByteCount {
-		return preview
-	}
-	mark := mailSendPreviewCutMark
-	if maxByteCount < len(mark) {
-		mark = ""
-	}
-	cut := maxByteCount - len(mark)
-	for 0 < cut && !utf8.RuneStart(preview[cut]) {
-		cut -= 1
-	}
-	return preview[:cut] + mark
 }
 
 // A copy of args whose lists are its own, so the effect sends the draft the action was built over.

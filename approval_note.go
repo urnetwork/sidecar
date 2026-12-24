@@ -145,6 +145,8 @@ const (
 	ApprovalValueTime = "time"
 	// Number, in billionths of the currency Text names by its ISO 4217 code: USD.
 	ApprovalValueAmount = "amount"
+	// Number, bytes.
+	ApprovalValueSize = "size"
 	// Text, the sidecar id of a device of the person's own, which an app shows by its name.
 	ApprovalValueDevice = "device"
 	// Text, a member's id.
@@ -275,6 +277,8 @@ func (self *ApprovalNoteValue) english() string {
 	switch self.Kind {
 	case ApprovalValueCount:
 		return strconv.FormatInt(self.Number, 10)
+	case ApprovalValueSize:
+		return strconv.FormatInt(self.Number, 10) + " bytes"
 	case ApprovalValueTime:
 		return time.UnixMilli(self.Number).UTC().Format(time.RFC3339)
 	case ApprovalValueAmount:
