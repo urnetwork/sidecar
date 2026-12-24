@@ -897,11 +897,85 @@ func TestGoAppWithdrawnPermissionEndsIt(t *testing.T) {
 	default:
 		t.Error("the name is still served")
 	}
-	if len(device.network.revoked) != 1 {
-		t.Errorf("%d grants ended", len(device.network.revoked))
+	if count := device.network.revokedCount(); count != 1 {
+		t.Errorf("%d grants ended", count)
 	}
 	device.run()
 	device.question("tls/443/api")
+}
+
+// A permission that is withdrawn just as its name gets the grant: the name closes, and the grant ends with it.
+func TestGoAppWithdrawnWhileItPublishesEndsTheGrant(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "").want(t, "publishing", GoAppCodeClosed)
+		return 0
+	})
+	withdrawn := make(chan error, 1)
+	device.network.setPublished(func() {
+		page, err := device.apps.Page(t.Context(), world.key)
+		if err == nil {
+			err = device.apps.Withdraw(t.Context(), world.key, page.Permissions[0].Key)
+		}
+		withdrawn <- err
+	})
+	device.run()
+	device.answer("tls/443/api", &GoAppAnswer{Access: GoAppAccessAllow, Audience: TlsPublishAudienceMembers, DurationMillis: time.Hour.Milliseconds()})
+	device.decide("tls/443/api", ApprovalStatusApproved)
+	device.awaitState(GoAppStateStopped)
+	if err := <-withdrawn; err != nil {
+		t.Fatal(err)
+	}
+	world.await("the grant's end", func() bool { return device.network.revokedCount() == 1 })
+	world.await("the name's end", func() bool {
+		select {
+		case <-device.network.served("tls/443/api").closed:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
+// A run that starts while a permission of its file is being withdrawn has read the permission and ends too, before
+// Withdraw answers.
+func TestGoAppStartedWhileAPermissionIsWithdrawnEnds(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	starts := make(chan struct{}, 2)
+	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		starts <- struct{}{}
+		program.call("evs.write", map[string]any{"path": fmt.Sprintf("notes/%d", world.clock.Now().UnixNano())}, "one")
+		if len(starts) == 2 {
+			<-program.ctx.Done()
+		}
+		return 0
+	})
+	device.run()
+	device.answer("notes", &GoAppAnswer{Access: GoAppAccessReadWrite})
+	device.awaitState(GoAppStateFinished)
+	page, err := device.apps.Page(t.Context(), world.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isWithdrawing, started := atomic.Bool{}, atomic.Bool{}
+	world.store.setLoaded(func(path string) {
+		if path == goAppGrantsPath(sha256) && isWithdrawing.Load() && started.CompareAndSwap(false, true) {
+			device.run()
+		}
+	})
+	isWithdrawing.Store(true)
+	if err := device.apps.Withdraw(t.Context(), world.key, page.Permissions[0].Key); err != nil {
+		t.Fatal(err)
+	}
+	if live := device.apps.live(world.key); live != nil && live.run.ctx.Err() == nil {
+		t.Error("a run goes on under a permission that was withdrawn")
+	}
+	device.awaitState(GoAppStateStopped)
+	if len(starts) != 2 {
+		t.Errorf("%d runs", len(starts))
+	}
 }
 
 // The watch over the vault reads what a file may do while the person allows it something: the new permission stands, and

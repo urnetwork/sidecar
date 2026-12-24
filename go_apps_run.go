@@ -517,7 +517,7 @@ func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, 
 	}
 	var live *goAppLive
 	if run.ThisDevice {
-		live = self.live(key)
+		live = self.liveOf(key, run.FileSha256)
 	}
 	if err := self.changeLiveGrants(ctx, key, run.FileSha256, live, func(grants *GoAppGrants) error {
 		grants.put(permission)
@@ -526,6 +526,14 @@ func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, 
 		return err
 	}
 	self.runChanged(key)
+	return nil
+}
+
+// The run of that very file on this device, nil for none and for one of another build, which gets nothing of this one's.
+func (self *GoApps) liveOf(key string, sha256 string) *goAppLive {
+	if live := self.live(key); live != nil && live.file.Sha256 == sha256 {
+		return live
+	}
 	return nil
 }
 
@@ -584,7 +592,12 @@ func (self *goAppRun) setGrants(grants *GoAppGrants, now time.Time) []*GoAppPerm
 		if held.DeviceId != nil && *held.DeviceId != self.deviceId {
 			continue
 		}
-		if still := grants.permission(held.Key); still == nil || still.Access != held.Access || still.Audience != held.Audience {
+		still := grants.permission(held.Key)
+		if still != nil && still.AtMillis == held.AtMillis && len(still.GrantId) == 0 {
+			// the run knows its name's grant before the vault does
+			still.GrantId = held.GrantId
+		}
+		if still == nil || still.Access != held.Access || still.Audience != held.Audience {
 			if still != nil && (held.Access == GoAppAccessRead && still.Access == GoAppAccessReadWrite || still.Area == goAppAreaTls) {
 				// it may do more, or the same name for others from its next start on
 				continue
@@ -610,10 +623,7 @@ func (self *GoApps) Withdraw(ctx context.Context, key string, permissionKey stri
 	if record.File == nil {
 		return goAppRefusal(GoAppRefusedGone, "there is no file", nil)
 	}
-	live := self.live(key)
-	if live != nil && live.file.Sha256 != record.File.Sha256 {
-		live = nil
-	}
+	live := self.liveOf(key, record.File.Sha256)
 	var taken *GoAppPermission
 	err = self.changeLiveGrants(ctx, key, record.File.Sha256, live, func(grants *GoAppGrants) error {
 		if taken = grants.permission(permissionKey); taken == nil {
@@ -624,6 +634,12 @@ func (self *GoApps) Withdraw(ctx context.Context, key string, permissionKey stri
 	})
 	if err != nil {
 		return err
+	}
+	if next := self.liveOf(key, record.File.Sha256); next != nil && next != live && next.run.agent == nil {
+		// started meanwhile, with what stood before
+		if err := self.readLiveGrants(ctx, key, next); err != nil {
+			next.run.cancel(errGoAppStopped)
+		}
 	}
 	if thisId, _, err := self.parts.thisDevice(); live == nil && err == nil && taken.DeviceId != nil && *taken.DeviceId == thisId && 0 < len(taken.GrantId) {
 		if err := self.parts.revokeGrant(ctx, taken.GrantId); err != nil {

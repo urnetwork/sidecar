@@ -334,6 +334,8 @@ type goAppTestNetwork struct {
 	// the approval that stands for each act, by what it is about
 	thingApprovals map[string]Id
 	revoked        [][]byte
+	// called once a name has its grant and before its run knows, nil for none
+	published func()
 }
 
 var _ goAppNetwork = (*goAppTestNetwork)(nil)
@@ -399,7 +401,11 @@ func (self *goAppTestNetwork) publish(ctx context.Context, settings *TlsPublishS
 	listener := &goAppTestListener{visitors: make(chan net.Conn), closed: make(chan struct{})}
 	self.stateLock.Lock()
 	self.nameServed[name] = listener
+	published := self.published
 	self.stateLock.Unlock()
+	if published != nil {
+		published()
+	}
 	return listener, &TlsPublishResult{Name: name, Url: "https://" + settings.Host + ".net.example", Audience: settings.Audience, Expires: settings.ExpiresAt, GrantId: []byte("grant of " + name)}, nil
 }
 
@@ -436,13 +442,35 @@ func (self *goAppTestNetwork) recorded(t *testing.T) []string {
 	return calls
 }
 
-func (self *goAppTestNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) {
-	_, _ = changeGoAppFile(context.Background(), self.world.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
-		if permission := grants.permission(permissionKey); permission != nil {
+func (self *goAppTestNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) (bool, error) {
+	stands := false
+	_, err := changeGoAppFile(context.Background(), self.world.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
+		permission := grants.permission(permissionKey)
+		if stands = permission != nil; stands {
 			permission.GrantId = grantId
 		}
-		return true, nil
+		return stands, nil
 	})
+	return stands, err
+}
+
+func (self *goAppTestNetwork) endGrant(ctx context.Context, grantId []byte) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.revoked = append(self.revoked, grantId)
+	return nil
+}
+
+func (self *goAppTestNetwork) revokedCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.revoked)
+}
+
+func (self *goAppTestNetwork) setPublished(published func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.published = published
 }
 
 func (self *goAppTestNetwork) evsRepo(repoId Id) goAppEvsRepo {
@@ -701,12 +729,7 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 			}
 			return false, nil
 		},
-		revokeGrant: func(ctx context.Context, grantId []byte) error {
-			device.network.stateLock.Lock()
-			defer device.network.stateLock.Unlock()
-			device.network.revoked = append(device.network.revoked, grantId)
-			return nil
-		},
+		revokeGrant: device.network.endGrant,
 		storageHere: func() bool { return false },
 		watch:       self.store.watch,
 	})
