@@ -23,6 +23,17 @@ const (
 	MethodForget   = "tune.forget"
 )
 
+// Why a model can't be tuned (ModelView.WhyId).
+const (
+	// It runs in its own program, which our settings don't reach.
+	WhyProgram = "program"
+	WhyTools   = "tools"
+	// Calls are charged, and nobody knows at what price.
+	WhyPrice = "price"
+	// The catalog gives no run to it now. Why has its reason.
+	WhyUnavailable = "unavailable"
+)
+
 // Every method's params. Each method reads its own.
 type Params struct {
 	Network string `json:"network,omitempty"`
@@ -51,8 +62,9 @@ type ModelView struct {
 	Pays string `json:"pays"`
 	// The plan's name, where one pays.
 	Plan string `json:"plan,omitempty"`
-	// Why it can't be tuned here, empty where it can.
-	Why string `json:"why,omitempty"`
+	// Why it can't be tuned here, empty where it can: one of the Why ids, for an app's own words, and ours.
+	WhyId string `json:"why_id,omitempty"`
+	Why   string `json:"why,omitempty"`
 	// The person's settings in use for it.
 	Tuned *sidecar.HarnessTunedView `json:"tuned,omitempty"`
 }
