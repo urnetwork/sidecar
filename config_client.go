@@ -350,9 +350,9 @@ type ConfigClient struct {
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
-	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow read
-	// the log to its end past it: Fork answers it, so nothing acts on the old state, while the follows go on to that
-	// base, where the log itself holds again and upgrade_required is raised
+	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow applied
+	// the log past that base: Fork answers it, so nothing acts on the old state, while the follows go on to that base,
+	// where the log itself holds again and upgrade_required is raised
 	keptHold atomic.Pointer[ConfigForkError]
 	// the Genesis this client trusts, once a start or the store read it: whose config repo a joining device's key client
 	// is asked about
@@ -1005,8 +1005,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.checkRollback(last.Tip)
-			// read to its end with no hold: the base the kept one names is none of this log's now
-			self.keptHold.Store(nil)
+			self.endKeptHold()
 			self.cover(last)
 			self.rejudgeBridgeBodies()
 			return nil
@@ -1015,6 +1014,15 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 	// the page budget ended the follow with more to read: the published prefix is verified, not complete
 	self.uncover()
 	return nil
+}
+
+// Drops the hold a restart kept once this log has applied an entry at or past its base with no hold of its own: the base
+// there is another. A store that serves less, as one that lags does, says nothing of that base. Under followLock.
+func (self *ConfigClient) endKeptHold() {
+	hold, log := self.keptHold.Load(), self.configLog.Load()
+	if hold != nil && log != nil && hold.N <= log.Pin().GetVersion() {
+		self.keptHold.Store(nil)
+	}
 }
 
 // Ends the coverage until a follow's terminal page mints it again.
