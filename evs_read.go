@@ -813,21 +813,14 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 // postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own. A merged ref's
 // EvsMoved in the reply is kept as the ref's boundary here and taken off it (acceptMovedServed).
 func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
-	var reply *evsReadReply
-	var objects *evsReadObjects
-	err := self.http.sendRead(ctx, &evsCall{
+	reply, objects, err := self.sendReadResumed(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/read",
 		repoId: repoId,
 		role:   evsScopeRead,
-		body:   request,
 		retry:  true,
-	}, func(response *evsHttpResponse) error {
-		var err error
-		reply, objects, err = self.readReplyWithin(response, budget)
-		return err
-	})
+	}, request, budget)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -836,8 +829,9 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 	return reply, objects, nil
 }
 
-// One read reply, whole, or an error with its blobs let go.
-func (self *EvsClient) readReplyWithin(response *evsHttpResponse, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+// One read reply, whole, or an error with its blobs let go. onCut takes what came of an answer that was cut before that,
+// and its error stands for the cut's.
+func (self *EvsClient) readReplyWithin(response *evsHttpResponse, budget *BlobBudget, onCut func(objects *evsReadObjects) error) (*evsReadReply, *evsReadObjects, error) {
 	objects := newEvsReadObjectsWithin(self, budget)
 	reply := &evsReadReply{endpoint: response.endpoint}
 	frames := NewEvsReadFrames(response.Body)
@@ -849,6 +843,11 @@ func (self *EvsClient) readReplyWithin(response *evsHttpResponse, budget *BlobBu
 			break
 		}
 		if err != nil {
+			if errors.Is(err, ErrEvsReplyCut) {
+				if cutErr := onCut(objects); cutErr != nil {
+					err = cutErr
+				}
+			}
 			objects.close()
 			return nil, nil, err
 		}
