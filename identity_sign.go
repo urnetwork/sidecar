@@ -158,6 +158,10 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	if err := self.checkFirstDeviceSign(signedType, body); err != nil {
 		return nil, err
 	}
+	// a set of roles an earlier signature would leave open, or that could lock the admins out (identity_admin_set_sign.go)
+	if err := self.checkAdminSetSign(signedType, body); err != nil {
+		return nil, err
+	}
 	var state SidecarState
 	var secrets SidecarSecrets
 	func() {

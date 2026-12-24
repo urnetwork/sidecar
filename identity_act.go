@@ -150,7 +150,9 @@ type sidecarAct struct {
 	presence      bool
 	// asked once the check passed and right before the first signature, nil for nothing to ask: what the person confirmed
 	// may no longer hold by then, and an error signs nothing
-	ready    func() error
+	ready func() error
+	// how long its statements last, 0 for StatementTimeout
+	lifetime time.Duration
 	evidence *bridge.WebAuthnEvidence
 	ran      bool
 	// each statement's Signed bytes once Run signed them, in act order
@@ -343,7 +345,11 @@ func (self *Sidecar) statementNotAfterMs() int64 {
 
 // Uses the sidecar's expiry policy for each statement header the act prepares.
 func (self *sidecarAct) notAfterMs() int64 {
-	return self.sidecar.statementNotAfterMs()
+	notAfterMs := self.sidecar.statementNotAfterMs()
+	if 0 < self.lifetime {
+		notAfterMs = min(notAfterMs, self.sidecar.statementTime().Add(self.lifetime).UnixMilli())
+	}
+	return notAfterMs
 }
 
 // The statement digests in act order, which an act's tree hashes.

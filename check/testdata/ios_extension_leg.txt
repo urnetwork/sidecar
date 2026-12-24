@@ -257,6 +257,7 @@ id.go
 identity_act.go
 identity_act_stale.go
 identity_act_stop.go
+identity_admin_set_sign.go
 identity_admission.go
 identity_alarms.go
 identity_anchor.go

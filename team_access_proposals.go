@@ -76,6 +76,14 @@ type TeamAccessProposal struct {
 	Roles        []*TeamAccessRoleChange `json:"roles,omitempty"`
 	NeededBefore int                     `json:"needed_before,omitempty"`
 	NeededAfter  int                     `json:"needed_after,omitempty"`
+	// A later set of roles waits, so this one is not to be signed (identity_admin_set_sign.go).
+	Superseded bool `json:"superseded,omitempty"`
+	// Every Owner and Admin would have to sign from then on, so none could be removed against their will: not to be
+	// signed either.
+	Locking bool `json:"locking,omitempty"`
+	// SHA-256 of what this says the statement does and whether this device's signature puts it into effect, in hex:
+	// what a signature names, so nobody signs another change than the one they read.
+	Digest string `json:"digest"`
 }
 
 // One signature on a waiting statement.
@@ -129,6 +137,10 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 		proposal.Signed = proposal.Signed || signer.Kind == ConfigSignerSidecar && signer.SidecarId == self.source.SidecarId
 	}
 	self.describe(proposal, held.statement)
+	if held.statement.signedType == bridge.SignedType_SIGNED_ADMIN_SET {
+		proposal.Superseded = configAdminSetSuperseded(state, held, self.nowMs)
+		proposal.Locking = configAdminSetLocks(held.statement.body.(*protocol.AdminSet))
+	}
 	if !proposal.Signed && self.source.SidecarId != (Id{}) {
 		// the log's own rule over the signature this device would add
 		cosign := &configStatement{
@@ -138,10 +150,19 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 			n:       state.Pin().GetVersion() + 1, timeMs: max(state.TimeMs(), self.nowMs),
 		}
 		if configCheckCosign(state, cosign) == nil {
-			proposal.MaySign, proposal.Completes = proposal.Shown, proposal.Shown && cosign.completes != nil
+			proposal.MaySign = proposal.Shown && !proposal.Superseded && !proposal.Locking
+			proposal.Completes = proposal.MaySign && cosign.completes != nil
 		}
 	}
+	proposal.Digest = teamAccessProposalDigest(proposal)
 	return proposal
+}
+
+// See TeamAccessProposal.Digest. Further signatures that leave this device's one short change nothing a person read.
+func teamAccessProposalDigest(proposal *TeamAccessProposal) string {
+	said := *proposal
+	said.Digest, said.Signers, said.Counted, said.Signed, said.MaySign = "", nil, 0, false, false
+	return teamAccessDigest(&said)
 }
 
 func (self *TeamAccessView) signer(signer ConfigSigner) *TeamAccessSigner {
@@ -192,7 +213,7 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 				After: teamAccessRoleName(after)})
 		}
 		before, _ := state.Threshold()
-		if after := configAdminSetThreshold(roles, body.GetThreshold()); before != after {
+		if after := configAdminSetThreshold(configAdminCount(roles), body.GetThreshold()); before != after {
 			proposal.NeededBefore, proposal.NeededAfter = before, after
 		}
 	case *protocol.MemberAdmit:
@@ -222,21 +243,4 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 	case *bridge.Unsuspend:
 		shown(TeamAccessChangeUnsuspend, &proposal.SidecarId, body.GetSubject())
 	}
-}
-
-// The effective threshold a set would give, as ConfigState.Threshold reads one in force.
-func configAdminSetThreshold(roles map[Id]bridge.MemberRole, threshold uint32) int {
-	counted := 0
-	for _, role := range roles {
-		if role == bridge.MemberRole_MEMBER_ROLE_OWNER || role == bridge.MemberRole_MEMBER_ROLE_ADMIN {
-			counted += 1
-		}
-	}
-	switch {
-	case counted <= 2:
-		return 1
-	case threshold == 0:
-		return 2
-	}
-	return int(threshold)
 }
