@@ -113,6 +113,18 @@ func testRegisterCarry(t *testing.T, register func([]byte, *testHashOpening), do
 	register(pedersen, &testHashOpening{commitment: commitment, blind: blind, state: state})
 }
 
+// Registers the hash form of a Pedersen carry a test made itself, of the state it opens to.
+func testRegisterPedersenCarry(t *testing.T, domain byte, pedersen []byte, state scanState) {
+	t.Helper()
+	testHashOpeningsLock.Lock()
+	defer testHashOpeningsLock.Unlock()
+	testRegisterCarry(t, func(commitment []byte, opening *testHashOpening) {
+		if len(commitment) == commitmentBytes {
+			testHashOpenings[string(commitment)] = opening
+		}
+	}, domain, pedersen, state)
+}
+
 // The statement and witness with every Pedersen commitment replaced by its honest opening's hash form,
 // the witness's blinds those of the hash forms. A commitment with no honest opening, as a test that names
 // another one makes, maps to a value nothing opens.
