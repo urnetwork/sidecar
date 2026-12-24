@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Reads away from the store's holder (§11.11's offline row; D-EVS-76, D-SDK-37, D-MCP-36; FS-130's cache cases,
 // FI-32's read clause): on Community a device whose store another device holds reads over evs/store
