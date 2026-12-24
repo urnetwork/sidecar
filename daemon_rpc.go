@@ -248,6 +248,9 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if method.Confirm && !confirmed {
 		return answer(DaemonRpcConfirmationRequired, "this call needs a person's confirmation on /dev/tty or in an app")
 	}
+	if !request.UrQuiet {
+		self.useKeychains(hello)
+	}
 	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, SessionDone: session.done, Notify: session.notify}
 	if method.allNetworks != nil && method.allNetworks(request.Params) {
 		if hello.Mode != DaemonModeControl {

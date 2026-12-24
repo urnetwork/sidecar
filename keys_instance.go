@@ -30,8 +30,9 @@ var (
 	ErrSidecarKeystoreLost = errors.New("keystore lost")
 	// A pass that opens nothing. The pass approves nothing: it only opens U (§5.9).
 	ErrSidecarPassRefused = errors.New("pass refused")
-	// Past §5.4's attempts in its interval, whether or not this pass was right.
-	ErrSidecarPassLimited = errors.New("too many pass attempts")
+	// Past §5.4's attempts in its interval, of the pass and of a recovery code together, whether or not this one was
+	// right.
+	ErrSidecarPassLimited = errors.New("too many wrong attempts")
 )
 
 // A confirmation of a new device with no loss to confirm, which changes nothing: only a loss may go
@@ -86,10 +87,12 @@ type SidecarInstanceArgs struct {
 
 // One instance's state. Safe for concurrent use.
 type SidecarInstance struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	backend   SidecarStoreBackend
-	keyStore  SidecarKeyStore
+	ctx      context.Context
+	cancel   context.CancelFunc
+	backend  SidecarStoreBackend
+	keyStore SidecarKeyStore
+	// Only reads the state (SidecarStateMember), so no new U is made in it.
+	onlyReads bool
 	machineId []byte
 	urls      sidecarStateUrls
 	settings  *SidecarKeychainSettings
@@ -109,6 +112,12 @@ type SidecarInstance struct {
 
 	lastUseMillis atomic.Int64
 	holdCount     atomic.Int64
+	// The person closed the keychain: only an unlock of theirs opens it.
+	personLocked atomic.Bool
+	// The last unlock didn't open the keychain, and nothing locked it since (PassOpens).
+	unlockRefused atomic.Bool
+	// What each host of this instance has at work (addBusyCheck).
+	busyChecks *CallbackList[func() bool]
 
 	stateLock sync.Mutex
 	// Nil once sidecar.json fails to decode, which holds this instance at Failed.
@@ -166,6 +175,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		after:              after,
 		random:             random,
 		state:              NewMonitorValue(SidecarInstanceLocked),
+		busyChecks:         NewCallbackList[func() bool](),
 		networkIdKeychains: map[Id]*keychain{},
 		durableWrapPaths:   map[string]bool{},
 		documentFolds:      map[storeDocumentFold]func() error{},
@@ -493,6 +503,14 @@ func (self *SidecarInstance) keychainWithLock(networkId Id) (*keychain, error) {
 	if err != nil {
 		return nil, err
 	}
+	if slices.ContainsFunc(wrap.roots, func(root keychainRoot) bool { return self.unlockKeyGivenUp(root.unlockGeneration) }) {
+		// the key store has the lost U's item again: from here on the network is under the new one
+		if wrap, err = self.rewrapRootsWithLock(wrap, opened.generationRoots); err != nil {
+			opened.close()
+			return nil, err
+		}
+		defer self.forgetLostUnlocksWithLock()
+	}
 	// A write goes under the newest root, which must outlive what goes under it.
 	if err := self.requireDurableWrapWithLock(keychainWrapPath(networkId), wrap.encode()); err != nil {
 		opened.close()
@@ -522,6 +540,10 @@ func (self *SidecarInstance) readNetworkKeychainWithLock(networkId Id) (*keychai
 		return nil, nil, err
 	}
 	roots, err := self.openRoots(wrap)
+	if errors.Is(err, ErrSidecarKeystoreLost) && !recorded {
+		// an enrollment that never finished, under a U that was given up
+		return nil, nil, ErrSidecarStoreAbsent
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -556,8 +578,13 @@ func (self *SidecarInstance) readKeychainWrap(networkId Id) (*keychainWrap, erro
 }
 
 // Every root in wrap, each under the U it names. A file naming a U this instance never had is damaged,
-// which is a failure and not a lock.
+// which is a failure and not a lock. One naming a U that was given up is lost while the key store has not got it back.
 func (self *SidecarInstance) openRoots(wrap *keychainWrap) (map[uint64][]byte, error) {
+	return self.openRootsUnder(wrap, self.namedUnlockKeyWithLock)
+}
+
+// openRoots with what answers a copy of U of a generation.
+func (self *SidecarInstance) openRootsUnder(wrap *keychainWrap, unlockKeyOf func(generation uint64) ([]byte, error)) (map[uint64][]byte, error) {
 	roots := map[uint64][]byte{}
 	fail := func(err error) (map[uint64][]byte, error) {
 		for _, opened := range roots {
@@ -567,7 +594,7 @@ func (self *SidecarInstance) openRoots(wrap *keychainWrap) (map[uint64][]byte, e
 	}
 	for i := range wrap.roots {
 		root := &wrap.roots[i]
-		unlockKey, err := self.unlockKeyOf(root.unlockGeneration)
+		unlockKey, err := unlockKeyOf(root.unlockGeneration)
 		if err != nil {
 			return fail(err)
 		}
@@ -636,6 +663,12 @@ func (self *SidecarInstance) createKeychain(networkId Id) (*keychain, error) {
 		var err error
 		opened, err = self.keychainWithLock(networkId)
 		if errors.Is(err, ErrSidecarStoreAbsent) {
+			if self.currentDocument().LostUnlockGeneration != 0 {
+				// what an enrollment that never finished left under a U that was given up opens for nobody
+				if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
+					return err
+				}
+			}
 			opened, err = self.createKeychainWithLock(networkId)
 		}
 		return err
@@ -706,9 +739,35 @@ func (self *SidecarInstance) touch() {
 	self.lastUseMillis.Store(self.now().UnixMilli())
 }
 
+// For what a person or a request asks of the keychain (§5.9's auto-lock): counts as a use, and opens one that the idle
+// time closed, or whose key store could not answer before, where the key store alone can. One the person locked stays
+// shut, and a failed or lost one waits for their word. Nothing that runs by itself calls this, or no lock would last.
+func (self *SidecarInstance) Use() error {
+	self.touch()
+	if self.state.Value() != SidecarInstanceLocked {
+		return self.stateError()
+	}
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	if self.state.Value() != SidecarInstanceLocked || self.personLocked.Load() || self.ctx.Err() != nil {
+		return self.stateError()
+	}
+	return self.unlockWithLock(nil)
+}
+
+// Asks busy whenever the idle time is over: while it answers yes the keychain stays open (§5.8's busy rule). It runs on
+// the auto-lock's goroutine, outside every lock, and must not block. The answer ends it, and is safe to call again.
+func (self *SidecarInstance) addBusyCheck(busy func() bool) (remove func()) {
+	checkId := self.busyChecks.Add(busy)
+	return func() { self.busyChecks.Remove(checkId) }
+}
+
+func (self *SidecarInstance) busy() bool {
+	return slices.ContainsFunc(self.busyChecks.Get(), func(busy func() bool) bool { return busy() })
+}
+
 // Keeps auto-lock off until the answer is called: for work that must keep serving with no keychain call
-// to show for it. What counts as busy is core-types-auto-lock.md's to settle. Until then nothing but a
-// keychain call or a hold counts.
+// to show for it.
 func (self *SidecarInstance) Hold() func() {
 	self.holdCount.Add(1)
 	var once sync.Once
@@ -720,10 +779,11 @@ func (self *SidecarInstance) Hold() func() {
 	}
 }
 
-// Drops U and every R_n from memory. The next use answers ErrSidecarStoreLocked until Unlock.
+// Drops U and every R_n from memory, for the person: every use answers ErrSidecarStoreLocked until Unlock.
 func (self *SidecarInstance) Lock() {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
+	self.personLocked.Store(true)
 	self.lockWithLock(false)
 }
 
@@ -752,6 +812,7 @@ func (self *SidecarInstance) lockWithLock(isEnd bool) []Id {
 		networkIds = append(networkIds, opened.networkId)
 	}
 	if self.state.Value() == SidecarInstanceOpen {
+		self.unlockRefused.Store(false)
 		self.state.Set(SidecarInstanceLocked)
 	}
 	return networkIds
@@ -777,7 +838,7 @@ func (self *SidecarInstance) idleRemaining() time.Duration {
 }
 
 // Auto-lock: waits out the idle time while the instance is open, and sleeps on its state otherwise. Each
-// wake either locks, which ends the timer, or finds use, which sets a later one, so this never spins.
+// wake either locks, which ends the timer, or finds use or work, which sets a later one, so this never spins.
 func (self *SidecarInstance) run() {
 	lockIfIdle := func() {
 		self.operationLock.Lock()
@@ -800,6 +861,10 @@ func (self *SidecarInstance) run() {
 			return
 		case <-changed:
 		case <-expired:
+			if self.idleRemaining() == 0 && self.busy() {
+				self.touch()
+				continue
+			}
 			lockIfIdle()
 		}
 	}

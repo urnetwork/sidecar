@@ -55,8 +55,8 @@ func (self *SidecarInstance) resetStartOverCandidate(networkId Id) error {
 }
 
 // Rechecks the one-network loss, whose sidecar it is and the caller's last checks before replacing the
-// record with the receipt. A lost instance unlock key cannot confirm that an individual network's
-// keychain is lost.
+// record with the receipt. Where the instance's own unlock key is lost, the act gives it up first
+// (keys_lost.go), and every other network stays as it is, lost until its own act or its key comes back.
 func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, signIn SidecarSignIn, check func() error) (Id, error) {
 	var oldSidecarId Id
 	err := self.withNetworkRecordChange(networkId, func() error {
@@ -73,7 +73,7 @@ func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, signI
 	if err := check(); err != nil {
 		return Id{}, err
 	}
-	if err := self.stateError(); err != nil {
+	if err := self.stateError(); err != nil && !errors.Is(err, ErrSidecarKeystoreLost) {
 		return Id{}, err
 	}
 	document := self.currentDocument()
@@ -83,18 +83,8 @@ func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, signI
 	if index < 0 {
 		return Id{}, errNothingLost
 	}
-	self.stateLock.Lock()
-	opened := self.networkIdKeychains[networkId]
-	self.stateLock.Unlock()
-	if opened != nil {
-		return Id{}, errNothingLost
-	}
-	opened, _, err := self.readNetworkKeychainWithLock(networkId)
-	switch {
-	case err == nil:
-		opened.close()
-		return Id{}, errNothingLost
-	case !errors.Is(err, ErrSidecarKeystoreLost):
+	unlock, unlockLost, err := self.requireNetworkLostWithLock(networkId)
+	if err != nil {
 		return Id{}, err
 	}
 	backend, ok := self.backend.(sidecarStartOverBackend)
@@ -108,6 +98,13 @@ func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, signI
 	retained, ok := self.retainedStartOverNetwork(networkId)
 	if ok && retained.ReplacementCommitted {
 		return Id{}, ErrSidecarStartOverPending
+	}
+	if unlockLost {
+		// its own write before the receipt's: a stop between them leaves each network its loss, to confirm again
+		if err := self.giveUpUnlockKeyWithLock(unlock); err != nil {
+			return Id{}, err
+		}
+		document = self.currentDocument()
 	}
 	if !ok {
 		retained = sidecarRetainedNetwork{

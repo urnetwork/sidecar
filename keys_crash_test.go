@@ -219,6 +219,44 @@ func (self *crashBackend) RemoveTemp() error {
 	return nil
 }
 
+// The move of a lost network's tree, a step, and its sync, another: a power cut between them undoes it whole.
+func (self *crashBackend) retainStartOverNetwork(livePath string, retainedPath string) error {
+	if err := self.world.step("move " + livePath); err != nil {
+		return err
+	}
+	func() {
+		self.world.stateLock.Lock()
+		defer self.world.stateLock.Unlock()
+		for filePath, content := range maps.Clone(self.world.visible) {
+			relative, ok := strings.CutPrefix(filePath, livePath+"/")
+			if !ok {
+				continue
+			}
+			movedPath := retainedPath + "/" + relative
+			if _, ok := self.world.unsynced[filePath]; !ok {
+				self.world.unsynced[filePath] = content
+			}
+			self.world.unsynced[movedPath] = nil
+			self.world.visible[movedPath] = content
+			delete(self.world.visible, filePath)
+		}
+	}()
+	if err := self.world.step("sync the move of " + livePath); err != nil {
+		return err
+	}
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	maps.DeleteFunc(self.world.unsynced, func(filePath string, content []byte) bool {
+		return strings.HasPrefix(filePath, livePath+"/") || strings.HasPrefix(filePath, retainedPath+"/")
+	})
+	return nil
+}
+
+// Nothing here ends a start over.
+func (self *crashBackend) removeStartOverNetwork(retainedPath string) error {
+	return ErrSidecarStartOverStore
+}
+
 // A temp file on a crashWorld. A rename before its Sync is the bug this exists to catch: a power cut
 // could expose the name with no bytes behind it.
 type crashFile struct {

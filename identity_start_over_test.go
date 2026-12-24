@@ -119,7 +119,7 @@ type startOverTestWorld struct {
 	sealedFile   []byte
 	otherFile    []byte
 	// the lost network's keychain.wrap, whose loss is all that is wrong with it
-	lostWrap []byte
+	keychainWrap []byte
 }
 
 const (
@@ -160,8 +160,8 @@ func newStartOverTestWorldOf(t *testing.T, token func(networkId Id, clientId Id)
 	writeStoreFile(t, storeOf(t, world.instance, otherTestNetworkId, "evs"), startOverTestFileName, []byte("second synthetic network"))
 	world.sealedFile = readBackend(t, world.backend, networkFilePath(world.api.networkId, startOverTestFilePath))
 	world.otherFile = readBackend(t, world.backend, networkFilePath(otherTestNetworkId, startOverTestFilePath))
-	world.lostWrap = readBackend(t, world.backend, keychainWrapPath(world.api.networkId))
 	world.close(t)
+	world.keychainWrap = readBackend(t, world.backend, keychainWrapPath(world.api.networkId))
 	if err := world.backend.Remove(keychainWrapPath(world.api.networkId)); err != nil {
 		t.Fatal(err)
 	}
@@ -315,6 +315,45 @@ func TestStartOverRetainsUntilTheSameNetworksNewDeviceCommits(t *testing.T) {
 	if len(world.api.removed) != 1 || world.api.removed[0] != world.api.clients[1] {
 		t.Fatalf("removed clients = %v, issued = %v", world.api.removed, world.api.clients)
 	}
+}
+
+// The key store lost the instance's own key: the person starts over in the running app, enrolls and goes online, with no
+// restart between, and the pass that the lost key had opens the other network afterwards.
+func TestStartOverWhereTheInstancesKeyIsLost(t *testing.T) {
+	world := newStartOverTestWorld(t)
+	world.close(t)
+	networkId := world.api.networkId
+	if err := writeBackendFile(world.backend, keychainWrapPath(networkId), world.keychainWrap); err != nil {
+		t.Fatal(err)
+	}
+	world.keyStore.lose()
+	world.instance = newInstanceOn(t, world.backend, world.keyStore)
+	requireError(t, world.instance.Unlock(nil), ErrSidecarKeystoreLost)
+	world.sidecar = world.newSidecar(t, &networkId, world.api)
+	awaitSidecarStatus(t, world.sidecar, startOverTestLost)
+	before := backendSnapshot(t, world.backend)
+	_, err := world.sidecar.StartOverAsNewDevice(t.Context(), world.signIn(), SidecarActConfirmed, true)
+	requireError(t, err, ErrSidecarActMode)
+	_, err = world.sidecar.StartOverAsNewDevice(t.Context(), SidecarSignIn{MemberId: NewId(), ClientId: NewId()}, SidecarActConfirmed, false)
+	requireError(t, err, ErrSidecarOtherMember)
+	requireSameBackend(t, before, world.backend)
+
+	world.confirm(t)
+	if err := world.enroll(); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if world.sidecar.Identity().SidecarId == world.oldSidecarId {
+		t.Fatal("the old device came back")
+	}
+	world.requireRemoved(t)
+	_, err = world.instance.keychainFor(otherTestNetworkId)
+	requireError(t, err, ErrSidecarKeystoreLost)
+	if err := world.sidecar.UnlockLostNetworks(testPass); err != nil {
+		t.Fatal(err)
+	}
+	requireStoreFile(t, storeOf(t, world.instance, otherTestNetworkId, "evs"), startOverTestFileName, []byte("second synthetic network"))
+	requireNoLostKey(t, world.instance)
 }
 
 func TestStartOverRefusesWithoutChangingTheLostNetwork(t *testing.T) {

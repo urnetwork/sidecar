@@ -1,23 +1,28 @@
-// The keychain's commands (§5.9's Pass, R-CORE-7, plan-CORE-cli-ui-missing #2): ur unlock opens U with the pass, ur
-// lock drops U and every R_n from memory as auto-lock does, ur keychain pass rewraps U under a new pass, and ur
-// keychain rotate rotates U and every R_n. Every pass is read from /dev/tty with echo off, never argv, the environment
-// or stdin, and approves nothing. ur keychain recovery-rotate and
-// recovery-bind are cmd_keychain_recovery.go's.
+// The keychain's commands (§5.9's Pass, R-CORE-7, plan-CORE-cli-ui-missing #2): ur unlock opens U by the key store,
+// or with the pass where that can't, ur lock drops U and every R_n from memory as auto-lock does, ur keychain pass
+// rewraps U under a new pass, and ur keychain rotate rotates U and every R_n. Every pass is read from /dev/tty with
+// echo off, never argv, the environment or stdin, and approves nothing. ur keychain recovery-rotate and recovery-bind
+// are cmd_keychain_recovery.go's.
 
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
 )
 
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "unlock",
 		usage:   "  ur unlock",
-		summary: "open the keychain with its pass, read from the terminal",
+		summary: "open the keychain, with its pass where no key store holds the key",
 		run:     runUrUnlock,
 	})
 	registerUrCommand(&urCommand{
@@ -35,6 +40,32 @@ func init() {
 }
 
 func runUrUnlock(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	tty.Close()
+	// a key store that holds the key opens it with no pass, asking the person itself where they sit at this screen
+	params := &urPassParams{Dialog: cli.getenv("DISPLAY") != "" || cli.getenv("WAYLAND_DISPLAY") != ""}
+	err = urCallDaemonFollowing(ctx, cli, urMethodUnlock, params, false, nil, func(method string, params json.RawMessage) {
+		if method == urNotificationKeyStoreDialog {
+			fmt.Fprintln(cli.stderr, "Your desktop's keyring asks you to open it, in a window of its own.")
+		}
+	})
+	if err == nil || strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
+		return err
+	}
+	status := &urStatusReply{}
+	if statusErr := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); statusErr != nil {
+		return statusErr
+	}
+	if !status.PassOpens && status.KeyStore != string(osKeyStorePass) {
+		// no pass is set, so none would open it
+		return err
+	}
+	if line := osKeyStoreWaitLine(osKeyStoreKind(status.KeyStore), osKeyStoreWait(status.KeyStoreWait), status.PassOpens); line != "" {
+		fmt.Fprintln(cli.stderr, line)
+	}
 	pass, err := readPassFromTty(cli, "pass: ")
 	if err != nil {
 		return err

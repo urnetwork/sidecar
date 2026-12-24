@@ -55,7 +55,7 @@ func daemonKeychainRecover(ctx context.Context, call *DaemonCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := call.Sidecar.unlockHostWithRecoveryCode(string(params.Words), memberId); err != nil {
+	if err := call.Sidecar.UnlockWithRecoveryCode(string(params.Words), memberId); err != nil {
 		return nil, err
 	}
 	return &DaemonKeychainRecoverReply{State: string(call.Sidecar.Status().State)}, nil

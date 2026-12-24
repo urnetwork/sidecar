@@ -82,11 +82,12 @@ func TestDaemonOpensLostKeysByCode(t *testing.T) {
 	}
 	requireTestDaemonRefusal(t, call(client, NewId(), words, true), ErrSidecarOtherMember)
 	requireTestDaemonRefusal(t, call(client, Id{}, words, true), ErrSidecarOtherMember)
-	requireTestDaemonRefusal(t, call(client, testRecoveryMemberId, other, true), ErrRecoveryCopyKey)
 	requireTestDaemonRefusal(t, call(client, testRecoveryMemberId, "sausage "+words, true), ErrRecoveryCodeWords)
 	if !maps.EqualFunc(before, backendSnapshot(t, backend), bytes.Equal) {
 		t.Fatal("a refused call wrote")
 	}
+	// a wrong code is counted on the disk, and says nothing more
+	requireTestDaemonRefusal(t, call(client, testRecoveryMemberId, other, true), ErrRecoveryCopyKey)
 
 	if err := call(client, testRecoveryMemberId, words, true); err != nil {
 		t.Fatal(err)
@@ -99,28 +100,6 @@ func TestDaemonOpensLostKeysByCode(t *testing.T) {
 		if 5 < len(word) && strings.Contains(strings.Join(append(said, logged.text()), "\n"), word) {
 			t.Errorf("the daemon said %q", word)
 		}
-	}
-}
-
-// One network's code would close the others for good, so it opens nothing on a computer that is in several.
-func TestDaemonOpensNoLostKeysOfSeveralNetworks(t *testing.T) {
-	backend, keyStore := NewSidecarMemoryBackend(), newFakeKeyStore()
-	first := newInstanceOn(t, backend, keyStore)
-	if err := first.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
-	enrollTestNetwork(t, first, otherTestNetworkId)
-	first.Close()
-	keyStore.lose()
-	before := backendSnapshot(t, backend)
-	instance := newInstanceOn(t, backend, keyStore)
-	if err := instance.Unlock(nil); !errors.Is(err, ErrSidecarKeystoreLost) {
-		t.Fatalf("the ordinary unlock: %v", err)
-	}
-	err := newTestLostHostSidecar(instance, record.NetworkId, instance.log).unlockHostWithRecoveryCode(words, testRecoveryMemberId)
-	if !errors.Is(err, ErrSidecarRecoveryUnlockSeveral) || !maps.EqualFunc(before, backendSnapshot(t, backend), bytes.Equal) {
-		t.Fatalf("several networks: %v", err)
 	}
 }
 
