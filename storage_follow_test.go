@@ -517,12 +517,12 @@ func TestStorageMovedAnswersHowItsMoveEndedAlone(t *testing.T) {
 		migration *SidecarMigration
 		want      bool
 	}{
-		"the move":              {up, true},
-		"one of a repo":         {&SidecarMigration{Source: store, Destination: &hosted}, false},
-		"another store's":       {&SidecarMigration{Whole: true, Source: otherGenesis, Destination: &hosted}, false},
-		"another holder's":      {&SidecarMigration{Whole: true, Source: otherHolder, Destination: &hosted}, false},
-		"to another computer":   {&SidecarMigration{Whole: true, Source: store, Destination: &otherHolder}, false},
-		"one that has no place": {&SidecarMigration{Whole: true, Source: store}, false},
+		"the move":              {migration: up, want: true},
+		"one of a repo":         {migration: &SidecarMigration{Source: store, Destination: &hosted}, want: false},
+		"another store's":       {migration: &SidecarMigration{Whole: true, Source: otherGenesis, Destination: &hosted}, want: false},
+		"another holder's":      {migration: &SidecarMigration{Whole: true, Source: otherHolder, Destination: &hosted}, want: false},
+		"to another computer":   {migration: &SidecarMigration{Whole: true, Source: store, Destination: &otherHolder}, want: false},
+		"one that has no place": {migration: &SidecarMigration{Whole: true, Source: store}, want: false},
 	} {
 		if moves := test.migration.movesUp(store); moves != test.want {
 			t.Errorf("%s takes the store up: %t", name, moves)
