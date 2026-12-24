@@ -204,7 +204,7 @@ func TestEdgesOfTheLayoutAreAccepted(t *testing.T) {
 				t.Fatalf("%d witness bits, wanted %d", shape.WitnessBitCount, count)
 			}
 			for _, keep := range []bool{true, false} {
-				proof := proveForTest(t, settingsFor(ParamsAes, keep), claim)
+				proof := proveForTest(t, settingsFor(nil, keep), claim) // DefaultParams: ChaCha12 in wasm, where software AES is slow
 				if err := verifyForTest(chainClaim(count, 5, false), shape, proof); err != nil {
 					t.Fatalf("keep=%v: an honest proof was refused: %v", keep, err)
 				}

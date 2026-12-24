@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -168,4 +169,75 @@ func BenchmarkExpansion(b *testing.B) {
 			}
 		})
 	}
+}
+
+// One ordinary mail as proof-circuits counts it (PROOF-V2.md section 12): three parts of about 624 k, 105 k and 1.39 M
+// witness bits at about one constraint a bit, here as test loads of those sizes (SHA-256 compressions, with AES blocks
+// for the middle one), proven or verified one after another.
+func ordinaryMailLoads() []*testLoad {
+	return []*testLoad{newTestLoad(27, 0, 0, 41), newTestLoad(4, 10, 0, 42), newTestLoad(61, 0, 0, 43)}
+}
+
+func BenchmarkProveOrdinaryMail(b *testing.B) {
+	loads := ordinaryMailLoads()
+	witnessBitCount := 0
+	for _, load := range loads {
+		witnessBitCount += measureForTest(b, load.claim(false)).WitnessBitCount
+	}
+	b.ResetTimer()
+	for range b.N {
+		for i, load := range loads {
+			var out bytes.Buffer
+			if err := Prove(context.Background(), DefaultProveSettings(), load.claim(true), &out); err != nil {
+				b.Fatal(err)
+			}
+			if path := proofPath(fmt.Sprintf("mail-%d", i)); path != "" {
+				if err := os.WriteFile(path, out.Bytes(), 0o644); err != nil {
+					b.Fatal(err)
+				}
+			}
+		}
+	}
+	b.StopTimer()
+	reportPeak(b, witnessBitCount)
+}
+
+func BenchmarkVerifyOrdinaryMail(b *testing.B) {
+	loads := ordinaryMailLoads()
+	witnessBitCount := 0
+	proofs := make([][]byte, len(loads))
+	for i, load := range loads {
+		witnessBitCount += measureForTest(b, load.claim(false)).WitnessBitCount
+		if path := proofPath(fmt.Sprintf("mail-%d", i)); path != "" {
+			var err error
+			if proofs[i], err = os.ReadFile(path); err != nil {
+				b.Fatalf("no proof at %s: run the prove benchmark first", path)
+			}
+		} else {
+			proofs[i] = proveForTest(b, DefaultProveSettings(), load.claim(true))
+		}
+	}
+	b.ResetTimer()
+	for range b.N {
+		for i, load := range loads {
+			// one pass, the counts from the head, as the edge verifies
+			if err := Verify(context.Background(), DefaultVerifySettings(), load.claim(false), nil, bytes.NewReader(proofs[i])); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	b.StopTimer()
+	reportPeak(b, witnessBitCount)
+}
+
+// The largest part the edge accepts (proof-edge: WitnessBitMaxCount = min(2^24, declared octets / 2)): past the
+// default row memory, so the prover expands its leaves again for each step, as at the package's own limit.
+const edgeLargestWitnessBitCount = 1 << 24
+
+func BenchmarkProveEdgeLargestPart(b *testing.B) {
+	benchmarkProve(b, "edge-largest", chainClaim(edgeLargestWitnessBitCount, 1, true), DefaultProveSettings())
+}
+
+func BenchmarkVerifyEdgeLargestPart(b *testing.B) {
+	benchmarkVerify(b, "edge-largest", chainClaim(edgeLargestWitnessBitCount, 1, true), chainClaim(edgeLargestWitnessBitCount, 1, false))
 }
