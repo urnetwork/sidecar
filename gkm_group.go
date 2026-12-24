@@ -139,7 +139,8 @@ type GkmGroupClientArgs struct {
 	ReaderPrivateKey func(keySha256 []byte) (hpke.PrivateKey, error)
 	// RK_g where this sidecar's keychain holds it outside of Secrets, nil for a generation it doesn't: Sidecar.GkmHeldKey
 	// for a migration's clients, whose records are their own. What this sidecar made itself it wrapped to nobody
-	// (gkm_deliver.go), so no delivery gives it. Taken only under the served generation's own C_g. Nil looks nowhere.
+	// (gkm_deliver.go), so no delivery gives it. Taken only for the very statement it was kept with: C_g, group and
+	// authorization pin. Nil looks nowhere, as for a merge's destination.
 	HeldKey func(repoId Id, generation uint64) *EvsRepoKey
 	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
 	ReaderKeySha256 func() []byte
