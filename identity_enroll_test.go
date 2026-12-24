@@ -722,10 +722,18 @@ func TestReenrollRemovesTheOldClientOnceApiAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
-		if err := world.sidecar.postQueuedRevocations(t.Context()); err != nil {
-			t.Fatalf("the old client's removal held the write queue: %v", err)
+		asked := func() int {
+			return len(slices.DeleteFunc(world.api.requestedPaths(), func(path string) bool { return path != "/network/remove-client" }))
 		}
-		removes, err := world.sidecar.pendingRemoves()
+		<-world.sidecar.runningGeneration().pendingDone
+		before := asked()
+		if err := world.sidecar.postQueuedRevocations(t.Context()); err != nil || asked() != before {
+			t.Fatalf("a queued write waited for the old client's removal, asked %d times: %v", asked()-before, err)
+		}
+		if names, err := world.sidecar.currentCoreSecrets().List(sidecarPendingRemovePrefix); err != nil || len(names) != 0 {
+			t.Fatalf("a build that knows no replaced client reads %q as statements' removals: %v", names, err)
+		}
+		removes, err := world.sidecar.pendingReplacedRemoves()
 		if err != nil || len(removes) != 1 || removes[0].id != first.ClientId.String() {
 			t.Fatalf("%d removals kept while api answers none: %v", len(removes), err)
 		}
@@ -737,7 +745,7 @@ func TestReenrollRemovesTheOldClientOnceApiAnswers(t *testing.T) {
 		if left, err := world.sidecar.postPendingRemoves(t.Context()); err != nil || left != 0 {
 			t.Fatalf("%d removals stay once api answers: %v", left, err)
 		}
-		if removes, err := world.sidecar.pendingRemoves(); err != nil || len(removes) != 0 {
+		if removes, err := world.sidecar.pendingReplacedRemoves(); err != nil || len(removes) != 0 {
 			t.Fatalf("%d removals kept once api answered: %v", len(removes), err)
 		}
 		removed := func() []Id {
