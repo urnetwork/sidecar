@@ -952,14 +952,16 @@ func (self *Harness) actsClosed(child *harnessAgent) {
 }
 
 // Asks the record of a child that isn't here what it left open, and its session's claim whether it may do more. A child whose record is
-// erased stays one act that isn't known.
+// erased stays one act that isn't known, and one that can't be read may have done anything.
 func (self *Harness) readChildActs(ctx context.Context, run *HarnessRun, child *harnessOpenAct, isSent func(runId Id) bool) {
-	if self.runReader == nil {
-		return
-	}
 	// both first: a child that is closed, and a device that gave the session up, have written all of it
 	known := &harnessChildActs{isHere: self.hasRun(child.id)}
 	known.mayDoMore = known.isHere || self.sessionAvailable().mayAct(ctx, child.id, child.deviceId)
+	if self.runReader == nil {
+		known.isUnread = true
+		run.openActs.takeChild(child.id, known)
+		return
+	}
 	known.isUnread = !isSent(child.id)
 	nodes, err := self.runReader.Nodes(ctx, child.id)
 	if err == nil {

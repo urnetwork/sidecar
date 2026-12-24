@@ -80,7 +80,7 @@ func TestDaemonNativeHarnessBenchReadsAtWriterCut(t *testing.T) {
 		}
 	}()
 	writerId, readerId := writer.Identity().SidecarId, reader.Identity().SidecarId
-	vaultId := world.memberVault(engines).awaitVault(writer, reader)
+	vaultId := world.awaitVault(engines, writer, reader)
 	writerConfig, readerConfig := writer.ConfigFollower().Client(), reader.ConfigFollower().Client()
 	if _, err := readerConfig.WaitFor(world.ctx, writerConfig.Pin().GetVersion()); err != nil {
 		t.Fatal(err)
