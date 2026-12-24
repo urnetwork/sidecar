@@ -116,17 +116,24 @@ type urMailEnableReply struct {
 // mail.status's reply: the status, ids and flags only. Receiving to Problem are this device's receiver; Sender is its
 // sender, nil from a daemon that says nothing of one, whose status then prints no sender line.
 type urMailStatusReply struct {
-	Enabled      bool               `json:"enabled"`
-	NetworkKnown bool               `json:"network_known"`
-	StorageFull  bool               `json:"storage_full,omitempty"`
-	Spent        bool               `json:"spent,omitempty"`
-	DirectMx     bool               `json:"direct_mx,omitempty"`
-	Receiving    bool               `json:"receiving"`
-	Listening    bool               `json:"listening"`
-	Serving      bool               `json:"serving"`
-	ApprovalId   *sidecar.Id        `json:"approval_id,omitempty"`
-	Problem      string             `json:"problem,omitempty"`
-	Sender       *urMailSenderReply `json:"sender,omitempty"`
+	Enabled      bool        `json:"enabled"`
+	NetworkKnown bool        `json:"network_known"`
+	StorageFull  bool        `json:"storage_full,omitempty"`
+	Spent        bool        `json:"spent,omitempty"`
+	DirectMx     bool        `json:"direct_mx,omitempty"`
+	Receiving    bool        `json:"receiving"`
+	Listening    bool        `json:"listening"`
+	Serving      bool        `json:"serving"`
+	ApprovalId   *sidecar.Id `json:"approval_id,omitempty"`
+	Refused      bool        `json:"refused,omitempty"`
+	// Mail was turned off on this device.
+	OffHere bool `json:"off_here,omitempty"`
+	// This device is not one to receive now, and nothing is wrong with it: Problem says why.
+	NotReceiver bool `json:"not_receiver,omitempty"`
+	// When the permission to receive ends, 0 where it has no end.
+	ReceiveEndTimeMillis int64              `json:"receive_end_time_ms,omitempty"`
+	Problem              string             `json:"problem,omitempty"`
+	Sender               *urMailSenderReply `json:"sender,omitempty"`
 	// Whether the network may mail the internet: nil where its standing could not be read.
 	Internet         *urMailInternetReply `json:"internet,omitempty"`
 	MailIndexer      bool                 `json:"mail_indexer"`
@@ -196,12 +203,18 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		Listening:        status.Receiver.Listening,
 		Serving:          status.Receiver.Serving,
 		ApprovalId:       status.Receiver.ApprovalId,
+		Refused:          status.Receiver.Refused,
+		OffHere:          status.DisabledHere,
+		NotReceiver:      status.Receiver.NotReceiver,
 		Problem:          status.Receiver.Problem,
 		Sender:           &urMailSenderReply{Running: status.Sender.Running, Problem: status.Sender.Problem},
 		MailIndexer:      status.MailIndexer,
 		Internet:         urMailInternetReplyOf(status.Standing, time.Now()),
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
+	}
+	if !status.Receiver.GrantEndTime.IsZero() {
+		reply.ReceiveEndTimeMillis = status.Receiver.GrantEndTime.UnixMilli()
 	}
 	if status.Network != nil {
 		reply.NetworkKnown = true
@@ -372,6 +385,9 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		state = "on"
 	}
 	notes := []string{}
+	if reply.OffHere {
+		notes = append(notes, "off on this device: ur mail enable turns it on")
+	}
 	if reply.StorageFull {
 		notes = append(notes, "storage full: receivers defer mail")
 	}
@@ -393,8 +409,12 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 	switch {
 	case reply.ApprovalId != nil:
 		receiver = "waiting for approval: run " + approveWhere
+	case reply.Refused:
+		receiver = "refused: ur mail enable asks again"
+	case reply.Serving && reply.ReceiveEndTimeMillis != 0:
+		receiver = "receiving until " + time.UnixMilli(reply.ReceiveEndTimeMillis).UTC().Format(time.RFC3339) + ", as an admin's rule allows"
 	case reply.Serving:
-		receiver = "receiving"
+		receiver = "receiving until mail is turned off here (ur mail disable)"
 	case reply.Receiving:
 		receiver = "starting"
 	}
