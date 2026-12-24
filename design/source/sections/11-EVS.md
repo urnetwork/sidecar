@@ -3799,8 +3799,9 @@ repos     every repo the held log names is listed again at the start and once mo
           clash open with its reason, and nothing moved. The mover stays an admin afterwards, as the log that goes
           on says. A repo the log names and the store never held, its device cut off between the RepoCreate and the
           place, has nothing to move and holds up no move: its device resumes the creation at the new store. The old
-          store is asked for it once more before the switch, and one there by then moves. An old store that gives no
-          answer holds up the switch until it does. A repo the mover has read
+          store is asked for it once more before the switch, and one there by then moves. A move that is paused or cut
+          off between that question and the switch asks again when it goes on. An old store that gives no answer holds
+          up the switch until it does, but for a hosted one whose grace has ended. A repo the mover has read
           before and the store no longer holds is a loss, which stops the move
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is

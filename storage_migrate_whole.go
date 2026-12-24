@@ -57,6 +57,8 @@ var (
 	errStorageWholeNotHolder = fmt.Errorf("%w: only the device that will hold the store can move it there", ErrStorageMigrationIncomplete)
 	// The destination's directory holds another log's store, which joins the network's store by a merge.
 	errStorageWholeKeepsOther = fmt.Errorf("%w: this device still keeps a store of another log", ErrStorageMigrationIncomplete)
+	// A repo the source did not hold has not been asked for again, so what its device pushed there since is not known.
+	errStorageWholeUnasked = fmt.Errorf("%w: the store that is left was not asked again for a repo it did not hold", ErrStorageMigrationIncomplete)
 	// Another migration stopped the config repo first, so another device is moving the store.
 	errStorageWholeClaimed = fmt.Errorf("%w: another device is moving the store", ErrStorageMigrationIncomplete)
 	// The destination holds another log: this store joins it by a merge.
@@ -86,11 +88,15 @@ type StorageMigrationWholeAccess struct {
 	Arrive func(ctx context.Context, migrationId Id, repoId Id) error
 	// Has this device's clients use the destination, idempotently.
 	Switch func(ctx context.Context) error
+	// Whether the source has nothing left to say before the switch: this device's clients use the destination already,
+	// after a run cut off between its switch and its end, or the source is gone.
+	SourceOver bool
 	// Releases what the access opened, nil for nothing.
 	Close func()
 }
 
-// Opens a whole move's stores; sourceNeeded is false once only the switch remains.
+// Opens a whole move's stores; sourceNeeded is false once every repo is finished. The engine asks again with it true
+// where a repo the source did not hold is asked for once more before the switch, unless the source is over.
 type StorageMigrationWholeAccessFunction func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error)
 
 // The whole moves a Sidecar runs, set by the leg that holds stores; nil elsewhere, where every whole move is refused.
@@ -124,6 +130,11 @@ func (self *SidecarMigration) wholeRefusal() error {
 		}
 	}
 	return nil
+}
+
+// Whether a whole move goes on without a repo its source did not hold when it was last asked.
+func (self *SidecarMigration) unplaced() bool {
+	return slices.ContainsFunc(self.Repos, func(repo *SidecarMigrationRepo) bool { return repo.Unplaced })
 }
 
 // Why the store's holder does not run migration for the device that drives it: a store moves to another device by that
@@ -162,6 +173,26 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 	access, err := self.args.WholeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), sourceNeeded)
 	if err != nil {
 		return nil, err
+	}
+	if !sourceNeeded && migration.unplaced() && access != nil && !access.SourceOver {
+		// however long the move stood still since the source was asked, it is asked right before the switch
+		asked, err := self.args.WholeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), true)
+		refused := (*SidecarApiError)(nil)
+		switch {
+		case err == nil:
+			if access.Close != nil {
+				access.Close()
+			}
+			access, sourceNeeded = asked, true
+		case storageRefHosted(migration.Source) && errors.As(err, &refused) && refused.localStore():
+			// api keeps no copy of the log past the grace's end, once the hosted repos are gone (§7.9's downgrade row)
+			access.SourceOver = true
+		default:
+			if access.Close != nil {
+				access.Close()
+			}
+			return nil, err
+		}
 	}
 	if access == nil || access.Switch == nil ||
 		sourceNeeded && (access.Source == nil || access.Destination == nil || access.Repos == nil || access.HandOver == nil || access.Arrive == nil) {
@@ -316,8 +347,11 @@ func (self *storageMigrationRun) handOverLog(ctx context.Context) error {
 // one that is there by now moves as any other, on the next run. Only the source's own word that it holds nothing of a
 // repo lets the clients switch without it.
 func (self *storageMigrationRun) checkUnplaced(ctx context.Context) error {
-	if self.source == nil {
+	if !self.migration.unplaced() || self.whole != nil && self.whole.SourceOver {
 		return nil
+	}
+	if self.source == nil {
+		return errors.Join(errStorageMigrateRetryPending, errStorageWholeUnasked)
 	}
 	placed := false
 	for _, repo := range self.migration.Repos {

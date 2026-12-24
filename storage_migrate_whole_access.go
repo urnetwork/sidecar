@@ -63,17 +63,18 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	if err := storageWholeBuilt(source, destination); err != nil {
 		return nil, err
 	}
-	if storageRefHosted(source) {
-		return openStorageWholeDown(ctx, sidecar, source, destination, sourceNeeded)
-	}
-	if storageWholeAcrossStores(source, destination) {
-		return openStorageWholeAcross(ctx, sidecar, source, destination, sourceNeeded)
-	}
-	whole := &storageWholeAccess{sidecar: sidecar, source: source, destination: destination, adopter: sidecar.sidecarApi}
-	access := &StorageMigrationWholeAccess{Switch: whole.switchStores}
+	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
 	if !sourceNeeded {
+		access.SourceOver = sidecar.wholeStoreSwitched(destination)
 		return access, nil
 	}
+	if storageRefHosted(source) {
+		return openStorageWholeDown(ctx, sidecar, source, destination, access)
+	}
+	if storageWholeAcrossStores(source, destination) {
+		return openStorageWholeAcross(ctx, sidecar, source, destination, access)
+	}
+	whole := &storageWholeAccess{sidecar: sidecar, source: source, destination: destination, adopter: sidecar.sidecarApi}
 	if sidecar.sidecarApi == nil {
 		return nil, ErrStorageStoreUnreachable
 	}
@@ -330,11 +331,6 @@ func (self *storageWholeAccess) arrive(ctx context.Context, migrationId Id, repo
 	return NewStorageWholeGkmGroups(snapshot, keys)(ctx, migrationId, self.source, self.destination, repoId)
 }
 
-// This device's clients take the destination, and the component closes the store it held.
-func (self *storageWholeAccess) switchStores(ctx context.Context) error {
-	return self.sidecar.switchWholeStore(ctx, self.destination)
-}
-
 // This device's clients take a whole move's destination, and the component opens or closes the store it holds. ctx is
 // the run's, for which this is the last act on a store.
 func (self *Sidecar) switchWholeStore(ctx context.Context, destination StorageStoreRef) error {
@@ -349,6 +345,12 @@ func (self *Sidecar) switchWholeStore(ctx context.Context, destination StorageSt
 	}
 	self.StorageChanged()
 	return nil
+}
+
+// Whether this device's clients took a whole move's destination already, which ends its open move in the same record.
+func (self *Sidecar) wholeStoreSwitched(destination StorageStoreRef) bool {
+	record, err := self.storageStateRecord()
+	return err == nil && !record.StoreMoveOpen && storageSameStore(self.storageKeptInUse(record), destination)
 }
 
 // Where api's own log of the network ends, where it is state's log up to there: one that moved down from the hosted

@@ -53,13 +53,9 @@ type storageWholeDown struct {
 	log         storageLogReleaser
 }
 
-// Opens both stores of a whole move down; with no source needed, only what the switch asks.
-func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error) {
+// Opens both stores of a whole move down into access, which has the switch.
+func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, access *StorageMigrationWholeAccess) (*StorageMigrationWholeAccess, error) {
 	whole := &storageWholeDown{sidecar: sidecar, source: source, destination: destination}
-	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
-	if !sourceNeeded {
-		return access, nil
-	}
 	identity, follower, component := sidecar.currentIdentity(), sidecar.ConfigFollower(), sidecar.storageComponent()
 	if identity == nil || storageMigrateHolder(destination) != identity.SidecarId {
 		return nil, errStorageWholeNotHolder
