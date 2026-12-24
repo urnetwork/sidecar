@@ -313,7 +313,7 @@ func TestCreateGroupWrapsToWrappedMembersAndCarriesADropKey(t *testing.T) {
 
 // The device filed the repo's RepoCreate a moment ago, and gkm has not read so far in the network's log, or has yet to load it: it answers 403
 // or 503 and takes nothing. The creation goes again by itself, with the same bytes and as long as an entry may take to reach gkm, and then ends
-// with that answer.
+// with that answer. Any other answer, as 429, ends it at once.
 func TestACreationGoesAgainWhileGkmCantSayYet(t *testing.T) {
 	for _, c := range []struct {
 		status       int
@@ -326,6 +326,7 @@ func TestACreationGoesAgainWhileGkmCantSayYet(t *testing.T) {
 		{status: http.StatusForbidden, refusedCount: 2, callCount: 3, waits: 2 * time.Second},
 		{status: http.StatusServiceUnavailable, refusedCount: 100, callCount: 6, waits: 5 * time.Second, isRefused: true},
 		{status: http.StatusForbidden, refusedCount: 100, callCount: 6, waits: 5 * time.Second, isRefused: true},
+		{status: http.StatusTooManyRequests, refusedCount: 1, callCount: 1, isRefused: true},
 	} {
 		world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 		a := world.flows[world.a]

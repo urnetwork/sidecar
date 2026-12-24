@@ -384,7 +384,7 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 			return false, nil
 		case refused && gkmError.Status == http.StatusConflict:
 			return true, nil
-		case refused && (gkmError.RefusesNothing() || gkmError.Status == http.StatusForbidden):
+		case refused && (gkmError.Status == http.StatusServiceUnavailable || gkmError.Status == http.StatusForbidden):
 			now := client.clock.Now()
 			if unsureEnd.IsZero() {
 				unsureEnd = now.Add(client.settings.ExchangeScopeWaitTimeout)

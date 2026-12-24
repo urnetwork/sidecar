@@ -260,6 +260,20 @@ func TestGitRepositoryMadeOnceOverACut(t *testing.T) {
 }
 
 // A name one device began is that device's for a while, and then anybody's: its repository is another one, and the first
+// The key service refuses this device its right to the end. The person reads that this device can't make a repository, not that the same name
+// would finish it here.
+func TestGitRepositoryRefusedToThisDevice(t *testing.T) {
+	err := fmt.Errorf("evs: the repo's group: %w", &GkmError{Status: http.StatusForbidden})
+	for _, c := range []struct {
+		err  error
+		code string
+	}{{err: err, code: GitHostCodeDevice}, {err: fmt.Errorf("evs: the repo's group: %w", &GkmError{Status: http.StatusServiceUnavailable}), code: GitRepositoryCodeUnfinished}} {
+		_, _, network, phone, _ := newTestGitRepositories(t)
+		network.cut = c.err
+		phone.refusedAt(t, "notes", c.code)
+	}
+}
+
 // device hears that the name is taken.
 func TestGitRepositoryNameLeftUnfinished(t *testing.T) {
 	world, member, network, phone, laptop := newTestGitRepositories(t)
