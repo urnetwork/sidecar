@@ -159,6 +159,7 @@ var urGatewayHarnessVersionOutput = func(ctx context.Context, binary string, set
 	defer cancel()
 	output := &urGatewayBoundedBuffer{limit: settings.HarnessVersionByteCount}
 	command := sidecar.CommandWithoutWindow(exec.CommandContext(ctx, path, "--version"))
+	command.Env = sidecar.ProgramEnvironment()
 	command.Stdout = output
 	if err := command.Run(); err != nil {
 		return nil, err

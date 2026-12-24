@@ -181,6 +181,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		return nil
 	}
 	engine, err := sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
+		HelperPath:      urHelperPath("ur-engine"),
 		EngineDirectory: sidecar.InferEngineDirectory(files),
 		ModelDirectory:  sidecar.InferModelDirectory(files),
 		StateDirectory:  stateDirectory,

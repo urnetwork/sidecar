@@ -223,7 +223,7 @@ func urConfigureRemoteCommitter(ctx context.Context, cli *urCli, remote string, 
 // The command binary beside the packaged Git helper. Invoking the helper for a ur subcommand
 // would enter the remote-helper protocol again. The install directory supplies both names.
 func urCommandExecutable() (string, error) {
-	path, err := os.Executable()
+	path, err := urRunningExecutable()
 	if err != nil {
 		return "", err
 	}

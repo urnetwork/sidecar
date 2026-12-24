@@ -54,6 +54,9 @@ const testUrClosedAddress = "127.0.0.1:1"
 // own path, which is wherever a folder named urnetwork holds it, and no service manager.
 func runTestUrProcess(version string, args []string) int {
 	sidecar.Version = version
+	if os.Getenv(testUrProcessAppVariable) != "" {
+		return runTestAppProcess()
+	}
 	if path := os.Getenv(testUrProcessErrorsVariable); path != "" {
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -62,11 +65,23 @@ func runTestUrProcess(version string, args []string) int {
 		defer file.Close()
 		os.Stderr = file
 	}
+	cli := newTestUrProcessCli()
+	ctx, cancel := urSignalContext()
+	defer cancel()
+	if command := os.Getenv(testUrProcessChildVariable); command != "" && slices.Contains(args, "daemon") {
+		go startTestUrChild(ctx, cli, command)
+	}
+	return cli.main(ctx, args)
+}
+
+// Such a process's ur, before it is told what to do.
+func newTestUrProcessCli() *urCli {
 	api := os.Getenv(testUrProcessApiVariable)
 	if api == "" {
 		api = "http://" + testUrClosedAddress
 	}
 	cli := newUrCli()
+	cli.settings.UnitRetryInterval = 50 * time.Millisecond
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error {
 		closed := "http://" + testUrClosedAddress
 		settings.ApiUrl, settings.AuthUrl, settings.PlatformUrl = api, api, "ws://"+testUrClosedAddress
@@ -98,12 +113,7 @@ func runTestUrProcess(version string, args []string) int {
 			}
 		}
 	}
-	ctx, cancel := urSignalContext()
-	defer cancel()
-	if command := os.Getenv(testUrProcessChildVariable); command != "" && slices.Contains(args, "daemon") {
-		go startTestUrChild(ctx, cli, command)
-	}
-	return cli.main(ctx, args)
+	return cli
 }
 
 // Runs command, a shell's, once this process's daemon has the lock.

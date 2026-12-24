@@ -150,7 +150,7 @@ func (self windowsCredentialCalls) ask(caption string, message string, again boo
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	info := &windowsCredUiInfo{message: messageText, caption: captionText}
+	info := &windowsCredUiInfo{parent: uintptr(urPromptWindow()), message: messageText, caption: captionText}
 	info.size = uint32(unsafe.Sizeof(*info))
 	var lastError uintptr
 	if again {

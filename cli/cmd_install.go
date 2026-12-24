@@ -99,7 +99,7 @@ func newUrInstallCommand(prepare urGatewayInstaller) *urCommand {
 
 // ur's own absolute path, which every command the install writes names. A test replaces it.
 var urHarnessExecutable = func() (string, error) {
-	executable, err := os.Executable()
+	executable, err := urRunningExecutable()
 	if err != nil {
 		return "", err
 	}
