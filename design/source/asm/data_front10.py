@@ -4004,7 +4004,7 @@ INDEX += [
     (1196, 'Do reviews hold the release?', "No. Today's tests and correctness checks decide, and every review runs alongside."),
     (1197, 'How does somebody with only a phone or a browser send mail to outside addresses?', "“Make the proof on the phone”: the phone or the browser makes it itself, in place of 1153's later prover. Not built yet."),
     (1198, 'What does the privacy page say about Burner and Bot?', '“Yes, as written (Recommended)”: sections A to L, each live only once it is true of the running servers.'),
-    (1199, 'Who vouches for the compute policy?', "“The app releases' keys (Recommended)”: in place of the offline two-person key and the four holders. The owner can sign alone on the release Mac. Not built."),
+    (1199, 'Who vouches for the compute policy?', "“The app releases' keys (Recommended)”: in place of the offline two-person key and the four holders. The owner signs alone on the release Mac, at least every 14 days. Built; no policy is signed yet."),
     (1200, 'What signs a release?', '“all release signings need to be done by the factury/release/main.go tool”. Not built yet for `ur` and the compute policy.'),
     (1201, 'Where does a person find their Go apps?', '“On the Programs page (Recommended)”: a second group with its own heading, below the programs. Not built yet.'),
     (1202, 'Does the export of a mailbox go on past deleted history that may have held a saved login?', 'No: the export stops and says why, since a login that was moved out of `vault/` could no longer be recognized. Taken by the lead; in the core, not joined yet.'),

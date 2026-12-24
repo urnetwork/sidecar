@@ -112,7 +112,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM (owner decision 49
 | TLS, DKIM and mail-host keys | Each listening, sending or receiving device (D-TLS-6, owner decision 36, D-MAIL-4) | Holder; receivers see their hosts' mail in transit |
 | Visitor token secret (§13.7, QD-1781) | The live TLS front and the authorized local service for that grant and exact HTTPS origin. Use the registered in-process listener or front handle, or the owning desktop account’s private, locked file for the configured loopback service (QD-2170). | Either holder and unrestricted processes under that account can issue visitor tokens for the endpoint. Isolate mutually untrusted services by account or sandbox. |
 | Platform keys: JWT, OAuth, key history, ACME, DNSSEC, registrar, platform mail, evs receipt MACs | api's issuer, certs, the dns edge, mxedge, evs, vault | Insiders or hijackers: tokens, EX1, EX2, EX6 and URnetwork's mail |
-| Release signing keys | The two keys that sign every app release of ours, `ur`'s among them, over `SHA256SUMS`: Ed25519, in a file, and ML-DSA-87, in the chip of the Mac that makes the releases (owner decision 1149); they are to vouch for the compute policy too (owner decision 1199; not built, 2026-12-24); code signing (§4.10); no GPG key, since no apt or yum repository ships (owner decision 213) | One person with that Mac; the build pipeline |
+| Release signing keys | The two keys that sign every app release of ours, `ur`'s among them, over `SHA256SUMS`: Ed25519, in a file, and ML-DSA-87, in the chip of the Mac that makes the releases (owner decision 1149); they sign the compute policy too (owner decision 1199; DESIGN-COMPUTE.md §5.4); code signing (§4.10); no GPG key, since no apt or yum repository ships (owner decision 213) | One person with that Mac; the build pipeline |
 | Compute keys (DESIGN-COMPUTE.md §2.5): an enclave incarnation's identity, client, reader, SSH host and provisioning keys and an indexer enclave's mail-host key; a device's SSH key; gateway tokens; a calendar link's secret and a connection's OAuth credentials; URnetwork's provider API keys, hotkeys, mint coldkey, treasury reserve and Prime account, compute-policy and staging keys, unreleased freshness tickets, x402 payer key and treasury USDC | An enclave's keys made in its VM, bound in its evidence and never leaving it; a device's SSH key in its keychain, registered by `KeyRegister`; gateway tokens hashed in the daemon's sealed store; calendar links and connections in the member's owner-bound `secret` repos, sealed again to their consented devices, their agents' enclaves among them (owner decisions 756, 769, 775); URnetwork's in vault, on the compute, taskworker and signer hosts, a 2-of-3 multisig and Coinbase as that table says (owner decisions 742, 759) | An enclave's by its VM's software or a physical attack on its machine until its incarnation is revoked, an agents' enclave's reaching everything its sponsor's devices read (owner decision 775); a member's by their devices and the issuing provider; URnetwork's by insiders, each bounded by its float, rate limit or whitelist |
 | A cloud credential (owner decision 817): the least-privilege credential the apps' cloud wizard keeps for the VMs it made in the person's own GCP project or AWS account (start, stop, resize, delete) | The device's keychain; never URnetwork's servers, which no cloud credential, token or key reaches | The device and its same-user processes: stopping, resizing or deleting those VMs, a store holder's deletion losing its store if no move or export came first, never reading their memory or their disks' plaintext; the person's cloud account itself |
 | A person's own SSH key for outside git hosts (owner decisions 1146, 1147; DESIGN-COMPUTE.md §57) | Sealed to each of the person's own devices, in an owner-bound `secret` repo; opened in the app or the daemon for one handshake; never on a cloud computer or in ur.io's page | The holder of an unlocked device, and the git host for its public half; removing it here doesn't end it at the host |
@@ -203,7 +203,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v94; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v95; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -624,6 +624,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # its person moved it home, and since when new networks keep their own. In the server, not joined yet.
 # v94, updated 2026-12-24 for releases of `ur` on GitHub (owner decision 1149). ext-17, GitHub, also sees `ur update`'s
 # daily read, and ext-11, Cloudflare in front of ur.io, no longer does.
+# v95, updated 2026-12-24 for the compute policy's address (owner decision 1199). ext-19 is new: the storage at apt.ur.io,
+# which serves the policy and its tickets in ur.io's place. Nothing is published there yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1387,6 +1389,13 @@ ext-18:
   why: the person listed that host and repository, and their agents clone and push there (owner decision 1146; DESIGN-COMPUTE.md §57)
   ttl: the host's own; a key or repository removed here ends nothing there
   owner: DESIGN-COMPUTE.md §57
+ext-19:
+  service: the storage and CDN at https://apt.ur.io, which serve URnetwork's public files, the compute policy and its daily tickets among them
+  store: external
+  sees: from a device whose person or agent has asked for remote models or a cloud computer, about every 6 hours, the address and time of the fetch and which policy version and which day's ticket it asks for; the monitoring's own reads; no account, token, cookie or sidecar id
+  why: a device needs the newest signed policy and a current ticket before any remote work, and trusts their signature and not the host (owner decision 1199; DESIGN-COMPUTE.md §5.4)
+  ttl: the provider's
+  owner: DESIGN-COMPUTE.md §5.4
 compute-1:
   service: compute (the broker, computeservice on server/cli/compute) and taskworker (compute_settle, compute_op_recover, compute_direct_settle, compute_rollup_day)
   store: compute_op, compute_charge (daily partitions), compute_charge_day and compute_direct_mismatch (MG-C1); compute_direct_usd_request and compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>} (the holds and unsettled charges, each under its operation key), {cmpd_<k_p>} (direct calls in flight, nonce to hash and hold, and the nonces used in the last 15 seconds) and {cmpp_<k_p>} (direct calls pending while their provider's lookup fails, nonce to hold, no hash; and each UTC day's counts of the provider's settled calls and failed receipts, the failures by network)

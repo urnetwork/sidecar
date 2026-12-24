@@ -7744,12 +7744,13 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The two keys that sign the apps' and `ur`'s releases (1149) vouch for the compute policy (DESIGN-COMPUTE.md §5.4). They take the place of the offline two-person key and of the four holders with hardware tokens, none of which was ever made.
     - It answers what 1149 left open, and changes CO-42's answer to Q-ATTEST-4.
     - Cost: the owner can sign alone on the release Mac, and whoever controls that Mac could point people's work at a wrong provider.
-    - Not built yet (2026-12-24), so every build still refuses every compute policy.
+    - Built on 2026-12-24. No policy has been signed or published yet, and until one is, every device refuses remote models and cloud computers.
+    - As built, the daily tickets are signed at most 14 days ahead, so the owner signs at least every 14 days. That is more often than the 90 days the question named.
 
 1200. **What signs a release?**
     - Statement: on the question of 1199, the owner added: “all release signings need to be done by the factury/release/main.go tool” (2026-12-24).
     - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149), and the compute policy's (1199).
-    - Not built yet for `ur` and the compute policy (2026-12-24).
+    - Built for `ur` and the compute policy too (2026-12-24). Nothing of either is published yet.
 
 1201. **Where does a person find their Go apps?**
     - Statement: the owner chose “On the Programs page (Recommended)” (2026-12-24; DESIGN-UI.md's Q-UI-138).
