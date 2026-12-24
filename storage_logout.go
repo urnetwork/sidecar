@@ -43,7 +43,6 @@ type StorageFsStores interface {
 }
 
 func init() {
-	storageComponentStoresElsewhere = (*storageComponent).storesElsewhere
 	sidecarStoresElsewhere = func(sidecar *Sidecar) func(networkId Id) error {
 		storage := sidecar.storageComponent()
 		if storage == nil {
