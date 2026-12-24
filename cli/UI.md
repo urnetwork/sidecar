@@ -262,7 +262,8 @@ ur account                                     the ur.io pages for what only ur.
 ## ur mail (§15.6, §15.15)
 
 ```text
-ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable
+ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable. Asked on
+                                    /dev/tty where another device began that and never finished
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
                                     prompt
 ur mail recipients rm <alias> <recipient> [--network=<net>]
