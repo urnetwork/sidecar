@@ -5940,7 +5940,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur threads [--json]`, `ur threads finish <id>\|--all [--repo <dir>]`, `ur threads drop <id>`, `ur threads restore <id>` | §36.11 to §36.13: the person's open threads, grouped as the review groups them, what waits now first; Finish and Drop print their preview and read the person's approval from /dev/tty, with no harness process among its ancestors (DESIGN §5.8), never a run's |
 | `ur threads folders`, `ur threads add <dir>`, `ur threads remove <dir>` | §36.8: the folders whose repositories the scanner reads, each added or removed only by the person's own act on /dev/tty; never a disk's root or the home folder itself |
 | `ur redact [<string>]` | §37.12: redacts a string from all of the person's history and the screens: with no argument it reads the string from /dev/tty without echo, and with one it warns that the shell may keep it; shows how many places hold it, and asks once; refused to a caller with a harness process among its ancestors (DESIGN §5.8) |
-| `ur redactions [--json]`, `ur redactions redact <id>`, `ur redactions keep <id>` | §37.7: the redaction list's asks and decisions, each with where its value already went; `redact` and `keep` answer an ask, or change a decision, each read from /dev/tty and refused to a caller with a harness process among its ancestors |
+| `ur redactions [--json]`, `ur redactions redact <id>`, `ur redactions keep <id>`, `ur redactions rotate` | §37.7, §37.6: the redaction list's asks and decisions, each with where its value already went; `redact` and `keep` answer an ask, or change a decision, and `rotate` starts a new redaction key after a suspected leak, each read from /dev/tty and refused to a caller with a harness process among its ancestors |
 | `ur secrets [ls]`, `ur secrets add <name>`, `ur secrets rm <name>` | §37.18: the person's saved human-only values by name; `add` reads the value from /dev/tty without echo; each refused to a caller with a harness process among its ancestors |
 | `ur bash [--enclave <name>] [--] <command>` | §37.16: one command, run with bash in the person's enclave, their agents' enclave by default, as `enclave_exec` runs it, stand-ins filled from the person's human-only dialog on an fd or stdin, as a sandbox user of its own, and its output redacted; refused anywhere but on the person's enclaves, naming why (CO-76) |
 | `ur find <glob or words> [--path <dir or ur://…>] [--everywhere] [--json]` | §39.11, §39.12: files by name, from the names index and never a walk, and by how the person's sessions described them, each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
@@ -15253,7 +15253,9 @@ key       K_r, the person's redaction key: 32 random bytes in an owner-bound `se
           decided on one is decided on all
 epochs    K_r carries an epoch: rotating it, after a suspected leak, starts a new epoch for new entries and
           keeps each old epoch's key, sealed, to match the entries made under it, since without the values
-          they can't be hashed again; dropping an old epoch forgets its entries, and their values are asked
+          they can't be hashed again; `ur redactions rotate` starts one, the person's own act, asked on
+          /dev/tty, and says that whoever holds the old key can still test guesses at the values decided before,
+          so a token among them is to be changed; dropping an old epoch forgets its entries, and their values are asked
           about again when met
 marker    `[REDACTED:<rule>:<8 hex>]`, the 8 hex the first of HMAC(K_r, value): only a pointer, since 32 bits
           collide among tens of thousands of markers; the list and its index match by the whole HMAC; §16.7's
