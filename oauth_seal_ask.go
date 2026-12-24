@@ -197,8 +197,9 @@ type DeviceSealRecord interface {
 	Marshal() ([]byte, error)
 }
 
-// A record that keeps which devices of its person held its value and no longer may. A keeper that drops the entry of such
-// a device tells it here, before it writes the record.
+// A record that keeps which devices of its person held its value and no longer may. A keeper tells it here, before it
+// writes the record: of such a device whose entry it drops, and of the one that wrote the record as the keeper read it,
+// since that one may have taken its own entry out with its last write.
 type deviceSealFormerRecord interface {
 	formerHolder(holder Id)
 }
@@ -681,6 +682,16 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 					former.formerHolder(holder)
 				}
 			}
+		}
+	}
+
+	if former, ok := record.(deviceSealFormerRecord); ok && file.SignerSidecarId != (Id{}) && 0 < len(secrets) {
+		held, err := consented(file.SignerSidecarId)
+		if err != nil {
+			return result, err
+		}
+		if !held {
+			former.formerHolder(file.SignerSidecarId)
 		}
 	}
 

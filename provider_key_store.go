@@ -379,6 +379,9 @@ func (self *ProviderKeyStore) read(ctx context.Context, repoId Id, memberId Id) 
 			Generation: record.Generation, record: record, recordVersion: file.Version,
 			Slug: ProviderKeyDefinitionOf(record.Provider).RuleSlug(),
 		}
+		if err := self.readWriter(record, file.SignerSidecarId, memberId); err != nil {
+			return nil, err
+		}
 		if again, err := self.readSource(ctx, entry, memberId); err != nil {
 			return nil, err
 		} else if again && conflicts < max(0, self.settings.WriteRetryCount) {
@@ -389,6 +392,19 @@ func (self *ProviderKeyStore) read(ctx context.Context, repoId Id, memberId Id) 
 		}
 		return entry, self.readFormer(entry, memberId)
 	}
+}
+
+// Counts the device that wrote record among those that had its key, where it is the person's no more: it may have taken its
+// own entry out with its last write. It is counted in the record itself, so the next write of this device keeps it.
+func (self *ProviderKeyStore) readWriter(record *ProviderKeyRecord, writer Id, memberId Id) error {
+	if record.Key == nil || writer == (Id{}) {
+		return nil
+	}
+	standing, err := self.sealer.host.consented(writer, memberId)
+	if err == nil && !standing {
+		record.formerHolder(writer)
+	}
+	return err
 }
 
 // Reads entry's source, answering whether it is another generation's.
@@ -456,8 +472,9 @@ func (self *ProviderKeyStore) readChoices(ctx context.Context, entry *ProviderKe
 	return nil
 }
 
-// Reads which devices had entry's key and are the person's no more: those a keeper dropped, and those whose entry stands
-// because nothing was written since. A device that is the person's again is none.
+// Reads which devices had entry's key and are the person's no more: those a keeper dropped, those whose entry stands
+// because nothing was written since, and the one that wrote the record (readWriter). A device that is the person's again is
+// none.
 func (self *ProviderKeyStore) readFormer(entry *ProviderKeyEntry, memberId Id) error {
 	if entry.record.Key == nil {
 		return nil

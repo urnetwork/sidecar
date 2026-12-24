@@ -772,6 +772,53 @@ func TestProviderKeyWordOnAnOldKey(t *testing.T) {
 	}
 }
 
+// A device that takes its own entry out with its last write is still told of, whoever writes the record next: the keeper as
+// it answers another device, or the store as it keeps what a check found.
+func TestProviderKeyDeviceThatHidesItself(t *testing.T) {
+	for _, next := range []string{"the keeper", "the store"} {
+		world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
+		tablet := newTestProviderKeyDevice(t, world, &testProviderKeyDeviceArgs{device: &testDeviceSealDeviceArgs{member: &member, consented: true}})
+		ctx := t.Context()
+		entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
+		testProviderKeyShare(t, entry.RepoId, desktop, laptop)
+		record, err := parseProviderKeyRecord(world.file(entry.RepoId, providerKeyFileName))
+		if err != nil || !record.Key.dropEntry(laptop.id) || slices.Contains(record.Key.Holders(), laptop.id) {
+			t.Fatalf("the laptop's entry wasn't there: %v", err)
+		}
+		content, err := record.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.putAs(entry.RepoId, providerKeyFileName, content, laptop.id)
+		had := func(when string, want ...Id) {
+			t.Helper()
+			standing, err := desktop.keys.Get(ctx, "anthropickey")
+			if err != nil || !slices.Equal(standing.FormerSidecarIds, want) {
+				t.Errorf("%s, %s: %+v %v", next, when, standing, err)
+			}
+		}
+		had("while it is the person's")
+		world.withdraw(member, laptop.id)
+		had("removed", laptop.id)
+		if next == "the keeper" {
+			testProviderKeyShare(t, entry.RepoId, desktop, tablet)
+		} else if err := desktop.keys.Checked(ctx, entry.RepoId, entry.Generation, ProviderKeyCheckPassed); err != nil {
+			t.Fatal(err)
+		}
+		if signer := world.signer(entry.RepoId, providerKeyFileName); signer != desktop.id {
+			t.Fatalf("%s didn't write: %s", next, signer)
+		}
+		had("after the next write", laptop.id)
+		// the word on it ends it, and a new key was never its
+		if accepted, err := desktop.keys.AcceptFormer(ctx, "anthropickey", true, []Id{laptop.id}); err != nil || len(accepted.FormerSidecarIds) != 0 {
+			t.Errorf("%s: the person's word: %+v %v", next, accepted, err)
+		}
+		if replaced := desktop.save(t, testProviderKeySave(testProviderKeyCanaryNext)); len(replaced.FormerSidecarIds) != 0 {
+			t.Errorf("%s: a new key: %v", next, replaced.FormerSidecarIds)
+		}
+	}
+}
+
 // The devices kept are the latest, each once, and a file with more or one twice doesn't read.
 func TestProviderKeyFormerDevicesBounded(t *testing.T) {
 	ids := []Id{}
