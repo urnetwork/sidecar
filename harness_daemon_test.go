@@ -964,6 +964,7 @@ func TestUrHarnessHarnessAncestorInputTaints(t *testing.T) {
 			caller.call(methods[HarnessDaemonMethodRespondUi], &HarnessRespondUiParams{Agent: agentReply.Agent,
 				Response: &HarnessUiResponse{Id: "x", Cancelled: true}}, nil),
 			caller.call(methods[HarnessDaemonMethodAgent], &HarnessAgentParams{Agent: agentReply.Agent, Model: harnessTestModel}, nil),
+			caller.call(methods[HarnessDaemonMethodAgent], &HarnessAgentParams{Model: harnessTestModel, GitRepositories: []string{"code.example/acme/app"}}, nil),
 		}
 		for i, err := range refused {
 			if !errors.Is(err, ErrHarnessPersonOnly) {

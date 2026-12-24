@@ -53,6 +53,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				PassAttemptCount:      5,
 				PassAttemptInterval:   10 * time.Minute,
 				AutoLockTimeout:       settings.KeychainSettings.AutoLockTimeout,
+				AutoLockIgnoresReads:  sidecarPhoneLeg,
 				// §53.2 names the log and no size, so this is a reading
 				LogCheckpointByteCount:  16 * 1024 * 1024,
 				LogAppendRounds:         8,

@@ -208,6 +208,9 @@ type ProgramStandingScope struct {
 	Calendars   []*ProgramStandingCalendar   `json:"calendars"`
 	Connections []*ProgramStandingConnection `json:"connections"`
 	FetchHosts  []string                     `json:"fetch_hosts"`
+	// The outside git repositories the person chose for its runs, by name (GitHostAddress.Name). Omitted for none, as in
+	// every approval from before them.
+	GitRepositories []string `json:"git_repositories,omitempty"`
 }
 
 // A calendar by its link and target (§23.6's calendar_target), and the label the person knows it by.
@@ -333,6 +336,14 @@ func programActionDomain(name string, domain string, settings *ProgramActionSett
 	return nil
 }
 
+// Whether name is an outside git repository's, in its one form (GitHostAddress.Name).
+func programActionGitRepository(name string) error {
+	if !gitHostNameHolds(name, DefaultGitHostSettings()) {
+		return fmt.Errorf("%w: the git repositories hold a name that is none", ErrProgramActionInvalid)
+	}
+	return nil
+}
+
 // Whether an address is local@domain, its local part RFC 5322's dot-atom text and its domain in punycode.
 func programActionAddress(name string, address string, settings *ProgramActionSettings) error {
 	at := strings.LastIndexByte(address, '@')
@@ -414,6 +425,9 @@ func (self *ProgramStandingApproval) normalized() *ProgramStandingApproval {
 	}
 	copied.Scope.FetchHosts = orEmpty(copied.Scope.FetchHosts)
 	copied.Scope.FinishThreads = slices.Clone(copied.Scope.FinishThreads)
+	if len(copied.Scope.GitRepositories) == 0 {
+		copied.Scope.GitRepositories = nil
+	}
 	if len(copied.Widens) == 0 {
 		copied.Widens = nil
 	}
@@ -466,7 +480,7 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) ||
 			template.DraftChange && (template.Id != "evals" || template.Update || template.Files != nil) ||
 			!template.DraftChange && len(template.Files) == 0 ||
-			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts) != 0 {
+			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts)+len(self.Scope.GitRepositories) != 0 {
 			return fmt.Errorf("%w: template scope", ErrProgramActionInvalid)
 		}
 		for _, value := range []string{template.Id, template.Version, template.Repository} {
@@ -545,6 +559,9 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 	if err := programActionList("the fetch hosts", scope.FetchHosts, settings, func(host string) error {
 		return programActionDomain("the fetch hosts", host, settings)
 	}); err != nil {
+		return err
+	}
+	if err := programActionList("the git repositories", scope.GitRepositories, settings, programActionGitRepository); err != nil {
 		return err
 	}
 	if len(scope.FinishThreads) > settings.ListMaxCount {
@@ -732,6 +749,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 	for _, grant := range self.Scope.FinishThreads {
 		lines = append(lines, grant.line())
 	}
+	if 0 < len(self.Scope.GitRepositories) {
+		lines = append(lines, "Git repositories: "+programActionJoin(self.Scope.GitRepositories)+". Each push still asks you")
+	}
 	for _, widens := range self.Widens {
 		lines = append(lines, "Widens: "+widens)
 	}
@@ -749,6 +769,11 @@ func (self *ProgramStandingApproval) domains() map[string]string {
 	}
 	for _, host := range self.Scope.FetchHosts {
 		domains[host] = "a fetch host"
+	}
+	for _, name := range self.Scope.GitRepositories {
+		if address := gitHostNameAddress(name, DefaultGitHostSettings()); address != nil {
+			domains[address.Host] = "a git host"
+		}
 	}
 	return domains
 }
@@ -777,6 +802,11 @@ func (self *ProgramStandingApproval) CoversConnection(label string, method strin
 // Whether the outward scope covers a fetch from host, in punycode.
 func (self *ProgramStandingApproval) CoversFetchHost(host string) bool {
 	return slices.Contains(self.Scope.FetchHosts, host)
+}
+
+// Whether the person chose the outside git repository called name for the program's runs.
+func (self *ProgramStandingApproval) CoversGitRepository(name string) bool {
+	return slices.Contains(self.Scope.GitRepositories, name)
 }
 
 // Whether the agents may use tool.
@@ -929,7 +959,7 @@ func (self *ProgramShareApproval) Lines() []string {
 func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures ApprovalComputeDisclosureLines) {
 	device := self.action.GetDeviceAction()
 	if device == nil {
-		self.withhold("the action holds no device action")
+		self.withhold(ApprovalNoteRequestMismatch, "the action holds no device action")
 		return
 	}
 	settings := DefaultProgramActionSettings()
@@ -940,14 +970,14 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	case kind == SidecarActionThreadsFinish:
 		plan, err := readThreadFinishAction(device)
 		if err != nil {
-			self.withhold("the Finish preview does not match its action")
+			self.withhold(ApprovalNoteRequestMismatch, "the Finish preview does not match its action")
 			return
 		}
 		lines = plan.Lines()
 	case kind == SidecarActionProgramSchedule && device.GetTool() == ProgramScheduleTool:
 		approval, err := ParseProgramStandingBody(device.GetBody(), settings)
 		if err != nil {
-			self.withhold("its body is not a standing approval this device reads")
+			self.withhold(ApprovalNoteRequestUnread, "its body is not a standing approval this device reads")
 			return
 		}
 		self.programStanding = approval
@@ -957,7 +987,7 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	case kind == SidecarActionProgramShare && device.GetTool() == ProgramShareTool:
 		share, err := ParseProgramShareBody(device.GetBody(), settings)
 		if err != nil {
-			self.withhold("its body is not a share this device reads")
+			self.withhold(ApprovalNoteRequestUnread, "its body is not a share this device reads")
 			return
 		}
 		self.programShare = share
@@ -967,13 +997,18 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	default:
 		return
 	}
+	if slices.Contains(lines, ProgramPlanScheduleWarning) {
+		self.expose(approvalNoteSaying(ApprovalNoteRunsUnwatched, ProgramPlanScheduleWarning))
+	}
 	if !slices.Equal(device.GetLines(), lines) {
-		self.withhold("its lines differ from what its body holds")
+		self.withhold(ApprovalNoteRequestMismatch, "its lines differ from what its body holds")
 	}
 	for _, domain := range slices.Sorted(maps.Keys(domains)) {
 		// every label is lowercase punycode already (the body's check); an internationalized one is named here
 		if strings.HasPrefix(domain, "xn--") || strings.Contains(domain, ".xn--") {
-			self.flag("%s %s is an internationalized name, shown in punycode", domains[domain], domain)
+			self.compute.Flags = approvalNotesWith(self.compute.Flags, approvalNoteSaying(ApprovalNoteHostInternational,
+				fmt.Sprintf("%s %s is an internationalized name, shown in punycode", domains[domain], domain),
+				approvalContent(ApprovalFieldHost, domain)))
 		}
 	}
 }
@@ -988,22 +1023,23 @@ func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramSt
 		}
 		if prior, ok := seen[id]; ok {
 			if version != prior {
-				self.withhold("conflicting disclosure versions on a standing approval")
+				self.withhold(ApprovalNoteRequestMismatch, "conflicting disclosure versions on a standing approval")
 			}
 			return
 		}
 		seen[id] = version
 		if disclosures == nil {
-			self.withhold("the disclosures this approval acknowledges do not render on this device")
+			self.withhold(ApprovalNoteDisclosureMissing, "the disclosures this approval acknowledges do not render on this device")
 			return
 		}
 		line, err := disclosures.ApprovalDisclosureLine(id)
 		if err != nil || line == "" {
-			self.withhold("disclosure %s, which this approval acknowledges, does not render on this device", self.text("disclosure", id))
+			self.withhold(ApprovalNoteDisclosureMissing, "disclosure %s, which this approval acknowledges, does not render on this device", self.text("disclosure", id))
 			return
 		}
 		name := fmt.Sprintf("disclosure[%d]", len(seen)-1)
-		self.field(name, fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line)))
+		shown := fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line))
+		self.fieldSaying("", name, shown, approvalContent("", shown))
 	}
 	for _, agent := range approval.Agents {
 		render(agent.DisclosureId, agent.DisclosureVersion)

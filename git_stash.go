@@ -146,8 +146,9 @@ func (self *GitRepository) stashLabel(ctx context.Context, tip EvsGitOid) (strin
 
 // Stashes the index and the worktree's tracked changes: see the file header's shape and push rows.
 func (self *GitRepository) StashPush(ctx context.Context, committer *GitCommitter) (*GitStashResult, error) {
-	if committer == nil || committer.ClientId == (Id{}) {
-		return nil, ErrGitCommitNoCommitter
+	committer, err := self.committerOf(committer)
+	if err != nil {
+		return nil, err
 	}
 	tip, err := self.refs.ResolveHead()
 	if err != nil {
