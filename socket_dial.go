@@ -217,6 +217,8 @@ type socketAttempt struct {
 	kind       socketAttemptKind
 	conn       *SocketConn
 	retryAfter time.Duration
+	// why a ticket came to nothing, for the log (SocketCodeError.Cause)
+	cause error
 }
 
 // The Dial's target for address: see the file header's resolution. allowShare lets share/ through, for `ur share get`.
@@ -449,19 +451,19 @@ func (self *socketDialer) attemptStore(ctx context.Context, target *socketDialTa
 	identity, err := self.opener.verify(attemptCtx, listenerClientId)
 	if err != nil {
 		if attemptCtx.Err() != nil && ctx.Err() == nil {
-			return &socketAttempt{kind: socketAttemptTimeout}
+			return &socketAttempt{kind: socketAttemptTimeout, cause: err}
 		}
-		return &socketAttempt{kind: socketAttemptRefused}
+		return &socketAttempt{kind: socketAttemptRefused, cause: err}
 	}
 	// the holder the dial names, and its claim to the store the dial expects
 	if identity.SidecarId != holder.SidecarId {
-		return &socketAttempt{kind: socketAttemptRefused}
+		return &socketAttempt{kind: socketAttemptRefused, cause: errors.New("the ticket names another device than the holder")}
 	}
 	if err := checkSocketClaim(findTicket.Claim, identity, target, ticket, SocketStoreProtocol); err != nil {
-		return &socketAttempt{kind: socketAttemptRefused}
+		return &socketAttempt{kind: socketAttemptRefused, cause: err}
 	}
 	if err := checkSocketStoreClaim(findTicket.Claim, holder); err != nil {
-		return &socketAttempt{kind: socketAttemptRefused}
+		return &socketAttempt{kind: socketAttemptRefused, cause: err}
 	}
 	// no listen grant: evs/store takes none on any tier (D-SOCK-17); the StoreOpen header rides the OPEN (§9.9). A
 	// holder that restarted lost the stream, whose requests and hints the link sends again on a new one
@@ -565,7 +567,7 @@ func (self *socketDialer) openAttempt(ctx context.Context, attemptCtx context.Co
 	if errors.As(err, &rejectErr) {
 		switch SocketRejectCode(uint32(rejectErr.Code)) {
 		case protocol.StreamRejectCode_SR_RETRY:
-			return &socketAttempt{kind: socketAttemptRefused}
+			return &socketAttempt{kind: socketAttemptRefused, cause: err}
 		case protocol.StreamRejectCode_SR_BUSY:
 			return &socketAttempt{kind: socketAttemptBusy, retryAfter: rejectErr.RetryAfter}
 		case protocol.StreamRejectCode_SR_DENIED:
@@ -573,13 +575,13 @@ func (self *socketDialer) openAttempt(ctx context.Context, attemptCtx context.Co
 		case protocol.StreamRejectCode_SR_QUOTA:
 			return &socketAttempt{kind: socketAttemptQuota, retryAfter: rejectErr.RetryAfter}
 		}
-		return &socketAttempt{kind: socketAttemptInvalid}
+		return &socketAttempt{kind: socketAttemptInvalid, cause: err}
 	}
 	if timedOut() {
-		return &socketAttempt{kind: socketAttemptTimeout}
+		return &socketAttempt{kind: socketAttemptTimeout, cause: err}
 	}
 	// the open failed below the listener: its dispatcher's error, which the next ticket may not share
-	return &socketAttempt{kind: socketAttemptRefused}
+	return &socketAttempt{kind: socketAttemptRefused, cause: err}
 }
 
 // The busy backoff before Find number findIndex, the first being 0, after busyCount busy Finds: DialBusyBackoff
@@ -703,7 +705,7 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 					return nil, &SocketCodeError{Err: ErrSocketOffline}
 				}
 				reason = SocketFailedReasonTimeout
-				note(&SocketCodeError{Err: ErrSocketNoListener})
+				note(&SocketCodeError{Err: ErrSocketNoListener, Cause: attempt.cause})
 			case socketAttemptBusy:
 				busyThisFind = true
 				busyRetryAfter = max(busyRetryAfter, attempt.retryAfter)
@@ -714,13 +716,13 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 					return nil, &SocketCodeError{Err: ErrSocketUnavailable}
 				}
 			case socketAttemptInvalid:
-				note(&SocketCodeError{Err: ErrSocketNoListener})
+				note(&SocketCodeError{Err: ErrSocketNoListener, Cause: attempt.cause})
 				if !refetched {
 					refetched = true
 					refetch = true
 				}
 			default:
-				note(&SocketCodeError{Err: ErrSocketNoListener})
+				note(&SocketCodeError{Err: ErrSocketNoListener, Cause: attempt.cause})
 			}
 			failedTickets = append(failedTickets, &SocketFailedTicket{Ticket: findTicket.Ticket, Reason: reason})
 			if refetch {
