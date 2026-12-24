@@ -330,8 +330,8 @@ func harnessApprovalMoved(before *ApprovalStatus, after *ApprovalStatus) bool {
 		before.UsedCount != after.UsedCount || before.Uses != after.Uses
 }
 
-// Emits approval_pending for the request: its kind and canonical text as an approver's device renders it, and the
-// evidence wanted. A request the approvals cannot render shows its id alone.
+// Emits approval_pending for the request: its kind, its canonical text and its page as an approver's device renders them,
+// and the evidence wanted. A request the approvals cannot render shows its id alone.
 func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.emit == nil {
 		return
@@ -344,6 +344,7 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 				pending.Evidence = []string{"device", "presence"}
 			}
 			pending.Text = render.Text()
+			pending.Page = render.Page()
 			pending.Tainted = render.Tainted
 		}
 	}

@@ -2,8 +2,7 @@
 
 // What an app's approval page draws of a request beside its text (owner decision 1161): every sentence of the render as
 // a note, by its id, so that the page says it in the person's language. The text alone, ApprovalRender.Text(), is
-// English and holds the same: the page keeps it closed under "Full text", and nothing a person should know stands only
-// there.
+// English and holds the same: an app draws it beside the page unless Worded says that the page holds all of it.
 //
 // A value nothing changes. Safe for concurrent use. On every leg but the ios_extension legs, as the render is.
 
@@ -29,6 +28,14 @@ type ApprovalPage struct {
 	Meanings []*ApprovalNote `json:"meanings,omitempty"`
 	// What the request holds, a line each (approval_lines.go).
 	Lines []*ApprovalLine `json:"lines,omitempty"`
+	// The page says all the text does, by id, as far as the core that made it knows: a kind whose fields have their forms.
+	// An app asks its own core's Worded, since it may have no words for an id yet.
+	Finished bool `json:"finished,omitempty"`
+	// The events stand on a calendar write's cards beside the page, not in Lines.
+	Cards bool `json:"cards,omitempty"`
+	// The request is a template, for up to so many acts; 0 for a template of version 1, which names no number.
+	Template bool   `json:"template,omitempty"`
+	Uses     uint32 `json:"uses,omitempty"`
 }
 
 // The page of a render. Two of its sentences that say the same in an app, with one id about one line and one value,
@@ -38,7 +45,17 @@ func (self *ApprovalRender) Page() *ApprovalPage {
 	if self.Compute != nil {
 		warnings = slices.Concat(self.Compute.Exposures, self.Compute.Flags, warnings)
 	}
-	return &ApprovalPage{Subject: self.subject(), Reasons: approvalPageNotes(self.reasons()), Warnings: approvalPageNotes(warnings), Meanings: self.Meanings, Lines: self.pageLines()}
+	return &ApprovalPage{
+		Subject:  self.subject(),
+		Reasons:  approvalPageNotes(self.reasons()),
+		Warnings: approvalPageNotes(warnings),
+		Meanings: self.Meanings,
+		Lines:    self.pageLines(),
+		Finished: self.finished(),
+		Cards:    self.Kind == SidecarActionCalendarWrite,
+		Template: self.Template,
+		Uses:     self.Uses,
+	}
 }
 
 // The lines that say what a kind's request is about, by their names, the first the request has.
