@@ -14,6 +14,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // An erasure whose DROP was not sent is carried on by the client's loop, and by none once this device may erase there no
@@ -101,6 +105,120 @@ func TestEvsFileEraseIsCarriedOnByTheLoopAndHeldWithoutRights(t *testing.T) {
 				t.Fatalf("a record's file is named by its erasure: %s", entry.Name)
 			}
 		}
+	}
+}
+
+// A held erasure whose DROP was never sent ends once another device's erasure of the path dropped its versions with the
+// file written since, though the path is written once more by then.
+func TestEvsFileEraseHeldEndsOnceItsVersionsAreDropped(t *testing.T) {
+	writer, _, capture := newEvsTestFileEraser(t)
+	client, path := writer.test.client, "secret.txt"
+	journal := client.fileEraseJournal()
+	after := evsTestAfterPushOf(writer)
+	write := func(content string) {
+		t.Helper()
+		if _, err := writer.write(t, path, []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the one record there is after a pass over them all, nil for none
+	pass := func() *evsFileEraseRecord {
+		t.Helper()
+		journal.due(t)
+		if next, err := client.ResumeFileErasures(context.Background()); err != nil || !next.IsZero() {
+			t.Fatalf("due %s, %v", next, err)
+		}
+		records, err := journal.records()
+		if err != nil || 1 < len(records) {
+			t.Fatalf("%d records: %v", len(records), err)
+		}
+		if len(records) == 0 {
+			return nil
+		}
+		return records[0]
+	}
+	write("one")
+	if _, err := evsTestEraseFile(t, writer, path, func() { after.set(nil, evsTestIsDryRun) }); !errors.Is(err, ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose dry run is not sent: %v", err)
+	}
+	after.set(nil, nil)
+	write("two")
+	held := pass()
+	if held == nil || !held.held {
+		t.Fatalf("a file written since: %+v", held)
+	}
+
+	// the other device knows nothing of this one's record
+	journal.forget(held)
+	if _, err := evsTestEraseFile(t, writer, path, func() {}); err != nil || len(capture.drops(t)) != 1 {
+		t.Fatalf("the other device's erasure: %v, %d drops", err, len(capture.drops(t)))
+	}
+	if err := journal.write(held); err != nil {
+		t.Fatal(err)
+	}
+	evsTestServeDropped(t, writer, path, capture.drops(t)[0])
+	write("three")
+	if left := pass(); left != nil {
+		t.Fatalf("after the other device's erasure: %+v", left)
+	}
+	if dropped := capture.drops(t); len(dropped) != 1 {
+		t.Fatalf("%d drops", len(dropped))
+	}
+}
+
+// A removed file whose history waits for its drop opens for everybody until then, and any repo admin may cancel the drop,
+// so erasing the file is no act done already: it drops the versions now.
+func TestEvsFileEraseDropsNowWhatWaitsForItsDrop(t *testing.T) {
+	writer, _, capture := newEvsTestFileEraser(t)
+	path := "secret.txt"
+	for _, content := range [][]byte{[]byte("one"), nil} {
+		if _, err := writer.write(t, path, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	preview, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.repo.DropHistory(context.Background(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: path}); err != nil {
+		t.Fatal(err)
+	}
+	evsTestServeDropped(t, writer, path, capture.drops(t)[0])
+	history, err := writer.repo.History(context.Background(), &EvsReadArgs{Path: path, Fresh: true})
+	if err != nil || len(history.Versions) != 2 || history.Versions[1].State != EvsVersionStateDropPending {
+		t.Fatalf("a history that waits for its drop: %+v, %v", history, err)
+	}
+	if _, err := evsTestEraseFile(t, writer, path, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	drops := capture.drops(t)
+	if len(drops) != 2 || drops[1].Drop.History.GetNotBeforeMs() != drops[1].Statement.Push.GetTimeMs() {
+		t.Fatalf("%d drops, the last not at once", len(drops))
+	}
+}
+
+// Has the stand-in serve the versions of path that the DROP it took last names as evs does: dropped, or waiting for it.
+func evsTestServeDropped(t *testing.T, writer *evsTestWriter, path string, dropped *evsTestPostedDrop) {
+	t.Helper()
+	dropVersion, _ := writer.world.head()
+	tokens := writer.world.tokens(path)
+	history := dropped.Drop.History
+	writer.world.stateLock.Lock()
+	defer writer.world.stateLock.Unlock()
+	writer.world.mutatePath = func(reply *protocol.EvsReadPathReply) {
+		replyPath, err := ParseEvsChangedTokenPath(reply.GetTokenPath())
+		if err != nil || !replyPath.Equal(tokens) || reply.GetVersion() == nil {
+			return
+		}
+		entry := &protocol.EvsEntryVersion{}
+		if proto.Unmarshal(reply.GetVersion().GetEntryVersion(), entry) != nil || history.GetPaths()[0].GetThroughVersion() < entry.GetVersion() {
+			return
+		}
+		reply.State, reply.DropId, reply.DropVersion = protocol.EvsReadPathState_EVS_READ_PATH_DROPPED, history.GetDropId(), dropVersion
+		if dropped.Statement.Push.GetTimeMs() < history.GetNotBeforeMs() {
+			reply.State, reply.DropVersion, reply.NotBeforeMs = protocol.EvsReadPathState_EVS_READ_PATH_DROP_PENDING, 0, history.GetNotBeforeMs()
+		}
+		reply.DropStatement, reply.DropBody = dropped.Statement.Bytes, dropped.Drop.Body
 	}
 }
 
