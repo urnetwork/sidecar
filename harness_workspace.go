@@ -147,9 +147,20 @@ func (self *harnessWorkspace) Remove() error {
 	return self.closeWorkspace(true)
 }
 
-// Closes the workspace and marks its folder as one whose work couldn't be saved, so no sweep takes it.
-func (self *harnessWorkspace) keep() error {
-	return errors.Join(self.lock.keep(), self.closeWorkspace(false))
+// Says in the folder's lock file whose it is, for a stop that leaves the folder without its run. session is what is known
+// as it starts, so it counts as having read anything.
+func (self *harnessWorkspace) leftBy(session *harnessFolderSession) error {
+	if self.lock == nil {
+		return nil
+	}
+	self.lock.mark.Session = session
+	return self.lock.write()
+}
+
+// Closes the workspace and marks its folder as one whose work couldn't be saved, so no sweep takes it. session is the
+// one that leaves it, nil to say what the folder's lock file says already.
+func (self *harnessWorkspace) keep(session *harnessFolderSession) error {
+	return errors.Join(self.lock.keep(session, self.clock.Now().UnixMilli()), self.closeWorkspace(false))
 }
 
 // Release the directory handle even when saving unsent work failed and its files must stay.

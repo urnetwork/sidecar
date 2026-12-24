@@ -41,6 +41,7 @@ type harnessFolderSweep struct {
 	erasedOnly bool
 	// The folders that open runs name, or why not all can be told.
 	named func() (map[string]bool, error)
+	nowMs int64
 	// Whether what is in a folder made at since isn't saved, so that it is kept.
 	unsaved func(ctx context.Context, hostPath string, since int64) bool
 }
@@ -134,16 +135,37 @@ func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name 
 			if ctx.Err() != nil {
 				return false, lock.release()
 			}
-			return false, errors.Join(lock.keep(), lock.release())
+			return false, errors.Join(lock.keep(nil, self.nowMs), lock.release())
 		}
 		if err := lock.goes(); err != nil {
 			return false, errors.Join(err, lock.release())
 		}
 	}
+	return removeHarnessFolder(parent, name, lock)
+}
+
+// Removes a folder whose lock file says that it goes, and that file, its lock held: whether the folder went.
+func removeHarnessFolder(parent *os.Root, name string, lock *harnessFolderLock) (bool, error) {
 	if err := parent.RemoveAll(name); err != nil {
 		return false, errors.Join(err, lock.release())
 	}
 	return true, lock.remove()
+}
+
+// Whether a folder of that name and mark is one that stays for the person to say about: kept, ours to show, and no open
+// run's, which has taken it back or will.
+func (self *harnessFolderSweep) keeps(name string, mark *harnessFolderMark) bool {
+	if !mark.Kept {
+		return false
+	}
+	switch self.fate(mark) {
+	case harnessFolderOver:
+		return true
+	case harnessFolderMayBeOpen:
+		open, err := self.named()
+		return err == nil && !open[name]
+	}
+	return false
 }
 
 // Removes what no open run needs of the workspaces an earlier process left, and the outside repositories' stores that
@@ -154,24 +176,42 @@ func (self *Harness) sweepWorkspaces(ctx context.Context) {
 
 // See sweepWorkspaces; with erasedOnly it finishes with what the person had erased here, and looks at nothing else.
 func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
-	registry, ok := self.openRuns.(harnessWorkspaceRegistry)
-	if !ok || self.owners == nil || self.profile() != HarnessProfileLocal || harnessLegHosted() && self.appHost() == nil {
+	sweep := self.folderSweep(erasedOnly)
+	if sweep == nil {
 		return
 	}
-	owners := self.owners()
-	if owners == nil {
-		return
-	}
-	sweep := &harnessFolderSweep{parent: self.workspaceArgs().parent(), owners: owners, left: self.leftNetwork(), erasedOnly: erasedOnly,
-		named: registry.workspaceNames, unsaved: self.workspaceUnsaved}
 	count, err := sweep.run(ctx)
 	if err != nil && ctx.Err() == nil {
 		// a path may be in the error, so it is not said (I-13)
 		self.log.Warningf("[harness]a leftover workspace was not removed; it is tried again at the next start")
 	}
-	if leaver, ok := self.network.(harnessGitStoreLeaver); ok && 0 < count {
+	if 0 < count {
+		self.foldersRemoved(ctx)
+	}
+	if !erasedOnly {
+		self.kept.wake(self)
+	}
+}
+
+// The outside repositories' stores that stood for removed folders alone go too.
+func (self *Harness) foldersRemoved(ctx context.Context) {
+	if leaver, ok := self.network.(harnessGitStoreLeaver); ok {
 		leaver.leaveGitHostStores(ctx)
 	}
+}
+
+// What this device's workspaces are told apart by, nil where it has none or an app hasn't said where they are.
+func (self *Harness) folderSweep(erasedOnly bool) *harnessFolderSweep {
+	registry, ok := self.openRuns.(harnessWorkspaceRegistry)
+	if !ok || self.owners == nil || self.profile() != HarnessProfileLocal || harnessLegHosted() && self.appHost() == nil {
+		return nil
+	}
+	owners := self.owners()
+	if owners == nil {
+		return nil
+	}
+	return &harnessFolderSweep{parent: self.workspaceArgs().parent(), owners: owners, left: self.leftNetwork(), erasedOnly: erasedOnly,
+		named: registry.workspaceNames, unsaved: self.workspaceUnsaved, nowMs: self.clock.Now().UnixMilli()}
 }
 
 // Whether the person had the network of a workspace erased from this device, so that it goes with what isn't saved.

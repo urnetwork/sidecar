@@ -533,6 +533,8 @@ type Harness struct {
 	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
+	// what stays of sessions whose work isn't saved (harness_kept.go)
+	kept harnessKept
 	// closed when the app first sets its host
 	hostSet  chan struct{}
 	hostOnce sync.Once
@@ -874,6 +876,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.kept.close()
 	if self.leftNetwork() {
 		self.sweepWorkspaces(context.Background())
 	}

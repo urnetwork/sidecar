@@ -634,6 +634,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	if start.parent == nil || workspaceRef != start.parent.workspaceRef {
 		workspaceRef.finish = agent.closeThreadWorkspace
+		agent.nameWorkspace()
 	}
 	if err := self.publishClaimedAgent(ctx, agent, continuation); err != nil {
 		workspaceRef.release()
