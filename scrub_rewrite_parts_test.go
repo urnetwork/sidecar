@@ -75,16 +75,18 @@ func (self *testShareDevice) done() bool {
 	return !view.HistoryRewritePending
 }
 
-// The pieces the vault holds, in the order written, as a reader of its own shows them with every body fetched.
-func (self *testRecordWorld) pieces() []*sidecar.RecordReadEntry {
+// The pieces the vault holds, in the order written, as another process of this device reads them, with every body fetched.
+func (self *testShareDevice) pieces() []*sidecar.RecordReadEntry {
 	self.t.Helper()
-	reader := self.newReader(nil, nil)
-	reader.sync(self.t, self)
-	if _, err := reader.reader.FetchBodies(self.t.Context(), self.vaultId, nil); err != nil {
+	reader := self.cold().Reader()
+	if err := reader.Sync(self.t.Context(), self.world.vaultId); err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := reader.FetchBodies(self.t.Context(), self.world.vaultId, nil); err != nil {
 		self.t.Fatal(err)
 	}
 	pieces := []*sidecar.RecordReadEntry{}
-	for _, entry := range reader.reader.Entries(self.vaultId) {
+	for _, entry := range reader.Entries(self.world.vaultId) {
 		if entry.Kind() == sidecar.RecordKindSessionBlob {
 			pieces = append(pieces, entry)
 		}
@@ -115,7 +117,7 @@ func TestRedactionRewriteStoppedBetweenPieces(t *testing.T) {
 		if err := session.record.Flush(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if pieces := world.pieces(); len(pieces) != 2 {
+		if pieces := laptop.pieces(); len(pieces) != 2 {
 			t.Fatalf("the part has %d pieces, not 2", len(pieces))
 		}
 		replacements := 0
@@ -138,7 +140,7 @@ func TestRedactionRewriteStoppedBetweenPieces(t *testing.T) {
 			t.Fatalf("restart %t: no pass stopped between the pieces", restart)
 		}
 		shown := []byte{}
-		for index, entry := range world.pieces() {
+		for index, entry := range laptop.pieces() {
 			if entry.State != sidecar.RecordEntryLive {
 				t.Fatalf("restart %t: piece %d reads %s with one of the two replaced", restart, index, entry.State)
 			}
@@ -225,7 +227,7 @@ func TestRedactionRewriteOfAPartWithADroppedPiece(t *testing.T) {
 	if err := session.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if pieces := world.pieces(); len(pieces) != 2 || pieces[0].State != sidecar.RecordEntryDropped || pieces[1].State != sidecar.RecordEntryLive {
+	if pieces := laptop.pieces(); len(pieces) != 2 || pieces[0].State != sidecar.RecordEntryDropped || pieces[1].State != sidecar.RecordEntryLive {
 		t.Fatalf("the vault holds %d pieces, not one dropped and one live", len(pieces))
 	}
 	laptop.redact(asks)
@@ -244,7 +246,7 @@ func TestRedactionRewriteOfAPartWithADroppedPiece(t *testing.T) {
 			t.Fatalf("a %s of the vault still shows a redacted value", entry.Kind())
 		}
 	}
-	alone := world.pieces()[1]
+	alone := laptop.pieces()[1]
 	piece := testSharePiece(t, alone)
 	if sum := sha256.Sum256(piece.GetContent()); alone.State != sidecar.RecordEntryRedacted || !bytes.Equal(piece.GetPartSha256(), sum[:]) ||
 		piece.GetIndex() != 0 || piece.GetCount() != 1 || !strings.HasPrefix(string(piece.GetContent()), large[pieceByteCount:pieceByteCount+1000]) {
@@ -285,7 +287,7 @@ func TestRedactionRewriteWaitsForAPieceThatMayCome(t *testing.T) {
 		if err := laptop.attempt(4); !errors.Is(err, sidecar.ErrRedactionHistoryLeft) || laptop.done() {
 			t.Fatalf("a part whose next piece may come is done: %v", err)
 		}
-		if piece := world.pieces()[0]; piece.State != sidecar.RecordEntryLive {
+		if piece := laptop.pieces()[0]; piece.State != sidecar.RecordEntryLive {
 			t.Fatalf("the first piece reads %s before the next may have come", piece.State)
 		}
 		if comes {
@@ -297,7 +299,7 @@ func TestRedactionRewriteWaitsForAPieceThatMayCome(t *testing.T) {
 			t.Fatalf("the next piece comes, %t: the redaction ends as %+v: %v", comes, laptop.progress(), err)
 		}
 		world.requireGone(value, laptop)
-		pieces, whole := world.pieces(), []byte{}
+		pieces, whole := laptop.pieces(), []byte{}
 		for index, entry := range pieces {
 			piece := testSharePiece(t, entry)
 			if entry.State != sidecar.RecordEntryRedacted || int(piece.GetIndex()) != index || int(piece.GetCount()) != len(pieces) {
