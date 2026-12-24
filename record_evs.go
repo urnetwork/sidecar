@@ -39,7 +39,9 @@
 //	read      a stream's statements walked and verified from its first; each push's payload read for its changes and
 //	          new slots, each entry file rebuilt and checked against its sealed fields, and its path found from its
 //	          tokens (below); the push's slot object is the one new slot that no entry's chain names. A version that
-//	          creates no entry file, a BASE's, is left out, and so is an entry file a later BASE removed. Each entry
+//	          creates no entry file, a BASE's, is left out, and so is an entry file a later BASE removed, where that
+//	          BASE counts by an ERASE's rule (evs_erase_judged.go): a removed device's key signs one at an old pin
+//	          still, so an entry that one removed is read like any other while its key stands. Each entry
 //	          is the blob its rebuild made, the read's files sharing one budget, handed on unread for its reader to
 //	          close (record_seam.go's file header; owner decision 815)
 //	writer    on cold direct recovery, walk the same signed history a page at a time and spill statements and checked
@@ -1226,7 +1228,7 @@ type recordStreamBodyRead struct {
 }
 
 // The sealed body at path that version of the writer's stream created, a blob its caller closes: see the file header's
-// bodies row. NOT_FOUND for a version that created no such file, and for one a BASE removed since.
+// bodies row. NOT_FOUND for a version that created no such file, and for one a BASE that counts removed since.
 func (self *RecordEvsStreams) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) (*Blob, error) {
 	if _, ok := RecordBodyPathCounter(path); !ok || version == 0 {
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
@@ -1301,7 +1303,7 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 	} else {
 		replay = self.streamReplayOf(streamKey, refId, head.Statements)
 	}
-	// the token paths a BASE removed, which a later read of their files finds gone
+	// the token paths a BASE that counts removed, which a later read of their files finds gone
 	removed := map[string]bool{}
 	// the payloads of the versions this read answers
 	payloads := map[uint64]*EvsCheckedPayload{}
@@ -1319,7 +1321,13 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 		if err != nil {
 			return nil, recordEvsRefusal(err)
 		}
+		counts := false
 		if base {
+			if counts, err = repo.baseJudged(refId, statement); err != nil {
+				return nil, recordEvsRefusal(err)
+			}
+		}
+		if counts {
 			for _, change := range payload.Changes {
 				if !change.WritesEntry() {
 					removed[string(change.TokenPath.Bytes())] = true

@@ -527,7 +527,9 @@ verify      per entry, in stream order, on every reader:
             not hidden, since that could start what it stopped. No device goes on from an unchecked ERASE: no late
             pass, no take-over, no BASE, no refused deposit, no merge, no index mask, no ERASE sent again on a
             restored store. What a person then erases here is this device's own ERASE. An erasure entry of a
-            compromised writer hides in the same way. An entry whose key is gone reads erased whoever took it
+            compromised writer hides in the same way. An entry whose key is gone reads erased whoever took it.
+            A BASE counts by the same rule, though never by an earlier judgement: one that doesn't destroyed no key,
+            so a reader goes on reading the entry files it removed while their keys stand
   expired   a gap, or a chain whose first readable entry is past seq 1, raises nothing once committed BASEs account for
             it (§11.8): where n equals seq, they removed those seqs' own paths; in an ingested stream, where paths do
             not map to seqs, they removed at least as many of the log's paths as the gap holds; any other gap stands;

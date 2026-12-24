@@ -182,3 +182,62 @@ func TestRecordEraseOfARemovedDeviceIsNotCarriedOn(t *testing.T) {
 		t.Errorf("%d of the two keys the phone's ERASE left still stand", keyCount)
 	}
 }
+
+// A BASE takes entry files out of a stream for good where they have expired. The phone's takes two whose keys stand, and
+// is then no more to be told from one signed in time: a device that reads the vault for the first time finds them all
+// the same. The laptop's own, an admin still, takes its file.
+func TestRecordBaseOfARemovedDeviceTakesNothingFromAReader(t *testing.T) {
+	ctx := t.Context()
+	for _, c := range []struct {
+		name  string
+		phone bool
+		seqs  []uint64
+		reads int
+	}{
+		{name: "the removed phone's", phone: true, seqs: []uint64{1, 3}, reads: 3},
+		{name: "the laptop's", seqs: []uint64{3}, reads: 2},
+	} {
+		world := newTestEraseUncheckedWorld(t)
+		laptop := world.open(world.ownerId)
+		for _, text := range []string{"first", "second", "third"} {
+			testRecordAppend(t, laptop, testRecordNote(nil, text))
+		}
+		if err := laptop.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		signerId := world.ownerId
+		if c.phone {
+			signerId = world.phoneId
+		}
+		paths := []string{}
+		for _, n := range c.seqs {
+			path, err := sidecar.RecordStreamPath(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths = append(paths, path)
+		}
+		client := world.newClient(signerId, sidecartest.NewFakeStore().Root())
+		if _, err := client.Repo(world.repoId).Base(ctx, &sidecar.EvsBaseArgs{RefName: sidecar.RecordStreamRefName(world.ownerId), Paths: paths}); err != nil {
+			t.Fatalf("%s BASE: %v", c.name, err)
+		}
+		world.remove(world.phoneId)
+		world.admit(world.ownerId)
+		world.authLog.Retain(world.Pin().GetVersion())
+
+		fresh := world.open(world.ownerId)
+		if err := fresh.Reader().Sync(ctx, world.repoId); err != nil {
+			t.Fatalf("%s BASE: %v", c.name, err)
+		}
+		entries := fresh.Reader().Entries(world.repoId)
+		live := 0
+		for _, entry := range entries {
+			if entry.State == sidecar.RecordEntryLive {
+				live += 1
+			}
+		}
+		if live != c.reads {
+			t.Errorf("%s BASE leaves %d of %d entries to read, not %d", c.name, live, len(entries), c.reads)
+		}
+	}
+}
