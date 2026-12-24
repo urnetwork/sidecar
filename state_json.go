@@ -96,8 +96,33 @@ type sidecarStateDocument struct {
 	RetainedNetworks []sidecarRetainedNetwork `json:"retained_networks,omitempty"`
 	// The networks whose files may be behind their logs or their documents' changes (state_document.go).
 	LoggedNetworkIds []Id `json:"logged_network_ids,omitempty"`
-	// The networks of deleted accounts this instance is erasing, none of them in NetworkRecords (identity_erase.go).
+	// The networks of deleted accounts, and those signed out of, that this instance is erasing, none of them in
+	// NetworkRecords (identity_erase.go).
 	ErasingNetworks []sidecarErasingNetwork `json:"erasing_networks,omitempty"`
+	// Stores of a network this instance is out of that don't go with its erase (identity_left_storage.go).
+	LeftStores []sidecarLeftStores `json:"left_stores,omitempty"`
+}
+
+// The stores of a network this instance signed out of: kept, or still going.
+type sidecarLeftStores struct {
+	NetworkId Id   `json:"network_id"`
+	Kept      bool `json:"kept,omitempty"`
+	// They are on a file system of the host's own, not under the instance's directory.
+	Elsewhere    bool  `json:"elsewhere,omitempty"`
+	LeftAtMillis int64 `json:"left_at_millis"`
+}
+
+// Where the document says what becomes of networkId's stores, -1 for nothing said.
+func (self *sidecarStateDocument) leftStoresIndex(networkId Id) int {
+	return slices.IndexFunc(self.LeftStores, func(left sidecarLeftStores) bool {
+		return left.NetworkId == networkId
+	})
+}
+
+func (self *sidecarStateDocument) dropLeftStores(networkId Id) {
+	self.LeftStores = slices.DeleteFunc(self.LeftStores, func(left sidecarLeftStores) bool {
+		return left.NetworkId == networkId
+	})
 }
 
 // A network being erased, and the device this instance was in it, which its record no longer says. An enrollment cut off
@@ -134,6 +159,7 @@ func (self *sidecarStateDocument) clone() *sidecarStateDocument {
 	clone.RetainedNetworks = slices.Clone(self.RetainedNetworks)
 	clone.LoggedNetworkIds = slices.Clone(self.LoggedNetworkIds)
 	clone.ErasingNetworks = slices.Clone(self.ErasingNetworks)
+	clone.LeftStores = slices.Clone(self.LeftStores)
 	return &clone
 }
 
@@ -214,6 +240,13 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 			return nil, errStateJsonFormat
 		}
 		erasingNetworkIds[erasing.NetworkId] = true
+	}
+	leftNetworkIds := map[Id]bool{}
+	for _, left := range document.LeftStores {
+		if left.NetworkId == (Id{}) || leftNetworkIds[left.NetworkId] {
+			return nil, errStateJsonFormat
+		}
+		leftNetworkIds[left.NetworkId] = true
 	}
 	retainedNetworkIds := map[Id]bool{}
 	for _, retained := range document.RetainedNetworks {

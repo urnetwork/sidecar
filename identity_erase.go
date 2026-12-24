@@ -1,8 +1,9 @@
 //go:build !ios_extension
 
 // The end of a network on this device once its account is deleted (owner decisions 1170, 1172): everything this instance
-// keeps of it, the store this device holds included, is erased for good. ur logout is another act: it leaves the store,
-// which the network's other devices may still read.
+// keeps of it, the store this device holds included, is erased for good. A sign-out (identity_logout.go; owner decision
+// 1187) ends its network here the same way from the mark on, once api has removed the client. It is another act: it takes
+// a store only where nobody else uses it, and leaves one that can't be read.
 //
 //	who      a person's confirmed act, never an agent and never the server's word alone. The app that deleted the account
 //	         erases once it has read the server's answer, with the network id that answer names. Another device learns of
@@ -33,10 +34,13 @@ import (
 // The network asked for is not the one this Sidecar holds. Nothing was erased.
 var ErrSidecarEraseOtherNetwork = errors.New("this device holds another network than the deleted one; nothing was erased")
 
-// A backend that can erase the directories a network has outside net/. One without it, as the memory backend and a
-// browser's, keeps none there.
+// A backend that can erase the directories a network has outside net/, its stores among them unless keepStores is set,
+// or the stores alone. One without it, as the memory backend and a browser's, keeps none there.
 type sidecarEraseBackend interface {
-	eraseNetworkDirectories(networkId Id) error
+	eraseNetworkDirectories(networkId Id, keepStores bool) error
+	eraseNetworkStores(networkId Id) error
+	// what the files of its stores take, those that can't be read left out
+	networkStoresByteCount(networkId Id) int64
 }
 
 // Erases everything this device keeps of its network, whose account is deleted: BeginNetworkErase, then
@@ -70,14 +74,41 @@ func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id,
 	if networkId != nil && *networkId != deletedNetworkId {
 		return ErrSidecarEraseOtherNetwork
 	}
+	if networkId == nil {
+		// storage an earlier sign-out left goes with the account too
+		storesElsewhere := self.storesElsewhere()
+		if err := self.instance.leaveStores(deletedNetworkId, false, storesElsewhere != nil); err != nil {
+			return err
+		}
+		if err := self.instance.markNetworkErase(deletedNetworkId, false); err != nil {
+			return err
+		}
+		if storesElsewhere != nil {
+			self.instance.resumeLeftStores(storesElsewhere)
+		}
+		return nil
+	}
+	return self.endNetwork(ctx, deletedNetworkId, false)
+}
+
+// Marks networkId, which this Sidecar is in, for erasing, and ends everything the Sidecar runs of it: what a deleted
+// account's erase and a sign-out have in common. Its stores go with it unless keepStores is set. Called with enrollLock
+// held. ErrSidecarErasePending once the mark stands and the wait for the network's end was cut short; any other error
+// comes before the mark.
+func (self *Sidecar) endNetwork(ctx context.Context, networkId Id, keepStores bool) error {
 	identity := self.Identity()
-	if err := self.instance.markNetworkErase(deletedNetworkId, networkId != nil); err != nil || networkId == nil {
+	// what doesn't go with the mark is said before it, since from the mark on the next start finishes and asks nobody
+	storesElsewhere := self.storesElsewhere()
+	if err := self.instance.leaveStores(networkId, keepStores, storesElsewhere != nil); err != nil {
+		return err
+	}
+	if err := self.instance.markNetworkErase(networkId, true); err != nil {
 		return err
 	}
 	// before a session ends, since one that ends with no such word keeps what isn't saved in its folder
-	if err := self.instance.eraseWorkspaces(deletedNetworkId); err != nil {
+	if err := self.instance.eraseWorkspaces(networkId); err != nil {
 		// FinishNetworkErase says it again, and the folders go at the next start
-		self.log.Warningf("[identity]the sessions' folders of a deleted account's network wait for the next start: %s", err)
+		self.log.Warningf("[identity]the sessions' folders of a network that ended here wait for the next start: %s", err)
 	}
 	func() {
 		self.stateLock.Lock()
@@ -93,9 +124,13 @@ func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id,
 	if !self.awaitRunLoop(ctx, self.wakes.Value()) || !self.endErasedSessions(ctx) {
 		return ErrSidecarErasePending
 	}
+	if storesElsewhere != nil {
+		// the store is closed now; one that doesn't go here goes as the next Sidecar starts
+		self.instance.resumeLeftStores(storesElsewhere)
+	}
 	event := sidecarQueuedEvent{
 		SidecarEvent: SidecarEvent{Kind: SidecarEventState, State: SidecarStateUnenrolled},
-		networkId:    &deletedNetworkId,
+		networkId:    &networkId,
 		loggedOut:    true,
 	}
 	if identity != nil {
@@ -104,7 +139,7 @@ func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id,
 		event.Generation = identity.Generation
 	}
 	self.enqueueEvent(event)
-	self.log.Infof("[identity]the network of a deleted account is being erased")
+	self.log.Infof("[identity]the network ended here and is being erased")
 	return nil
 }
 
@@ -158,7 +193,8 @@ func (self *SidecarInstance) markNetworkErase(networkId Id, held bool) error {
 	})
 }
 
-// Erases what this instance still holds of networkId, which BeginNetworkErase marked, and takes the mark back. Nothing
+// Erases what this instance still holds of networkId, which BeginNetworkErase or BeginLogout marked, and takes the mark
+// back. Nothing
 // to do for a network with no mark. ErrSidecarErasePending, wrapping what failed, while something is left.
 func (self *SidecarInstance) FinishNetworkErase(networkId Id) error {
 	self.operationLock.Lock()
@@ -197,7 +233,7 @@ func (self *SidecarInstance) eraseNetworkWithLock(networkId Id) error {
 		}
 	}
 	if backend, ok := self.backend.(sidecarEraseBackend); ok {
-		if err := backend.eraseNetworkDirectories(networkId); err != nil {
+		if err := backend.eraseNetworkDirectories(networkId, self.keepsStores(networkId)); err != nil {
 			return err
 		}
 	}
@@ -224,7 +260,7 @@ func (self *SidecarInstance) resumeNetworkErases() {
 	defer self.operationLock.Unlock()
 	for _, erasing := range slices.Clone(document.ErasingNetworks) {
 		if err := self.finishNetworkEraseWithLock(erasing.NetworkId); err != nil {
-			self.log.Warningf("[identity]a deleted account's network is not all erased yet: %s", err)
+			self.log.Warningf("[identity]a network that ended here is not all erased yet: %s", err)
 		}
 	}
 }
