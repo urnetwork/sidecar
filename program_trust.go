@@ -116,7 +116,7 @@ func (self *ProgramList) Trust(ctx context.Context, id Id, read *Id, confirmed b
 	program.Trusted = true
 	replaces := version.EntryId
 	if _, err := self.sources.Put(ctx, &ProgramPutArgs{
-		Program: program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true,
+		Program: program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram,
 	}); err != nil {
 		return nil, err
 	}

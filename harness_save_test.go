@@ -1,8 +1,8 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
-// What a browser saves that every agent follows takes the person's presence key once (owner decision 1179). The saves run
-// here through the public setters with a step handed over, which is all that sets a browser apart but the refusal of a save
-// without one; that is the platform's constant, and its rule is tested by itself.
+// What a browser saves that agents follow takes the person's presence key once (owner decisions 1179, 1183, 1185, 1186).
+// The saves run here through the public setters on a device that has somebody ask the person, which it treats as a browser:
+// what nobody declared is refused there.
 
 package sidecar
 
@@ -11,7 +11,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,21 +31,28 @@ type testHarnessSaver struct {
 	open func(ctx context.Context)
 	// what the key signs in place of what it was asked, nil for that
 	message []byte
-	// the saves asked for, by name
-	asked []HarnessSave
-	seen  [][]byte
+	// the person's answer in place of the key's, nil for that
+	answer SidecarPresenceCheck
+	// the saves asked for, by name, and the providers accepted with them
+	asked   []HarnessSave
+	accepts []string
+	seen    [][]byte
 }
 
-func (self *testHarnessSaver) args() *MemberHarnessConfigUpdateArgs {
-	return &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Presence: func(ctx context.Context, save HarnessSave) SidecarPresenceCheck {
+func (self *testHarnessSaver) on(core *Sidecar) {
+	core.SetHarnessSavePresence(func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck {
 		if self.key == nil {
 			return nil
 		}
 		return func(message []byte) (*bridge.WebAuthnEvidence, error) {
-			self.asked = append(self.asked, save)
+			self.asked = append(self.asked, step.Save)
+			self.accepts = append(self.accepts, step.Accepts)
 			self.seen = append(self.seen, message)
 			if self.open != nil {
 				self.open(ctx)
+			}
+			if self.answer != nil {
+				return self.answer(message)
 			}
 			if self.message != nil {
 				message = self.message
@@ -49,7 +60,7 @@ func (self *testHarnessSaver) args() *MemberHarnessConfigUpdateArgs {
 			digest := sha256.Sum256(message)
 			return &bridge.WebAuthnEvidence{KeyId: self.key.keyId, Signature: self.key.signDigest(self.t, digest[:])}, nil
 		}
-	}}
+	})
 }
 
 // A member device that writes its vault, and whose member holds a live presence key of it.
@@ -59,7 +70,9 @@ func newTestHarnessSaver(t *testing.T, config string) (*testSafetyApprovalWorld,
 	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
 	world.config.registerPresenceKey(world.config.owner, key)
 	server.know(harnessMemoryPath)
-	return world, server, &testHarnessSaver{t: t, key: key}
+	saver := &testHarnessSaver{t: t, key: key}
+	saver.on(world.core)
+	return world, server, saver
 }
 
 // The stored preferences as another reader of the vault has them.
@@ -110,7 +123,7 @@ func TestHarnessSaveTakesPresenceOnceWhereAgentsGetMore(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			world, server, saver := newTestHarnessSaver(t, config)
-			if err := current.save(world.core, saver.args(), world.vault.repoId); err != nil {
+			if err := current.save(world.core, testMemberConfigConfirmed, world.vault.repoId); err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(saver.asked, current.asked) || len(server.postedStatements) != current.pushes {
@@ -118,6 +131,7 @@ func TestHarnessSaveTakesPresenceOnceWhereAgentsGetMore(t *testing.T) {
 			}
 			// an app's own confirmation stands before the save, so none is asked there
 			world, server, _ = newTestHarnessSaver(t, config)
+			world.core.SetHarnessSavePresence(nil)
 			if err := current.save(world.core, testMemberConfigConfirmed, world.vault.repoId); err != nil || len(server.postedStatements) != current.pushes {
 				t.Fatalf("an app's save: %v, %d pushes", err, len(server.postedStatements))
 			}
@@ -144,12 +158,12 @@ func TestHarnessSavePresenceNamesItsContent(t *testing.T) {
 	}
 
 	world, server, saver := newTestHarnessSaver(t, `{"version":1}`)
-	if err := world.core.SetHarnessInstructions(t.Context(), saver.args(), world.vault.repoId, "", "first"); err != nil {
+	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "", "first"); err != nil {
 		t.Fatal(err)
 	}
 	// the approval of the save before does not confirm this one
 	saver.message = saver.seen[0]
-	err := world.core.SetHarnessInstructions(t.Context(), saver.args(), world.vault.repoId, "first", "second")
+	err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "first", "second")
 	if !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 1 || world.harnessPreferences(t).Text != "first" {
 		t.Fatalf("an earlier approval saved another text: %v", err)
 	}
@@ -169,13 +183,14 @@ func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 			world, core, _ := newTestHarnessInstructionsUnconsented(t, capabilities)
 			head, _ := world.vault.head()
 			saver := &testHarnessSaver{t: t, key: key}
+			saver.on(core)
 			for save, err := range map[HarnessSave]error{
-				HarnessSaveInstructions: core.SetHarnessInstructions(t.Context(), saver.args(), world.vault.repoId, "Owner's standing instructions.", "mine"),
-				HarnessSaveParallel: core.SetHarnessParallelDefaults(t.Context(), saver.args(), world.vault.repoId,
+				HarnessSaveInstructions: core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "Owner's standing instructions.", "mine"),
+				HarnessSaveParallel: core.SetHarnessParallelDefaults(t.Context(), testMemberConfigConfirmed, world.vault.repoId,
 					HarnessParallelDefaults{Hedge: HarnessHedgeAuto, WhenBusy: HarnessWhenBusyAuto}, HarnessParallelDefaults{Hedge: HarnessHedgeOn, WhenBusy: HarnessWhenBusyAuto}),
 				HarnessSaveMemoryOn: func() error {
 					on := false
-					_, err := core.EditHarnessMemory(t.Context(), saver.args(), &HarnessMemoryEdit{Vault: world.vault.repoId, Disable: &on})
+					_, err := core.EditHarnessMemory(t.Context(), testMemberConfigConfirmed, &HarnessMemoryEdit{Vault: world.vault.repoId, Disable: &on})
 					return err
 				}(),
 			} {
@@ -194,29 +209,20 @@ func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 func TestHarnessSaveWithoutItsPresence(t *testing.T) {
 	stranger := newTestPresenceKey(t, "somebody else's", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
 	refused := errors.New("the person closed the window")
-	for name, spoil := range map[string]func(*testHarnessSaver) *MemberHarnessConfigUpdateArgs{
-		"no key in this browser": func(saver *testHarnessSaver) *MemberHarnessConfigUpdateArgs {
-			saver.key = nil
-			return saver.args()
+	for name, spoil := range map[string]func(*testHarnessSaver){
+		"no key in this browser": func(saver *testHarnessSaver) { saver.key = nil },
+		"another key":            func(saver *testHarnessSaver) { saver.key = stranger },
+		"refused": func(saver *testHarnessSaver) {
+			saver.answer = func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, refused }
 		},
-		"another key": func(saver *testHarnessSaver) *MemberHarnessConfigUpdateArgs {
-			saver.key = stranger
-			return saver.args()
-		},
-		"refused": func(saver *testHarnessSaver) *MemberHarnessConfigUpdateArgs {
-			return &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Presence: func(context.Context, HarnessSave) SidecarPresenceCheck {
-				return func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, refused }
-			}}
-		},
-		"no answer": func(saver *testHarnessSaver) *MemberHarnessConfigUpdateArgs {
-			return &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Presence: func(context.Context, HarnessSave) SidecarPresenceCheck {
-				return func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, nil }
-			}}
+		"no answer": func(saver *testHarnessSaver) {
+			saver.answer = func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, nil }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
-			err := world.core.SetHarnessInstructions(t.Context(), spoil(saver), world.vault.repoId, "old", "new")
+			spoil(saver)
+			err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
 			if !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 0 || world.harnessPreferences(t).Text != "old" {
 				t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
 			}
@@ -255,7 +261,7 @@ func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 					<-ctx.Done()
 				}
 			}
-			err := world.core.SetHarnessInstructions(t.Context(), saver.args(), world.vault.repoId, "old", "new")
+			err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
 			if err == nil || len(saver.asked) != 1 {
 				t.Fatalf("asked %v: %v", saver.asked, err)
 			}
@@ -275,7 +281,7 @@ func TestHarnessSaveEndsWithItsCaller(t *testing.T) {
 		cancel()
 		<-window.Done()
 	}
-	err := world.core.SetHarnessInstructions(ctx, saver.args(), world.vault.repoId, "old", "new")
+	err := world.core.SetHarnessInstructions(ctx, testMemberConfigConfirmed, world.vault.repoId, "old", "new")
 	if !errors.Is(err, context.Canceled) || len(server.postedStatements) != 0 {
 		t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
 	}
@@ -290,7 +296,7 @@ func TestHarnessSaveThatLostItsRace(t *testing.T) {
 		world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(config)})
 	}
 	saver.open = func(context.Context) { write(`{"version":1,"instructions":"old","other":true}`) }
-	if err := world.core.SetHarnessInstructions(t.Context(), saver.args(), world.vault.repoId, "old", "new"); err != nil {
+	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new"); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := world.core.MemberHarnessConfig()
@@ -304,7 +310,7 @@ func TestHarnessSaveThatLostItsRace(t *testing.T) {
 
 	world, server, saver = newTestHarnessSaver(t, old)
 	saver.open = func(context.Context) { write(`{"version":1,"instructions":"another device's"}`) }
-	err = world.core.SetHarnessInstructions(t.Context(), saver.args(), world.vault.repoId, "old", "new")
+	err = world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
 	if !errors.Is(err, ErrHarnessInstructionsChanged) || world.harnessPreferences(t).Text != "another device's" || len(saver.asked) != 1 {
 		t.Fatalf("asked %v, %d pushes: %v", saver.asked, len(server.postedStatements), err)
 	}
@@ -328,6 +334,7 @@ func TestHarnessSaveOfMemory(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+			world.core.SetHarnessSavePresence(nil)
 			storage := newTestHarnessSaveMemory(t, world)
 			if err := storage.append(t.Context(), storage.place.vaultId, []HarnessMemoryEntry{note}, DefaultHarnessSettings()); err != nil {
 				t.Fatal(err)
@@ -343,21 +350,22 @@ func TestHarnessSaveOfMemory(t *testing.T) {
 				}
 				return memory
 			}
-			edit := func(change func(*HarnessMemoryEdit), args *MemberHarnessConfigUpdateArgs) (*HarnessMemory, error) {
+			edit := func(change func(*HarnessMemoryEdit)) (*HarnessMemory, error) {
 				edit := &HarnessMemoryEdit{Vault: storage.place.vaultId, Version: read().Version}
 				change(edit)
 				var err error
-				if storage.saving, err = storage.savingOf(args, edit); err != nil {
+				if storage.saving, err = storage.savingOf(edit); err != nil {
 					t.Fatal(err)
 				}
 				return storage.edit(t.Context(), edit, DefaultHarnessSettings())
 			}
 			if current.disabled {
-				if _, err := edit(func(edit *HarnessMemoryEdit) { off := true; edit.Disable = &off }, testMemberConfigConfirmed); err != nil {
+				if _, err := edit(func(edit *HarnessMemoryEdit) { off := true; edit.Disable = &off }); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if _, err := edit(current.edit, saver.args()); err != nil || !reflect.DeepEqual(saver.asked, current.asked) {
+			saver.on(world.core)
+			if _, err := edit(current.edit); err != nil || !reflect.DeepEqual(saver.asked, current.asked) {
 				t.Fatalf("asked %v: %v", saver.asked, err)
 			}
 			if len(current.asked) == 0 {
@@ -367,7 +375,7 @@ func TestHarnessSaveOfMemory(t *testing.T) {
 			before := read()
 			saver.key = nil
 			other := "Use neither."
-			if _, err := edit(func(edit *HarnessMemoryEdit) { edit.Entry, edit.Text = note.Id, &other }, saver.args()); !errors.Is(err, ErrSidecarActPresence) || !reflect.DeepEqual(read(), before) {
+			if _, err := edit(func(edit *HarnessMemoryEdit) { edit.Entry, edit.Text = note.Id, &other }); !errors.Is(err, ErrSidecarActPresence) || !reflect.DeepEqual(read(), before) {
 				t.Fatalf("a refused edit: %v", err)
 			}
 		})
@@ -393,31 +401,209 @@ func newTestHarnessSaveMemory(t *testing.T, world *testSafetyApprovalWorld) *har
 		project: func(text []byte) ([]byte, int, error) { return text, 0, nil }}
 }
 
-// In a browser a save needs its step whether or not anybody handed one over, and what no person confirmed writes nothing.
-func TestHarnessSaveInABrowserNeedsItsStep(t *testing.T) {
-	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
-	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceFile, VaultId: world.vault.repoId}
+// A browser refuses what nobody declared and what nobody can be asked for. An app saves both.
+func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 	change := func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
-		return []*MemberHarnessConfigEdit{{Path: []string{"memory"}}}, nil
+		return []*MemberHarnessConfigEdit{{Path: []string{"later"}, Value: []byte(`"a screen added later"`)}}, nil
 	}
-	saving := &harnessSaving{args: testMemberConfigConfirmed, save: HarnessSaveInstructions, content: []byte("text"), needed: harnessSaveAlways}
+	declared := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later")})
 	for name, current := range map[string]struct {
-		browser bool
-		saving  *harnessSaving
-		want    error
+		app    bool
+		args   *MemberHarnessConfigUpdateArgs
+		silent bool
+		want   error
 	}{
-		"an app's run":         {},
-		"a browser's run":      {browser: true, want: ErrHarnessConfigRefused},
-		"an app's save":        {saving: saving},
-		"a save without step":  {browser: true, saving: saving, want: ErrSidecarActPresence},
-		"a save with its step": {browser: true, saving: &harnessSaving{args: saver.args(), save: saving.save, content: saving.content, needed: saving.needed}},
+		"an app's":                      {app: true, args: testMemberConfigConfirmed},
+		"an app's, declared":            {app: true, args: declared},
+		"a browser's":                   {args: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
+		"a browser's, declared":         {args: declared},
+		"a browser's with nobody there": {args: declared, silent: true, want: ErrSidecarActPresence},
 	} {
-		edits, err := world.core.confirmHarnessSave(t.Context(), current.browser, current.saving, change)(read)
-		if !errors.Is(err, current.want) || (current.want == nil) != (len(edits) == 1) {
-			t.Errorf("%s: %d edits, %v", name, len(edits), err)
+		t.Run(name, func(t *testing.T) {
+			world, server, saver := newTestHarnessSaver(t, `{"version":1}`)
+			if current.app {
+				world.core.SetHarnessSavePresence(nil)
+			}
+			if current.silent {
+				saver.key = nil
+			}
+			store, err := world.core.MemberHarnessConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = store.Update(t.Context(), current.args, change)
+			pushes := 1
+			if current.want != nil {
+				pushes = 0
+			}
+			if !errors.Is(err, current.want) || len(server.postedStatements) != pushes {
+				t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
+			}
+		})
+	}
+	// a store of its own has nobody to ask, and is a browser's only where the platform is one
+	if gate, err := (*Sidecar)(nil).openHarnessSave(nil); (err != nil) != harnessSavesInBrowser || err == nil && gate.waits(nil) {
+		t.Fatalf("a store without its device: %v", err)
+	}
+}
+
+// A mentor, a reviewer, the models, what a provider sees and the approvals setting, each through its own setter.
+func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
+	const config = `{"version":1,"agent_mentors":{"writer":{"model":"local:test"}},"compute":{"disclosures":{"inference:example":1}},` +
+		`"models":{"default":"local:test"}}`
+	mentor := func(agent, model string) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			return core.saveHarnessMentor(t.Context(), &Harness{}, &HarnessMentorParams{Agent: agent, Model: model})
 		}
 	}
-	if len(saver.asked) != 1 {
-		t.Errorf("asked %v", saver.asked)
+	reviewer := func(model string) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			params := &HarnessReviewerParams{Agent: "writer", Model: model}
+			preview, err := core.HarnessReviewerPreview(t.Context(), params)
+			if err != nil {
+				return err
+			}
+			params.Quote = preview.Quote
+			return core.SetHarnessReviewer(t.Context(), params, true)
+		}
+	}
+	models := func(change *InferModelsChange) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			saving := &harnessSaving{save: HarnessSaveModels, content: []byte("change")}
+			_, err := core.SetModelsKey(t.Context(), testMemberConfigConfirmed.of(saving), change.Apply)
+			return err
+		}
+	}
+	accept := func(version uint32) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			acks := &ComputeDisclosureAcks{store: core.MemberHarnessConfig, changed: make(chan struct{})}
+			return acks.record(t.Context(), &ComputeDisclosureAckArgs{Id: "inference:example", Version: version, Origin: SidecarActConfirmed},
+				computeDisclosureAckChange("inference:example", version))
+		}
+	}
+	approvals := func(core *Sidecar) error {
+		return core.SetSafetyApprovalSettings(t.Context(), testMemberConfigConfirmed, `{"mode":"ask"}`)
+	}
+	same, other, longer := "local:test", "local:other", HarnessCacheLongerOff
+	for name, current := range map[string]struct {
+		save    func(*Sidecar) error
+		asked   []HarnessSave
+		accepts string
+		still   bool
+	}{
+		"no mentor for an agent": {save: mentor("writer", "none")},
+		"no mentor by default":   {save: mentor("", "none"), still: true},
+		"a reviewer":             {save: reviewer("auto"), asked: []HarnessSave{HarnessSaveReviewer}},
+		"no reviewer":            {save: reviewer("none"), asked: []HarnessSave{HarnessSaveReviewer}},
+		"another model":          {save: models(&InferModelsChange{Default: &other}), asked: []HarnessSave{HarnessSaveModels}},
+		"the same model":         {save: models(&InferModelsChange{Default: &same}), still: true},
+		"no longer cache": {save: func(core *Sidecar) error {
+			return core.SetHarnessCacheLonger(t.Context(), longer, testMemberConfigConfirmed)
+		}, asked: []HarnessSave{HarnessSaveModels}},
+		"a provider's new text":      {save: accept(2), asked: []HarnessSave{HarnessSaveDisclosure}, accepts: "example"},
+		"a provider's accepted text": {save: accept(1), still: true},
+		"every approval asked for":   {save: approvals},
+	} {
+		t.Run(name, func(t *testing.T) {
+			world, server, saver := newTestHarnessSaver(t, config)
+			if err := current.save(world.core); err != nil {
+				t.Fatal(err)
+			}
+			pushes := 1
+			if current.still {
+				pushes = 0
+			}
+			if !reflect.DeepEqual(saver.asked, current.asked) || len(server.postedStatements) != pushes || current.asked != nil && saver.accepts[0] != current.accepts {
+				t.Fatalf("asked %v accepting %v, %d pushes", saver.asked, saver.accepts, len(server.postedStatements))
+			}
+			if current.asked == nil {
+				return
+			}
+			// refused, nothing is written
+			world, server, saver = newTestHarnessSaver(t, config)
+			saver.answer = func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, errors.New("the person closed the window") }
+			if err := current.save(world.core); !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 0 || len(saver.asked) != 1 {
+				t.Fatalf("refused: %v, asked %v, %d pushes", err, saver.asked, len(server.postedStatements))
+			}
+		})
+	}
+}
+
+// Everything in this package that writes the member's config or a version of a program, with what it declares. A new
+// writer is refused in a browser until it names its save, and is to be entered here with it.
+func TestHarnessSaveNamesEveryWriter(t *testing.T) {
+	writer := regexp.MustCompile(`(?:\.(?:Update|updateAt|updateFileAt|writeHarnessMemberFile)\([^\n]*func\((?:read|config) \*MemberHarnessConfigRead\)|\.(?:Update|updateAt|updateFileAt|writeHarnessMemberFile)\([^\n]*, change[,)]|ProgramPutArgs\{|Kind: RecordKindProgram,)`)
+	declared := regexp.MustCompile(`, (?:storage\.|args\.)?saving, |\.of\(saving\), |save: +([A-Za-z]+)`)
+	callEnd, literalEnd := regexp.MustCompile(`func\(|\n`), regexp.MustCompile(`\}[)\n]`)
+	want := map[string][]string{
+		// each hands on what its callers declare
+		"harness_instructions_member.go": {"saving", "saving", "saving"},
+		"models_member_config.go":        {"saving", "saving"},
+		"models_key.go":                  {""},
+		"disclosure_ack.go":              {"saving"},
+		"harness_mentor_config.go":       {"saving", "HarnessSaveMentor"},
+		"harness_reviewer_config.go":     {"HarnessSaveReviewer", "saving"},
+		"infer_cache_longer.go":          {"saving"},
+		"safety_modes.go":                {"saving"},
+		// no browser has these
+		"disclosure_personal_review.go": {""},
+		"enclave_indexer_grant.go":      {"", ""},
+		"harness_hosts_member.go":       {""},
+		"program_refine_owner.go":       {""},
+		// the versions of programs
+		"program_editor_review.go":         {"HarnessSaveProgram"},
+		"program_import.go":                {"HarnessSaveProgram"},
+		"program_import_publication.go":    {"HarnessSaveProgram"},
+		"program_import_record.go":         {"HarnessSaveProgram"},
+		"program_import_versions.go":       {"HarnessSaveProgram"},
+		"program_list.go":                  {"HarnessSaveProgram"},
+		"program_pick.go":                  {"HarnessSaveProgram"},
+		"program_session.go":               {"harnessSaveRunPrompt"},
+		"program_single_attempt.go":        {"HarnessSaveProgram"},
+		"program_template_draft_change.go": {"HarnessSaveProgram"},
+		"program_template_install.go":      {"HarnessSaveProgram"},
+		"program_trust.go":                 {"HarnessSaveProgram"},
+		// the two records of one, after what was declared was asked
+		"program_store.go":                  {""},
+		"program_template_health_append.go": {""},
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saves := []string(nil)
+		for _, at := range writer.FindAllIndex(source, -1) {
+			// what it declares stands in the call, up to its function or its closing brace
+			call, ends := source[at[0]:min(at[0]+320, len(source))], literalEnd
+			if call[0] == '.' {
+				ends = callEnd
+			}
+			if end := ends.FindIndex(call); end != nil {
+				call = call[:end[0]]
+			}
+			save := ""
+			if found := declared.FindSubmatch(call); found != nil {
+				save = "saving"
+				if len(found[1]) != 0 {
+					save = string(found[1])
+				}
+			}
+			saves = append(saves, save)
+		}
+		if !slices.Equal(saves, want[file]) {
+			t.Errorf("%s writes with %q, not %q", file, saves, want[file])
+		}
+		delete(want, file)
+	}
+	if len(want) != 0 {
+		t.Errorf("no longer there: %v", want)
 	}
 }

@@ -351,7 +351,7 @@ func (self *ComputePersonalDisclosureReview) AckShown(ctx context.Context, shown
 	if err := check(); err != nil {
 		return err
 	}
-	_, err := self.store.updateAt(ctx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	_, err := self.store.updateAt(ctx, place, nil, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if err := check(); err != nil {
 			return nil, err
 		}

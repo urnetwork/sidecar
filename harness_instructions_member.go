@@ -76,7 +76,7 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 	if err != nil {
 		return err
 	}
-	saving := &harnessSaving{args: args, save: HarnessSaveInstructions, content: []byte(text), needed: harnessSaveAlways}
+	saving := &harnessSaving{save: HarnessSaveInstructions, content: []byte(text)}
 	return self.saveHarnessPreferences(ctx, vaultId, saving, harnessInstructionsAt(change, self.settings.ClockOrReal().Now()))
 }
 
@@ -93,7 +93,7 @@ func (self *Sidecar) SetHarnessParallelDefaults(ctx context.Context, args *Membe
 	if err != nil {
 		return err
 	}
-	saving := &harnessSaving{args: args, save: HarnessSaveParallel, content: content, needed: func(read *MemberHarnessConfigRead) bool {
+	saving := &harnessSaving{save: HarnessSaveParallel, content: content, needed: func(read *MemberHarnessConfigRead) bool {
 		current, err := harnessParallelDefaultsFromConfig(read)
 		return err != nil || next.raises(*current)
 	}}
@@ -113,7 +113,7 @@ func (self *Sidecar) SetHarnessDeadlineDefaults(ctx context.Context, args *Membe
 	if err != nil {
 		return err
 	}
-	saving := &harnessSaving{args: args, save: HarnessSaveDeadline, content: content, needed: func(read *MemberHarnessConfigRead) bool {
+	saving := &harnessSaving{save: HarnessSaveDeadline, content: content, needed: func(read *MemberHarnessConfigRead) bool {
 		current, err := harnessDeadlineDefaultsFromConfig(read)
 		return err != nil || next.raises(*current)
 	}}
@@ -149,8 +149,7 @@ func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, sav
 	}
 	saveCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
 	defer cancel()
-	_, err = self.writeHarnessMemberFile(saveCtx, owner, store, place, MemberHarnessConfigPath,
-		self.confirmHarnessSave(saveCtx, harnessSavesInBrowser, saving, change))
+	_, err = self.writeHarnessMemberFile(saveCtx, owner, store, place, MemberHarnessConfigPath, saving, change)
 	return err
 }
 
@@ -163,12 +162,11 @@ func (self *Sidecar) writeHarnessMemory(ctx context.Context, storage *harnessMem
 	}
 	saveCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
 	defer cancel()
-	return self.writeHarnessMemberFile(saveCtx, owner, storage.store, storage.place, harnessMemoryPath,
-		self.confirmHarnessSave(saveCtx, harnessSavesInBrowser, storage.saving, change))
+	return self.writeHarnessMemberFile(saveCtx, owner, storage.store, storage.place, harnessMemoryPath, storage.saving, change)
 }
 
 // Bind every retry and signature to the same owner and config pin.
-func (self *Sidecar) writeHarnessMemberFile(ctx context.Context, owner *harnessInstructionsOwner, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+func (self *Sidecar) writeHarnessMemberFile(ctx context.Context, owner *harnessInstructionsOwner, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, saving *harnessSaving, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
 	if !owner.scope.owns(place) {
 		return nil, ErrHarnessConfigUnavailable
 	}
@@ -181,7 +179,7 @@ func (self *Sidecar) writeHarnessMemberFile(ctx context.Context, owner *harnessI
 		return nil, err
 	}
 	guard := self.harnessInstructionsWriteGuard(writeCtx, cancel, owner, place.vaultId)
-	return store.updateFileAt(writeCtx, place, path, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	return store.updateFileAt(writeCtx, place, path, saving, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if err := check(); err != nil {
 			return nil, err
 		}

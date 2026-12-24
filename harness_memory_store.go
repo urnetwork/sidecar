@@ -302,19 +302,19 @@ func (self *Sidecar) EditHarnessMemory(ctx context.Context, confirmation *Member
 	if err := checkHarnessConfigWriter(storage.place.authority, storage.place.sidecarId); err != nil {
 		return nil, err
 	}
-	if storage.saving, err = storage.savingOf(confirmation, edit); err != nil {
+	if storage.saving, err = storage.savingOf(edit); err != nil {
 		return nil, err
 	}
 	return storage.edit(ctx, edit, DefaultHarnessSettings())
 }
 
 // The edit as the person confirms it: another text for a note, or memory switched on again.
-func (self *harnessMemoryStore) savingOf(confirmation *MemberHarnessConfigUpdateArgs, edit *HarnessMemoryEdit) (*harnessSaving, error) {
+func (self *harnessMemoryStore) savingOf(edit *HarnessMemoryEdit) (*harnessSaving, error) {
 	content, err := json.Marshal(edit)
 	if err != nil {
 		return nil, err
 	}
-	saving := &harnessSaving{args: confirmation, save: HarnessSaveMemoryOn, content: content}
+	saving := &harnessSaving{save: HarnessSaveMemoryOn, content: content}
 	if edit != nil && edit.Text != nil {
 		saving.save = HarnessSaveMemoryText
 	}

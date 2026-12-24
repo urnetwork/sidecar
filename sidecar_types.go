@@ -140,6 +140,9 @@ type Sidecar struct {
 	// matcher.
 	computeCustody atomic.Value
 
+	// Asks the person before a save of what agents follow, nil on an app and ur (harness_save.go).
+	savePresence atomic.Pointer[func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck]
+
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
 	// Installed with the private RECORD guard. Close touches only stateLock.

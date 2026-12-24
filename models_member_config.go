@@ -177,6 +177,8 @@ type MemberHarnessConfigArgs struct {
 	Alarm func(alarm *RecordAlarm)
 	// Nil is DefaultModelsKeySettings.
 	Settings *ModelsKeySettings
+	// The Sidecar whose person confirms a save of what agents follow. Nil has none, so a browser saves nothing here.
+	Saver *Sidecar
 }
 
 // What a write needs of its caller (DESIGN-COMPUTE §16.4, DESIGN §16.6): who asked, and whether a harness runs above it.
@@ -185,9 +187,18 @@ type MemberHarnessConfigUpdateArgs struct {
 	Origin SidecarActOrigin
 	// A harness process is among the caller's ancestors (Sidecar.HarnessAncestor), which refuses the write.
 	HarnessAncestor bool
-	// The step that has the person's presence checked for a save every agent follows (HarnessSave), which ends with ctx;
-	// nil where there is none. A browser saves none of them without it, and any other host is asked where it is set.
-	Presence func(ctx context.Context, save HarnessSave) SidecarPresenceCheck
+	// What the write saves (harness_save.go). A browser refuses one without it.
+	saving *harnessSaving
+}
+
+// The same act, declared as saving.
+func (self *MemberHarnessConfigUpdateArgs) of(saving *harnessSaving) *MemberHarnessConfigUpdateArgs {
+	if self == nil {
+		return nil
+	}
+	declared := *self
+	declared.saving = saving
+	return &declared
 }
 
 // One change to the file: the value at a key's path set, or the key removed.
@@ -478,17 +489,23 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	if defaults != nil {
 		return nil, ErrHarnessConfigNoVault
 	}
-	return self.updateAt(ctx, place, change, nil)
+	return self.updateAt(ctx, place, args.saving, change, nil)
 }
 
 // Applies an already authorized edit at its selected vault and re-reads that vault on a path conflict.
-func (self *MemberHarnessConfig) updateAt(ctx context.Context, place *memberHarnessConfigPlace, change MemberHarnessConfigChange, guard *evsFileWriteGuard) (*MemberHarnessConfigRead, error) {
-	return self.updateFileAt(ctx, place, MemberHarnessConfigPath, change, guard)
+func (self *MemberHarnessConfig) updateAt(ctx context.Context, place *memberHarnessConfigPlace, saving *harnessSaving, change MemberHarnessConfigChange, guard *evsFileWriteGuard) (*MemberHarnessConfigRead, error) {
+	return self.updateFileAt(ctx, place, MemberHarnessConfigPath, saving, change, guard)
 }
 
 // Apply an authorized update to a member file. A moved head reruns the
-// change against the new version in the same vault.
-func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string, change MemberHarnessConfigChange, guard *evsFileWriteGuard) (*MemberHarnessConfigRead, error) {
+// change against the new version in the same vault. Every write of the member's
+// files ends here, so what saving takes of the person is asked here, once a
+// write is sure to follow.
+func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string, saving *harnessSaving, change MemberHarnessConfigChange, guard *evsFileWriteGuard) (*MemberHarnessConfigRead, error) {
+	gate, err := self.args.Saver.openHarnessSave(saving)
+	if err != nil {
+		return nil, err
+	}
 	for range max(self.settings.ConfigWriteAttemptCount, 1) {
 		if guard != nil {
 			if err := ctx.Err(); err != nil {
@@ -527,6 +544,11 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		}
 		if read.data != nil && bytes.Equal(data, read.data) {
 			return read, nil
+		}
+		if gate.waits(read) {
+			if err := gate.confirm(ctx, place.vaultId); err != nil {
+				return nil, err
+			}
 		}
 		base := read.base
 		result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{
