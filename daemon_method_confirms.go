@@ -16,11 +16,11 @@ package sidecar
 const (
 	// The larger part. Several note on the way what they gave, or taint the caller's runs.
 	daemonNeedsNoYesReads = "it gives a state, a list, a plan or a preview, or content its row guards, and changes nothing"
-	// §5.4: a request the person approves on a device that can, or a standing grant of theirs that covers it.
-	daemonNeedsNoYesApproval = "a person's approval stands before the act, or a standing grant they gave"
 	// An agent has the same act among its own tools, or it is how a harness and ur work together.
 	daemonNeedsNoYesAgents = "it is an agent's own work, which the method, the repo or the caller's guard bounds"
-	// Its row is methodPersonOnly.
+	// Its row is methodPersonOnly. The acts that open or publish something, take an address or raise a budget are among
+	// them: the gate would take an agent's for the person's own, whose request carries no agent and no taint. A person's
+	// still waits for its approval (§5.4).
 	daemonNeedsNoYesPersonAlone = "its row refuses it to an agent's shell already"
 	// What the caller has to know or hold, which an agent's shell can't get from ur.
 	daemonNeedsNoYesProof = "it goes on only with what the person alone has: the pass, a cloud account's own sign-in, or a card on the payment page"
@@ -90,9 +90,6 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"threads.folders", "threads.list", "threads.policies", "threads.preview", "threads.watch",
 		"tls.account.status", "tls.sign_in_state", "tls.status", "tun.ip", "update.caller",
 	},
-	daemonNeedsNoYesApproval: {
-		"bridge.expose", "bridge.forward", "burner.create", "compute.budget.raise", "id.create", "tls.publish",
-	},
 	daemonNeedsNoYesAgents: {
 		"agents.send", "evs.export", "evs.git.credential", "evs.import", "evs.jj.identity", "evs.lfs.download",
 		"evs.lfs.upload", "evs.lfs.window", "evs.mount.add", "evs.versioning", "fetch", "files.find", "files.rg",
@@ -107,9 +104,10 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
 	},
 	daemonNeedsNoYesPersonAlone: {
-		"bridge.forwarding.setup", "git_hosts.host.check", "mail.attach_file", "mail.detach_file", "mail.drafts",
+		"bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "compute.budget.raise",
+		"git_hosts.host.check", "id.create", "mail.attach_file", "mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
-		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send",
+		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "tls.publish",
 	},
 	daemonNeedsNoYesProof: {
 		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",

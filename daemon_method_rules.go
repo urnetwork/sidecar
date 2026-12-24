@@ -73,6 +73,12 @@ func (self DaemonMethodRule) Confirms() bool {
 	return self&methodConfirm != 0
 }
 
+// Whether an agent's shell gets no answer from method: only the person may call it, or it needs the person's own yes.
+func DaemonMethodRefusesAgents(method string) bool {
+	rule, ruled := DaemonMethodRuleOf(method)
+	return ruled && (rule&methodPersonOnly != 0 || rule.Confirms() && daemonAgentConfirms[method] == "")
+}
+
 // Whether the row says that the method gives content or a secret, and whether anything but a confirmation, which any
 // program of the person can send, stands between an agent and it.
 func (self DaemonMethodRule) Gives() (gives bool, held bool) {
@@ -163,7 +169,11 @@ var daemonMethodOwnWays = map[string]string{
 	"mail.read": daemonMailOwnWay,
 	"mail.send": daemonMailOwnWay,
 
-	"socket.listen": "an agent's own tool socket_listen asks the person for the same",
+	"bridge.expose":  "an agent's own tool bridge_expose asks the person for the same",
+	"bridge.forward": "an agent's own tool bridge_forward asks the person for the same",
+	"id.create":      "an agent's own tool mail_alias_create asks the person for the same",
+	"socket.listen":  "an agent's own tool socket_listen asks the person for the same",
+	"tls.publish":    "an agent's own tool tls_publish asks the person for the same",
 }
 
 const daemonMailOwnWay = "an agent reads and sends mail with its own mail tools"
@@ -286,8 +296,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"bridge.discovery":          methodConfirm,
 	"bridge.discovery.unhide":   methodAsksAncestry | methodConfirm,
 	"bridge.egress":             methodConfirm,
-	"bridge.expose":             methodPlain,
-	"bridge.forward":            methodPlain,
+	"bridge.expose":             methodPersonOnly,
+	"bridge.forward":            methodPersonOnly,
 	// a paired app's own forwarding token, which its handler gives any control session of a paired network
 	"bridge.forwarding.setup":   methodSecret | methodPersonOnly,
 	"bridge.forwarding.witness": methodPlain,
@@ -296,7 +306,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"bridge.share":                      methodAsksAncestry | methodConfirm,
 	"bridge.status":                     methodPlain,
 	"burner.burn":                       methodConfirm,
-	"burner.create":                     methodPlain,
+	"burner.create":                     methodPersonOnly,
 	"burner.ls":                         methodPlain,
 	"burner.pause":                      methodConfirm,
 	"burner.rotate":                     methodConfirm,
@@ -325,7 +335,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"cloud.status":                      methodPlain,
 	"cloud.stop":                        methodConfirm,
 	"compute.balance":                   methodAsksAncestry,
-	"compute.budget.raise":              methodPlain,
+	"compute.budget.raise":              methodPersonOnly,
 	"compute.charges":                   methodPlain,
 	"compute.checkout":                  methodPlain,
 	"compute.disclosure.ack":            methodAsksAncestry | methodConfirm,
@@ -511,7 +521,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"history.preview":                         methodContent | methodGuarded,
 	"hook.event":                              methodTaints,
 	"human.bash":                              methodContent | methodTaintsFirst,
-	"id.create":                               methodPlain,
+	"id.create":                               methodPersonOnly,
 	"id.group_add":                            methodConfirm,
 	"id.group_create":                         methodConfirm,
 	"id.group_rm":                             methodConfirm,
@@ -805,7 +815,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"tls.account.status":                      methodPlain,
 	"tls.charges_ended":                       methodConfirm,
 	"tls.edge_login.sign":                     methodSecret | methodPersonOnly | methodConfirm,
-	"tls.publish":                             methodPlain,
+	"tls.publish":                             methodPersonOnly,
 	"tls.set_invites":                         methodConfirm,
 	"tls.set_routes":                          methodConfirm,
 	"tls.set_sign_in":                         methodConfirm,
