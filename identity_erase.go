@@ -44,11 +44,12 @@ var errSessionFolderLeft = errors.New("the folder of a session here couldn't be 
 // or the stores alone. One without it, as the memory backend and a browser's, keeps none there.
 type sidecarEraseBackend interface {
 	eraseNetworkDirectories(networkId Id, keepStores bool) error
-	eraseNetworkStores(networkId Id) error
+	// but those at inUse's places
+	eraseNetworkStores(networkId Id, inUse []Id) error
 	// the one at placeId's place (storePlaceName), and nil where there is none
 	eraseNetworkStoreAt(networkId Id, placeId Id) error
 	// what the files of its stores take, those that can't be read left out
-	networkStoresByteCount(networkId Id) int64
+	networkStoresByteCount(networkId Id, inUse []Id) int64
 	networkStoreByteCountAt(networkId Id, placeId Id) int64
 }
 

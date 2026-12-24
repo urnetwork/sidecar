@@ -7,7 +7,7 @@ package sidecar
 
 func (self *SidecarInstance) resumeNetworkErases() {}
 
-func (self *SidecarInstance) resumeLeftStores(elsewhere func(networkId Id) error) {}
+func (self *SidecarInstance) resumeLeftStores(elsewhere func(networkId Id, inUse []Id) error) {}
 
 func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
 	if self.networkErasePending(networkId) {

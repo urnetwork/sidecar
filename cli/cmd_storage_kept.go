@@ -1,7 +1,8 @@
-// ur storage kept (owner decision 1187): the storage that a sign-out left on this device because it couldn't be read, by
-// the network it belongs to, and deleting one for good. Other devices of that network may still need it, and a sign-in to
-// that network here finds it again, so nothing deletes it but a person who says so here: storage.kept.delete is a Confirm
-// method, and an agent's call is refused.
+// ur storage kept (owner decisions 1187, 1245): the storage that a sign-out left on this device because it couldn't be read,
+// by the network it belongs to, and deleting one for good; and an old device's, which a start over left beside the new one's.
+// Other devices of that network may still need it, and a sign-in to that network here goes on in it where its log lets the
+// device in, so nothing deletes it but a person who says so here: storage.kept.delete is a Confirm method, and an agent's
+// call is refused.
 
 package main
 
@@ -83,14 +84,23 @@ func runUrStorageKept(ctx context.Context, cli *urCli, remove string) error {
 			return err
 		}
 		if len(reply.Kept) == 0 {
-			cli.printf("this device keeps no storage of a network it signed out of\n")
+			cli.printf("this device keeps no storage beside the one it uses\n")
 			return nil
 		}
+		signedOut := false
 		for _, kept := range reply.Kept {
+			if kept.Reason == sidecar.SidecarKeptStorageStartOver {
+				cli.printf("network %s: %s of the device this one was before it started over, here since %s\n",
+					kept.NetworkId, urStorageSizeText(kept.ByteCount), time.UnixMilli(kept.KeptAtMs).Format(time.DateOnly))
+				continue
+			}
+			signedOut = true
 			cli.printf("network %s: %s that couldn't be read, here since %s\n",
 				kept.NetworkId, urStorageSizeText(kept.ByteCount), time.UnixMilli(kept.KeptAtMs).Format(time.DateOnly))
 		}
-		cli.printf("Signing in to that network on this device finds it again. To delete it for good: ur storage kept delete <network_id>\n")
+		if signedOut {
+			cli.printf("To delete one that couldn't be read for good: ur storage kept delete <network_id>\n")
+		}
 		return nil
 	}
 	networkId, err := sidecar.ParseId(remove)

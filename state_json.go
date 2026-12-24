@@ -122,6 +122,10 @@ type sidecarLeftStores struct {
 	// They are on a file system of the host's own, not under the instance's directory.
 	Elsewhere    bool  `json:"elsewhere,omitempty"`
 	LeftAtMillis int64 `json:"left_at_millis"`
+	// The devices this instance was in the network, whose keys went with the sign-out, and the place of the last one's
+	// storage: what the next device here goes by when it looks whether it can go on in it (storage_place.go).
+	SidecarIds   []Id `json:"sidecar_ids,omitempty"`
+	StorePlaceId Id   `json:"store_place_id,omitzero"`
 }
 
 // Where the document says what becomes of networkId's stores, -1 for nothing said.
@@ -259,6 +263,27 @@ func (self *sidecarStateDocument) storePlaceIds(networkId Id) []Id {
 		}
 	}
 	return placeIds
+}
+
+// The places in networkId that devices here have now, which no removal of what a sign-out left takes. None where this
+// instance is out of the network.
+func (self *sidecarStateDocument) storePlaceIdsInUse(networkId Id) []Id {
+	if !self.recordsNetwork(networkId) {
+		return nil
+	}
+	return self.storePlaceIds(networkId)
+}
+
+// Whether what a sign-out left of networkId, by the note on it, is nobody's here: this instance is out of the network, or
+// its device there started a storage of its own beside it. Before the store of a new device opened, it may be that one's.
+func (self *sidecarStateDocument) leavesStoresAlone(networkId Id) bool {
+	for _, record := range self.NetworkRecords {
+		if record.NetworkId == networkId {
+			i := self.leftStoresIndex(networkId)
+			return 0 <= i && record.StorePlaceId != self.LeftStores[i].StorePlaceId
+		}
+	}
+	return 0 <= self.leftStoresIndex(networkId)
 }
 
 // Takes out every receipt of networkId.

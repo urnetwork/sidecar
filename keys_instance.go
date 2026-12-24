@@ -456,8 +456,8 @@ func (self *SidecarInstance) commitCheckedNetworkRecord(record SidecarNetworkRec
 				return other.NetworkId == record.NetworkId
 			})
 			document.NetworkRecords = append(document.NetworkRecords, record)
-			// storage a sign-out left here for this network is this device's again
-			document.dropLeftStores(record.NetworkId)
+			// storage a sign-out left here for this network is this device's again if its log can take it, which is told as
+			// the store opens (storage_place.go); the note on it stays until then
 			return nil
 		}
 		if !self.startOverPending(record.NetworkId) {

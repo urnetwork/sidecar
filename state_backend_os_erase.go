@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,8 +30,34 @@ func (self *osStoreBackend) eraseNetworkDirectories(networkId Id, keepStores boo
 }
 
 // Removes the stores of networkId alone, once a person deletes ones that a sign-out left (identity_left_storage.go).
-func (self *osStoreBackend) eraseNetworkStores(networkId Id) error {
-	return self.removeNetworkDirectories(networkId, []string{storeTreeName})
+// Those at inUse's places are a device's here.
+func (self *osStoreBackend) eraseNetworkStores(networkId Id, inUse []Id) error {
+	if len(inUse) == 0 {
+		return self.removeNetworkDirectories(networkId, []string{storeTreeName})
+	}
+	names, err := self.networkStoreNames(networkId, inUse)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := self.removeUnderTreeWithSync(storeTreeName, nil, name, syncLogoutDirectory); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The directories of networkId's stores but those at inUse's places.
+func (self *osStoreBackend) networkStoreNames(networkId Id, inUse []Id) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(self.directory, storeTreeName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, storeFault(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return networkStoreNamesOf(names, networkId, inUse), nil
 }
 
 func (self *osStoreBackend) removeNetworkDirectories(networkId Id, treeNames []string) error {
@@ -58,18 +85,13 @@ func (self *osStoreBackend) eraseNetworkStoreAt(networkId Id, placeId Id) error 
 	return self.removeUnderTreeWithSync(storeTreeName, nil, storePlaceName(networkId, placeId), syncLogoutDirectory)
 }
 
-// The sizes of networkId's stores' files, by their names alone. A link counts as itself and isn't followed.
-func (self *osStoreBackend) networkStoresByteCount(networkId Id) int64 {
-	name := networkId.String()
-	entries, err := os.ReadDir(filepath.Join(self.directory, storeTreeName))
-	if err != nil {
-		return 0
-	}
+// The sizes of the files of networkId's stores but those at inUse's places, by their names alone. A link counts as itself
+// and isn't followed.
+func (self *osStoreBackend) networkStoresByteCount(networkId Id, inUse []Id) int64 {
+	names, _ := self.networkStoreNames(networkId, inUse)
 	byteCount := int64(0)
-	for _, entry := range entries {
-		if entry.Name() == name || strings.HasPrefix(entry.Name(), name+"-") {
-			byteCount += self.storeByteCount(entry.Name())
-		}
+	for _, name := range names {
+		byteCount += self.storeByteCount(name)
 	}
 	return byteCount
 }
