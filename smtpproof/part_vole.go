@@ -171,7 +171,7 @@ func partCircuitNames() []string {
 // The circuit set's digest (PROOF-V2.md section 2): SHA-256 over each circuit's name, in sorted order, and
 // the op digest of its fixed reference statement (testdata/reference). Pinned, and held to the circuits by
 // TestCircuitSetDigestIsPinned: a change to any circuit's gates changes it.
-const partCircuitSetDigestHex = "0000000000000000000000000000000000000000000000000000000000000000"
+const partCircuitSetDigestHex = "131867ea0388c701481b312475cf502c9011292613e29857aa977d5e52f676d1"
 
 func partCircuitSetDigestOf(names []string, ops map[string][32]byte) [32]byte {
 	sorted := append([]string{}, names...)

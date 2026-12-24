@@ -25,10 +25,12 @@ func TestPartProofsVerifyFromTheStatementBytes(t *testing.T) {
 			hashedStatement, hashedWitness := testHashed(statement, capture.witnesses[i])
 			hashedStatement.session.sendId = []byte("synthetic-id")
 			var proof bytes.Buffer
+			proveStart := time.Now()
 			encoded, err := provePartF2(ctx, vole.DefaultProveSettings(), hashedStatement, hashedWitness, &proof)
 			if err != nil {
 				t.Fatalf("%s: %s: %v", leg.name, testFormat(statement), err)
 			}
+			proveTime := time.Since(proveStart)
 			witnessBits, constraints, proofBytes, err := partCost(ctx, settings, encoded)
 			if err != nil {
 				t.Fatalf("%s: %s: %v", leg.name, testFormat(statement), err)
@@ -37,9 +39,13 @@ func TestPartProofsVerifyFromTheStatementBytes(t *testing.T) {
 				t.Errorf("%s: %s: a proof of %d octets, partCost says %d", leg.name, testFormat(statement), proof.Len(), proofBytes)
 			}
 			t.Logf("%s: %s: %d witness bits, %d constraints, %d proof octets", leg.name, testFormat(statement), witnessBits, constraints, proofBytes)
+			verifyStart := time.Now()
 			if err := VerifyPartStatement(ctx, settings, encoded, bytes.NewReader(proof.Bytes())); err != nil {
 				t.Errorf("%s: %s: the honest proof: %v", leg.name, testFormat(statement), err)
 			}
+			verifyTime := time.Since(verifyStart)
+			// wall time on whatever load the machine has; section 7 reads them
+			t.Logf("%s: %s: proven in %v, the honest proof verified in %v", leg.name, testFormat(statement), proveTime, verifyTime)
 			// the head's counts past the verifier's limit: not checked, whoever is at fault
 			tight := DefaultPartVerifySettings()
 			tight.Vole.WitnessBitMaxCount = witnessBits - 1
