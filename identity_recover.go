@@ -133,8 +133,11 @@ const (
 	SidecarRecoveryVoided SidecarRecoveryEnd = "voided"
 	// Its not_after passed first.
 	SidecarRecoveryExpired SidecarRecoveryEnd = "expired"
-	// It was closed, and the log's newest base no longer says how.
+	// It was closed, and the log no longer says how, or no longer holds the admission it gave.
 	SidecarRecoveryGone SidecarRecoveryEnd = "gone"
+	// It took effect, and the device was removed before the code was entered again. The log never admits a removed
+	// identity again: the person signs in on this device as a new one, and enters the code there.
+	SidecarRecoveryRemoved SidecarRecoveryEnd = "removed"
 )
 
 // What a code-only recovery did, and where it stands: ids and positions, never a key.
@@ -226,11 +229,24 @@ type SidecarRecoveryLogView interface {
 	RecoveryLog() (*SidecarRecoveryLog, error)
 }
 
-// An authority that can tell why the statement a recovery filed can no longer take effect, none while it can or while the
-// log isn't read to its end. Optional beside SidecarAuthority: without it a recovery pends until its code is entered.
+// The statement a recovery filed, and what api answered to its post.
+type SidecarRecoveryFiled struct {
+	StatementId []byte
+	// The entry that carries it, 0 while no answer named one.
+	LandedAt uint64
+	// Unix ms, 0 where the record was written before it was kept.
+	NotAfterMs int64
+	// Api refused it as its post went again. An earlier post whose answer was lost may have landed all the same.
+	Refused bool
+}
+
+// An authority that can tell why the statement a recovery filed can no longer take effect, none while it can or while
+// the log isn't read to its end. Optional beside SidecarAuthority: without it a recovery pends.
 type SidecarRecoveryEndView interface {
-	// landedAt is the entry that carries the statement, 0 while its post has no answer.
-	RecoveryEnd(statementId []byte, landedAt uint64, notAfter time.Time) SidecarRecoveryEnd
+	// By what was read so far, which may be days old: for a page.
+	RecoveryEnd(filed *SidecarRecoveryFiled) SidecarRecoveryEnd
+	// By a read of the log to its end within this call, before another statement is filed: an error where there was none.
+	ReadRecoveryEnd(ctx context.Context, filed *SidecarRecoveryFiled) (SidecarRecoveryEnd, error)
 }
 
 // The keychain record: public values only.
@@ -246,7 +262,7 @@ type sidecarRecoveryRecord struct {
 	NotAfterMs int64 `json:"not_after_ms,omitempty"`
 	// The log entry api answered the statement's post with, 0 while it answered none.
 	LandedAt uint64 `json:"landed_at,omitempty"`
-	// Api refused the statement when its post went again, so it is in no log.
+	// Api refused the statement when its post went again (SidecarRecoveryFiled).
 	Refused bool `json:"refused,omitempty"`
 }
 
@@ -454,8 +470,11 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 	if result.Phase != SidecarRecoveryPending {
 		return result
 	}
-	if result.Ended = record.end(authority); result.Ended != SidecarRecoveryEndNone {
+	if result.Ended = self.recoveryEnd(record, authority); result.Ended != SidecarRecoveryEndNone {
 		result.Waiting = "the admission will not land (" + string(result.Ended) + "): enter the code again to ask again"
+		if result.Ended == SidecarRecoveryRemoved {
+			result.Waiting = "this device was let in and removed since: sign in on it as a new device, then enter the code"
+		}
 		return result
 	}
 	result.Waiting = "the admission is filed and not yet landed"
@@ -481,36 +500,83 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 	return result
 }
 
-// Why a pending record's admission can no longer take effect, as authority tells it.
-func (self *sidecarRecoveryRecord) end(authority SidecarAuthority) SidecarRecoveryEnd {
-	if self.Phase != SidecarRecoveryPending {
+// Why a pending record's admission can no longer take effect, by what authority read so far.
+func (self *Sidecar) recoveryEnd(record *sidecarRecoveryRecord, authority SidecarAuthority) SidecarRecoveryEnd {
+	if record.Phase != SidecarRecoveryPending {
 		return SidecarRecoveryEndNone
 	}
-	if self.Refused {
-		return SidecarRecoveryVoided
+	if self.removedBy(authority) {
+		return SidecarRecoveryRemoved
 	}
 	view, ok := authority.(SidecarRecoveryEndView)
-	if !ok || self.NotAfterMs == 0 {
+	if !ok {
 		return SidecarRecoveryEndNone
 	}
-	return view.RecoveryEnd(self.StatementId, self.LandedAt, time.UnixMilli(self.NotAfterMs))
+	return view.RecoveryEnd(record.filed())
 }
 
-// RecoveryEnd at a state read to the log's end, in which the device isn't admitted.
-func configRecoveryEnd(state *ConfigState, statementId []byte, landedAt uint64, notAfter time.Time, now time.Time) SidecarRecoveryEnd {
-	if state == nil || len(statementId) != sha256.Size {
+// Whether another statement may be filed in the record's place: it ended by the log as api serves it now. What this
+// device read last may be days old, and a request that seems over by it may have landed, or let the device in, meanwhile.
+// An error where the log could not be read, or where this device was removed.
+func (self *Sidecar) recoveryOver(ctx context.Context, record *sidecarRecoveryRecord, authority SidecarAuthority) (bool, error) {
+	if self.admittedBy(authority) || self.recoveryEnd(record, authority) == SidecarRecoveryEndNone {
+		return false, nil
+	}
+	var end SidecarRecoveryEnd
+	var err error
+	if view, ok := authority.(SidecarRecoveryEndView); ok {
+		end, err = view.ReadRecoveryEnd(ctx, record.filed())
+	}
+	switch {
+	case self.admittedBy(authority):
+		return false, nil
+	case self.removedBy(authority):
+		return false, ErrSidecarRevoked
+	case err != nil:
+		return false, fmt.Errorf("whether the last request is over is not known: %w", err)
+	}
+	return end != SidecarRecoveryEndNone, nil
+}
+
+func (self *sidecarRecoveryRecord) filed() *SidecarRecoveryFiled {
+	return &SidecarRecoveryFiled{StatementId: self.StatementId, LandedAt: self.LandedAt, NotAfterMs: self.NotAfterMs, Refused: self.Refused}
+}
+
+// Whether authority's log holds this sidecar's admission as revoked.
+func (self *Sidecar) removedBy(authority SidecarAuthority) bool {
+	identity := self.currentIdentity()
+	if authority == nil || identity == nil {
+		return false
+	}
+	admission := admissionForKeyHash(authority, identity.SidecarId)
+	return admission != nil && admission.Row.GetRevokedAt() != 0
+}
+
+// RecoveryEnd at a state read to the log's end, in which the device isn't admitted. What the log holds decides, and api's
+// refusal only where the log holds nothing of the statement.
+func configRecoveryEnd(state *ConfigState, filed *SidecarRecoveryFiled, now time.Time) SidecarRecoveryEnd {
+	if state == nil || len(filed.StatementId) != sha256.Size {
 		return SidecarRecoveryEndNone
 	}
-	proposal := state.proposals[[sha256.Size]byte(statementId)]
-	switch {
-	case proposal != nil && proposal.closed == ConfigProposalVetoed:
-		return SidecarRecoveryVetoed
-	case proposal != nil && proposal.closed == ConfigProposalVoided:
-		return SidecarRecoveryVoided
-	case proposal == nil && landedAt != 0 && landedAt <= state.Pin().GetVersion():
+	notAfterMs := filed.NotAfterMs
+	if proposal := state.proposals[[sha256.Size]byte(filed.StatementId)]; proposal != nil {
+		switch {
+		case proposal.closed == ConfigProposalVetoed:
+			return SidecarRecoveryVetoed
+		case proposal.closed == ConfigProposalVoided:
+			return SidecarRecoveryVoided
+		case proposal.closedAt != 0:
+			// it took effect, and the admission is gone since
+			return SidecarRecoveryGone
+		}
+		notAfterMs = proposal.row.GetNotAfterMs()
+	} else if filed.LandedAt != 0 && filed.LandedAt <= state.Pin().GetVersion() {
 		// a base carries the open proposals alone
 		return SidecarRecoveryGone
-	case (proposal == nil || proposal.closedAt == 0) && notAfter.Before(now):
+	} else if filed.Refused {
+		return SidecarRecoveryVoided
+	}
+	if notAfterMs != 0 && notAfterMs < now.UnixMilli() {
 		return SidecarRecoveryExpired
 	}
 	return SidecarRecoveryEndNone
@@ -618,6 +684,8 @@ func recoveryCatchUp(ctx context.Context, authority SidecarAuthority) {
 // presence countersignature. Answers where the recovery stands. Refusals: ErrSidecarActMode, ErrSidecarNoIdentity,
 // ErrSidecarActNoAuthority, ErrSidecarRecoveryUnavailable, ErrSidecarRecoveryOtherCode, ErrSidecarRecoveryUnbound,
 // ErrSidecarRecoveryAdmitted, ErrSidecarRecoveryRefused and ErrSidecarActRefused, each with nothing signed or kept;
+// ErrSidecarRevoked for a device removed since it was let in, and the log's own error where a request that seems over could
+// not be looked up, both with the result and nothing filed;
 // ErrSidecarRecoveryStopped once the anchor failed; and, from an anchor or a pass that could not run, its error, with
 // the result.
 func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin) (*SidecarRecovery, error) {
@@ -652,9 +720,15 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 	if authority == nil && recoveryArgs != nil && recoveryArgs.JoiningAuthority != nil {
 		authority = recoveryArgs.JoiningAuthority()
 	}
-	if record != nil && !self.admittedBy(authority) && record.end(authority) != SidecarRecoveryEndNone {
-		// filed anew below, under a fresh code too. The old record stays until the new one replaces it
-		record = nil
+	if record != nil {
+		over, err := self.recoveryOver(ctx, record, authority)
+		if err != nil {
+			return self.recoveryResult(record, authority), err
+		}
+		if over {
+			// filed anew below, under a fresh code too. The old record stays until the new one replaces it
+			record = nil
+		}
 	}
 	if record != nil {
 		if !bytes.Equal(record.KeySha256, keySha256) {

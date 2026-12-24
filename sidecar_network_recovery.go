@@ -5,7 +5,6 @@ package sidecar
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -234,8 +233,17 @@ func (self *codeRecoveryAuthority) PendingProposal(proposalId []byte) *bridge.Pr
 }
 
 // Why a filed admission can no longer take effect, once the log was read to its end.
-func (self *codeRecoveryAuthority) RecoveryEnd(statementId []byte, landedAt uint64, notAfter time.Time) SidecarRecoveryEnd {
-	return configRecoveryEnd(self.client.UnconfirmedState(), statementId, landedAt, notAfter, self.statementTime())
+func (self *codeRecoveryAuthority) RecoveryEnd(filed *SidecarRecoveryFiled) SidecarRecoveryEnd {
+	return configRecoveryEnd(self.client.UnconfirmedState(), filed, self.statementTime())
+}
+
+// RecoveryEnd by a read of the log to its end now.
+func (self *codeRecoveryAuthority) ReadRecoveryEnd(ctx context.Context, filed *SidecarRecoveryFiled) (SidecarRecoveryEnd, error) {
+	state, err := self.client.ReadUnconfirmedState(ctx)
+	if err != nil {
+		return SidecarRecoveryEndNone, err
+	}
+	return configRecoveryEnd(state, filed, self.statementTime()), nil
 }
 
 // Checks a signed statement at the current recovery log tip without appending it.

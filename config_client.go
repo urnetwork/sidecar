@@ -79,6 +79,8 @@ var (
 	ErrConfigClientGenesis = errors.New("config client: another genesis")
 	// api serves less than this device holds proof of: a hint's position, or a pin it held, is past what api serves.
 	ErrConfigClientWithheld = errors.New("config client: withheld")
+	// a joining device's follow that ended before the log did, with no error of its own
+	errConfigClientUnread = errors.New("config client: the log was not read to its end")
 )
 
 // What GET /network/config/projection?after= answers (§7.9's read row; plan-TEAM-genesis-custody #3).
@@ -323,6 +325,8 @@ type ConfigClient struct {
 	unconfirmed atomic.Pointer[ConfigLog]
 	// the state of that log at the tip its last whole read ended at, nil while no read reached one (UnconfirmedState)
 	unconfirmedTip atomic.Pointer[ConfigState]
+	// under followLock: the follow running now read that log to its end
+	unconfirmedRead bool
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -547,6 +551,23 @@ func (self *ConfigClient) UnconfirmedState() *ConfigState {
 	return self.unconfirmedTip.Load()
 }
 
+// UnconfirmedState by a follow of this call's own that read the log to its end: an error where it could not, whatever an
+// earlier read said.
+func (self *ConfigClient) ReadUnconfirmedState(ctx context.Context) (*ConfigState, error) {
+	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
+	defer cancel()
+	self.followLock.Lock()
+	defer self.followLock.Unlock()
+	err := self.followWithLock(followCtx)
+	if state := self.UnconfirmedState(); state != nil && self.unconfirmedRead {
+		return state, nil
+	}
+	if err == nil {
+		err = errConfigClientUnread
+	}
+	return nil, err
+}
+
 // Notes the end of a rows-only follow, whose last page was last.
 func (self *ConfigClient) noteUnconfirmedTip(last *ConfigProjection) {
 	log := self.unconfirmed.Load()
@@ -557,6 +578,7 @@ func (self *ConfigClient) noteUnconfirmedTip(last *ConfigProjection) {
 		}
 	}
 	self.unconfirmedTip.Store(state)
+	self.unconfirmedRead = state != nil
 	if self.args.joinRead != nil {
 		self.args.joinRead()
 	}
@@ -759,6 +781,12 @@ func (self *ConfigClient) takeConfigKeyWait() <-chan struct{} {
 func (self *ConfigClient) follow(ctx context.Context) error {
 	self.followLock.Lock()
 	defer self.followLock.Unlock()
+	return self.followWithLock(ctx)
+}
+
+// follow, under followLock.
+func (self *ConfigClient) followWithLock(ctx context.Context) error {
+	self.unconfirmedRead = false
 	defer self.noteStopped()
 	if fork := self.stop(); fork != nil {
 		self.uncover()
