@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,9 +51,13 @@ func testGitHostActions(t *testing.T) map[string]*StoredCanonicalAction {
 	for range DefaultGitHostSettings().PushCommitCount {
 		commits = append(commits, GitHostCommit{Oid: oid("4"), Subject: "One of many"})
 	}
+	runs := []string{}
+	for i := range DefaultGitHostSettings().PushFileCount {
+		runs = append(runs, ".github/workflows/"+strconv.Itoa(i)+".yml")
+	}
 	for name, push := range map[string]*GitHostPush{
 		"git_push_replaces": testGitPushFull(),
-		"git_push_again": {Repository: "code.example/acme/app", Attempt: 1, Updates: []GitHostRefUpdate{
+		"git_push_again": {Repository: "code.example/acme/app", Attempt: 1, Runs: runs, RunsMore: 3, Updates: []GitHostRefUpdate{
 			{Ref: "refs/heads/b\u00fccher", New: oid("4"), Commits: commits, CommitCount: len(commits) + 7, RestSha256: strings.Repeat("a", 64)}}},
 		"git_push_adds": {Repository: "code.example/acme/app", Updates: []GitHostRefUpdate{
 			{Ref: "refs/heads/main", Old: oid("1"), New: oid("2"), CommitCount: 1, Commits: []GitHostCommit{{Oid: oid("2"), Subject: "Fix the build"}}}}},
@@ -143,7 +148,7 @@ func TestApprovalLinesOfGitHosts(t *testing.T) {
 		}
 	}
 	long := testApprovalLinesOfCompute(t, actions["git_push_again"])
-	for _, line := range []string{"branch | content b\u00fccher", `plain_letters | content "b\u00fccher"`, "ref_change | word ref_new", "older_commits | count 7"} {
+	for _, line := range []string{"branch | content b\u00fccher", `plain_letters | content "b\u00fccher"`, "ref_change | word ref_new", "older_commits | count 7", "host_runs_more | count 3"} {
 		if !slices.Contains(long, line) {
 			t.Errorf("no line %q in\n%s", line, strings.Join(long, "\n"))
 		}
