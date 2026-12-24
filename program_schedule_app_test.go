@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The app from its start to its quit: the schedules' watch, and what it told
@@ -121,4 +122,78 @@ func TestAppScheduleBesideAnotherDevice(t *testing.T) {
 	if len(ur.notices) != 0 {
 		t.Fatal("the other device spoke of a schedule that isn't its own", <-ur.notices)
 	}
+}
+
+// The app quits in the middle of a run. The next start records that the run
+// stopped and doesn't start it again, and the schedule goes on: before, its
+// claim kept the program busy for good.
+func TestAppScheduleQuitDuringARun(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	clock := r.world.records.clock
+	start, begun := r.scheduler.Run, make(chan struct{})
+	r.scheduler.Run = func(ctx context.Context, plan *sidecar.ProgramScheduledStart) error {
+		if err := start(ctx, plan); err != nil {
+			return err
+		}
+		close(begun)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	app := openTestProgramApp(t, r.scheduler)
+	clock.AdvanceTo(r.activated.Add(time.Hour))
+	<-begun
+	app.quit()
+	if outcome := r.outcome(); outcome != sidecar.ProgramScheduleRunning {
+		t.Fatal("the quit left another outcome than the claim's, so this test shows nothing", outcome)
+	}
+
+	clock.AdvanceTo(r.activated.Add(time.Hour + 10*time.Minute))
+	r.world.open()
+	r.scheduler.Standing, r.scheduler.Run = r.world.standing, start
+	app = openTestProgramApp(t, r.scheduler)
+	clock.AdvanceTo(r.activated.Add(2 * time.Hour))
+	app.hears(sidecar.ProgramScheduleCompleted, r.activated.Add(2*time.Hour))
+	if calls := r.calls.Load(); calls != 2 {
+		t.Fatal("the cut run and the next one, each once", calls)
+	}
+}
+
+// The same with a time that passed while the app was closed: the cut run
+// takes nothing from it, and it runs late, within the catch-up time.
+func TestAppScheduleQuitDuringARunThenCatchesUp(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	clock := r.world.records.clock
+	start, begun := r.scheduler.Run, make(chan struct{})
+	r.scheduler.Run = func(ctx context.Context, plan *sidecar.ProgramScheduledStart) error {
+		if err := start(ctx, plan); err != nil {
+			return err
+		}
+		close(begun)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	app := openTestProgramApp(t, r.scheduler)
+	clock.AdvanceTo(r.activated.Add(time.Hour))
+	<-begun
+	app.quit()
+	clock.AdvanceTo(r.activated.Add(2*time.Hour + 10*time.Minute))
+	r.world.open()
+	r.scheduler.Standing, r.scheduler.Run = r.world.standing, start
+	app = openTestProgramApp(t, r.scheduler)
+	app.hears(sidecar.ProgramScheduleCompleted, r.activated.Add(2*time.Hour))
+	if calls := r.calls.Load(); calls != 2 {
+		t.Fatal("the cut run and the late one, each once", calls)
+	}
+}
+
+// The outcome that the schedule's newest version records.
+func (self *testProgramRunner) outcome() string {
+	self.world.t.Helper()
+	last := &protocol.ProgramScheduleBody{}
+	for _, body := range self.world.schedules(self.schedule) {
+		if last.GetLastTimeMillis() <= body.GetLastTimeMillis() {
+			last = body
+		}
+	}
+	return last.GetLastOutcome()
 }
