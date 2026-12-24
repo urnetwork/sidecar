@@ -38,6 +38,7 @@ const (
 	HarnessEventJobUpdate        HarnessEventType = "job_update"
 	HarnessEventJobEnd           HarnessEventType = "job_end"
 	HarnessEventLoop             HarnessEventType = "loop"
+	HarnessEventSessionLeft      HarnessEventType = "session_left"
 )
 
 // The work update's agent is in the event envelope. A nil Work clears the goal.
@@ -372,6 +373,12 @@ func NewHarnessAgentSpawnedEvent(link *HarnessAgentLink) *HarnessEvent {
 func NewHarnessAgentExitedEvent(link *HarnessAgentLink, stopReason string) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventAgentExited, "child", link.ChildId.String(), "name", link.Name,
 		"model", link.Model, "where", link.Where, "run", link.RunId.String(), "stopReason", stopReason)
+}
+
+// session_left, an agent's last event where another device has its session now: moved where the session went on there for good, else
+// somebody takes it there just now, and it may still be open here again.
+func NewHarnessSessionLeftEvent(deviceId Id, moved bool) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventSessionLeft, "device", deviceId.String(), "moved", moved)
 }
 
 // attach_status's states and modes (§7.10).

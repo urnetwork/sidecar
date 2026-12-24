@@ -423,6 +423,14 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventAgentExited:
 		self.noteWithLock(prefix, fmt.Sprintf("↳ %s exited: %s", harnessTerminalString(event, "name"),
 			harnessTerminalString(event, "stopReason")))
+	case HarnessEventSessionLeft:
+		moved := false
+		event.Decode("moved", &moved)
+		if moved {
+			self.noteWithLock(prefix, "this session went on on another device")
+		} else {
+			self.noteWithLock(prefix, "another device takes this session")
+		}
 	case HarnessEventAttachStatus:
 		self.noteWithLock(prefix, fmt.Sprintf("⇄ %s: %s (%s)", harnessTerminalString(event, "state"),
 			harnessTerminalString(event, "harness"), harnessTerminalString(event, "mode")))

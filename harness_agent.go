@@ -1374,6 +1374,11 @@ func (self *harnessAgent) closeAgent() bool {
 	if err := self.workspaceRef.release(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
+	// a closed run is not reopened (harness_reopen.go), and neither is one whose session went on on another device
+	takerId, isMoved := self.lease.loser()
+	if takerId != (Id{}) {
+		self.emit(NewHarnessSessionLeftEvent(takerId, isMoved))
+	}
 	self.subscribers.close()
 	func() {
 		self.harness.stateLock.Lock()
@@ -1384,8 +1389,6 @@ func (self *harnessAgent) closeAgent() bool {
 	self.harness.viewClosed(self.id)
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
-	// a closed run is not reopened (harness_reopen.go), and neither is one whose session went on on another device
-	takerId, isMoved := self.lease.loser()
 	if self.lease.open() {
 		if !self.lease.live() && !self.lease.isResting() {
 			// the claim can't be given up, so the record says that this device is done with the run

@@ -40,7 +40,13 @@ func testPromptEnd(t *testing.T, agent *harnessAgent, text string) (reason strin
 	harnessPromptIdle(t, agent, text)
 	events := log.until(t, HarnessEventAgentSettled)
 	last := events[len(events)-1]
-	return harnessStopReason(last), last.fields.str("device")
+	return harnessStopReason(last), testEventDevice(last)
+}
+
+func testEventDevice(event *HarnessEvent) string {
+	deviceId := ""
+	event.Decode("device", &deviceId)
+	return deviceId
 }
 
 // A minute after its last step the session is free for another device at once. The next prompt here takes it again with one request.
@@ -92,11 +98,18 @@ func TestSessionAtRestIsTaken(t *testing.T) {
 				taken.release()
 				want = HarnessStopSessionMoved
 			}
+			log := harnessCollect(t, agent)
 			reason, deviceId := testPromptEnd(t, agent, "What I typed.")
 			if reason != want || deviceId != taken.claim.Holder.String() {
 				t.Fatalf("the prompt ended with %q and names %q", reason, deviceId)
 			}
 			agent.waitWorkClosed()
+			left := log.until(t, HarnessEventSessionLeft)
+			moved := false
+			last := left[len(left)-1]
+			if last.Decode("moved", &moved); moved != stands || testEventDevice(last) != taken.claim.Holder.String() {
+				t.Fatalf("the agent's last event says moved %t to %q", moved, testEventDevice(last))
+			}
 			nodes, _ := (&harnessTestRunReader{journal: world.journal}).Nodes(t.Context(), session.runId)
 			for _, node := range nodes {
 				if message := node.Entry.Message(); message != nil && strings.Contains(message.Text(), "What I typed.") {
