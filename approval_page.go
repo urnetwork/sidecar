@@ -44,6 +44,9 @@ func (self *ApprovalRender) Page() *ApprovalPage {
 	warnings := self.asked()
 	if self.Compute != nil {
 		warnings = slices.Concat(self.Compute.Exposures, self.Compute.Flags, warnings)
+		if self.Compute.Auto != nil {
+			warnings = append(warnings, self.Compute.Auto.Notes...)
+		}
 	}
 	return &ApprovalPage{
 		Subject:  self.subject(),

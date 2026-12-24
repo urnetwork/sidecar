@@ -15,10 +15,10 @@ import (
 )
 
 // Whether the render's page can say all its text does: every field of its kind has a form, the render holds their lines,
-// and the text holds neither a disclosure without a line nor the card of the device's own check, whose sentences have no ids.
+// and the text holds no disclosure without a line and no card of the device's check without its notes.
 func (self *ApprovalRender) finished() bool {
 	return slices.Contains(approvalLineKinds, self.Kind) && len(self.Lines) != 0 &&
-		(self.Compute == nil || self.Compute.Auto == nil && (self.Compute.DisclosureId == "" ||
+		(self.Compute == nil || (self.Compute.Auto == nil || len(self.Compute.Auto.Notes) != 0) && (self.Compute.DisclosureId == "" ||
 			slices.ContainsFunc(self.Lines, func(line *ApprovalLine) bool { return line.Id == ApprovalLineDisclosure })))
 }
 
@@ -88,7 +88,16 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteRequestSealed: true, ApprovalNoteRequestUnread: true, ApprovalNoteRequestMismatch: true,
 	ApprovalNoteRequestName: true, ApprovalNoteDisclosureMissing: true, ApprovalNoteLinkHost: true,
 	ApprovalNoteLinkUnknown: true, ApprovalNoteSupportFiles: true, ApprovalNoteCalendarLinkUnread: true,
-	ApprovalNoteCalendarLinkGone: true, ApprovalNoteCalendarLinkChanged: true, ApprovalNoteDoesAdmitDevice: true,
+	ApprovalNoteCalendarLinkGone: true, ApprovalNoteCalendarLinkChanged: true, ApprovalNoteCheckAsks: true,
+	ApprovalNoteCheckMember: true, ApprovalNoteCheckPeople: true, ApprovalNoteCheckNewDestination: true,
+	ApprovalNoteCheckCopied: true, ApprovalNoteCheckUnclassified: true, ApprovalNoteCheckOwnDefinition: true,
+	ApprovalNoteCheckSession: true, ApprovalNoteCheckContinues: true, ApprovalNoteCheckCrosses: true,
+	ApprovalNoteCheckAttached: true, ApprovalNoteCheckBudget: true, ApprovalNoteCheckSecret: true,
+	ApprovalNoteCheckHidden: true, ApprovalNoteCheckInstructions: true, ApprovalNoteCheckFile: true,
+	ApprovalNoteCheckCalendarShared: true, ApprovalNoteCheckEventLink: true, ApprovalNoteCheckSupportPrivate: true,
+	ApprovalNoteCheckSupportTee: true, ApprovalNoteCheckReadMissing: true, ApprovalNoteCheckAlways: true,
+	ApprovalNoteCheckLimit: true, ApprovalNoteCheckAskedBefore: true, ApprovalNoteCheckUnavailable: true,
+	ApprovalNoteCheckNotAcknowledged: true, ApprovalNoteCheckOther: true, ApprovalNoteDoesAdmitDevice: true,
 	ApprovalNoteDoesScheduled: true, ApprovalNoteDoesSendMail: true, ApprovalNoteDoesCreateAddress: true,
 	ApprovalNoteDoesUnsubscribe: true, ApprovalNoteDoesMailUnverified: true, ApprovalNoteDoesOpenAddress: true,
 	ApprovalNoteDoesSendEnclave: true, ApprovalNoteDoesSendMember: true, ApprovalNoteDoesSendDevice: true,

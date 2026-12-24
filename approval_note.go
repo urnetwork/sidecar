@@ -113,6 +113,51 @@ const (
 	ApprovalNoteCalendarLinkChanged = "calendar_link_changed"
 )
 
+// The ids of why the automatic check left a request to the person (approval_auto_card.go): that it did, then a sentence for
+// each of its rules that held and for its reason.
+const (
+	ApprovalNoteCheckAsks = "check_asks"
+	// What it reaches: another member's agent, enclave or inbox; other people; a place not used before; a target that may
+	// have been copied from content of others.
+	ApprovalNoteCheckMember         = "check_member"
+	ApprovalNoteCheckPeople         = "check_people"
+	ApprovalNoteCheckNewDestination = "check_new_destination"
+	ApprovalNoteCheckCopied         = "check_copied"
+	// A service's call that no rule of its definition names, and one of a definition the person made.
+	ApprovalNoteCheckUnclassified  = "check_unclassified"
+	ApprovalNoteCheckOwnDefinition = "check_own_definition"
+	// It starts a session to type into; goes on with an earlier run; moves data between the person's own and an enclave;
+	// gives work to a harness attached from a device.
+	ApprovalNoteCheckSession   = "check_session"
+	ApprovalNoteCheckContinues = "check_continues"
+	ApprovalNoteCheckCrosses   = "check_crosses"
+	ApprovalNoteCheckAttached  = "check_attached"
+	// Its budget is above what the check may approve.
+	ApprovalNoteCheckBudget = "check_budget"
+	// What it holds: what looks like a secret, hidden characters, instructions hidden for the agent, a file.
+	ApprovalNoteCheckSecret       = "check_secret"
+	ApprovalNoteCheckHidden       = "check_hidden"
+	ApprovalNoteCheckInstructions = "check_instructions"
+	ApprovalNoteCheckFile         = "check_file"
+	// The calendar is shared, or may be; a link of an event is flagged.
+	ApprovalNoteCheckCalendarShared = "check_calendar_shared"
+	ApprovalNoteCheckEventLink      = "check_event_link"
+	// Private data to support; a message to support where the person or the team lets an agent work under TEE only.
+	ApprovalNoteCheckSupportPrivate = "check_support_private"
+	ApprovalNoteCheckSupportTee     = "check_support_tee"
+	// This device no longer holds all the run read.
+	ApprovalNoteCheckReadMissing = "check_read_missing"
+	// Requests like it always come to the person; the check's limit is reached; it asked in this run before; it does not run
+	// here; the person has not acknowledged its disclosure.
+	ApprovalNoteCheckAlways          = "check_always"
+	ApprovalNoteCheckLimit           = "check_limit"
+	ApprovalNoteCheckAskedBefore     = "check_asked_before"
+	ApprovalNoteCheckUnavailable     = "check_unavailable"
+	ApprovalNoteCheckNotAcknowledged = "check_not_acknowledged"
+	// A rule or a reason this build does not name, by its number.
+	ApprovalNoteCheckOther = "check_other"
+)
+
 // The lines a note is about, by the ids the page's own lines go by.
 const (
 	ApprovalFieldHost        = "host"

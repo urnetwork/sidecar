@@ -117,7 +117,7 @@ func TestApprovalPageWordedInDoubt(t *testing.T) {
 		t.Error("a line for support under its field's name keeps the page from being worded")
 	}
 
-	// the check's own card and a disclosure's line stand in the text alone
+	// the check's card without its notes, and a disclosure without its line, stand in the text alone
 	render := testApprovalLineRenders(t)["fetch_unlisted_url"]
 	if !render.Page().Worded(nil) {
 		t.Fatal("a fetch's page is not worded")
