@@ -8219,7 +8219,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1273. **When does the Bot say “Nothing left behind”?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Only when it is true of the folders on this device too. While the device keeps a folder with unsaved work, the indicator says “Unsaved work”. Where the folders can’t be read, it says so.
-    - It is a condition of the first release. Not joined yet (2026-12-24).
+    - The words are “Unsaved work” and “Couldn’t check for unsaved work” (DESIGN-UI.md, T1).
+    - It is a condition of the first release. Written in the core and the sdk, in no app yet. Not tested and not joined yet (2026-12-24).
 
 1274. **Do the forms of Git and sign-ins and of Unsaved work stand as built?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
