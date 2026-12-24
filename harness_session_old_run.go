@@ -34,6 +34,9 @@ import (
 // Another device of the person did this same act before the session went on here. It isn't done again.
 var ErrSessionActDone = errors.New("already done: another device of the person did exactly this before the session went on here, so it was not done again")
 
+// What a child did can't be read now, so nothing about it is settled.
+var errHarnessChildUnread = errors.New("the child's record can't be read now")
+
 // Names the device for the person. The text doesn't, since a model reads it.
 type SessionActDoneError struct {
 	Device Id
@@ -326,6 +329,11 @@ func (self *harnessAgent) endAway(ctx context.Context, open *harnessOpenAct) err
 		}
 		var err error
 		if open.isChild {
+			// first: a device may have written something and been revoked since the last look, and what is stopped here is asked about no more
+			self.harness.readChildActs(ctx, agent.run, open, self.harness.sending(ctx))
+			if agent.run.openActs.isUnread(open.id) {
+				return errHarnessChildUnread
+			}
 			err = agent.stopAskingAway(ctx, open)
 		} else {
 			err = agent.lookAtAway(ctx, reader, open, agent.oldRunOf(open))

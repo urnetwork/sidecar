@@ -40,6 +40,10 @@ func keptDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			reply.Kept, err = harness.KeptFolders(ctx)
 			return err
 		}),
+		method(DaemonMethodKeptCount, false, func(ctx context.Context, harness *Harness, params *DaemonKeptParams, reply *DaemonKeptReply, origin SidecarActOrigin) (err error) {
+			reply.Count, err = harness.KeptFolderCount(ctx)
+			return err
+		}),
 		method(DaemonMethodKeptDelete, true, func(ctx context.Context, harness *Harness, params *DaemonKeptParams, reply *DaemonKeptReply, origin SidecarActOrigin) error {
 			return harness.DeleteKeptFolder(ctx, params.Id, origin)
 		}),

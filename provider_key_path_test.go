@@ -556,6 +556,43 @@ func TestProviderKeyCallEndsWaiting(t *testing.T) {
 	}
 }
 
+// Words that never come.
+type testProviderKeySilentBody struct {
+	ctx context.Context
+}
+
+func (self *testProviderKeySilentBody) Read(buffer []byte) (int, error) {
+	<-self.ctx.Done()
+	return 0, self.ctx.Err()
+}
+
+func (self *testProviderKeySilentBody) Close() error {
+	return nil
+}
+
+// A failure whose words never come keeps its status, which says that the call may have been charged. A person who stops
+// meanwhile ends it as theirs.
+func TestProviderKeyFailureKeepsItsStatusWithoutItsWords(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		ctx, cancel := context.WithCancel(t.Context())
+		for _, stopped := range []bool{false, true} {
+			if stopped {
+				cancel()
+			}
+			watch := newProviderKeyWatch(ctx, RealClock{})
+			watch.within(time.Millisecond)
+			response := &http.Response{StatusCode: status, Header: http.Header{}, Body: &testProviderKeySilentBody{ctx: watch.ctx}}
+			err := readProviderKeyRefusal(ctx, watch, response, ProviderKeyAnthropic, []byte(testProviderKeyCanary), DefaultProviderKeySettings())
+			answered := (*ProviderKeyError)(nil)
+			if stopped != errors.Is(err, context.Canceled) || !stopped && (!errors.As(err, &answered) || answered.Status != status) {
+				t.Errorf("%d, stopped %t: %v", status, stopped, err)
+			}
+			watch.stop()
+		}
+		cancel()
+	}
+}
+
 // A list greys a key's row with why. A lookup of the one model leaves a stopped key's row, so its call says why it
 // stopped, and asks the broker nothing. No one is asked anything.
 func TestProviderKeyRowsLimited(t *testing.T) {

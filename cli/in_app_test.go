@@ -1,12 +1,20 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -32,6 +40,58 @@ func TestNothingTakesTheAppForUr(t *testing.T) {
 		if strings.Contains(string(source), "os.Executable()") {
 			t.Errorf("%s asks for the running program, which is the app where the app runs the daemon: urRunningExecutable", name)
 		}
+	}
+}
+
+// What the daemon in an app leaves out against `ur daemon`, whole: its service's sockets, the start at sign-in and the
+// update, which are the app's own. Mail, the Bot, the programs' schedules (Daemon.HostLocalProgramSchedules), the bridges
+// and the Go apps are ur daemon's, so nothing else may stand behind the question whether an app runs it.
+func TestInAppDaemonLeavesOutOnlyThese(t *testing.T) {
+	names, err := filepath.Glob("*.go")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("cli's files: %d, %v", len(names), err)
+	}
+	files := token.NewFileSet()
+	left := map[string]bool{}
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(files, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			branch, ok := node.(*ast.IfStmt)
+			if !ok {
+				return true
+			}
+			condition := &strings.Builder{}
+			if err := printer.Fprint(condition, files, branch.Cond); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(condition.String(), ".inApp == nil") {
+				return true
+			}
+			ast.Inspect(branch.Body, func(node ast.Node) bool {
+				if call, ok := node.(*ast.CallExpr); ok {
+					function := &strings.Builder{}
+					if err := printer.Fprint(function, files, call.Fun); err != nil {
+						t.Fatal(err)
+					}
+					left[name+" "+function.String()] = true
+				}
+				return true
+			})
+			return true
+		})
+	}
+	want := []string{
+		"cmd_daemon.go daemon.Close", "cmd_daemon.go daemon.RegisterMethod", "cmd_daemon.go newUrDaemonSignIn",
+		"cmd_daemon.go signIn.methods", "cmd_daemon.go startUrDaemonUpdate", "cmd_daemon.go urGatewayInheritedListeners",
+	}
+	if got := slices.Sorted(maps.Keys(left)); !slices.Equal(got, want) {
+		t.Fatalf("an app's daemon leaves out\n%s\nnot\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -67,6 +127,43 @@ func TestInAppNamesTheInstalledUr(t *testing.T) {
 	}
 	if window := urPromptWindow(); window != 7 {
 		t.Errorf("the prompt's window: %d", window)
+	}
+}
+
+// A Sidecar that still closes holds the app's daemon, and so the lock and the next start, until it has ended. ur's own
+// process ends instead.
+func TestInAppDaemonWaitsForASidecarThatClosesLate(t *testing.T) {
+	(*urInAppDaemon)(nil).closedLate(func(context.Context) error { t.Error("ur waited"); return nil })
+	(*urInAppDaemon)(nil).waitForLate()
+	synctest.Test(t, func(t *testing.T) {
+		daemon := &urInAppDaemon{cancel: func() {}, done: make(chan struct{})}
+		daemon.waitForLate()
+		for _, after := range []time.Duration{time.Minute, time.Hour} {
+			closed := time.After(after)
+			daemon.closedLate(func(ctx context.Context) error {
+				select {
+				case <-closed:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+		}
+		from := time.Now()
+		daemon.waitForLate()
+		if waited := time.Since(from); waited != time.Hour {
+			t.Fatalf("waited %s for the slowest", waited)
+		}
+	})
+	// and the lock goes back after that wait
+	source, err := os.ReadFile("cmd_daemon.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait, release := strings.Index(string(source), "cli.inApp.waitForLate()"), strings.Index(string(source), "daemon.ReleaseLock()")
+	if wait < 0 || release < wait || strings.Count(string(source), "daemon.ReleaseLock()") != 1 ||
+		strings.Count(string(source), "cli.inApp.closedLate(running.CloseAndWait)") != 1 {
+		t.Fatalf("the wait at %d, the lock back at %d", wait, release)
 	}
 }
 

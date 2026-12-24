@@ -311,38 +311,7 @@ func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
 			}
 			world.net.Faults().Clear()
 
-			api := world.engines.Api()
-			held, release, landed := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			var holds, lands sync.Once
-			api.RouteConfigDelta(world.networkId, func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
-				signed := &bridge.Signed{}
-				if err := proto.Unmarshal(signedBytes, signed); err != nil {
-					return nil, err
-				}
-				if signed.GetType() != uint32(bridge.SignedType_SIGNED_REPO_DELETE) {
-					return api.AppendStatement(ctx, world.networkId, signedBytes)
-				}
-				holds.Do(func() { close(held) })
-				select {
-				case <-release:
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-				pin, err := api.AppendStatement(ctx, world.networkId, signedBytes)
-				if err != nil {
-					return nil, err
-				}
-				lands.Do(func() {
-					close(landed)
-					if stops {
-						// its answer never comes
-						<-ctx.Done()
-						err = ctx.Err()
-					}
-				})
-				return pin, err
-			})
-			t.Cleanup(func() { api.RouteConfigDelta(world.networkId, nil) })
+			held, release, landed := world.holdDeletion(!stops)
 			world.open(second)
 			world.awaitClosed("the other device's RepoDelete", held)
 
@@ -364,7 +333,7 @@ func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
 				}
 				return 0 < world.vaultRefCount(first, begun), "no ref"
 			})
-			close(release)
+			release()
 			world.awaitClosed("the RepoDelete in the log", landed)
 			if stops {
 				if err := world.instances["second"].Restart(); err != nil {
@@ -373,15 +342,147 @@ func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
 				second = world.instances["second"].Sidecar(world.networkId)
 				world.open(second)
 			}
-			world.await("the vault restored", func() (bool, string) {
-				deletion := second.ConfigFollower().VerifiedState().Repo(begun).GetDeletion()
-				return deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() != 0, fmt.Sprintf("%v", deletion)
-			})
-			if vaultId := world.awaitVault(first, second); vaultId != begun {
-				t.Fatalf("the member's vault was %s and is %s", begun, vaultId)
-			}
+			world.awaitRestored(begun, first, second)
 			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
 		})
+	}
+}
+
+// evs says that the vault another device deletes was never active, and only then the device that began it finishes it,
+// at a host that hasn't heard of the deletion. The other device asks again before it takes the vault for empty, and
+// restores it.
+func TestVaultFinishedBetweenTheTwoLooksIsRestored(t *testing.T) {
+	world, maker := newTestMemberVaultNetwork(t)
+	first, second := world.admitStandingBy("second", maker)
+	begun := world.stopMaker(first, testVaultStopKeyed.plan)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	if err := first.CloseAndWait(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.net.Faults().Clear()
+	held, release, _ := world.holdDeletion(true)
+	world.open(second)
+	world.awaitClosed("the other device's RepoDelete", held)
+	// nothing moves the clock from here on, so the wait between the two looks shows by when it ends
+	now := world.net.Clock().Now()
+	again := now.Add(sidecar.DefaultEvsSettings().ExchangeScopeWaitTimeout)
+	waits := func() (int, <-chan struct{}) {
+		timers, added := world.net.Clock().WatchTimers()
+		return len(timers) - len(slices.DeleteFunc(slices.Clone(timers), again.Equal)), added
+	}
+	others, _ := waits()
+	release()
+	timeout := time.After(urTestTimeout)
+	for {
+		count, added := waits()
+		if others < count {
+			break
+		}
+		select {
+		case <-added:
+		case <-timeout:
+			t.Fatal("the other device doesn't look again")
+		}
+	}
+	world.changeRepoObject(begun, func(object *protocol.EvsRepoObject) {
+		if object.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING {
+			t.Errorf("the vault stood %s after the first look", object.GetState())
+		}
+		object.State, object.StateMs = protocol.EvsRepoState_EVS_REPO_ACTIVE, now.UnixMilli()
+	})
+
+	if err := world.instances["first"].Restart(); err != nil {
+		t.Fatal(err)
+	}
+	first = world.instances["first"].Sidecar(world.networkId)
+	world.open(first)
+	world.awaitRestored(begun, first, second)
+	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
+}
+
+// Holds each RepoDelete on its way to the network's log until release: held closes at the first, and landed once one is
+// in the log and evs knows of it. Where answers is false that one's sender never hears of it.
+func (self *testMemberVaultWorld) holdDeletion(answers bool) (held <-chan struct{}, release func(), landed <-chan struct{}) {
+	api := self.engines.Api()
+	reached, released, entered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var holds, lands sync.Once
+	api.RouteConfigDelta(self.networkId, func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(signedBytes, signed); err != nil {
+			return nil, err
+		}
+		if signed.GetType() != uint32(bridge.SignedType_SIGNED_REPO_DELETE) {
+			return api.AppendStatement(ctx, self.networkId, signedBytes)
+		}
+		holds.Do(func() { close(reached) })
+		select {
+		case <-released:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		pin, err := api.AppendStatement(ctx, self.networkId, signedBytes)
+		if err != nil {
+			return nil, err
+		}
+		if err := self.engines.Sync(ctx, self.networkId); err != nil {
+			return nil, err
+		}
+		lands.Do(func() {
+			close(entered)
+			if !answers {
+				<-ctx.Done()
+				err = ctx.Err()
+			}
+		})
+		return pin, err
+	})
+	self.t.Cleanup(func() { api.RouteConfigDelta(self.networkId, nil) })
+	return reached, sync.OnceFunc(func() { close(released) }), entered
+}
+
+// Waits until the vault begun, which was deleted, is restored, and is the one vault its member's devices administer.
+func (self *testMemberVaultWorld) awaitRestored(begun sidecar.Id, devices ...*sidecar.Sidecar) {
+	self.t.Helper()
+	self.await("the vault restored", func() (bool, string) {
+		for _, running := range devices {
+			deletion := running.ConfigFollower().VerifiedState().Repo(begun).GetDeletion()
+			if deletion.GetDeletedAt() == 0 || deletion.GetRestoredAt() == 0 {
+				return false, fmt.Sprintf("%v", deletion)
+			}
+		}
+		return true, ""
+	})
+	if vaultId := self.awaitVault(devices...); vaultId != begun {
+		self.t.Fatalf("the member's vault was %s and is %s", begun, vaultId)
+	}
+}
+
+// The device that began the vault is still at it when another one puts it away, and its store takes the vault's last
+// step again just then. evs takes nothing into that vault any more, and what the device had written goes into the new
+// one.
+func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
+	world, maker := newTestMemberVaultNetwork(t)
+	first, second := world.admitStandingBy("second", maker)
+	begun := world.stopMaker(first, testVaultStopKeyed.plan)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.open(second)
+	api := world.engines.Api()
+	var lands sync.Once
+	api.RouteConfigDelta(world.networkId, func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
+		pin, err := api.AppendStatement(ctx, world.networkId, signedBytes)
+		signed := &bridge.Signed{}
+		if err == nil && proto.Unmarshal(signedBytes, signed) == nil && signed.GetType() == uint32(bridge.SignedType_SIGNED_REPO_DELETE) {
+			lands.Do(world.net.Faults().Clear)
+		}
+		return pin, err
+	})
+	t.Cleanup(func() { api.RouteConfigDelta(world.networkId, nil) })
+	made := world.awaitVaultAfter(begun, first, second)
+	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
+	if again := world.awaitVaultAfter(begun, first, second); again != made {
+		t.Fatalf("the member's vault was %s and is %s", made, again)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -471,7 +472,7 @@ func TestHarnessRemoteChildIsAskedAboutWhereItsLinkBreaks(t *testing.T) {
 			world.wantSent(1, "the agent is still to hear from the child")
 			world.childHears(childRunId, testActChildCall, false)
 			if !c.restarted {
-				ended(c.isHeard)
+				ended(c.isHeard, false)
 			}
 			if c.restarted || c.isHeard {
 				world.clock.Advance(1)
@@ -489,6 +490,161 @@ func TestHarnessRemoteChildIsAskedAboutWhereItsLinkBreaks(t *testing.T) {
 			world.wantSent(3, "the person has decided")
 		}()
 	}
+}
+
+// A child on another device sent a mail whose outcome nobody knows. The person is asked about it while the link to that device stands, and after
+// the child's answer came and said that it left an act open. What the child finished is for the agent here to hear, and one answer of the
+// person settles the rest.
+func TestHarnessRemoteChildIsAskedAboutWhatItLeavesOpen(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		isOver, isRestart bool
+	}{{name: "the link stands"}, {name: "the answer came", isOver: true}, {name: "the answer came, and this app started again", isOver: true, isRestart: true}} {
+		func() {
+			t.Log(c.name)
+			world := newTestActWorld(t)
+			deviceId, childRunId, actId := world.approval.spend.phone, NewId(), NewId()
+			ended, err := world.keeper.(*harnessAgent).nameRemoteChild(t.Context(), childRunId, deviceId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.childActs(childRunId, actId, testActTo, testActChildCall)
+			world.childMarks(childRunId, &harnessActMark{Act: actId, State: harnessActUncertain})
+			world.childHears(childRunId, testActChildCall, true)
+			world.childActs(childRunId, NewId(), "bob@example.test", "a later call")
+			world.childHears(childRunId, "a later call", false)
+			if c.isOver {
+				ended(true, true)
+			}
+			if c.isRestart {
+				world.clock.Advance(1)
+				world.restart()
+			}
+			world.ask(testActTo)
+			world.wantSent(0, "nobody has decided about the child's mail")
+			world.wantAnswered(deviceId, testActUncertain, true)
+			world.ask(testActTo)
+			world.ask("bob@example.test")
+			world.wantSent(3, "the person has decided, and the agent heard of the other mail")
+			if requests := world.requests(); len(requests) != 1 {
+				t.Fatalf("%d requests, want the one", len(requests))
+			}
+		}()
+	}
+}
+
+// The record of a child on another device was read while its link stood, and the child did one more act before the link broke. The person is
+// asked about that one too, whatever the first was and whether they have answered about it.
+func TestHarnessRemoteChildIsReadAgainOnceItsLinkEnds(t *testing.T) {
+	for _, isAnswered := range []bool{false, true} {
+		func() {
+			t.Log("the person answered about the first act while the link stood", isAnswered)
+			world := newTestActWorld(t)
+			deviceId, childRunId, actId, sent := world.approval.spend.phone, NewId(), NewId(), 1
+			ended, err := world.keeper.(*harnessAgent).nameRemoteChild(t.Context(), childRunId, deviceId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if isAnswered {
+				world.childActs(childRunId, actId, "bob@example.test", "the first call")
+			} else {
+				world.childMarks(childRunId, &harnessActMark{Act: actId, State: harnessActBegun, Kind: uint32(SidecarActionGitPush),
+					Sha256: bytes.Repeat([]byte{1}, 32), Call: "the first call"})
+			}
+			world.childMarks(childRunId, &harnessActMark{Act: actId, State: harnessActUncertain})
+			world.childHears(childRunId, "the first call", true)
+			world.ask("bob@example.test")
+			if isAnswered {
+				world.wantSent(0, "nobody has decided about the child's first mail")
+				world.wantAnswered(deviceId, testActUncertain, true)
+			}
+			world.wantSent(sent, "the child's first act is decided on, or of another kind")
+
+			world.childActs(childRunId, NewId(), testActTo, testActChildCall)
+			world.childHears(childRunId, testActChildCall, false)
+			ended(false, false)
+			world.ask(testActTo)
+			world.wantSent(sent, "nobody told the agent of the mail that the child sent last")
+			world.wantAnswered(deviceId, testActDone, true)
+			world.ask(testActTo)
+			world.wantSent(sent+2, "the person has decided")
+		}()
+	}
+}
+
+// A child on another device left an act open that was asked for while the link stood, and settled it before it answered. A read of its record
+// that was under way as it answered brings nothing back.
+func TestHarnessRemoteChildThatAnsweredIsAskedAboutNoMore(t *testing.T) {
+	world := newTestActWorld(t)
+	keeper, deviceId, childRunId, actId := world.keeper.(*harnessAgent), world.approval.spend.phone, NewId(), NewId()
+	ended, err := keeper.nameRemoteChild(t.Context(), childRunId, deviceId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.childActs(childRunId, actId, testActTo, testActChildCall)
+	world.childMarks(childRunId, &harnessActMark{Act: actId, State: harnessActUncertain})
+	children := keeper.run.openActs.unreadChildren()
+	if len(children) != 1 {
+		t.Fatalf("%d children to read, want the one", len(children))
+	}
+	keeper.harness.readChildActs(t.Context(), keeper.run, children[0], func(Id) bool { return true })
+	if ids := keeper.run.openActs.idsOf(childRunId); len(ids) != 1 || ids[0] != actId {
+		t.Fatalf("known of the child while its link stands: %v", ids)
+	}
+	world.childMarks(childRunId, &harnessActMark{Act: actId, State: harnessActSettled})
+	ended(true, false)
+	keeper.run.openActs.takeChild(childRunId, &harnessChildActs{acts: []*harnessOpenAct{{id: actId, evidence: testActUncertain}}, isRead: true, isHere: true, isLinked: true})
+	if ids := keeper.run.openActs.idsOf(childRunId); len(ids) != 0 {
+		t.Fatalf("still asked about the child that answered: %v", ids)
+	}
+	world.ask(testActTo)
+	world.wantSent(1, "the agent heard how the child ended")
+	world.wantNobodyAsked("the agent heard how the child ended")
+}
+
+// What a child on another device says of itself as it ends: whether it, or a child of its own, leaves an act whose outcome isn't known.
+func TestHarnessChildSaysWhetherItLeavesAnActOpen(t *testing.T) {
+	world := newTestActWorld(t)
+	child := world.launch("helper")
+	want := func(want bool, when string) {
+		t.Helper()
+		if leaves := world.keeper.(*harnessAgent).leavesActs(); leaves != want {
+			t.Fatalf("%s: it says that it leaves an act open: %t", when, leaves)
+		}
+	}
+	world.askOf(child, testActTo)
+	want(false, "the mail went out")
+	world.approval.effect.setAnswer(errors.New("the connection broke"))
+	world.askOf(child, "bob@example.test")
+	world.approval.effect.setAnswer(nil)
+	want(true, "nobody knows whether the second one did")
+	child.Close()
+	want(true, "its child has closed since")
+}
+
+// A device wrote one more act of its child, a finished one, and was revoked, both after this app had last read the child's record. That act is
+// asked about too before the question about the device ends.
+func TestHarnessChildOfARevokedDeviceIsReadToItsEnd(t *testing.T) {
+	world := newTestActWorld(t)
+	deviceId, childRunId := world.approval.spend.phone, NewId()
+	if err := world.keeper.(*harnessAgent).carryActs(t.Context(), []*harnessOpenAct{
+		{id: childRunId, isChild: true, mayDoMore: true, deviceId: deviceId, began: time.UnixMilli(1000), evidence: testActAway}}); err != nil {
+		t.Fatal(err)
+	}
+	world.setChildAway(childRunId, deviceId, true)
+	isWritten := atomic.Bool{}
+	world.keeper.Run().lease = &harnessSessionLease{claims: &harnessSessionClaims{isRevoked: func(id Id) bool {
+		if id == deviceId && isWritten.CompareAndSwap(false, true) {
+			world.childActs(childRunId, NewId(), testActTo, testActChildCall)
+			world.childHears(childRunId, testActChildCall, false)
+		}
+		return id == deviceId
+	}}}
+	world.ask(testActTo)
+	world.wantSent(0, "nobody has decided about the child's mail")
+	world.wantAnswered(deviceId, testActDone, true)
+	world.ask(testActTo)
+	world.wantSent(2, "the person has decided")
 }
 
 // The keeper is closed while child is open, and another agent goes on with the session here.
