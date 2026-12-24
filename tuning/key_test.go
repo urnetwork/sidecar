@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -296,6 +297,16 @@ func TestAnAgentHearsNothingOfAKeysPrice(t *testing.T) {
 			t.Fatalf("an agent %t reads %s", agent, said)
 		}
 	}
+	// nor why the key's model can't be used now, which an error tells too
+	reason := "nobody has said what it costs, so the limit of your work key can't count it"
+	world.models.setAbsent(fmt.Errorf("%w: %s", sidecar.ErrInferModelUnavailable, reason))
+	for _, agent := range []bool{false, true} {
+		service.underHarness = agent
+		if err := service.call(MethodEstimate, &Params{Model: testKeyModel}, nil, nil); !errors.Is(err, sidecar.ErrInferModelUnavailable) || strings.Contains(err.Error(), "work key") == agent {
+			t.Fatalf("an agent %t hears %v", agent, err)
+		}
+	}
+	world.models.setAbsent(nil)
 	// the tuner's own copies keep what an agent isn't told
 	if view, err := world.tuner.Show(view.Id); err != nil || view.Subject.Price == nil || view.SpentNanoUsd == 0 {
 		t.Fatalf("%+v, %v", view, err)

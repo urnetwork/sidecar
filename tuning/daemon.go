@@ -5,6 +5,7 @@ package tuning
 import (
 	"context"
 	jsonv2 "encoding/json/v2"
+	"errors"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -51,8 +52,14 @@ func (self *Service) Methods(underHarness func(ctx context.Context, call *sideca
 	for _, name := range []string{MethodModels, MethodEstimate, MethodStatus} {
 		methods = append(methods, method(name, false, func(ctx context.Context, call *sidecar.DaemonCall, params *Params) (any, error) {
 			answer, err := plain(name)(ctx, call, params)
-			if err != nil || outside(ctx, call) {
+			switch {
+			case outside(ctx, call):
 				return answer, err
+			case errors.Is(err, sidecar.ErrInferModelUnavailable):
+				// its reason may name the person's key and what stopped it
+				return nil, sidecar.ErrInferModelUnavailable
+			case err != nil:
+				return nil, err
 			}
 			return withoutKeys(answer), nil
 		}))

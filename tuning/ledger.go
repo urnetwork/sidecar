@@ -57,7 +57,8 @@ const (
 	PauseStopped Pause = "stopped"
 	// ur, or the app that runs it, ended while it ran.
 	PauseRestarted Pause = "restarted"
-	// The app that runs it was left, on a device whose system stops an app nobody looks at.
+	// The app that runs it was left, on a device whose system stops an app nobody looks at. No try was lost that may have
+	// been paid.
 	PauseAway      Pause = "away"
 	PauseLimit     Pause = "limit"
 	PausePlanLimit Pause = "plan_limit"
@@ -66,9 +67,10 @@ const (
 	PauseKeyLimit Pause = "key_limit"
 	// The provider or a check refused the credential or the model.
 	PauseRefused Pause = "refused"
-	// The model gave no answer, however often it was asked.
+	// The model gave no answer, however often it was asked, or it can't be used now.
 	PauseOutage Pause = "outage"
-	// A call was lost that may have been paid, so nothing asks again but the person (decision 1246).
+	// A try has no verdict that was paid or may have been, whether its model or the app was lost, so nobody but the person
+	// has it played again (decisions 1246 and 1282).
 	PauseLost Pause = "lost"
 	// It would go on by itself, and another tuning runs. It does once that one stands.
 	PauseTurn Pause = "turn"
@@ -277,6 +279,24 @@ func (self *ledger) spentLocked() uint64 {
 		spent = addCapped(spent, addCapped(tried.ChargedNanoUsd, tried.OpenNanoUsd))
 	}
 	return spent
+}
+
+// Whether a try used anything that is paid, or may have.
+func (self *ledger) paid(tried *attempt) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return tried.paid()
+}
+
+func (self *attempt) paid() bool {
+	return self.ChargedNanoUsd != 0 || self.OpenNanoUsd != 0
+}
+
+// Whether a try after the first count of them has no verdict although it may have been paid.
+func (self *ledger) lostAfter(count int) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.attempts[count:], func(tried *attempt) bool { return tried.Run == nil && tried.paid() })
 }
 
 // A sum that stays at the top instead of starting over.

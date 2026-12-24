@@ -138,9 +138,11 @@ type Tuner struct {
 
 // A tuning that runs now.
 type playing struct {
-	id   sidecar.Id
-	stop context.CancelFunc
-	done chan struct{}
+	id sidecar.Id
+	// the tries made before it
+	tries int
+	stop  context.CancelFunc
+	done  chan struct{}
 	// closed when the person leaves the app: no further run begins
 	left chan struct{}
 	// the person stopped it, so it doesn't go on when they are back
@@ -279,11 +281,12 @@ func checkLimit(subject *Subject, limit Limit) error {
 
 // Goes on with a paused tuning, within a new limit or the old one. The person's own act.
 func (self *Tuner) Go(ctx context.Context, id sidecar.Id, limit *Limit) (*View, error) {
-	return self.goWithin(ctx, id, limit, false)
+	return self.goWithin(ctx, id, limit, "")
 }
 
-// Go. byItself is what nobody pressed, which a stop comes before.
-func (self *Tuner) goWithin(ctx context.Context, id sidecar.Id, limit *Limit, byItself bool) (*View, error) {
+// Go. waited is the pause of a tuning that goes on by itself, which it still has to be in: whatever the person did
+// meanwhile comes first. Empty for the person's own act.
+func (self *Tuner) goWithin(ctx context.Context, id sidecar.Id, limit *Limit, waited Pause) (*View, error) {
 	kept, err := self.ledger(id)
 	if err != nil {
 		return nil, err
@@ -306,7 +309,7 @@ func (self *Tuner) goWithin(ctx context.Context, id sidecar.Id, limit *Limit, by
 		return nil, err
 	}
 	return self.play(func() (*ledger, error) {
-		if now := kept.read(); now.State != StatePaused || byItself && now.Pause == PauseStopped {
+		if now := kept.read(); now.State != StatePaused || waited != "" && now.Pause != waited {
 			return nil, fmt.Errorf("%w: it is %s", ErrState, now.State)
 		}
 		return kept, kept.update(func(record *Record) {
@@ -358,7 +361,8 @@ func (self *Tuner) play(ready func() (*ledger, error)) (*View, error) {
 			stop()
 			delete(self.waits, id)
 		}
-		now := &playing{id: id, stop: cancel, done: make(chan struct{}), left: make(chan struct{})}
+		_, tries := kept.spent()
+		now := &playing{id: id, tries: tries, stop: cancel, done: make(chan struct{}), left: make(chan struct{})}
 		if self.away {
 			// asked for just before they left
 			close(now.left)
@@ -390,10 +394,13 @@ func (self *Tuner) run(ctx context.Context, kept *ledger, now *playing) {
 			if halt.pause == PauseAway {
 				halt.pause = PauseStopped
 			}
-		case halt.pause != PauseStopped && halt.pause != PauseOutage && halt.pause != PauseLost:
+		case !slices.Contains([]Pause{PauseStopped, PauseAway, PauseOutage, PauseLost}, halt.pause):
 		case now.isLeft():
 			// cut off by the leaving, by the system that took the app's connections, or by the app's closing after it
 			halt.pause = PauseAway
+			if kept.lostAfter(now.tries) {
+				halt.pause = PauseLost
+			}
 		case self.closed:
 			// cut off by the end of the program, which isn't the person's stop
 			halt.pause = PauseRestarted
@@ -440,8 +447,9 @@ func (self *Tuner) Leave() {
 	}
 }
 
-// Tells that they are back. What paused as they left goes on, within the limit they gave it, and so does a tuning whose
-// plan served again meanwhile. Doesn't wait for it, since an app tells this as it opens.
+// Tells that they are back. What paused as they left goes on, within the limit they gave it, unless a try was cut off
+// that may have been paid, which is theirs to play again. So does a tuning whose plan served again meanwhile. Doesn't wait
+// for it, since an app tells this as it opens.
 func (self *Tuner) Return() {
 	self.stateLock.Lock()
 	self.away = false
@@ -487,37 +495,41 @@ func (self *Tuner) goOn(id sidecar.Id) {
 		return
 	}
 	record := kept.read()
-	if record.State != StatePaused || !slices.Contains([]Pause{PausePlanLimit, PauseAway, PauseTurn, PauseComputer}, record.Pause) {
+	waited := record.Pause
+	if record.State != StatePaused || !slices.Contains([]Pause{PausePlanLimit, PauseAway, PauseTurn, PauseOutage, PauseComputer}, waited) {
 		return
 	}
 	again := func() { self.goOn(id) }
 	retry := func() func() bool { return self.clock.AfterFunc(self.settings.RetryWait, again) }
 	// first, since a locked keychain hides the person's models too
 	if err := kept.update(func(*Record) {}); err != nil {
-		self.wait(kept, PauseComputer, retry)
+		self.wait(kept, waited, PauseComputer, retry)
 		return
 	}
-	_, err = self.goWithin(context.Background(), id, nil, true)
+	_, err = self.goWithin(context.Background(), id, nil, waited)
 	switch {
 	case err == nil, errors.Is(err, ErrChanged), errors.Is(err, ErrState):
 		// it runs, or it has ended, or the person or the program's end came first
 	case errors.Is(err, ErrBusy):
-		self.wait(kept, PauseTurn, func() func() bool { return self.args.Slot.whenFree(again) })
+		self.wait(kept, waited, PauseTurn, func() func() bool { return self.args.Slot.whenFree(again) })
 	case errors.Is(err, sidecar.ErrInferModelUnknown), errors.Is(err, ErrLimitNeeded), sidecar.InferErrorCodeOf(err) != "":
 		// its model can't be called now, which the person has to see to
-		self.wait(kept, PauseRefused, nil)
+		self.wait(kept, waited, PauseRefused, nil)
+	case errors.Is(err, sidecar.ErrInferModelUnavailable):
+		self.wait(kept, waited, PauseOutage, retry)
 	default:
-		self.wait(kept, PauseComputer, retry)
+		self.wait(kept, waited, PauseComputer, retry)
 	}
 }
 
-// Notes why a tuning that would have gone on by itself still stands. begin starts the wait for it, nil for the person.
-func (self *Tuner) wait(kept *ledger, pause Pause, begin func() (stop func() (stopped bool))) {
+// Notes why a tuning that would have gone on by itself after waited still stands. begin starts the wait for it, nil for
+// the person.
+func (self *Tuner) wait(kept *ledger, waited Pause, pause Pause, begin func() (stop func() (stopped bool))) {
 	noted := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		record := kept.read()
-		if self.closed || record.State != StatePaused || record.Pause == PauseStopped {
+		if self.closed || record.State != StatePaused || record.Pause != waited {
 			return false
 		}
 		if stop := self.waits[record.Id]; stop != nil {
@@ -585,14 +597,14 @@ func (self *Tuner) playAll(ctx context.Context, kept *ledger, subject *Subject, 
 	for range subject.concurrent(self.settings) {
 		workers.Go(func() {
 			for key := range next {
-				halted := self.playOne(ctx, kept, subject, key)
+				halted := self.playOne(ctx, kept, subject, key, left)
 				self.notify()
 				if halted == nil {
 					continue
 				}
 				halts <- halted
 				once.Do(func() { close(stop) })
-				if halted.pause != PauseLimit {
+				if halted.pause != PauseLimit && halted.pause != PauseAway {
 					// what the others still spend would be for nothing the person can use now
 					cancel()
 				}
@@ -631,8 +643,8 @@ feed:
 }
 
 // Plays one run to its verdict, again where its model gave no answer and that surely cost nothing. What may have been
-// paid is asked again by nobody but the person, who goes on.
-func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, key Key) *halt {
+// paid is asked again by nobody but the person, who goes on. Nothing is asked again once left is closed.
+func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, key Key, left <-chan struct{}) *halt {
 	task := self.args.Tasks.Task(key.Task)
 	if task == nil {
 		return &halt{pause: PauseChanged}
@@ -643,6 +655,11 @@ func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, 
 		settings.Effort = ""
 	}
 	for replays := 0; ; replays++ {
+		select {
+		case <-left:
+			return &halt{pause: PauseAway}
+		default:
+		}
 		tried, err := kept.begin(key, dayOf(self.clock.Now()))
 		if err != nil {
 			return haltOf(ctx, err)
@@ -670,7 +687,8 @@ func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, 
 			if halted := haltOfModel(result.Failure); halted != nil {
 				return halted
 			}
-			if result.Lost && !subject.free() {
+			if kept.paid(tried) {
+				// the call that failed, or one before it
 				return &halt{pause: PauseLost}
 			}
 			if self.settings.ReplayMaxCount <= replays {
@@ -678,9 +696,9 @@ func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, 
 			}
 			continue
 		}
-		if 0 < result.Usage.UnknownCalls {
-			// it can't be compared without its cost
-			if !subject.free() {
+		if 0 < result.Usage.UnknownCalls && result.End != sidecar.HarnessTrialTime {
+			// it can't be compared without its cost. One whose time was up has failed, whatever its last call would have cost
+			if kept.paid(tried) {
 				return &halt{pause: PauseLost}
 			}
 			if self.settings.ReplayMaxCount <= replays {
@@ -710,6 +728,9 @@ func haltOf(ctx context.Context, err error) *halt {
 		if halted := haltOfModel(failure); halted != nil {
 			return halted
 		}
+		return &halt{pause: PauseOutage}
+	}
+	if errors.Is(err, sidecar.ErrInferModelUnavailable) {
 		return &halt{pause: PauseOutage}
 	}
 	return &halt{pause: PauseComputer}

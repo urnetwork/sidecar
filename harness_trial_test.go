@@ -201,7 +201,7 @@ func TestHarnessTrialOfAnOwnKey(t *testing.T) {
 	// an answer that may be charged is made once, and counts at its most even where the key's month counts nothing for it
 	lost := &InferError{Code: InferErrorEngineFailed, unspent: true, taken: true}
 	result, admits, made = try(testProviderKeyOpus, &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventError, Error: lost}}}, harnessTextCall("Never."))
-	if result.End != HarnessTrialModel || !result.Lost || made != 1 || result.Usage.UnknownCalls != 1 || len(admits.settled) != 1 || admits.settled[0] != nil {
+	if result.End != HarnessTrialModel || !result.Failure.MaybeCharged() || made != 1 || result.Usage.UnknownCalls != 1 || len(admits.settled) != 1 || admits.settled[0] != nil {
 		t.Fatalf("%+v after %d calls", result, made)
 	}
 	result, admits, _ = try(testProviderKeyOpus, &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "Done."},
@@ -212,6 +212,26 @@ func TestHarnessTrialOfAnOwnKey(t *testing.T) {
 	result, admits, made = try("anthropickey-claude-haiku-5-5-high", harnessTextCall("Never."))
 	if result.End != HarnessTrialModel || result.Failure == nil || result.Failure.Code != InferErrorModelRefused || made != 0 || len(admits.worst) != 0 {
 		t.Fatalf("without a price %+v after %d calls", result, made)
+	}
+}
+
+// A provider that is busy has taken nothing, whoever pays: the loop asks again, and the run it then ends has every call's
+// cost. One that broke off in its answer may have.
+func TestHarnessTrialAsksABusyModelAgain(t *testing.T) {
+	try := func(calls ...*harnessScriptedCall) (*HarnessTrialResult, *testTrialAdmits) {
+		models, admits := &testTrialModels{newHarnessScriptedRouter(t)}, &testTrialAdmits{limit: -1}
+		models.script(calls...)
+		return runTestTrial(t, models, admits, nil), admits
+	}
+	busy := &InferEvent{Kind: InferEventError, Error: &InferError{Code: InferErrorCapacity, Model: harnessTestModel, Message: "no room"}}
+	result, admits := try(&harnessScriptedCall{events: []*InferEvent{busy}}, harnessTextCall("Done."))
+	if result.End != HarnessTrialDone || result.Usage.UnknownCalls != 0 || result.Usage.Calls != 2 || len(admits.settled) != 2 ||
+		admits.settled[0] == nil || *admits.settled[0] != (InferUsage{}) || admits.settled[1] == nil {
+		t.Fatalf("%+v, settled %+v", result, admits.settled)
+	}
+	result, admits = try(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "Do"}, busy}}, harnessTextCall("Done."))
+	if result.Usage.UnknownCalls != 1 || admits.settled[0] != nil {
+		t.Fatalf("%+v, settled %+v", result, admits.settled)
 	}
 }
 

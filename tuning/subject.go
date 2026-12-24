@@ -119,11 +119,6 @@ func (self *Subject) Charged() bool {
 	return self.Counting == CountCharged || self.Counting == CountEntered && (self.Price == nil || *self.Price != Price{})
 }
 
-// Whether a call takes nothing from the person: no money, and nothing of a plan's limits.
-func (self *Subject) free() bool {
-	return self.Counting == CountTime || self.Counting == CountEntered && !self.Charged()
-}
-
 // Whether a limit in money can be kept: nothing is charged, or somebody knows how much.
 func (self *Subject) priceKnown() bool {
 	return !self.Charged() || self.Price != nil && (0 < self.Price.Input || 0 < self.Price.Output)

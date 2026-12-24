@@ -3,6 +3,7 @@
 package tuning
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -118,16 +119,73 @@ func TestTuningsWaitTheirTurnAfterTheReturn(t *testing.T) {
 	}
 }
 
-// Decision 1246. What may have been paid is never asked again by itself: a lost call pauses the tuning at once and says
-// so, and going on, the person's act, asks once more. A model that costs nothing is asked again.
+// Decisions 1246 and 1282. What was paid or may have been is never played again by itself: neither a run whose call was
+// lost, nor one that paid for turns before its model was too busy. The tuning pauses at once and says so, and going on,
+// the person's act, plays it once more. On a plan and on this computer it is played again, and so is a run that a model
+// refused before it took anything.
 func TestTuningAsksOnceWhereItMayHavePaid(t *testing.T) {
-	failure := &sidecar.InferError{Code: sidecar.InferErrorEngineFailed}
-	lose := func(kind sidecar.InferCatalogKind, limit Limit) (*testWorld, *View) {
+	limits := map[sidecar.InferCatalogKind]Limit{sidecar.InferCatalogKindDirect: {NanoUsd: 100_000_000_000}, sidecar.InferCatalogKindKey: {NanoUsd: 100_000_000_000},
+		sidecar.InferCatalogKindPlan: {Runs: 400}, sidecar.InferCatalogKindLocal: {Runs: 400}}
+	for why, failure := range map[string]testOutcome{
+		"a lost call":             {failure: &sidecar.InferError{Code: sidecar.InferErrorEngineFailed}, lost: true},
+		"busy after a paid turn":  {failure: &sidecar.InferError{Code: sidecar.InferErrorCapacity}, paid: 1},
+		"busy at the first call":  {failure: &sidecar.InferError{Code: sidecar.InferErrorCapacity}},
+		"a cost that never comes": {failure: &sidecar.InferError{Code: sidecar.InferErrorCapacity}, paid: 1, lost: true},
+	} {
+		for kind, limit := range limits {
+			always := true
+			world := newTestWorld(t, nil)
+			world.models.play = func(arm Arm, task string, number int) testOutcome {
+				outcome := testMediumIsBetter(arm, task, number)
+				world.models.stateLock.Lock()
+				defer world.models.stateLock.Unlock()
+				if task == "sort-1" && arm.Effort == sidecar.InferEffortHigh && always {
+					outcome.failure, outcome.paid, outcome.lost = failure.failure, failure.paid, failure.lost
+				}
+				return outcome
+			}
+			model := testModel
+			if world.models.entry = testEntry(kind); kind == sidecar.InferCatalogKindKey {
+				world.models.entry, model = testKeyEntry("anthropickey", "glm-5.2", testPrice(3, .3, 3.75, 15)), testKeyModel
+			}
+			view, err := world.tuner.Start(t.Context(), model, limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			asked := func() int {
+				world.models.stateLock.Lock()
+				defer world.models.stateLock.Unlock()
+				return world.models.times["high sort-1"]
+			}
+			pause, times := PauseLost, 1
+			if limit.Runs != 0 || !failure.lost && failure.paid == 0 {
+				pause, times = PauseOutage, 1+world.tuner.settings.ReplayMaxCount
+			}
+			for round := 1; round <= 2; round++ {
+				if view = world.stands(view.Id); view.State != StatePaused || view.Pause != pause || view.UntilMs != 0 || asked() != round*times || len(world.tuner.waits) != 0 {
+					t.Fatalf("%s, %s: asked %d times, %+v", why, kind, asked(), view)
+				}
+				world.models.stateLock.Lock()
+				always = round < 2
+				world.models.stateLock.Unlock()
+				if _, err := world.tuner.Go(t.Context(), view.Id, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if view = world.stands(view.Id); view.State != StateDone || asked() < 2*times+1 {
+				t.Fatalf("%s, %s: asked %d times, %+v", why, kind, asked(), view)
+			}
+		}
+	}
+}
+
+// A run whose time was up is a failed task, though its last call was cut and says no cost: the tuning gets past it, and
+// plays it once.
+func TestTuningGetsPastARunThatTakesTooLong(t *testing.T) {
+	for kind, limit := range map[sidecar.InferCatalogKind]Limit{sidecar.InferCatalogKindDirect: {NanoUsd: 100_000_000_000}, sidecar.InferCatalogKindLocal: {Runs: 400}} {
 		world := newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
 			outcome := testMediumIsBetter(arm, task, number)
-			if task == "sort-1" && arm.Effort == sidecar.InferEffortHigh && number == 1 {
-				outcome.failure, outcome.lost = failure, true
-			}
+			outcome.late = task == "sort-1"
 			return outcome
 		})
 		world.models.entry = testEntry(kind)
@@ -135,33 +193,47 @@ func TestTuningAsksOnceWhereItMayHavePaid(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return world, world.stands(view.Id)
-	}
-	for kind, limit := range map[sidecar.InferCatalogKind]Limit{sidecar.InferCatalogKindDirect: {NanoUsd: 100_000_000_000}, sidecar.InferCatalogKindPlan: {Runs: 400}} {
-		world, view := lose(kind, limit)
-		asked := func() int {
-			world.models.stateLock.Lock()
-			defer world.models.stateLock.Unlock()
-			return world.models.times["high sort-1"]
+		if view = world.stands(view.Id); view.State != StateDone || view.Tries != view.Runs {
+			t.Fatalf("%s: %+v", kind, view)
 		}
-		if view.State != StatePaused || view.Pause != PauseLost || view.UntilMs != 0 || asked() != 1 || len(world.tuner.waits) != 0 {
-			t.Fatalf("%s: asked %d times, %+v", kind, asked(), view)
-		}
-		world.models.play = func(arm Arm, task string, number int) testOutcome {
-			outcome := testMediumIsBetter(arm, task, number)
-			if task == "sort-1" && arm.Effort == sidecar.InferEffortHigh {
-				outcome.failure, outcome.lost = failure, true
-			}
-			return outcome
-		}
-		if _, err := world.tuner.Go(t.Context(), view.Id, nil); err != nil {
-			t.Fatal(err)
-		}
-		if view = world.stands(view.Id); view.Pause != PauseLost || asked() != 2 {
-			t.Fatalf("%s: going on asked %d times, %+v", kind, asked(), view)
+		if _, err := world.tuner.File(t.Context(), view.Id, false); err != nil {
+			t.Fatalf("%s: its file: %v", kind, err)
 		}
 	}
-	if _, view := lose(sidecar.InferCatalogKindLocal, Limit{Runs: 400}); view.State != StateDone {
-		t.Fatalf("a local model: %+v", view)
+}
+
+// What the person did meanwhile comes before a tuning that goes on by itself.
+func TestTuningGoesOnOnlyFromTheWaitItKnows(t *testing.T) {
+	world, id := newTestWaiting(t)
+	kept, err := world.tuner.ledger(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.halt(func(record *Record) { record.Pause = PauseLost })
+	if _, err := world.tuner.goWithin(t.Context(), id, nil, PausePlanLimit); !errors.Is(err, ErrState) {
+		t.Fatalf("it went on after a lost try: %v", err)
+	}
+	world.tuner.wait(kept, PausePlanLimit, PauseTurn, nil)
+	world.tuner.goOn(id)
+	if view, err := world.tuner.Show(id); err != nil || view.State != StatePaused || view.Pause != PauseLost {
+		t.Fatalf("%+v, %v", view, err)
+	}
+}
+
+// A model that can't be used now may be there again in a minute, and it isn't this computer's disk that is wrong.
+func TestTuningWaitsForAModelThatIsAway(t *testing.T) {
+	world, id := newTestWaiting(t)
+	world.models.setAbsent(sidecar.ErrInferModelUnavailable)
+	world.tuner.goOn(id)
+	if view, err := world.tuner.Show(id); err != nil || view.State != StatePaused || view.Pause != PauseOutage || view.UntilMs != 0 {
+		t.Fatalf("%+v, %v", view, err)
+	}
+	world.models.setAbsent(nil)
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if view, err := world.tuner.Show(id); err != nil || time.Now().After(deadline) {
+			t.Fatalf("%+v, %v", view, err)
+		} else if view.State == StateDone {
+			break
+		}
 	}
 }

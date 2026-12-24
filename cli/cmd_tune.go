@@ -325,11 +325,11 @@ var urTunePauses = map[tuning.Pause]string{
 	tuning.PausePlanLimit: "Your plan reached its limit.",
 	tuning.PauseBalance:   "The balance is used up.",
 	tuning.PauseKeyLimit:  "Your key reached its limit: the one you set, or its account's at the provider.",
-	tuning.PauseLost:      "The last try was lost and may have been charged.",
+	tuning.PauseLost:      "The last try was lost and may have been charged. Going on plays it again.",
 	tuning.PauseTurn:      "It waits for the other tuning, and goes on after it.",
 	tuning.PauseAway:      "The app was left. It goes on when you are back.",
 	tuning.PauseRefused:   "The provider refused the model or the credential.",
-	tuning.PauseOutage:    "The model gave no answer, three times in a row.",
+	tuning.PauseOutage:    "The model gives no answer.",
 	tuning.PauseComputer:  "This computer couldn't go on. Check its disk and that ur is unlocked.",
 	tuning.PauseChanged:   "The model, ur or the tasks changed. Start a new tuning.",
 }

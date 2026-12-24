@@ -85,6 +85,4 @@ type HarnessTrialResult struct {
 	Usage   HarnessTrialUsage
 	// Why no model answered, for HarnessTrialModel.
 	Failure *InferError
-	// The last call failed and may have been paid (InferError.MaybeCharged), so only the person has it made again.
-	Lost bool
 }

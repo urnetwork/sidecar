@@ -314,22 +314,26 @@ func (self *harnessTrialRouter) inferObserved(ctx context.Context, request *Infe
 		defer stop()
 		defer close(relayed)
 		var usage *InferUsage
-		failed, unspent, reading := false, false, true
+		failed, answered, unpaid, reading := false, false, false, true
 		progressed := workProgressed(ctx)
 		for event := range events {
 			if event.Kind != InferEventError {
 				progressed()
 			}
 			switch event.Kind {
+			case InferEventStart, InferEventAttestation:
 			case InferEventUsage:
 				usage = event.Usage
+			default:
+				answered = true
 			case InferEventError:
 				failure := event.Error
 				if failure == nil {
 					failure = newInferError(InferErrorEngineFailed, "the call failed")
 				}
-				// an answer that may be charged is counted at its most, also where the key's own month counts nothing for it
-				failed, unspent = true, failure.unspent && !failure.MaybeCharged()
+				// A call that was refused before any of its answer took nothing. One that may be charged counts at its most,
+				// also where the key's own month counts nothing for it.
+				failed, unpaid = true, !failure.MaybeCharged() && (failure.unspent || !answered && failure.Code != InferErrorCanceled)
 				// noted before the loop hears of it, so its end finds the reason
 				self.failed(failure)
 			}
@@ -343,11 +347,11 @@ func (self *harnessTrialRouter) inferObserved(ctx context.Context, request *Infe
 				reading = false
 			}
 		}
-		if usage == nil && unspent {
+		if usage == nil && unpaid {
 			usage = &InferUsage{}
 		}
 		settle(usage)
-		if expected.Entry.Kind == InferCatalogKindKey && usage != nil && usage.InputTokens == 0 && !unspent {
+		if expected.Entry.Kind == InferCatalogKindKey && usage != nil && usage.InputTokens == 0 && !unpaid {
 			// a key's call always says its amount, at its most where the provider's counts never came
 			usage = nil
 		}
@@ -411,7 +415,7 @@ func (self *harnessTrialRouter) waitedTime() time.Duration {
 func (self *harnessTrialRouter) result(ctx context.Context, ended bool, stopReason string, err error) (*HarnessTrialResult, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	result := &HarnessTrialResult{Usage: self.usage, Lost: self.failure.MaybeCharged()}
+	result := &HarnessTrialResult{Usage: self.usage}
 	switch {
 	case self.limited:
 		result.End = HarnessTrialLimit
