@@ -3412,7 +3412,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           queue's file changes, which become its first content: each general repo the queue writes is made there
           under its name and a new id, for the store left still holds the old id with its group, keys and history,
           and the changes are applied in the order made. Should the two stores come together again they meet as two
-          repos of one name. A git push, a deposit or a record entry stays queued for the store left
+          repos of one name. A git push, a deposit or a record entry stays queued for the store left. A merge of
+          other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
 **The holder's roles** (D-EVS-74):
@@ -3724,7 +3725,10 @@ repos     every repo the held log names is listed again at the start and once mo
           is offered only where the held log would take the statement (§8.8's RepoAdmin row: a config writer's),
           names what it does, and is recorded before it is filed. A log that refuses either statement leaves the
           clash open with its reason, and nothing moved. The mover stays an admin afterwards, as the log that goes
-          on says
+          on says. A repo the log names and the store never held, its device cut off between the RepoCreate and the
+          place, has nothing to move and holds up no move: its device resumes the creation at the new store. The old
+          store is asked for it once more before the switch, and one there by then moves. A repo the mover has read
+          before and the store no longer holds is a loss, which stops the move
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
@@ -3826,7 +3830,7 @@ repos     as in a move down: each repo is cut at the holder, its key objects and
           hashes, activated and freed
 switch    the mover takes its store into use once every repo is freed or left behind. The old holder's own clients
           follow as soon as its log is released, and every other device at its first moved answer, only to the holder
-          the log names (§7.9's handoff row). The old holder's store stays open, in use by no one, to give the rest
+          the log names (§7.9's handoff row). A git command that meets that answer is served from the new store. The old holder's store stays open, in use by no one, to give the rest
           and to say where it went
 ```
 

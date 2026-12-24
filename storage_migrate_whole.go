@@ -312,8 +312,41 @@ func (self *storageMigrationRun) handOverLog(ctx context.Context) error {
 	return self.save()
 }
 
+// Asks the source again for each repo it did not hold, since its device may have reached the store after the move asked:
+// one that is there by now moves as any other, on the next run.
+func (self *storageMigrationRun) checkUnplaced(ctx context.Context) error {
+	if self.source == nil {
+		return nil
+	}
+	placed := false
+	for _, repo := range self.migration.Repos {
+		if !repo.Unplaced {
+			continue
+		}
+		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
+		if err != nil {
+			// still not there, or with no key yet, and so with nothing in it
+			continue
+		}
+		repo.Unplaced, repo.Step = false, SidecarMigrationStepInventoried
+		repo.ObjectCount, repo.ByteCount = objectCount, byteCount
+		self.migration.ByteCount += byteCount
+		placed = true
+	}
+	if !placed {
+		return nil
+	}
+	if err := self.save(); err != nil {
+		return err
+	}
+	return errors.Join(errStorageMigrateRetryPending, errStorageWholeReposChanged)
+}
+
 // Ends a whole move whose every repo is freed or left behind: the clients switch, then the record says done.
 func (self *storageMigrationRun) switchStores(ctx context.Context) error {
+	if err := self.checkUnplaced(ctx); err != nil {
+		return err
+	}
 	if err := self.barrier(ctx, StorageMigrateBarrierSwitch, Id{}); err != nil {
 		return err
 	}
@@ -352,6 +385,11 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 			return SidecarMigrationStepCut, err
 		}
 		if _, err := mirror.syncMigration(ctx); err != nil {
+			if self.unplacedAtSource(repo.RepoId, err) {
+				// nothing to move or to free, and asked for once more before the clients switch
+				repo.Unplaced = true
+				return SidecarMigrationStepFreed, nil
+			}
 			return SidecarMigrationStepCut, err
 		}
 		return SidecarMigrationStepCut, self.cutOver(ctx, repo)
