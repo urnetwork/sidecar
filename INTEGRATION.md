@@ -933,7 +933,7 @@ alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests
 - `RELEASE-KEY.pub` holds the public Ed25519 key that `install.sh` pins, one of the two that sign `ur`'s releases ([owner
   decision 1149](DESIGN.md#od-1149)). The compute policy takes the same two keys ([owner decision
   1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4), so there is no key ceremony. The builder may sign it too, with
-  keys of its own ([owner decision 1217](DESIGN.md#od-1217); not built yet). M11's exit waits for the first policy to
+  keys of its own ([owner decision 1217](DESIGN.md#od-1217); being built). M11's exit waits for the first policy to
   be signed and published (2026-12-24: none is).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
