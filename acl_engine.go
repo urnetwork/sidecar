@@ -992,9 +992,6 @@ func (self *AclEngine) AllowPrefixWrite(write *AclPrefixWrite) AclPrefixWriteDec
 	return allowed(AclPrefixReasonUnder, set.At)
 }
 
-// The receiver socket of a network's mail, and the prefix of a Team scope's (§9.4: smtp/25/mx.<scope>).
-const aclMailReceiverName = "smtp/25/mx"
-
 // An address as mail:<alias>'s checks read it (§15.10).
 type AclMailAddress struct {
 	// its local part, or a burner's label
