@@ -340,8 +340,12 @@ func (self *mailRemoteCall) settleMessages(ctx context.Context, cache *MailRemot
 		if errors.Is(err, ErrMailClientInvalid) {
 			result.Gone, err = messages, nil
 		}
-		if err != nil {
+		if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil {
 			return
+		}
+		if err != nil {
+			// a month the receiver cannot read holds up its own messages alone
+			continue
 		}
 		cache.settleMessages(reads, result.Gone, result.Revision)
 	}
