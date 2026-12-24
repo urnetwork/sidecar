@@ -470,8 +470,9 @@ func (self *RecordApprovals) approvalLogs() ([]Id, error) {
 // not_after, in read order, the vault's first. A request this device will not render is listed refused. A request its
 // device filed again, the answer to its first filing lost, is one: the same bytes by the same writer in one log. So is
 // one the vault holds and the team record repeats, for a member who reads both, an owner or admin: the vault's is
-// listed, and once answered in either it waits no more. None waits for a member with no vault yet, since a
-// request has nowhere to go before.
+// listed, and once answered in either it waits no more. Nor does one that its requester filed a use of, whose approval
+// may have reached it where this device does not read. None waits for a member with no vault yet, since a request has
+// nowhere to go before.
 func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingApproval, error) {
 	logIds, err := self.approvalLogs()
 	if errors.Is(err, errRecordNoVault) {
@@ -502,16 +503,26 @@ func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingAppro
 type recordApprovalAnswers struct {
 	// a denial or a cancel stands
 	closed map[Id]bool
+	// each approval that a sidecar filed a use of, with that sidecar: a used approval asks nobody again, whether or not
+	// its decision is here
+	used map[[2]Id]bool
 	// each approval's Signed as stored, in the logs' order, the same bytes in two logs once
 	approvals map[Id][][]byte
 }
 
 // The answers among the entries this device's reader holds of logIds.
 func (self *RecordApprovals) answersIn(logIds ...Id) *recordApprovalAnswers {
-	answers := &recordApprovalAnswers{closed: map[Id]bool{}, approvals: map[Id][][]byte{}}
+	answers := &recordApprovalAnswers{closed: map[Id]bool{}, used: map[[2]Id]bool{}, approvals: map[Id][][]byte{}}
 	for _, logId := range logIds {
-		entries, _ := self.reader.EntriesOfKinds(logId, 0, RecordKindApprovalDecision, RecordKindApprovalCancel)
+		entries, _ := self.reader.EntriesOfKinds(logId, 0, RecordKindApprovalDecision, RecordKindApprovalCancel, RecordKindApprovalUse)
 		for _, entry := range entries {
+			if entry.Kind() == RecordKindApprovalUse {
+				use := &protocol.ApprovalUseBody{}
+				if entry.Body != nil && proto.Unmarshal(entry.Body, use) == nil && len(use.GetApprovalId()) == recordIdByteCount {
+					answers.used[[2]Id{recordIdOf(use.GetApprovalId()), recordIdOf(entry.Header.Header.GetWriterSidecarId())}] = true
+				}
+				continue
+			}
 			approvalId, ok := recordAnswerApprovalId(entry)
 			if !ok {
 				continue
@@ -527,7 +538,7 @@ func (self *RecordApprovals) answersIn(logIds ...Id) *recordApprovalAnswers {
 }
 
 // Pending's requests among the entries this device's reader holds of one log, and with them those an approval stands
-// on, Approved set, which nobody denied or cancelled: more approvers may be asked for them. Those held has from the logs
+// on, Approved set, which nobody denied, cancelled or used: more approvers may be asked for them. Those held has from the logs
 // before it are left out, and the log's own are added to held. unsent names the approvals answered here whose answer
 // waits: each stays listed until this log holds it. answers is what every log this device reads holds.
 func (self *RecordApprovals) undecidedIn(logId Id, held map[string]bool, unsent map[Id]bool, answers *recordApprovalAnswers) []*RecordPendingApproval {
@@ -567,7 +578,8 @@ func (self *RecordApprovals) undecidedIn(logId Id, held map[string]bool, unsent 
 		if unsent[request.ApprovalId()] {
 			requestAnswers = logAnswers
 		}
-		if requestAnswers.closed[request.ApprovalId()] || request.Request.GetNotAfterMillis() <= nowMillis {
+		if requestAnswers.closed[request.ApprovalId()] || request.Request.GetNotAfterMillis() <= nowMillis ||
+			requestAnswers.used[[2]Id{request.ApprovalId(), recordIdOf(request.Request.GetRequesterSidecarId())}] {
 			continue
 		}
 		item.Approvals = requestAnswers.approvals[request.ApprovalId()]
