@@ -7502,7 +7502,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: The person's saved logins stay within reach. A line at the top says that mail is off, the logins stand below it, and nothing there acts on mail. Every app shows it the same way, through the sdk's shared controller.
     - Limit: a login can be saved only once mail was turned on in the network, since the vault that keeps logins is part of the mailbox that turning mail on makes. For a network that never had mail nothing is built, on any plan.
-    - Not built (2026-12-24).
+    - In the sdk's shared controller (2026-12-24). No app's page has it yet.
 
 1160. **Do the events of a calendar request count from 0 or from 1?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7552,13 +7552,13 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: A session that is still open keeps its folder, and takes it back when it is opened again on that device. Folders left over from sessions that are over are deleted at the next start.
     - The folder belongs to the device where it stands. A device that takes the session over starts with an empty one and says so.
-    - Not in the code yet (2026-12-24).
+    - In the core (2026-12-24).
 
 1169. **What happens to a closed session's folder when its work could not be saved?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: It stays, with no time limit. The person finds it under “Left open”, with Push, where the work belongs on a git host outside URnetwork, and Delete. When the device is online again it saves the work by itself. It is never deleted without a word.
     - Closing the app or stopping `ur`'s daemon in the ordinary way ends no open session.
-    - Not in the code yet (2026-12-24).
+    - In the core (2026-12-24), but for the rows under “Left open” with their two buttons.
 
 1170. **When somebody deletes their account on a device, what happens to the data on that device?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7604,14 +7604,14 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes: from the Storage page of every app, with “New repository”, and from `ur`. Until now nothing could make one.
     - It is the person's own act, as owner decision 1171 says of other calls. A program below an agent's is refused, and so is an agent, in the first version.
-    - Not in the code yet (2026-12-24).
+    - In the core and in `ur` (2026-12-24). No app has the button yet, and a fault still keeps `ur`'s daemon from making one.
 
 1177. **What may delete a session's folder that holds unsaved work?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Only an act that the person confirmed on that device: signing out there, “Erase from this device”, deleting the account there, or Delete under “Left open”.
     - It stays when another device removed this one, when the keys were lost or the person started over, when the network isn't known any more, and when the account ended elsewhere.
     - It narrows owner decisions 1168 and 1169.
-    - Built, not joined yet (2026-12-24), but for “Left open” itself.
+    - In the core (2026-12-24), but for “Left open” itself.
 
 1178. **Who may set `ur`'s first pass, and which more calls of its daemon need the person's own yes?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7688,7 +7688,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1189. **Does a run say when a note it kept couldn't be stored?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes. The run's result says so, under an id of its own, and a one-shot `ur` prompt prints one line.
-    - Not in the code yet (2026-12-24).
+    - In the core and in `ur` (2026-12-24).
 
 1190. **What does the approval show of a device that asks to be let in?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.

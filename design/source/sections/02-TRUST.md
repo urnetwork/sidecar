@@ -202,7 +202,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v91; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v92; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -615,9 +615,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v91, updated 2026-12-23 for mail in the browser (owner decision 1150). ext-3's resolvers also learn that ur.io's page
 # asks. Not built yet. ext-3 also says what a receiver's questions about a message carry, which is as before. mx-1: the mail
 # edge is to ask no resolver about a sender. Built, not joined yet.
-# v92, updated 2026-12-24 (owner decisions 1131, 1145, 1167). api-11 gains the mark of an application's end, api-2 a team's
-# switch for charges at other people's sites. evs-*, gkm-* and api-7's rows of a deleted account go from 20 minutes after
-# the deletion. Built in the server, not joined yet.
+# v92, updated 2026-12-24 for an application's end, a team's charges and deleted accounts (owner decisions 1131, 1145,
+# 1167). api-11 gains the mark of an application's end, api-2 a team's switch for charges at other people's sites. evs-*,
+# gkm-* and api-7's rows of a deleted account go from 20 minutes after the deletion. Built in the server, not joined yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -628,8 +628,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # evs-24, gkm-10, api-7's {acl_}e); no backup of key slots or wraps (owner decision 90); no off-site copy
 # (owner decision 94); the metadata tier grows by whole clusters, never pools, each repo placed on one at
 # its creation (owner decision 145; evs-25).
-# Community (owner decision 816), and Pro without a compute plan (CO-125; the gates don't treat it so yet,
-# 2026-12-24): a Community network's EVS repos, control repos included, and gkm's objects live only in its
+# Community (owner decision 816), and Pro without a compute plan (CO-125; the servers' gates don't treat it so
+# yet, 2026-12-24): a Community network's EVS repos, control repos included, and gkm's objects live only in its
 # local stores, on its own devices (and sealed in a phone's iCloud or Google backup where its switch is on,
 # or on its indexer enclave's disk in the person's own cloud; owner decision 817), which
 # no URnetwork service holds or reads, so the evs-* and gkm-* rows, and api-7's log, rows and
