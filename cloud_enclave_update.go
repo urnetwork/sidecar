@@ -21,7 +21,7 @@
 //
 // An update cut off after its evidence cannot go on, since the nonce is spent (QD-1669): the person updates again,
 // which takes the next number and deletes the VM the cut off one made. Stop, start and resize wait for the update, and
-// a delete takes both VMs.
+// a delete revokes each incarnation that stands and takes both VMs, on any device of the person's.
 //
 // An update also takes over from a restart that cannot end because the policy stopped pinning the VM's image: the VM
 // that restart left, which has the data disk, is then the one the update gives up.

@@ -30,7 +30,8 @@
 // No call reaches the compute balance, a reserve or gamma (D-BAL-16): the wizard holds no compute client, and the
 // person's cloud bills the stack. Delete refuses CLOUD_HOLDS_STORE while the VM's sidecar holds the network's store,
 // unless the person confirmed deleting it, and CLOUD_REVOKE_FIRST while the VM's sidecar is still admitted: the
-// device's revocation, which ends what the sidecar could reach, runs before the VM and its disk are deleted. Share
+// device's revocation, which ends what the sidecar could reach, runs before the VM and its disk are deleted. An enclave
+// that Stop refuses, as the store's holder or amid an image update, Delete revokes itself. Share
 // refuses CLOUD_NOT_SHARED: v1 shares no credential between devices (QD-1670), each device signs in itself.
 
 package sidecar
@@ -1053,9 +1054,9 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	}
 	if stands, err := self.stillStands(record); err != nil {
 		return err
-	} else if stands && holds && self.enclaveSteps(record) {
-		// Stop keeps a store's holder running and no screen of devices lists an enclave, so the person's word that the
-		// store goes too is what ends it
+	} else if stands && (holds || record.updating()) && self.enclaveSteps(record) {
+		// Stop refuses a store's holder and an enclave whose image update is under way, and no screen of devices lists an
+		// enclave, so the person's delete, with their word that a store goes too, is what ends it
 		if err := self.end(ctx, record); err != nil {
 			return err
 		}
