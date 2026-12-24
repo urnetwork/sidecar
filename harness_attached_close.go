@@ -119,6 +119,11 @@ func (self *AttachedHarnessHost) leaveTasks(row *attachedHostSession) bool {
 	return left
 }
 
+// Whether a run is among those, its thread still to say how it ended.
+func (self *AttachedHarnessHost) leftBehind(id AgentThreadId) bool {
+	return slices.ContainsFunc(self.ended, func(run *attachedEndedRun) bool { return run.held.opening.Message.Thread == id })
+}
+
 // Ends the runs that sessions left behind, now or, where the vault cannot be
 // opened, once it can.
 func (self *AttachedHarnessHost) tellLeft(ctx context.Context) error {

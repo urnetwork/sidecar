@@ -344,6 +344,10 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 	for _, card := range cards {
 		msg := card.opening.Message
 		held := session.tasks[msg.Thread]
+		if card.started && held == nil && self.leftBehind(msg.Thread) {
+			// a session of this name that ended before still has to say how it ended
+			continue
+		}
 		if card.started && held == nil && card.NewSession {
 			// the session it had ended with the daemon that started it, or its end
 			// could not be told then, and nothing else will answer for it
