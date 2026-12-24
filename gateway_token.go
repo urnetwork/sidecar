@@ -168,7 +168,7 @@ func (self *GatewayServer) authenticate(request *http.Request) (*GatewayCaller, 
 		}
 	}
 	if unread {
-		return nil, http.StatusServiceUnavailable, errors.New("the gateway's grants do not read now: the keychain may be locked (ur unlock)")
+		return nil, http.StatusServiceUnavailable, errors.New("the gateway's grants do not read now: the keychain may be locked, and only the person can open it, in the URnetwork app or with ur unlock in their own terminal")
 	}
 	return nil, http.StatusUnauthorized, ErrGatewayTokenUnknown
 }

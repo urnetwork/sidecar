@@ -26,13 +26,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Whether something keeps this Sidecar's daemon up: a component that serves, or its device standing as an indexer.
-func (self *Sidecar) Busy() bool {
-	if leg, ok := self.leg.(interface{ componentsActive() bool }); ok && leg.componentsActive() {
-		return true
+func init() {
+	sidecarIndexerBusy = func(sidecar *Sidecar) bool {
+		designations, _ := sidecar.IndexerDesignations()
+		return 0 < len(designations)
 	}
-	designations, _ := self.IndexerDesignations()
-	return 0 < len(designations)
 }
 
 // This device holds a Community network's store under its store designation, which goes only with the store's move
@@ -171,8 +169,11 @@ func (self *Daemon) busy() bool {
 			return true
 		}
 	}
-	if self.socketsActive() || self.storageJobsActive() {
-		return true
-	}
-	return self.settings.Busy != nil && self.settings.Busy()
+	return self.ownBusy()
+}
+
+// The daemon's half of busy, which also keeps the keychain of every network it hosts open (§5.9): each Sidecar answers
+// for its own.
+func (self *Daemon) ownBusy() bool {
+	return self.socketsActive() || self.storageJobsActive() || self.settings.Busy != nil && self.settings.Busy()
 }

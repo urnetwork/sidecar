@@ -90,6 +90,7 @@ type urStatusReply struct {
 	Instance   string            `json:"instance"`
 	State      string            `json:"state,omitempty"`
 	Reason     string            `json:"reason,omitempty"`
+	IdleLocked bool              `json:"idle_locked,omitempty"`
 	Generation int64             `json:"generation,omitempty"`
 	// Why no Sidecar runs, when none does.
 	NoSidecar string `json:"no_sidecar,omitempty"`
@@ -109,11 +110,13 @@ type urStatusReply struct {
 
 // One hosted network in status: ids and its state, nothing secret.
 type urNetworkStatus struct {
-	NetworkId  sidecar.Id  `json:"network_id"`
-	SidecarId  *sidecar.Id `json:"sidecar_id,omitempty"`
-	State      string      `json:"state"`
-	Reason     string      `json:"reason,omitempty"`
-	Generation int64       `json:"generation,omitempty"`
+	NetworkId sidecar.Id  `json:"network_id"`
+	SidecarId *sidecar.Id `json:"sidecar_id,omitempty"`
+	State     string      `json:"state"`
+	Reason    string      `json:"reason,omitempty"`
+	// Locked by the idle time alone: the next use opens it (SidecarStatus.IdleLocked).
+	IdleLocked bool  `json:"idle_locked,omitempty"`
+	Generation int64 `json:"generation,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -296,6 +299,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			NetworkId:  network.NetworkId,
 			State:      string(status.State),
 			Reason:     string(status.Reason),
+			IdleLocked: status.IdleLocked,
 			Generation: status.Generation,
 			IndexShare: status.IndexShare,
 		}
@@ -547,6 +551,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				status, noSidecar := target.status()
 				reply.State = string(status.State)
 				reply.Reason = string(status.Reason)
+				reply.IdleLocked = status.IdleLocked
 				reply.Generation = status.Generation
 				reply.NoSidecar = noSidecar
 				reply.KeyStore = string(keyStoreKind)
@@ -571,10 +576,14 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Name: urMethodUnlock,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urPassParams{}
-				if err := decodeUrParams(call, params); err != nil || len(params.Pass) == 0 {
-					return nil, errors.New("unlock takes a pass")
-				}
+				err := decodeUrParams(call, params)
 				defer clear(params.Pass)
+				if err != nil {
+					return nil, errors.New("unlock takes a pass, or nothing for the key store")
+				}
+				if !call.MayOpenKeychain() {
+					return nil, sidecar.ErrDaemonUnlockRefused
+				}
 				return nil, target.unlock(params.Pass)
 			},
 		},

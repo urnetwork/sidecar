@@ -280,6 +280,10 @@ func (self *nativeHostRelay) call(ctx context.Context, method string, params jso
 		callParams = params
 	}
 	result := json.RawMessage{}
+	if method == urMethodStatus || self.longPoll(method) {
+		// the extension asks these by itself, for as long as the browser runs
+		callCtx = sidecar.WithDaemonQuiet(callCtx)
+	}
 	// never confirmed: no call §5.8 signs only on a person's confirmation crosses the native host
 	err := self.client.Call(callCtx, method, callParams, false, &result)
 	if err != nil {

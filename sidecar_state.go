@@ -73,6 +73,8 @@ type sidecarTransition struct {
 	verifiedPausedEnrollment bool
 	// A loss observed while reconciling this record may outlast a concurrent start-over.
 	lostNetworkRecord *SidecarNetworkRecord
+	// To Locked, by the idle time.
+	idle bool
 }
 
 // What the machine did with an input.
@@ -211,6 +213,14 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 		current = self.lifecycle
 		next, result = nextSidecarLifecycle(current, transition)
 		self.lifecycle = next
+		if result == sidecarTransitionApplied {
+			self.idleLocked = transition.idle
+			if transition.idle {
+				self.resumes = current.state == SidecarStateOnline || current.state == SidecarStateOffline
+			} else if next.state != SidecarStateOffline {
+				self.resumes = false
+			}
+		}
 		self.state.Set(next.state)
 	}()
 	switch result {
@@ -223,6 +233,7 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 			Generation: next.generation,
 			State:      next.state,
 			Reason:     next.reason,
+			IdleLocked: transition.idle,
 		})
 		return true
 	}

@@ -33,7 +33,11 @@ type Sidecar struct {
 	// A member host consumes this network's core rollout across client generations. Guarded by stateLock.
 	followCoreGates bool
 	// Mirrors lifecycle's state for a caller waiting on a change, and is written only with it.
-	state          *MonitorValue[SidecarState]
+	state *MonitorValue[SidecarState]
+	// Under stateLock: the idle time closed the keychain, so the next use opens it, and the client that it ended is not
+	// back yet.
+	idleLocked     bool
+	resumes        bool
 	eventCallbacks *CallbackList[func(sidecarQueuedEvent)]
 	// ServiceToken's cache, under its own lock (api_service_token.go).
 	serviceTokens sidecarServiceTokens
@@ -702,6 +706,8 @@ type SidecarEvent struct {
 	// state: §18.5's GetStateReason; refused: subprotocol_store_failed beside that State (§5.9's Failed; owner
 	// decision 616).
 	Reason SidecarStateReason
+	// state: SidecarStatus.IdleLocked.
+	IdleLocked bool
 	// Membership kinds: the §10 group.
 	GroupId *Id
 	// Membership kinds: the leaf or wrapped reader; admission_alarm: the admitted sidecar;
@@ -807,6 +813,9 @@ type SidecarErasure struct {
 type SidecarStatus struct {
 	State  SidecarState
 	Reason SidecarStateReason
+	// State is Locked by the idle time alone, until it has left Locked (§5.9's auto-lock): the next use opens it, and
+	// what an app shows of it can stay.
+	IdleLocked bool
 	// The bound client generation (§5.5): Offline and Online name the generation whose client is in that state, and
 	// every other state the one the keychain binds.
 	Generation int64

@@ -288,6 +288,12 @@ type SidecarKeychainSettings struct {
 	// the owner sets it, and the same bound as IdleExitTimeout. Zero never locks, which a host running
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
+	// On a phone the idle time runs from the person's last touch or request (SidecarInstance.Use), so what the core reads by
+	// itself, as mail does every few minutes, doesn't prolong it. Elsewhere every read does.
+	AutoLockIgnoresReads bool `settings:"zero"`
+	// How long work that a person started and watches keeps an unlocked keychain open without getting on: 10 min. The
+	// idle time begins then, or a copy whose other device went away would keep the keys in memory for days.
+	HoldProgressTimeout time.Duration
 	// How much a network's log of durable writes holds before its files are synced and it is cut (DESIGN-COMPUTE
 	// §53.2): 16 MiB, a reading. A larger log syncs each file less often and takes longer to replay at a start.
 	LogCheckpointByteCount int64
@@ -1317,6 +1323,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PassAttemptCount:      5,
 			PassAttemptInterval:   10 * time.Minute,
 			AutoLockTimeout:       10 * time.Minute,
+			AutoLockIgnoresReads:  sidecarPhoneLeg,
+			HoldProgressTimeout:   10 * time.Minute,
 
 			LogCheckpointByteCount:  16 * 1024 * 1024,
 			LogAppendRounds:         8,
