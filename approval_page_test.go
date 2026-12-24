@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -178,6 +180,77 @@ func TestApprovalPageOlderReasons(t *testing.T) {
 		Withheld: []*ApprovalNote{approvalNoteSaying(ApprovalNoteRequestLong, "send.text holds 9 bytes, more than this device shows whole")}}}
 	if page := testApprovalPage(t, "a listen", name); len(page.Reasons) != 2 || page.Reasons[1].Id != ApprovalNoteRequestName {
 		t.Errorf("the reasons: %v", approvalNoteTexts(page.Reasons))
+	}
+}
+
+// What approving exposes stands on the page by its id, beside the sentence in the meaning or a line: each kind that has
+// one, over the forms that decide which.
+func TestApprovalPageExposures(t *testing.T) {
+	forms := testApprovalPageForms(t)
+	change := func(name string, change func(action *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5)) *StoredCanonicalAction {
+		action := proto.Clone(forms[name].Action).(*protocol.CanonicalAction)
+		detail, err := testComputeDetailOpener{}.OpenActionDetail5(forms[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		action.SealedDetail = nil
+		if detail != nil {
+			detail = proto.Clone(detail).(*protocol.CanonicalActionDetail5)
+		}
+		change(action, detail)
+		return testComputeBuilt(t, action, detail)
+	}
+	cathedral := func(action *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) {
+		action.Enclave.Provider, action.Enclave.Label = EnclaveProviderCathedral, ""
+	}
+	plan := testStandingApproval()
+	plan.Agents[0].Model = "chatgpt-model-a"
+	watched, err := NewProgramScheduleAction(plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, each := range map[string]struct {
+		stored *StoredCanonicalAction
+		want   []string
+	}{
+		"an enclave":           {forms["v5_19_enclave_create"], []string{ApprovalNoteHolderReads}},
+		"an indexer":           {forms["v5_19_enclave_create_indexer"], []string{ApprovalNoteHolderReads, ApprovalNoteHolderReadsMail, ApprovalNoteIndexerReadsMail}},
+		"a Cathedral enclave":  {change("v5_19_enclave_create", cathedral), []string{ApprovalNoteCathedralCommands}},
+		"a Cathedral indexer":  {change("v5_19_enclave_create_indexer", cathedral), []string{ApprovalNoteCathedralCommands, ApprovalNoteIndexerReadsMail, ApprovalNoteCathedralReadsMail}},
+		"a program on a plan":  {watched, []string{ApprovalNoteRunsUnwatched}},
+		"a program on another": {forms["program_schedule"], []string{}},
+		"a support message":    {forms["v5_27_support_send"], []string{ApprovalNoteSupportReaders}},
+		"a budget":             {forms["compute_budget_raise"], []string{}},
+	} {
+		request := testDeviceActionRequest(t, each.stored)
+		detail, err := testComputeDetailOpener{}.OpenActionDetail5(request.Action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		disclosures := testComputeDisclosures()
+		disclosures["enclave:cathedral"] = "Cathedral runs the guest"
+		render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: disclosures})
+		testApprovalPage(t, name, render)
+		got := []string{}
+		for _, note := range render.Compute.Exposures {
+			got = append(got, note.Id)
+		}
+		if !slices.Equal(got, each.want) {
+			t.Errorf("%s exposes %q, not %q:\n%s", name, got, each.want, render.Meaning)
+		}
+	}
+	for readers, want := range map[uint32]string{supportReaderPerson: ApprovalNoteSupportReadersPerson, supportReaderTriage: ApprovalNoteSupportReadersTriage} {
+		if note := supportReaderNote(readers); note.Id != want || note.Text != supportReaderNotice(readers) {
+			t.Errorf("the readers %d: %+v", readers, note)
+		}
+	}
+	for egress, want := range map[string][]string{
+		"none": {ApprovalNoteImportOffline, ApprovalNoteImportReadsAll}, "network": {ApprovalNoteImportOnline, ApprovalNoteImportReadsRepos},
+	} {
+		if notes := importReachNotes(egress); len(notes) != 2 || notes[0].Id != want[0] || notes[1].Id != want[1] ||
+			notes[0].Text+" "+notes[1].Text != importReach(egress) {
+			t.Errorf("an import with %s: %v", egress, approvalNoteTexts(notes))
+		}
 	}
 }
 

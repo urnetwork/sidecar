@@ -55,6 +55,30 @@ const (
 	ApprovalNoteHostInternational = "host_international"
 )
 
+// The ids of what approving a request exposes, beyond the act itself.
+const (
+	// Whoever holds the machine could read what the person's devices hold; an indexer's, every member's mail.
+	ApprovalNoteHolderReads     = "holder_reads"
+	ApprovalNoteHolderReadsMail = "holder_reads_mail"
+	// Cathedral's machine: who can run commands inside, and who can read an indexer's mail.
+	ApprovalNoteCathedralCommands  = "cathedral_commands"
+	ApprovalNoteCathedralReadsMail = "cathedral_reads_mail"
+	// An indexer reads every member's incoming mail.
+	ApprovalNoteIndexerReadsMail = "indexer_reads_mail"
+	// A schedule's runs spend a person's own plan with nobody watching.
+	ApprovalNoteRunsUnwatched = "runs_unwatched"
+	// Who reads a message to URnetwork's support: support and its subprocessors; a person; a person, the AI agent and its
+	// model's provider.
+	ApprovalNoteSupportReaders       = "support_readers"
+	ApprovalNoteSupportReadersPerson = "support_readers_person"
+	ApprovalNoteSupportReadersTriage = "support_readers_triage"
+	// An import's network, and what it can read.
+	ApprovalNoteImportOffline    = "import_offline"
+	ApprovalNoteImportOnline     = "import_online"
+	ApprovalNoteImportReadsAll   = "import_reads_all"
+	ApprovalNoteImportReadsRepos = "import_reads_repos"
+)
+
 // The ids of the notes that say why this device takes no approval of a request, each a warning of its own.
 const (
 	// A text or a list of it is longer than the render shows whole.

@@ -124,6 +124,8 @@ type ApprovalComputeRender struct {
 	Disclosure   string
 	// The whole send, body or message, each in its own section.
 	Sections []*ApprovalComputeSection
+	// What approving it exposes, each a sentence of Meaning or of a line by its id: an app says it above the buttons.
+	Exposures []*ApprovalNote
 	// What the person should notice beside the action, each a sentence by its id: a value holding characters the render
 	// escaped, a calendar event's warning.
 	Flags []*ApprovalNote
@@ -215,6 +217,12 @@ type approvalComputeRenderer struct {
 // Adds a reason the action takes no approval here: its id, an ApprovalNote* one, and its English sentence.
 func (self *approvalComputeRenderer) withhold(id string, format string, a ...any) {
 	self.compute.Withheld = approvalNotesWith(self.compute.Withheld, approvalNoteSaying(id, fmt.Sprintf(format, a...)))
+}
+
+// Names what approving the action exposes, and returns its sentence as the meaning goes on from it.
+func (self *approvalComputeRenderer) expose(note *ApprovalNote) string {
+	self.compute.Exposures = approvalNotesWith(self.compute.Exposures, note)
+	return strings.TrimSuffix(note.Text, ".")
 }
 
 // Flags the field name, whose text holds characters the render escaped.
@@ -544,19 +552,23 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			meaning += ", with no month reserved"
 		}
 		if enclave.GetProvider() == EnclaveProviderCathedral && enclave.GetLabel() == "" {
-			meaning += ". " + EnclaveCathedralBadge
+			meaning += ". " + self.expose(approvalNoteSaying(ApprovalNoteCathedralCommands, EnclaveCathedralBadge))
 		} else if enclave.GetRegion() == "" && enclave.GetLabel() != "" {
-			meaning += ". " + strings.TrimSuffix("anonymous holder · "+enclaveAnonymousHolderWarning, ".")
+			meaning += ". anonymous holder · " + self.expose(approvalNoteSaying(ApprovalNoteHolderReads, enclaveAnonymousHolderWarning))
 			if detail.GetRole() == approvalComputeDetailRoleIndexer {
-				meaning += ". " + strings.TrimSuffix(enclaveAnonymousIndexerWarning, ".")
+				meaning += ". " + self.expose(approvalNoteSaying(ApprovalNoteHolderReadsMail, enclaveAnonymousIndexerWarning))
 			}
 		}
 		if fields := detail.GetImport(); fields != nil {
-			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s", approvalComputeUsd(fields.BudgetMonth), strings.TrimSuffix(importReach(fields.Egress), "."))
+			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped", approvalComputeUsd(fields.BudgetMonth))
+			for _, note := range importReachNotes(fields.Egress) {
+				meaning += ". " + self.expose(note)
+			}
 		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
-			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
+			meaning += ". " + self.expose(approvalNoteSaying(ApprovalNoteIndexerReadsMail, "It will read every member's incoming mail and the mailboxes members grant it"))
 			if self.compute.DisclosureId == "enclave:cathedral" && enclave.GetLabel() == "" {
+				self.expose(approvalNoteSaying(ApprovalNoteCathedralReadsMail, enclaveIndexerCathedralMailWarning))
 				meaning += ". " + enclaveIndexerCathedralMailWarning
 			}
 		}
@@ -613,9 +625,12 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			target, self.named("service_call.label", ""), self.named("service_call.service", ""),
 			self.named("service_call.account", ""), effect)
 	case SidecarActionSupportSend:
-		meaning := "Send this message to URnetwork's support: URnetwork's support, and the subprocessors its disclosure names, will read it"
-		if notice := supportReaderNotice(action.GetSupport().GetReaders()); notice != "" {
-			meaning = notice + " Send this message to support"
+		meaning := "Send this message to support"
+		if notice := supportReaderNote(action.GetSupport().GetReaders()); notice != nil {
+			meaning = self.expose(notice) + ". " + meaning
+		} else {
+			meaning = "Send this message to URnetwork's support: " + self.expose(approvalNoteSaying(ApprovalNoteSupportReaders,
+				"URnetwork's support, and the subprocessors its disclosure names, will read it"))
 		}
 		if entry := action.GetSupport().GetEntry(); entry != "" {
 			meaning += ", continuing item " + self.named("support.entry", "")

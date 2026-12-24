@@ -965,6 +965,9 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	default:
 		return
 	}
+	if slices.Contains(lines, ProgramPlanScheduleWarning) {
+		self.expose(approvalNoteSaying(ApprovalNoteRunsUnwatched, ProgramPlanScheduleWarning))
+	}
 	if !slices.Equal(device.GetLines(), lines) {
 		self.withhold(ApprovalNoteRequestMismatch, "its lines differ from what its body holds")
 	}

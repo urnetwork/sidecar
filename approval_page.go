@@ -28,7 +28,7 @@ type ApprovalPage struct {
 func (self *ApprovalRender) Page() *ApprovalPage {
 	page := &ApprovalPage{Reasons: approvalPageNotes(self.reasons())}
 	if self.Compute != nil {
-		page.Warnings = approvalPageNotes(self.Compute.Flags)
+		page.Warnings = approvalPageNotes(slices.Concat(self.Compute.Exposures, self.Compute.Flags))
 	}
 	return page
 }
