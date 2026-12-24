@@ -5,7 +5,8 @@
 //	    --into's. Prints the path of each
 //
 // The files come from outside. A name is the core's safe one, never a path. A file is never written over another: a name
-// that is taken gets a number. Only the person may read a saved file, and nothing opens or runs it. The daemon gives a
+// that is taken gets a number. Only the person may read a saved file, and nothing opens or runs it. Windows and macOS keep
+// a mark on it that it came from the internet, as on one that an app saves, and warn before it opens. The daemon gives a
 // file's bytes to a person alone, never under a harness (mail.read_file).
 
 package main
@@ -68,6 +69,10 @@ func runUrMailSave(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return fmt.Errorf("%s: %w", sidecar.HarnessSanitizeLine(file.Name), err)
 		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(filepath.Join(into, name)))
+		if err := cli.markFileFromInternet(filepath.Join(into, name)); err != nil {
+			fmt.Fprintf(cli.stderr, "%s is saved, but this disk can't mark it as a file from the internet, so your system won't warn you when you open it.\n",
+				sidecar.HarnessSanitizeLine(name))
+		}
 		switch {
 		case saved.Runs:
 			fmt.Fprintf(cli.stderr, "%s can run code when it is opened. Open it only if you expected it from this sender.\n", sidecar.HarnessSanitizeLine(name))

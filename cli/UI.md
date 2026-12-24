@@ -325,6 +325,8 @@ ur mail unblock <sender> [--network=<net>]
 - `save` prints the path of each file it wrote. A `<file>` is its name, or its number in the message. It writes over
   nothing: a name that is taken gets a number, as in `lease (2).pdf`. Only the person may read a saved file, `ur` opens
   none, and it says which can run code or is another kind of file than its name says.
+- `save` marks each file as one from the internet, as the apps do, so that Windows and macOS warn before it opens. Where
+  the disk keeps no such mark, the file stays and `ur` says so.
 - `search` is `ur search` held to mail. It withholds sign-in mail by the person's own switch, as `ur search` does.
 - `send` and `reply` take the text from `--file`, or from stdin, typed or piped. They ask on /dev/tty, naming everybody
   who gets it. Mail to an address outside the network waits for an approval; `ur` waits with it, the message goes out

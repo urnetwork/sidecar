@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -123,6 +124,41 @@ func TestUrMailSaveWritesEveryFile(t *testing.T) {
 	}
 	if _, err := os.Lstat(elsewhere); err == nil {
 		t.Error("a file was written through a link")
+	}
+}
+
+// Every saved file is marked as one from the internet, once it is whole. Where the disk keeps no mark the file stays, and
+// ur says so in one line for each.
+func TestUrMailSaveMarksEveryFile(t *testing.T) {
+	folder := t.TempDir()
+	cli, terminal, _, id := startTestUrMailSave(t,
+		&testUrMailSaveFile{MailSentFile: sidecar.MailSentFile{Name: "lease.pdf"}, data: testUrMailFile()},
+		&testUrMailSaveFile{MailSentFile: sidecar.MailSentFile{Name: "photo.png"}, data: []byte("second")},
+	)
+	marked := []string{}
+	cli.markFileFromInternet = func(path string) error {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Error(err)
+		}
+		marked = append(marked, filepath.Base(path))
+		if filepath.Base(path) == "photo.png" {
+			return errors.New("no marks here")
+		}
+		if !bytes.Equal(data, testUrMailFile()) {
+			t.Errorf("%s was marked at %d bytes", path, len(data))
+		}
+		return nil
+	}
+	if code := cli.main(t.Context(), []string{"ur", "mail", "save", id, "--into=" + folder}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	_, stderr := terminal.output()
+	if names := testUrMailSaveNames(t, folder); !slices.Equal(marked, names) || len(names) != 2 {
+		t.Errorf("marked %v of %v", marked, names)
+	}
+	if strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "photo.png is saved, but this disk can't mark it") {
+		t.Errorf("said %q", stderr)
 	}
 }
 
