@@ -837,6 +837,27 @@ func TestEvsFileEraseHeldEndsOnceItsContentIsGoneEndToEnd(t *testing.T) {
 	world.requireReads("after another device's erasure", path, []byte("newest"))
 }
 
+// w's ERASE has committed and w never comes back. Whoever erases the file made at the path since ends w's erasure too.
+func TestEvsFileEraseEndsWithoutItsDeviceEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	w, v, second := world.format2Device("w"), world.format2Device("v"), world.format2Device("w")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseFileCutOff(path)
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	if erased, err := second.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+		t.Fatalf("the new file's erasure: %+v, %v", erased, err)
+	}
+	if next, err := second.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Errorf("the lost device's erasure: due %s, %v", next, err)
+	}
+	v.requireErased("without its device", 2)
+}
+
 // An erasure whose ERASE has committed is not given up where its device may not erase for a while: it goes on once the
 // device may again.
 func TestEvsFileEraseGoesOnAfterALostRightEndToEnd(t *testing.T) {

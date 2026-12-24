@@ -22,7 +22,8 @@
 //	         (fileEraseCarryOn), which every device lists as unfinished until then. It touches nothing of what stands at
 //	         the path
 //	earlier  an erasure takes the path's earlier versions with it, so once it ends the records of their erasures go,
-//	         but one whose own ERASE committed, which its own try ends
+//	         but one whose own ERASE committed, which its own try ends. Where another device began that one and evs
+//	         still lists it unfinished, this device keeps a record of it too, so it ends though that device is gone
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once
 //	         held or on a client that runs no tries (ResumeFileErasures' callers)
 //
@@ -259,6 +260,35 @@ func (self *evsFileEraseJournal) begin(repoId Id, target *evsFileEraseTarget) (*
 	}
 	record.begunAt, record.nextTry = now, now
 	return record, self.write(record)
+}
+
+// Records the path's earlier erasures that evs lists unfinished and this device has no record of, each for its own try:
+// the device that began it may be gone, and nothing but a person's act on the path names it to another. target is the
+// path's newest erasure, whose versions hold theirs.
+func (self *evsFileEraseJournal) adopt(repoId Id, target *evsFileEraseTarget, unfinished []*evsFileEraseNote) error {
+	records, err := self.records()
+	if err != nil {
+		return err
+	}
+	kept := map[Id]bool{}
+	for _, record := range records {
+		kept[record.erasureId()] = true
+	}
+	now := self.clock.Now()
+	for _, note := range unfinished {
+		record := &evsFileEraseRecord{
+			recordId: NewId(), repoId: repoId, refId: target.refId, refName: target.refName, path: target.path,
+			version: note.version, paddedSize: target.paddedSize(), route: target.route, begunAt: now, nextTry: now,
+		}
+		if note.refId != target.refId || note.path != target.path || kept[record.erasureId()] {
+			continue
+		}
+		if err := self.write(record); err != nil {
+			return err
+		}
+		self.changed()
+	}
+	return nil
 }
 
 // Takes the record away: its erasure ended, or never began.

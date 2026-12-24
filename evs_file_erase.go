@@ -591,6 +591,9 @@ func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarg
 	if committed.erase != nil {
 		return self.fileEraseCarryOn(ctx, target, erasureId, committed)
 	}
+	if err := self.client.fileEraseJournal().adopt(self.repoId, target, committed.unfinished); err != nil {
+		return nil, err
+	}
 	index, err := self.fileEraseIndex(ctx, target, erasureId)
 	if err != nil {
 		return nil, err
@@ -629,6 +632,8 @@ type evsFileEraseCommitted struct {
 	others map[EvsErasedKey]bool
 	// The keys whose newest ERASE is a completion, any erasure's.
 	completed map[EvsErasedKey]bool
+	// The other file erasures no ERASE says complete, oldest first.
+	unfinished []*evsFileEraseNote
 }
 
 // See evsFileEraseCommitted.
@@ -638,6 +643,7 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 		return nil, err
 	}
 	committed := &evsFileEraseCommitted{others: map[EvsErasedKey]bool{}, completed: map[EvsErasedKey]bool{}}
+	notes, ended, order := map[Id]*evsFileEraseNote{}, map[Id]bool{}, []Id{}
 	for _, erasure := range erasures {
 		id, complete, applies := erasure.completionState()
 		for _, key := range erasure.Keys {
@@ -647,6 +653,13 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 			for _, key := range erasure.Keys {
 				committed.others[*key] = true
 			}
+			if note, ok := parseEvsFileEraseNote(erasure.Note); ok && notes[id] == nil {
+				notes[id] = note
+				order = append(order, id)
+			}
+			if applies {
+				ended[id] = complete
+			}
 			continue
 		}
 		if applies {
@@ -654,6 +667,11 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 		}
 		if committed.erase == nil && !erasure.Completion {
 			committed.erase = erasure
+		}
+	}
+	for _, id := range order {
+		if !ended[id] {
+			committed.unfinished = append(committed.unfinished, notes[id])
 		}
 	}
 	return committed, nil
