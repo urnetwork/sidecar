@@ -2,10 +2,11 @@
 
 // Whether a control-mode caller runs under a harness, for the acts RECORD.md gives to a person alone: a disclosure,
 // an opening and an export that needs a confirmation (sections 9 and 11's who rows). A caller is under a harness
-// when a run file's harness process is among its ancestors, as Sidecar.TaintAncestorRuns reads it. A caller whose
-// ancestry cannot be read up to its top (toldProcessAncestors), whose process has ended, or that an agent started whose
-// harness is no longer found (agentRunUntold), is taken as under one: the closed reading, since a refusal costs a person
-// one more try from a terminal and a pass would let a prompt-injected agent's shell build a packet.
+// when a run file's harness process is among its ancestors, as Sidecar.TaintAncestorRuns reads it, and when a harness's
+// program or a harness's mark is (agent_mark.go), also of a harness that ur's hooks do not reach. A caller whose ancestry
+// cannot be read up to its top (toldProcessAncestors), or whose process has ended, is taken as under one: the closed
+// reading, since a refusal costs a person one more try from a terminal and a pass would let a prompt-injected agent's
+// shell build a packet. That nothing of a harness is found never says that a person asks (§16.6).
 
 package sidecar
 
@@ -103,7 +104,7 @@ func readHarnessAncestorOn(ctx context.Context, runs *RunStore, table ProcessTab
 			return true, nil
 		}
 	}
-	return false, agentRunUntold(ctx, ancestors)
+	return agentAbove(ctx, ancestors), nil
 }
 
 // Whether a harness's program or mark is among ancestors, as toldProcessAncestors answers them (agent_mark.go).

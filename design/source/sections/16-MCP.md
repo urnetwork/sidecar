@@ -710,14 +710,17 @@ mark        where no run is found there and no harness's program stands above th
             those of Apple's programs, only once its session's leader has ended, and on Windows, which hides those
             of programs run as administrator, only once its starter has. A leader's that does not read adds
             nothing. ur's daemon drops the marks as it starts, so what it starts later is the person's
-unhosted    while a daemon hosts no network no run names a harness, so what is the person's alone there, the start of
-            the first network with it, refuses a caller above which, or above whose leaders, a harness's program
-            stands by its name (agent_mark.go), or that has a mark, and the refusal names it
+alone       what is the person's alone also refuses a caller above which, or above whose leaders, a harness's program
+            stands by its name (agent_mark.go), or that has a mark, whether or not ur's hooks reach that harness;
+            the refusal names the program or the variable. So it refuses ur typed at a harness's own prompt, and
+            in a terminal, a tmux server or an editor that an agent started; the person runs it in a terminal
+            they opened themselves. node is no such name, since an editor's terminals on another computer run in
+            it, and neither is ur. A read that had to taint a run finds none in a harness without ur's hooks and
+            is answered
 limit       what is left looks like the person's: a program whose starter and leaders have ended (Windows knows no
             leaders) and that has no mark, since its harness gives none that its maker names (Antigravity), or
-            since the agent took it out (`env -i`); and a harness ur's hooks do not reach, whose program
-            still stands there. A program that a person runs in what an agent started, a tmux server or an
-            editor, counts as the agent's until the person starts that themselves
+            since the agent took it out (`env -i`); and such a program under a harness that runs in node, or
+            under a name ur does not know, without ur's hooks
 rejoin      after a daemon or relay restart a session rejoins its run by (harness, session_id) at the next
             hook event; until one binds it, it is unbound and so tainted; a missing or unreadable run file
             means tainted; every session or event under a harness process binds to the union of that

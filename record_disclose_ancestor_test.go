@@ -1,8 +1,9 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // RECORD.md section 20's "a command under a harness process is refused", the ancestry half
-// (record_disclose_ancestor.go): a caller is under a harness when a run's harness process is among its ancestors, a
-// process that reused a harness's pid is not one, and a caller whose ancestry cannot be read is taken as under one.
+// (record_disclose_ancestor.go): a caller is under a harness when a run's harness process, or a harness's program, is
+// among its ancestors, a process that reused a harness's pid is not one, and a caller whose ancestry cannot be read is
+// taken as under one.
 
 package sidecar
 
@@ -16,7 +17,8 @@ func TestHarnessAncestorReadsTheCallersAncestry(t *testing.T) {
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	table := testProcessTable{}
 	table.add(10, 1, 100, "zsh")
-	table.add(20, 10, 200, "claude")
+	// a harness by its run alone, under a name that says nothing
+	table.add(20, 10, 200, "synthetic")
 	table.add(30, 20, 300, "bash")
 	table.add(40, 30, 400, "ur")
 	table.add(50, 10, 500, "ur")
@@ -44,6 +46,43 @@ func TestHarnessAncestorReadsTheCallersAncestry(t *testing.T) {
 	// no readable ancestry: the closed reading
 	if !harnessAncestorOn(ctx, runs, table, ingest, 999) || !harnessAncestorOn(ctx, runs, table, ingest, 0) {
 		t.Fatal("a caller whose ancestry cannot be read is let through")
+	}
+}
+
+// A harness's program above a caller makes it an agent's, whether or not ur's hooks reach that harness: no run is needed,
+// and the refusal names the program. A node or a ur above it says nothing, since a person's programs run in them too, and
+// neither does a harness beside it.
+func TestHarnessAncestorKnowsTheHarnessesPrograms(t *testing.T) {
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	ingest := DefaultSidecarSettings().Ingest
+	for _, each := range []struct {
+		name    string
+		program string
+	}{
+		{"claude", "claude"}, {"Claude.exe", "claude"}, {"codex-x86_64-un", "codex"}, {"gemini", "gemini"}, {"copilot", "copilot"},
+		{"opencode", "opencode"}, {"qwen", "qwen"}, {"cursor-agent", "cursor-agent"}, {"grok", "grok"}, {"agy", "agy"},
+		{"node", ""}, {"MainThread", ""}, {"ur", ""}, {"code", ""}, {"cursor", ""}, {"claudette", ""}, {"tmux: server", ""},
+	} {
+		table := testProcessTable{}
+		table.add(10, 1, 100, "zsh")
+		table.add(20, 10, 200, each.name)
+		table.add(30, 20, 300, "bash")
+		table.add(40, 30, 400, "ur")
+		table.add(50, 10, 500, "ur")
+		ctx := withDaemonPeer(t.Context(), nil)
+		if under := harnessAncestorOn(ctx, runs, table, ingest, 40); under != (each.program != "") {
+			t.Errorf("ur under %s reads as an agent's: %t", each.name, under)
+		}
+		if sign := notedAgentSign(ctx); (sign != nil) != (each.program != "") || sign != nil && (sign.program != each.program || sign.mark != "") {
+			t.Errorf("ur under %s: %+v", each.name, sign)
+		}
+		if harnessAncestorOn(t.Context(), runs, table, ingest, 50) {
+			t.Errorf("ur beside %s reads as an agent's", each.name)
+		}
+		// what only taints a run finds none
+		if err := taintAncestorRunsOn(t.Context(), runs, table, ingest, 40); err != nil {
+			t.Errorf("a read under %s: %v", each.name, err)
+		}
 	}
 }
 

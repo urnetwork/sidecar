@@ -56,10 +56,9 @@ var agentMarks = []*agentMark{
 }
 
 // The programs that are a harness's and nothing else, as processBaseName gives them, a name followed by "-" too. One above
-// a caller makes it an agent's for what is the person's alone while the daemon hosts no network, whose runs would tell
-// (Daemon.HarnessAncestor). node and ur are not here: a person's programs run in them too, an editor's terminals on
-// another computer and ur's own helpers, and what a harness starts through one has its mark. Antigravity's program is,
-// though its maker names no mark.
+// a caller makes it an agent's for what is the person's alone (agentAbove), whether or not ur's hooks reach it. node and
+// ur are not here: a person's programs run in them too, an editor's terminals on another computer and ur's own helpers,
+// and what a harness starts through one has its mark. Antigravity's program is, though its maker names no mark.
 var agentPrograms = []string{"claude", "codex", "gemini", "copilot", "opencode", "qwen", "cursor-agent", "grok", "agy"}
 
 // The one of agentPrograms that name is; empty for none.
@@ -67,6 +66,16 @@ func agentProgramOf(name string) string {
 	for _, program := range agentPrograms {
 		if name == program || strings.HasPrefix(name, program+"-") {
 			return program
+		}
+	}
+	return ""
+}
+
+// The variable of the first mark in this process's environment, which getenv reads; empty for none, which says nothing.
+func AgentMarkOf(getenv func(name string) string) string {
+	for _, mark := range agentMarks {
+		if getenv(mark.variable) != "" {
+			return mark.variable
 		}
 	}
 	return ""
