@@ -153,7 +153,7 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 			req.RefuseCode(ComputeRefusalScope)
 			return
 		}
-		req.Reply(self.view(previous))
+		req.Reply(self.view(req.Ctx, previous))
 		return
 	}
 	if !errors.Is(err, ErrEnclaveNotFound) {
@@ -180,7 +180,7 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 		req.Unavailable()
 		return
 	}
-	req.Reply(self.view(row))
+	req.Reply(self.view(req.Ctx, row))
 }
 
 // Replay never mixes approval and personal or keeper authority.
