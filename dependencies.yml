@@ -422,6 +422,10 @@ modules:
     spdx: BSD-3-Clause
     reason: its webp decoder, for the gateway's re-encoding of oversized WebP images (DESIGN-COMPUTE §8.5; QD-1254), at v0.48.0 as server, sdk and sn require it since the 2026-12-01 upgrade, past v0.45.0, the first release past GO-2026-6222's unbounded VP8L allocation (QD-1454); read from its LICENSE, the Go Authors' (CARCH-M11-02); linked by the gateway's WebP row (gateway_images.go) since GW-M12-03, unlinked while v0.44.0 was required and linked again at v0.45.0 (x-image-vuln-bump)
     leg: [client, engine, cli, test]
+  - module: golang.org/x/mod
+    spdx: BSD-3-Clause
+    reason: goapp's reading of go.mod files, module versions and the Go checksum database (DESIGN-COMPUTE §58.3), at v0.43.0 as server and sdk require it; read from its LICENSE. Only goapp and what imports it link it, and no network extension or page Worker does
+    leg: [client, cli, test]
   - module: golang.org/x/net
     spdx: BSD-3-Clause
     reason: connect's and quic-go's networking, at v0.64.0 for GO-2026-7051 and GO-2026-7052
