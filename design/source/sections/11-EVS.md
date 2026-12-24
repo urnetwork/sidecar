@@ -2109,10 +2109,11 @@ touch     for each object git-lfs asks it to upload, the agent writes the object
           version citing the stored content (no re-upload); a creation's 409 means another writer stored it
 requires  R(c), the objects a commit or tag c requires: each blob of c's tree (a tag peeled to it) at a path whose
           filter attribute, under that tree's own .gitattributes files (gitattributes(5)), is lfs and whose bytes are
-          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md); a commit
-          of git stash's shape (its second parent's one parent is its first, a third parent a root commit), which
-          reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked files
-          judged under the stash's own .gitattributes, since `git stash apply` checks both out
+          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md), read as
+          leniently as git-lfs reads one, with no line end at its last line, say, since it checks that object out; a
+          commit of git stash's shape (its second parent's one parent is its first, a third parent a root commit),
+          which reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked
+          files judged under the stash's own .gitattributes, since `git stash apply` checks both out
 tip check git-lfs uploads only objects of commits the remote's old tip does not reach, so a force push to an
           ancestor, a new ref or tag at old history, an import, or a push that skips the pre-push hook (--no-verify,
           GIT_LFS_SKIP_PUSH) uploads nothing; so for every git-mode update from old to new, through any listener or
@@ -2143,8 +2144,10 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           its next wake that UTC day; it reads every ref's head from evs at its start s (syncing a tip it lacks,
           else refusing) and removes, in one push (parts as needed), each object that no tip of that read and no
           commit of the last N days requires (R), a commit counting when its committer date or the time_ms of the
-          first push that introduced it falls in [s - N days, s], and whose newest version, its last upload or
-          touch, is older than N days at s; N comes from the settings file (below); each removal names the
+          first push that introduced it falls in [s - N days, s], or when it was a ref's tip at s - N days, so a
+          file taken out, or a branch deleted or forced back, within the window comes back whole however old it is;
+          and whose newest version, its last upload or touch, is older than N days at s; N comes from the settings
+          file (below); each removal names the
           object's version, so a
           concurrent touch wins at path-level CAS and the prune reruns; the purge deletes the content a minute after
           the prune commits (11.13)
@@ -2159,9 +2162,11 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
           (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
           not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
-          again after a minute, doubling to 4 hours, that day staying open
+          again after a minute, doubling to 4 hours, that day staying open; the mount's git reads commits as evs
+          holds them, whatever git-replace(1) keeps there
   told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
-          reason, and `ur status` when the next is due: never a path
+          reason, and `ur status` when the next is due: never a path; `ur status` also names each repo with a git-lfs
+          store that the device may write and has no mount of, since a repo mounted on no device is never pruned
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
@@ -5318,7 +5323,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-40 (proposed).** Directory removals and ref DELETEs list each versionless file below them, and the removal fold carries an omitted file's content ids into its marker, whose collection deletes them. *Why:* evs computes candidates at the commit; an omission costs at most a marker's life of storage.
 
-**D-EVS-41 (proposed).** From v1, git-lfs pointers are backed by the repo's versionless `ur/lfs` store through a standalone transfer agent that touches each object it uploads; before a git-mode tip commits, the local tier's tip check touches each object the tip requires that the old tip did not and whose newest version is 5 days old or more, and refuses the update, naming the objects and `git lfs push --object-id`, when one is gone; an indexer or a device holding every ref prunes daily, from one read of every ref's head, what no tip of that read and no commit, upload or touch of the last N days references, N being 30 or a repo setting of at least 7 days (11.11). *Why:* owner decisions 141 and 162; reachability is a client computation; git-lfs uploads only what the remote's old tip does not reach, so a force push to an ancestor, a new ref at old history or a skipped hook uploads nothing; touches settle a prune's race at path-level CAS, and a version under 5 days old outlasts every prune start that could miss the tip.
+**D-EVS-41 (proposed).** From v1, git-lfs pointers are backed by the repo's versionless `ur/lfs` store through a standalone transfer agent that touches each object it uploads; before a git-mode tip commits, the local tier's tip check touches each object the tip requires that the old tip did not and whose newest version is 5 days old or more, and refuses the update, naming the objects and `git lfs push --object-id`, when one is gone; an indexer or a device holding every ref prunes daily, from one read of every ref's head, what no tip of that read and no tip, commit, upload or touch of the last N days references, N being 30 or a repo setting of at least 7 days (11.11). *Why:* owner decisions 141 and 162; reachability is a client computation; git-lfs uploads only what the remote's old tip does not reach, so a force push to an ancestor, a new ref at old history or a skipped hook uploads nothing; touches settle a prune's race at path-level CAS, and a version under 5 days old outlasts every prune start that could miss the tip.
 
 **D-EVS-42 (proposed).** Writers set a new path's versioning from the rules in force at its creation: the repo's, else its network's, else versionless above 64 MiB, a present rule set replacing the next entirely; it persists until a writer changes it. *Why:* owner decision 164; no rule edit flips existing paths (owner decision 167).
 
