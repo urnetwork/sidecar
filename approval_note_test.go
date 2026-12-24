@@ -1,4 +1,4 @@
-//go:build !ios_extension && !js
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 

@@ -267,6 +267,8 @@ func (self *Sidecar) storageMigrationGroupClient(
 	// The device's existing ReaderKeys can open its wraps. Repo generations and pins have their own namespace.
 	reader := &GkmUpkeep{args: &GkmUpkeepArgs{Secrets: groupArgs.Secrets}, settings: api.settings}
 	groupArgs.ReaderPrivateKey = reader.ReaderPrivateKey
+	// and a generation the device made has no wrap for it
+	groupArgs.HeldKey = self.GkmHeldKey
 	groupArgs.Sign = driver.sign
 	groupArgs.Secrets = self.instance.secrets(identity.NetworkId, fmt.Sprintf("gkm/migrate/%x", scope))
 	groupArgs.RecoveryKeyAt = storageMigrationRecoveryKey(groupArgs.Secrets, configRepoId, genesis)

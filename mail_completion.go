@@ -72,6 +72,9 @@ func (self *MailClient) sendOnApproval(ctx context.Context, memberId *Id, args *
 	}
 	defer completion.remove()
 	completion.draft = mailSendCopyArgs(args)
+	if err := self.checkDraftFiles(completion.draft); err != nil {
+		return nil, err
+	}
 	result, err := self.SubmitSend(context.WithValue(ctx, mailCompletionKey{}, completion), completion.draft)
 	completion.report(result, err)
 	return result, err

@@ -987,9 +987,7 @@ func (self *mailSendContent) message(client *MailClient, plan *mailSendPlan, mes
 		return nil, nil
 	}
 	return writeBlob(client.store, budget, func(writer *BlobWriter) error {
-		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now, func(file *MailDraftFile) (io.ReadCloser, error) {
-			return client.store.Open(mailDraftFileName(self.draft.DraftId, file.Id))
-		})
+		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now, client.draftFileOpener(self.draft.DraftId))
 	})
 }
 
