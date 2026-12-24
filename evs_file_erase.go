@@ -14,7 +14,8 @@
 //	         removal (evs_file_erase_journal.go), and which the same command, run again on the path, finishes at once
 //	keys     a group or admin inbox keeps each file's keys in slots, so an ERASE destroys every key any version of the
 //	         path names, at once. In a format-2 repo the file's search documents are CUT before it and their index
-//	         files rewritten after it, as mail's are (mail_erase_index.go), the last ERASE saying complete
+//	         files rewritten after it, as mail's are (mail_erase_index.go), the last ERASE saying complete. Keys that an
+//	         earlier erasure's ERASE named are left to that one, whose completion needs a key nothing named since
 //	history  any other general repo keeps a file's keys beside its content, which no ERASE reaches (§11.12's versionless
 //	         row), so its kept versions go by a DROP with now over the removed path (§11.7's removed boundary): evs
 //	         serves none of them once it reads the repo's drops again (within 5 s), deletes their segments a day later,
@@ -574,6 +575,13 @@ func (self *EvsRepo) fileEraseFormat2(ctx context.Context) (bool, error) {
 
 // The keys route: see the file header.
 func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarget, erasureId Id, note *evsFileEraseNote) (*EvsFileErased, error) {
+	committed, err := self.fileEraseCommitted(ctx, erasureId)
+	if err != nil {
+		return nil, err
+	}
+	if committed.erase != nil {
+		return self.fileEraseCarryOn(ctx, target, erasureId, committed)
+	}
 	index, err := self.fileEraseIndex(ctx, target, erasureId)
 	if err != nil {
 		return nil, err
@@ -585,14 +593,84 @@ func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarg
 		}
 	}
 	testHookBarrier("evs.file.erase.cut", self.repoId.String())
-	if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: target.keys, Complete: index == nil, Note: note.bytes()}); err != nil {
+	// an earlier erasure's keys stay its own to end by: a completion names one that no other ERASE named since
+	keys := slices.DeleteFunc(slices.Clone(target.keys), func(key *EvsErasedKey) bool {
+		return committed.others[*key]
+	})
+	if len(keys) == 0 {
+		keys = target.keys
+	}
+	if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: index == nil, Note: note.bytes()}); err != nil {
 		return nil, err
 	}
 	testHookBarrier("evs.file.erase.erased", self.repoId.String())
 	if index == nil {
 		return &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}, nil
 	}
-	return self.fileEraseRewrite(ctx, index, erasureId, note.bytes()), nil
+	return self.fileEraseRewrite(ctx, index, erasureId, note.bytes(), true), nil
+}
+
+// What evs holds of an erasure on the keys route.
+type evsFileEraseCommitted struct {
+	// Its first ERASE, which names every key it destroys of its file, nil while none committed.
+	erase *EvsErasure
+	// Its newest ERASE says complete.
+	complete bool
+	// The keys other erasures' ERASEs named.
+	others map[EvsErasedKey]bool
+}
+
+// See evsFileEraseCommitted.
+func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evsFileEraseCommitted, error) {
+	erasures, err := self.ReadErasures(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	committed := &evsFileEraseCommitted{others: map[EvsErasedKey]bool{}}
+	for _, erasure := range erasures {
+		id, complete, applies := erasure.completionState()
+		if id != erasureId {
+			for _, key := range erasure.Keys {
+				committed.others[*key] = true
+			}
+			continue
+		}
+		if applies {
+			committed.complete = complete
+		}
+		if committed.erase == nil && !erasure.Completion {
+			committed.erase = erasure
+		}
+	}
+	return committed, nil
+}
+
+// Ends an erasure whose ERASE committed, reading nothing of its path. evs rewrites the slots after the commit, so an
+// ERASE whose answer never came may have left a key in one: its keys are named to evs again, which finishes the slot or
+// answers that nothing is left. That ERASE says complete, so it comes once the index is clear, and where evs commits it
+// it ends the erasure itself: no completion could, its keys named twice then (evs_erase_completion.go).
+func (self *EvsRepo) fileEraseCarryOn(ctx context.Context, target *evsFileEraseTarget, erasureId Id, committed *evsFileEraseCommitted) (*EvsFileErased, error) {
+	var index *evsFileEraseIndex
+	if !committed.complete {
+		var err error
+		if index, err = self.fileEraseIndex(ctx, target, erasureId); err != nil {
+			return nil, err
+		}
+		if index == nil {
+			return nil, fmt.Errorf("%w: the search index it cut is not open to this device", ErrEvsFileEraseUnfinished)
+		}
+		if cleared := self.fileEraseRewrite(ctx, index, erasureId, nil, false); cleared.State != SidecarErasureDone {
+			return cleared, nil
+		}
+	}
+	note := committed.erase.Note
+	if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: committed.erase.Keys, Complete: true, Note: note}); err != nil {
+		return nil, err
+	}
+	if index == nil {
+		return &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}, nil
+	}
+	return self.fileEraseRewrite(ctx, index, erasureId, note, true), nil
 }
 
 // The search index's side of one erasure on the keys route.
@@ -634,10 +712,12 @@ func (self *EvsRepo) fileEraseIndex(ctx context.Context, target *evsFileEraseTar
 
 // What follows an erasure's committed ERASE: its CUT where a full set held it back, and its index files' rewrite. A
 // failure leaves the erasure rewriting, for a later try.
-func (self *EvsRepo) fileEraseRewrite(ctx context.Context, index *evsFileEraseIndex, erasureId Id, note []byte) *EvsFileErased {
+// last ends the erasure with it. A rewrite that is not the last says nothing complete, and is done once no index file
+// holds an erased version.
+func (self *EvsRepo) fileEraseRewrite(ctx context.Context, index *evsFileEraseIndex, erasureId Id, note []byte, last bool) *EvsFileErased {
 	erased := &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}
 	resumed, err := index.eraser.Resume(ctx, &IndexResumeArgs{
-		ErasureId: erasureId, Role: index.role, Documents: index.cut, Complete: true, Note: note, Completion: true,
+		ErasureId: erasureId, Role: index.role, Documents: index.cut, Complete: last, Note: note, Completion: last,
 	})
 	switch {
 	case errors.Is(err, ErrIndexErasureSetFull):
@@ -656,6 +736,9 @@ func (self *EvsRepo) fileEraseRewrite(ctx context.Context, index *evsFileEraseIn
 	default:
 		standing := resumed.Rewrite.Erasure
 		erased.State, erased.NextTry, erased.Finish = standing.State, standing.NextTry, standing.Finish
+		if !last && standing.State == SidecarErasureRewriting && !resumed.Rewrite.Unproven {
+			erased.State = SidecarErasureDone
+		}
 	}
 	return erased
 }
