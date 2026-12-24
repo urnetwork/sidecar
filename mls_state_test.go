@@ -586,3 +586,66 @@ func TestMlsStateDraftMatchReadsOnlyItsHeader(t *testing.T) {
 	}
 	mlsTestAgree(t, mlsTestFollow(t, groups, 1, adopted, other.Message()))
 }
+
+// A commit that adds many devices makes a draft header longer than one section, and the draft still writes and reads
+// back whole.
+func TestMlsStateDraftHoldsACommitLongerThanASection(t *testing.T) {
+	world := newMlsTestWorld(t)
+	a, b := world.sidecar(nil), world.sidecar(nil)
+	groups := mlsTestGroupOf(t, a, b)
+	commit, err := groups[0].Commit(&MlsCommitArgs{Path: true, AuthenticatedData: []byte("add")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, staged := a.engine, *commit.(*mlsRealStagedCommit).staged
+	groupId := groups[0].GroupId()
+	for _, byteCount := range []int{1, mlsStateSectionMaxByteCount, 2*mlsStateSectionMaxByteCount + 7} {
+		// a period no section's length is a multiple of, so a section lost, doubled or moved shows
+		staged.message = bytes.Repeat([]byte("message"), byteCount/7+1)[:byteCount]
+		staged.welcome = bytes.Repeat([]byte("a welcome"), byteCount/9+1)[:byteCount]
+		if err := engine.store.putDraft(groupId, &staged); err != nil {
+			t.Fatalf("%d bytes: %v", byteCount, err)
+		}
+		read, err := engine.store.draft(groupId, engine.suite, engine.groupSettings, engine.credentialValidator, func(draft *mlsStagedState) bool {
+			return bytes.Equal(draft.message, staged.message)
+		})
+		if err != nil {
+			t.Fatalf("%d bytes: %v", byteCount, err)
+		}
+		if read == nil {
+			t.Fatalf("%d bytes: another message", byteCount)
+		}
+		if !bytes.Equal(read.welcome, staged.welcome) || read.next.epoch() != staged.next.epoch() || !slices.Equal(read.added, staged.added) {
+			t.Errorf("%d bytes: another draft", byteCount)
+		}
+		read.next.erase()
+	}
+}
+
+// A long body reads back equal at each side of a section's length, and the next section after it is its file's own.
+func TestMlsStateBodyEndsWithAShorterSection(t *testing.T) {
+	for _, byteCount := range []int{0, 1, mlsStateSectionMaxByteCount - 1, mlsStateSectionMaxByteCount, mlsStateSectionMaxByteCount + 1, 2 * mlsStateSectionMaxByteCount} {
+		body := bytes.Repeat([]byte("message"), byteCount/7+1)[:byteCount]
+		written := &bytes.Buffer{}
+		if err := mlsWriteStateBody(written, body); err != nil {
+			t.Fatalf("%d bytes: %v", byteCount, err)
+		}
+		if want := byteCount + 4*(byteCount/mlsStateSectionMaxByteCount+1); written.Len() != want {
+			t.Errorf("%d bytes: %d written, not %d", byteCount, written.Len(), want)
+		}
+		if err := mlsWriteStateSection(written, []byte("next")); err != nil {
+			t.Fatal(err)
+		}
+		encoded := bytes.Clone(written.Bytes())
+		if read, err := mlsReadStateBody(written); err != nil || !bytes.Equal(read, body) {
+			t.Errorf("%d bytes: read %d, %v", byteCount, len(read), err)
+		}
+		if next, err := mlsReadStateSection(written); err != nil || string(next) != "next" {
+			t.Errorf("%d bytes: then %q, %v", byteCount, next, err)
+		}
+		// cut inside the body, it is a failure and never a shorter body
+		if _, err := mlsReadStateBody(bytes.NewReader(encoded[:4+byteCount/2])); byteCount != 0 && !errors.Is(err, errMlsStateFormat) {
+			t.Errorf("%d bytes cut: %v", byteCount, err)
+		}
+	}
+}
