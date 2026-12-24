@@ -598,3 +598,70 @@ func TestEvsGitPackSinkWritesAPackGitIndexes(t *testing.T) {
 		t.Fatalf("a failed flush: %v, %d entries", err, failing.writer.Count())
 	}
 }
+
+// A pack of 600 commits, each with a file and a tree of its own, and a tag, written through one compressor with entries
+// that fail among them: git index-pack --strict takes it, git fsck --strict passes the repository, and files read back
+// from git as they were written.
+func TestEvsGitPackOfOneCompressorPassesGitsChecks(t *testing.T) {
+	dir := t.TempDir()
+	evsTestGit(t, dir, "init", "-q", "--bare")
+	spool, err := os.Create(filepath.Join(t.TempDir(), "spool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spool.Close()
+	writer := NewEvsGitPackWriter(spool)
+	add := func(kind string, content []byte) EvsGitOid {
+		t.Helper()
+		oid, err := writer.Add(kind, bytes.NewReader(content), int64(len(content)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	random := rand.New(rand.NewPCG(6, 600))
+	ident := []byte("test <test@ur.invalid> 1700000000 +0000")
+	files := map[EvsGitOid][]byte{}
+	parents := []EvsGitOid{}
+	for number := range 600 {
+		content := bytes.Repeat(fmt.Appendf(nil, "line of file %d\n", number), 1+random.IntN(400))
+		file := add(evsGitBlobKind, content)
+		if number%50 == 7 {
+			files[file] = content
+			if _, err := writer.Add(evsGitBlobKind, bytes.NewReader(content), int64(len(content))+1); !errors.Is(err, ErrEvsGitObjectInvalid) {
+				t.Fatalf("a short object: %v", err)
+			}
+		}
+		tree, err := (&EvsGitTree{Entries: []EvsGitTreeEntry{{Mode: EvsGitModeFile, Name: []byte("file"), Oid: file}}}).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit, err := (&EvsGitCommit{TreeOid: add(evsGitTreeKind, tree), ParentOids: parents, Author: ident, Committer: ident,
+			Message: fmt.Appendf(nil, "commit %d\n", number)}).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parents = []EvsGitOid{add(evsGitCommitKind, commit)}
+	}
+	tag := add(evsGitTagKind, fmt.Appendf(nil, "object %s\ntype commit\ntag v1\ntagger %s\n\nv1\n", parents[0], ident))
+	pack, err := os.Create(filepath.Join(dir, "objects", "pack", "one.pack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := writer.WriteTo(pack)
+	if err := errors.Join(writeErr, pack.Close()); err != nil {
+		t.Fatal(err)
+	}
+	evsTestGit(t, dir, "index-pack", "--strict", pack.Name())
+	evsTestGit(t, dir, "update-ref", "refs/heads/main", parents[0].String())
+	evsTestGit(t, dir, "update-ref", "refs/tags/v1", tag.String())
+	evsTestGit(t, dir, "fsck", "--full", "--strict")
+	if count := strings.TrimSpace(evsTestGit(t, dir, "rev-list", "--count", "v1")); count != "600" {
+		t.Errorf("git counts %s commits", count)
+	}
+	for oid, content := range files {
+		if out := evsTestGit(t, dir, "cat-file", "blob", oid.String()); out != string(content) {
+			t.Errorf("file %s reads back as %d bytes of %d", oid, len(out), len(content))
+		}
+	}
+}

@@ -329,6 +329,7 @@ func (self *harnessAgent) publishWork(allowClear bool) {
 	self.offerWork(update, at)
 }
 
+// Offers update to the agent's work events, numbered as the agent of the work entry knows its plan.
 func (self *harnessAgent) offerWork(update *HarnessWorkUpdate, at time.Time) {
 	entry := self.workEntryAgent()
 	serial := entry.workActivity.observePlan(self.id, self == entry, update, at, false)

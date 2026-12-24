@@ -32,8 +32,8 @@ func (self *testUrAdminVersioningTarget) versioningRules() (*protocol.Versioning
 	return self.rules, true, nil
 }
 
-func (self *testUrAdminVersioningTarget) saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) error {
-	return errors.New("no save in this test")
+func (self *testUrAdminVersioningTarget) saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) ([]*sidecar.ConfigLeftOutRecord, error) {
+	return nil, errors.New("no save in this test")
 }
 
 func (self *testUrAdminVersioningTarget) carriedConfigRecords(ctx context.Context) ([]*sidecar.ConfigCarriedRecord, error) {
