@@ -122,7 +122,10 @@ func testDaemonS9Recording(t *testing.T, restart bool) {
 	}
 
 	clock := sidecartest.NewFakeClock(world.net.Clock().Now())
-	processes := sidecartest.NewFakeProcessTable(clock)
+	processes, err := sidecartest.NewFakeProcessTableOfThisProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
 	harness := sidecartest.NewFakeHarness(processes, 1, sidecartest.FakeHarnessClaudeCode, project, nil)
 	processes.SpawnPid(os.Getpid(), harness.Process().Identity.Pid, "ur")
 	directory := shortTestDirectory(t)
