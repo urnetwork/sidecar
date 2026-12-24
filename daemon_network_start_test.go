@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !windows
 
 // network.start over a real control socket (daemon_network_start.go): the person's app starts its network in two calls
 // and pairs again; an agent's shell, which the daemon's dispatch refuses (agents-guard), a hook, an unconfirmed call,

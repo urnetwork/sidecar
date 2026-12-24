@@ -4265,6 +4265,7 @@ sidecar/            github.com/urnetwork/sidecar, package sidecar
                                   Suspend and Unsuspend
                     bridge.proto  BridgeState, BridgeIdentity, BridgeShareKey, Pending, BridgeRows,
                                   WindowDelegation, ShareCert and §17.8's statements
+  macfolders/       what changed in a watched folder on macOS, for ur and the Mac apps (owner decision 1227)
   mcp/              stdio MCP server
   cli/              nested module github.com/urnetwork/sidecar/cli: ur, also run as git-remote-ur (4.10);
                     requires the root and smtpproof
@@ -25900,7 +25901,7 @@ Claude Code cloud adds secrets at its proxy (https://code.claude.com/docs/en/clo
 
 ### 18.10 Build and size
 
-- **Imports.** sdk imports the sidecar root and `protocol` in sidecar-role files, and in forwarding files `sidecar/device`, `protocol/bridge` and the root's forwarding files, by a new rule on sdk/dependency_boundary_test.go's legs (:80-92); §4.7's `make check` fails the `ios_extension` leg if its root files leave the forwarding list below or it registers a `protocol` descriptor outside it (D-SDK-20).
+- **Imports.** sdk imports the sidecar root and `protocol` in sidecar-role files, `macfolders` in sidecar_local_mac.go alone, and in forwarding files `sidecar/device`, `protocol/bridge` and the root's forwarding files, by a new rule on sdk/dependency_boundary_test.go's legs (:80-92); §4.7's `make check` fails the `ios_extension` leg if its root files leave the forwarding list below or it registers a `protocol` descriptor outside it (D-SDK-20).
 - **Forwarding leg ([owner decision 197](#od-197); D-SDK-20).** Every VPN component runs forwarding and no other sidecar code: Apple's extensions link only forwarding, as the `ios_extension` leg, and the Windows and Linux app services the same file list, while Android's VPN service runs in the app's own binding, where the sidecar role's code is present but runs only while the app is open (18.4):
 
 ```text

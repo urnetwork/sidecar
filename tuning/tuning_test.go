@@ -79,6 +79,13 @@ func (self *testStore) Directory(name string, class string) (sidecar.SidecarStor
 	return &testStore{prefix: self.prefix + name + "/", state: self.state}, nil
 }
 
+// The writes left before every further one fails, negative for no end.
+func (self *testStore) setWrites(count int) {
+	self.state.stateLock.Lock()
+	defer self.state.stateLock.Unlock()
+	self.state.writes = count
+}
+
 type testStoreWriter struct {
 	bytes.Buffer
 	store *testStore
@@ -104,12 +111,20 @@ func (self *testStoreWriter) Close() error {
 // What a scripted model does with one run.
 type testOutcome struct {
 	passed bool
-	cost   uint64
+	// What the run is charged, on anything but a person's own key, which is charged its tokens at the entered price.
+	cost uint64
+	// How many times a usual run's tokens it takes, 0 for once.
+	tokens uint64
 	took   time.Duration
-	// Answers instead of a judged run.
+	// Answers instead of a judged run: a call refused unpaid, after as many paid ones as paid says. With lost the failed
+	// call's own cost never came either.
 	failure *sidecar.InferError
+	paid    int
+	lost    bool
 	err     error
-	// Waits for the run's end before it answers.
+	// The run's time was up in its second call, whose cost never came.
+	late bool
+	// Waits for the run's end, or for testModels.release, before it answers.
 	hold bool
 }
 
@@ -125,11 +140,27 @@ type testModels struct {
 	// the most runs at once, and the runs now
 	most, now int
 	held      chan struct{}
+	// lets the runs that are held go on, nil for never
+	release chan struct{}
+	// why the model can't be used now, nil where it can
+	absent error
+}
+
+func (self *testModels) setAbsent(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.absent = err
 }
 
 func (self *testModels) HarnessTunedEntry(ctx context.Context, model string) (*sidecar.InferCatalogEntry, error) {
 	if model != sidecar.HarnessTunedModel(self.entry) {
 		return nil, sidecar.ErrInferModelUnknown
+	}
+	self.stateLock.Lock()
+	absent := self.absent
+	self.stateLock.Unlock()
+	if absent != nil {
+		return nil, absent
 	}
 	entry := *self.entry
 	return &entry, nil
@@ -179,26 +210,55 @@ func (self *testModels) RunHarnessTrial(ctx context.Context, args *sidecar.Harne
 		return nil, outcome.err
 	}
 	result := &sidecar.HarnessTrialResult{End: sidecar.HarnessTrialDone, Turns: 2, Elapsed: outcome.took}
-	for range 2 {
-		settle, err := args.Admit(ctx, 3*outcome.cost)
+	usage := sidecar.InferUsage{InputTokens: 1000, CachedTokens: 500, OutputTokens: 100, ChargeNanoUsd: outcome.cost / 2}
+	if self.entry.Kind == sidecar.InferCatalogKindKey {
+		usage = testKeyUsage(self.entry, max(outcome.tokens, 1), uint64(len(task)))
+		outcome.cost = 2 * usage.ChargeNanoUsd
+	}
+	worst := 3 * outcome.cost
+	if self.entry.Kind == sidecar.InferCatalogKindPlan || self.entry.Kind == sidecar.InferCatalogKindLocal {
+		worst = 0
+	}
+	for call := range 2 {
+		settle, err := args.Admit(ctx, worst)
 		if err != nil {
 			result.End = sidecar.HarnessTrialLimit
 			return result, nil
 		}
-		usage := &sidecar.InferUsage{InputTokens: 1000, CachedTokens: 500, OutputTokens: 100, ChargeNanoUsd: outcome.cost / 2}
+		if outcome.failure != nil && call == outcome.paid {
+			if outcome.lost {
+				settle(nil)
+				result.Usage.UnknownCalls++
+			} else {
+				settle(&sidecar.InferUsage{})
+			}
+			break
+		}
+		if outcome.late && call == 1 {
+			settle(nil)
+			result.End, result.Files = sidecar.HarnessTrialTime, maps.Clone(args.Files)
+			result.Usage.Calls++
+			result.Usage.UnknownCalls++
+			return result, nil
+		}
 		if outcome.hold {
 			if self.held != nil {
 				self.held <- struct{}{}
 			}
-			<-ctx.Done()
-			settle(nil)
-			result.End = sidecar.HarnessTrialStopped
-			return result, nil
+			select {
+			case <-self.release:
+				outcome.hold = false
+			case <-ctx.Done():
+				settle(nil)
+				result.End = sidecar.HarnessTrialStopped
+				return result, nil
+			}
 		}
-		settle(usage)
+		settle(&usage)
 		result.Usage.Calls++
 		result.Usage.InputTokens += usage.InputTokens
 		result.Usage.CachedTokens += usage.CachedTokens
+		result.Usage.CacheWriteTokens += usage.CacheWriteTokens
 		result.Usage.OutputTokens += usage.OutputTokens
 		result.Usage.ChargeNanoUsd += usage.ChargeNanoUsd
 	}
@@ -251,8 +311,8 @@ func (self *testWorld) open() {
 		self.t.Fatal(err)
 	}
 	settings := DefaultSettings()
-	settings.Draws, settings.LeaveTimeout = 400, 50*time.Millisecond
-	self.tuner, err = NewTuner(&TunerArgs{Models: self.models, Store: self.store, Folder: self.folder, Tasks: tasks, Version: "1.2.3", Channel: "stable", Settings: settings, Slot: self.slot})
+	settings.Draws, settings.LeaveTimeout, settings.RetryWait = 400, 50*time.Millisecond, 20*time.Millisecond
+	self.tuner, err = NewTuner(&TunerArgs{Models: self.models, Store: self.store, Folder: self.folder, Tasks: tasks, Version: "1.2.3", Settings: settings, Slot: self.slot})
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -291,9 +351,9 @@ func (self *testWorld) tune(dollars uint64) *View {
 
 // Every run solves its task, medium for half of what the others cost.
 func testMediumIsBetter(arm Arm, task string, number int) testOutcome {
-	outcome := testOutcome{passed: true, cost: 2 * testCent, took: time.Minute}
+	outcome := testOutcome{passed: true, cost: 2 * testCent, tokens: 2, took: time.Minute}
 	if arm.Effort == sidecar.InferEffortMedium {
-		outcome.cost, outcome.took = testCent, 40*time.Second
+		outcome.cost, outcome.tokens, outcome.took = testCent, 1, 40*time.Second
 	}
 	return outcome
 }
@@ -412,17 +472,21 @@ func TestTuningStaysCareful(t *testing.T) {
 }
 
 // TUNE-8. On a phone the runs under way end once the person leaves the app, no other begins, and the tuning goes on by
-// itself when they are back. A run that takes too long is cut off, and what it paid stays counted. After a stop, or once
-// the app was ended, it waits for the person.
+// itself when they are back. A run that takes too long is cut off, and what it paid stays counted. On a plan that run is
+// played again as well. Where calls are paid the person is asked first (decision 1282). After a stop, or once the app was
+// ended, it waits for the person.
 func TestTuningWaitsForThePersonsReturn(t *testing.T) {
 	var world *testWorld
-	left, holding := false, true
+	left, holding := false, false
 	world = newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
 		outcome := testMediumIsBetter(arm, task, number)
 		world.models.stateLock.Lock()
 		played := len(world.models.played)
-		outcome.hold = holding && played == 19
-		leave := !left && played == 20
+		// several runs can begin before the first of them is here
+		if holding && 19 <= played {
+			outcome.hold, holding = true, false
+		}
+		leave := !left && 20 <= played
 		left = left || leave
 		world.models.stateLock.Unlock()
 		if leave {
@@ -430,52 +494,75 @@ func TestTuningWaitsForThePersonsReturn(t *testing.T) {
 		}
 		return outcome
 	})
-	view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
-	if err != nil {
-		t.Fatal(err)
+	begin := func(kind sidecar.InferCatalogKind, limit Limit, holds bool) *View {
+		t.Helper()
+		world.models.stateLock.Lock()
+		world.models.entry, world.models.played, left, holding = testEntry(kind), nil, false, holds
+		world.models.stateLock.Unlock()
+		view, err := world.tuner.Start(t.Context(), testModel, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
 	}
-	away := world.stands(view.Id)
-	if away.State != StatePaused || away.Pause != PauseAway || away.Runs < 19 || 23 < away.Runs || away.Tries != away.Runs+1 {
-		t.Fatalf("%+v", away)
+	leaves := func(kind sidecar.InferCatalogKind, limit Limit, holds bool, pause Pause) *View {
+		t.Helper()
+		away := world.stands(begin(kind, limit, holds).Id)
+		cut := 0
+		if holds {
+			cut = 1
+		}
+		if away.State != StatePaused || away.Pause != pause || away.Runs < 19 || 24 < away.Runs || away.Tries != away.Runs+cut {
+			t.Fatalf("%s: %+v", kind, away)
+		}
+		// it stays paused for as long as nobody looks
+		if again, err := world.tuner.Show(away.Id); err != nil || again.State != StatePaused || again.Runs != away.Runs {
+			t.Fatalf("%s: %+v, %v", kind, again, err)
+		}
+		return away
 	}
-	// it stays paused for as long as nobody looks
-	if again, err := world.tuner.Show(view.Id); err != nil || again.State != StatePaused || again.Runs != away.Runs {
+	ends := func(id sidecar.Id, tries int) {
+		t.Helper()
+		if done := world.stands(id); done.State != StateDone || done.Runs != 288 || done.Tries != tries || done.Result.Verdict != paired.Better {
+			t.Fatalf("%+v", done)
+		}
+	}
+	returns := func() {
+		_, returned := world.tuner.Changes()
+		world.tuner.Return()
+		<-returned
+	}
+	paid, runs := Limit{NanoUsd: 100_000_000_000}, Limit{Runs: 400}
+	away := leaves(sidecar.InferCatalogKindDirect, paid, false, PauseAway)
+	returns()
+	ends(away.Id, 288)
+	away = leaves(sidecar.InferCatalogKindPlan, runs, true, PauseAway)
+	returns()
+	ends(away.Id, 289)
+	// what may have been paid is the person's to play again
+	away = leaves(sidecar.InferCatalogKindDirect, paid, true, PauseLost)
+	world.tuner.Return()
+	world.tuner.goOnAway()
+	time.Sleep(5 * world.tuner.settings.RetryWait)
+	if again, err := world.tuner.Show(away.Id); err != nil || again.State != StatePaused || again.Pause != PauseLost || again.Tries != away.Tries || again.SpentNanoUsd != away.SpentNanoUsd {
 		t.Fatalf("%+v, %v", again, err)
 	}
-	world.models.stateLock.Lock()
-	holding = false
-	world.models.stateLock.Unlock()
-	_, returned := world.tuner.Changes()
-	world.tuner.Return()
-	<-returned
-	if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 || done.Tries != 289 || done.Result.Verdict != paired.Better {
-		t.Fatalf("%+v", done)
-	}
-	// an app that was closed while they were out goes on once it is opened again
-	world.models.stateLock.Lock()
-	world.models.played, left = nil, false
-	world.models.stateLock.Unlock()
-	if view, err = world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000}); err != nil {
+	if _, err := world.tuner.Go(t.Context(), away.Id, nil); err != nil {
 		t.Fatal(err)
 	}
-	away = world.stands(view.Id)
+	ends(away.Id, 289)
+	// an app that was closed while they were out goes on once it is opened again
+	away = leaves(sidecar.InferCatalogKindDirect, paid, false, PauseAway)
 	world.tuner.Close()
 	world.open()
-	if again, err := world.tuner.Show(view.Id); err != nil || again.Pause != PauseAway || again.Runs != away.Runs {
+	if again, err := world.tuner.Show(away.Id); err != nil || again.Pause != PauseAway || again.Runs != away.Runs {
 		t.Fatalf("%+v, %v", again, err)
 	}
 	world.tuner.goOnAway()
-	if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 {
-		t.Fatalf("%+v", done)
-	}
+	ends(away.Id, 288)
 	// a stop is the person's word, whichever way they go after it
-	world.models.stateLock.Lock()
-	world.models.played, holding = nil, true
-	world.models.stateLock.Unlock()
 	world.models.held = make(chan struct{}, 100)
-	if view, err = world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000}); err != nil {
-		t.Fatal(err)
-	}
+	view := begin(sidecar.InferCatalogKindDirect, paid, true)
 	<-world.models.held
 	if _, err := world.tuner.Stop(t.Context(), view.Id); err != nil {
 		t.Fatal(err)
@@ -651,21 +738,22 @@ func TestTuningSaysThatItsProgramEnded(t *testing.T) {
 	}
 }
 
-// TUNE-8. A provider's outage isn't a failed task: the run is played again, twice at most. A plan's limit, an empty
-// balance and a refusal pause at once, and none of them moves to something else.
+// TUNE-8. A provider that is busy isn't a failed task: its call cost nothing, so the run is played again, twice at most.
+// A plan's limit, an empty balance and a refusal pause at once, and none of them moves to something else.
 func TestTuningPauses(t *testing.T) {
 	flaky := newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
 		outcome := testMediumIsBetter(arm, task, number)
 		if task == "sort-1" && number < 3 {
-			outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorEngineFailed}
+			outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorCapacity}
 		}
 		return outcome
 	})
 	if view := flaky.tune(100); view.State != StateDone || view.Result.Verdict != paired.Better || view.Tries != view.Runs+2*6 {
 		t.Fatalf("%+v", view)
 	}
-	for code, pause := range map[sidecar.InferErrorCode]Pause{sidecar.InferErrorEngineFailed: PauseOutage, sidecar.InferErrorInsufficientQuota: PauseBalance,
-		sidecar.InferErrorModelRefused: PauseRefused, sidecar.InferErrorPlanLimit: PausePlanLimit} {
+	for code, pause := range map[sidecar.InferErrorCode]Pause{sidecar.InferErrorCapacity: PauseOutage, sidecar.InferErrorInsufficientQuota: PauseBalance,
+		sidecar.InferErrorModelRefused: PauseRefused, sidecar.InferErrorPlanLimit: PausePlanLimit,
+		sidecar.InferErrorKeyLimit: PauseKeyLimit, sidecar.InferErrorKeyRefused: PauseRefused, sidecar.InferErrorKeyRegion: PauseRefused, sidecar.InferErrorModelUnavailable: PauseRefused} {
 		world := newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
 			outcome := testMediumIsBetter(arm, task, number)
 			if task == "sort-1" {

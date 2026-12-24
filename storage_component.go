@@ -16,8 +16,10 @@
 //	         current store: its
 //	         island on Community with no store indexer, or the network store where this device is the store indexer,
 //	         which only a daemon host holds; an app's or a browser's role holds only its island, and refuses a network
-//	         store. Pro and Team, and a Community network whose store another device holds, open nothing. The person's
-//	         cap in storage.state is the service's cap. A storage.state that reads Failed opens nothing
+//	         store. After an upgrade the store it held stays open, its clients using it until a move ends (D-EVS-80; the
+//	         store in use, storage_current_switch.go). Else Pro and Team, and a Community network whose store another
+//	         device holds, open nothing. The person's cap in storage.state is the service's cap. A storage.state that
+//	         reads Failed opens nothing
 //	Attach   asks api for the limits now and each Storage.Device.LimitsRefreshInterval on the generation's api, on
 //	         every host, and opens or closes the store when the mode they give moves
 //	Locked   drains, fsyncs and closes the store (StorageService.Close)
@@ -360,8 +362,9 @@ func (self *storageComponent) applyRestrictedSessions() {
 	self.restrictedSessions(self.sidecar.StorageMode() != StorageModeHosted)
 }
 
-// Whether this device holds the current store, and whether it is the network store. An app host's role answers
-// errStorageAppHostNetworkStore where the network store would be its own.
+// Whether this device holds the current store, and whether it is the network store; where the plan made the hosted store
+// current, whether it holds the store its clients still use. An app host's role answers errStorageAppHostNetworkStore
+// where the network store would be its own.
 func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	if _, err := self.sidecar.storageStateRecord(); err != nil {
 		// Failed is never Absent: a store opened past it could lose the person's cap
@@ -372,6 +375,17 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	if volume, confined := self.fs.(storageIndexerVolume); confined &&
 		(mode != StorageModeNetwork || identity == nil || !volume.indexerHolds(identity.NetworkId)) {
 		return false, false, nil
+	}
+	if mode == StorageModeHosted {
+		// what the network stored before its upgrade is in this device's store until a move took it
+		inUse, err := self.sidecar.refreshCurrentStore()
+		if err != nil {
+			return false, false, err
+		}
+		if identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+			return false, false, nil
+		}
+		mode, holderId = inUse.Mode, inUse.HolderId
 	}
 	switch mode {
 	case StorageModeIsland:

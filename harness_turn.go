@@ -67,6 +67,8 @@ type harnessRunEnd struct {
 	stopReason   string
 	aborted      bool
 	errorMessage string
+	// the error behind errorMessage, where a schedule acts on what it is (program_schedule_failure.go)
+	cause error
 	// the device that has the session, where that is why
 	device Id
 }
@@ -289,7 +291,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason = end.stopReason
+		self.lastStopReason, self.lastStopCause = end.stopReason, end.cause
 		self.meter.completed = time.Time{}
 		if end.stopReason == HarnessStopEnded {
 			self.meter.completed = self.harness.clock.Now()
