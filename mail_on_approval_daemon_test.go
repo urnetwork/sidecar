@@ -376,8 +376,9 @@ func TestMailOnApprovalDaemonSendsThreadAndFiles(t *testing.T) {
 		t.Errorf("what was sent has the files %+v", read.Attachments)
 	}
 	params.Files = []*MailDraftFile{{Id: NewId(), Name: file.Name, Type: file.Type, ByteCount: file.ByteCount, Sha256: file.Sha256}}
-	if reply, err := app.call(DaemonMethodMailOnApprovalSend, params, nil); err == nil {
-		t.Errorf("a file that is not there: %+v", reply)
+	filed := world.filedCount()
+	if reply, err := app.call(DaemonMethodMailOnApprovalSend, params, nil); !errors.Is(err, ErrMailDraftFileAbsent) || world.filedCount() != filed {
+		t.Errorf("a file that is not there: %+v, %v, %d requests where there were %d", reply, err, world.filedCount(), filed)
 	}
 }
 
