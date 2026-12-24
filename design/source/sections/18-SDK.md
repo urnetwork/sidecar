@@ -69,6 +69,7 @@ Phones mirror `mailcfg`, `vault/` and `i/` in full and head-read `m/` (§11.13) 
 | Mail send | fg, outbox | fg, outbox | yes (§14) | outbox |
 | Socket dial | fg | fg | yes | C4 |
 | Listen: mail, sockets, TLS | fg | fg | yes | no |
+| Go apps: build and run (DESIGN-COMPUTE.md §58; not built yet) | fg | fg | yes | no; ur.io's pages build and run them, and never listen |
 | Approvals, admissions, alarms (18.5) | fg | fg | app or `ur approve` (for other sidecars); presence key | alarms only; on ur.io's pages from M13a, while a page is open, as an app (18.8; owner decision 794) |
 | Forwarding (§17): routes and forwards out / hosting | VPN, links after §22.9 / VPN, after C16 | VPN / VPN, after C16 | the app's VPN component, else `ur tun` / likewise, after C16 on an app's; `ur bridge` | no |
 
@@ -247,7 +248,7 @@ func (self *Sidecar) SetForwardingDevice(device Device) // at each start, once t
 func (self *Sidecar) Unlock(passphrase string, callback SidecarResultCallback)       // local only; "": key-store wrap, called once the store unlocks;
                                                                                   // remote: refused, the daemon unlocks (§5.9)
 func (self *Sidecar) GetState() string       // locked|unenrolled|offline|online|revoked (State, below)
-func (self *Sidecar) GetStateReason() string // unenrolled: expired|refused|parent_lost|session_ended|keystore_lost; revoked: signed;
+func (self *Sidecar) GetStateReason() string // unenrolled: expired|refused|parent_lost|session_ended|network_deleted|keystore_lost; revoked: signed;
 	// offline: subprotocol_store_failed, valid on offline alone: a generation whose start failed on a damaged sealed
 	// file in the network's subprotocol store, which raises one refused event as it enters that state (§5.9's Failed;
 	// owner decision 616)
@@ -1093,9 +1094,11 @@ never       an indexer, receiver or coverage setting: those are inbound (GetRece
 **State (D-SDK-14).** Both backends, by client generation (§5.6):
 
 ```text
-reasons     unenrolled: expired | refused | parent_lost | session_ended | keystore_lost; revoked: signed
-confirmed 401 for generation g    -> unenrolled(session_ended if its cause is session_revoked, else
-                                     parent_lost for a child, which sidecar.json records at pairing or sdk
+reasons     unenrolled: expired | refused | parent_lost | session_ended | network_deleted | keystore_lost;
+            revoked: signed
+confirmed 401 for generation g    -> unenrolled(session_ended if its cause is session_revoked,
+                                     network_deleted if its code is network_deleted, which erases nothing (§5.6),
+                                     else parent_lost for a child, which sidecar.json records at pairing or sdk
                                      enrollment, and refused for a top-level client), only if
                                      IsAuthLogoutCurrent(g) at the transition; identity, keys, admission and
                                      pins kept
@@ -1637,6 +1640,8 @@ cost         one narrow-row write per ephemeral page per 5 min (about 33/s for 1
              never takes it in use; no poll writes network_client (§6.16)
 ```
 
+**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; not built yet, 2026-12-24).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
+
 ### 18.9 Headless and cloud agents
 
 | Rung | Carrier | Needs | Gives |
@@ -1694,7 +1699,8 @@ leaves      every other root file, by its !ios_extension tag, as connect-facing 
             and make check refuses each in the leg's go list -deps beyond what connect links there itself
             (§4.7's legs); without the tags the same entry points measured 1,885,888 B more, stripped
             (2026-11-10)
-never       cli/, mcp/, smtpproof, sidecarctl and every <svc>service: other modules or packages
+never       cli/, mcp/, smtpproof, sidecarctl and every <svc>service: other modules or packages; and of Go apps
+            the toolchain, wazero and the bridge (DESIGN-COMPUTE.md §58); sidecar.wasm links none of these three
 make size   from M4 the leg adds at most 7.5 MiB (7,864,320 B) of executable over today's binding, measured
             stripped as the shipped binding is (owner decision 491, amending 215's 6 MiB), and the signed iOS
             extension's ceiling rises from 50 MiB to 54 MiB (56,623,104 B) (owner decision 215); owner
@@ -1778,7 +1784,8 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 - **On a computer, ur.io suggests the desktop app (owner decision 1138).** The web app can still be used there, on Mac, Windows and Linux. “Remember my choice” ends the question, and the last answer holds from then on. Not built yet (2026-12-23). DESIGN-UI.md owns the page and its words.
 - **What an app's raw log export masks (owner decision 1139).** “Export all logs (raw)” and the export of selected logs mask sign-in secrets too: tokens, codes and keys. Addresses, ports and client ids stay as they were logged, and the README in the export says so. Not in a release yet (2026-12-23).
 - **A session without a network (owner decision 1142).** On the person's own device a session starts and goes on while the network's store doesn't answer. What would act outside waits, but for what the person approves there and then on this device. An idle session is given up, so that another device can take it. DESIGN-COMPUTE.md §7.10 holds the rules. Not in the code yet (2026-12-23).
-- **A session's folder (owner decisions 1168, 1169, 1177).** An open session keeps its folder when the app is closed or killed. A folder whose work couldn't be saved stays until it is saved, or until an act that the person confirmed on that device deletes it. DESIGN-COMPUTE.md §7.5 holds the rules. Built, not joined yet (2026-12-24), but for the list of such folders under Left open.
+- **A session's folder (owner decisions 1168, 1169, 1177).** An open session keeps its folder when the app is closed or killed. A folder whose work couldn't be saved stays until it is saved, or until an act that the person confirmed on that device deletes it. DESIGN-COMPUTE.md §7.5 holds the rules. In the core (2026-12-24), but for the list of such folders under Left open.
+- **A note that couldn't be stored (owner decision 1189).** A run keeps notes in the person's memory (DESIGN-COMPUTE.md §31.12). When one couldn't be stored by the end of the run, the run's result says so, under an id of its own, and a one-shot `ur` prompt prints one line.
 - **The screens' view controllers in ur.io's page Worker (owner decision 1096).** Each complex screen has one view controller in package sdk, in Go, and every app only draws its snapshots. On ur.io a controller over the member's data runs in the page Worker, so the `sidecar_page` leg links package sdk, whose controllers read the core in the same process (`NewSidecarOfPage`). A controller whose only source is the Api under the ur.io sign-in runs in sdk.wasm, which still links no core. The page's side is five operations: `view_open`, `view_act`, `view_read`, `view_show` and `view_close`, and a pushed `view` message with what changed.
   - *Closed list.* The page names a controller and an action of a list generated from the sdk's source and a reviewed file (sdk's js/page_views.json), which the frame (`loader.js`) and the Worker both hold. Anything else is refused at the frame. A controller is on ur.io only once it is on that file. An action that changes the member's data names the version, revision or digest the person saw, or the file says why it needs none. The generated list names every field a snapshot brings the page, so a new one shows in review.
   - *Who.* Only a full member device on a protected page origin (18.8). A quick burner, a read-only browser and the extension have none. The signed admission is read again before each open, act, read and change, and another enrollment, a sign-out or a lost admission ends every open view.
@@ -1998,7 +2005,7 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
 | Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
-| Send mail to other people's addresses | everywhere, `ur` included, until the prover's key set is made (§14.5); after that phones and ur.io, where the mail waits for a computer of the network's (owner decision 1153) |
+| Send mail to other people's addresses | everywhere, `ur` included, until the prover's key set is made (§14.5); after that phones and ur.io, where the mail waits for a computer of the network's (owner decision 1153), until they make the proof themselves (owner decision 1197; not built) |
 | Read, write, search and block mail; see a login's password | `ur` |
 | Change the settings for approvals, privacy, disclosures, memory and devices | ur.io, which can't save what every agent follows either (below) |
 
