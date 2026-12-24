@@ -117,6 +117,10 @@ type AclEvsAccess struct {
 	// The deposit among Rights is §16.8's receipt deposit alone, which a reader of an owner-bound repo has by reading it.
 	// Not so for a mail receiver there, which a rule on the repo or tag:mail's kind default gives a deposit too.
 	ReceiptsOnly bool
+	// The admin among Rights, and the write it brings, come from its member's role alone, in the Team record (§8.8's
+	// team_record row): no RepoAdmin, RepoGrant or rule gives the sidecar a write there. Its record goes on depositing
+	// its entries while a device that writes there by a row stands (recordKeepsStream).
+	ByRole bool
 	AclDecision
 }
 
@@ -459,7 +463,8 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		self.addOwnerBoundRights(&accumulator, sidecar, repoId, repo, consented, nowMs)
 	case protocol.RepoKind_REPO_KIND_TEAM_RECORD:
 		// autogroup:admin and :auditor read; autogroup:member and tagged subjects deposit (§8.5). The read
-		// is no row §8.6's ceiling counts, so an ephemeral sidecar only deposits.
+		// is no row §8.6's ceiling counts, so an ephemeral sidecar only deposits. Its admins are its access log's, and
+		// each Owner's or Admin's device by its role, added last, below.
 		readers := aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) | aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_AUDITOR)
 		if sidecar.autogroups&readers != 0 && !sidecar.ephemeral {
 			accumulator.add(AclEvsRead, kindDefault)
@@ -496,6 +501,12 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		self.addAccessLogRights(&accumulator, sidecar, repo, nowMs)
 	}
 	self.addAuditRights(&accumulator, sidecar, repoId, repo, nowMs)
+	byRole := false
+	if repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD && self.teamRecordRoleAdmin(sidecar) {
+		// last, so what a row or a rule already gives is told from what the role alone does
+		byRole = accumulator.rights&(AclEvsWrite|AclEvsAdmin) == 0
+		accumulator.add(AclEvsAdmin, AclDecision{Reason: AclReasonRepoAdmin})
+	}
 
 	rights := accumulator.rights
 	if rights.Has(AclEvsAdmin) {
@@ -532,7 +543,49 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
 	}
 	accumulator.decision.Allowed = true
-	return AclEvsAccess{Rights: rights, ReceiptsOnly: receiptsOnly, AclDecision: accumulator.decision}
+	return AclEvsAccess{Rights: rights, ReceiptsOnly: receiptsOnly, ByRole: byRole, AclDecision: accumulator.decision}
+}
+
+// Whether the sidecar administers the network's Team record by its member's role, with no row of the record's access log
+// naming it (§8.8's team_record row; owner decision 303): an Owner's or Admin's device that writes config heads, each
+// while consented and not read_only, so a Team administers its record after the device that made it is gone. A Network or
+// IT admin's device writes config heads too and is none by that: §8.5 gives neither role a read of the record, which
+// admin would bring.
+func (self *AclState) teamRecordRoleAdmin(sidecar *aclSidecarState) bool {
+	return sidecar.configWriter && aclSignerAdmin(sidecar) && self.sidecarConsented(sidecar)
+}
+
+// teamRecordRoleAdmin for a sidecar by its id, false for one the state does not admit: evsRepoAdmin's question of a
+// statement's signer.
+func (self *AclState) TeamRecordRoleAdmin(sidecarId Id) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return sidecar != nil && self.teamRecordRoleAdmin(sidecar)
+}
+
+// Whether a sidecar that stands at now writes the repo by more than its member's role: the Team record's creator, one a
+// RepoAdmin names, or one a RepoGrant or a rule lets write. The admins the access log names are asked first, since the
+// creator's device answers for nearly every Team.
+func (self *AclState) repoWrittenByRow(repoId Id, now time.Time) bool {
+	repo := self.repos[repoId]
+	if repo == nil {
+		return false
+	}
+	nowMs := now.UnixMilli()
+	writes := func(sidecar *aclSidecarState) bool {
+		access := self.sidecarEvsAccess(sidecar, repoId, AclTokenAudienceEvs, nowMs)
+		return access.Rights.Has(AclEvsWrite) && !access.ByRole
+	}
+	for adminId := range repo.admins {
+		if sidecar := self.sidecarState(adminId); sidecar != nil && writes(sidecar) {
+			return true
+		}
+	}
+	for i := range self.sidecars {
+		if writes(&self.sidecars[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // EvsAccess on the network's listeners repo (DESIGN-COMPUTE §26.6), the caller having found the sidecar admitted and not
@@ -566,7 +619,8 @@ func (self *AclState) deletedRepoAccess(sidecar *aclSidecarState, repo *aclRepoS
 }
 
 // Whether §8.8's access log counts the sidecar as one of the repo's admins now, read_only never: in its standing
-// admins; in the directory those and every config writer, each while consented (D-ACL-24); in the listeners repo the
+// admins; in the directory those and every config writer, each while consented (D-ACL-24); in the Team record those and
+// each Owner's or Admin's device by its role (teamRecordRoleAdmin); in the listeners repo the
 // config writers alone, each while consented (DESIGN-COMPUTE §26.6), its RepoCreate's admin row counting only while
 // its signer is one; in an owner-bound repo, a Team scope's own mailcfg among them (QD-1107), only an admin that is a
 // consented device of its owner. This is the
@@ -580,6 +634,8 @@ func (self *AclState) standingRepoAdmin(sidecar *aclSidecarState, repo *aclRepoS
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
 		return (repo.admins[sidecar.id] || sidecar.configWriter) && self.sidecarConsented(sidecar)
+	case repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD:
+		return repo.administeredBy(sidecar) || self.teamRecordRoleAdmin(sidecar)
 	case aclRepoKindListeners(repo.kind):
 		// its admins are the config writers by its kind (DESIGN-COMPUTE §26.6); no RepoAdmin row adds one
 		return sidecar.configWriter && sidecar.class == AclSubjectClassMemberDevice && self.sidecarConsented(sidecar)

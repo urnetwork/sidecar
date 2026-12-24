@@ -6,7 +6,9 @@
 // writes from, and in a format-2 log the search index's part of it.
 //
 //	who       only admin on the log erases (§11.12): a repo admin of a team log, and in a vault a consented device of
-//	          its owner, which files its own RepoAdmin{add} with the first erasure its person confirms there; a person's
+//	          its owner. A device that is neither the log's maker nor named by its access log files its own
+//	          RepoAdmin{add} with the first erasure its person confirms there: in a vault its owner's, and in the Team
+//	          record an Owner's or Admin's, which administers it by its role (§8.8); a person's
 //	          erasure, reason 1 or 3, runs only once its command was confirmed on /dev/tty or in an app's UI and never
 //	          from a caller with a harness process among its ancestors (§5.8), so no MCP tool and no prompt-injected
 //	          shell reaches it; a class 7 entry, which lasts as long as the log, is refused
@@ -632,19 +634,34 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 	return self.run(ctx, journal)
 }
 
-// Whether sidecarId erases in logId: an admin of the log, and of a vault a consented device of its owner.
+// Whether sidecarId erases in logId: an admin of the log that keeps a stream there, so a deposit holding an entry it
+// erases is taken in first and the deposit's other entries are kept, and of a vault a consented device of its owner.
 func recordEraseAdmin(auth RecordAuthView, sidecarId Id, logId Id) error {
-	if !auth.Admins(logId, sidecarId) || (!recordIsTeamLog(auth, logId) && !auth.Consented(logId, sidecarId)) {
+	erases := auth.Admins(logId, sidecarId)
+	if recordIsTeamLog(auth, logId) {
+		erases = erases && recordKeepsStream(auth, sidecarId, logId)
+	} else {
+		erases = erases && auth.Consented(logId, sidecarId)
+	}
+	if !erases {
 		return fmt.Errorf("%w: %s", ErrRecordEraseNotAdmin, logId)
 	}
 	return nil
 }
 
-// Whether this device can make itself an admin of args' log: its owner's consented devices write a vault, and V's owner
-// erases there from any of them (RECORD.md section 8), so the log takes such a device's own RepoAdmin{add} (§8.8).
+// Whether this device can take up erasing in args' log with a RepoAdmin{add} of its own, which the log takes of it
+// (§8.8): V's owner erases there from any consented device, each of which writes it (RECORD.md section 8), and an
+// Owner's or Admin's device administers T by its role. In T the row is what says, in the network's own log and before
+// anything goes, which device erases there, and it has the device keep T from then on (recordKeepsStream).
 func (self *RecordEraser) joinsAdmins(auth RecordAuthView, args *RecordEraseArgs) bool {
 	sidecarId := self.record.writer.sidecarId
-	return args.Reason == RecordErasureReasonPerson && self.statements(args) != nil && !recordIsTeamLog(auth, args.LogId) &&
+	if self.statements(args) == nil {
+		return false
+	}
+	if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil && *teamRecordId == args.LogId {
+		return (args.Reason == RecordErasureReasonPerson || args.Reason == RecordErasureReasonModeration) && auth.Admins(args.LogId, sidecarId)
+	}
+	return args.Reason == RecordErasureReasonPerson && !recordIsTeamLog(auth, args.LogId) &&
 		auth.Consented(args.LogId, sidecarId) && auth.Writes(args.LogId, sidecarId)
 }
 
@@ -663,8 +680,9 @@ func (self *RecordEraser) statements(args *RecordEraseArgs) EvsFileStatementFunc
 	return bound()
 }
 
-// Has this device erase in args' log. Only a vault's creating device is its admin from the start: another of its
-// owner's devices files its own admin row as part of the first erasure its person confirms there.
+// Has this device erase in args' log. Only the device that made a vault or the Team record has its admin row from the
+// start: another of the vault's owner's devices, and another Owner's or Admin's for the record, files its own as part of
+// the first erasure its person confirms there.
 func (self *RecordEraser) joinAdmins(ctx context.Context, args *RecordEraseArgs) error {
 	writer := self.record.writer
 	auth := writer.auth()
@@ -674,7 +692,7 @@ func (self *RecordEraser) joinAdmins(ctx context.Context, args *RecordEraseArgs)
 	}
 	admin := &protocol.RepoAdmin{RepoId: args.LogId.Bytes(), SidecarId: writer.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
 	if err := self.statements(args)(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
-		return fmt.Errorf("record erase: make this device an admin of the vault: %w", err)
+		return fmt.Errorf("record erase: make this device an admin of the log: %w", err)
 	}
 	return recordEraseAdmin(writer.auth(), writer.sidecarId, args.LogId)
 }
