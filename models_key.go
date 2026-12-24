@@ -780,6 +780,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			return identity.SidecarId, nil
 		},
 		Authority: self.authority,
+		Covered:   self.coveredAuthority,
 		Vault: func(repoId Id) MemberHarnessConfigVault {
 			client := sidecar.EvsClient()
 			if client == nil {
@@ -792,6 +793,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
 		Settings: settings,
+		Saver:    sidecar,
 	})
 	if err != nil {
 		return nil, err
@@ -814,6 +816,25 @@ func (self *sidecarModels) authority() (MemberHarnessConfigAuthority, error) {
 		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
 	}
 	return NewMemberHarnessConfigAuthority(authority.client.State())
+}
+
+// The store's judgments at a state that covers the network's whole log: the standing one where the last follow covered
+// it, else after one follow now. An error where this device can't tell whether its state is the newest.
+func (self *sidecarModels) coveredAuthority(ctx context.Context) (MemberHarnessConfigAuthority, error) {
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	if !ok {
+		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
+	}
+	state := authority.client.CoveredState()
+	if state == nil {
+		if err := authority.CatchUp(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, err)
+		}
+		if state = authority.client.CoveredState(); state == nil {
+			return nil, fmt.Errorf("%w: the network's newest state isn't known", ErrHarnessConfigUnavailable)
+		}
+	}
+	return NewMemberHarnessConfigAuthority(state)
 }
 
 // The Sidecar's models component.
@@ -892,6 +913,15 @@ func SetHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settin
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
 	}
 	var written *HarnessModelsKey
+	if args != nil && args.saving != nil {
+		saving := *args.saving
+		// a key that holds what the defaults hold already chooses no other model
+		saving.needed = func(config *MemberHarnessConfigRead) bool {
+			read := readHarnessModelsKey(config, settings, infer)
+			return read.Unreadable || len(harnessModelsKeyEdits(read.Key, written)) != 0
+		}
+		args = args.of(&saving)
+	}
 	_, err := store.Update(ctx, args, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return harnessModelsKeyChange(config, settings, infer, change, &written)
 	})

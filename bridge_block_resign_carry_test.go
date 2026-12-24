@@ -294,7 +294,11 @@ func TestAMemberRemovalInUrDaemonsShapeReSignsTheBlockAtOnce(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
 	defer cancel()
-	removal, err := running.SignMemberRevoke(ctx, adminMember, sidecar.SidecarActConfirmed, nil)
+	plan, err := running.PlanMemberRevoke(adminMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removal, err := running.SignMemberRevoke(ctx, adminMember, plan.PlanId(), sidecar.SidecarActConfirmed, nil)
 	if err != nil || removal.Entry == nil || removal.ProposalId != nil {
 		t.Fatalf("the removal: %+v, %v", removal, err)
 	}

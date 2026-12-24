@@ -68,3 +68,44 @@ func TestProgramsShareSavedReachesEveryReader(t *testing.T) {
 		t.Errorf("a refused record moved the head from %d to %d", version, after)
 	}
 }
+
+// Who saves a policy that changes programs.share sees what that does to the programs already shared, links for any
+// URnetwork account that work again among it, and the preview's digest holds it; a save that leaves the setting alone
+// says nothing, a document that takes the block-alone record in among them.
+func TestProgramsShareChangeIsInTheSavesPreview(t *testing.T) {
+	world := newTestAclSaveWorld(t)
+	head, _ := world.head()
+	if _, err := sidecar.AclComputeRecordSave(world.ctx, world.ownerWriter, head, world.caughtUp(world.client),
+		[]byte(`{"compute": {"programs": {"share": "team"}}}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	const grants = `{ "grants": [ { "src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"] } ]`
+	carried := world.plan(grants + ` }`)
+	if carried.Preview.ProgramsShare != "" {
+		t.Errorf("a document that takes the record in says %q", carried.Preview.ProgramsShare)
+	}
+	if _, err := sidecar.AclSave(world.ctx, world.ownerWriter, carried); err != nil {
+		t.Fatal(err)
+	}
+	of := func(mode string) *sidecar.AclSavePlan {
+		return world.plan(grants + `, "compute": {"programs": {"share": "` + mode + `"}} }`)
+	}
+	same := of("team")
+	if same.Preview.ProgramsShare != "" {
+		t.Errorf("the setting unchanged says %q", same.Preview.ProgramsShare)
+	}
+	wider := of("anyone")
+	if want := "links shared with any URnetwork account work again for every signed-in account"; wider.Preview.ProgramsShare != want {
+		t.Errorf("team to anyone says %q", wider.Preview.ProgramsShare)
+	}
+	// a document that drops the block reads anyone, and says the same
+	if dropped := world.plan(grants + ` }`); dropped.Preview.ProgramsShare != wider.Preview.ProgramsShare || dropped.Digest == same.Digest {
+		t.Errorf("the block dropped says %q", dropped.Preview.ProgramsShare)
+	}
+	if _, err := sidecar.AclSave(world.ctx, world.ownerWriter, wider); err != nil {
+		t.Fatal(err)
+	}
+	if off := of("off"); off.Preview.ProgramsShare != "nobody can share a program, and no link to a shared program works" {
+		t.Errorf("anyone to off says %q", off.Preview.ProgramsShare)
+	}
+}

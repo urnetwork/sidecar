@@ -81,6 +81,7 @@
           "One model, qwen3.6-35b-a3b, runs on independent operators' machines, whose retention engy cannot guarantee.",
           "What the conversation itself says: your network's name in the addresses the agent's tools use, and your agents' and enclaves' names, so engy could tell your conversations apart and link them.",
           "The exit that carries a call sees that it goes to engy, and its size and timing; with engy, it could link one client's calls to each other.",
+          "The external audit of the code on your device that makes these calls is still pending.",
           "URnetwork's servers see the model, the token counts, the charge and the minute. If engy kept a conversation, its records and URnetwork's, both taken, could tie it to your network."
         ],
         "private": [
@@ -107,6 +108,7 @@
           "SayGM's terms set no limit on what it keeps or trains on. An upstream may keep or train on what it is sent, as its terms allow: Moonshot's do.",
           "SayGM's public records keep each request's model and token counts for good, naming no buyer.",
           "What the conversation itself says: your network's name in the addresses the agent's tools use, and your agents' and enclaves' names, so SayGM, its miners and its upstreams could link your conversations.",
+          "The external audit of the code on your device that makes these calls is still pending.",
           "The exit that carries a call sees that it goes to SayGM, and its size and timing. URnetwork's servers see the model, the token counts, the charge and the minute."
         ],
         "private": [
@@ -295,6 +297,8 @@
           "Without a compute plan or Team your network keeps its own storage. If this is its store indexer, that storage lives on Hippius's volume beside it, not on your own devices: encrypted, so Hippius and the machine's holder see its sizes and timing, never its contents; your devices catch a volume rolled back, and a volume neither moved nor kept once the enclave stops is lost, and your storage with it. It then receives your network's mail. If it isn't, it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and takes no mail.",
           "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
           "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
+          "The external audit of the code on your device that checks the TEE is still pending.",
+          "The external audit of the code on your device that sets up the enclave and lets it in is still pending.",
           "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
         ],
         "private": [
@@ -329,6 +333,8 @@
           "Without a compute plan or Team your network keeps its own storage. If this is its store indexer, that storage lives on Lium's volume beside it, not on your own devices: encrypted, so Lium and the machine's holder see its sizes and timing, never its contents; your devices catch a volume rolled back, and a volume neither moved nor kept once the enclave stops is lost, and your storage with it. It then receives your network's mail. If it isn't, it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and takes no mail.",
           "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
           "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
+          "The external audit of the code on your device that checks the TEE is still pending.",
+          "The external audit of the code on your device that sets up the enclave and lets it in is still pending.",
           "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
         ],
         "private": [
@@ -363,6 +369,8 @@
           "Without a compute plan or Team your network keeps its own storage. If this is its store indexer, that storage lives on Cathedral's volume beside it, not on your own devices: encrypted, so Cathedral and the machine's holder see its sizes and timing, never its contents; your devices catch a volume rolled back, and a volume neither moved nor kept once the enclave stops is lost, and your storage with it. It then receives your network's mail. If it isn't, it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and takes no mail.",
           "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
           "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
+          "The external audit of the code on your device that checks the TEE is still pending.",
+          "The external audit of the code on your device that sets up the enclave and lets it in is still pending.",
           "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
         ],
         "private": [
@@ -397,6 +405,8 @@
           "Without a compute plan or Team your network keeps its own storage. If this is its store indexer, that storage lives on a disk in your own project beside it, not on your own devices: encrypted, so Google Cloud and the machine's holder see its sizes and timing, never its contents, and your devices catch a disk rolled back. The disk outlives the machine, and deleting it without moving your storage first loses your storage. It then receives your network's mail. If it isn't, it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and takes no mail.",
           "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
           "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
+          "The external audit of the code on your device that checks the TEE is still pending.",
+          "The external audit of the code on your device that sets up the enclave and lets it in is still pending.",
           "URnetwork's servers see it only as one of your network's devices, and how much it sends through URnetwork's network: never its shape, state or charges."
         ],
         "private": [
@@ -431,6 +441,8 @@
           "Without a compute plan or Team your network keeps its own storage. If this is its store indexer, that storage lives on a disk in your own account beside it, not on your own devices: encrypted, so AWS and the machine's holder see its sizes and timing, never its contents, and your devices catch a disk rolled back. The disk outlives the machine, and deleting it without moving your storage first loses your storage. It then receives your network's mail. If it isn't, it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and takes no mail.",
           "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
           "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
+          "The external audit of the code on your device that checks the TEE is still pending.",
+          "The external audit of the code on your device that sets up the enclave and lets it in is still pending.",
           "URnetwork's servers see it only as one of your network's devices, and how much it sends through URnetwork's network: never its shape, state or charges."
         ],
         "private": [

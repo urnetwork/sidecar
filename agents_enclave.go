@@ -45,6 +45,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -251,4 +252,77 @@ type AgentsEnclaveReach struct {
 	Egress string
 	// A rule lets the enclave dial another device's services.
 	DialsServices bool
+}
+
+// The standing cards whose sidecar is an incarnation of the enclave sidecarId is one of, by name.
+func (self *AgentsClient) enclaveCards(ctx context.Context, sidecarId Id) ([]AgentName, error) {
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return nil, err
+	}
+	own, found := place.authority.EnclaveOf(sidecarId)
+	if !found || own.SponsorId != place.memberId {
+		return nil, fmt.Errorf("%w: no incarnation of the member's enclave", ErrAgentsNotWriter)
+	}
+	views, err := self.Cards(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	names := []AgentName{}
+	for _, view := range views {
+		if view.Card.Person() {
+			continue
+		}
+		if enclave, found := place.authority.EnclaveOf(view.Card.SidecarId); found && enclave.Same(own) {
+			names = append(names, view.Card.Name)
+		}
+	}
+	return names, nil
+}
+
+// Retires the cards of a removed enclave's agents (§11.11's remove row, §20.5): the enclave sidecarId was the last
+// incarnation of, which must be revoked, so that no agent is running behind a card this retires. Any untagged consented
+// device of the member may, setting retired and nothing else. Answers the names retired.
+func (self *AgentsClient) RetireEnclave(ctx context.Context, sidecarId Id) ([]AgentName, error) {
+	names, err := self.enclaveCards(ctx, sidecarId)
+	if errors.Is(err, ErrAgentsRepoAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return nil, err
+	}
+	if _, standing := place.authority.MemberOf(sidecarId); standing || !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
+		return nil, ErrAgentsNotWriter
+	}
+	retired := []AgentName{}
+	for _, name := range names {
+		for attempt := 0; ; attempt += 1 {
+			read, err := self.readCard(ctx, place, name)
+			if err != nil {
+				return retired, err
+			}
+			if read.Card == nil || read.Card.IsRetired() {
+				break
+			}
+			if _, standing := place.authority.MemberOf(read.Card.SidecarId); standing {
+				// another incarnation holds the card now
+				return retired, fmt.Errorf("%w: %s", ErrAgentsNotWriter, name)
+			}
+			card := *read.Card
+			card.Retired = self.clock.Now()
+			_, err = self.writeCard(ctx, place, &card, read.Newest)
+			if err == nil {
+				retired = append(retired, name)
+				break
+			}
+			if !agentsWriteConflict(err) || self.settings.CardWriteAttemptCount <= attempt+1 {
+				return retired, err
+			}
+		}
+	}
+	return retired, nil
 }

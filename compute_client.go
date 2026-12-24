@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The device's compute client (DESIGN-COMPUTE §3.2, §9; BAL-M12-17): one per Sidecar, a compute component on every leg
 // but the VPN component and the page Worker (§15.4), which `ur compute` (through DaemonComputeMethods), the sdk's
@@ -817,12 +817,6 @@ func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation
 	default:
 		return ctx.Err()
 	}
-}
-
-// Whether the identities name the same network, Sidecar, client and generation.
-func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
-	return current != nil && current.NetworkId == expected.NetworkId && current.SidecarId == expected.SidecarId &&
-		current.ClientId == expected.ClientId && current.Generation == expected.Generation
 }
 
 // Refunds a Stripe lot's unspent part (§9.12): an Owner's or a Billing admin's act, which the daemon takes only

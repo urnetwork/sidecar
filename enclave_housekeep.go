@@ -15,6 +15,8 @@ type enclaveHousekeepKey struct{}
 type enclaveHousekeepProof struct {
 	live  func() bool
 	claim func(EnclaveLifecycleTarget, bool) bool
+	// Set once the whole directory was read, to how many enclaves it holds.
+	count *int
 }
 
 // Direct lifecycle users keep their own effect guards. A background
@@ -59,6 +61,9 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 		return nil
 	}); err != nil {
 		return err
+	}
+	if proof.count != nil {
+		*proof.count = len(seen)
 	}
 	// A pending effect for one setting does not block an independent
 	// setting. All of them still depend on a current hosted generation.

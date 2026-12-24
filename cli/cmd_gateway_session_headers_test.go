@@ -230,7 +230,10 @@ func TestUrGatewayDaemonBindsHarnessSessionHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processes := sidecartest.NewFakeProcessTable(world.net.Clock())
+	processes, err := sidecartest.NewFakeProcessTableOfThisProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A harness allocated by the fake table must never take the real peer pid.
 	processes.SpawnPid(os.Getpid(), 1, "ur")
 	state := &sidecar.GatewayState{Version: 1, Port: settings.Gateway.PortFirst}

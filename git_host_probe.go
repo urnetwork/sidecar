@@ -40,7 +40,7 @@ func probeGitHostKey(ctx context.Context, dial func(ctx context.Context, host st
 			return shown
 		},
 	}
-	client, _, _, err := ssh.NewClientConn(&gitHostConn{Conn: conn, idleTimeout: settings.IdleTimeout}, address.HostName(), config)
+	client, _, _, err := ssh.NewClientConn(newGitHostConn(conn, settings), address.HostName(), config)
 	if err == nil {
 		client.Close()
 	}

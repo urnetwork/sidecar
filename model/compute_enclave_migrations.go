@@ -106,5 +106,15 @@ func computeEnclaveMigrations() []*operator.Migration {
     ADD COLUMN balance_stop_time timestamptz,
     ADD COLUMN balance_restart boolean NOT NULL DEFAULT false`,
 		},
+		{
+			// What an incarnation's charges are made by and the chip it was started on, written once with its row.
+			Id: "compute_enclave_terms",
+			Sql: `ALTER TABLE compute_enclave
+    ADD COLUMN member_id uuid,
+    ADD COLUMN catalog_version bigint,
+    ADD COLUMN price_read bigint,
+    ADD COLUMN cost_per_hour_nano_usd bigint,
+    ADD COLUMN chip_id text`,
+		},
 	}
 }

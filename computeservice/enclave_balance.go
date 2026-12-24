@@ -112,6 +112,21 @@ func readEnclaveBalanceStop(ctx context.Context, db operator.DbQuerier, ref Encl
 	return deadline.UTC(), restart, rows.Err()
 }
 
+// Whether the balance ended ref and it may resume (enclaveBalanceDirectory).
+func (self *EnclaveStore) balanceRestart(ctx context.Context, ref EnclaveIncarnation) (bool, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return false, err
+	}
+	restart := false
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		var err error
+		_, restart, err = readEnclaveBalanceStop(ctx, conn, ref)
+		return err
+	}, operator.DbRetryNone)
+	return restart, err
+}
+
 // A person or run can stop an already stopping or stopped room. Revoke
 // provisional eligibility in the same fenced transaction even when there is
 // no further state event. Keep the deadline for the final meter replay.

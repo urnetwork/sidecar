@@ -1,0 +1,461 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A stop ends a run that is paused because the app is away, while it settles as paused and afterwards. No return takes
+// it up, and the next prompt starts anew.
+func TestHarnessStopEndsAPausedRun(t *testing.T) {
+	for _, when := range []string{"while it settles", "once it is paused"} {
+		t.Run(when, func(t *testing.T) {
+			router := newHarnessScriptedRouter(t)
+			host := &harnessTestHost{directory: t.TempDir(), mobile: true}
+			var world *harnessTestWorld
+			var agent HarnessAgent
+			world = newHarnessTestWorld(t, router, nil, &HarnessArgs{Observer: func(agentId Id, event *HarnessEvent) {
+				if when == "while it settles" && event.Type == HarnessEventAgentSettled && harnessStopReason(event) == HarnessStopBackgrounded {
+					agent.Abort()
+					host.setForeground(true)
+					world.harness.HostForegroundChanged(context.Background())
+				}
+			}})
+			world.harness.SetHost(host)
+			agent = world.agent(t, &HarnessAgentSpec{Name: "phone"})
+			log := harnessCollect(t, agent)
+			if err := agent.Prompt(t.Context(), "work", nil); err != nil {
+				t.Fatal(err)
+			}
+			events := log.until(t, HarnessEventAgentSettled)
+			if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopBackgrounded {
+				t.Fatalf("in the background: %s", reason)
+			}
+			if when == "once it is paused" {
+				if err := agent.WaitForIdle(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				agent.Abort()
+			}
+			waitHarnessTurnStop(t, agent, log, HarnessStopAborted)
+			host.setForeground(true)
+			world.harness.HostForegroundChanged(t.Context())
+			if err := agent.Resume(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if calls := len(router.made()); agent.Running() || calls != 0 {
+				t.Fatalf("a stopped run went on: running %t, %d calls", agent.Running(), calls)
+			}
+			router.script(harnessTextCall("done"))
+			if err := agent.Prompt(t.Context(), "again", nil); err != nil {
+				t.Fatal(err)
+			}
+			waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+			requests := router.made()
+			if len(requests) != 1 {
+				t.Fatalf("the next prompt made %d calls", len(requests))
+			}
+			if last := requests[0].Messages; last[len(last)-1].Text() != "again" {
+				t.Fatalf("the next prompt asked %q", last[len(last)-1].Text())
+			}
+		})
+	}
+}
+
+// A stop and the app's return in the same moment: whichever comes first, the run is stopped once Abort has returned, and
+// makes no call after it settled.
+func TestHarnessStopWinsOverTheReturn(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	host := &harnessTestHost{directory: t.TempDir(), mobile: true}
+	world.harness.SetHost(host)
+	for i := range 60 {
+		host.setForeground(false)
+		agent := world.agent(t, &HarnessAgentSpec{}).(*harnessAgent)
+		held := harnessTextCall("never")
+		held.release = make(chan struct{})
+		router.script(held)
+		if err := agent.Prompt(t.Context(), "work", nil); err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 0 {
+			// else the two also meet the run that still pauses
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var both sync.WaitGroup
+		start := make(chan struct{})
+		both.Go(func() {
+			<-start
+			agent.Abort()
+		})
+		both.Go(func() {
+			<-start
+			host.setForeground(true)
+			world.harness.HostForegroundChanged(t.Context())
+		})
+		close(start)
+		both.Wait()
+		if err := agent.waitUntilStopped(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		calls := len(router.made())
+		world.harness.HostForegroundChanged(t.Context())
+		if agent.Running() || agent.lastStopReason != HarnessStopAborted || len(router.made()) != calls {
+			t.Fatalf("round %d: running %t, settled %s, %d calls after %d", i, agent.Running(), agent.lastStopReason, len(router.made()), calls)
+		}
+		agent.Close()
+	}
+}
+
+// A stop ends the whole tree below the agent, running or paused, and what that work still sends starts nothing: it waits
+// for the next prompt, and isn't shown as a queued message.
+func TestHarnessStopEndsTheWholeTree(t *testing.T) {
+	for _, foreground := range []bool{true, false} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		router := newHarnessScriptedRouter(t)
+		settings := DefaultHarnessSettings()
+		// all four work at the same time, whatever the machine
+		settings.AgentConcurrentCount = 4
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Settings: settings})
+		host := &harnessTestHost{directory: t.TempDir(), mobile: true, foreground: foreground}
+		world.harness.SetHost(host)
+		parent := world.agent(t, &HarnessAgentSpec{Name: "parent"}).(*harnessAgent)
+		child, err := world.harness.Launch(ctx, parent.Id(), &HarnessLaunchSpec{Name: "child", Model: harnessTestModel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		grandchild, err := world.harness.Launch(ctx, child.Id(), &HarnessLaunchSpec{Name: "grandchild", Model: harnessTestModel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := world.agent(t, &HarnessAgentSpec{Name: "other"}).(*harnessAgent)
+		tree := []*harnessAgent{parent, child.(*harnessAgent), grandchild.(*harnessAgent)}
+		for _, agent := range append([]*harnessAgent{other}, tree...) {
+			held := harnessTextCall("never")
+			held.release = make(chan struct{})
+			router.script(held)
+			if err := agent.Prompt(ctx, "work", nil); err != nil {
+				t.Fatal(err)
+			}
+			if !foreground {
+				if err := agent.WaitForIdle(ctx); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			select {
+			case <-router.called:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+		calls := len(router.made())
+		parent.Abort()
+		if err := parent.waitUntilStopped(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, agent := range tree {
+			if agent.Running() || agent.lastStopReason != HarnessStopAborted {
+				t.Fatalf("foreground %t: %s settled %s, running %t", foreground, agent.name, agent.lastStopReason, agent.Running())
+			}
+		}
+		if other.lastStopReason == HarnessStopAborted || foreground != other.Running() {
+			t.Fatalf("foreground %t: another agent stopped with it", foreground)
+		}
+		other.Abort()
+		if err := other.waitUntilStopped(ctx); err != nil {
+			t.Fatal(err)
+		}
+		host.setForeground(true)
+		world.harness.HostForegroundChanged(ctx)
+		for _, agent := range tree {
+			if err := agent.deliverRunMessage(ctx, HarnessRunOrigin(agent.run.Id(), agent.id, false), "a late result"); err != nil {
+				t.Fatal(err)
+			}
+			steering, followUps := agent.queues()
+			if agent.Running() || len(steering)+len(followUps) != 0 {
+				t.Fatalf("a late result: running %t, shown %v %v", agent.Running(), steering, followUps)
+			}
+		}
+		if len(router.made()) != calls {
+			t.Fatalf("foreground %t: %d calls after the stop", foreground, len(router.made())-calls)
+		}
+		router.stateLock.Lock()
+		router.calls = nil
+		router.stateLock.Unlock()
+		router.script(harnessTextCall("one"), harnessTextCall("two"))
+		if err := parent.Prompt(ctx, "again", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := parent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		requests := router.made()
+		last := requests[len(requests)-1]
+		found := false
+		for _, message := range last.Messages {
+			found = found || strings.Contains(message.Text(), "a late result")
+		}
+		if !found {
+			t.Fatalf("foreground %t: the next prompt lost the late result", foreground)
+		}
+	}
+}
+
+// A stop ends the agent's jobs too, and their results wake nobody.
+func TestHarnessStopEndsJobs(t *testing.T) {
+	started, ended := make(chan struct{}), make(chan struct{})
+	tool := &harnessTestTool{name: "compare", tier: HarnessToolTierRead}
+	tool.execute = func(ctx context.Context, id string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		close(started)
+		defer close(ended)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	world, agent := testHarnessJobWorld(t, tool, 1)
+	result := agent.runCall(t.Context(), agent.run, &HarnessPiToolCall{Id: "one", Name: tool.name, Arguments: json.RawMessage(`{"path":"x","background":true}`)})
+	var view harnessJobView
+	if err := json.Unmarshal(result.details, &view); err != nil || view.Job == "" {
+		t.Fatalf("background start: %s, %v", result.text, err)
+	}
+	for i, step := range []chan struct{}{started, ended} {
+		if i == 1 {
+			agent.Abort()
+		}
+		select {
+		case <-step:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("step %d of the job did not come", i)
+		}
+	}
+	agent.jobs.workers.Wait()
+	if job, _, err := agent.jobs.read(view.Job, false); err != nil || job.Status != "stopped" {
+		t.Fatalf("the job: %+v, %v", job, err)
+	}
+	if calls := len(world.router.made()); agent.Running() || calls != 0 {
+		t.Fatalf("a stopped job woke its agent: running %t, %d calls", agent.Running(), calls)
+	}
+}
+
+// Another device hears that a run is stopped once it has settled, and an error where that takes too long.
+func TestHarnessStopForAnotherDeviceStands(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		settling, settle := make(chan struct{}), make(chan struct{})
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Observer: func(agentId Id, event *HarnessEvent) {
+			if event.Type == HarnessEventAgentSettled && harnessStopReason(event) == HarnessStopAborted {
+				close(settling)
+				<-settle
+			}
+		}})
+		world.harness.SetHost(&harnessTestHost{directory: t.TempDir(), mobile: true})
+		agent := world.agent(t, &HarnessAgentSpec{Name: "phone"}).(*harnessAgent)
+		if err := agent.Prompt(ctx, "work", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		type answer struct {
+			response *HarnessRpcResponse
+			err      error
+		}
+		answers := make(chan answer, 1)
+		go func() {
+			response, err := agent.remoteSessionCommand(ctx, NewHarnessRpcCommand("stop", HarnessRpcAbort))
+			answers <- answer{response: response, err: err}
+		}()
+		select {
+		case <-settling:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		select {
+		case early := <-answers:
+			t.Fatalf("answered before the stop stands: %+v", early)
+		default:
+		}
+		if !late {
+			close(settle)
+		}
+		for waiting := true; waiting; {
+			select {
+			case got := <-answers:
+				waiting = false
+				if late && (got.response != nil || !errors.Is(got.err, context.Canceled)) || !late && (got.err != nil || !got.response.Success) {
+					t.Fatalf("late %t: %+v, %v", late, got.response, got.err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(5 * time.Millisecond):
+				if late {
+					// the wait's timer may be armed only now
+					world.clock.Advance(world.harness.settings.AbortTimeout)
+				}
+			}
+		}
+		if late {
+			close(settle)
+		}
+		if err := agent.waitUntilStopped(ctx); err != nil || agent.lastStopReason != HarnessStopAborted {
+			t.Fatalf("settled %s, %v", agent.lastStopReason, err)
+		}
+	}
+}
+
+// A summary that is written ahead is a paid model call beside the turn: a stop ends it, also once the turn has ended.
+func TestHarnessStopEndsASummaryWrittenAhead(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	entry.ContextWindow = 32768
+	router := newHarnessScriptedRouter(t, entry)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	if _, err := agent.journalMessage(ctx, NewHarnessPiUserMessage(strings.Repeat("A", 84000), nil, world.clock.Now().UnixMilli()), false, ""); err != nil {
+		t.Fatal(err)
+	}
+	held := harnessTextCall("never")
+	held.release = make(chan struct{})
+	router.script(held)
+	if err := agent.compactIfDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ahead := agent.ahead
+	if ahead == nil {
+		t.Fatal("no background summary")
+	}
+	select {
+	case <-router.called:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	agent.Abort()
+	select {
+	case <-ahead.done:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if ahead.err == nil || agent.ahead != nil {
+		t.Fatalf("the summary went on: %v", ahead.err)
+	}
+}
+
+// What a stopped run still asked for is gone with it: an approval that another device gives afterwards sends nothing,
+// then or later, and the same call after the next prompt asks anew. The same for a call that held the turn.
+func TestHarnessStopTakesBackWhatItAskedFor(t *testing.T) {
+	for _, park := range []bool{true, false} {
+		for _, person := range []bool{true, false} {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			approval := newTestApprovalWorld(t)
+			spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
+				name: "held", tier: HarnessToolTierOutward,
+				outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) {
+					return &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: approval.mailAction("someone@example.com"),
+						PolicyRisk: SidecarRiskNormal, Effect: approval.effect}, nil
+				},
+			}}, false, HarnessProfileLocal)
+			settings := DefaultHarnessSettings()
+			settings.ParkCalls = park
+			world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{
+				Settings: settings, Gate: approval.gate, Approvals: &harnessGateApprovals{gate: approval.gate},
+			})
+			agent := world.agent(t, nil).(*harnessAgent)
+			log := harnessCollect(t, agent)
+			// prompts the agent, and answers the request its call files
+			asks := func(count int) Id {
+				t.Helper()
+				world.router.script(harnessToolsCall([3]string{fmt.Sprintf("send %d", count), spec.Name, "{}"}), harnessTextCall("Waiting."), harnessTextCall("Sent."))
+				if err := agent.Prompt(ctx, "send a note", nil); err != nil {
+					t.Fatal(err)
+				}
+				var id Id
+				for id == (Id{}) {
+					if ctx.Err() != nil {
+						t.Fatalf("park %t, person %t: request %d was never filed", park, person, count)
+					}
+					approval.log.stateLock.Lock()
+					if count <= len(approval.log.filed) {
+						id = approval.log.filed[count-1].ApprovalId()
+					}
+					approval.log.stateLock.Unlock()
+					time.Sleep(time.Millisecond)
+				}
+				return id
+			}
+			decide := func(id Id) {
+				t.Helper()
+				request, err := ParseStoredApprovalRequest(approval.state(id).Request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				approval.log.putDecision(id, approval.approve(request))
+				if _, err := approval.inbox.Receive(ctx, approval.approve(request)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := asks(1)
+			if park {
+				log.until(t, HarnessEventCallParked)
+			}
+			origin := (*HarnessOrigin)(nil)
+			if person {
+				origin = HarnessPersonOrigin()
+			}
+			if err := agent.abortUntilStopped(ctx, origin); err != nil {
+				t.Fatal(err)
+			}
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Fatal(err)
+			}
+			calls := len(world.router.made())
+			decide(first)
+			agent.parkedWorkers.Wait()
+			if _, effects := approval.effect.counts(); effects != 0 || agent.Running() || len(world.router.made()) != calls {
+				t.Fatalf("park %t, person %t: approved after the stop, %d effects, running %t, %d calls", park, person, effects,
+					agent.Running(), len(world.router.made())-calls)
+			}
+			if err := approval.inbox.Poll(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if told := approval.log.withdrawnIds(); person != (len(told) == 1) || person && told[0] != first {
+				t.Fatalf("person %t: told of %v", person, told)
+			}
+			world.router.stateLock.Lock()
+			world.router.calls = nil
+			world.router.stateLock.Unlock()
+			second := asks(2)
+			if second == first {
+				t.Fatalf("park %t: the next prompt took up the request of the stopped run", park)
+			}
+			if _, effects := approval.effect.counts(); effects != 0 {
+				t.Fatalf("park %t: %d effects before the second approval", park, effects)
+			}
+			decide(second)
+			for effects := 0; effects != 1; _, effects = approval.effect.counts() {
+				if ctx.Err() != nil {
+					t.Fatalf("park %t: the second approval sent nothing", park)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			agent.Abort()
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

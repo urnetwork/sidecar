@@ -11,12 +11,14 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func (self *mailClientTestApi) Limits(ctx context.Context) (*QuotaLimits, error) {
@@ -144,6 +146,84 @@ func TestMailClientEnablesListsAndReads(t *testing.T) {
 	}
 	if !slices.Equal(subjects, []string{"Welcome"}) {
 		t.Fatalf("headers %+v", read.Headers)
+	}
+}
+
+// A turning on that broke off after the network's mailcfg was filed and before it had a key: mail stays off, the
+// members are told, so an app knows who may turn it on, and the next one finishes that mailcfg and files no other.
+func TestMailClientEnableFinishesOneThatBrokeOff(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	ctx := t.Context()
+	broken := errors.New("the connection broke")
+	world.repos.failCreation = broken
+	world.configRepo.failReads = fmt.Errorf("%w: %w", ErrGkmUnavailable, ErrGkmKeyMissing)
+	if _, err := world.client.Enable(ctx); !errors.Is(err, broken) || world.client.Enabled() || world.api.enableCount != 0 {
+		t.Fatalf("the first: %v, on %t", err, world.client.Enabled())
+	}
+
+	// as the app started again finds it
+	world.client.Close()
+	client := world.newClient()
+	people, err := client.People(ctx)
+	if err != nil || len(people) != 1 || !people[0].Me || people[0].MemberId != world.member || len(people[0].Addresses) != 0 {
+		t.Fatalf("the people: %+v, %v", people, err)
+	}
+	if _, err := client.Aliases(ctx); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("the addresses: %v", err)
+	}
+	world.configRepo.failReads = nil
+	if _, err := client.Enable(ctx); err != nil || !client.Enabled() || world.api.enableCount != 1 {
+		t.Fatalf("the second: %v, on %t", err, client.Enabled())
+	}
+	repos, _, err := client.mailRepos()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configRepoId, _ := repos.MailConfigRepo()
+	world.repos.stateLock.Lock()
+	creations := slices.Clone(world.repos.creations)
+	world.repos.stateLock.Unlock()
+	if len(creations) != 3 || creations[1].Kind != protocol.RepoKind_REPO_KIND_MAILCFG || creations[1].ResumeRepoId == nil ||
+		*creations[1].ResumeRepoId != configRepoId || creations[2].Kind != protocol.RepoKind_REPO_KIND_MAILBOX {
+		t.Errorf("%d creations were asked for: %+v", len(creations), creations)
+	}
+	if keyed, err := repos.holdsKey(ctx, configRepoId); err != nil || !keyed {
+		t.Errorf("the mailcfg has a key: %t, %v", keyed, err)
+	}
+	// once more is no other
+	if _, err := client.Enable(ctx); err != nil {
+		t.Errorf("the third: %v", err)
+	}
+	world.repos.stateLock.Lock()
+	defer world.repos.stateLock.Unlock()
+	if len(world.repos.creations) != 3 {
+		t.Errorf("a third turning on asked for %d creations", len(world.repos.creations)-3)
+	}
+}
+
+// Over a mailcfg that another device filed and this one has no key of, mail that is off stays off: that device may have
+// broken off before it made one. Where mail is on already this device only waits for its key.
+func TestMailClientEnableWaitsForAnothersMailConfig(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	ctx := t.Context()
+	_, other := world.repos.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	world.repos.rebuild()
+	if err := world.repos.file(other, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewEvsRepoId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILCFG}); err != nil {
+		t.Fatal(err)
+	}
+	client := world.newClient()
+	if _, err := client.Enable(ctx); !errors.Is(err, ErrMailConfigUnseated) || client.Enabled() || world.api.enableCount != 0 {
+		t.Errorf("while mail is off: %v, on %t", err, client.Enabled())
+	}
+	// a gkm that can't be reached is not another device that has to finish
+	world.repos.failKey = ErrGkmUnavailable
+	if _, err := client.Enable(ctx); !errors.Is(err, ErrGkmUnavailable) || errors.Is(err, ErrMailConfigUnseated) || client.Enabled() {
+		t.Errorf("while the key can't be asked for: %v, on %t", err, client.Enabled())
+	}
+	world.repos.failKey = nil
+	world.api.status = &MailNetworkStatus{Enabled: true}
+	if _, err := client.Enable(ctx); err != nil || !client.Enabled() {
+		t.Errorf("while mail is on: %v, on %t", err, client.Enabled())
 	}
 }
 

@@ -648,7 +648,7 @@ func (self *EvsGitReceiver) admitLegacy(ctx context.Context, refId Id, journal *
 		if update.Queue != nil {
 			continue
 		}
-		if err := self.reserveGit(ctx, refId, journal, update, &evsGitReceiveCommand{}, nil); err != nil {
+		if err := self.reserveGit(ctx, refId, journal, update, &evsGitReceiveCommand{runTainted: update.Tainted}, nil); err != nil {
 			return err
 		}
 		if err := self.recoverGit(ctx, refId, journal, update); err != nil {
@@ -871,7 +871,7 @@ func (self *EvsGitReceiver) settleGitTip(ctx context.Context, first *evsQueueRec
 				ref.SettleStopped = true
 				return self.engine.state.writeGitRef(ref)
 			}
-			settled = &evsGitSettled{conflictRef: made.name, conflictCommit: made.commit, conflictFrom: made.from}
+			settled = &evsGitSettled{conflictRef: made.name, conflictCommit: made.commit, conflictFrom: made.from, conflictTainted: made.tainted}
 			return nil
 		}
 		record.Git.TipConflict = true

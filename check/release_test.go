@@ -314,6 +314,45 @@ func TestRulesPassAReleaseTree(t *testing.T) {
 	}
 }
 
+// A release ships every command of cli's module. A second one beside ur, as cli/ur-unlock is, is rewritten with it by
+// run.sh's own functions as by toRelease, and both build from the tree toRelease leaves, whose replaces stand in for
+// the tags run.sh requires. The build of the real cli at real tags is build/all's TestSidecarReleaseFixture's.
+func TestReleaseBuildsACommandBesideCli(t *testing.T) {
+	planted := func() *fixture {
+		fixture := newFixture(t)
+		fixture.writeReleaseInputs()
+		fixture.write("cli/unlock/main.go", "package main\n\nimport _ \"@module@/protocol\"\n\nfunc main() {}\n")
+		return fixture
+	}
+	described, released := planted(), planted()
+	described.toRelease()
+	released.runReleaseStep(nil)
+	for name, fixture := range map[string]*fixture{"toRelease": described, "run.sh": released} {
+		rewritten, err := os.ReadFile(filepath.Join(fixture.directory, "sidecar", "cli", "unlock", "main.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `"` + sidecarBasePath + releaseSuffix + `/protocol"`; !strings.Contains(string(rewritten), want) {
+			t.Errorf("%s: the command does not import %s:\n%s", name, want, rewritten)
+		}
+	}
+	binaries := t.TempDir()
+	if _, err := runGo(filepath.Join(described.directory, "sidecar", "cli"), goEnvironment(), "build", "-o", binaries, "./..."); err != nil {
+		t.Fatalf("cli's commands do not build: %v", err)
+	}
+	entries, err := os.ReadDir(binaries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := []string{}
+	for _, entry := range entries {
+		built = append(built, entry.Name())
+	}
+	if !slices.Equal(built, []string{"cli", "unlock"}) {
+		t.Errorf("cli's module builds %q", built)
+	}
+}
+
 // And still fires there: a rule keyed to the development spelling would pass a release in silence.
 func TestRulesFireOnAReleaseTree(t *testing.T) {
 	fixture := newFixture(t)

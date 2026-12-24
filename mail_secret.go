@@ -274,11 +274,16 @@ func mailSecretLoginOf(entryId Id, entry *protocol.VaultEntry) *MailSecretLogin 
 }
 
 // A name on one line of a prompt: no line break, control or direction mark that would let a name pass for the
-// prompt's own words, and no more than a line of it.
-func mailSecretLine(name string) string {
-	line := strings.Join(strings.FieldsFunc(name, func(r rune) bool {
+// prompt's own words.
+func promptLine(name string) string {
+	return strings.Join(strings.FieldsFunc(name, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == unicode.ReplacementChar
 	}), " ")
+}
+
+// promptLine, and no more than a line of it.
+func mailSecretLine(name string) string {
+	line := promptLine(name)
 	runes := []rune(line)
 	if mailSecretNameMaxCount < len(runes) {
 		return string(runes[:mailSecretNameMaxCount]) + "…"

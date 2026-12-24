@@ -148,6 +148,19 @@ func TestHygieneFailsOnASubpackageOfCli(t *testing.T) {
 	wantFindings(t, fixture.open().untaggedSubpackageFindings(t), "cli/daemon: a package beside cli's own")
 }
 
+// A command beside cli's own, as cli/ur-unlock is: nothing can import it, so the rewrite breaks nothing. A file that
+// names it, its own external test too, and a package that is no command are findings still.
+func TestHygieneAllowsACommandBesideCli(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.write("cli/unlock/main.go", "package main\n\nimport _ \"@module@/protocol\"\n\nfunc main() {}\n")
+	fixture.write("cli/unlock/main_test.go", "package main\n")
+	wantFindings(t, fixture.open().untaggedSubpackageFindings(t))
+	fixture.write("cli/unlock/outside_test.go", "package main_test\n\nimport _ \"@module@/cli/unlock\"\n")
+	fixture.write("cli/daemon/daemon.go", "package daemon\n")
+	wantFindings(t, fixture.open().untaggedSubpackageFindings(t), "cli/daemon: a package beside cli's own",
+		"cli/unlock/outside_test.go:3: the release's rewrite makes this \"@module@/v2026/cli/unlock\"")
+}
+
 // One finding a package, its tests included, and testdata is no package.
 func TestHygieneFailsOnASubpackageOfMlsinterop(t *testing.T) {
 	fixture := newFixture(t)

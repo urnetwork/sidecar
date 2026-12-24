@@ -49,6 +49,7 @@ func startTestDaemon(t *testing.T, edit func(settings *DaemonSettings)) *testDae
 		StateDirectory: filepath.Join(directory, "state"),
 		SocketPath:     filepath.Join(directory, "run", "default.sock"),
 		Local:          DefaultSidecarSettings().LocalSettings,
+		Ingest:         cheapKeychainSettings().Ingest,
 		Version:        testDaemonVersion,
 		Log:            NewNoopLogger(),
 	}

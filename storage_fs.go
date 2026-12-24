@@ -1,8 +1,9 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The file system a local store is kept on (§11.13.1's backend row, D-EVS-72; owner decision 816): this device's own
-// disk (NewStorageOsFs), or sidecartest's FakeFs, which can lose its power (§22.4). The backend (storage_backend.go)
-// reaches its files only through this, so one code path runs on both.
+// disk (NewStorageOsFs), the browser's origin private file system under ur.io's page Worker (sdk's cmd/sidecarwasm,
+// §18.8's Islands row), or sidecartest's FakeFs, which can lose its power (§22.4). The backend (storage_backend.go)
+// reaches its files only through this, so one code path runs on all, and sidecartest's storagefssuite holds each to it.
 //
 // A store is one directory, and every name is relative to it, with '/' between its parts. "." is the store's own
 // directory. Names are relative so that a deep key never meets a system's limit on a whole path: the deepest idx/ key is
@@ -30,7 +31,7 @@ import (
 var (
 	// Another process, or another open store of this one, holds the store's lock.
 	ErrStorageHeld = errors.New("storage: another process holds this store")
-	// This system has no local store: js until M13a, and any system no file calls are built for.
+	// This system has no local store: one no file calls are built for, or a browser with no private file system for it.
 	ErrStorageUnsupported = errors.New("storage: no local store on this system")
 	// The disk has no room for the write, or this user's quota on it is spent.
 	ErrStorageDiskFull = errors.New("storage: the disk is full")

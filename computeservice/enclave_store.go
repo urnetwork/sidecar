@@ -55,6 +55,8 @@ type EnclaveRecord struct {
 
 	stateSequence int64
 	tryCount      int
+	// Given at the start and written with the row. A read record carries none: EnclaveStore.Terms reads them.
+	terms *EnclaveTerms
 }
 
 // The committed billing window and the price pinned when this incarnation was requested.
@@ -365,6 +367,9 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		}
 		if inserted.RowsAffected != 1 {
 			return ErrEnclaveConflict
+		}
+		if err := enclaveInsertTerms(ctx, tx, requested); err != nil {
+			return err
 		}
 		if err := enclaveInsertEvent(ctx, tx, requested); err != nil {
 			return err

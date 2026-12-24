@@ -95,10 +95,13 @@ func (self *StorageSwitchingError) Error() string {
 }
 
 // Why err says that the person's vault isn't made yet, isn't open to this device yet, or can't be reached while the
-// storage moves, also where a daemon answered it: empty for any other error.
+// storage moves, also where a daemon answered it: empty for any other error, and for one that says too that what it
+// failed may have been done or was refused (act_outcome.go).
 func RecordVaultWaitingReason(err error) string {
 	switching := (*StorageSwitchingError)(nil)
 	switch {
+	case actOutcomeUnknown(err), actRefused(err):
+		return ""
 	case errors.As(err, &switching):
 		if switching.Waits {
 			return StorageSwitchingWaits

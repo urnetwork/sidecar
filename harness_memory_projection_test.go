@@ -33,7 +33,7 @@ func TestHarnessMemoryPrivateRead(t *testing.T) {
 	storage := &harnessMemoryStore{
 		store: world.store, place: place, redactor: redactor,
 		write: func(ctx context.Context, store *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return store.store.updateFileAt(ctx, store.place, harnessMemoryPath, change, nil)
+			return store.store.updateFileAt(ctx, store.place, harnessMemoryPath, nil, change, nil)
 		},
 		project: func(data []byte) ([]byte, int, error) {
 			if locked || string(data) == source {

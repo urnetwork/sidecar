@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -167,7 +168,7 @@ func (self *presenceActTestWorld) appSign(t *testing.T, message []byte) []byte {
 	return encoded
 }
 
-// One confirmed control call on done's session, its reply decoded into reply, or the rpc's error.
+// One confirmed control call of the test's own process, which stands for the app, on done's session, its reply decoded into reply, or the rpc's error.
 func (self *presenceActTestWorld) callOn(t *testing.T, done <-chan struct{}, method string, params any, reply any) *DaemonRpcError {
 	t.Helper()
 	encoded, err := json.Marshal(params)
@@ -178,7 +179,7 @@ func (self *presenceActTestWorld) callOn(t *testing.T, done <-chan struct{}, met
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}, done: done}
+	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}, done: done}
 	response := self.daemon.dispatch(line, session, runUnbounded)
 	if response.Error != nil {
 		return response.Error
@@ -891,7 +892,7 @@ func (self *presenceActTestWorld) boundedCall(t *testing.T, method string, param
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}, done: self.session}
+	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}, done: self.session}
 	answered := make(chan *daemonRpcResponse, 1)
 	go func() {
 		answered <- self.daemon.dispatch(line, session, self.daemon.runBounded)
