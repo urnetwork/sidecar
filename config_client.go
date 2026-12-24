@@ -239,6 +239,9 @@ type ConfigClientSettings struct {
 	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts. False keeps the 1 MiB
 	// and its pin, and a restart reads the rest from api, held to that pin.
 	RetainFullTail bool
+	// The fewest entries a start's replay of a head's records applies between two times it keeps how far it is, for a
+	// start that is stopped to go on (config_records_saved.go): 1,024, about a second's.
+	ReplaySaveEntryCount uint64
 	// The log's own tunables; nil for DefaultConfigLogSettings.
 	LogSettings *ConfigLogSettings
 	// Where refusals, forks and failed reads are logged, ids only (I-13). Nil is the leg's default.
@@ -253,6 +256,7 @@ func DefaultConfigClientSettings() *ConfigClientSettings {
 		RetryInterval:          10 * time.Second,
 		MaxPagesPerFollow:      64,
 		RetainedEntryByteCount: 1024 * 1024,
+		ReplaySaveEntryCount:   1024,
 	}
 }
 
@@ -1784,8 +1788,13 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	if check.records != nil {
 		check.records.ctx, check.records.progress = self.ctx, self.client.noteStartProgress
 		defer self.client.startProgress.Store(nil)
+		self.client.keepReplay(check.records)
 	}
 	facts, err := checkConfigBase(head, check, check.CompileRows)
+	if check.records != nil && (!errors.Is(err, ErrConfigHeadUnavailable) || errors.Is(err, errConfigReplaySaved)) {
+		// it came to an end, or the kept one is of no use
+		self.client.dropReplay()
+	}
 	if errors.Is(err, ErrConfigCompileUnavailable) {
 		// no acl compile is registered (C-05): this reader cannot judge the base, which withholds it, never a fork
 		return nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)

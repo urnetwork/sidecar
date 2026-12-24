@@ -234,6 +234,17 @@ func (self *SigningKeyStore) retain(keep map[[bridge.SigningKeyHashSize]byte]boo
 	})
 }
 
+// The keys in memory, which the caller must not change, oldest kept first.
+func (self *SigningKeyStore) held() [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	held := make([][]byte, 0, len(self.order))
+	for _, keyHash := range self.order {
+		held = append(held, self.memory[keyHash])
+	}
+	return held
+}
+
 // Puts publicKey in memory, the oldest going past MemoryKeyCount. False when memory held it already.
 func (self *SigningKeyStore) remember(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte) bool {
 	self.stateLock.Lock()

@@ -13,8 +13,7 @@
 //	  policy, and the head's own compile gives them where it is run, at the reader's next base.
 //
 // It keeps what one position needs: the state, the chain since the retention point, the states since the last base, and
-// the signing keys of the devices that stand. A replay that is stopped leaves nothing behind, and the next start runs it
-// again.
+// the signing keys of the devices that stand. One that is stopped goes on at the next start (config_records_saved.go).
 
 package sidecar
 
@@ -88,6 +87,12 @@ type configRecordsReplay struct {
 
 	ctx      context.Context
 	progress func(done uint64, total uint64)
+	// keeps this replay for a later start, nil for none, the entry after which it last did, and the fewest until the next
+	save      func(saved *configReplaySaved) error
+	savedAt   uint64
+	saveEvery uint64
+	// the kept replay whose records pass, nil once they have
+	passed *configReplayPassed
 }
 
 // The replay that log's start at args.Base runs.
@@ -131,6 +136,9 @@ func (self *configRecordsReplay) refuse(n uint64, signerId *Id, format string, a
 
 // Applies one record of the head, each in its turn. The walk has checked its position.
 func (self *configRecordsReplay) apply(record *protocol.ConfigRecord) error {
+	if self.passed != nil {
+		return self.pass(record)
+	}
 	return self.applyEntry(record.GetKind(), record.GetTimeMs(), record.GetBody())
 }
 
@@ -171,17 +179,26 @@ func (self *configRecordsReplay) knownSigner() *Id {
 	return &self.SignerId
 }
 
+// Reports that the entry at n is next, and stops the replay where its context ended.
+func (self *configRecordsReplay) step(n uint64) error {
+	if n%configRecordsReplayStep != 0 {
+		return nil
+	}
+	if err := self.ctx.Err(); err != nil {
+		// withheld, so nothing is held against the base and the next follow goes on
+		return fmt.Errorf("%w: the replay of the head's records stopped at %d: %w", ErrConfigHeadUnavailable, n, err)
+	}
+	if self.progress != nil {
+		self.progress(n, self.Base.n)
+	}
+	return nil
+}
+
 // One entry at the next position.
 func (self *configRecordsReplay) applyEntry(kind uint32, timeMs int64, body []byte) error {
 	n := self.state.n + 1
-	if n%configRecordsReplayStep == 0 {
-		if err := self.ctx.Err(); err != nil {
-			// withheld, so nothing is held against the base and the next follow starts again
-			return fmt.Errorf("%w: the replay of the head's records stopped at %d: %w", ErrConfigHeadUnavailable, n, err)
-		}
-		if self.progress != nil {
-			self.progress(n, self.Base.n)
-		}
+	if err := self.step(n); err != nil {
+		return err
 	}
 	prevChain := self.state.chain
 	chain, err := bridge.AuthChainDigest(n, prevChain[:], kind, timeMs, body)
@@ -226,6 +243,13 @@ func (self *configRecordsReplay) applyEntry(kind uint32, timeMs int64, body []by
 	}
 	if self.log.history.checkpoint(self.state, kept) {
 		self.built = nil
+	}
+	if kind == bridge.AuthEntryKindBase && self.save != nil && self.saveEvery <= n-self.savedAt {
+		self.savedAt = n
+		// a save that fails costs the next start time and this one nothing
+		if saved, err := self.saved(); err == nil {
+			_ = self.save(saved)
+		}
 	}
 	return nil
 }
@@ -295,6 +319,7 @@ func (self *configRecordsReplay) judge(entry *bridge.AuthEntry) (*configStatemen
 	if !doubted && (!asked || self.judgesWith(statement, configUnrecordedRefuses)) {
 		return statement, true, nil
 	}
+	self.unrecorded.rested = true
 	took := self.evidence(statement)
 	if took == configEvidenceRefused {
 		self.note(statement, false)

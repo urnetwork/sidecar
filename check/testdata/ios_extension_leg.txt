@@ -127,6 +127,7 @@ config_records.go
 config_records_evidence.go
 config_records_in_force.go
 config_records_replay.go
+config_records_saved.go
 config_recovery.go
 config_recovery_veto.go
 config_replay.go

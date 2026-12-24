@@ -105,6 +105,12 @@ type urStatusReply struct {
 	LiveShares int `json:"live_shares,omitempty"`
 }
 
+// A new device's check of its network's log: how many of its entries it has been through.
+type urConfigChecking struct {
+	Done  uint64 `json:"done"`
+	Total uint64 `json:"total"`
+}
+
 // One hosted network in status: ids and its state, nothing secret.
 type urNetworkStatus struct {
 	NetworkId  sidecar.Id  `json:"network_id"`
@@ -117,6 +123,8 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// How far a new device's check of the network's log is, nil outside one.
+	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -282,6 +290,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if checking := followerStatus.Checking; checking != nil {
+				networkStatus.ConfigChecking = &urConfigChecking{Done: checking.Done, Total: checking.Total}
+			}
 		}
 		statuses = append(statuses, networkStatus)
 	}

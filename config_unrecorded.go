@@ -34,6 +34,8 @@ type configUnrecorded struct {
 	answer configUnrecordedAnswer
 	// whether a rule read one since the last judgment began
 	asked bool
+	// whether an outcome so far rests on what the base being checked says
+	rested bool
 	// the state the rows of the base being checked give
 	base *ConfigState
 	// the enclaves' designations taken without the base's word for it
@@ -169,7 +171,11 @@ func (self *ConfigState) tagUnowned(acl *AclState, tagId Id) bool {
 // lacks was never on.
 func (self *ConfigState) recordedFeatureOn(feature AuthFeature) bool {
 	if unrecorded := self.asksUnrecorded(); unrecorded != nil {
-		return unrecorded.base.AuthFeatureOn(feature) && unrecorded.lets(func(base *ConfigState) bool { return true })
+		if !unrecorded.base.AuthFeatureOn(feature) {
+			unrecorded.rested = true
+			return false
+		}
+		return unrecorded.lets(func(base *ConfigState) bool { return true })
 	}
 	return self.AuthFeatureOn(feature)
 }

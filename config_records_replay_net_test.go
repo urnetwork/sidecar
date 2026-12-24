@@ -24,6 +24,9 @@ type testConfigRecordsSource struct {
 	progress func(done uint64, total uint64)
 	// called before each record, for a test that stops there
 	step func(n uint64)
+	// takes what the replay keeps after each base, nil for a replay that keeps nothing; the kept one it goes on from
+	save  func(saved *configReplaySaved) error
+	saved *configReplaySaved
 }
 
 func (self *testConfigRecordsSource) CheckHead(check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
@@ -33,7 +36,10 @@ func (self *testConfigRecordsSource) CheckHead(check *ConfigHeadCheck) (*ConfigH
 	if self.ctx != nil {
 		check.records.ctx = self.ctx
 	}
-	check.records.progress = self.progress
+	check.records.progress, check.records.save = self.progress, self.save
+	if self.saved != nil && !check.records.goOn(self.saved) {
+		return nil, errors.New("the kept replay is of no use here")
+	}
 	self.records = check.records
 	for i := uint64(0); i < check.Header.GetFoldedThrough(); i += 1 {
 		entry := &bridge.AuthEntry{}
