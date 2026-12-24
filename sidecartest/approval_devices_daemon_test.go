@@ -126,16 +126,16 @@ func TestRemoteDesktopsDecideOverTheAppMethods(t *testing.T) {
 				t.Fatalf("key %t: its daemon's own request on the app: %+v", presenceKey, ownItem)
 			}
 
-			approveFirst := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: approvalId, Decision: sidecar.SidecarDecisionApprove}
+			approveFirst := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: approvalId, RequestSha256: first.RequestSha256, Decision: sidecar.SidecarDecisionApprove}
 			rpcErr := &sidecar.DaemonRpcError{}
 			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, approveFirst, false, nil); !errors.As(err, &rpcErr) || rpcErr.Code != sidecar.DaemonRpcConfirmationRequired {
 				t.Fatalf("key %t: an unconfirmed decision: %v", presenceKey, err)
 			}
-			approveOwn := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: sidecar.SidecarDecisionApprove}
+			approveOwn := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), RequestSha256: ownItem.RequestSha256, Decision: sidecar.SidecarDecisionApprove}
 			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, approveOwn, true, nil); err == nil || !strings.Contains(err.Error(), sidecar.ErrSidecarApprovalNotEligible.Error()) {
 				t.Fatalf("key %t: the app's approval of its daemon's own request: %v", presenceKey, err)
 			}
-			denyOwn := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), Decision: sidecar.SidecarDecisionDeny}
+			denyOwn := &sidecar.DaemonApprovalsAppDecideParams{ApprovalId: own.ApprovalId(), RequestSha256: ownItem.RequestSha256, Decision: sidecar.SidecarDecisionDeny}
 			if err := app.Call(t.Context(), sidecar.DaemonMethodApprovalsAppRequest, denyOwn, false, nil); !errors.As(err, &rpcErr) || rpcErr.Code != sidecar.DaemonRpcConfirmationRequired {
 				t.Fatalf("key %t: an unconfirmed withdrawal: %v", presenceKey, err)
 			}
