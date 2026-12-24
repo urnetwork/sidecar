@@ -70,10 +70,10 @@ type rgPrintJsonFile struct {
 // Starts a file's clock, the machine's own: the summary says how long the search took.
 func newRgPrintJsonFile(
 	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, path string,
-	redact func([]byte) ([]byte, error), emit func([]byte, []byte, []byte) rgPrintLineDecision,
+	output rgPrintOutput, redact func([]byte) ([]byte, error), emit func([]byte, []byte, []byte) rgPrintLineDecision,
 ) *rgPrintJsonFile {
 	return &rgPrintJsonFile{
-		rgLineMatches: rgLineMatches{ctx: ctx, compiled: compiled}, path: path, lineNumbers: args.LineNumber, nullData: args.NullData, redact: redact, emit: emit, started: RealClock{}.Now(),
+		rgLineMatches: rgLineMatches{ctx: ctx, compiled: compiled, output: output, eachPrints: true}, path: path, lineNumbers: args.LineNumber, nullData: args.NullData, redact: redact, emit: emit, started: RealClock{}.Now(),
 	}
 }
 
@@ -119,12 +119,8 @@ func (self *rgPrintJsonFile) group(text []byte, group rgPatternLine) rgPrintLine
 // where text begins; nil searched has none.
 func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offset int, searched []byte, start int) rgPrintLineDecision {
 	var matches []rgPatternSpan
-	var replacements [][]byte
 	if searched != nil {
 		matches = self.of(searched, rgPatternSpan{Start: start, End: start + len(text)})
-		if self.err == nil && self.compiled.replacement != nil {
-			_, replacements, self.err = self.replacements(searched, start, matches)
-		}
 	}
 	if self.err != nil {
 		return rgPrintLineReject
@@ -140,10 +136,21 @@ func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offs
 		self.err = err
 		return rgPrintLineReject
 	}
-	shownMatches := matches
-	if !bytes.Equal(shown, text) {
-		shownMatches = nil
+	self.matched = self.matched || kind == "match"
+	var shownMatches []rgPatternSpan
+	var replacements [][]byte
+	if bytes.Equal(shown, text) {
+		shownMatches = matches
+		if self.compiled.replacement != nil && searched != nil && !self.cut {
+			if _, replacements, self.err = self.replacements(searched, start, matches); self.err != nil {
+				return rgPrintLineReject
+			}
+		}
+		if self.cut {
+			return self.noRoom()
+		}
 	}
+	self.cut = false
 	line := self.line[:0]
 	if !self.began {
 		line = append(line, `{"type":"begin","data":{"path":`...)
@@ -188,7 +195,6 @@ func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offs
 	line = append(line, "]}}\n"...)
 	self.line = line
 
-	self.matched = self.matched || kind == "match"
 	decision := self.emit(line, text, shown)
 	if decision == rgPrintLineReject {
 		return decision

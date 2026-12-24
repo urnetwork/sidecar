@@ -12,6 +12,7 @@ import (
 	"maps"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -390,5 +391,51 @@ func TestRgEvsPartsOfALineAreRefusedAsTheLine(t *testing.T) {
 		if result, err := access.Search(t.Context(), &RgArgs{Args: append(argv, testRgFlagRoot)}); err != nil || !strings.Contains(result.Text, "[REDACTED:") {
 			t.Errorf("rg %q over a token with its marker answered %+v, %v", argv, result, err)
 		}
+	}
+}
+
+// A line of many matches is never made whole to find that the output has no room for it: what a search takes stays near
+// what it may print. With -o the matches there is room for are printed, and with -M the line that is left out still
+// tells how many it had.
+func TestRgEvsLongLinesStayNearTheOutputsRoom(t *testing.T) {
+	const matchCount = 20000
+	ref := newTestRgFlagRef()
+	ref.files = map[string]string{"long.txt": strings.Repeat("a", matchCount) + "\n"}
+	name := testRgFlagRoot + "/long.txt:"
+	replacement := strings.Repeat("b", 4096)
+	for _, cell := range []struct {
+		argv []string
+		// what the output holds before its stop, once a line
+		line string
+	}{
+		{argv: []string{"-r", replacement, "a"}},
+		{argv: []string{"-r", strings.Repeat("$0", 4096), "a*"}},
+		{argv: []string{"--json", "-r", replacement, "a"}},
+		{argv: []string{"--vimgrep", "-r", replacement, "a"}},
+		{argv: []string{"-o", "-r", strings.Repeat("$0", 4096), "a*"}},
+		{argv: []string{"--vimgrep", "a"}, line: strings.Repeat("a", matchCount)},
+		{argv: []string{"-o", "-r", replacement, "a"}, line: replacement},
+		{argv: []string{"-o", "a"}, line: "a"},
+		{argv: []string{"-o", "-U", "a|a\\n"}, line: "a"},
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		result := ref.search(t, cell.argv...)
+		runtime.ReadMemStats(&after)
+		label := cell.argv[0] + " " + cell.argv[len(cell.argv)-1]
+		if result.Stop != harnessRgOutputLimit || !strings.Contains(result.Text, harnessRgStopPrefix+harnessRgOutputLimit) {
+			t.Errorf("rg %s ended with stop %q", label, result.Stop)
+		}
+		lines := strings.Count(result.Text, cell.line+"\n")
+		if cell.line == "" && strings.Contains(result.Text, name) || cell.line != "" && lines < 2 {
+			t.Errorf("rg %s printed %d lines in %d bytes", label, lines, len(result.Text))
+		}
+		if taken := after.TotalAlloc - before.TotalAlloc; 32*1024*1024 < taken {
+			t.Errorf("rg %s took %d bytes for an output of %d", label, taken, len(result.Text))
+		}
+	}
+	result := ref.search(t, "-M", "100", "-r", strings.Repeat("b", 32), "a")
+	if want := name + "[Omitted long line with " + strconv.Itoa(matchCount) + " matches]\n"; result.Text != want || result.Stop != "" {
+		t.Errorf("a line left out printed %.200q, stop %q, wanted %q", result.Text, result.Stop, want)
 	}
 }

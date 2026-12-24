@@ -300,6 +300,9 @@ func harnessRgReplacementBytes[Text string | []byte](text Text, decodeRune func(
 	return extra
 }
 
+// How many bytes the output has left, for a printer to make no more of a line than that.
+func (self *harnessRgOutput) room() int { return self.remaining }
+
 // Refuses a whole record once even its known lower bound cannot fit.
 func (self *harnessRgOutput) fits(count uint64) bool {
 	if self.remaining < 0 || count > uint64(self.remaining) {
@@ -1871,7 +1874,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			printFile.PrefixPath = false
 			printRecord = func(rgPrintLineRecord) rgPrintLineDecision { return rgPrintLineAccept }
 		} else if jsonMode {
-			printed = newRgPrintJsonFile(ctx, args, compiled, file.DisplayPath, redact, fileOutput.wholeLine)
+			printed = newRgPrintJsonFile(ctx, args, compiled, file.DisplayPath, output, redact, fileOutput.wholeLine)
 			printFile.PrefixPath = false
 			printer, printRecord = printed, printed.record
 		} else if textMode {
@@ -1879,7 +1882,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			if file.PrefixPath {
 				linePath = file.DisplayPath
 			}
-			shown = newRgPrintTextFile(ctx, args, compiled, linePath, len(fileOutput.pipe.stdout) != 0, redact, fileOutput.wholeLine)
+			shown = newRgPrintTextFile(ctx, args, compiled, linePath, len(fileOutput.pipe.stdout) != 0, self.search.readByteCount, output, redact, fileOutput.wholeLine)
 			printFile.PrefixPath = false
 			printer, printRecord = shown, shown.record
 		} else {
