@@ -5894,6 +5894,7 @@ From 2026-11-25 to 2026-11-27 the owner designed the apps' and ur.io's UI with a
 922. **The store's Team subscription is three seats, Team's first three seats costing one seat's price: $10 a month or $80 a year, three seats included (UI-16, 2026-11-26).**
     - Statement: "The app store team sub should be a 3 seat team sub. Teams pricing is the first 3 seats are charged at the cost of 1 seat. So the price of the intial sub is still $10/month or $80/year, but 3 seats are included."
     - Answer: §20.4's Team price and §20.9's subscriptions: a Team subscription covers the first three seats for $10 a month or $80 a year, on Stripe through ur.io or as the three-seat subscription the App Store and Google Play sell, and each further seat costs $10 a month or $80 a year, as owner decision 911's plans answer priced a seat, bought on the web through Stripe; one price in every region (owner decision 930), each seat on GitHub's model (owner decision 929). Decided ahead of its code: Team's checkout as built prices a base and graduated seats over five included ones.
+    - Built since, and not live yet (2026-12-24).
     - Cost: a three-seat team's first year earns $80 where owner decision 27's base earned $1,200; a Team in each store's catalog beside Pro.
     - Not taken: two seats charged as one (owner decision 921); owner decision 911's first answers, a one-seat minimum and a single-seat store subscription; owner decision 27's $100 a month for five billable seats, then $20 a seat.
     - Raised by the owner (UI-16), revising UI-15. It supersedes owner decision 921 and owner decision 27's Team price.
@@ -5943,6 +5944,7 @@ From 2026-11-25 to 2026-11-27 the owner designed the apps' and ur.io's UI with a
 929. **Team seats follow GitHub's model: when someone joins and every paid seat is taken, the join waits until an admin approves one more seat, paid up front for the rest of the billing period; a seat stays paid until an admin removes it, which lowers the bill from the next renewal with no refund (the owner, 2026-11-26).**
     - Statement: Asked how Team seats are billed, since DESIGN-UI.md sold three seats in advance while this design billed members active in the last 30 days afterwards, the owner answered first "Bill active members afterwards", then, mid-answer: "Wait ask billing again. When a new seat is added, it has to be paid up front. The admin has to approve the new charge." Asked again with that rule, the owner added: "This is the github or slack model. I want to adopt it." Asked between the two: "GitHub: seat stays until removed (Recommended)".
     - Answer: §20.5's seats and §20.9's billing. The subscription includes the first three seats. When someone joins and every paid seat is taken, the join waits until a member whose role holds billing approves one more seat, charged at once for the rest of the billing period; the seat stays paid until such a member removes it, which lowers the bill from the next renewal with no refund. Members whose every role is Auditor or Billing admin take no seat, nor do agents and tagged clients. A team the stores bill buys its further seats on the web through Stripe. It replaces billing by the members active in the last 30 days (owner decision 515), and seats leave Stripe's meters. Decided ahead of its code.
+    - Built since, and not live yet (2026-12-24).
     - Cost: a seat purchase, its approval and a join that waits on it; a prorated charge at each added seat; a removed seat paid to the period's end.
     - Not taken: the first answer, billing active members afterwards, which owner decision 515 had built on; Slack's model, which credits a removed seat.
     - Raised by the outbound plan's question on the seat-billing conflict (mmm/outbound/PLAN.md section 7). It supersedes owner decision 515 and amends owner decision 92: seats are paid up front, while overage stays post-paid.
@@ -7788,7 +7790,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: No. The Team gets a subscription group of its own in the App Store and on Google Play, “URnetwork Team”, so buying it never ends a compute plan.
     - Cost: somebody who has UR Pro from a store pays for both until they end Pro. The app says so before the purchase.
-    - Not built yet (2026-12-24).
+    - The products' names and what the purchase does are built (2026-12-24). No store has the products yet.
 
 1206. **How does ur.io's page program stay under its size limit?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
