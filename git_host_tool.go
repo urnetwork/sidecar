@@ -14,6 +14,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,7 +37,12 @@ type gitHostSource interface {
 	// Puts a repository on the person's list, or opens it to their cloud computers: what a git_repository_use the
 	// person approved does. The same again changes nothing.
 	Allow(ctx context.Context, address *GitHostAddress, reason GitHostAskReason) error
+	// Hears that a commit waits for the person's name and email.
+	WantPerson()
 }
+
+// What an agent is told beside ErrGitCommitNoPerson.
+const gitHostPersonWantedText = "The person is asked for them now, and can also set them in Settings, Agents, Git and sign-ins. Commit again after that.\n"
 
 // The effect of a person's yes to a repository.
 type gitRepositoryUseEffect struct {
@@ -120,17 +126,22 @@ func (self *gitHostCall) connect(address string) (*GitHostRemoteArgs, error) {
 }
 
 // Asks the person until the run may open the repository, or they refuse. Each reason is asked once: a list that doesn't
-// take their yes ends the call rather than asking on.
+// take their yes ends the call rather than asking on. A request that ended without a yes is held to the list once more:
+// the person may have added the repository themselves, which withdraws it (Sidecar.withdrawRepositoryUses).
 func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) error {
 	if self.away {
 		return ErrGitHostNone
 	}
 	asked := map[GitHostAskReason]bool{}
+	var refused error
 	for {
 		_, _, err := gitHostPermitted(ctx, open)
 		ask := (*GitHostAskError)(nil)
-		if !errors.As(err, &ask) || asked[ask.Reason] {
+		if !errors.As(err, &ask) {
 			return err
+		}
+		if asked[ask.Reason] {
+			return cmp.Or(refused, err)
 		}
 		asked[ask.Reason] = true
 		if err := self.source.Ready(ctx, ask.Address); err != nil {
@@ -149,7 +160,9 @@ func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) erro
 		if _, err := self.Authorize(ctx, &HarnessAuthorizeRequest{
 			Kind: SidecarActionGitRepositoryUse, Action: action, PolicyRisk: SidecarRiskHigh, AgentAskedRisk: SidecarRiskHigh, Uses: 1,
 			Effect: &gitRepositoryUseEffect{source: self.source, run: self.HarnessRun, address: ask.Address, use: use},
-		}); err != nil {
+		}); errors.Is(err, ErrHarnessApprovalRefused) {
+			refused = err
+		} else if err != nil {
 			return err
 		}
 	}

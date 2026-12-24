@@ -262,14 +262,15 @@ func testInstallSameTree(t *testing.T, what string, want map[string]string, got 
 	}
 }
 
-// Nothing under state holds the person's settings or a half-written file, and no record is left.
+// Nothing under state holds the person's settings or a half-written file, and no record is left. A kill beside a record's
+// own first or last step may leave their folder, empty.
 func testInstallStateClean(t *testing.T, what string, state string) {
 	t.Helper()
 	for path, entry := range testInstallTree(t, state) {
 		if strings.Contains(entry, testInstallStopSecret) {
 			t.Errorf("%s: the person's settings are still in %s", what, path)
 		}
-		if strings.Contains(path, harnessInstallStageInfix) || strings.HasPrefix(path, filepath.Join(harnessSealDirectoryName, harnessInstallRecordDirectoryName)) {
+		if strings.Contains(path, harnessInstallStageInfix) || strings.HasPrefix(path, filepath.Join(harnessSealDirectoryName, harnessInstallRecordDirectoryName)+string(filepath.Separator)) {
 			t.Errorf("%s: %s is left", what, path)
 		}
 	}

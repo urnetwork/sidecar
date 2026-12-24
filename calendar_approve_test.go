@@ -116,14 +116,14 @@ func TestCalendarApproveTargetChanged(t *testing.T) {
 	if reasons := item.Render.Page().Reasons; len(reasons) != 1 || reasons[0].Id != ApprovalNoteCalendarLinkChanged || item.Calendar.Reason != reasons[0] {
 		t.Errorf("the page's reasons: %v", approvalNoteTexts(reasons))
 	}
-	err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil)
+	err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
 	if !errors.Is(err, ErrApprovalCalendarLinkChanged) || !errors.Is(err, ErrApprovalUnshown) {
 		t.Fatalf("an approval after the change: %v", err)
 	}
 	if world.decisionCount() != 0 {
 		t.Fatalf("%d decisions filed", world.decisionCount())
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatalf("a deny: %v", err)
 	}
 	if world.lastDecision().Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY) {
@@ -144,13 +144,12 @@ func TestCalendarApproveLinkGone(t *testing.T) {
 	if item.Calendar.Changed != calendarApproveLinkGone || item.Calendar.Reason.Id != ApprovalNoteCalendarLinkGone || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("the item: %+v, %v", item.Calendar, item.Decisions)
 	}
-	approve := &SidecarRequestDecision{Decision: SidecarDecisionApprove}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), approve, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalCalendarLinkChanged) {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalCalendarLinkChanged) {
 		t.Errorf("an approval of a removed link: %v", err)
 	}
 	// a device whose leg reads no links
 	blind := world.approver.WithCalendarTargets(nil)
-	if err := blind.Decide(t.Context(), request.ApprovalId(), approve, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalCalendarLinkChanged) {
+	if err := blind.Decide(t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalCalendarLinkChanged) {
 		t.Errorf("an approval on a device with no links: %v", err)
 	}
 	// another member's device reads none of this member's links
@@ -159,7 +158,7 @@ func TestCalendarApproveLinkGone(t *testing.T) {
 	strangers := world.approver.WithCalendarTargets(newCalendarApprovalLinks(stranger.store))
 	live := world.save("work", "work")
 	waiting := world.put(world.requesterId, testCalendarApproveAction(t, live, testCalendarApproveAddition("Review", 9, "")), "")
-	if err := strangers.Decide(t.Context(), waiting.ApprovalId(), approve, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalCalendarLinkChanged) {
+	if err := strangers.Decide(t.Context(), waiting.ApprovalId(), testShownApproval(waiting), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalCalendarLinkChanged) {
 		t.Errorf("an approval on another member's device: %v", err)
 	}
 	if world.decisionCount() != 0 {
@@ -179,7 +178,7 @@ func TestCalendarApproveSelectedIndexes(t *testing.T) {
 	if len(item.Calendar.Events) != 3 || !slices.Equal(item.Calendar.Selected(), []uint32{0, 1, 2}) {
 		t.Fatalf("the cards: %+v", item.Calendar.Events)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove,
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex(),
 		Selected: []uint32{2, 0, 2}}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -191,19 +190,19 @@ func TestCalendarApproveSelectedIndexes(t *testing.T) {
 	if err := CheckApprovalDecisionSelection(decision, request.Action); err != nil {
 		t.Errorf("the spend check: %v", err)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if every := world.lastDecision(); !slices.Equal(every.Decision.GetSelected(), []uint32{0, 1, 2}) {
 		t.Errorf("an approval as shown selects %v", every.Decision.GetSelected())
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if denial := world.lastDecision(); denial.Decision.GetVersion() != approvalDecisionVersion1 || len(denial.Decision.GetSelected()) != 0 {
 		t.Errorf("the deny: %+v", denial.Decision)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove,
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex(),
 		Selected: []uint32{3}}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalSelected) {
 		t.Errorf("an index past the batch: %v", err)
 	}
@@ -220,12 +219,13 @@ func TestCalendarApproveNoneRefused(t *testing.T) {
 		"a deny's":       {Decision: SidecarDecisionDeny, Selected: []uint32{0}},
 		"another kind's": nil,
 	} {
-		approvalId := request.ApprovalId()
+		decided := request
 		if decision == nil {
-			approvalId = world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "").ApprovalId()
+			decided = world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
 			decision = &SidecarRequestDecision{Decision: SidecarDecisionApprove, Selected: []uint32{0}}
 		}
-		if err := world.approver.Decide(t.Context(), approvalId, decision, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalSelected) {
+		decision.RequestSha256 = decided.Sha256Hex()
+		if err := world.approver.Decide(t.Context(), decided.ApprovalId(), decision, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalSelected) {
 			t.Errorf("%s selection: %v", name, err)
 		}
 	}
@@ -525,7 +525,7 @@ func TestCalendarApproveDescriptionWhole(t *testing.T) {
 	if section == nil || strings.Join(section.Lines, "\n") != description {
 		t.Fatalf("the description's section: %+v", section)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Errorf("an approval of a description shown whole: %v", err)
 	}
 	// a description longer than this device shows whole takes no approval
@@ -580,7 +580,7 @@ func TestCalendarApproveOnAppHost(t *testing.T) {
 		!slices.Equal(items[0].Decisions, []string{SidecarDecisionApprove, SidecarDecisionDeny}) {
 		t.Fatalf("the app's item: %+v", items)
 	}
-	if err := app.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Selected: []uint32{0}},
+	if err := app.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex(), Selected: []uint32{0}},
 		SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}

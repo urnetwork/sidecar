@@ -84,8 +84,10 @@ type GitHostSetupView struct {
 	// Whether this device can use a key and change what stands here. ur.io's page can't, nor a device that only reads.
 	CanChange bool `json:"can_change"`
 	// The name on the person's commits, nil until they set it, and then what a page fills in for them to change or save.
-	Person       *GitPerson               `json:"person,omitempty"`
-	Suggested    *GitPerson               `json:"suggested,omitempty"`
+	Person    *GitPerson `json:"person,omitempty"`
+	Suggested *GitPerson `json:"suggested,omitempty"`
+	// Whether an agent's commit on this device was refused because they set none, so the app asks for it now.
+	PersonWanted bool                     `json:"person_wanted,omitempty"`
 	Keys         []*GitHostKeyView        `json:"keys"`
 	Hosts        []*GitHostView           `json:"hosts"`
 	Repositories []*GitHostRepositoryView `json:"repositories"`
@@ -243,6 +245,7 @@ func (self *GitHostSetup) View(ctx context.Context) (*GitHostSetupView, error) {
 	if _, err := self.member(gitHostActChange); err == nil {
 		view.CanChange = true
 		if view.Person == nil {
+			view.PersonWanted = self.wantsPerson()
 			if suggested := self.suggest(ctx); suggested != nil && suggested.check(self.settings) == nil {
 				view.Suggested = suggested
 			}
@@ -368,7 +371,8 @@ func (self *GitHostSetup) RemoveNamedHost(ctx context.Context, confirmed bool, t
 
 // Puts a repository on the person's list by the address they typed, or gives one that is there another key. A zero
 // keyId keeps its key, else takes the one its host's other repositories use, else the only one. A host nobody confirmed
-// is refused, so nothing stands on the list that couldn't be opened.
+// is refused, so nothing stands on the list that couldn't be opened. It is the person's own act, no answer to a request:
+// what waits on this device for the same repository is withdrawn, and goes on by the list.
 func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text string, keyId Id) error {
 	if !confirmed {
 		return ErrGitHostUnconfirmed
@@ -393,5 +397,11 @@ func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text
 			return err
 		}
 	}
-	return self.SetRepository(ctx, confirmed, address, keyId, held != nil && held.CloudComputers)
+	if err := self.SetRepository(ctx, confirmed, address, keyId, held != nil && held.CloudComputers); err != nil {
+		return err
+	}
+	if self.added != nil {
+		self.added(ctx, address.Name())
+	}
+	return nil
 }

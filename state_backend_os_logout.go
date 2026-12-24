@@ -25,6 +25,13 @@ func (self *osStoreBackend) removeLogoutNetworkDirectoryWithSync(networkId Id, s
 	if networkId == (Id{}) {
 		return ErrSidecarStoreName
 	}
+	return self.removeUnderTreeWithSync(networkTreeName, nil, networkId.String(), sync)
+}
+
+// Removes from <state>/<treeName>/ the entry named name, and each other whose name matches says, through handles
+// pinned to both directories, then syncs the pinned tree, refusing if either name came to point at another directory
+// meanwhile. nil matches none.
+func (self *osStoreBackend) removeUnderTreeWithSync(treeName string, matches func(entry string) bool, name string, sync func(*os.File) error) error {
 	osStoreDirectoryNamespace.stateLock.Lock()
 	defer osStoreDirectoryNamespace.stateLock.Unlock()
 
@@ -37,7 +44,7 @@ func (self *osStoreBackend) removeLogoutNetworkDirectoryWithSync(networkId Id, s
 	if err != nil {
 		return storeFault(err)
 	}
-	networkParentInfo, err := root.Lstat(networkTreeName)
+	networkParentInfo, err := root.Lstat(treeName)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return storeFault(err)
 	}
@@ -48,7 +55,7 @@ func (self *osStoreBackend) removeLogoutNetworkDirectoryWithSync(networkId Id, s
 		if !networkParentInfo.IsDir() {
 			return ErrSidecarStoreFailed
 		}
-		parent, err = root.OpenRoot(networkTreeName)
+		parent, err = root.OpenRoot(treeName)
 		if err != nil {
 			return storeFault(err)
 		}
@@ -67,26 +74,40 @@ func (self *osStoreBackend) removeLogoutNetworkDirectoryWithSync(networkId Id, s
 	if !os.SameFile(parentInfo, openedInfo) {
 		return ErrSidecarStoreFailed
 	}
-	if err := checkLogoutDirectoryNames(root, rootInfo, networkParentInfo); err != nil {
+	if err := checkLogoutDirectoryNames(root, rootInfo, treeName, networkParentInfo); err != nil {
 		return err
 	}
 
 	if networkParentInfo != nil {
-		err := parent.RemoveAll(networkId.String())
-		// Even a failed recursive removal may have removed a directory with a cached sync proof.
-		osStoreDirectoryNamespace.generation++
-		if err != nil {
-			return storeFault(err)
+		names := []string{name}
+		if matches != nil {
+			entries, err := directory.ReadDir(-1)
+			if err != nil {
+				return storeFault(err)
+			}
+			for _, entry := range entries {
+				if entry.Name() != name && matches(entry.Name()) {
+					names = append(names, entry.Name())
+				}
+			}
+		}
+		for _, name := range names {
+			err := parent.RemoveAll(name)
+			// Even a failed recursive removal may have removed a directory with a cached sync proof.
+			osStoreDirectoryNamespace.generation++
+			if err != nil {
+				return storeFault(err)
+			}
 		}
 	}
 	if err := sync(directory); err != nil {
 		return storeFault(err)
 	}
-	return checkLogoutDirectoryNames(root, rootInfo, networkParentInfo)
+	return checkLogoutDirectoryNames(root, rootInfo, treeName, networkParentInfo)
 }
 
-// The names must still identify the pinned directories. If net was absent, it must stay absent.
-func checkLogoutDirectoryNames(root *os.Root, rootInfo fs.FileInfo, networkParentInfo fs.FileInfo) error {
+// The names must still identify the pinned directories. If the tree was absent, it must stay absent.
+func checkLogoutDirectoryNames(root *os.Root, rootInfo fs.FileInfo, treeName string, networkParentInfo fs.FileInfo) error {
 	currentRoot, err := os.Stat(root.Name())
 	if err != nil {
 		return storeFault(err)
@@ -94,7 +115,7 @@ func checkLogoutDirectoryNames(root *os.Root, rootInfo fs.FileInfo, networkParen
 	if !os.SameFile(rootInfo, currentRoot) {
 		return ErrSidecarStoreFailed
 	}
-	currentParent, err := root.Lstat(networkTreeName)
+	currentParent, err := root.Lstat(treeName)
 	if networkParentInfo == nil && errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
