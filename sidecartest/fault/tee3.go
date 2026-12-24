@@ -8,6 +8,7 @@
 package fault
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -80,6 +81,42 @@ func tee3Card(world *fs145World, name string, want string) error {
 	return nil
 }
 
+// What the member's record says of name's enclave: that it runs in her cloud with the evidence her device verified, once
+// however often the wizard went on with it, and once she stops it that she did.
+func tee3Recorded(world *fs145World, name string) *Step {
+	return fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
+		stackId, err := world.stack(name)
+		if err != nil {
+			return err
+		}
+		stack := world.world.Stacks().Record(stackId)
+		// events are 11.12's, 2 for running and 3 for a stop
+		require := func(when string, events ...uint32) error {
+			entries := world.world.EnclaveEntries()
+			held := len(entries) == len(events)
+			for index := 0; held && index < len(events); index += 1 {
+				entry := entries[index]
+				held = entry.GetEvent() == events[index] && bytes.Equal(entry.GetEnclaveId(), stack.EnclaveId.Bytes()) &&
+					bytes.Equal(entry.GetSidecarId(), stack.SidecarId.Bytes()) && entry.GetProvider() == stack.Cloud
+			}
+			if !held {
+				return fmt.Errorf("her record says of %s, %s: %v", name, when, entries)
+			}
+			return nil
+		}
+		if err := require("which runs", 2); err != nil {
+			return err
+		}
+		if label := world.world.EnclaveEntries()[0].GetAttestation().GetLabel(); label != string(sidecar.ComputeLabelA1) {
+			return fmt.Errorf("her record says %s runs at %q", name, label)
+		}
+		if err := world.world.Call(sidecar.DaemonMethodCloudStop, &sidecar.DaemonCloudStackParams{StackId: stackId}, nil); err != nil {
+			return err
+		}
+		return require("which she stopped", 2, 3)
+	})
+}
+
 // Her create of name on a VM that gives no evidence is refused, its card names nobody, and she deletes what is left.
 func tee3Unverified(world *fs145World, name string) *Step {
 	return fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
@@ -124,6 +161,7 @@ func Tee3OwnCloudHolder(net *Net, restartAt int) *Schedule {
 		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindAgentsEnclave, "agents"),
 		restart(1),
 		fsCloudDo("person", world.fsCloudWorld, func(context.Context) error { return tee3Card(world, "agents", tee3Custodian) }),
+		tee3Recorded(world, "agents"),
 		fs145Teardown(world),
 	}, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
 }

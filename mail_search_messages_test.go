@@ -384,3 +384,99 @@ func TestMailRemoteForgetsAKeptMessageTheReceiverErased(t *testing.T) {
 		t.Fatalf("E's search with R away finds %+v: %v", page, err)
 	}
 }
+
+// A receiver of an earlier build cannot say which kept messages still stand, so a paired device keeps none across a
+// change there: with the receiver away, one opened before the change is told as on the receiver, offline, not as gone,
+// and it is kept again once the person opens it with the receiver back.
+func TestMailRemoteKeepsAMessageAgainAfterAnEarlierReceiversChange(t *testing.T) {
+	ctx := context.Background()
+	pair := newMailRemoteTestPair(t)
+	device := pair.paired.client
+	binding, _, err := device.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, current := binding.Remote.(*mailRemoteTestBinding).caller, pair.handler
+	caller.handler = http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, MailRemoteCallKept) {
+			writeMailRemoteError(w, http.StatusNotFound, mailRemoteCodeInvalid)
+			return
+		}
+		current.ServeHTTP(w, request)
+	})
+	ref := MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}
+	open := func() error {
+		_, err := device.ReadMessage(ctx, ref)
+		return err
+	}
+	ask := func() {
+		t.Helper()
+		if _, ok := device.pollRemoteChanges(ctx); !ok {
+			t.Fatal("the poll answered nothing")
+		}
+	}
+	ask()
+	for range 2 {
+		if err := open(); err != nil {
+			t.Fatal(err)
+		}
+		ask()
+		pair.link.set(false, true)
+		if err := open(); err != nil {
+			t.Fatalf("a kept message with the receiver away and nothing changed: %v", err)
+		}
+		pair.link.set(true, true)
+		pair.receiver.client.noteRemoteServed()
+		ask()
+		pair.link.set(false, true)
+		if _, offline := EvsHolderOfflineOf(open()); !offline {
+			t.Fatalf("a message opened before the change, with the receiver away: %v", open())
+		}
+		pair.link.set(true, true)
+	}
+}
+
+// Kept messages the receiver cannot look up now hold up no others: an erased one goes at the next ask though those asked
+// before it failed.
+func TestMailRemoteForgetsPastAMessageTheReceiverCannotRead(t *testing.T) {
+	ctx := context.Background()
+	pair := newMailRemoteTestPair(t)
+	erase := testMailRemoteErase(t, pair)
+	device := pair.paired.client
+	settings := *DefaultMailRemoteSettings()
+	settings.KeptCheckMessageCount = 1
+	device.settings.Remote = &settings
+	cache := device.remoteCache()
+	// of a month before the erased one's, so it is asked first
+	unread := MailMessageRef{Month: MailYearMonthOf(1), Id: NewId()}
+	kept, err := cache.Put(MailRemoteCallRead, []byte("another"), mailRemoteKept{message: unread.String()}, testMailRemoteReply(`{}`, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.Close()
+	if _, err := device.ReadMessage(ctx, MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}); err != nil {
+		t.Fatal(err)
+	}
+	binding, _, err := device.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, current := binding.Remote.(*mailRemoteTestBinding).caller, pair.handler
+	asked := 0
+	caller.handler = http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, MailRemoteCallKept) {
+			if asked += 1; asked == 1 {
+				writeMailRemoteError(w, http.StatusInternalServerError, mailRemoteCodeFailed)
+				return
+			}
+		}
+		current.ServeHTTP(w, request)
+	})
+	erase()
+	if _, ok := device.pollRemoteChanges(ctx); !ok {
+		t.Fatal("the poll answered nothing")
+	}
+	if count, _ := cache.Usage(); count != 1 || asked != 2 {
+		t.Fatalf("E keeps %d replies after %d questions, want the one R could not look up", count, asked)
+	}
+}
