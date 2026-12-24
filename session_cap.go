@@ -376,6 +376,19 @@ func (self *SessionCaps) read() bool {
 	return self.active(state) && (state == nil || !state.StatusUnavailable)
 }
 
+// Whether history waits for a check: none has read the store in use, or none has run here and bodies wait that an
+// earlier process held back.
+func (self *SessionCaps) awaited() bool {
+	if !self.read() {
+		return true
+	}
+	if self.State() != nil {
+		return false
+	}
+	held, err := self.record.writer.holdsBodies()
+	return err == nil && held
+}
+
 // The last check's state, nil before the first.
 func (self *SessionCaps) State() *SessionCapState {
 	self.stateLock.Lock()

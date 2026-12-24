@@ -69,34 +69,6 @@ func TestSessionBodiesHeldByAPushInFlightLeaveOnceThereIsRoom(t *testing.T) {
 	session.requireBodiesOut(2, 1, 2)
 }
 
-// The person shuts the tab before any check found room. The next tab, here on a store with no hold, sends the words with
-// nothing new said and no check run.
-func TestSessionBodiesHeldByAClosedTabLeaveAtTheNextOne(t *testing.T) {
-	session := newTestSessionWriter(t)
-	held := true
-	session.writer.holdBodies = func(Id) bool { return held }
-	session.append(RecordKindSessionEntry, testSessionLayoutNode("asked"))
-	session.append(RecordKindSessionEntry, testSessionLayoutNode("said"))
-	if pushes := session.flushed(); pushes != 1 {
-		t.Fatalf("%d pushes of the headers", pushes)
-	}
-
-	// a tab that opens while the hold still stands keeps them, and says how many
-	session.writer = newRecordWriter(session.args)
-	session.writer.holdBodies = func(Id) bool { return held }
-	if pushes := session.flushed(); pushes != 1 {
-		t.Fatalf("a held body left: %d pushes", pushes)
-	}
-	if count, err := session.writer.unsentBodyCount(); err != nil || count != 2 {
-		t.Fatalf("%d bodies read unsent in the next tab: %v", count, err)
-	}
-
-	held = false
-	session.writer = newRecordWriter(session.args)
-	session.flushed()
-	session.requireBodiesOut(2, 1, 2)
-}
-
 // The headers' push commits and its answer is lost, and the tab goes. The next one sends the same push again, learns
 // that it committed, and then sends the bodies, which only the journal held in between.
 func TestSessionBodiesHeldByAPushWithNoAnswerLeaveAtTheNextTab(t *testing.T) {
@@ -212,16 +184,25 @@ type testSessionHold struct {
 	selection uint64
 	status    *SessionStoreStatus
 	statusErr error
+	// a hosted store's limit, -1 for none, and what the network holds of it
+	limit  int64
+	stored int64
 }
 
 func newTestSessionHold(t *testing.T) *testSessionHold {
 	t.Helper()
-	world := newTestRecordBodyWorld()
-	self := &testSessionHold{record: world.record(t, testRecordStore(t)), streams: world.streams, settings: DefaultSessionSettings(),
+	return newTestSessionHoldOn(t, newTestRecordBodyWorld(), testRecordStore(t))
+}
+
+// One start on store, which keeps what an earlier one left there.
+func newTestSessionHoldOn(t *testing.T, world *testRecordBodyWorld, store SidecarStore) *testSessionHold {
+	t.Helper()
+	self := &testSessionHold{record: world.record(t, store), streams: world.streams, settings: DefaultSessionSettings(),
 		clock: &testSessionTickClock{testRecordStillClock: testRecordStillClock{now: time.UnixMilli(1762387200000)}},
-		mode:  StorageModeNetwork, selection: 1}
+		mode:  StorageModeNetwork, selection: 1, limit: -1}
 	caps, err := NewSessionCaps(&SessionCapsArgs{Record: self.record, Settings: self.settings, Clock: self.clock, Sources: &SessionCapSources{
-		StorageLimit: func(context.Context) (int64, error) { return -1, nil },
+		StorageLimit:  func(context.Context) (int64, error) { return self.limit, nil },
+		NetworkStored: func(context.Context) (int64, bool, error) { return self.stored, true, nil },
 		StoreStatus: func(context.Context) (*SessionStoreStatus, error) {
 			if self.mode == StorageModeHosted {
 				return nil, nil
@@ -309,6 +290,48 @@ func TestSessionHoldIsCheckedSoonAgainUntilTheStoreIsRead(t *testing.T) {
 		}
 	}
 	hold.clock.next(t, "in a long outage", hold.settings.CapCheckInterval)
+}
+
+// The person shuts the tab before any check found room, and the store moves meanwhile. The next tab, on a hosted store
+// whose own first check is CapCheckInterval away, checks soon since it finds her words, and they leave with nothing new
+// said; or, past the hosted store's cap, they go on waiting, and the page can say how many.
+func TestSessionBodiesHeldByAClosedTabLeaveAtTheNextOne(t *testing.T) {
+	world, store := newTestRecordBodyWorld(), testRecordStore(t)
+	closed := newTestSessionHoldOn(t, world, store)
+	closed.statusErr = errors.New("the holder starts")
+	closed.arm()
+	if left := closed.say(t, "asked"); left != 0 {
+		t.Fatalf("%d bodies left for a store nobody has read", left)
+	}
+
+	full := newTestSessionHoldOn(t, world, store)
+	full.mode, full.limit, full.stored = StorageModeHosted, 1000, 1000
+	full.arm()
+	full.clock.next(t, "in a tab that finds words held back", full.settings.HolderCheckDelay).fire()
+	if left := full.left(t); left != 0 {
+		t.Fatalf("%d bodies left past the cap", left)
+	}
+	if count, err := full.record.UnsentBodyCount(); err != nil || count != 1 {
+		t.Fatalf("%d bodies read unsent past the cap: %v", count, err)
+	}
+	full.clock.next(t, "past the cap", full.settings.CapCheckInterval)
+
+	next := newTestSessionHoldOn(t, world, store)
+	next.mode = StorageModeHosted
+	next.arm()
+	next.clock.next(t, "in the next tab", next.settings.HolderCheckDelay).fire()
+	if left := next.left(t); left != 1 {
+		t.Fatalf("%d bodies left after the next tab's check", left)
+	}
+	if count, err := next.record.UnsentBodyCount(); err != nil || count != 0 {
+		t.Fatalf("%d bodies read unsent once they are out: %v", count, err)
+	}
+
+	// with nothing held back a hosted store's first check waits as before
+	idle := newTestSessionHoldOn(t, world, store)
+	idle.mode = StorageModeHosted
+	idle.arm()
+	idle.clock.next(t, "in a tab that finds nothing", idle.settings.CapCheckInterval)
 }
 
 // A tab opened before the move goes on after it. What the last check read is of the store that left, so what is said now

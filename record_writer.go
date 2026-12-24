@@ -1771,10 +1771,6 @@ func (self *recordWriter) load() error {
 	if err := self.removeUnheldBodyFiles(); err != nil {
 		self.log.Warningf("[record]kept a leftover held body's file: %s", err)
 	}
-	heldLogIds, err := self.heldBodyLogIds()
-	if err != nil {
-		return err
-	}
 	logIds, err := self.chain.PendingLogIds()
 	if err != nil {
 		return err
@@ -1866,11 +1862,6 @@ func (self *recordWriter) load() error {
 				// a plan naming a seq no longer journaled, or a held body no longer held, committed before the kill
 				committedPlans = append(committedPlans, plan)
 			}
-		}
-		for _, logId := range heldLogIds {
-			// what an earlier process held back leaves with the first plan the hold lets it into: on a hosted store no
-			// check runs for CapCheckInterval, longer than a person keeps a tab open
-			self.queueWithLock(logId).bodiesReleased = true
 		}
 		self.captureMark = mark
 	}()

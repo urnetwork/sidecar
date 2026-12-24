@@ -9061,11 +9061,10 @@ caps      two: 90% of the store's size, and each member's share of it, the `comp
           part's hash and size are those of the text sent, while an output kept so leaves the call a gap; bodies
           wait the same way while no check has read the store in use, as in the second after a start or a change
           of store, or while its holder has not answered: the check comes one second after either and then
-          twice as long after each that read nothing, up to five minutes, and what an earlier start or tab held
-          back leaves with the first push the hold lets it into; until then a page's storage line counts it as
-          waiting; a run made
-          past a cap continues only on its own device until then; the person is told, with the warning's
-          offer. Mail, repos and the record's other kinds
+          twice as long after each that read nothing, up to five minutes; a start that finds bodies an earlier
+          one held back, as a closed tab does, checks as soon, on a hosted store too; until they are out a
+          page's storage line counts them as waiting; a run made past a cap continues only on its own device
+          until then; the person is told, with the warning's offer. Mail, repos and the record's other kinds
           keep writing where DESIGN §20.7 would refuse every payload at the limit, or on Community the
           holder's cap, or a full disk, would (Q-CTXH-13). So past a cap
           the newest history waits while the oldest stays whole, until the person frees room or, on Pro and

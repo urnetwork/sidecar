@@ -41,7 +41,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1433,27 +1432,10 @@ func (self *recordPushPlan) holdsBodies() bool {
 	return slices.ContainsFunc(self.Entries, func(entry *recordPlanEntry) bool { return entry.BodyHeld })
 }
 
-// The logs whose bodies this device holds back, by the names of their documents alone.
-func (self *recordWriter) heldBodyLogIds() ([]Id, error) {
+// Whether this device holds back any body, by the names of their documents alone.
+func (self *recordWriter) holdsBodies() (bool, error) {
 	documents, err := self.store.List(recordHeldBodyDirectory + "/")
-	if err != nil {
-		return nil, err
-	}
-	logIds := []Id{}
-	for _, document := range documents {
-		parts := strings.Split(document.Name, "/")
-		if len(parts) != 3 {
-			return nil, fmt.Errorf("%w: a held body named %q", ErrRecordChainCorrupt, document.Name)
-		}
-		logIdBytes, err := hex.DecodeString(parts[1])
-		if err != nil || len(logIdBytes) != len(Id{}) {
-			return nil, fmt.Errorf("%w: a held body named %q", ErrRecordChainCorrupt, document.Name)
-		}
-		if logId := Id(logIdBytes); !slices.Contains(logIds, logId) {
-			logIds = append(logIds, logId)
-		}
-	}
-	return logIds, nil
+	return 0 < len(documents), err
 }
 
 // How many bodies kept apart from their headers, a chat's words among them, this device has not sent: held back, in a

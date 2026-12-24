@@ -39,7 +39,7 @@ type sidecarSession struct {
 	stopTick func() bool
 	// a tick runs now, which arms the next one itself
 	ticking bool
-	// the checks in a row that left history with no reading of the store in use
+	// the checks in a row that history still waited for once they ended
 	unreadCount int
 	// ends the store's listener; nil before the first build
 	removeStore func()
@@ -59,6 +59,12 @@ func init() {
 			return 0
 		}
 		return storage.caps.recordHistoryRoom(logId)
+	}
+	recordSidecarBodiesHeld = func(sidecar *Sidecar) {
+		// built, the component arms its first check
+		if _, err := sidecar.SessionStorage(); err != nil {
+			sidecar.log.Warningf("[session]what an earlier start held back waits for the next chat: %s", err)
+		}
 	}
 	registerComputeComponent(sessionComponentName, func(sidecar *Sidecar) (*sidecarSession, error) {
 		return &sidecarSession{sidecar: sidecar}, nil
@@ -218,16 +224,17 @@ func (self *sidecarSession) buildWithLock() error {
 // The storage limit's key in QuotaLimits (§20.4's storage).
 const sessionStorageLimitKey = "storage"
 
-// The next check of the caps: at CapCheckInterval, but shortly while no check has read the store in use, whose history
-// waits until one does: HolderCheckDelay after startup and after a change of store, then twice as long after each check
-// that did not read it. A person may keep a tab open for less than one CapCheckInterval.
+// The next check of the caps: at CapCheckInterval, but shortly while history waits for one: no check has read the store
+// in use, or none has run since this start and an earlier one held bodies back. That is HolderCheckDelay after startup
+// and after a change of store, then twice as long after each check that ends none of it. A person may keep a tab open
+// for less than one CapCheckInterval.
 func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettings) {
 	if self.closed || settings.CapCheckInterval <= 0 {
 		return
 	}
 	delay := settings.CapCheckInterval
 	// A nonpositive delay may invoke the callback inline, while this lock is held.
-	if settings.HolderCheckDelay > 0 && !self.caps.read() {
+	if settings.HolderCheckDelay > 0 && self.caps.awaited() {
 		early := settings.HolderCheckDelay
 		for range self.unreadCount {
 			if delay <= early {
@@ -250,10 +257,10 @@ func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettin
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.ticking = false
-		if self.caps.read() {
-			self.unreadCount = 0
-		} else {
+		if self.caps.awaited() {
 			self.unreadCount += 1
+		} else {
+			self.unreadCount = 0
 		}
 		self.armTickWithLock(clock, settings)
 	})
