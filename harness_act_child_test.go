@@ -6,8 +6,10 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,24 +120,190 @@ func TestHarnessRestartAsksAboutEachActOfAChild(t *testing.T) {
 	world.wantAsked(testActNoResult, true)
 }
 
-// The session went on here with a child's act open, and this app started again since. The request names the device that had the child.
-func TestHarnessChildOfAnotherDeviceIsNamedWithItsDevice(t *testing.T) {
-	world := newTestActWorld(t)
-	childRunId, deviceId := NewId(), world.approval.spend.phone
-	sha256 := world.approval.mailAction(testActTo).PayloadSha256()
+// The session went on here with a child that deviceId had, whose record leaves one act open, the mail to testActTo. This app started again
+// since.
+func (self *testActWorld) childOf(deviceId Id) (childRunId Id) {
+	self.t.Helper()
+	childRunId = NewId()
+	sha256 := self.approval.mailAction(testActTo).PayloadSha256()
 	mark := &harnessActMark{Run: childRunId, Agent: childRunId, Act: NewId(), State: harnessActBegun, Kind: uint32(SidecarActionMail), Sha256: sha256[:]}
 	data, err := json.Marshal(mark)
 	if err != nil {
-		t.Fatal(err)
+		self.t.Fatal(err)
 	}
-	if err := world.journal.Journal(t.Context(), &HarnessJournalNode{RunId: childRunId, AgentId: childRunId,
+	if err := self.journal.Journal(self.t.Context(), &HarnessJournalNode{RunId: childRunId, AgentId: childRunId,
 		Entry: NewHarnessPiCustomEntry(NewHarnessPiEntryId(), "", time.UnixMilli(1000), harnessActEntry, data)}); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := self.keeper.(*harnessAgent).carryActs(self.t.Context(), []*harnessOpenAct{{id: childRunId, isChild: true, deviceId: deviceId, evidence: testActNoResult}}); err != nil {
+		self.t.Fatal(err)
+	}
+	self.restart()
+	return childRunId
+}
+
+// The person lets the mail of the newest request go, which must tell of evidence on deviceId.
+func (self *testActWorld) wantAnswered(deviceId Id, evidence protocol.ApprovalEarlierEvidence, isSame bool) {
+	self.t.Helper()
+	requests, sent := self.requests(), self.sent()
+	if len(requests) == 0 || self.approval.status(requests[len(requests)-1].ApprovalId()) != ApprovalStatusPending {
+		self.t.Fatalf("no request waits for the person, of %d", len(requests))
+	}
+	request := requests[len(requests)-1]
+	if earlier := approvalEarlierActOf(request.Request); earlier == nil || earlier.SidecarId != deviceId || earlier.Evidence != evidence || earlier.Same != isSame {
+		self.t.Fatalf("the person is told %+v, want evidence %s of the other device, the same act %t", earlier, evidence, isSame)
+	}
+	self.script(harnessTextCall("It went out."))
+	self.approve(request)
+	evsTestAwait(self.t, "the approved mail goes out", func() bool { return self.sent() == sent+1 })
+	self.idle()
+}
+
+// The session went on here, and a child of its agent works on, on the other device. Each act in the child's record is asked about by itself.
+// Beyond those no standing grant counts, however often the person answers, until that device gives the child's session up or the person
+// wants no more questions.
+func TestHarnessChildThatWorksOnElsewhereIsAskedAbout(t *testing.T) {
+	for _, isStopped := range []bool{false, true} {
+		func() {
+			t.Log("the person wants no more questions", isStopped)
+			world := newTestActWorld(t)
+			deviceId := world.approval.spend.phone
+			childRunId := world.childOf(deviceId)
+			setAway := func(isAway bool) {
+				world.keeper.(*harnessAgent).harness.available = func(ctx context.Context, runId Id, writerId Id) (bool, bool, error) {
+					return !isAway, isAway && runId == childRunId && writerId == deviceId, nil
+				}
+			}
+			setAway(true)
+			world.ask(testActTo)
+			world.wantSent(0, "nobody has decided about the act in the child's record")
+			world.wantAnswered(deviceId, testActNoResult, true)
+			for sent, recipient := range []string{"bob@example.test", "carol@example.test"} {
+				world.ask(recipient)
+				world.wantSent(sent+1, "nobody has decided about what the child does since")
+				world.wantAnswered(deviceId, testActAway, false)
+			}
+
+			if isStopped {
+				if err := world.keeper.(*harnessAgent).harness.StopAskingAwayActs(t.Context(), world.keeper.Id()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				setAway(false)
+			}
+			world.ask("dan@example.test")
+			world.wantSent(4, "nothing is open any more")
+			world.restart()
+			setAway(isStopped)
+			world.ask("erin@example.test")
+			world.wantSent(5, "nothing is open after a restart")
+			if count := len(world.requests()); count != 3 {
+				t.Fatalf("%d requests in all, want 3", count)
+			}
+		}()
+	}
+}
+
+// Reads the runs of the reader below it, unless it is told to fail.
+type testActReader struct {
+	HarnessRunReader
+
+	stateLock sync.Mutex
+	err       error
+}
+
+func (self *testActReader) setErr(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.err = err
+}
+
+func (self *testActReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.err
+	}()
+	if err != nil {
+		return nil, err
+	}
+	return self.HarnessRunReader.Nodes(ctx, runId)
+}
+
+// The record of a child can't be read for a moment. What the person answers meanwhile settles nothing that it says later.
+func TestHarnessChildWhoseRecordCantBeReadNowIsAskedLater(t *testing.T) {
+	world := newTestActWorld(t)
+	child := world.launch("helper")
+	world.dieAfterAct()
+	world.askOf(child, testActTo)
+	if err := world.registry.Remove(child.Run().Id()); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.keeper.(*harnessAgent).carryActs(t.Context(), []*harnessOpenAct{{id: childRunId, isChild: true, deviceId: deviceId, evidence: testActNoResult}}); err != nil {
-		t.Fatal(err)
-	}
+	world.clock.Advance(1)
 	world.restart()
+	harness := world.keeper.(*harnessAgent).harness
+	reader := &testActReader{HarnessRunReader: harness.runReader, err: errors.New("the vault is locked")}
+	harness.runReader = reader
+
+	world.ask("bob@example.test")
+	world.wantSent(1, "nobody has decided")
+	request := world.wantAsked(testActNoResult, false)
+	world.script(harnessTextCall("It went out."))
+	world.approve(request)
+	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 2 })
+	world.idle()
+
+	reader.setErr(nil)
+	world.ask(testActTo)
+	world.wantSent(2, "nobody has decided about the act in the child's record")
+	world.wantAsked(testActNoResult, true)
+}
+
+// An agent was closed and its child works on. Whoever goes on with the session on this device is asked about what the child leaves open from
+// then on, and the child about what they do.
+func TestHarnessChildHereIsAskedByTheAgentThatWentOn(t *testing.T) {
+	for _, childFirst := range []bool{true, false} {
+		func() {
+			t.Log("the child acts first", childFirst)
+			world := newTestActWorld(t)
+			child := world.launch("helper")
+			world.askOf(child, testActTo)
+			world.keeper.Close()
+			world.keeper = world.agent(t, &HarnessAgentSpec{Name: "successor"})
+			if err := world.approval.runs.Create(t.Context(), &RunFile{RunId: world.runId(), Harness: HarnessRunHarnessName}); err != nil {
+				t.Fatal(err)
+			}
+			successor, named := world.keeper.(*harnessAgent), &harnessOpenAct{id: child.Run().Id(), isChild: true, evidence: testActNoResult}
+			if (&SessionContinue{harness: successor.harness}).childActs(t.Context(), named, nil) != nil {
+				t.Fatal("the child is here, and its record was asked in its place")
+			}
+			if err := successor.carryActs(t.Context(), []*harnessOpenAct{named}); err != nil {
+				t.Fatal(err)
+			}
+			world.ask("bob@example.test")
+			world.wantSent(2, "the child has nothing open")
+			world.wantNobodyAsked("the child has nothing open")
+
+			first, second := child, world.keeper
+			if !childFirst {
+				first, second = second, first
+			}
+			world.approval.effect.setAnswer(errors.New("the connection broke"))
+			world.askOf(first, "carol@example.test")
+			world.approval.effect.setAnswer(nil)
+			sent := world.sent()
+			world.askOf(second, "carol@example.test")
+			world.wantSent(sent, "nobody has decided")
+			world.wantAsked(testActUncertain, true)
+		}()
+	}
+}
+
+// The session went on here with a child's act open, and this app started again since. The request names the device that had the child.
+func TestHarnessChildOfAnotherDeviceIsNamedWithItsDevice(t *testing.T) {
+	world := newTestActWorld(t)
+	deviceId := world.approval.spend.phone
+	world.childOf(deviceId)
 	world.ask(testActTo)
 	world.wantSent(0, "nobody has decided")
 	requests := world.requests()

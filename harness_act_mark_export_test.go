@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -48,11 +49,13 @@ func (self *GateForTest) Requests() []*protocol.ApprovalRequest {
 	return requests
 }
 
-// Says that every session is free, and that silentId never gave up the one it wrote, the zero Id for nobody.
-func (self *SessionContinue) SetSilentHolderForTest(silentId Id) {
+// Says that every session is free, and that silentId never gave up the ones it wrote, the zero Id for nobody. Where runIds are given,
+// those alone: it gave up the others.
+func (self *SessionContinue) SetSilentHolderForTest(silentId Id, runIds ...Id) {
 	self.available = func(ctx context.Context, runId Id, writerId Id) (bool, bool, error) {
-		return true, writerId == silentId, nil
+		return true, writerId == silentId && (len(runIds) == 0 || slices.Contains(runIds, runId)), nil
 	}
+	self.harness.available = self.available
 }
 
 // Journals the mark of an act of kind that began, as node key under parentKey.
@@ -68,7 +71,7 @@ func (self *HarnessRecordForTest) ActMark(run *SessionRun, key string, parentKey
 // The hashes of the acts that a run's record leaves open.
 func OpenActHashesForTest(view *SessionRunView) [][]byte {
 	hashes := [][]byte{}
-	for _, act := range sessionTreeOpenActs(view, func(runId Id) (*SessionRunView, error) { return nil, ErrSessionContinueUnheld }) {
+	for _, act := range sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return nil }) {
 		hashes = append(hashes, act.sha256)
 	}
 	return hashes

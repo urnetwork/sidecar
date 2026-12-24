@@ -613,3 +613,15 @@ func TestSessionClaimSidecarPendingAdmission(t *testing.T) {
 	}
 	successor.release()
 }
+
+// Whether the device that wrote a run may do more isn't known while the vault can't be opened, and then it counts as one that may.
+func TestHarnessSessionMayActWhereItCantBeChecked(t *testing.T) {
+	claims := &harnessSessionClaims{open: func() (*sessionClaimVault, error) { return nil, errors.New("the vault is locked") }}
+	available := (&Harness{sessionClaims: claims}).sessionAvailable()
+	if !available.mayAct(t.Context(), NewId(), NewId()) {
+		t.Fatal("the vault is locked, and the other device counts as one that gave the session up")
+	}
+	if available.mayAct(t.Context(), NewId(), Id{}) || (&Harness{}).sessionAvailable().mayAct(t.Context(), NewId(), NewId()) {
+		t.Fatal("a run of this device, and one without claims, count as another device's")
+	}
+}

@@ -1434,11 +1434,16 @@ func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) 
 	return nodes, newHarnessRecordedRun(view, record.writer.sidecarId), nil
 }
 
+// Whether nothing of the run will ever read back.
+func sessionRunErased(view *SessionRunView) bool {
+	return 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() })
+}
+
 // Reads live entries and keeps their original verified archive forms for the
 // next request's hash. A flagged run keeps its flag and its individual entries
 // keep their original payload provenance.
 func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*HarnessJournalNode, error) {
-	if 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() }) {
+	if sessionRunErased(view) {
 		return nil, errHarnessRunErased
 	}
 	nodes := []*HarnessJournalNode{}
