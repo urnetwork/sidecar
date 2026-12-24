@@ -6,7 +6,8 @@
 // The answer comes from the store's own log on its disk, never from the log this device follows: after an upgrade or a
 // move the two are different stores.
 //
-//	own      no other device and no other person stands in that log
+//	own      no other device and no other person stands in that log. An old device that a start over keeps here is no
+//	         other: nobody else has its keys, and a sign-out takes them too
 //	shared   another does, however long it has been offline
 //	unknown  the stores here can't be listed, the store doesn't open, its log doesn't read, or a move's second store
 //	         stands beside it
@@ -207,15 +208,19 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	if err != nil {
 		return nil, err
 	}
-	held := storageLogoutOf(state, acl, identity.SidecarId)
+	ownIds := []Id{}
+	if document := self.sidecar.instance.currentDocument(); document != nil {
+		ownIds = document.retainedDeviceIds(networkId)
+	}
+	held := storageLogoutOf(state, acl, append(ownIds, identity.SidecarId))
 	held.StoreByteCount = status.StoreBytes
 	self.nameLogoutOthers(held.Others)
 	return held, nil
 }
 
-// What a store whose log stands at state holds and who uses it, this device being sidecarId.
-func storageLogoutOf(state *ConfigState, acl *AclState, sidecarId Id) *SidecarLogoutStorage {
-	held := &SidecarLogoutStorage{State: SidecarLogoutStorageOwn, Others: storageLogoutOthers(state, sidecarId)}
+// What a store whose log stands at state holds and who uses it. ownIds are the old devices kept here, and last this one.
+func storageLogoutOf(state *ConfigState, acl *AclState, ownIds []Id) *SidecarLogoutStorage {
+	held := &SidecarLogoutStorage{State: SidecarLogoutStorageOwn, Others: storageLogoutOthers(state, ownIds)}
 	if 0 < len(held.Others) {
 		held.State = SidecarLogoutStorageShared
 	}
@@ -272,16 +277,23 @@ func storageLogoutMoved(acl *AclState, freed map[Id]bool) bool {
 	})
 }
 
-// Every device and person of state but this device, in one order. A person's temporary device is left out: it is run by
-// a device that stands here itself, and ends with its work.
-func storageLogoutOthers(state *ConfigState, sidecarId Id) []SidecarLogoutOther {
-	memberId, _ := configRowMember(state.SidecarRow(sidecarId))
+// Every device and person of state but ownIds' (storageLogoutOf), in one order. A person's temporary device is left out: it
+// is run by a device that stands here itself, and ends with its work.
+func storageLogoutOthers(state *ConfigState, ownIds []Id) []SidecarLogoutOther {
+	memberId := Id{}
 	others := []SidecarLogoutOther{}
-	withDevice := map[Id]bool{memberId: true}
+	withDevice := map[Id]bool{}
+	for _, ownId := range ownIds {
+		// a new device that nobody let in yet has no row
+		if ownMemberId, _ := configRowMember(state.SidecarRow(ownId)); ownMemberId != (Id{}) {
+			memberId = ownMemberId
+			withDevice[ownMemberId] = true
+		}
+	}
 	for _, otherId := range state.SidecarIds() {
 		row := state.SidecarRow(otherId)
 		otherMemberId, untagged := configRowMember(row)
-		if otherId == sidecarId || row.GetRevokedAt() != 0 || untagged && row.GetEphemeral() {
+		if slices.Contains(ownIds, otherId) || row.GetRevokedAt() != 0 || untagged && row.GetEphemeral() {
 			continue
 		}
 		withDevice[otherMemberId] = true

@@ -27,7 +27,7 @@ func (self *testConfigNet) logoutStorage() *SidecarLogoutStorage {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	return storageLogoutOf(state, acl, self.owner.sidecarId)
+	return storageLogoutOf(state, acl, []Id{self.owner.sidecarId})
 }
 
 // Another device counts however long it is away, and another person with no device too, until each is removed; then the
@@ -70,6 +70,35 @@ func TestASignOutCountsEveryDeviceAndPersonInTheStoresLog(t *testing.T) {
 	// a sign-out cut short after that asks again, and still finds nobody else
 	if held := alone.logoutStorage(); held.State != SidecarLogoutStorageOwn {
 		t.Fatalf("after its own sign-out: %+v", held)
+	}
+}
+
+// After a start over the store's log names the old device, which nobody can remove while its keys are only kept here, and
+// not the new one yet. The two are one device: the store is its own, with what goes named, and only a third counts.
+func TestASignOutCountsTheOldDeviceItKeepsAsItself(t *testing.T) {
+	net := newTestConfigNet(t)
+	net.createGeneralRepo("files")
+	newId := testConfigId("replacement")
+	read := func(ownIds ...Id) *SidecarLogoutStorage {
+		t.Helper()
+		acl, err := net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return storageLogoutOf(net.log.State(), acl, ownIds)
+	}
+	if held := read(net.owner.sidecarId, newId); held.State != SidecarLogoutStorageOwn || held.FolderCount != 1 || len(held.Others) != 0 {
+		t.Fatalf("with the old device kept here: %+v", held)
+	}
+	if held := read(newId); held.State != SidecarLogoutStorageShared || len(held.Others) != 1 || held.Others[0].SidecarId != net.owner.sidecarId {
+		t.Fatalf("with that device elsewhere: %+v", held)
+	}
+	away := net.device("away", net.ownerMemberId)
+	net.admitDevice(net.owner, away, 0)
+	held := read(net.owner.sidecarId, newId)
+	if want := []SidecarLogoutOther{{SidecarId: away.sidecarId, MemberId: net.ownerMemberId, Mine: true}}; held.State != SidecarLogoutStorageShared ||
+		!slices.Equal(held.Others, want) {
+		t.Fatalf("with a third device: %+v", held)
 	}
 }
 
