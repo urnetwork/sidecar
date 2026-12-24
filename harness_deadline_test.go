@@ -367,7 +367,7 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := &harnessDeliveryReviewer{agent: agent}
-	prompt.task.Task.Request = "Prepare the output"
+	agent.delivery.asked = "Prepare the output"
 	for i, defect := range []string{"syntax", "changed test", "past limit"} {
 		if err := agent.openLaterWorkspace(t.Context()); err != nil {
 			t.Fatal(err)

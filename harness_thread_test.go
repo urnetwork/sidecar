@@ -139,6 +139,7 @@ func TestThreadEndCheckAnswerKeepsItsReview(t *testing.T) {
 			receive(&InferEvent{Kind: InferEventEnd})
 			return nil
 		}}
+		agent.reviewer.task.Task.Request = "Fix the cache."
 	})
 	native.harness.turnHooks = append(native.harness.turnHooks, hook)
 	world.router.script(harnessTextCall("I fixed the cache on branch fix-cache."), harnessTextCall("I leave the push to you."))
@@ -146,12 +147,13 @@ func TestThreadEndCheckAnswerKeepsItsReview(t *testing.T) {
 	if err := world.agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
 		t.Fatal(err)
 	}
-	log.until(t, HarnessEventAgentSettled)
+	events, failure := log.until(t, HarnessEventAgentSettled), ""
+	events[len(events)-1].Decode("errorMessage", &failure)
 	if err := world.agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if calls := len(world.router.made()); calls != 2 || !slices.Equal(judged, []bool{false, false}) {
-		t.Fatalf("%d model calls, and the reviews came with the delivery behind them: %v", calls, judged)
+	if calls := len(world.router.made()); calls != 2 || !slices.Equal(judged, []bool{false, false}) || failure != "" {
+		t.Fatalf("%d model calls, the reviews came with the delivery behind them: %v, and the run ended with %q", calls, judged, failure)
 	}
 }
 
