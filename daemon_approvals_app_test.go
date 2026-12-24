@@ -126,6 +126,25 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 	}
 }
 
+// Requests the daemon can't read now are told apart from none, so that the app never shows an unread list as an empty one.
+func TestApprovalsAppMethodsSayThatTheRequestsAreUnread(t *testing.T) {
+	world := newTestApproverWorld(t)
+	daemon := newTestApprovalsAppDaemon(t, world)
+	world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
+	for _, pendingErr := range []error{context.DeadlineExceeded, nil} {
+		world.log.stateLock.Lock()
+		world.log.pendingErr = pendingErr
+		world.log.stateLock.Unlock()
+		reply := &DaemonApprovalsAppReply{}
+		if refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequests, &DaemonApprovalsAppParams{}, false, reply); refusal != nil {
+			t.Fatal(refusal)
+		}
+		if unread := pendingErr != nil; reply.Unread != unread || unread != (len(reply.Items) == 0) {
+			t.Errorf("read with %v: %d items, unread %t", pendingErr, len(reply.Items), reply.Unread)
+		}
+	}
+}
+
 // A template whose request names 3 uses (QD-1010) lists with its count, approve and deny, and its render saying so,
 // and the app's approval, which carries no count, signs the 3 shown; a version-1 template, whose request names none,
 // lists with no count and deny alone.
