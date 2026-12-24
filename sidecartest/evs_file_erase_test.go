@@ -439,14 +439,16 @@ func TestEvsFileEraseThatFailedWaitsAndIsHeldOnceTheFileChangedEndToEnd(t *testi
 }
 
 // w goes offline once its ERASE has committed, before the index is known to hold none of the file and the erasure is said
-// to be complete; before it tries again v makes a new file at the path, or a directory there. The try ends the erasure and
-// leaves v's file as it is. Where the person erased the new file too meanwhile, both erasures end.
+// to be complete; before it tries again v makes a new file at the path, or a directory there, which v may remove again.
+// The try ends the erasure and leaves v's file as it is. Where the person erased the new file too meanwhile, both
+// erasures end.
 func TestEvsFileEraseEndsThoughThePathIsWrittenAgainEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
 	for _, c := range []struct {
-		again       string
-		erasedAgain bool
-	}{{again: path}, {again: path + "/notes.txt"}, {again: path, erasedAgain: true}} {
+		again        string
+		erasedAgain  bool
+		removedAgain bool
+	}{{again: path}, {again: path + "/notes.txt"}, {again: path + "/notes.txt", removedAgain: true}, {again: path, erasedAgain: true}} {
 		world := newFileEraseWorld(t)
 		w, v := world.format2Device("w"), world.format2Device("v")
 		before := world.slotKeys()
@@ -482,6 +484,11 @@ func TestEvsFileEraseEndsThoughThePathIsWrittenAgainEndToEnd(t *testing.T) {
 			}
 			erasureCount = 2
 		}
+		if c.removedAgain {
+			if _, err := v.writePaths(map[string][]byte{path: nil}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
 		if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
 			t.Fatalf("%+v: once its wait is over: due %s, %v", c, next, err)
@@ -496,7 +503,7 @@ func TestEvsFileEraseEndsThoughThePathIsWrittenAgainEndToEnd(t *testing.T) {
 				t.Fatalf("%+v: an erasure is listed %+v", c, erasure)
 			}
 		}
-		if !c.erasedAgain {
+		if !c.erasedAgain && !c.removedAgain {
 			world.requireReads("after the erasure", c.again, []byte("newer"))
 		}
 	}
