@@ -49,14 +49,69 @@ func computeResidencyCountry(text string) bool {
 		"UZ", "VA", "VC", "VE", "VG", "VI", "VN", "VU", "WF", "WS", "YE", "YT", "ZA",
 		"ZM", "ZW":
 		return true
-	// reserved or retired there, or user-assigned as XK is. A rule compares
-	// codes as they are written, so one on GB says nothing of UK.
+	// reserved or retired there, or user-assigned as XK is. A rule is asked
+	// in the codes of today (computeResidencyCurrent).
 	case "AC", "AN", "BU", "CP", "CQ", "CS", "CT", "DD", "DG", "DY", "EA", "EZ", "FQ",
 		"FX", "HV", "IC", "JT", "MI", "NH", "NQ", "NT", "PC", "PU", "PZ", "RH", "SU",
 		"TA", "TP", "UK", "UN", "VD", "WK", "XK", "YD", "YU", "ZR":
 		return true
 	}
 	return false
+}
+
+// The codes of today a country's code stands for: itself, the one that
+// replaced it, or each country its territory came to where it was split
+// (ISO 3166-3). CS was Czechoslovakia, then Serbia and Montenegro.
+func computeResidencyCurrent(country string) []string {
+	switch country {
+	case "BU":
+		return []string{"MM"}
+	case "CT":
+		return []string{"KI"}
+	case "DD":
+		return []string{"DE"}
+	case "DY":
+		return []string{"BJ"}
+	case "FX":
+		return []string{"FR"}
+	case "HV":
+		return []string{"BF"}
+	case "JT", "MI", "PU", "WK":
+		return []string{"UM"}
+	case "NH":
+		return []string{"VU"}
+	case "NQ":
+		return []string{"AQ"}
+	case "PZ":
+		return []string{"PA"}
+	case "RH":
+		return []string{"ZW"}
+	case "TP":
+		return []string{"TL"}
+	case "UK":
+		return []string{"GB"}
+	case "VD":
+		return []string{"VN"}
+	case "YD":
+		return []string{"YE"}
+	case "ZR":
+		return []string{"CD"}
+	case "AN":
+		return []string{"AW", "BQ", "CW", "SX"}
+	case "CS":
+		return []string{"CZ", "ME", "RS", "SK", "XK"}
+	case "FQ":
+		return []string{"AQ", "TF"}
+	case "NT":
+		return []string{"IQ", "SA"}
+	case "PC":
+		return []string{"FM", "MH", "MP", "PW"}
+	case "SU":
+		return []string{"AM", "AZ", "BY", "EE", "GE", "KG", "KZ", "LT", "LV", "MD", "RU", "TJ", "TM", "UA", "UZ"}
+	case "YU":
+		return []string{"BA", "HR", "ME", "MK", "RS", "SI", "XK"}
+	}
+	return []string{country}
 }
 
 // Accept only a single nonempty list under allow or deny. A token reader
@@ -112,6 +167,10 @@ func ParseComputeResidencyProjection(value string) (ComputeResidency, error) {
 
 // Check a proved custodian's country and verified EU/EEA membership.
 // A caller without current custody evidence cannot satisfy a restriction.
+// Compare in the codes of today, whichever side has an old one: a deny
+// holds for every country the two may share, an allow only where each
+// stands for one country and it is the same. The signed value is not
+// rewritten.
 func (self ComputeResidency) AllowsCustodian(country string, eea bool) bool {
 	if self == "" {
 		return true
@@ -129,8 +188,17 @@ func (self ComputeResidency) AllowsCustodian(country string, eea bool) bool {
 	if json.Unmarshal([]byte(self), &row) != nil {
 		return false
 	}
+	current := computeResidencyCurrent(country)
 	for rule, places := range row {
-		matched := slices.Contains(places, country) || eea && slices.Contains(places, "EU/EEA")
+		matched := eea && slices.Contains(places, "EU/EEA")
+		for _, place := range places {
+			named := computeResidencyCurrent(place)
+			if rule == "deny" {
+				matched = matched || slices.ContainsFunc(named, func(code string) bool { return slices.Contains(current, code) })
+			} else {
+				matched = matched || len(named) == 1 && slices.Equal(named, current)
+			}
+		}
 		return matched == (rule == "allow")
 	}
 	return false
