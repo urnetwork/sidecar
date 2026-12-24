@@ -220,10 +220,7 @@ func TestTicketParsesStrictly(t *testing.T) {
 func TestTicketAndPolicyNeverPassForEachOther(t *testing.T) {
 	keys := newTestAttestKeys(t)
 	verifier := keys.verifier(false)
-	document, err := os.ReadFile(filepath.Join(testAttestVectorDirectory, "policy.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	document := testAttestVector(t, "policy.json")
 	policySignature := testAttestVector(t, "policy.json.sig")
 	asTicket, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ComputePolicyTicketFile{Ticket: document, Signature: policySignature})
 	if err != nil {

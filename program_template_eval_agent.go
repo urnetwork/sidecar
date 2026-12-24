@@ -301,7 +301,11 @@ func (self *programTemplateEvalAgents) Work(ctx context.Context, room *programTe
 	if err != nil {
 		return nil, err
 	}
-	defer agent.Close()
+	// however it ends, what it paid for is part of the evaluation's cost
+	defer func() {
+		self.spent.Add(agent.runCharge())
+		agent.Close()
+	}()
 	agent.runCommandsIn(room.folder())
 	prompt := "Your task:\n" + task
 	if rule != "" {
@@ -319,7 +323,6 @@ func (self *programTemplateEvalAgents) Work(ctx context.Context, room *programTe
 	}
 	attempt := &templateEvalAttempt{run: agent.run.Id(), output: output, elapsed: max(self.harness.clock.Now().Sub(began), time.Millisecond)}
 	charged := attempt.read(agent)
-	self.spent.Add(charged)
 	switch {
 	case working.Err() != nil, reason == HarnessStopEnded, reason == HarnessStopMaxTurns, reason == HarnessStopLoop, reason == HarnessStopNoProgress:
 		// how far it came is what the tests say

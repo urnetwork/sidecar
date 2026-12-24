@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"embed"
 	"encoding/binary"
 	"io"
 	"os"
@@ -32,6 +33,11 @@ const (
 	testAttestVectorDirectory         = "testdata/attest/policy"
 	testAttestWriteVectorsEnvironment = "SIDECAR_WRITE_ATTEST_VECTORS"
 )
+
+// The committed vectors, in the test binary, so that one run away from its sources reads them too.
+//
+//go:embed testdata/attest/policy
+var testAttestVectorFileSystem embed.FS
 
 // A deterministic stream: SHA-256 of label and a counter, block after block.
 type testAttestStream struct {
@@ -177,11 +183,7 @@ func testAttestSign(t testing.TB, signer ssh.Signer, namespace string, message [
 // policy.json, the vector document.
 func testAttestPolicyDocument(t testing.TB) []byte {
 	t.Helper()
-	document, err := os.ReadFile(filepath.Join(testAttestVectorDirectory, "policy.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return document
+	return testAttestVector(t, "policy.json")
 }
 
 // The vector document at version, its version line rewritten.
@@ -267,7 +269,7 @@ func testAttestVectorFiles(t testing.TB) map[string][]byte {
 // A committed vector file.
 func testAttestVector(t testing.TB, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(testAttestVectorDirectory, name))
+	data, err := testAttestVectorFileSystem.ReadFile(testAttestVectorDirectory + "/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +289,7 @@ func TestComputePolicyVectorsAreCurrent(t *testing.T) {
 		return
 	}
 	for name, data := range files {
-		committed, err := os.ReadFile(filepath.Join(testAttestVectorDirectory, name))
+		committed, err := testAttestVectorFileSystem.ReadFile(testAttestVectorDirectory + "/" + name)
 		if err != nil {
 			t.Errorf("%s: %v (rewrite with %s=1)", name, err, testAttestWriteVectorsEnvironment)
 			continue

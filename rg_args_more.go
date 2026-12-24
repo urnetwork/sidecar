@@ -336,12 +336,13 @@ func (self *rgArgsParser) settleMore() {
 	}
 }
 
-// Whether the output needs the printer that knows every flag (rg_print_text.go). The others keep the one the search has
-// had, which holds less of a line at a time.
+// Whether the output needs the printer that knows every flag (rg_print_text.go), which also checks a line for hidden
+// values before it prints a part of one, as -o does. The others print whole lines and keep the one the search has had,
+// which holds less of a line at a time.
 func (self *rgArgs) needsTextPrinter() bool {
 	return self.Mode == rgArgsModeLines && (self.Column || self.ByteOffset && self.Multiline || self.Crlf || self.NullData || self.ContextSeparator != nil || self.NoContextSeparator ||
 		self.FieldContextSeparator != nil || self.FieldMatchSeparator != nil || self.Heading || self.MaxColumnCount != 0 || self.Null ||
-		self.PathSeparator != "" || self.Passthru || self.Replace != nil || self.Trim || self.Vimgrep || self.Stats)
+		self.PathSeparator != "" || self.OnlyMatching || self.Passthru || self.Replace != nil || self.Trim || self.Vimgrep || self.Stats)
 }
 
 // Whether every file must be read, since the output tells of more than the lines that match, or the index read the

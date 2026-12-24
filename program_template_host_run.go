@@ -279,7 +279,7 @@ func (self *programTemplateRun) Fix(ctx context.Context, request ProgramTemplate
 	}
 	self.attempts = request.Attempt
 	self.witnessed, self.finished = false, false
-	self.source, self.grants = nil, nil
+	self.source, self.grants, self.candidate = nil, nil, nil
 	candidate, err := self.private.Fix(ctx, request)
 	if err != nil {
 		return nil, err

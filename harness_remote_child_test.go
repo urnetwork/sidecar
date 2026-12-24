@@ -346,3 +346,29 @@ func TestHarnessRemoteChildAwaitsItsParentsStatus(t *testing.T) {
 			err, looks, reached, world.log.all())
 	}
 }
+
+// A parent that reads something untrusted while its launch on another device is being made, as another child's answer,
+// has the launch made again under its taint, once. It was refused, and its step told as one that could not start (DUE-20).
+func TestHarnessRemoteChildStartsAgainUnderItsParentsTaint(t *testing.T) {
+	world := newTestRemoteChildParent(t)
+	if err := world.client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(world.parent.name), Status: &AgentStatus{
+		State: AgentStateWorking, RunId: world.parent.run.Id(), Activity: "planning", Updated: world.cards.now(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	tainted := []bool{}
+	world.reached = func() {
+		tainted = append(tainted, world.parent.run.Tainted())
+		if err := world.parent.run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, want := range [][]bool{{false, true}, {false, true, true}} {
+		child, err := world.harness.launchRemote(t.Context(), world.parent, world.target, &HarnessLaunchSpec{
+			Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: world.wrap,
+		})
+		if child != nil || err == nil || err.Error() != ErrHarnessRpcRefused.Error() || !slices.Equal(tainted, want) {
+			t.Fatalf("the start answered %v and reached the other device by a parent tainted %v, want %v:\n%s", err, tainted, want, world.log.all())
+		}
+	}
+}
