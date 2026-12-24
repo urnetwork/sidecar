@@ -223,7 +223,7 @@ func (self *Sidecar) checkRemoval(generation int64, byJwt string) <-chan struct{
 	}
 	if sidecarLogHeldLocally != nil && sidecarLogHeldLocally(self) {
 		if authorityRemoved(self.authority(), identity.SidecarId) {
-			self.enterRevoked(generation)
+			self.enterRevoked(generation, identity.SidecarId)
 		}
 		return nil
 	}
