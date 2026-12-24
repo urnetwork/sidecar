@@ -564,7 +564,7 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(removes) != 0 {
+	if slices.ContainsFunc(removes, func(remove *sidecarPendingRemove) bool { return remove.replacedByJwt == "" }) {
 		return fmt.Errorf("%w: a revocation's client removal is still pending", ErrSidecarActPending)
 	}
 	pendings, err := self.pendingStatements()

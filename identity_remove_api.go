@@ -18,6 +18,10 @@
 //	        config post is (D-TEAM-29: again before each post or retry), and dropped unposted where its Worker holds a
 //	        leaf again; a record is dropped once api answers, a removal or a refusal alike, and stays on a lost answer,
 //	        a 401 (this device's token refused, not the removal), a 408, a 429, a 5xx, no token or an unavailable api
+//	replaced  the client a re-enrollment or a re-pair replaced (§5.6) goes the same way, with no statement: where api
+//	        leaves its removal unanswered (finishBinding), its record, kind 2, holds that client's own token, the only
+//	        credential that removes it. Its post goes with that token on every tier, any refusal but a 408 or a 429
+//	        ends it, the reaper having a client whose token api takes no more, and it holds no queued write
 //	own     this device's own sign-out (ur logout) is the one removal that waits for its statement: without its client
 //	        the device could not reach a store another device holds, and the sign-out would never be in the log
 //	retry   a record api has not answered goes again every PendingRemoveRetryInterval while the Sidecar runs, one loop
@@ -51,6 +55,8 @@ const (
 	sidecarPendingRemoveVersion   = 1
 	sidecarPendingRemoveKindPlain = 0
 	sidecarPendingRemoveKindStale = 1
+	// a replaced client's token follows the header, in place of a Signed
+	sidecarPendingRemoveKindReplaced = 2
 	// the version and kind bytes; a stale removal's Worker and member ids follow
 	sidecarPendingRemoveHeaderLength      = 2
 	sidecarPendingRemoveStaleHeaderLength = sidecarPendingRemoveHeaderLength + 16 + 16
@@ -58,10 +64,12 @@ const (
 
 // One removal at api not yet answered.
 type sidecarPendingRemove struct {
-	// the statement's id, §7.9's, as its pending/ record names it
+	// the statement's id, §7.9's, as its pending/ record names it, or a replaced client's id
 	id string
-	// the marshalled Signed
+	// the marshalled Signed, nil for a replaced client
 	signed []byte
+	// a replaced client's own token, empty for a statement's removal
+	replacedByJwt string
 	// set for §7.10's stale revocation, which each post re-checks
 	stale *sidecarStaleRevocation
 }
@@ -102,6 +110,10 @@ func (self *Sidecar) removesAtApi() bool {
 func (self *sidecarPendingRemove) encode() []byte {
 	record := make([]byte, 0, sidecarPendingRemoveStaleHeaderLength+len(self.signed))
 	record = append(record, sidecarPendingRemoveVersion)
+	if self.replacedByJwt != "" {
+		record = append(record, sidecarPendingRemoveKindReplaced)
+		return append(record, self.replacedByJwt...)
+	}
 	if self.stale == nil {
 		record = append(record, sidecarPendingRemoveKindPlain)
 	} else {
@@ -130,10 +142,12 @@ func decodeSidecarPendingRemove(id string, record []byte) (*sidecarPendingRemove
 		copy(stale.memberId[:], record[18:34])
 		remove.stale = stale
 		remove.signed = record[sidecarPendingRemoveStaleHeaderLength:]
+	case sidecarPendingRemoveKindReplaced:
+		remove.replacedByJwt = string(record[sidecarPendingRemoveHeaderLength:])
 	default:
 		return nil, fmt.Errorf("%w: a pending remove record", ErrSidecarStoreFailed)
 	}
-	if len(remove.signed) == 0 {
+	if len(remove.signed) == 0 && remove.replacedByJwt == "" {
 		return nil, fmt.Errorf("%w: a pending remove record", ErrSidecarStoreFailed)
 	}
 	return remove, nil
@@ -223,6 +237,12 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		// no api client, as identity's other api calls answer it; the record stays for one
 		return ErrSidecarClosed
 	}
+	if remove.replacedByJwt != "" {
+		if err := self.removeReplacedClient(ctx, remove.replacedByJwt); err != nil {
+			return err
+		}
+		return secrets.Delete(sidecarPendingRemovePrefix + remove.id)
+	}
 	own := self.signsOutThisDevice(remove.signed)
 	if own {
 		signOuts, err := self.pendingSignOuts(self.currentIdentity().SidecarId)
@@ -254,6 +274,25 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		self.noteOwnClientRemoved()
 	}
 	return secrets.Delete(sidecarPendingRemovePrefix + remove.id)
+}
+
+// Removes the client a newer binding replaced, with its own token. An error means api did not answer: a refusal ends
+// it, a 401 as well, since no refresh of that token follows.
+func (self *Sidecar) removeReplacedClient(ctx context.Context, byJwt string) error {
+	_, clientId, ok := sidecarJwtClient(byJwt)
+	if !ok {
+		return nil
+	}
+	err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, clientId)
+	if err == nil {
+		return nil
+	}
+	apiErr := &SidecarApiError{}
+	if !sidecarRemoveAnswered(err) && !(errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized) {
+		return err
+	}
+	self.log.Infof("[identity]api refused the removal of the previous client, and the reaper will remove it: %s", err)
+	return nil
 }
 
 // Whether signedBytes is a SidecarRevoke of this device itself.
