@@ -194,8 +194,11 @@ func parseMailSendPreview(preview string) *mailSendPreviewParts {
 		return nil
 	}
 	if files, ok := take(mailSendPreviewFilesPrefix); ok {
-		var counts string
-		counts, parts.fileNames, _ = strings.Cut(files, ": ")
+		counts, names, named := strings.Cut(files, ": ")
+		if !named {
+			return nil
+		}
+		parts.fileNames = names
 		for i, word := range strings.Split(counts, ", ") {
 			number, _, _ := strings.Cut(word, " ")
 			value, err := strconv.ParseInt(number, 10, 64)
