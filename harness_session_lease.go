@@ -16,6 +16,7 @@ import (
 // One successful acquisition, through shutdown or loss of authority.
 type harnessSessionLease struct {
 	claims *harnessSessionClaims
+	runId  Id
 	vault  *sessionClaimVault
 	claim  sessionClaim
 	ctx    context.Context
@@ -30,6 +31,8 @@ type harnessSessionLease struct {
 	asked chan struct{}
 	// Whether the vault has all of the run: nil answers yes. Set before the agent is published, nil where there is no run in the vault.
 	sent func(ctx context.Context) error
+	// The run was open on this device before the app was started again, or before another device took it (harness_session_moved.go).
+	resumes bool
 
 	stateLock sync.Mutex
 	// ends with the claim's proof, and is another one once the claim is proved again
@@ -41,7 +44,14 @@ type harnessSessionLease struct {
 	isLate        bool
 	changed       chan struct{}
 	takingAnswers *storeAnswers
+	// the device that the session was lost to, and whether it went on there
+	lostToId Id
+	isMoved  bool
 
+	// the claim that was free and that this one took the place of, nil for none; not kept for a session that goes on offline
+	prior *sessionClaim
+	// given back, not given up: nothing went on here
+	isBack     bool
 	version    uint64
 	start      time.Time
 	until      time.Time
@@ -75,20 +85,28 @@ func (self *harnessSessionClaims) acquireIn(ctx context.Context, runId Id, vault
 // An admitted successor may consume only the very version it observed
 // held by its predecessor. Even a later release invalidates that proof.
 func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, vault *sessionClaimVault, expected uint64) (*harnessSessionLease, error) {
-	return self.acquireLease(ctx, runId, vault, expected, false)
+	return self.acquireLease(ctx, runId, vault, sessionClaimStart{expected: expected})
 }
 
-// goesOn: see harnessSessionLease.
-func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, vault *sessionClaimVault, expected uint64, goesOn bool) (*harnessSessionLease, error) {
+// How a claim is asked for.
+type sessionClaimStart struct {
+	// the one version that may be taken, 0 for any that is free
+	expected uint64
+	// see harnessSessionLease
+	goesOn  bool
+	resumes bool
+}
+
+func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, vault *sessionClaimVault, how sessionClaimStart) (*harnessSessionLease, error) {
 	settings := self.settings
 	term := settings.SessionClaimDuration
 	if term < time.Millisecond || term > settings.SessionClaimMaxDuration || term%time.Millisecond != 0 ||
 		settings.SessionClaimRenewAfter <= 0 || settings.SessionClaimRenewAfter >= term ||
 		settings.SessionClaimObservationCount <= 0 || settings.SessionClaimTimeout <= 0 ||
-		goesOn && (settings.SessionClaimOfflineAfter <= 0 || settings.SessionClaimAskAgainAfter <= 0) {
+		how.goesOn && (settings.SessionClaimOfflineAfter <= 0 || settings.SessionClaimAskAgainAfter <= 0) {
 		return nil, ErrSessionClaimUnavailable
 	}
-	lease := &harnessSessionLease{claims: self, vault: vault, goesOn: goesOn && storeTellsNoAnswer,
+	lease := &harnessSessionLease{claims: self, runId: runId, vault: vault, goesOn: how.goesOn && storeTellsNoAnswer, resumes: how.resumes,
 		taking: make(chan struct{}, 1), asked: make(chan struct{}, 1), changed: make(chan struct{})}
 	if !self.begin(lease) {
 		return nil, ErrHarnessClosed
@@ -123,15 +141,18 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 	}
 	stopWait := self.clock.AfterFunc(settings.SessionClaimTimeout, stop)
 	defer stopWait()
-	holder, version, err := self.observe(attempt, vault, runId)
+	holder, prior, version, err := self.observeClaim(attempt, vault, runId)
 	if err != nil {
 		return nil, err
 	}
-	if expected != 0 && version != expected {
+	if how.expected != 0 && version != how.expected {
 		return nil, ErrSessionClaimUnavailable
 	}
-	if holder != (Id{}) {
+	if holder != (Id{}) && !lease.isFromBefore(holder) {
 		return nil, &SessionClaimHeldError{Holder: holder}
+	}
+	if err := vault.movedBy(prior); err != nil && how.resumes {
+		return nil, err
 	}
 	start := self.clock.Now()
 	written, err := vault.write(attempt, claim, version, settings)
@@ -143,6 +164,7 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 		return nil, err
 	}
 	lease.enter(claim)
+	lease.prior = self.before(prior)
 	if !lease.install(start, written) {
 		lease.cancel()
 		return nil, ErrSessionClaimUnavailable
@@ -291,8 +313,16 @@ func (self *harnessSessionLease) release() {
 		return
 	}
 	released := self.claim
-	released.Released = true
-	_, _ = self.vault.write(ctx, released, version, self.claims.settings)
+	if self.isBack {
+		released.DurationMillis = sessionClaimBackMillis
+	} else {
+		released.Released = true
+	}
+	if _, err := self.vault.write(ctx, released, version, self.claims.settings); err == nil && self.isBack {
+		self.claims.stateLock.Lock()
+		defer self.claims.stateLock.Unlock()
+		self.claims.givenBack = &sessionClaimGivenBack{claim: released, prior: self.prior}
+	}
 }
 
 // Admission also checks for a shutdown while a claim or journal write was

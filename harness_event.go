@@ -382,6 +382,7 @@ const (
 	// certificate isn't the store's, or the store answered and didn't confirm it. The next prompt asks again.
 	HarnessStopConnectionUnsafe   = "connection_unsafe"
 	HarnessStopSessionUnconfirmed = "session_unconfirmed"
+	HarnessStopSessionNotAsked    = "session_not_asked"
 )
 
 // agent_settled: no automatic work remains. aborted is Pi's; stopReason is the Harness's (§7.4), appended where

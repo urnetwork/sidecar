@@ -350,16 +350,12 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 	reopened := []HarnessAgent{}
 	var firstErr error
 	for _, run := range runs {
-		agent, err := func() (*harnessAgent, error) {
-			self.reopenLock.Lock()
-			defer self.reopenLock.Unlock()
-			if _, open := self.agentOf(run.AgentId); open {
-				return nil, nil
-			}
-			return self.reopen(ctx, run)
-		}()
+		agent, err := self.reopenOnce(ctx, run)
 		if err != nil {
 			self.log.Warningf("[harness]a run was not reopened")
+			if errors.Is(err, ErrSessionClaimHeld) {
+				self.followLost(run.RunId)
+			}
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -370,11 +366,7 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 		}
 	}
 	for _, agent := range reopened {
-		if self.untaken != nil {
-			if err := self.untaken.Take(ctx, agent); err != nil {
-				self.log.Warningf("[harness]a reopened agent's inbox was not read: %v", err)
-			}
-		}
+		self.takeUntaken(ctx, agent.(*harnessAgent))
 	}
 	return reopened, firstErr
 }
@@ -391,14 +383,13 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	// Only the original daemon reaches here through its sealed registry.
 	// Acquiring a lease by itself never restores a run.
-	acquire := self.sessionClaims.acquire
+	isOwn := false
 	if self.profile() != HarnessProfileEnclave && self.runs != nil {
 		// a scheduled run needs its claim proved at each step, and so does one that isn't known to be the person's own
-		if file, err := self.runs.Get(open.RunId); err == nil && file != nil && !file.Scheduled {
-			acquire = self.sessionClaims.acquireOwn
-		}
+		file, err := self.runs.Get(open.RunId)
+		isOwn = err == nil && file != nil && !file.Scheduled
 	}
-	lease, err := acquire(ctx, open.RunId)
+	lease, err := self.sessionClaims.resume(ctx, open.RunId, isOwn)
 	if err != nil {
 		return nil, err
 	}
@@ -719,12 +710,14 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if restoredWork {
 		agent.workChanged()
 	}
-	if agent.paused != nil {
-		if err := agent.Resume(ctx); err != nil {
-			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
+	agent.onceSessionAsked(ctx, func(ctx context.Context) {
+		if agent.paused != nil {
+			if err := agent.Resume(ctx); err != nil {
+				self.log.Warningf("[harness]a reopened question could not resume: %v", err)
+			}
 		}
-	}
-	self.questions.reopenReceipts(agent)
+		self.questions.reopenReceipts(agent)
+	})
 	self.listenSupport()
 	return agent, nil
 }

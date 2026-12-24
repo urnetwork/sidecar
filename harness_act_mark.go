@@ -55,6 +55,8 @@ const (
 	harnessActSettled harnessActState = "settled"
 	// no act that is known: Device had the session last and never gave it up
 	harnessActAway harnessActState = "away"
+	// no act: the session went on on Device, and this is the run's last entry (harness_session_moved.go)
+	harnessActMoved harnessActState = "moved"
 )
 
 type harnessActMark struct {
@@ -74,6 +76,8 @@ type harnessActMark struct {
 	// the device that did it and when, where it isn't this run's own: an act of the run that this one continues
 	Device *Id   `json:"device,omitempty"`
 	Millis int64 `json:"millis,omitempty"`
+	// with away: the run that Device had
+	From *Id `json:"from,omitempty"`
 }
 
 // An act that may already have been done.
@@ -88,6 +92,8 @@ type harnessOpenAct struct {
 	approvalId Id
 	// the zero Id for this device
 	deviceId Id
+	// the run in which a device that was away may have done more, whose last entry ends the question
+	runId    Id
 	began    time.Time
 	evidence protocol.ApprovalEarlierEvidence
 }
@@ -110,13 +116,15 @@ func (self *harnessOpenAct) earlier(sha256 []byte) *ApprovalEarlierAct {
 type harnessOpenActs struct {
 	stateLock sync.Mutex
 	acts      []*harnessOpenAct
+	// the device that the session went on on, once the record says that this run is over
+	movedTo Id
 }
 
 // Reads the open acts back from the nodes of the run, in the order in which they were written.
 func (self *harnessOpenActs) restore(runId Id, nodes []*HarnessJournalNode) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.acts = nil
+	self.acts, self.movedTo = nil, Id{}
 	for _, node := range nodes {
 		if node == nil || node.Entry == nil {
 			continue
@@ -175,9 +183,14 @@ func (self *harnessOpenActs) takeWithLock(mark *harnessActMark, at time.Time) {
 		}
 	case harnessActAway:
 		act.evidence, act.began = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY, time.Time{}
+		if mark.From != nil {
+			act.runId = *mark.From
+		}
 		self.acts = append(self.acts, act)
 	case harnessActSettled:
 		self.settleWithLock(mark.Act)
+	case harnessActMoved:
+		self.movedTo = act.deviceId
 	default:
 		self.takeUnreadWithLock(at)
 	}
@@ -240,6 +253,15 @@ func (self *harnessOpenActs) all() []*harnessOpenAct {
 // Whether entry is a mark, which no context is built on.
 func harnessIsActEntry(entry *HarnessPiEntry) bool {
 	return entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessActEntry
+}
+
+// The entry that mark is, beside the node of parentKey.
+func newHarnessActEntry(mark *harnessActMark, parentKey string, at time.Time) (*HarnessPiEntry, error) {
+	data, err := json.Marshal(mark)
+	if err != nil {
+		return nil, err
+	}
+	return NewHarnessPiCustomEntry(NewHarnessPiEntryId(), parentKey, at, harnessActEntry, data), nil
 }
 
 // Says on message which calls' results it brings, beside its own call's.
@@ -374,7 +396,7 @@ func (self *harnessAgent) carryActs(ctx context.Context, acts []*harnessOpenAct)
 	step := &harnessActStep{run: self.run, agent: self}
 	for _, act := range acts {
 		// its call is another run's, whose result never comes here, and its approval another run's too
-		carried := &harnessOpenAct{id: act.id, kind: act.kind, sha256: act.sha256, deviceId: act.deviceId, began: act.began, evidence: act.evidence}
+		carried := &harnessOpenAct{id: act.id, kind: act.kind, sha256: act.sha256, deviceId: act.deviceId, runId: act.runId, began: act.began, evidence: act.evidence}
 		if carried.id == (Id{}) {
 			// a mark that doesn't read
 			carried.id = NewId()
@@ -382,7 +404,7 @@ func (self *harnessAgent) carryActs(ctx context.Context, acts []*harnessOpenAct)
 		mark := &harnessActMark{Act: carried.id, State: harnessActBegun, Kind: uint32(act.kind), Sha256: act.sha256, Device: &carried.deviceId}
 		switch {
 		case act.isAway():
-			mark.State = harnessActAway
+			mark.State, mark.From = harnessActAway, &carried.runId
 		case act.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN:
 			mark.State = harnessActUncertain
 		}
@@ -398,7 +420,7 @@ func (self *harnessAgent) carryActs(ctx context.Context, acts []*harnessOpenAct)
 }
 
 // The open acts of a run read from the record, whichever device wrote it.
-func sessionOpenActs(view *SessionRunView) []*harnessOpenAct {
+func sessionOpenActs(view *SessionRunView) *harnessOpenActs {
 	writerId := sessionRunWriter(view)
 	reads := slices.SortedStableFunc(slices.Values(view.Nodes), func(a *SessionReadNode, b *SessionReadNode) int { return cmp.Compare(a.Seq, b.Seq) })
 	nodes := make([]*HarnessJournalNode, 0, len(reads))
@@ -417,13 +439,12 @@ func sessionOpenActs(view *SessionRunView) []*harnessOpenAct {
 	}
 	open := &harnessOpenActs{}
 	open.restore(view.RunId, nodes)
-	acts := open.all()
-	for _, act := range acts {
+	for _, act := range open.all() {
 		if act.deviceId == (Id{}) {
 			act.deviceId = writerId
 		}
 	}
-	return acts
+	return open
 }
 
 // The person's own word for this session: ask no more about what a device that was away may have done. A standing grant and the rest count
@@ -452,11 +473,10 @@ func (self *harnessActStep) close(ctx context.Context, mark *harnessActMark) {
 
 func (self *harnessActStep) write(ctx context.Context, mark *harnessActMark) (time.Time, error) {
 	mark.Run, mark.Agent = self.run.runId, self.run.agentId
-	data, err := json.Marshal(mark)
+	entry, err := newHarnessActEntry(mark, self.agent.turnPoint().leaf, self.run.harness.clock.Now())
 	if err != nil {
 		return time.Time{}, err
 	}
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), self.agent.turnPoint().leaf, self.run.harness.clock.Now(), harnessActEntry, data)
 	// the time as the record gives it back
 	return entry.Timestamp(), self.agent.appendJournalNode(ctx, entry, nil, false, "", nil)
 }
