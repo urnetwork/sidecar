@@ -8,9 +8,9 @@
 // Each new token the source reports is checked to be this generation's client, re-sealed in the keychain, then
 // installed in SidecarApi and connect's holders (Store()'s re-seal, §18.7). A host's logout, a confirmed rejection it
 // found current (sdk's IsAuthLogoutCurrent), ends this generation through the optional SidecarTokenSourceLogout:
-// session_revoked as session_ended, any other as parent_lost, a child's (plan-CORE-parent-lost-signal), and one
-// naming an older generation's token is dropped (D-SDK-14). Identity, keys and admission stay; only a verified
-// SidecarRevoke means Revoked.
+// session_revoked as session_ended, network_deleted as its own, any other as parent_lost, a child's
+// (plan-CORE-parent-lost-signal), and one naming an older generation's token is dropped (D-SDK-14). Identity, keys and
+// admission stay; only a verified SidecarRevoke means Revoked.
 //
 // On every leg: root Id, no connect type.
 
@@ -36,12 +36,15 @@ type SidecarTokenSourceSigner interface {
 // A token source that reports its host's logouts. Optional beside SidecarTokenSource.
 type SidecarTokenSourceLogout interface {
 	// Calls callback with each confirmed rejection of a token the source held, once its host found it current, with
-	// the rejection's cause, session_revoked or empty. Returns the removal.
+	// the rejection's cause, session_revoked, network_deleted or empty. Returns the removal.
 	AddLogoutCallback(callback func(byJwt string, cause string)) func()
 }
 
-// A confirmed rejection's cause that ends a session (D-SDK-14).
-const sidecarLogoutCauseSessionRevoked = "session_revoked"
+// The causes of a confirmed rejection: one that ends a session (D-SDK-14), and one of a deleted account's network.
+const (
+	sidecarLogoutCauseSessionRevoked = "session_revoked"
+	sidecarLogoutCauseNetworkDeleted = "network_deleted"
+)
 
 // The host's token source, nil for none.
 func (self *Sidecar) hostTokenSource() SidecarTokenSource {
@@ -112,9 +115,12 @@ func (self *Sidecar) followTokenSource(ctx context.Context, source SidecarTokenS
 				// an older generation's logout, dropped (D-SDK-14)
 				return
 			}
-			if cause == sidecarLogoutCauseSessionRevoked {
+			switch cause {
+			case sidecarLogoutCauseSessionRevoked:
 				end(SidecarReasonSessionEnded)
-			} else {
+			case sidecarLogoutCauseNetworkDeleted:
+				end(SidecarReasonNetworkDeleted)
+			default:
 				end(SidecarReasonParentLost)
 			}
 		})
