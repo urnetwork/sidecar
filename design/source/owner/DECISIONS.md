@@ -7598,3 +7598,33 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes: from the Storage page of every app, with “New repository”, and from `ur`. Until now nothing could make one.
     - It is the person's own act, as owner decision 1171 says of other calls. A program below an agent's is refused, and so is an agent, in the first version.
     - Not in the code yet (2026-12-24).
+
+1177. **What may delete a session's folder that holds unsaved work?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only an act that the person confirmed on that device: signing out there, “Erase from this device”, deleting the account there, or Delete under “Left open”.
+    - It stays when another device removed this one, when the keys were lost or the person started over, when the network isn't known any more, and when the account ended elsewhere.
+    - It narrows owner decisions 1168 and 1169.
+    - Built, not joined yet (2026-12-24), but for “Left open” itself.
+
+1178. **Who may set `ur`'s first pass, and which more calls of its daemon need the person's own yes?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The first pass is guarded as making a recovery code is: the person's own yes, and the computer's unlock where it has one. It never works below an agent's program.
+    - Four more calls join owner decision 1171's: `share.add`, `socket.listen`, `socket.dial` and `bridge.discovery`.
+    - Not in the code yet (2026-12-24).
+
+1179. **What does ur.io ask before it saves what every agent follows?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The person's passkey, once for each save: for their instructions, a changed memory, and a default for agents that raises a limit.
+    - Switching memory off, erasing an entry and lowering a limit take none.
+    - Not in the code yet (2026-12-24): until it is, the core refuses these saves from a page.
+
+1180. **How does a device that was let in, but lacks the vault's key, open the vault?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: With the person's 12 words, at once: another device, or the network's own rule, has let it in already. The 72 hours stay for a device that isn't let in yet (owner decision 1162).
+    - Not in the code yet (2026-12-24).
+
+1181. **When an Owner deletes a Team, what happens to the Team's data on the members' devices?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The device where the Owner confirmed it erases that Team's data and keys, once the server has confirmed the deletion. It extends owner decision 1170.
+    - Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
+    - Not in the code yet (2026-12-24).
