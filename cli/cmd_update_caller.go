@@ -9,7 +9,7 @@
 // decide: any ancestor named as a harness program in HarnessProcessNames is one. An ancestry that cannot be read
 // refuses, the closed reading. --check and --dry-run change nothing and are never refused.
 
-package main
+package cli
 
 import (
 	"context"

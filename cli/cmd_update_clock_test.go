@@ -1,6 +1,6 @@
 // Release checks use an existing api reply from a running sidecar. The release hosts and the local daemon
 // have real clients, while the api answers in process and the two clocks move independently.
-package main
+package cli
 
 import (
 	"context"

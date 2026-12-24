@@ -4,10 +4,11 @@
 // echo off, never argv, the environment or stdin, and approves nothing. ur keychain recovery-rotate and recovery-bind
 // are cmd_keychain_recovery.go's, open-vault cmd_keychain_vault.go's.
 
-package main
+package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -44,17 +45,66 @@ func runUrUnlock(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	tty.Close()
-	// a key store that holds the key opens it with no pass
-	err = cli.callDaemon(ctx, urMethodUnlock, nil, false, nil)
-	if err == nil || strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
+	// a key store that holds the key opens it with no pass, asking the person itself where they sit at this screen
+	params := &urPassParams{Dialog: cli.getenv("DISPLAY") != "" || cli.getenv("WAYLAND_DISPLAY") != ""}
+	err = urCallDaemonFollowing(ctx, cli, urMethodUnlock, params, false, nil, func(method string, params json.RawMessage) {
+		if method == urNotificationKeyStoreDialog {
+			fmt.Fprintln(cli.stderr, "Your desktop's keyring asks you to open it, in a window of its own.")
+		}
+	})
+	if err == nil {
+		return unlockUrLostNetworks(ctx, cli)
+	}
+	if strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
 		return err
 	}
+	status := &urStatusReply{}
+	if statusErr := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); statusErr != nil {
+		return statusErr
+	}
+	if !status.PassOpens && status.KeyStore != string(osKeyStorePass) {
+		// no pass is set, so none would open it
+		return err
+	}
+	if line := osKeyStoreWaitLine(osKeyStoreKind(status.KeyStore), osKeyStoreWait(status.KeyStoreWait), status.PassOpens); line != "" {
+		fmt.Fprintln(cli.stderr, line)
+	}
+	if err := askUrUnlockPass(ctx, cli); err != nil {
+		return err
+	}
+	return unlockUrLostNetworks(ctx, cli)
+}
+
+func askUrUnlockPass(ctx context.Context, cli *urCli) error {
 	pass, err := readPassFromTty(cli, "pass: ")
 	if err != nil {
 		return err
 	}
 	defer clear(pass)
 	return cli.callDaemon(ctx, urMethodUnlock, &urPassParams{Pass: pass}, false, nil)
+}
+
+// With the keychain open, a network that a lost key left can still wait for the pass set back then (§5.9), which may not
+// be today's, so it is asked for by itself, and again where another lost key had another pass. They are named by id, as in
+// ur status: a network's name is sealed with its keys. An older daemon names none.
+func unlockUrLostNetworks(ctx context.Context, cli *urCli) error {
+	for {
+		status := &urStatusReply{}
+		if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+			return nil
+		}
+		networkIds := status.lostPassNetworks()
+		if len(networkIds) == 0 {
+			return nil
+		}
+		fmt.Fprintln(cli.stderr, "ur is open. The keys of these networks were lost, and the pass you had then opens them:")
+		for _, networkId := range networkIds {
+			fmt.Fprintf(cli.stderr, "  %s\n", networkId)
+		}
+		if err := askUrUnlockPass(ctx, cli); err != nil {
+			return err
+		}
+	}
 }
 
 func runUrLock(ctx context.Context, cli *urCli, options docopt.Opts) error {

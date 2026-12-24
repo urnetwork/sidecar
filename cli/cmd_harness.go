@@ -28,7 +28,7 @@
 // the model. With --json, stdout holds the events alone and the view's own lines go to stderr; such a view answers no
 // dialog, which the person answers in another view or the app.
 
-package main
+package cli
 
 import (
 	"bufio"

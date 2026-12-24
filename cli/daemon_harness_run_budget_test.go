@@ -8,7 +8,7 @@
 // run whose next call would pass its budget's room is refused at admission, before the provider; and after the writer
 // restarts, the reopened run resumes with the room it had left, which takes one more call and refuses the next.
 
-package main
+package cli
 
 import (
 	"context"

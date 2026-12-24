@@ -7,7 +7,7 @@
 //
 // A daemon that runs outside a session with a screen, as one started over ssh does, is refused before it asks.
 
-package main
+package cli
 
 import (
 	"context"

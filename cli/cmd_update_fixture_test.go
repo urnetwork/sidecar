@@ -5,7 +5,7 @@
 // paths under the test's own folders, so the switch's renames are the system's; a package manager's install is
 // recorded, never run. Every key is a throwaway one made here, and no request leaves the loopback.
 
-package main
+package cli
 
 import (
 	"archive/tar"

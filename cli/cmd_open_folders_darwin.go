@@ -2,7 +2,7 @@
 
 // The folder's records and its stream cursor use the same sealed local
 // store. An unavailable cursor always starts with a fresh baseline.
-package main
+package cli
 
 import (
 	"encoding/json"

@@ -1,6 +1,6 @@
 // ur login and ur connect on a computer set up for another person of the same network (sidecar's identity_member.go):
 // refused with the command that signs that one out, and the enrolled sidecar goes on.
-package main
+package cli
 
 import (
 	"context"
@@ -62,6 +62,20 @@ func TestLoginOfAnotherMemberNamesLogout(t *testing.T) {
 	world.api.SetTeamOwner(networkId, sidecar.NewId(), first)
 	if generation, err := enroll(); err != nil || generation != 2 {
 		t.Fatalf("the same person: generation %d, %v", generation, err)
+	}
+}
+
+// The Sidecar of a further network is made as its key arrives, and is Locked until its run loop has passed: the key waits
+// for that, and isn't refused as under a locked keychain. Regression test for ur login on a busy computer.
+func TestDaemonEnrollsIntoASidecarItJustMade(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	network := world.start()
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: world.net.DefaultNetworkId()})
+	if reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, ""); err != nil || reply.Generation != 1 {
+		t.Fatalf("%+v, %v", reply, err)
 	}
 }
 

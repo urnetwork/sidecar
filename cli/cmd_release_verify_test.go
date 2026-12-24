@@ -1,6 +1,6 @@
 // ur release verify's round trip and refusals (§4.10; owner decision 822). Every key is a throwaway one made here.
 
-package main
+package cli
 
 import (
 	"context"

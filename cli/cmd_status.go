@@ -7,7 +7,7 @@
 // reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release (DESIGN-COMPUTE §45.10;
 // cmd_update_status.go), and §18.9's host probes, the rung and any interception (cmd_status_hosts.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -94,6 +94,9 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			state += " (" + network.Reason + ")"
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
+		if network.LostPassOpens {
+			fmt.Fprintln(out, "  keys:     lost; ur unlock opens it with the pass you had then")
+		}
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}
@@ -113,6 +116,9 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		keyStore += " (warning: a 0600 key file wraps the unlock key, which any process of this user can read)"
 	}
 	fmt.Fprintf(out, "key store:  %s\n", keyStore)
+	if line := osKeyStoreWaitLine(osKeyStoreKind(reply.KeyStore), osKeyStoreWait(reply.KeyStoreWait), reply.PassOpens); line != "" {
+		fmt.Fprintf(out, "locked:     %s\n", line)
+	}
 	if 0 < len(reply.CredentialStores) {
 		fmt.Fprintf(out, "warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
 			strings.Join(reply.CredentialStores, " and "))

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -85,6 +85,8 @@ func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.Pro
 		Ingest:         settings.Ingest,
 		Version:        sidecar.Version,
 		Processes:      processes,
+		// a handler that keeps its params fails in every test here
+		EndedParamsFill: 0xff,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -342,8 +344,14 @@ type testUrDaemonTarget struct {
 	stateLock sync.Mutex
 	// a key store holds the key, so no pass is needed
 	keyStoreOpens bool
-	unlockPass    []string
-	authKeys      []string
+	keyStoreWait  osKeyStoreWait
+	passIsSet     bool
+	retryAfter    time.Duration
+	// The key store's dialog: a call is told on shown, and waits for the answer. Nil shows none.
+	shown      chan struct{}
+	answers    chan bool
+	unlockPass []string
+	authKeys   []string
 	// whether each came from below an agent's program
 	firstEphemerals []bool
 	logouts         int
@@ -369,6 +377,31 @@ func (self *testUrDaemonTarget) unlock(pass []byte) error {
 }
 
 func (self *testUrDaemonTarget) lock() {}
+
+func (self *testUrDaemonTarget) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool) {
+	return "", self.keyStoreWait, self.passIsSet && !self.keyStoreOpens
+}
+
+func (self *testUrDaemonTarget) passRetryAfter() time.Duration {
+	return self.retryAfter
+}
+
+func (self *testUrDaemonTarget) openKeyStore(ctx context.Context) bool {
+	if self.shown == nil {
+		return false
+	}
+	self.shown <- struct{}{}
+	select {
+	case opened := <-self.answers:
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.keyStoreOpens = opened
+		return opened
+	case <-ctx.Done():
+		self.shown <- struct{}{}
+		return false
+	}
+}
 
 func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	self.stateLock.Lock()
@@ -414,7 +447,7 @@ func startTestControlDaemon(t *testing.T, target urDaemonTarget, hostStores func
 // ur unlock reads the pass from the terminal alone: what stdin holds never reaches the daemon, and with no terminal
 // it refuses rather than read stdin.
 func TestPassNeverFromStdin(t *testing.T) {
-	target := &testUrDaemonTarget{}
+	target := &testUrDaemonTarget{passIsSet: true, keyStoreWait: osKeyStoreWaitFailed}
 	daemon := startTestUnlockDaemon(t, target, "bash")
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	cli.stdin = strings.NewReader("stdin-pass\n")
@@ -432,6 +465,24 @@ func TestPassNeverFromStdin(t *testing.T) {
 	}
 	if len(target.unlockPass) != 1 || target.unlockPass[0] != "tty-pass" {
 		t.Errorf("the daemon got %v", target.unlockPass)
+	}
+	if !strings.Contains(stderr.String(), "Your pass opens it too.") {
+		t.Errorf("the pass was asked for with %q", stderr.String())
+	}
+}
+
+// Where no pass is set none is asked for: ur unlock says what keeps it from the key.
+func TestUnlockAsksForNoPassThatIsNotSet(t *testing.T) {
+	target := &testUrDaemonTarget{keyStoreWait: osKeyStoreWaitFailed}
+	daemon := startTestUnlockDaemon(t, target, "bash")
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"tty-pass"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed {
+		t.Errorf("exit %d", code)
+	}
+	if len(target.unlockPass) != 0 || len(tty.lines) != 1 || !strings.Contains(stderr.String(), sidecar.ErrSidecarStoreLocked.Error()) {
+		t.Errorf("said %q, passes %d, lines left %d", stderr.String(), len(target.unlockPass), len(tty.lines))
 	}
 }
 
@@ -451,6 +502,75 @@ func TestUnlockByTheKeyStoreAsksNoPass(t *testing.T) {
 	}
 	if len(target.unlockPass) != 1 || target.unlockPass[0] != "" || len(tty.lines) != 1 {
 		t.Errorf("the daemon got %q, lines left %d", target.unlockPass, len(tty.lines))
+	}
+}
+
+// A closed key store asks the person itself, for a press and for nothing else: not for a harness, a plain unlock, a pass
+// or a store that failed otherwise. Status answers while it asks, and a caller who leaves takes the dialog away.
+func TestUnlockShowsTheKeyStoresDialogForAPressAlone(t *testing.T) {
+	newTarget := func(wait osKeyStoreWait) *testUrDaemonTarget {
+		return &testUrDaemonTarget{keyStoreWait: wait, passIsSet: true, retryAfter: 90 * time.Second, shown: make(chan struct{}, 2), answers: make(chan bool)}
+	}
+	for _, row := range []struct {
+		name, parent string
+		wait         osKeyStoreWait
+		params       *urPassParams
+	}{
+		{"under a harness", "claude", osKeyStoreWaitClosed, &urPassParams{Dialog: true}},
+		{"a plain unlock", "bash", osKeyStoreWaitClosed, &urPassParams{}},
+		{"with a pass", "bash", osKeyStoreWaitClosed, &urPassParams{Pass: []byte("synthetic"), Dialog: true}},
+		{"no keyring", "bash", osKeyStoreWaitUnreached, &urPassParams{Dialog: true}},
+	} {
+		target := newTarget(row.wait)
+		daemon := startTestUnlockDaemon(t, target, row.parent)
+		cli, _, _ := newTestUrCli(daemon.socketPath)
+		cli.callDaemon(context.Background(), urMethodUnlock, row.params, false, nil)
+		if len(target.shown) != 0 {
+			t.Errorf("%s: a dialog", row.name)
+		}
+	}
+
+	target := newTarget(osKeyStoreWaitClosed)
+	daemon := startTestUnlockDaemon(t, target, "bash")
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	press := func(ctx context.Context) chan error {
+		answered := make(chan error, 1)
+		go func() {
+			told := false
+			err := urCallDaemonFollowing(ctx, cli, urMethodUnlock, &urPassParams{Dialog: true}, false, nil, func(method string, params json.RawMessage) {
+				told = method == urNotificationKeyStoreDialog
+			})
+			if !told {
+				t.Error("the caller wasn't told of the dialog")
+			}
+			answered <- err
+		}()
+		<-target.shown
+		return answered
+	}
+	first := press(context.Background())
+	status := &urStatusReply{}
+	if err := cli.callDaemon(context.Background(), urMethodStatus, nil, false, status); err != nil {
+		t.Fatal(err)
+	}
+	if status.KeyStoreWait != string(osKeyStoreWaitClosed) || !status.PassOpens || status.PassRetryAfterMs != 90_000 {
+		t.Errorf("status beside the dialog: %+v", status)
+	}
+	target.answers <- false
+	if err := <-first; err == nil || !strings.Contains(err.Error(), sidecar.ErrSidecarStoreLocked.Error()) {
+		t.Errorf("a closed dialog: %v", err)
+	}
+
+	leavingCtx, leave := context.WithCancel(context.Background())
+	second := press(leavingCtx)
+	leave()
+	<-second
+	<-target.shown
+
+	third := press(context.Background())
+	target.answers <- true
+	if err := <-third; err != nil {
+		t.Error(err)
 	}
 }
 

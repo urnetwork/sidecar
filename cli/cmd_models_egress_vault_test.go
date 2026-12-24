@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur models set --egress through the registered command and the daemon's own model methods (urModelsMethods), over a
 // real Sidecar on sidecartest's Net with native EVS and GKM (daemon_search_reader_test.go's world), DESIGN-COMPUTE

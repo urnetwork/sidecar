@@ -1,7 +1,7 @@
 // `ur status`'s directory section (RECORD-M6-20): each hosted network's waiting erasures printed as the daemon gives
 // them, a network with none printing nothing.
 
-package main
+package cli
 
 import (
 	"strings"

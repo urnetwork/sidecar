@@ -30,7 +30,7 @@
 // cmd_update_status.go's, and the daemon's half, the daily check's runs and the restart at its idle minute once another
 // release is at ur's stable path, daemon_update.go's (45.8, D-UPD-9).
 
-package main
+package cli
 
 import (
 	"context"

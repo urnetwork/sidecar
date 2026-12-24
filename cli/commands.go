@@ -18,7 +18,7 @@
 // 336). A link only redeems a get and approves nothing, so taking it from stdin, which an agent driving ur could
 // fill, gives no one an authority a person's terminal gives.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -87,6 +87,8 @@ type urSettings struct {
 	SpawnWaitTimeout time.Duration
 	// How often it dials again while it waits: 50 ms.
 	SpawnRetryInterval time.Duration
+	// How often a daemon that its unit runs looks whether the one that ran before it has ended: 2 s.
+	UnitRetryInterval time.Duration
 	// How long a starting daemon waits, before it answers, for its sidecars to take up the opened keychain.
 	DaemonSettleTimeout time.Duration
 	// How long a control call may take, a person's confirmation aside: SidecarLocalSettings.RequestTimeout's 30 s
@@ -163,6 +165,7 @@ func defaultUrSettings() *urSettings {
 	return &urSettings{
 		SpawnWaitTimeout:    20 * time.Second,
 		SpawnRetryInterval:  50 * time.Millisecond,
+		UnitRetryInterval:   2 * time.Second,
 		DaemonSettleTimeout: 10 * time.Second,
 		CallTimeout:         35 * time.Second,
 		HostProbeTimeout:    10 * time.Second,
@@ -261,6 +264,8 @@ type urCli struct {
 	pid int
 	// the person's jj, from their PATH, which ur jj setup and ur mount add --jj run
 	lookJj func() (string, error)
+	// The desktop app whose process runs this daemon, nil in ur itself (in_app.go).
+	inApp *urInAppDaemon
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
 	updateHost         *urUpdateHost
 	installSettings    *urInstallSettings
@@ -555,6 +560,22 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 	}
 }
 
+// Waits for as long as the daemon that answers now runs.
+func (self *urCli) awaitOtherDaemon(ctx context.Context, stateDirectory string, log sidecar.Logger) error {
+	log.Infof("[ur]another daemon of instance %s runs: this one starts once that has ended", self.instance)
+	for {
+		held, err := sidecar.DaemonLockHeld(stateDirectory)
+		if err != nil || !held {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(self.settings.UnitRetryInterval):
+		}
+	}
+}
+
 // No daemon of the instance runs, and none could be started: err says why, in its own words.
 type urNoDaemonError struct {
 	err error
@@ -582,6 +603,9 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		}
 		// each wraps the refusal, so a relay that reconnects can tell it from a daemon that is gone
 		if refusal.Code == sidecar.DaemonHelloErrorVersionSkew {
+			if refusal.InApp {
+				return fmt.Errorf("%s (%w)", urAppOtherReleaseText(refusal.Version, sidecar.Version), refusal)
+			}
 			return fmt.Errorf("the daemon of instance %s runs version %q, and this ur is %q: stop it and run ur again (%w)", self.instance, refusal.Version, sidecar.Version, refusal)
 		}
 		return fmt.Errorf("the daemon refused the session: %w", refusal)

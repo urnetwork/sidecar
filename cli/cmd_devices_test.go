@@ -4,7 +4,7 @@
 // here answers the devices methods as a test scripts them and records each call; the root's own handlers are tested
 // in daemon_devices_test.go, and through a real daemon and Sidecar in sidecartest's FS-98 schedules.
 
-package main
+package cli
 
 import (
 	"context"
@@ -44,7 +44,7 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 		return &sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.calls = append(self.calls, &testUrDevicesCall{method: name, confirmed: call.Confirmed, params: call.Params})
+			self.calls = append(self.calls, &testUrDevicesCall{method: name, confirmed: call.Confirmed, params: append(json.RawMessage{}, call.Params...)})
 			return answer(), nil
 		}}
 	}

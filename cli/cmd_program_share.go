@@ -17,7 +17,7 @@
 // members alone. With --history too, a question of its own asks whether every such account may read the history.
 // --goal and --history use export's separate model, proposal, citation and binary choices before the approval.
 
-package main
+package cli
 
 import (
 	"context"

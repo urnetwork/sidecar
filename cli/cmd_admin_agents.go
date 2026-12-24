@@ -16,7 +16,7 @@
 // cmd_admin_delegations.go adds `ur admin delegations`, and cmd_admin_versioning.go `ur admin versioning`; this file
 // registers the three config parts, and cmd_admin.go the command and its Team parts.
 
-package main
+package cli
 
 import (
 	"context"

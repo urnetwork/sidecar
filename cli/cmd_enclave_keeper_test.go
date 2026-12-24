@@ -1,5 +1,5 @@
 // Local terminal and daemon tests for the keeper review.
-package main
+package cli
 
 import (
 	"context"

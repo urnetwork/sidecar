@@ -6,7 +6,7 @@
 // native host relays the plain reads and refuses the acts. The root's handlers are tested in
 // daemon_storage_migrate_test.go.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -52,7 +52,7 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		return &sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			recorded := &testUrStorageCall{method: name, confirmed: call.Confirmed, params: call.Params}
+			recorded := &testUrStorageCall{method: name, confirmed: call.Confirmed, params: append(json.RawMessage{}, call.Params...)}
 			self.calls = append(self.calls, recorded)
 			return answer(recorded), nil
 		}}

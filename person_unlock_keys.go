@@ -26,6 +26,18 @@ var personUnlockNone = map[PersonUnlockReason]bool{
 // this computer has no unlock to ask for, which the log says. A *PersonUnlockRefusal otherwise, PersonUnlockEnded for a
 // caller that left meanwhile. The call is one that the dispatch has found confirmed.
 func (self *DaemonCall) AskFirstPass(ctx context.Context) error {
+	err := self.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockFirstPass})
+	if refusal := (*PersonUnlockRefusal)(nil); errors.As(err, &refusal) && personUnlockNone[refusal.Reason] {
+		self.daemon.log.Infof("[key]a first pass is set without an unlock of this computer: %s", refusal.Reason)
+		return nil
+	}
+	return err
+}
+
+// Asks the person at this computer to unlock for prompt, on behalf of a call that the dispatch has found confirmed: nil
+// once they did, a *PersonUnlockRefusal otherwise. The prompt goes with the caller's session, and a yes that came as the
+// caller left is none.
+func (self *DaemonCall) askPerson(ctx context.Context, prompt *PersonUnlockPrompt) error {
 	if self.daemon == nil || !self.Confirmed {
 		return &PersonUnlockRefusal{Reason: PersonUnlockFailed}
 	}
@@ -38,11 +50,7 @@ func (self *DaemonCall) AskFirstPass(ctx context.Context) error {
 		case <-ctx.Done():
 		}
 	}()
-	err := self.daemon.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockFirstPass})
-	if refusal := (*PersonUnlockRefusal)(nil); errors.As(err, &refusal) && personUnlockNone[refusal.Reason] {
-		self.daemon.log.Infof("[key]a first pass is set without an unlock of this computer: %s", refusal.Reason)
-		return nil
-	}
+	err := self.daemon.askPerson(ctx, prompt)
 	if err == nil && ctx.Err() != nil {
 		return &PersonUnlockRefusal{Reason: PersonUnlockEnded}
 	}

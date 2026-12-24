@@ -2,7 +2,7 @@
 // this view uses local observations unless the person asks for --live. The
 // whole list comes from harness.device_read, which ur daemon answers over its
 // own config follower. One enclave and --live need a member replica.
-package main
+package cli
 
 import (
 	"context"
@@ -114,7 +114,7 @@ func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	} else if request.Enclave == "" && !request.Live {
 		roster := &sidecar.HarnessRemoteParams{Network: request.Network, Operation: sidecar.HarnessDeviceRoster}
 		if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodDeviceRead, roster, false, result); err != nil {
-			return err
+			return urHarnessLinkError(err)
 		}
 	} else if err := cli.callDaemon(ctx, urHarnessListMethod, request, false, result); err != nil {
 		return err

@@ -1,5 +1,5 @@
 // The daemon's forwarding setup uses the GKM group client of the network whose config follower admitted it.
-package main
+package cli
 
 import "context"
 

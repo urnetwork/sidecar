@@ -1,7 +1,7 @@
 // The gateway port's holder on Linux (gateway_holder.go): /proc/net/tcp or tcp6 for the listening socket's uid and
 // inode, then /proc/<pid>/fd for the process holding that inode, which only this user's processes show.
 
-package main
+package cli
 
 import (
 	"context"

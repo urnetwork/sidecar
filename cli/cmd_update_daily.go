@@ -21,7 +21,7 @@
 // reading the state to writing it, by the daily check and by `ur update` alike, so no two checks can lower the floor
 // between them.
 
-package main
+package cli
 
 import (
 	"context"

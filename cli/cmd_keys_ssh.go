@@ -10,7 +10,7 @@
 // public key file is read: a private key file is refused and its bytes go nowhere, so the private key never reaches
 // ur. The deciding method is a Confirm method, so only a confirmed control call reaches it.
 
-package main
+package cli
 
 import (
 	"context"

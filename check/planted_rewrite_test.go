@@ -48,7 +48,7 @@ func TestHygieneAllowsPathsTheReleaseVersions(t *testing.T) {
 	fixture.write("paths.go", "package sidecar\n\nvar paths = []string{\n\t\"@module@\",\n\t\"@module@/protocol\",\n}\n\n"+
 		"var root = []string{\"@module@\", \"example.com/x/v2\"}\n\n"+
 		"const source = \"import \\\"@module@\\\"\\nimport \\\"@module@/protocol\\\"\"\n")
-	fixture.write("cli/paths.go", "package main\n\nvar paths = []string{\"@module@/smtpproof\", \"example.com/x/v2\"}\n\n"+
+	fixture.write("cli/paths.go", "package cli\n\nvar paths = []string{\"@module@/smtpproof\", \"example.com/x/v2\"}\n\n"+
 		"var module = []string{\"@module@/cli\", \"example.com/x/v2\"}\n")
 	wantFindings(t, fixture.open().unversionedReleasePathFindings(t))
 	wantFindings(t, fixture.open().untaggedSubpackageFindings(t))

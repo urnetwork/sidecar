@@ -1,6 +1,6 @@
 //go:build (darwin || linux) && !ios && !android && !ios_extension && !sdk_mobile_bind && !sidecar_http
 
-package main
+package cli
 
 import (
 	"context"

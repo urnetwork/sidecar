@@ -25,7 +25,7 @@
 //
 // A query is never logged (I-13).
 
-package main
+package cli
 
 import (
 	"context"

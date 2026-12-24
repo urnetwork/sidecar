@@ -1,7 +1,7 @@
 // The approval that a command of ur waits for, asked for by the command itself where this computer can ask its person
 // (approve_here.go; owner decision 1151), against a fake daemon.
 
-package main
+package cli
 
 import (
 	"context"

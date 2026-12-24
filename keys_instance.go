@@ -30,8 +30,12 @@ var (
 	ErrSidecarKeystoreLost = errors.New("keystore lost")
 	// A pass that opens nothing. The pass approves nothing: it only opens U (§5.9).
 	ErrSidecarPassRefused = errors.New("pass refused")
-	// Past §5.4's attempts in its interval, whether or not this pass was right.
-	ErrSidecarPassLimited = errors.New("too many pass attempts")
+	// Past §5.4's attempts in its interval, of the pass and of a recovery code together, whether or not this one was
+	// right.
+	ErrSidecarPassLimited = errors.New("too many wrong attempts")
+	// A caller that may not open a keychain (DaemonCall.MayOpenKeychain) asked to.
+	ErrDaemonUnlockRefused = errors.New(
+		"only the person can open the keychain, and under an agent or an editor ur can't tell the two apart: use the URnetwork app, or ur unlock in an ordinary terminal")
 )
 
 // A confirmation of a new device with no loss to confirm, which changes nothing: only a loss may go
@@ -46,12 +50,22 @@ var (
 	// A deleted account's network is not all gone from this device yet: it does not open again, and the next start of
 	// the instance goes on erasing it.
 	ErrSidecarErasePending = errors.New("the deleted network's data is not all erased yet; the next start goes on with it")
-	// The network is waiting for a fresh enrollment after a confirmed loss.
-	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
+	// The network waits for its new device after a confirmed loss. The text says what helps: a logout is refused with it too.
+	ErrSidecarStartOverPending = errors.New("this network waits for its new device after starting over: set this device up again in it, or take the start over back")
+	// Nothing of a start over of this network is kept: there was none, or it stands since the new device's admission.
+	ErrSidecarStartOverNothingKept = errors.New("no old device of this network is kept here: it was never started over, or another device has let the new one in since")
+	// The old device's keychain had no pass, so only its member's recovery code opens it.
+	ErrSidecarStartOverNoPass = errors.New("the old device kept here had no pass")
+	// The network's log shows the new device admitted, so the start over stands.
+	ErrSidecarStartOverAdmitted = errors.New("the new device has been let into this network, so starting over can't be taken back any more")
+	// The network's log was not read to its tip, so nobody can say whether the new device was admitted.
+	ErrSidecarStartOverUnchecked = errors.New("whether the new device has been let into this network could not be checked: try again once this device is online")
+	// The network's log shows the old device revoked, so it would come back to nothing.
+	ErrSidecarStartOverRevoked = errors.New("the old device was revoked in this network, so it can't come back")
+	// The new device has cloud computers or servers in its log, which nothing here could list or stop once it is gone.
+	ErrSidecarStartOverMachines = errors.New("this device has cloud computers or servers that only it can stop: remove them first, then take the start over back")
 	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
 	ErrSidecarStartOverCommitPending = errors.New("the start-over commit needs the state store reopened")
-	// Signing out would discard the proof needed to finish a previous replacement's cleanup.
-	ErrSidecarStartOverCleanupPending = errors.New("the old network files must be removed before signing out")
 )
 
 // A record with an id unset, which a reader of sidecar.json would refuse.
@@ -89,10 +103,12 @@ type SidecarInstanceArgs struct {
 
 // One instance's state. Safe for concurrent use.
 type SidecarInstance struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	backend   SidecarStoreBackend
-	keyStore  SidecarKeyStore
+	ctx      context.Context
+	cancel   context.CancelFunc
+	backend  SidecarStoreBackend
+	keyStore SidecarKeyStore
+	// Only reads the state (SidecarStateMember), so no new U is made in it.
+	onlyReads bool
 	machineId []byte
 	urls      sidecarStateUrls
 	settings  *SidecarKeychainSettings
@@ -118,12 +134,16 @@ type SidecarInstance struct {
 	progressHolds *CallbackList[*keychainHold]
 	// The person closed the keychain: only an unlock of theirs opens it.
 	personLocked atomic.Bool
+	// The last unlock didn't open the keychain, and nothing locked it since (PassOpens).
+	unlockRefused atomic.Bool
 	// What each host of this instance has at work (addBusyCheck).
 	busyChecks *CallbackList[func() bool]
 
 	stateLock sync.Mutex
 	// Nil once sidecar.json fails to decode, which holds this instance at Failed.
 	document *sidecarStateDocument
+	// This process wrote or synced sidecar.json, so a power cut cannot take back what it says.
+	documentDurable bool
 	// U by generation. Holds more than one only during a rotation.
 	generationUnlockKeys map[uint64][]byte
 	unlockGeneration     uint64
@@ -190,7 +210,14 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 	if err := self.backend.RemoveTemp(); err != nil {
 		self.log.Warningf("[keys]a killed write's temp files were not removed")
 	}
+	// before a return is finished: a network being erased comes back in no way
 	self.resumeNetworkErases()
+	// it moves files alone, so it waits for no unlock. A failure is met again where the network is read
+	self.operationLock.Lock()
+	if err := self.finishStartOverReturnsWithLock(); err != nil {
+		self.log.Warningf("[identity]a start over that was taken back is not finished")
+	}
+	self.operationLock.Unlock()
 	if 0 < self.settings.AutoLockTimeout {
 		go self.run()
 	}
@@ -223,6 +250,11 @@ func (self *SidecarInstance) loadDocument() error {
 	if document.MachineIdHash != "" && machineIdHash != "" && document.MachineIdHash != machineIdHash {
 		for i := range document.NetworkRecords {
 			document.NetworkRecords[i].ReplaceRequired = true
+		}
+		for i := range document.RetainedNetworks {
+			if record := &document.RetainedNetworks[i].Record; record.valid() {
+				record.ReplaceRequired = true
+			}
 		}
 	}
 	self.setDocument(document)
@@ -260,8 +292,16 @@ func (self *SidecarInstance) editDocumentWithLock(edit func(document *sidecarSta
 	if err := writeBackendFile(self.backend, stateJsonPath, encoded); err != nil {
 		return err
 	}
-	self.setDocument(next)
+	self.setDurableDocument(next)
 	return nil
+}
+
+// setDocument for one this process has just written whole.
+func (self *SidecarInstance) setDurableDocument(document *sidecarStateDocument) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.document = document
+	self.documentDurable = true
 }
 
 // What the instance reads as now, and the channel that closes on its next change.
@@ -334,8 +374,8 @@ type SidecarStartOverResult struct {
 func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult {
 	var pending []SidecarStartOverResult
 	if document := self.currentDocument(); document != nil {
-		for _, retained := range document.RetainedNetworks {
-			if document.awaitsNewDevice(retained.NetworkId) {
+		for i, retained := range document.RetainedNetworks {
+			if document.awaitsNewDevice(retained.NetworkId) && document.retainedNetworkIndex(retained.NetworkId) == i {
 				pending = append(pending, SidecarStartOverResult{NetworkId: retained.NetworkId, OldSidecarId: retained.OldSidecarId})
 			}
 		}
@@ -349,7 +389,7 @@ func (self *SidecarInstance) networkErasePending(networkId Id) bool {
 	return document != nil && document.erasesNetwork(networkId)
 }
 
-// The receipt at the latest local commit, if one exists for the network.
+// The network's newest receipt at the latest local commit, if it has one.
 func (self *SidecarInstance) retainedStartOverNetwork(networkId Id) (sidecarRetainedNetwork, bool) {
 	if document := self.currentDocument(); document != nil {
 		if i := document.retainedNetworkIndex(networkId); i >= 0 {
@@ -428,7 +468,7 @@ func (self *SidecarInstance) commitCheckedNetworkRecord(record SidecarNetworkRec
 		}
 		document := self.currentDocument().clone()
 		retained := &document.RetainedNetworks[document.retainedNetworkIndex(record.NetworkId)]
-		if replace || record.Generation != 1 || record.SidecarId == retained.OldSidecarId {
+		if replace || record.Generation != 1 || 0 <= document.retainedDeviceIndex(record.NetworkId, record.SidecarId) {
 			return ErrSidecarStartOverPending
 		}
 		if err := edit(document); err != nil {
@@ -524,6 +564,14 @@ func (self *SidecarInstance) keychainWithLock(networkId Id) (*keychain, error) {
 	if err != nil {
 		return nil, err
 	}
+	if slices.ContainsFunc(wrap.roots, func(root keychainRoot) bool { return self.unlockKeyGivenUp(root.unlockGeneration) }) {
+		// the key store has the lost U's item again: from here on the network is under the new one
+		if wrap, err = self.rewrapRootsWithLock(wrap, opened.generationRoots); err != nil {
+			opened.close()
+			return nil, err
+		}
+		defer self.forgetLostUnlocksWithLock()
+	}
 	// A write goes under the newest root, which must outlive what goes under it.
 	if err := self.requireDurableWrapWithLock(keychainWrapPath(networkId), wrap.encode()); err != nil {
 		opened.close()
@@ -541,6 +589,10 @@ func (self *SidecarInstance) keychainWithLock(networkId Id) (*keychain, error) {
 // Reads a keychain without updating its wrap or cache. A recorded network with a missing wrap or
 // keychain is lost. A damaged one stays failed.
 func (self *SidecarInstance) readNetworkKeychainWithLock(networkId Id) (*keychain, *keychainWrap, error) {
+	// until a start over that was taken back is finished, the live tree is not the recorded device's
+	if err := self.finishStartOverReturnWithLock(networkId); err != nil {
+		return nil, nil, err
+	}
 	recorded := self.currentDocument().recordsNetwork(networkId)
 	wrap, err := self.readKeychainWrap(networkId)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -553,6 +605,10 @@ func (self *SidecarInstance) readNetworkKeychainWithLock(networkId Id) (*keychai
 		return nil, nil, err
 	}
 	roots, err := self.openRoots(wrap)
+	if errors.Is(err, ErrSidecarKeystoreLost) && !recorded {
+		// an enrollment that never finished, under a U that was given up
+		return nil, nil, ErrSidecarStoreAbsent
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -587,8 +643,13 @@ func (self *SidecarInstance) readKeychainWrap(networkId Id) (*keychainWrap, erro
 }
 
 // Every root in wrap, each under the U it names. A file naming a U this instance never had is damaged,
-// which is a failure and not a lock.
+// which is a failure and not a lock. One naming a U that was given up is lost while the key store has not got it back.
 func (self *SidecarInstance) openRoots(wrap *keychainWrap) (map[uint64][]byte, error) {
+	return self.openRootsUnder(wrap, self.namedUnlockKeyWithLock)
+}
+
+// openRoots with what answers a copy of U of a generation.
+func (self *SidecarInstance) openRootsUnder(wrap *keychainWrap, unlockKeyOf func(generation uint64) ([]byte, error)) (map[uint64][]byte, error) {
 	roots := map[uint64][]byte{}
 	fail := func(err error) (map[uint64][]byte, error) {
 		for _, opened := range roots {
@@ -598,7 +659,7 @@ func (self *SidecarInstance) openRoots(wrap *keychainWrap) (map[uint64][]byte, e
 	}
 	for i := range wrap.roots {
 		root := &wrap.roots[i]
-		unlockKey, err := self.unlockKeyOf(root.unlockGeneration)
+		unlockKey, err := unlockKeyOf(root.unlockGeneration)
 		if err != nil {
 			return fail(err)
 		}
@@ -671,6 +732,12 @@ func (self *SidecarInstance) createKeychain(networkId Id) (*keychain, error) {
 		var err error
 		opened, err = self.keychainWithLock(networkId)
 		if errors.Is(err, ErrSidecarStoreAbsent) {
+			if self.currentDocument().LostUnlockGeneration != 0 {
+				// what an enrollment that never finished left under a U that was given up opens for nobody
+				if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
+					return err
+				}
+			}
 			opened, err = self.createKeychainWithLock(networkId)
 		}
 		return err
@@ -860,6 +927,7 @@ func (self *SidecarInstance) lockWithLock(isEnd bool) []Id {
 		networkIds = append(networkIds, opened.networkId)
 	}
 	if self.state.Value() == SidecarInstanceOpen {
+		self.unlockRefused.Store(false)
 		self.state.Set(SidecarInstanceLocked)
 	}
 	return networkIds

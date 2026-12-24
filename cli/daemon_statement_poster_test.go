@@ -1,6 +1,6 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
-package main
+package cli
 
 import (
 	"os"

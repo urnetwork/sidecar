@@ -13,7 +13,7 @@
 // The ML-DSA-87 lines' forms are cmd/ur-sign's, written again here because that program links only the standard
 // library and cannot be imported; cmd_release_verify_test.go checks a signature ur-sign itself made.
 
-package main
+package cli
 
 import (
 	"bytes"

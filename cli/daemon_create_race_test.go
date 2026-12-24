@@ -9,7 +9,7 @@
 // stand only at its 10 s anchor retry, which on the Net's clock, unmoved here, never comes; and EvsClient.CreateRepo of
 // a shared repo failed "evs: the repo's group: gkm refused: 404".
 
-package main
+package cli
 
 import (
 	"context"

@@ -35,7 +35,7 @@
 // (startUrLocalInference): ur-engine beside ur, confined (INFER-M11-05), over the instance's engine and models
 // directories in <ur>/_local/<instance>, outside its state (InferDesktopLocalDirectory).
 
-package main
+package cli
 
 import (
 	"context"
@@ -181,6 +181,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		return nil
 	}
 	engine, err := sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
+		HelperPath:      urHelperPath("ur-engine"),
 		EngineDirectory: sidecar.InferEngineDirectory(files),
 		ModelDirectory:  sidecar.InferModelDirectory(files),
 		StateDirectory:  stateDirectory,

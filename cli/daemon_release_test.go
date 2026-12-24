@@ -1,6 +1,6 @@
 // The release a daemon leaves in its instance's state, and the spelling of releases (daemon_release.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -51,7 +51,7 @@ func TestDaemonReleaseRefusesAnOlderUr(t *testing.T) {
 func TestDaemonReleaseRecord(t *testing.T) {
 	directory := t.TempDir()
 	take := func(version string, allowOlder bool) error {
-		return takeUrDaemonRelease(directory, "default", version, false, true, allowOlder)
+		return takeUrDaemonRelease(directory, "default", version, false, false, true, allowOlder)
 	}
 	if err := take("2026.12.2+101", false); err != nil {
 		t.Fatal(err)
@@ -113,6 +113,36 @@ func TestUpdateReadsAReleaseBuildsVersion(t *testing.T) {
 	line, ok := updater.skewLine(&sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: "2026.12.2+101"})
 	if !ok || !strings.Contains(line, "2026.12.2-101") {
 		t.Fatalf("a release's daemon of another version: %q, %t", line, ok)
+	}
+}
+
+// Where the URnetwork app runs the daemon, ur names the older of the two as what to update, and never says that the
+// app's daemon restarts by itself.
+func TestOtherReleaseInTheApp(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		app     string
+		ur      string
+		says    string
+		another string
+	}{
+		{name: "an older ur", app: "2026.12.2+101", ur: "2026.12.1+90", says: "Update this ur: ur update", another: "Update the app"},
+		{name: "an older app", app: "2026.12.1+90", ur: "2026.12.2+101", says: "Update the app", another: "ur update"},
+		{name: "a build from source", app: "2026.12.1+90", ur: "", says: "Quit the app", another: "Update"},
+	} {
+		text := urAppOtherReleaseText(test.app, test.ur)
+		if !strings.Contains(text, test.says) || strings.Contains(text, test.another) || !strings.Contains(text, urReleaseName(test.app)) {
+			t.Errorf("%s: %q", test.name, text)
+		}
+	}
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		updater := world.updater()
+		updater.host.goos = goos
+		line, ok := updater.skewLine(&sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: "2026.12.2+101", InApp: true})
+		if !ok || !strings.Contains(line, "The URnetwork app runs") || strings.Contains(line, "restarts") {
+			t.Errorf("on %s: %q, %t", goos, line, ok)
+		}
 	}
 }
 

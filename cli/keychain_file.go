@@ -3,7 +3,7 @@
 // directory synced, so a kill leaves the old value or the new one. On Unix a file whose mode is looser than 0600, or
 // that another user owns, is refused rather than read, and so is a directory open to others (§5.9's 0600 key file).
 
-package main
+package cli
 
 import (
 	"errors"
@@ -41,20 +41,55 @@ func (self *osKeyStoreDirectory) read(file string) ([]byte, error) {
 		return nil, err
 	}
 	path := filepath.Join(self.directory, file)
-	info, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errOsKeyStoreFileAbsent
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("the key store's file is not a regular file")
-	}
-	if err := checkOsKeyStoreFileMode(info); err != nil {
+	if err := checkOsKeyStoreFile(path); err != nil {
 		return nil, err
 	}
 	return os.ReadFile(path)
+}
+
+// Refuses a file that is none of the user's own, and says when there is none.
+func checkOsKeyStoreFile(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return errOsKeyStoreFileAbsent
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("the key store's file is not a regular file")
+	}
+	return checkOsKeyStoreFileMode(info)
+}
+
+// The first path that keeps read from its files, and why. Nil where they all open. It reads nothing of them.
+func (self *osKeyStoreDirectory) fault() (string, error) {
+	info, err := os.Lstat(self.directory)
+	if err != nil {
+		return self.directory, err
+	}
+	if !info.IsDir() {
+		return self.directory, errors.New("the key store's directory is not a directory")
+	}
+	if err := checkOsKeyStoreDirectoryMode(info); err != nil {
+		return self.directory, err
+	}
+	entries, err := os.ReadDir(self.directory)
+	if err != nil {
+		return self.directory, err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(self.directory, entry.Name())
+		if err := checkOsKeyStoreFile(path); err != nil {
+			return path, err
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return path, err
+		}
+		file.Close()
+	}
+	return "", nil
 }
 
 // Replaces the file whole and durably. See osKeyStoreFiles.
