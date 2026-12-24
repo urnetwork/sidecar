@@ -11,6 +11,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -302,6 +303,85 @@ func TestStorageWholeStopsNoLogItsStoreRefuses(t *testing.T) {
 	}
 	if tip, err := whole.askRelease(ctx, run); err != nil || asked != 1 || !proto.Equal(tip, run.Tip()) {
 		t.Fatalf("a log this device's store takes was stopped %d times at %v: %v", asked, tip, err)
+	}
+}
+
+// api refuses a tip it was handed alone a second time where the plan has fallen since its answer was lost, or its log
+// admits this device no longer: the held log goes on only beside a log of api's that is stopped at that tip or gone, and
+// one api went on with is handed over.
+func TestStorageWholeNeverSequencesBesideALogApiTookBack(t *testing.T) {
+	net := newStorageJoinTestNet(t, "network of a renewed store", "owner")
+	ctx, networkId := t.Context(), net.networkId
+	device := newStorageJoinTestDevice(t, networkId, net.owner)
+	device.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}
+	setTestStorageMode(t, device.sidecar, StorageModeIsland, net.owner.sidecarId)
+	component := newTestStorageComponent(t, device.sidecar, false)
+	component.Opened(&SidecarStoreEnv{NetworkId: networkId, Log: device.sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	sequencer := service.ConfigSequencer()
+	run, err := verifyConfigAdoptRun(sequencer.settings.Verifier, net.signedGenesis, net.entries, maps.Clone(net.source.rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.descended = true
+	if err := sequencer.WriteRun(ctx, networkId, run); err != nil {
+		t.Fatal(err)
+	}
+	tip := run.Tip()
+	level, later := net.entries, append(slices.Clone(net.entries), []byte("an entry another device filed at api"))
+	fallen := &SidecarApiError{Status: http.StatusConflict, Code: storageLogLocalCode}
+	unadmitted := &SidecarApiError{Status: http.StatusForbidden, Code: "config_refused"}
+	silent := &SidecarApiError{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+	for name, test := range map[string]struct {
+		refusal error
+		api     *testConfigAdopter
+		// api's answer to the stop, nil for the tip asked
+		release error
+		asks    int
+		// nil where the log is handed over
+		want error
+		// whether the held log sequences on
+		continues bool
+	}{
+		"the plan fell and api went on":        {refusal: fallen, api: &testConfigAdopter{genesis: net.signedGenesis, entries: later}},
+		"api's log admits this device no more": {refusal: unadmitted, api: &testConfigAdopter{genesis: net.signedGenesis, entries: later}},
+		"the plan fell and api stops": {
+			refusal: fallen, api: &testConfigAdopter{genesis: net.signedGenesis, entries: level}, asks: 1, want: ErrStorageMigrationHandoverRefused, continues: true},
+		"api sequences the log": {
+			refusal: unadmitted, api: &testConfigAdopter{genesis: net.signedGenesis, entries: level},
+			release: &SidecarApiError{Status: http.StatusConflict, Code: "config_adopted"}, asks: 1, want: errStorageMigrateRetryPending},
+		"no answer to the stop": {
+			refusal: fallen, api: &testConfigAdopter{genesis: net.signedGenesis, entries: level}, release: silent, asks: 1, want: errStorageMigrateRetryPending},
+		"api keeps no log":         {refusal: fallen, api: &testConfigAdopter{err: fallen}, want: ErrStorageMigrationHandoverRefused, continues: true},
+		"api's log is not read":    {refusal: fallen, api: &testConfigAdopter{err: silent}, want: errStorageMigrateRetryPending},
+		"the answer is lost again": {refusal: silent, api: &testConfigAdopter{genesis: net.signedGenesis, entries: level}, want: errStorageMigrateRetryPending},
+	} {
+		if moved, err := sequencer.StopMovedPast(ctx, networkId, Id{}, tip); err != nil || !proto.Equal(moved.From, moved.Tip) {
+			t.Fatalf("%s: the stop: %+v, %v", name, moved, err)
+		}
+		// api's own log lies past this store's by now, or is not read: where it ended is the stop's to say
+		if past, err := device.sidecar.storageWholePast(ctx, service, run.State()); err != nil || !proto.Equal(past, tip) {
+			t.Fatalf("%s: api's copy ends at %v, not at %v: %v", name, past, tip, err)
+		}
+		asks := 0
+		whole := &storageWholeAccess{
+			sidecar: device.sidecar, service: service, adopter: test.api,
+			log: &testLogReleaser{release: func(asked *bridge.AuthPin) (*bridge.AuthPin, error) {
+				asks += 1
+				if !proto.Equal(asked, tip) {
+					t.Errorf("%s: api was asked to stop at %v", name, asked)
+				}
+				return asked, test.release
+			}},
+		}
+		err := whole.settleTip(ctx, tip, test.refusal)
+		moved, movedErr := sequencer.MovedTo(ctx, networkId)
+		if !errors.Is(err, test.want) || asks != test.asks || movedErr != nil || (moved == nil) != test.continues {
+			t.Errorf("%s: %v after %d stops asked, the held log stopped as %+v, %v", name, err, asks, moved, movedErr)
+		}
 	}
 }
 
