@@ -134,9 +134,19 @@ type harnessReviewCharge struct {
 	cost     uint64
 }
 
-// Whether a check the person approved is left.
-func (self *harnessReviewBudget) room() bool {
-	return self != nil && !self.closed.Load() && self.checks < 2
+// What the run's reviews came to so far: its checks and their cost, over the first pass and each later item.
+func (self *harnessDeliveryReviewer) spent() (int, uint64) {
+	checks, cost := self.earlierChecks, self.earlierCost
+	if self.budget != nil {
+		checks, cost = checks+self.budget.checks, cost+min(self.budget.cost, math.MaxUint64-cost)
+	}
+	return checks, cost
+}
+
+// Whether one of the two checks the person approved for the run is left (§49.12).
+func (self *harnessDeliveryReviewer) room() bool {
+	checks, _ := self.spent()
+	return self.budget != nil && !self.budget.closed.Load() && checks < 2
 }
 
 // A third delivery cannot consume a reservation the person never approved.
