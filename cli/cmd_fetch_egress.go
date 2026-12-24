@@ -24,7 +24,7 @@
 //
 // Logs name no address and no selector (I-13).
 
-package main
+package cli
 
 import (
 	"context"

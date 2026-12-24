@@ -4,7 +4,7 @@
 // its refusal, and the connection is closed however an asking ends. The helper with the real polkit is
 // cli/ur-unlock's own test.
 
-package main
+package cli
 
 import (
 	"context"

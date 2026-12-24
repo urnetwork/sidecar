@@ -2,7 +2,7 @@
 // a daemon with no client logs in first, and one with no ur-cli says how to enroll; each phase prints what it waits on;
 // a stop exits non-zero; a recovered device is offered a new code; and recovery.recover is a Confirm method.
 
-package main
+package cli
 
 import (
 	"context"

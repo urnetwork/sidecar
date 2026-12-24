@@ -39,6 +39,11 @@ const sumsFile = "toolchain.sum"
 //go:embed tool library toolchain.sum
 var ownFiles embed.FS
 
+// The license of what Go took from Inferno, which stands in those source files alone.
+//
+//go:embed inferno.txt
+var infernoLicense string
+
 // The desktops the apps and ur run on (§4.10's six targets).
 const defaultNativeTargets = "darwin/amd64,darwin/arm64,linux/amd64,linux/arm64,windows/amd64,windows/arm64"
 
@@ -318,12 +323,12 @@ func build(goRoot string, folders *buildFolders, nativeTargets []string, sums ma
 			return nil, err
 		}
 	}
-	// Go's license asks that every copy in binary form carry it
+	// both licenses ask that every copy in binary form carry them
 	license, err := os.ReadFile(filepath.Join(goRoot, "LICENSE"))
 	if err != nil {
 		return nil, err
 	}
-	if _, err := writeOutput(outputDirectory, "LICENSE", license, 0o644); err != nil {
+	if _, err := writeOutput(outputDirectory, "LICENSE", append(license, "\n"+infernoLicense...), 0o644); err != nil {
 		return nil, err
 	}
 	content, err := json.MarshalIndent(manifest, "", "\t")

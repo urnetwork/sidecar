@@ -10,7 +10,7 @@
 // holds its commit, before it answers with a line. --follow leaves a job in the daemon, which appends to --out as
 // entries verify and ends with this sidecar's read of the log.
 
-package main
+package cli
 
 import (
 	"context"

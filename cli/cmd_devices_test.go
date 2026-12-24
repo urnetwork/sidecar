@@ -4,7 +4,7 @@
 // here answers the devices methods as a test scripts them and records each call; the root's own handlers are tested
 // in daemon_devices_test.go, and through a real daemon and Sidecar in sidecartest's FS-98 schedules.
 
-package main
+package cli
 
 import (
 	"context"

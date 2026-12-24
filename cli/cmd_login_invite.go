@@ -4,7 +4,7 @@
 // device to let it in, with a proof made from the link's client-only fragment. That fragment goes to the daemon alone,
 // and nothing here prints the link.
 
-package main
+package cli
 
 import (
 	"context"
@@ -61,6 +61,12 @@ func (self *urLoginInvite) command() (*sidecar.AdminCommand, error) {
 	})
 }
 
+// What the link vouches for, for the enrollment: the device holds the first log it reads to it.
+func (self *urLoginInvite) anchor() *urEnrollAnchor {
+	anchor := self.invite.Fragment().EnrollAnchor()
+	return &urEnrollAnchor{GenesisSha256: anchor.GenesisSha256, HeadVersion: anchor.HeadVersion, HeadChain: anchor.HeadChain}
+}
+
 func (self *urLoginInvite) header() http.Header {
 	header := http.Header{}
 	header.Set(urInviteBearerHeader, self.invite.Bearer())
@@ -100,6 +106,13 @@ func (self *urLoginInvite) authKey(body []byte) (string, error) {
 	return result.AuthKey, nil
 }
 
+var errUrInviteNetwork = errors.New("this isn't the network your link was made for, so this device asked for nothing")
+
+// The daemon refused what the link vouches for, against the log or the anchor this device keeps.
+func isUrInviteOfAnotherNetwork(err error) bool {
+	return err != nil && strings.Contains(err.Error(), sidecar.ErrSidecarAnchorMismatch.Error())
+}
+
 // Asks the inviting device to let this one in, once it is enrolled. A join the daemon keeps goes to api again by itself,
 // so only one it did not take fails.
 func (self *urLoginInvite) askToJoin(ctx context.Context, cli *urCli, networkId *sidecar.Id) error {
@@ -115,9 +128,8 @@ func (self *urLoginInvite) askToJoin(ctx context.Context, cli *urCli, networkId 
 	if stateErr := cli.callDaemon(ctx, sidecar.DaemonMethodMembersJoinState, &sidecar.DaemonMembersParams{Network: network}, false, state); stateErr == nil && (state.Waits || state.LetIn) {
 		return nil
 	}
-	if strings.Contains(err.Error(), sidecar.ErrSidecarAnchorMismatch.Error()) {
-		return errors.New("this isn't the network your link was made for, so this device asked for nothing. " +
-			"Tell the person who invited you, and sign this device out with ur logout")
+	if isUrInviteOfAnotherNetwork(err) {
+		return fmt.Errorf("%w. Tell the person who invited you, and sign this device out with ur logout", errUrInviteNetwork)
 	}
 	return fmt.Errorf("this device is signed in, but it couldn't ask to be let in: %w", err)
 }

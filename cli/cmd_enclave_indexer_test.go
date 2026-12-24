@@ -1,7 +1,7 @@
 // A control daemon on the local test socket exercises grant, revoke,
 // no terminal, no confirmation and refusal before review.
 
-package main
+package cli
 
 import (
 	"context"

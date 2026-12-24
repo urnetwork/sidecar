@@ -1,6 +1,6 @@
 // A reserve on an existing enclave changes the deposit only. A create
 // or start goes through its own signed kind 19 instead (§48.13).
-package main
+package cli
 
 import (
 	"context"

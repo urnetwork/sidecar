@@ -163,6 +163,16 @@ func (self *testSessionActHost) ask(agent sidecar.HarnessAgent, text string) {
 	self.prompt(agent, text)
 }
 
+// The last that a model of this device was told.
+func (self *testSessionActHost) heard() string {
+	requests := self.router.made()
+	if len(requests) == 0 || len(requests[len(requests)-1].Messages) == 0 {
+		return ""
+	}
+	messages := requests[len(requests)-1].Messages
+	return messages[len(messages)-1].Text()
+}
+
 // Goes on with run here, after silentId had it last without giving it up, the zero Id for a holder that did. Where silentRunIds are given it
 // gave up all others.
 func (self *testSessionActHost) take(runId sidecar.Id, silentId sidecar.Id, silentRunIds ...sidecar.Id) sidecar.HarnessAgent {
@@ -342,7 +352,7 @@ func TestSessionTakenOverAsksAboutAChildsActs(t *testing.T) {
 			laptop.ask(child, "Make the alias ada.")
 			act.set(nil)
 			if act.done() != 1 {
-				t.Fatalf("the child did %d acts", act.done())
+				t.Fatalf("the child did %d acts, and heard: %s", act.done(), laptop.heard())
 			}
 			if err := laptop.record.Flush(t.Context()); (err == nil) != stays {
 				t.Fatalf("the laptop's record: %v", err)
@@ -403,7 +413,7 @@ func TestSessionTakenOverAsksAboutAChildThatWorksOn(t *testing.T) {
 				silentId = sidecar.Id{}
 			}
 			if act.done() != 1 {
-				t.Fatalf("the child did %d acts", act.done())
+				t.Fatalf("the child did %d acts, and heard: %s", act.done(), laptop.heard())
 			}
 			if err := laptop.record.Flush(t.Context()); err != nil {
 				t.Fatal(err)

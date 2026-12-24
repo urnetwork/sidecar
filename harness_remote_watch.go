@@ -141,6 +141,10 @@ func harnessRelayedDialog(request *HarnessUiRequest) *HarnessUiRequest {
 		if len(clean.Options) == 0 {
 			return nil
 		}
+		if request.Facts != nil && request.Facts.MaybeCharged {
+			// a retry from here may pay a second time too
+			clean.Facts = &HarnessUiFacts{MaybeCharged: true}
+		}
 	case HarnessUiConfirm:
 		// The only confirmation that can be reconstituted from the model
 		// failure choices is a retry. No approval or tool prompt qualifies.

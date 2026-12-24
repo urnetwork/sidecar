@@ -12,7 +12,8 @@
 //  3. computeTeeBroker.prepare: the caller's admission of that exact selection, the provider's authenticated instance
 //     list read through the pinned adapter within the earliest live authority, and every instance's nonces committed as
 //     grants to this caller and request, all or none. A refusal is capacity with the account's retry time: nothing was
-//     granted, and the broker does not say which authority refused;
+//     granted, and the broker does not say which authority refused. It is held, reason network_calls, where the
+//     network's own open calls fill its share of the account (owner decision 1266);
 //  4. the answer: every instance, unchosen, its key, its granted nonces and its load hint, the grants' lifetime from now
 //     rounded down, and the device's own nonce authority (a beacon fetch is teep-m12b-beacon-nonces').
 //
@@ -26,7 +27,8 @@
 //     non-canonical or oversized header refuses before it is decoded, and an oversized envelope before the stream
 //     opens;
 //  3. the caller's admission of the exact selection, one-use grant and both holds before the stream opens.
-//     A short account answers capacity with the retry time. A payment pause releases the holds before dispatch.
+//     A short account answers capacity with the retry time, and a network whose open calls fill its share held, as
+//     prepare does. A payment pause releases the holds before dispatch.
 //  4. the stream: computeTeeBroker.invoke sends the envelope unread to the
 //     signed invoke route alone, relays the provider's answer (a streamed call's frames byte for byte; a buffered
 //     call's answer read whole within AnswerMaxByteCount as one e2e_buffered event of its unpadded base64url, QD-1832)
@@ -109,6 +111,19 @@ func (self *computeTeeBroker) capacity() *ComputeRefusal {
 	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: self.account.settings.CapacityRetryAfter}
 }
 
+// The refusal of a call that has to wait for another of its network's to end (computeChutesUsdcAccount.waits), nil
+// where it need not or the broker does not admit it anyway.
+func (self *computeTeeBroker) waits(ctx context.Context, request computeTeeRequest) *ComputeRefusal {
+	if !self.ready() {
+		return nil
+	}
+	terms, ok := self.authorized(ctx, request)
+	if !ok {
+		return nil
+	}
+	return self.account.waits(ctx, request.networkId, terms.reserveUnits)
+}
+
 // Whether the broker's newest verified policy is the version the device names.
 func (self *computeTeeBroker) policyIs(version uint64) bool {
 	policy := self.account.policy()
@@ -148,6 +163,11 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 	}
 	if !broker.policyIs(parsed.GetPolicyVersion()) {
 		request.Refuse(stale)
+		return
+	}
+	// a call that has to wait for another of its network's is told before its device spends a nonce
+	if refusal := broker.waits(request.Ctx, tee); refusal != nil {
+		request.Refuse(refusal)
 		return
 	}
 	prepared, err := broker.prepare(request.Ctx, tee)

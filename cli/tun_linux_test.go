@@ -25,7 +25,7 @@
 // on, a datagram an unmarked socket sends to an IPv6 address beyond the host rides ur tun, and one a socket carrying the
 // exits mark sends, as the daemon's own do, leaves by the test's tun.
 
-package main
+package cli
 
 import (
 	"context"

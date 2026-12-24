@@ -2,7 +2,7 @@
 // daemon's first start on a cloud VM (cloud_boot.go, D-CORE-26). The unit is read from the build checkout beside this
 // one, the monoroot's layout, so a change to either side that parts them fails here.
 
-package main
+package cli
 
 import (
 	"errors"

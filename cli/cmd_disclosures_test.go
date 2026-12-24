@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur disclosures (cmd_disclosures.go; CTRUST-M11-01, CTRUST-M12-01, CTRUST-M12-02): the list of the newest verified
 // policy's disclosures, each id's version, summary and what it asks before, in the terminal's locale, its --json shape,

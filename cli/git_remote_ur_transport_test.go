@@ -2,7 +2,7 @@
 
 // The Git helper over a private Unix socket, including a real Git repository on the local engine network.
 
-package main
+package cli
 
 import (
 	"bytes"

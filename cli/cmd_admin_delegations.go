@@ -8,7 +8,7 @@
 // where a newer one superseded it, never by admissions or agents, since it admits nothing. Its revocation takes no
 // --leaked: it admitted nothing to park, and the log refuses one that carries a since_n.
 
-package main
+package cli
 
 import (
 	"context"

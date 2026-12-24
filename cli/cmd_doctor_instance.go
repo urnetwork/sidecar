@@ -1,5 +1,5 @@
 // Per-instance checks use control reads only. A failed dial never starts a daemon.
-package main
+package cli
 
 import (
 	"bytes"

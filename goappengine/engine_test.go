@@ -126,6 +126,9 @@ func TestMain(m *testing.M) {
 		_ = engine.Close(context.Background())
 		_ = os.RemoveAll(engine.directory)
 	}
+	if directory, err := testToolDirectory(); err == nil {
+		_ = os.RemoveAll(directory)
+	}
 	os.Exit(code)
 }
 

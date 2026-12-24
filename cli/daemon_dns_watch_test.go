@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The daemon's zone watch (daemon_dns.go; D-TRUST-9, DNS-M5-22): startUrDns, which network.start runs for each network
 // the daemon hosts, adds the core's zone watch beside the dns component. At the network's first client generation the

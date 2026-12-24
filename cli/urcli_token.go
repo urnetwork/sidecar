@@ -15,7 +15,7 @@
 // Nothing here prints the token, the code, the verifier or the command's answer: the person reads the URL, the
 // consent code and errors, which carry statuses and codes, never a body.
 
-package main
+package cli
 
 import (
 	"bytes"

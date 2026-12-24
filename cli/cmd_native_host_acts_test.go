@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur native-host and §5.8's two calls (CORE-M8-03, D-SDK-30): a remote-mode app's two-call methods are Confirm methods
 // no extension reaches. The native host answers a revocation's REVOKE_NOT_CAPABLE itself and refuses the rest at its

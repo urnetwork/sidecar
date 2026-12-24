@@ -5,7 +5,7 @@
 // model behind INFER's own router, with the policy and catalog of the strength test (daemon_harness_test.go) and a
 // third model whose answer takes nearly all of its window.
 
-package main
+package cli
 
 import (
 	"context"
@@ -154,7 +154,7 @@ func TestDaemonHarnessSituationThroughUrHarness(t *testing.T) {
 			t.Errorf("the writer did not close: %v", err)
 		}
 	}()
-	world.memberVault(engines).awaitVault(writer)
+	world.awaitVault(engines, writer)
 	restorePoster, err = sidecar.SetHarnessVaultTestStatementPoster(writer, func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		create, ok := body.(*protocol.RepoCreate)
 		if kind != bridge.SignedType_SIGNED_REPO_CREATE || !ok ||

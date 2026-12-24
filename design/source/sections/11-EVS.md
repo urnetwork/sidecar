@@ -2774,7 +2774,8 @@ when      hourly (so each day everything older than 24 h leaves the batches; own
           batches leave NVMe within 26 h, and a small repo's history leaves its parcels within 7 d (move, below),
           except while P0 holds the write budget's bucket empty, when evacuation waits with every class but P0 and
           batches pass 26 h within the hour; it restarts as the P0 storm ends, oldest minute first, while the bucket
-          refills (owner decisions 186, 190; 11.21)
+          refills (owner decisions 186, 190; 11.21); a run passes over at most 1,440 minutes that wait, and a minute
+          that waits only for a preservation hold isn't one of them (owner decision 1279; not joined yet)
 resolve   per batch, GET it whole; per record, Resolve its push id on its ref (11.8): committed at this place ->
           keep; committed at another place -> drop; dead -> drop, deleting of the slots its record lists only
           those whose origin, read by a HEAD after the repo recheck, is that record's statement and whose
@@ -3610,6 +3611,7 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in Â
 - *Before the person confirms,* the page shows the export's date, the devices in it and when the device will be able to read and write. The restore refuses an export of a network with other members, and one older than the words.
 - *Mail in between may be lost.* Nothing receives it during the wait, and senders give up after 14 hours to 5 days.
 - *Without an export the data is gone,* and the app says so before it can happen.
+- *Where.* Every app and `ur` can bring an export back with the words, not ur.io alone (owner decision 1271; a condition of the first release, not joined yet).
 - *The clock.* The 72 hours end at a tick that the store's holder makes (D-TEAM-34). No code makes these ticks yet.
 
 **When somebody deletes their account (owner decision 1167; built in the server, not joined yet, 2026-12-24).** Before that every app says what is lost. With hosted storage it is the mail, saved logins, sessions and files on URnetwork, deleted for good. With local storage it says what goes and what stays on the person's own devices.
