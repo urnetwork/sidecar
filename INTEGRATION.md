@@ -929,9 +929,9 @@ alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests
 **Other owner items that touch testing:**
 
 - Counsel reads the broker's refused regions (QD-1439) alongside, holding no exit.
-- There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony. Owner decision 1149 has the
-  apps' release keys sign `ur`'s releases instead, so that ceremony is for the compute policy's certificate alone
-  (DESIGN-COMPUTE.md §5.4).
+- There is no `RELEASE-KEY.pub`, and none is to be made: the apps' release keys sign `ur`'s releases and the compute
+  policy ([owner decision 1149](DESIGN.md#od-1149), [owner decision 1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4).
+  Neither is built yet (2026-12-24), and M11's exit waits on that instead of on a key ceremony.
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
 - The owner's disclosure review covers QD-1440's generic wording of `connect:custom`.
@@ -22972,7 +22972,7 @@ model that caches by itself.
 
 *P0 · this release, on M13a · the phone apps, a desktop and a visitor's browser · from CO-195; §58.7*
 
-**It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.**
+**It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.** On Community the store has to be on a device that stays on, since a phone can't move its storage yet (§58.7).
 
 <a id="wasm-2"></a>
 
