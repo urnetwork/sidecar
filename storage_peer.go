@@ -64,6 +64,9 @@ const (
 	StoragePeerAgentsVault
 	// A retired island pairing at the designated network store, pending its full admission.
 	StoragePeerJoining
+	// At the island the network's store became, a device it left on an island of its own (storage_migrate_keep.go): the
+	// pairing route, and the log to the entry that left it, which may be the first it hears of it.
+	StoragePeerLeft
 )
 
 // The class's name in a trace.
@@ -81,6 +84,8 @@ func (self StoragePeerClass) String() string {
 		return "agents_vault"
 	case StoragePeerJoining:
 		return "joining"
+	case StoragePeerLeft:
+		return "left"
 	}
 	return fmt.Sprintf("StoragePeerClass(%d)", int(self))
 }
@@ -248,6 +253,21 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 			if _, designated := state.StoreIndexer(); designated {
 				return 0, ErrStoragePeerRefused
 			}
+		}
+		if configLeftMemberDevice(row) && configUnpairedAdmission(row, peer.SidecarId) && row.GetRevokedAt() <= state.n {
+			if peer.InProcess || peer.Tagged || !configIdentityKeyValid(peer.IdentityPublicKey) ||
+				state.n != snapshot.Pin.GetVersion() || !state.OnChain(snapshot.Pin) {
+				return 0, ErrStoragePeerRefused
+			}
+			_, designated := state.StoreIndexer()
+			switch network := self.deps.NetworkStore != nil && self.deps.NetworkStore(state); {
+			case network:
+				// it may join the network's store again, as any device of the network may
+				return StoragePeerUnadmitted, nil
+			case !designated:
+				return StoragePeerLeft, nil
+			}
+			return 0, ErrStoragePeerRefused
 		}
 		if !storageSidecarStanding(state, snapshot.Acl, peer.SidecarId, now) {
 			return 0, fmt.Errorf("%w: an admission that no longer stands", ErrStoragePeerRefused)

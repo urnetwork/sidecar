@@ -32,6 +32,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -529,10 +530,85 @@ const configCapabilityFormer = uint32(bridge.SidecarCapability_SIDECAR_CAPABILIT
 
 // Whether a paired row is of a device that was this log's member device before: the store left it on an island of its
 // own (SidecarRevokeReason UNPAIRED), and it paired again. Its row keeps where and by whom it was first admitted, since
-// what it signed then stands, and LiveSince says where the pairing began; an ordinary pairing begins at its admission. A
-// pairing whose suspension was lifted reads the same, and nothing rests on it: a paired device signs no entry.
+// what it signed then stands, and LiveSince says where the pairing began; an ordinary pairing begins at its admission.
 func configFormerMemberDevice(row *bridge.SidecarRow) bool {
-	return configRowPaired(row) && row.GetAdmittedAt() < row.GetLiveSince()
+	return configRowPaired(row) && slices.ContainsFunc(row.GetConfirmations(), func(record *bridge.ConfirmationRow) bool {
+		return record.GetKind() == configRecordLeft
+	})
+}
+
+// Keeps on row, a new admission of a device whose present row prior is one the store left or a pairing after it, when
+// and by whom the device was a member device before, and, unless row is a pairing, that it is one again from n on, by
+// signers.
+func configRecordReadmission(row *bridge.SidecarRow, prior *bridge.SidecarRow, n uint64, signers []ConfigSigner) {
+	record := func(kind uint32, signer []byte, at uint64) {
+		row.Confirmations = append(row.Confirmations, &bridge.ConfirmationRow{Kind: kind, Signer: bytes.Clone(signer), At: at})
+	}
+	if configLeftMemberDevice(prior) {
+		if !slices.ContainsFunc(row.Confirmations, func(kept *bridge.ConfirmationRow) bool { return kept.GetKind() == configRecordAdmitted }) {
+			for _, signer := range prior.GetAdmissionSigners() {
+				record(configRecordAdmitted, signer, prior.GetAdmittedAt())
+			}
+			if len(prior.GetAdmissionSigners()) == 0 {
+				record(configRecordAdmitted, nil, prior.GetAdmittedAt())
+			}
+		}
+		record(configRecordLeft, nil, prior.GetRevokedAt())
+	}
+	if !configRowPaired(row) {
+		for _, signer := range signers {
+			record(configRecordAdmitted, signer.RowsSigner(), n)
+		}
+	}
+}
+
+// Each signer of each of the row's admissions as a member device or a tagged one, with the admission's position: the one
+// its row holds, or where the store left the device since every one it had (configRecordReadmission).
+func configRowAdmissions(row *bridge.SidecarRow) iter.Seq2[uint64, []byte] {
+	return func(yield func(uint64, []byte) bool) {
+		recorded := false
+		for _, record := range row.GetConfirmations() {
+			if record.GetKind() != configRecordAdmitted {
+				continue
+			}
+			recorded = true
+			if len(record.GetSigner()) != 0 && !yield(record.GetAt(), record.GetSigner()) {
+				return
+			}
+		}
+		if recorded {
+			return
+		}
+		for _, signer := range row.GetAdmissionSigners() {
+			if !yield(row.GetAdmittedAt(), signer) {
+				return
+			}
+		}
+	}
+}
+
+// Whether the device was a member device of this log at position, and the entry by which the store left it since, 0
+// where the admission of then is the present one.
+func configRowMemberSpan(row *bridge.SidecarRow, position uint64) (until uint64, member bool) {
+	since, open, recorded := uint64(0), false, false
+	for _, record := range row.GetConfirmations() {
+		switch record.GetKind() {
+		case configRecordAdmitted:
+			recorded = true
+			if !open {
+				since, open = record.GetAt(), true
+			}
+		case configRecordLeft:
+			if open && since <= position && position <= record.GetAt() {
+				return record.GetAt(), true
+			}
+			open = false
+		}
+	}
+	if !recorded {
+		return 0, row.GetAdmittedAt() <= position
+	}
+	return 0, open && since <= position
 }
 
 // The position from which the row's present admission stands: a replaced admission's row keeps the first one's.
@@ -835,6 +911,7 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 			for _, signer := range prior.GetAdmissionSigners() {
 				row.AdmissionSigners = append(row.AdmissionSigners, bytes.Clone(signer))
 			}
+			configRecordReadmission(row, prior, statement.n, statement.signers)
 		}
 	}
 	for _, signer := range statement.signers {

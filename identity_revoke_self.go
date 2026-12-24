@@ -60,13 +60,14 @@ type SidecarRemovalAuthority interface {
 	TakeRemoval(ctx context.Context, sidecarId Id, entryBytes []byte) error
 }
 
-// Whether authority holds sidecarId's verified removal.
+// Whether authority holds sidecarId's verified removal. A device the network's store left keeps its place in the network
+// on an island of its own (storage_leave.go), so it is no removal.
 func authorityRemoved(authority SidecarAuthority, sidecarId Id) bool {
 	if authority == nil {
 		return false
 	}
 	if admission := authority.Admission(sidecarId); admission != nil && admission.Row.GetRevokedAt() != 0 {
-		return true
+		return !configLeftMemberDevice(admission.Row)
 	}
 	remover, ok := authority.(SidecarRemovalAuthority)
 	return ok && remover.Removed(sidecarId)
@@ -185,6 +186,12 @@ func (self *Sidecar) VerifyRevocationClaim(ctx context.Context) (bool, error) {
 	if authorityRemoved(authority, identity.SidecarId) {
 		self.enterRevoked(generation)
 		return true, nil
+	}
+	if authority != nil {
+		if admission := authority.Admission(identity.SidecarId); admission != nil && configLeftMemberDevice(admission.Row) {
+			// the claim is of the entry by which the network's store left this device: the storage join acts on it
+			return false, nil
+		}
 	}
 	self.revocationUnverified(generation)
 	return false, nil

@@ -158,6 +158,8 @@ const (
 	// After a whole move's destination took the log and before the record says so, and before the clients switch.
 	StorageMigrateBarrierHandedOver StorageMigrateBarrier = "handed_over"
 	StorageMigrateBarrierSwitch     StorageMigrateBarrier = "switch"
+	// Before a store removal's last step (storage_migrate_keep.go).
+	StorageMigrateBarrierKeep StorageMigrateBarrier = "keep"
 )
 
 // One repo of a migration (§18's SidecarMigrationRepo).
@@ -352,6 +354,19 @@ type SidecarMigration struct {
 	Whole bool `json:"whole,omitempty"`
 	// A whole move's destination sequences the log: the source never appends to it again.
 	LogHandedOver bool `json:"log_handed_over,omitempty"`
+	// A store removal's (storage_migrate_keep.go): the position of the store indexer's designation it was proposed
+	// under, and of the one its start named this device by, 0 before; another designation since gives it up.
+	StoreProposedAt uint64 `json:"store_proposed_at,omitempty"`
+	StoreNamedAt    uint64 `json:"store_named_at,omitempty"`
+	// Each other device a store removal leaves on an island of its own, for the person's review.
+	Leaves []*SidecarMigrationLeave `json:"leaves,omitempty"`
+}
+
+// One device a store removal leaves with a store of its own.
+type SidecarMigrationLeave struct {
+	SidecarId Id `json:"sidecar_id"`
+	// The device's name in the network's config, "" for none.
+	Name string `json:"name,omitempty"`
 }
 
 // A deep copy, which a caller may change without changing the engine's record.
@@ -375,6 +390,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 		copied.Clashes[i] = clash.clone()
 	}
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
+	copied.Leaves = cloneStorageMigrationLeaves(self.Leaves)
 	return &copied
 }
 
@@ -549,6 +565,8 @@ type StorageMigrationEngineArgs struct {
 	MergeAccess StorageMigrationMergeAccessFunction
 	// Opens a whole move's stores; nil refuses every whole move.
 	WholeAccess StorageMigrationWholeAccessFunction
+	// The first and last steps of a store removal (storage_migrate_keep.go); nil refuses every one.
+	Removal *StorageMigrationRemoval
 	// A test's barrier (§11.13.1's resume row), nil in production: an error ends the run there as a kill would.
 	Barrier  func(barrier StorageMigrateBarrier, migrationId Id, repoId Id) error
 	Settings *SidecarStorageMigrateSettings
@@ -697,6 +715,7 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 				}
 				return storageMigrationWholeAccess(ctx, sidecar, source, destination, sourceNeeded)
 			},
+			Removal: storageMigrationRemovalOf(held),
 			MailConfig: func(ctx context.Context, ref StorageStoreRef, client *EvsClient, address string) (*MailConfig, error) {
 				sidecar, err := held()
 				if err != nil {
@@ -976,6 +995,9 @@ type StorageMigrationProposal struct {
 	// the destination (listeners_merge.go), is not recorded. Only for a merge, since a whole move carries the store as
 	// it is.
 	LeaveEmptyVaults bool
+	// A store removal's: the position of the store indexer's designation, and the devices it leaves.
+	StoreProposedAt uint64
+	Leaves          []*SidecarMigrationLeave
 }
 
 // Records a pending migration, which nothing moves until the person starts it. A proposal of an id already held
@@ -1029,6 +1051,7 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		MigrationId: proposal.MigrationId, Reason: proposal.Reason, State: SidecarMigrationPending,
 		Source: proposal.Source.clone(), Destinations: storageMigrateCloneStores(proposal.Destinations), RoomByteCount: -1,
 		SourceExportMillis: proposal.SourceExportMillis, DestinationExportMillis: proposal.DestinationExportMillis, Whole: whole,
+		StoreProposedAt: proposal.StoreProposedAt, Leaves: cloneStorageMigrationLeaves(proposal.Leaves),
 	}
 	for _, repo := range repos {
 		copied := repo.clone()
@@ -1100,8 +1123,14 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 	if destination == nil {
 		return nil, fmt.Errorf("%w: not one of the migration's destinations", errInvalidSettings)
 	}
-	if err := storageMigrateCheckHolders(migration.Source, *destination); err != nil {
-		return nil, err
+	if migration.removesStore() {
+		// the network's store stands whole at this device before it becomes this device's island
+		destination.Mode = StorageModeNetwork
+	}
+	if !migration.removesStoreHere() {
+		if err := storageMigrateCheckHolders(migration.Source, *destination); err != nil {
+			return nil, err
+		}
 	}
 	migration.Destination = destination
 	migration.State = SidecarMigrationRunning
@@ -1464,8 +1493,10 @@ func (self *StorageMigrationEngine) newRun(ctx context.Context, migration *Sidec
 	if migration.Destination == nil {
 		return nil, fmt.Errorf("%w: no destination chosen", ErrStorageMigrationState)
 	}
-	if err := storageMigrateCheckHolders(migration.Source, *migration.Destination); err != nil {
-		return nil, err
+	if !migration.removesStoreHere() {
+		if err := storageMigrateCheckHolders(migration.Source, *migration.Destination); err != nil {
+			return nil, err
+		}
 	}
 	if migration.Whole {
 		return self.newWholeRun(ctx, migration)

@@ -117,6 +117,13 @@ func (self *ConfigLogRoutes) admitted(state *ConfigState, caller ConfigLogCaller
 	if configSequencerPaired(row) || state.Suspended(caller.SidecarId) {
 		return false, configLogUnadmitted()
 	}
+	if configLeftMemberDevice(row) {
+		// a device the store left reads and asks to come back as one it does not know, under the key it had
+		if caller.InProcess || !state.IdentityKeyMatches(caller.SidecarId, caller.IdentityPublicKey) {
+			return false, configLogUnadmitted()
+		}
+		return false, nil
+	}
 	if _, standing := state.standingSidecar(caller.SidecarId, self.sequencer.settings.Clock.Now().UnixMilli()); !standing {
 		return false, configLogUnadmitted()
 	}
@@ -532,7 +539,9 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 	peer, ok := StoragePeerOf(req.Context())
 	if !ok || peer.NetworkId != self.networkId ||
 		(!peer.InProcess && (peer.ClientId == (Id{}) ||
-			(peer.Class != StoragePeerAdmitted && peer.Class != StoragePeerUnadmitted && peer.Class != StoragePeerJoining))) {
+			(peer.Class != StoragePeerAdmitted && peer.Class != StoragePeerUnadmitted && peer.Class != StoragePeerJoining &&
+				peer.Class != StoragePeerLeft))) ||
+		peer.Class == StoragePeerLeft && (req.Method != http.MethodGet || req.URL.Path != "/network/config/projection") {
 		configLogWriteError(w, configLogUnadmitted())
 		return
 	}
@@ -560,9 +569,19 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 				return
 			}
 		}
-		plan, err := self.sequencer.planRead(ctx, self.networkId, after, true, func(state *ConfigState) error {
-			_, err := self.admitted(state, caller)
-			return err
+		plan, err := self.sequencer.planRead(ctx, self.networkId, after, true, func(state *ConfigState) (uint64, error) {
+			if _, err := self.admitted(state, caller); err != nil {
+				return 0, err
+			}
+			if peer.Class != StoragePeerLeft {
+				return 0, nil
+			}
+			// what the store did since it left this caller is its holder's own
+			until := state.SidecarRow(caller.SidecarId).GetRevokedAt()
+			if until == 0 {
+				return 0, configLogUnadmitted()
+			}
+			return until, nil
 		})
 		if err != nil {
 			configLogWriteError(w, err)
