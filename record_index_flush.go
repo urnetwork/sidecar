@@ -4,6 +4,15 @@ package sidecar
 
 import "context"
 
+// flushRecord for a host that ends this Sidecar by its context, as a daemon does after a signal: CloseAndWait then finds
+// nothing that still sends. Nothing once the Sidecar has ended.
+func (self *Sidecar) FlushRecord(ctx context.Context) {
+	if self.ctx == nil || self.ctx.Err() != nil {
+		return
+	}
+	self.flushRecord(ctx)
+}
+
 // Sends what the record's logs still hold before this device stops or its app leaves the foreground, deposits that would
 // wait DepositInterval among them (RECORD.md 5.3's deposits row), then the index files the record's streams and the git
 // repos' journals (repo_index.go) owe (15.2.9's when row), all within RecordIndexSettings.FlushTimeout, ctx and the

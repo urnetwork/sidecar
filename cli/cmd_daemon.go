@@ -30,9 +30,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -981,17 +983,23 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}
 		}
 	}
-	defer func() {
+	remainingSidecars := func() []*sidecar.Sidecar {
 		runningLock.Lock()
-		remaining := []*sidecar.Sidecar{}
-		for running := range runningSidecars {
-			remaining = append(remaining, running)
-		}
-		runningLock.Unlock()
-		for _, running := range remaining {
+		defer runningLock.Unlock()
+		return slices.Collect(maps.Keys(runningSidecars))
+	}
+	defer func() {
+		for _, running := range remainingSidecars() {
 			closeSidecar(running)
 		}
 	}()
+	hosted.flushRecords = func() {
+		var flushes sync.WaitGroup
+		for _, running := range remainingSidecars() {
+			flushes.Go(func() { running.FlushRecord(context.Background()) })
+		}
+		flushes.Wait()
+	}
 	// each network's key and evs clients (daemon_clients.go), and its local git tier under <state>, an ephemeral daemon's
 	// in a directory of its own there (daemon_ephemeral_git.go), run by the system git, each mount's hooks exec'ing this
 	// daemon's own ur git-hook
