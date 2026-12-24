@@ -497,8 +497,11 @@ kept         nothing. A recipient, a destination or a program that another devic
              after an unlock, and no standing approval (DESIGN-COMPUTE.md §29.10) rests on one
 presence     where this sidecar registered a presence key, that key's prompt stays what it is and nothing asks
              twice: approvals.unlock is one more way, never one after the other
-admins       a network that names its kinds of proof (§8.5's evidenceDefault, a rule's evidence) and leaves unlock
-             out refuses it. The switch for a Team's admins is not built yet
+admins       the policy's evidenceUnlock (§8.5), true where it is left out: false refuses every unlock, whatever a
+             list names, and leaves automatic approvals as they are (owner decision 1209). A network that names its
+             kinds of proof (evidenceDefault, a rule's evidence) and leaves unlock out refuses it too. An app turns
+             it with approvals.unlock.set, against the digest of the plan that approvals.unlock.policy answered,
+             through the policy's own save
 ```
 
 What this does not stop. The computer vouches for itself, so a gate takes its word as it takes `harness`'s: the rows cannot tell a document that names the three other channels from one that names none, and there the computer that asks is the only one that refuses. Another program of the same person can raise the prompt for a real open request, draw its own window over the app, or have an agent file the request it wants approved; it cannot approve without the unlock, nor change the request between the prompt and the signature. A program that reads `ur`'s memory or key store can sign with no prompt at all. Windows Hello with a face may unlock for somebody who only looks at the screen. The refusal of an agent's shell knows harnesses as 16.6's An agent's shell says, with the same limits.

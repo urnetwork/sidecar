@@ -100,6 +100,9 @@ type AclPolicy struct {
 	// Whether the document wrote evidenceDefault. An older document could use its presence to force ask.
 	// Rows and rule ids read EvidenceDefault alone.
 	EvidenceDefaultWritten bool
+	// Whether the document's evidenceUnlock is false: no unlock counts, whatever a list names (acl_unlock_switch.go;
+	// owner decision 1209). True where it is left out. No row carries it: the computer that asks reads the document.
+	EvidenceUnlockOff bool
 	// The DNS-SD service types the network's hosts gather and publish beyond or short of §17.7.1's default list (owner
 	// decision 778). Nil without a discovery block. It stays on devices and enters no row, since no gate reads it.
 	Discovery *AclDiscoveryBlock
@@ -576,6 +579,12 @@ func (self *aclPolicyReader) readPolicy(policy *AclPolicy) error {
 			return func() (err error) {
 				policy.EvidenceDefault, err = self.readEvidence()
 				policy.EvidenceDefaultWritten = err == nil
+				return err
+			}
+		case "evidenceUnlock":
+			return func() error {
+				counts, err := self.readBool()
+				policy.EvidenceUnlockOff = err == nil && !*counts
 				return err
 			}
 		case "discovery":
@@ -1157,9 +1166,10 @@ func parseAclAction(text string) (protocol.AclAction, error) {
 	return 0, aclPolicyRefusal("an unknown action")
 }
 
-// Whether evidenceDefault takes the asking computer's unlock: where the document names it, or names no list.
+// Whether the asking computer's unlock counts where no rule's own list governs: evidenceUnlock isn't false, and
+// evidenceDefault names it or is left out.
 func (self *AclPolicy) unlockDefault() bool {
-	return !self.EvidenceDefaultWritten || slices.Contains(self.EvidenceDefault, AclEvidenceUnlock)
+	return !self.EvidenceUnlockOff && (!self.EvidenceDefaultWritten || slices.Contains(self.EvidenceDefault, AclEvidenceUnlock))
 }
 
 // One channel's name.
