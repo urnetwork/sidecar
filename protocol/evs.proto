@@ -993,12 +993,14 @@ enum EvsDropPhase {
                                         // (DESIGN-DETAILS 10.2.8)
 }
 
-// EvsDropStatus.reason for a refused drop (11.13's start, resolve and verify rows).
+// EvsDropStatus.reason for a refused drop (11.13's start, resolve and verify rows), and for one that waits.
 enum EvsDropRefusal {
   EVS_DROP_REFUSAL_UNSPECIFIED = 0;
   EVS_DROP_REFUSAL_LOCKED = 1;          // a repo lock stood at its start (§8.8)
   EVS_DROP_REFUSAL_MISMATCH = 2;        // a list or lineage resolve found off the ref's history
   EVS_DROP_REFUSAL_VERIFY = 3;          // verify found a live version naming a candidate
+  EVS_DROP_REFUSAL_UNPROVEN = 4;        // still pending past not_before_ms: its append came late, and evs cannot tell
+                                        // whether it already ran, so it deletes nothing
 }
 
 // EvsDropPreviewReply.state: a dry run's progress (11.13's preview row).
@@ -1020,7 +1022,7 @@ message EvsDropStatus {                 // one drop as GET .../drops lists it, f
   EvsDropPhase phase = 7;               // executing
   uint64 progress = 8;                  // executing: the phase's items done
   uint64 progress_total = 9;            // and its items in all, 0 while unknown
-  EvsDropRefusal reason = 10;           // refused
+  EvsDropRefusal reason = 10;           // refused, or pending with UNPROVEN
   uint64 freed_bytes = 11;              // deleted so far, held bytes counted as deleted (owner decision 184)
   bytes preview_id = 12;                // the dry run its DROP names, or empty
 }
