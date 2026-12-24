@@ -166,7 +166,7 @@ func supportFloorSpend(item *supportOutboxItem, spend *ApprovalSpend) error {
 		}
 		switch protocol.ApprovalChannel(decision.GetChannel()) {
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
-			protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
+			protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, ApprovalChannelUnlock:
 		default:
 			return fmt.Errorf("%w: support approval needs the person", ErrSidecarEffectNotDone)
 		}

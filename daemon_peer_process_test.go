@@ -220,7 +220,7 @@ func (self *testDaemonPeerWorld) answerAfter(t *testing.T, start func(gate *os.F
 // taint the agent's run, and nothing that is the person's, whichever of the two said hello.
 func TestDaemonCallerThatEndedLeavesItsConnectionNoRights(t *testing.T) {
 	for _, step := range []string{daemonPeerStepConnect, daemonPeerStepConnectOnly} {
-		t.Run(step, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newTestDaemonPeerWorld(t)
 			answer := func(method string) *daemonRpcResponse {
 				return world.answerAfter(t, func(gate *os.File, result *os.File) *exec.Cmd {
@@ -229,15 +229,15 @@ func TestDaemonCallerThatEndedLeavesItsConnectionNoRights(t *testing.T) {
 			}
 			letter := answer("synthetic.letter")
 			if letter.Error == nil && !world.runs.TaintRecorded(world.runId) {
-				t.Errorf("the agent was given %s and its run is untainted", letter.Result)
+				t.Errorf("%s: the agent was given %s and its run is untainted", step, letter.Result)
 			}
 			if letter.Error == nil || letter.Result != nil {
-				t.Errorf("a caller that ended was given %s", letter.Result)
+				t.Errorf("%s: a caller that ended was given %s", step, letter.Result)
 			}
 			if person := answer("synthetic.person"); person.Error != nil || string(person.Result) != "false" {
-				t.Errorf("whether a caller that ended is the person: %s %+v", person.Result, person.Error)
+				t.Errorf("%s: whether a caller that ended is the person: %s %+v", step, person.Result, person.Error)
 			}
-		})
+		}(t)
 	}
 }
 
