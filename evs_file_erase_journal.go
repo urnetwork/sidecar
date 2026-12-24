@@ -16,6 +16,8 @@
 //	held     a try that finds the file written again, the repo locked, or this device no longer its admin holds the
 //	         record for good, listed stalled: the person looks again and erases the path again, or leaves it. Rights
 //	         given back resume nothing
+//	index    a file written again after the erasure's ERASE holds back nothing: the keys are gone, what is left is the
+//	         search index's copy of the erased versions, and a try rewrites that alone, never the new file's
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once
 //	         held or on a client that runs no tries (ResumeFileErasures' callers)
 //
@@ -383,6 +385,9 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 		self.fileEraseEvent(&SidecarErasure{ErasureId: record.erasureId(), State: SidecarErasureStalled})
 	}
 	target, err := self.fileEraseTarget(ctx, record.refName, record.path)
+	if errors.Is(err, ErrEvsFileErasePath) && record.route == EvsFileEraseKeys {
+		target, err = self.fileEraseUnderDirectory(ctx, record)
+	}
 	switch {
 	case ctx.Err() != nil:
 		return
@@ -397,8 +402,18 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 		self.client.log.Warningf("[evs]a file erasure was not carried on: %s", err)
 		journal.later(record, time.Time{})
 		return
-	case target.refId != record.refId || target.route != record.route || target.version.Version != record.version:
+	case target.refId != record.refId || target.route != record.route:
 		hold()
+		return
+	case target.version.Version != record.version:
+		switch destroyed, err := self.resumeFileEraseIndex(ctx, record, target.at(record.version)); {
+		case ctx.Err() != nil:
+		case err != nil:
+			self.client.log.Warningf("[evs]a file erasure's index rewrite was not carried on: %s", err)
+			journal.later(record, time.Time{})
+		case !destroyed:
+			hold()
+		}
 		return
 	case !target.removed():
 		if settled := record.begunAt.Add(self.client.settings.FileEraseRetryInterval); self.client.clock.Now().Before(settled) {
@@ -411,6 +426,60 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 	if _, err := self.fileEraseDestroy(ctx, target, target.versions[0].CommitVersion, record); err != nil && ctx.Err() == nil {
 		self.client.log.Warningf("[evs]a file erasure was not carried on: %s", err)
 	}
+}
+
+// The target of a recorded erasure whose path a directory took since, as newer than what the person confirmed as a file
+// written again there is.
+func (self *EvsRepo) fileEraseUnderDirectory(ctx context.Context, record *evsFileEraseRecord) (*evsFileEraseTarget, error) {
+	refId, err := self.resolveRefId(ctx, record.refName, nil)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := self.erasureVersions(ctx, record.refName, record.path)
+	if err != nil {
+		return nil, err
+	}
+	return &evsFileEraseTarget{
+		refName: record.refName, refId: refId, path: record.path, route: record.route, versions: versions, version: versions[0],
+	}, nil
+}
+
+// One try of what an erasure's ERASE left to do, target being the path as the person confirmed it and another file
+// standing there since: see the file header's index row. False where no ERASE of it committed, so nothing is destroyed
+// and the new file is not what they confirmed.
+func (self *EvsRepo) resumeFileEraseIndex(ctx context.Context, record *evsFileEraseRecord, target *evsFileEraseTarget) (bool, error) {
+	if target == nil || target.route != EvsFileEraseKeys {
+		return false, nil
+	}
+	erasures, err := self.ReadErasures(ctx, 0)
+	if err != nil {
+		return false, err
+	}
+	erasureId := record.erasureId()
+	var newest *EvsErasure
+	for _, erasure := range erasures {
+		if id, _, applies := erasure.completionState(); applies && id == erasureId {
+			newest = erasure
+		}
+	}
+	if newest == nil {
+		return false, nil
+	}
+	erased := &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}
+	if !newest.Complete {
+		index, err := self.fileEraseIndex(ctx, target, erasureId)
+		if err != nil {
+			return true, err
+		}
+		if index != nil {
+			erased = self.fileEraseRewrite(ctx, index, erasureId, newest.Note)
+		}
+	}
+	if ctx.Err() == nil {
+		// the record of a try cut off is due already
+		self.fileEraseSettle(record, target, erased)
+	}
+	return true, nil
 }
 
 // Carries this device's erasures on until ctx ends, at once and then as each is due. It asks the clock for nothing
