@@ -434,6 +434,10 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 		if read, err = self.args.Stacks.Write(ctx, read, record); err != nil {
 			return nil, err
 		}
+		if next == CloudStepAdmit {
+			// admitted with its settings: what is left runs from the record on any later start
+			self.dropEnclaveRun(record.StackId)
+		}
 	}
 }
 
@@ -768,8 +772,11 @@ type CloudStackStatus struct {
 	Running bool              `json:"running,omitempty"`
 	Pending string            `json:"pending,omitempty"`
 	Deleted bool              `json:"deleted,omitempty"`
-	Code    string            `json:"code,omitempty"`
-	Message string            `json:"message,omitempty"`
+	// An enclave this device made that can no longer be finished, since the process that verified it has ended: the
+	// person deletes the stack, which may cost money until then (QD-1669).
+	Unfinished bool   `json:"unfinished,omitempty"`
+	Code       string `json:"code,omitempty"`
+	Message    string `json:"message,omitempty"`
 }
 
 // The stack's record and the VM's state.
