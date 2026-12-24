@@ -435,10 +435,16 @@ func (self *testUrMailSends) methods() []*sidecar.DaemonMethod {
 			if params.Action != (sidecar.Id{0x72}) || params.WaitMs <= 0 || params.Network != (sidecar.Id{0x11}).String() {
 				return nil, sidecar.ErrMailOnApprovalUnknown
 			}
-			self.waiting <- struct{}{}
+			select {
+			case self.waiting <- struct{}{}:
+			default:
+			}
 			select {
 			case <-self.approved:
 				return self.reply(), nil
+			case <-time.After(10 * time.Millisecond):
+				// the wait is over before the approval came
+				return &sidecar.DaemonMailOnApprovalReply{Action: &sidecar.Id{0x72}, ApprovalId: &sidecar.Id{0x73}}, nil
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}

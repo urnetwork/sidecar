@@ -37,8 +37,8 @@ const (
 	urMailTextMaxByteCount = 32 * 1024 * 1024
 	// The most characters of a message that its answer quotes, as the apps quote.
 	urMailQuoteMaxCharCount = 20_000
-	// How long one wait for an approval takes, under the call's own timeout.
-	urMailApprovalWait = 25 * time.Second
+	// How long one wait for an approval takes, and so how long Ctrl-C may go unseen.
+	urMailApprovalWait = time.Second
 	// How long taking a message back may take, once the person ended the wait.
 	urMailWithdrawTimeout = 5 * time.Second
 )
@@ -316,10 +316,12 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 		}
 		action := &sidecar.DaemonMailOnApprovalActionParams{Network: scope.Network, Action: *reply.Action, WaitMs: urMailApprovalWait.Milliseconds()}
 		next := &sidecar.DaemonMailOnApprovalReply{}
-		if err := call(ctx, sidecar.DaemonMethodMailOnApprovalWait, action, false, next); err != nil {
-			if ctx.Err() == nil {
-				return urMailSendError(err)
-			}
+		// a call that is cut short ends its session, and nothing could be taken back on it: Ctrl-C counts between two waits
+		err := call(context.WithoutCancel(ctx), sidecar.DaemonMethodMailOnApprovalWait, action, false, next)
+		if err != nil && ctx.Err() == nil {
+			return urMailSendError(err)
+		}
+		if ctx.Err() != nil && (err != nil || !next.Done) {
 			withdrawCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), urMailWithdrawTimeout)
 			defer cancel()
 			action.WaitMs = 0
