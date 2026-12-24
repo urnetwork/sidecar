@@ -46,6 +46,7 @@ type PageApprovalItem struct {
 	Action       string               `json:"action,omitempty"`
 	Channel      string               `json:"channel,omitempty"`
 	Text         string               `json:"text,omitempty"`
+	Page         *ApprovalPage        `json:"page,omitempty"`
 	Decisions    []string             `json:"decisions"`
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
@@ -208,7 +209,7 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
-			Text: item.Render.Text(), Decisions: slices.Clone(item.Decisions),
+			Text: item.Render.Text(), Page: item.Render.Page(), Decisions: slices.Clone(item.Decisions),
 			Calendar: item.Calendar,
 			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
 		switch item.Channel {

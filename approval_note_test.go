@@ -19,45 +19,51 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The ids approval_note.go declares, read from its source, so that a new one can't be left out of a test.
-func testApprovalNoteIds(t *testing.T) []string {
+// The ids approval_note.go declares by the names of their constants past ApprovalNote, read from its source, so that a new
+// one can't be left out of a test.
+func testApprovalNoteIds(t *testing.T) map[string]string {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), "approval_note.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{}
+	ids := map[string]string{}
 	ast.Inspect(file, func(node ast.Node) bool {
 		spec, ok := node.(*ast.ValueSpec)
-		if !ok || !strings.HasPrefix(spec.Names[0].Name, "ApprovalNote") {
+		if !ok {
+			return true
+		}
+		name, named := strings.CutPrefix(spec.Names[0].Name, "ApprovalNote")
+		if !named {
 			return true
 		}
 		id, err := strconv.Unquote(spec.Values[0].(*ast.BasicLit).Value)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, id)
+		ids[name] = id
 		return true
 	})
 	return ids
 }
 
-// Every id is its own and has an English sentence, and no sentence stands without an id.
+// Every id is its own, a calendar event's has an English sentence, and no sentence stands without an id.
 func TestApprovalNoteSentences(t *testing.T) {
-	ids := testApprovalNoteIds(t)
-	if len(ids) == 0 {
-		t.Fatal("no ids")
-	}
-	for i, id := range ids {
-		if slices.Contains(ids[:i], id) {
+	ids := []string{}
+	for name, id := range testApprovalNoteIds(t) {
+		if slices.Contains(ids, id) {
 			t.Errorf("%s stands twice", id)
 		}
-		if approvalNoteSentences[id] == "" {
+		ids = append(ids, id)
+		if strings.HasPrefix(name, "Event") && approvalNoteSentences[id] == "" {
 			t.Errorf("%s has no sentence", id)
 		}
 	}
-	for id := range approvalNoteSentences {
-		if !slices.Contains(ids, id) {
+	if len(ids) == 0 {
+		t.Fatal("no ids")
+	}
+	for id, sentence := range approvalNoteSentences {
+		if !slices.Contains(ids, id) || sentence == "" {
 			t.Errorf("the sentence of %s has no id", id)
 		}
 	}
@@ -162,11 +168,9 @@ func TestCalendarApproveWarnings(t *testing.T) {
 		t.Errorf("the warnings:\n%s\nnot\n%s", testApprovalNoteLines(got), testApprovalNoteLines(want))
 	}
 	all := testApprovalNoteLines(got) + " "
-	for _, id := range testApprovalNoteIds(t) {
-		if strings.HasPrefix(id, "event_") || strings.HasPrefix(id, "calendar_") {
-			if !strings.Contains(all, id+" ") {
-				t.Errorf("no event here has the warning %s", id)
-			}
+	for id := range approvalNoteSentences {
+		if !strings.Contains(all, id+" ") {
+			t.Errorf("no event here has the warning %s", id)
 		}
 	}
 	if text := strings.Join(cards.Events[1].Flags, "\n"); !strings.Contains(text, `event 2's expected revision holds characters shown escaped as \u{...}`) ||

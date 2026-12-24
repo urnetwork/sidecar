@@ -67,6 +67,8 @@ type DaemonApprovalsAppItem struct {
 	Uses uint32 `json:"uses,omitempty"`
 	// The render's printable text: the daemon-built fields, the agent's words under their untrusted heading.
 	Text string `json:"text,omitempty"`
+	// What the render says in words of its own, each sentence by its id; nil for a request shown refused.
+	Page *ApprovalPage `json:"page,omitempty"`
 	// Why this device shows it refused; empty for none.
 	Refused string `json:"refused,omitempty"`
 	// device where the app may sign it; empty where it signs none, as for this sidecar's own request.
@@ -174,6 +176,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
+						replyItem.Page = item.Render.Page()
 						replyItem.Calendar = item.Calendar
 						if !withSources {
 							replyItem.Calendar = item.Calendar.withoutSources()

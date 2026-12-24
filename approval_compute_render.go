@@ -124,11 +124,11 @@ type ApprovalComputeRender struct {
 	Disclosure   string
 	// The whole send, body or message, each in its own section.
 	Sections []*ApprovalComputeSection
-	// What the person should notice beside the action, each a sentence: a host that does not convert to punycode, a
-	// value holding characters the render escaped.
-	Flags []string
-	// Why this device takes no approval of the action, each a sentence; empty where it showed the action whole.
-	Withheld []string
+	// What the person should notice beside the action, each a sentence by its id: a value holding characters the render
+	// escaped, a calendar event's warning.
+	Flags []*ApprovalNote
+	// Why this device takes no approval of the action, each a sentence by its id; empty where it showed the action whole.
+	Withheld []*ApprovalNote
 	// A tainted request whose field 70 the card shows: the check did not approve it, field 70's rules in words, and
 	// on the device that runs the run the reason and, where it is not_acknowledged, the offer (approval_auto_card.go).
 	// Nil for any other request.
@@ -212,20 +212,15 @@ type approvalComputeRenderer struct {
 	programShare    *ProgramShareApproval
 }
 
-// Adds a reason the action takes no approval here.
-func (self *approvalComputeRenderer) withhold(format string, a ...any) {
-	reason := fmt.Sprintf(format, a...)
-	if !slices.Contains(self.compute.Withheld, reason) {
-		self.compute.Withheld = append(self.compute.Withheld, reason)
-	}
+// Adds a reason the action takes no approval here: its id, an ApprovalNote* one, and its English sentence.
+func (self *approvalComputeRenderer) withhold(id string, format string, a ...any) {
+	self.compute.Withheld = approvalNotesWith(self.compute.Withheld, approvalNoteSaying(id, fmt.Sprintf(format, a...)))
 }
 
-// Adds a flag.
-func (self *approvalComputeRenderer) flag(format string, a ...any) {
-	flag := fmt.Sprintf(format, a...)
-	if !slices.Contains(self.compute.Flags, flag) {
-		self.compute.Flags = append(self.compute.Flags, flag)
-	}
+// Flags the field name, whose text holds characters the render escaped.
+func (self *approvalComputeRenderer) hidden(name string) {
+	self.compute.Flags = approvalNotesWith(self.compute.Flags,
+		approvalNoteSaying(ApprovalNoteRequestHidden, name+" holds characters shown escaped as \\u{...}"))
 }
 
 // Adds one field.
@@ -237,11 +232,11 @@ func (self *approvalComputeRenderer) field(name string, value string) {
 // A string escaped as one line, past the bound cut and withheld, a value holding escaped characters flagged.
 func (self *approvalComputeRenderer) text(name string, text string) string {
 	if self.settings.TextMaxByteCount < len(text) {
-		self.withhold("%s holds %d bytes, more than this device shows whole", name, len(text))
+		self.withhold(ApprovalNoteRequestLong, "%s holds %d bytes, more than this device shows whole", name, len(text))
 		text = text[:self.settings.TextMaxByteCount]
 	}
 	if ApprovalUntrustedHidden(text) {
-		self.flag("%s holds characters shown escaped as \\u{...}", name)
+		self.hidden(name)
 	}
 	return ApprovalUntrustedText(text)
 }
@@ -249,11 +244,11 @@ func (self *approvalComputeRenderer) text(name string, text string) string {
 // A section of its own, its text whole line by line, or cut and withheld past the bound.
 func (self *approvalComputeRenderer) section(name string, title string, text string) {
 	if self.settings.TextMaxByteCount < len(text) {
-		self.withhold("%s holds %d bytes, more than this device shows whole", name, len(text))
+		self.withhold(ApprovalNoteRequestLong, "%s holds %d bytes, more than this device shows whole", name, len(text))
 		text = text[:self.settings.TextMaxByteCount]
 	}
 	if ApprovalUntrustedHidden(strings.ReplaceAll(text, "\n", "")) {
-		self.flag("%s holds characters shown escaped as \\u{...}", name)
+		self.hidden(name)
 	}
 	self.compute.Sections = append(self.compute.Sections, &ApprovalComputeSection{Name: name, Title: title, Lines: ApprovalUntrustedLines(text)})
 	self.shown[name] = text
@@ -304,13 +299,13 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 	nested := field.Kind() == protoreflect.MessageKind || field.Kind() == protoreflect.GroupKind
 	if field.IsMap() {
 		// version 5 declares no map; a parse would have refused one
-		self.withhold("%s is a map this device does not show", name)
+		self.withhold(ApprovalNoteRequestNewer, "%s is a map this device does not show", name)
 		return
 	}
 	if field.IsList() {
 		list := value.List()
 		if self.settings.ListMaxCount < list.Len() {
-			self.withhold("%s holds %d entries, more than this device shows whole", name, list.Len())
+			self.withhold(ApprovalNoteRequestLong, "%s holds %d entries, more than this device shows whole", name, list.Len())
 			return
 		}
 		if key == "DeviceActionFields.lines" || key == "DeviceActionFields.taint_reasons" {
@@ -381,7 +376,7 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 		shown:    map[string]string{},
 	}
 	if action.GetVersion() != canonicalActionVersionCompute {
-		renderer.withhold("the action is at version %d, not version 5", action.GetVersion())
+		renderer.withhold(ApprovalNoteRequestNewer, "the action is at version %d, not version 5", action.GetVersion())
 	}
 	message := action.ProtoReflect()
 	for _, number := range setFieldNumbers(message) {
@@ -405,20 +400,20 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 	}
 	if render.Sealed {
 		if args.Detail == nil {
-			renderer.withhold("its sealed detail did not open on this device")
+			renderer.withhold(ApprovalNoteRequestSealed, "its sealed detail did not open on this device")
 		} else {
 			render.Opened = true
 			renderer.message(strings.TrimSuffix(approvalRenderSealedPrefix, "."), args.Detail.ProtoReflect())
 			if args.Detail.GetImport() != nil {
 				if CheckCanonicalActionDetail5(action, args.Detail) != nil {
-					renderer.withhold("the sealed import is incomplete or differs from its enclave")
+					renderer.withhold(ApprovalNoteRequestMismatch, "the sealed import is incomplete or differs from its enclave")
 				}
 				var line string
 				if args.Disclosures != nil {
 					line, _ = args.Disclosures.ApprovalDisclosureLine("import:enclave")
 				}
 				if line == "" {
-					renderer.withhold("the import disclosure is unavailable")
+					renderer.withhold(ApprovalNoteDisclosureMissing, "the import disclosure is unavailable")
 				} else {
 					renderer.field("import.disclosure", renderer.text("import.disclosure", line))
 				}
@@ -448,12 +443,12 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		provider := action.GetEnclave().GetProvider()
 		self.compute.DisclosureId = "enclave:" + provider
 		if disclosures == nil {
-			self.withhold("the provider's disclosure line, which opens this card, does not render on this device")
+			self.withhold(ApprovalNoteDisclosureMissing, "the provider's disclosure line, which opens this card, does not render on this device")
 			return
 		}
 		line, err := disclosures.ApprovalDisclosureLine(self.compute.DisclosureId)
 		if err != nil || line == "" {
-			self.withhold("the provider's disclosure line, which opens this card, does not render on this device")
+			self.withhold(ApprovalNoteDisclosureMissing, "the provider's disclosure line, which opens this card, does not render on this device")
 			return
 		}
 		self.compute.Disclosure = self.text("disclosure", line)
@@ -461,19 +456,18 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		host, converted := ApprovalUntrustedUrlHost(action.GetUrl())
 		switch {
 		case host == "":
-			self.withhold("the URL names no host this device can read")
+			self.withhold(ApprovalNoteLinkUnknown, "the URL names no host this device can read")
 		case !converted:
-			self.flag("the URL's host does not convert to punycode")
-			self.withhold("the URL's host does not convert to punycode, so the host it reaches cannot be shown")
+			self.withhold(ApprovalNoteLinkHost, "the URL's host does not convert to punycode, so the host it reaches cannot be shown")
 		case host != action.GetHost():
-			self.withhold("the action's host is not its URL's host in punycode")
+			self.withhold(ApprovalNoteRequestMismatch, "the action's host is not its URL's host in punycode")
 		default:
 			self.field("url.host", host)
 		}
 	case SidecarActionTaintedSend:
 		if action.GetDeviceAction() != nil {
 			if err := approvalHarnessReviewCheck(action); err != nil {
-				self.withhold("the attached task does not bind its complete review")
+				self.withhold(ApprovalNoteRequestMismatch, "the attached task does not bind its complete review")
 			}
 			return
 		}
@@ -484,14 +478,14 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		}
 	case SidecarActionCalendarWrite:
 		// the calendar's card (approval_compute_calendar.go) replaces this where the approver's device builds it
-		self.withhold(approvalComputeCalendarCardsWithheld)
+		self.withhold(ApprovalNoteRequestNewer, approvalComputeCalendarCardsWithheld)
 	case SidecarActionSupportSend:
 		if 0 < len(action.GetSupport().GetFiles()) {
-			self.withhold("a message's files are shown whole only by the support conversation's card")
+			self.withhold(ApprovalNoteSupportFiles, "a message's files are shown whole only by the support conversation's card")
 		}
 	case SidecarActionDeliveryReview:
 		if _, err := parseDeliveryReviewAction(action.GetDeviceAction()); err != nil {
-			self.withhold("the delivery preview does not match the failed review")
+			self.withhold(ApprovalNoteRequestMismatch, "the delivery preview does not match the failed review")
 		}
 	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)

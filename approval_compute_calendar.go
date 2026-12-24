@@ -226,8 +226,10 @@ type CalendarActionCards struct {
 	// Who will see the events: field 52's sharing or publishing, else that anyone who can see the calendar will.
 	Audience string `json:"audience"`
 	// Why this device signs nothing (the link changed, or it reads none); empty where the link checked.
-	Changed string                `json:"changed,omitempty"`
-	Events  []*CalendarActionCard `json:"events"`
+	Changed string `json:"changed,omitempty"`
+	// That reason by its id, its English sentence Changed; nil where the link checked.
+	Reason *ApprovalNote         `json:"reason,omitempty"`
+	Events []*CalendarActionCard `json:"events"`
 	// What the person should notice of the calendar itself, and the English sentence of each, in the same order.
 	Warnings []*ApprovalNote `json:"warnings,omitempty"`
 	Flags    []string        `json:"flags,omitempty"`
@@ -397,26 +399,31 @@ func NewCalendarActionCards(action *StoredCanonicalAction) *CalendarActionCards 
 	return cards
 }
 
+// The reason this device signs nothing: an ApprovalNote* id and its English sentence.
+func (self *CalendarActionCards) refuse(id string, reason string) {
+	self.Changed, self.Reason = reason, approvalNoteSaying(id, reason)
+}
+
 // Checks cards' link against targets, this device's own copy of the member's links: the account where it checks, the
 // reason it changed where it does not.
 func (self *CalendarActionCards) check(ctx context.Context, targets ApprovalCalendarTargets, action *StoredCanonicalAction) {
 	if targets == nil {
-		self.Changed = calendarApproveNoLinks
+		self.refuse(ApprovalNoteCalendarLinkUnread, calendarApproveNoLinks)
 		return
 	}
 	repoId, err := IdFromBytes(action.Action.GetCalendarLink())
 	if err != nil {
-		self.Changed = calendarApproveLinkGone
+		self.refuse(ApprovalNoteCalendarLinkGone, calendarApproveLinkGone)
 		return
 	}
 	link, err := targets.ApprovalCalendarLink(ctx, repoId)
 	switch {
 	case errors.Is(err, ErrCalendarApproveLinkGone):
-		self.Changed = calendarApproveLinkGone
+		self.refuse(ApprovalNoteCalendarLinkGone, calendarApproveLinkGone)
 	case err != nil || link == nil:
-		self.Changed = calendarApproveLinkUnread
+		self.refuse(ApprovalNoteCalendarLinkUnread, calendarApproveLinkUnread)
 	case len(link.Target) == 0 || !bytes.Equal(link.Target, action.Action.GetCalendarTarget()):
-		self.Changed = calendarApproveLinkChanged
+		self.refuse(ApprovalNoteCalendarLinkChanged, calendarApproveLinkChanged)
 	default:
 		self.Account = ApprovalUntrustedText(link.Account)
 	}
@@ -549,11 +556,11 @@ func (self *CalendarActionCards) into(render *ApprovalRender) {
 	if render == nil || render.Compute == nil {
 		return
 	}
-	render.Compute.Withheld = slices.DeleteFunc(render.Compute.Withheld, func(reason string) bool {
-		return reason == approvalComputeCalendarCardsWithheld
+	render.Compute.Withheld = slices.DeleteFunc(render.Compute.Withheld, func(reason *ApprovalNote) bool {
+		return reason.Text == approvalComputeCalendarCardsWithheld
 	})
-	if self.Changed != "" && !slices.Contains(render.Compute.Withheld, self.Changed) {
-		render.Compute.Withheld = append(render.Compute.Withheld, self.Changed)
+	if self.Reason != nil {
+		render.Compute.Withheld = approvalNotesWith(render.Compute.Withheld, self.Reason)
 	}
 	account := "(not read on this device)"
 	if self.Account != "" {
@@ -563,15 +570,13 @@ func (self *CalendarActionCards) into(render *ApprovalRender) {
 		&ApprovalRenderField{Name: "calendar.account", Value: account},
 		&ApprovalRenderField{Name: "calendar.audience", Value: self.Audience},
 	)
-	flags := slices.Clone(self.Flags)
+	flags := slices.Clone(self.Warnings)
 	for _, card := range self.Events {
 		render.Fields = append(render.Fields, &ApprovalRenderField{Name: fmt.Sprintf("calendar_events[%d].card", calendarEventNumber(card.Index)), Value: card.line()})
-		flags = append(flags, card.Flags...)
+		flags = append(flags, card.Warnings...)
 	}
 	for _, flag := range flags {
-		if !slices.Contains(render.Compute.Flags, flag) {
-			render.Compute.Flags = append(render.Compute.Flags, flag)
-		}
+		render.Compute.Flags = approvalNotesWith(render.Compute.Flags, flag)
 	}
 	render.Meaning = fmt.Sprintf("Write %d events to calendar %s at %s through link %s, each event on its own card with its switch, every switch on: an approval writes the events left on and answers declined for the rest",
 		len(self.Events), self.Name, self.Host, self.Label)

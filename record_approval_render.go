@@ -73,6 +73,13 @@ const approvalRenderSealedPrefix = "sealed_detail."
 // 5 holds and RenderApprovalRequestCompute shows field by field.
 const approvalRenderUnshownValue = "(not shown by this build)"
 
+// Why a render of versions 1 to 4 takes no approval, as Text says it (ApprovalRender.reasons).
+const (
+	approvalRenderSealedUnread = "sealed_detail: its prefixes and ports did not open on this device"
+	approvalRenderNameUnread   = "socket_name: it does not read as the action's grant_dst on this device"
+	approvalRenderUnshownField = "this build cannot show every field of the action"
+)
+
 // The action holds a field this device's render cannot show whole, so it approves nothing it did not show (D-MCP-17).
 var ErrApprovalUnshown = errors.New("the action holds a field this device cannot show, so it is not approved here")
 
@@ -417,7 +424,9 @@ func (self *ApprovalRender) Text() string {
 	for _, field := range self.Fields {
 		lines = append(lines, fmt.Sprintf("  %s: %s", field.Name, field.Value))
 	}
+	withheldCount := 0
 	if self.Compute != nil {
+		withheldCount = len(self.Compute.Withheld)
 		for _, section := range self.Compute.Sections {
 			lines = append(lines, fmt.Sprintf("  %s, %s, untrusted text, each line after a bar:", section.Name, section.Title))
 			for _, line := range section.Lines {
@@ -425,23 +434,18 @@ func (self *ApprovalRender) Text() string {
 			}
 		}
 		for _, flag := range self.Compute.Flags {
-			lines = append(lines, "  note: "+flag)
+			lines = append(lines, "  note: "+flag.Text)
 		}
 		for _, withheld := range self.Compute.Withheld {
-			lines = append(lines, "  "+withheld+", so it takes no approval here")
+			lines = append(lines, "  "+withheld.Text+", so it takes no approval here")
 		}
 		if self.Compute.Auto != nil {
 			lines = append(lines, self.Compute.Auto.Lines()...)
 		}
 	}
-	if self.Sealed && !self.Opened && self.Compute == nil {
-		lines = append(lines, "  sealed_detail: its prefixes and ports did not open on this device, so it takes no approval here")
-	}
-	if self.NameUnread {
-		lines = append(lines, "  socket_name: it does not read as the action's grant_dst on this device, so it takes no approval here")
-	}
-	if self.Unshown && self.Compute == nil {
-		lines = append(lines, "  this build cannot show every field of the action, so it takes no approval here")
+	// the reasons a version-5 render did not print above
+	for _, reason := range self.reasons()[withheldCount:] {
+		lines = append(lines, "  "+reason.Text+", so it takes no approval here")
 	}
 	asked := fmt.Sprintf("asked by sidecar %s", self.RequesterSidecarId)
 	if self.RunId != (Id{}) {

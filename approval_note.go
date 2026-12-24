@@ -49,6 +49,37 @@ const (
 	ApprovalNoteEventSourceUnread   = "event_source_unread"
 	ApprovalNoteEventSourceTitle    = "event_source_title"
 	ApprovalNoteEventSourceLocation = "event_source_location"
+	// Some text of the request holds characters shown escaped.
+	ApprovalNoteRequestHidden = "request_hidden"
+	// A host whose name is written in punycode: host.
+	ApprovalNoteHostInternational = "host_international"
+)
+
+// The ids of the notes that say why this device takes no approval of a request, each a warning of its own.
+const (
+	// A text or a list of it is longer than the render shows whole.
+	ApprovalNoteRequestLong = "request_long"
+	// It holds a field, or is a form, this build does not show.
+	ApprovalNoteRequestNewer = "request_newer"
+	// Its sealed detail did not open here.
+	ApprovalNoteRequestSealed = "request_sealed"
+	// What it holds or names could not be read here: a body, the held versions of a release.
+	ApprovalNoteRequestUnread = "request_unread"
+	// What it shows is not what it holds: lines that differ from their body, a host that is not its URL's.
+	ApprovalNoteRequestMismatch = "request_mismatch"
+	// A listen's socket name could not be read, or names another socket.
+	ApprovalNoteRequestName = "request_name"
+	// A disclosure it rests on does not render here.
+	ApprovalNoteDisclosureMissing = "disclosure_missing"
+	// Its URL's host does not convert to punycode; its URL names no host this device can read.
+	ApprovalNoteLinkHost    = "link_host"
+	ApprovalNoteLinkUnknown = "link_unknown"
+	// The files of a support message, which only the conversation's card shows.
+	ApprovalNoteSupportFiles = "support_files"
+	// The calendar link a write names: this device reads none, or could not read it; it is gone; it leads elsewhere now.
+	ApprovalNoteCalendarLinkUnread  = "calendar_link_unread"
+	ApprovalNoteCalendarLinkGone    = "calendar_link_gone"
+	ApprovalNoteCalendarLinkChanged = "calendar_link_changed"
 )
 
 // The lines a note is about, by the ids the page's own lines go by.
@@ -145,6 +176,29 @@ func newApprovalNote(id string, event uint64, field string, values ...*ApprovalN
 	note := &ApprovalNote{Id: id, Event: event, Field: field, Values: values}
 	note.Text = note.sentence()
 	return note
+}
+
+// The note of id, whose English sentence is text: one that tells a terminal more than the id's words, the field by its
+// record.proto name or what it does not match.
+func approvalNoteSaying(id string, text string, values ...*ApprovalNoteValue) *ApprovalNote {
+	return &ApprovalNote{Id: id, Values: values, Text: text}
+}
+
+// The notes with note after them, once by its English sentence.
+func approvalNotesWith(notes []*ApprovalNote, note *ApprovalNote) []*ApprovalNote {
+	if slices.Contains(approvalNoteTexts(notes), note.Text) {
+		return notes
+	}
+	return append(notes, note)
+}
+
+// Each note's English sentence.
+func approvalNoteTexts(notes []*ApprovalNote) []string {
+	texts := make([]string, 0, len(notes))
+	for _, note := range notes {
+		texts = append(texts, note.Text)
+	}
+	return texts
 }
 
 // Adds note to notes once, and its English sentence to flags, which a reader that predates the notes shows.

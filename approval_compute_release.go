@@ -40,12 +40,12 @@ func (self *approvalComputeRenderer) release(request *StoredApprovalRequest, lin
 	reader, ok := lines.(approvalReleaseReader)
 	refs := self.action.GetSend().GetRefs()
 	if !ok || self.action.GetTool() != harnessReleaseTool || len(refs) == 0 || len(refs) > self.settings.ListMaxCount {
-		self.withhold("a release's versions are shown with their writer, taint and whole text only where this device reads them")
+		self.withhold(ApprovalNoteRequestUnread, "a release's versions are shown with their writer, taint and whole text only where this device reads them")
 		return
 	}
 	versions, err := reader.approvalReleaseVersions(request)
 	if err != nil || len(versions) != len(refs) {
-		self.withhold("the sponsor's device could not verify every held version")
+		self.withhold(ApprovalNoteRequestUnread, "the sponsor's device could not verify every held version")
 		return
 	}
 	seen := map[approvalReleaseKey]bool{}
@@ -57,12 +57,12 @@ func (self *approvalComputeRenderer) release(request *StoredApprovalRequest, lin
 			!bytes.Equal(version.RunId.Bytes(), request.Request.GetRunId()) || !bytes.Equal(version.AgentId.Bytes(), request.Request.GetAgentId()) ||
 			index > 0 && version.WriterId != versions[0].WriterId || !utf8.ValidString(version.Text) ||
 			strings.IndexByte(version.Text, 0) >= 0 || len(version.Text) > self.settings.TextMaxByteCount {
-			self.withhold("a held version or its complete text does not match this release")
+			self.withhold(ApprovalNoteRequestMismatch, "a held version or its complete text does not match this release")
 			return
 		}
 		key := approvalReleaseKey{repo: version.RepoId, path: version.Path, version: version.Version}
 		if seen[key] {
-			self.withhold("a held version is named more than once")
+			self.withhold(ApprovalNoteRequestMismatch, "a held version is named more than once")
 			return
 		}
 		seen[key] = true

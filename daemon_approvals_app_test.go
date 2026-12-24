@@ -130,6 +130,29 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 	}
 }
 
+// What the render says in words of its own reaches the app by id beside the text, on the reply's page: a warning of hidden
+// characters, and why the device takes no approval.
+func TestApprovalsAppMethodsCarryThePage(t *testing.T) {
+	world := newTestApproverWorld(t)
+	daemon := newTestApprovalsAppDaemon(t, world)
+	world.put(world.requesterId, testComputeBuilt(t, testComputeSendAction(t, func(action *protocol.CanonicalAction) {
+		action.Send.Text = strings.Repeat("a", DefaultApprovalComputeRenderSettings().TextMaxByteCount) + "\u200b"
+		action.Send.Cwd = "/wo\u200brk"
+	}), nil), "send it")
+
+	reply := &DaemonApprovalsAppReply{}
+	if refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequests, &DaemonApprovalsAppParams{}, false, reply); refusal != nil {
+		t.Fatal(refusal)
+	}
+	if len(reply.Items) != 1 || reply.Items[0].Page == nil || !slices.Equal(reply.Items[0].Decisions, []string{SidecarDecisionDeny}) {
+		t.Fatalf("the items: %+v", reply.Items)
+	}
+	page := reply.Items[0].Page
+	if len(page.Reasons) != 1 || page.Reasons[0].Id != ApprovalNoteRequestLong || len(page.Warnings) != 1 || page.Warnings[0].Id != ApprovalNoteRequestHidden {
+		t.Errorf("the page: %v and %v", approvalNoteTexts(page.Reasons), approvalNoteTexts(page.Warnings))
+	}
+}
+
 // A template whose request names 3 uses (QD-1010) lists with its count, approve and deny, and its render saying so,
 // and the app's approval, which carries no count, signs the 3 shown; a version-1 template, whose request names none,
 // lists with no count and deny alone.
