@@ -25,7 +25,9 @@
 //	clean    once the target is at the source tip, every helper deleted by a DELETE push, the most deeply nested
 //	         first, a helper evs shows deleted already skipped; then refs/ur/import/<id> and the record go
 //	resume   a helper is found by its (merge, parent) pair, never its number: one done returns at once, one open
-//	         goes on from its own tip, one whose ref was deleted while open is abandoned and its pair numbered again
+//	         goes on from its own tip, one whose ref was deleted while open is abandoned and its pair numbered again.
+//	         A shared target somebody pushed to since is never forced: past the source tip the import is done, short
+//	         of it refused
 //	abandon  `--abandon` runs clean, drops refs/ur/import/<id> and the record, and leaves the target at its cut
 //	status   each unfinished import with its target, the cut reached and its helpers; each helper ref of this
 //	         sidecar no record names, which its owner removes with git push --delete (ur status)
@@ -66,6 +68,8 @@ var (
 	// A first-parent step no helper can bring within a push's bounds (DESIGN-DETAILS 8.2.6's hard bounds): stopped
 	// before any evs write for the step, naming the commit and the bound. What the import brought stays.
 	ErrEvsImportStepBound = errors.New("evs: an import step past a push's bounds")
+	// Someone pushed to an import's shared target since its last cut.
+	errEvsImportTargetWentOn = errors.New("evs: the target has another's push since the import's last one")
 )
 
 // The ref prefix in a mount's bare repository at which an import keeps its source tip (8.2.2).
@@ -430,7 +434,19 @@ func (self *evsImporter) run(ctx context.Context, name []byte, tip EvsGitOid, cu
 			// a split brought helpers in: the step is taken again
 			continue
 		}
-		if err := self.publish(ctx, name, refId, cut); err != nil {
+		if err := self.publish(ctx, name, refId, cut); errors.Is(err, errEvsImportTargetWentOn) {
+			// brought whole before that, or not to be brought any more
+			state, err := self.sync.Ref(ctx, refId)
+			if err != nil {
+				return err
+			}
+			if state.Tip != nil {
+				if whole, err := self.mount.reachedBy(ctx, tip, []EvsGitOid{*state.Tip}); err != nil || whole {
+					return err
+				}
+			}
+			return fmt.Errorf("%w: %w", ErrEvsImportRefused, errEvsImportTargetWentOn)
+		} else if err != nil {
 			return err
 		}
 		if under == 0 && depth == 0 {
@@ -722,6 +738,17 @@ func (self *evsImporter) publish(ctx context.Context, name []byte, refId Id, new
 	}
 	if state.StuckAt != 0 && new != nil {
 		return fmt.Errorf("%w: the ref is stopped at a refused version %d and takes only a deletion", ErrEvsImportRefused, state.StuckAt)
+	}
+	if _, owned := EvsOwnedRefOwner(name); !owned && new != nil && state.Tip != nil {
+		// the import alone set this ref's tips when it began, so one its next cut does not descend from is somebody's push
+		// since, which a FORCE would take off the ref
+		descends, err := self.mount.reachedBy(ctx, *state.Tip, []EvsGitOid{*new})
+		if err != nil {
+			return err
+		}
+		if !descends {
+			return errEvsImportTargetWentOn
+		}
 	}
 	var onAttempt func(attempt *EvsGitPublishAttempt) error
 	if receiver := self.mount.receiver; receiver != nil {
