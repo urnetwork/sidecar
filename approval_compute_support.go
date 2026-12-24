@@ -66,9 +66,8 @@ func supportReaderNotice(readers uint32) string {
 		return "A person on URnetwork's support team will read this message."
 	case supportReaderTriage:
 		return "A person on URnetwork's support team, the AI agent and its model's provider will read this message."
-	default:
-		return ""
 	}
+	return ""
 }
 
 // The protobuf reader coalesces duplicate message fields and accepts an explicit zero. A floor proof must occupy

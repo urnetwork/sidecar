@@ -452,8 +452,11 @@ func (self *testRecordSinkStreams) DepositRefs(ctx context.Context, repoId Id) (
 	return []*RecordStreamHead{{SidecarId: self.depositorId, Version: self.deposit.Version}}, nil
 }
 
-func (self *testRecordSinkStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
+func (self *testRecordSinkStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, opens func(deposit *RecordStreamDepositVersion) bool, visit func(deposit *RecordStreamDepositVersion) error) error {
 	if self.consumed || depositorSidecarId != self.depositorId {
+		return nil
+	}
+	if opens != nil && !opens(self.deposit) {
 		return nil
 	}
 	return visit(self.deposit)

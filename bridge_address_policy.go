@@ -4,21 +4,22 @@
 // may-choose-address and may-choose-block (STORAGE-814 T17; §17.4's Community addresses and tiers row; D-BRIDGE-29,
 // D-BRIDGE-30):
 //
-//	hosted     Pro and Team, unchanged: a block drawn at random, cycled or chosen by an admin (D-BRIDGE-16); a host's
-//	           address drawn at random or chosen by `ur tun ip <ip>`; the ledger's first claim in log order wins
-//	community  Community, island or network store: the block derived from the network's id (CommunityBridgeBlock), the
-//	           first head at an island's Genesis taking it and a writer's next head taking it where a head holds none;
-//	           a host's address its first derivation that no other sidecar holds, a taken one moving to the next i;
+//	hosted     a compute plan's network and a Team, unchanged: a block drawn at random, cycled or chosen by an admin
+//	           (D-BRIDGE-16); a host's address drawn at random or chosen by `ur tun ip <ip>`; the ledger's first claim in
+//	           log order wins
+//	community  a network that keeps its own storage, Community's and Pro's without a compute plan (§11.13.1), island or
+//	           network store: the block derived from the network's id (CommunityBridgeBlock), the first head at an
+//	           island's Genesis taking it and a writer's next head taking it where a head holds none; a host's address its first derivation that no other sidecar holds, a taken one moving to the next i;
 //	           `ur tun ip <ip>` takes the derived address, any other refused; a check refusing an address that is no
 //	           derivation of the claimant's id
 //
 // D-BRIDGE-30's narrowing, "no block chosen on Community", is the one constructor switch (newCommunityBridgeAddressPolicy's
 // narrowed): the owner adopted it on 2026-12-02 (QD-1681), so the policy the filer takes refuses `ur bridge block` on
-// Community and derives the block always; with it off the community policy would derive the block only where the store
-// records none and take a chosen one, the reading before the answer.
+// such a network and derives the block always; with it off the community policy would derive the block only where the
+// store records none and take a chosen one, the reading before the answer.
 //
-// The tier is the device's storage mode (Sidecar.StorageMode): hosted on Pro and Team whatever else holds, so every
-// Community rule here is conditioned on the tier.
+// The storage mode decides (Sidecar.StorageMode), never the plan's name: no server draws or keeps the addresses of a
+// network that keeps its own storage, whatever it pays.
 
 package sidecar
 
@@ -31,8 +32,8 @@ import (
 )
 
 var (
-	// A block chosen or cycled on Community, whose block is the derived one (D-BRIDGE-30).
-	ErrBridgeBlockCommunity = errors.New("no block is chosen on Community: its block is derived from the network's id")
+	// A block chosen or cycled for a network that keeps its own storage, whose block is the derived one (D-BRIDGE-30).
+	ErrBridgeBlockCommunity = errors.New("no block is chosen for a network that keeps its own storage: its block is derived from the network's id")
 )
 
 // D-BRIDGE-30 as the owner adopted it (QD-1681): the narrowing is on.
@@ -40,7 +41,7 @@ const bridgeCommunityBlockNarrowed = true
 
 // The policy (the file's comment).
 type bridgeAddressPolicy interface {
-	// Whether the policy is Community's.
+	// Whether the policy is the one of a network that keeps its own storage.
 	community() bool
 	// The block a head that records none takes: drawn with random on hosted, derived on Community.
 	firstBlock(random io.Reader) (*bridge.BridgeIpv4Prefix, error)
@@ -54,10 +55,10 @@ type bridgeAddressPolicy interface {
 	mayChooseBlock() error
 }
 
-// Pro's and Team's: today's random, chosen and cycled.
+// A hosted network's: today's random, chosen and cycled.
 type hostedBridgeAddressPolicy struct{}
 
-// See bridgeAddressPolicy: Pro's and Team's.
+// See bridgeAddressPolicy: not Community's.
 func (hostedBridgeAddressPolicy) community() bool { return false }
 
 // See bridgeAddressPolicy: a /16 drawn with random (ChooseBridgeBlock).
@@ -137,7 +138,7 @@ func (self *communityBridgeAddressPolicy) mayChooseAddress(plan *BridgeAddressPl
 		return err
 	}
 	if derived != ipv4 {
-		return fmt.Errorf("%w: on Community a host takes its derived address, %s", ErrBridgeAddressNotDerived, bridgeAddressOf(derived))
+		return fmt.Errorf("%w: where the network keeps its own storage a host takes its derived address, %s", ErrBridgeAddressNotDerived, bridgeAddressOf(derived))
 	}
 	return nil
 }
@@ -150,8 +151,8 @@ func (self *communityBridgeAddressPolicy) mayChooseBlock() error {
 	return nil
 }
 
-// The policy for networkId on this device's tier: hosted on Pro and Team, Community's otherwise, narrowed as
-// D-BRIDGE-30's answer has it.
+// The policy for networkId by this device's storage mode: hosted for a compute plan and Team, Community's otherwise,
+// narrowed as D-BRIDGE-30's answer has it.
 func (self *Sidecar) bridgeAddressPolicy(networkId Id) bridgeAddressPolicy {
 	if self == nil || self.StorageMode() == StorageModeHosted {
 		return hostedBridgeAddressPolicy{}

@@ -546,6 +546,11 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		case errors.Is(err, errSearchSyncReceipt):
 			exclude(SearchExcludedReceipt)
 			continue
+		case errors.Is(err, ErrEvsIndexSettingsUnread):
+			if err := fallback(SearchExcludedSettingsUnread); err != nil {
+				return err
+			}
+			continue
 		case errors.Is(err, ErrSidecarStoreAbsent), errors.Is(err, ErrSearchSyncUnfollowed):
 			if err := fallback(SearchExcludedUnbuilt); err != nil {
 				return err

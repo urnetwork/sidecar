@@ -155,6 +155,16 @@ func (self *mailUnsubscribeState) registerLookup(gate MailConfigGate) {
 // The fetcher and the way out a request leaves by: a test's, else the bound Sidecar's, as a fetch leaves (§22.4),
 // which its network's fetch policy may turn off.
 func (self *MailClient) unsubscribeEgress() (*FetchClient, FetchSessionOpener, error) {
+	return self.mailEgress((*Sidecar).fetchSessionOpener)
+}
+
+// unsubscribeEgress for a message's pictures, which leave by an exit or not at all: the person tells their sender
+// nothing by asking for them, so its server sees no address of theirs, nor of their own computer in the cloud.
+func (self *MailClient) picturesEgress() (*FetchClient, FetchSessionOpener, error) {
+	return self.mailEgress((*Sidecar).fetchExitOpener)
+}
+
+func (self *MailClient) mailEgress(openerOf func(sidecar *Sidecar, route *ComputeRoutePolicy) FetchSessionOpener) (*FetchClient, FetchSessionOpener, error) {
 	state := self.unsubscribeState()
 	state.stateLock.Lock()
 	egress := state.egress
@@ -173,7 +183,7 @@ func (self *MailClient) unsubscribeEgress() (*FetchClient, FetchSessionOpener, e
 	if err != nil {
 		return nil, nil, errors.Join(ErrMailUnsubscribeEgress, err)
 	}
-	return client, self.sidecar.fetchSessionOpener(route), nil
+	return client, openerOf(self.sidecar, route), nil
 }
 
 // One unsubscribe from the list that sent ref (see the file header).

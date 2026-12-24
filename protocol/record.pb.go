@@ -156,6 +156,8 @@ const (
 	SidecarActionKind_SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE      SidecarActionKind = 30 // a person's confirmed one-click unsubscribe (QD-1753)
 	SidecarActionKind_SIDECAR_ACTION_KIND_DELIVERY_REVIEW       SidecarActionKind = 31 // independent review failed, person decides (§49.8)
 	SidecarActionKind_SIDECAR_ACTION_KIND_THREADS_FINISH        SidecarActionKind = 32 // the person approves one plan or a repository policy (§36.12)
+	SidecarActionKind_SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE    SidecarActionKind = 33 // an agent's use of a repository on an outside git host (CO-191)
+	SidecarActionKind_SIDECAR_ACTION_KIND_GIT_PUSH              SidecarActionKind = 34 // one push to an outside git host (CO-191)
 )
 
 // Enum value maps for SidecarActionKind.
@@ -194,6 +196,8 @@ var (
 		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
 		31: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW",
 		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
+		33: "SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE",
+		34: "SIDECAR_ACTION_KIND_GIT_PUSH",
 	}
 	SidecarActionKind_value = map[string]int32{
 		"SIDECAR_ACTION_KIND_UNSPECIFIED":              0,
@@ -229,6 +233,8 @@ var (
 		"SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE":         30,
 		"SIDECAR_ACTION_KIND_DELIVERY_REVIEW":          31,
 		"SIDECAR_ACTION_KIND_THREADS_FINISH":           32,
+		"SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE":       33,
+		"SIDECAR_ACTION_KIND_GIT_PUSH":                 34,
 	}
 )
 
@@ -1020,7 +1026,7 @@ type CanonicalAction struct {
 	ServiceCall      *ServiceCallFields     `protobuf:"bytes,60,opt,name=service_call,json=serviceCall,proto3" json:"service_call,omitempty"`                // 26 (§25.10)
 	Auto             *AutoFields            `protobuf:"bytes,70,opt,name=auto,proto3" json:"auto,omitempty"`                                                 // 23 to 27 (§27.9): daemon-built, rendered on the card
 	Support          *SupportFields         `protobuf:"bytes,80,opt,name=support,proto3" json:"support,omitempty"`                                           // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
-	DeviceAction     *DeviceActionFields    `protobuf:"bytes,90,opt,name=device_action,json=deviceAction,proto3" json:"device_action,omitempty"`             // 28, 29 and 32 (QD-1675, QD-1923): rendered whole as untrusted text
+	DeviceAction     *DeviceActionFields    `protobuf:"bytes,90,opt,name=device_action,json=deviceAction,proto3" json:"device_action,omitempty"`             // 28, 29, 31 to 34 (QD-1675, QD-1923, CO-191): rendered whole as untrusted text
 	// A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
 	// setting either takes, or at a version-7 re-file: unset reads as false and as off.
 	OpenRoutes  bool   `protobuf:"varint,120,opt,name=open_routes,json=openRoutes,proto3" json:"open_routes,omitempty"`    // tls_publish: some route of the endpoint's table is optional or public
@@ -10984,7 +10990,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\roriginal_kind\x18\x02 \x01(\rR\foriginalKind\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\fR\x04body\x12\x1d\n" +
 	"\n" +
-	"erasure_id\x18\x04 \x01(\fR\terasureId*\x89\n" +
+	"erasure_id\x18\x04 \x01(\fR\terasureId*\xd7\n" +
 	"\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
@@ -11020,7 +11026,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"$SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE\x10\x1d\x12(\n" +
 	"$SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE\x10\x1e\x12'\n" +
 	"#SIDECAR_ACTION_KIND_DELIVERY_REVIEW\x10\x1f\x12&\n" +
-	"\"SIDECAR_ACTION_KIND_THREADS_FINISH\x10 *[\n" +
+	"\"SIDECAR_ACTION_KIND_THREADS_FINISH\x10 \x12*\n" +
+	"&SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE\x10!\x12 \n" +
+	"\x1cSIDECAR_ACTION_KIND_GIT_PUSH\x10\"*[\n" +
 	"\vSidecarRisk\x12\x1c\n" +
 	"\x18SIDECAR_RISK_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SIDECAR_RISK_NORMAL\x10\x01\x12\x15\n" +

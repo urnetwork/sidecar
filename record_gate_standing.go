@@ -60,7 +60,7 @@ func (self *ApprovalGate) standingCovers(action *SidecarAction, stored *StoredCa
 		// QD-2108 requires a fresh personal decision even for an otherwise clean run.
 		return false
 	}
-	if action.Kind == SidecarActionDeliveryReview || self.grants == nil {
+	if approvalPersonAlone(action.Kind) || self.grants == nil {
 		return false
 	}
 	if self.grants.ActiveGrant(stored, self.args.SidecarId, now) {

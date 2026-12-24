@@ -177,6 +177,16 @@ func TestComputeExitSelectorsLinkExitRoutesInForce(t *testing.T) {
 	if len(rules.GetComputeExits()) != 1 || rules.GetComputeExits()[0].GetExit() != tagExit.String() {
 		t.Errorf("fetch and connect by tag:exit, calendar off: %v", rules.GetComputeExits())
 	}
+
+	// outside git hosts name their own exit, and none where they are turned off
+	for _, enabled := range []bool{true, false} {
+		policy := net.policy(nil, nil, nil, "")
+		policy.Compute.Git = &AclComputeRoute{Enabled: &enabled, Egress: AclComputeEgressExits, Exit: &tagExit}
+		_, rules = testBridgeCompile(t, net.viewUnder(policy), net.computeLocal())
+		if exits := rules.GetComputeExits(); len(exits) == 1 != enabled || enabled && exits[0].GetExit() != tagExit.String() {
+			t.Errorf("git by tag:exit, on %v: %v", enabled, exits)
+		}
+	}
 }
 
 // The policy dropping its exits drops the links, and their targets from LinkTargets but where another list still names

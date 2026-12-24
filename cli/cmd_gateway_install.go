@@ -14,11 +14,12 @@
 //	             and the gateway answers disclosure_required until it is
 //	grant        the harness's grant for its agent label on the call's network (§8.6), made at the agent's default
 //	             budget where none stands, which also chooses the gateway's port and holds it; a grant this install made
-//	             is revoked again where the person declines the files
-//	unit         the daemon's unit, installed where absent (installDaemonUnitIfAbsent), so the port stays held across
-//	             restarts while the grant stands (§8.4)
+//	             is revoked again where the person declines the files. It is on disk before the daemon makes it
+//	             (mcp.RecordHarnessGatewayGrant), so ur uninstall revokes the one a stopped install left
 //	files        mcp's plan (harness_install_gateway.go), shown as a diff and written once the person confirms, sealed
 //	             with the plain install's entries
+//	unit         the daemon's unit, installed after the files where absent (installDaemonUnitIfAbsent), so the port
+//	             stays held across restarts while the grant stands (§8.4)
 //
 // Every step goes through the instance's daemon, which it starts where none runs, as every control call does.
 
@@ -47,6 +48,10 @@ type urGatewayInstall struct {
 	grant   *sidecar.GatewayGrant
 	made    bool
 	notes   []string
+	// Drops the grant from the install's record on disk (mcp.RecordHarnessGatewayGrant), nil where none was made.
+	forget func() error
+	// Whether the daemon's unit is still to be installed, once the files are written.
+	unit bool
 }
 
 // The gateway's inputs for an install of harness by args, and what was done for them: see the file header.
@@ -147,7 +152,15 @@ func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 	} else {
 		install.notes = append(install.notes, urGatewayAskDisclosures(ctx, cli, network, disclosureIds)...)
 	}
-	view, made, err := urGatewayGrant(ctx, cli, network, harness, args.Agent)
+	// on disk before the daemon makes it, so that a stopped install leaves no grant nobody knows of
+	view, made, err := urGatewayGrant(ctx, cli, network, harness, args.Agent, func(agent string, standing []sidecar.Id) error {
+		gateway := &mcp.HarnessUnfinishedGateway{Network: network, Harness: harness, Agent: agent, Standing: standing}
+		if err := mcp.RecordHarnessGatewayGrant(args.StateDirectory, gateway, cli.ingest); err != nil {
+			return err
+		}
+		install.forget = func() error { return mcp.ForgetHarnessGatewayGrant(args.StateDirectory, harness, cli.ingest) }
+		return nil
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -167,12 +180,28 @@ func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 		return nil, nil, fmt.Errorf("the daemon chose no gateway port: %s", sidecar.HarnessSanitizeLine(status.Reason))
 	}
 	gateway.Port = status.Port
-	if installed, err := installDaemonUnitIfAbsent(ctx, cli); err != nil {
-		install.notes = append(install.notes, fmt.Sprintf("the daemon's unit was not installed, so the gateway's port is held only while the daemon runs: %s", err))
-	} else if installed {
-		install.notes = append(install.notes, "installed the daemon's unit, which holds the gateway's port across restarts while the grant stands")
-	}
+	install.unit = true
 	return gateway, install, nil
+}
+
+// The install's files are written: its grant is no longer a stopped install's, and the daemon's unit goes in. A stop
+// before the unit leaves an install that ur install completes.
+func (self *urGatewayInstall) stand(ctx context.Context, cli *urCli) {
+	if self.forget != nil {
+		if err := self.forget(); err != nil {
+			self.notes = append(self.notes, fmt.Sprintf("the record of this install's grant stays, so ur uninstall would revoke it: %s", sidecar.HarnessSanitizeLine(err.Error())))
+		}
+		self.forget = nil
+	}
+	if !self.unit {
+		return
+	}
+	self.unit = false
+	if installed, err := installDaemonUnitIfAbsent(ctx, cli); err != nil {
+		self.notes = append(self.notes, fmt.Sprintf("the daemon's unit was not installed, so the gateway's port is held only while the daemon runs: %s", err))
+	} else if installed {
+		self.notes = append(self.notes, "installed the daemon's unit, which holds the gateway's port across restarts while the grant stands")
+	}
 }
 
 // Revokes the grant the install made, where the person declined the files: nothing for a grant that stood already.
@@ -184,7 +213,12 @@ func (self *urGatewayInstall) undo(ctx context.Context, cli *urCli) {
 	reply := &sidecar.GatewayGrantsReply{}
 	params := &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionRevoke, GrantId: &grantId}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayGrants, params, false, reply); err != nil {
+		// its record stays, so ur uninstall and ur doctor go on naming it
 		fmt.Fprintf(cli.stderr, "the grant this install made, %s, was not revoked: ur gateway grants revoke %s (%s)\n", grantId, grantId, err)
+	} else if self.forget != nil {
+		if err := self.forget(); err != nil {
+			fmt.Fprintf(cli.stderr, "the grant is revoked, and its record stays: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+		}
 	}
 	self.made = false
 }
@@ -370,8 +404,9 @@ func urGatewayAskDisclosures(ctx context.Context, cli *urCli, network string, id
 }
 
 // The standing grant of harness and agent on network, made at the agent's default budget where none stands, with the
-// network it stands on; made says whether this call made it.
-func urGatewayGrant(ctx context.Context, cli *urCli, network string, harness string, agent string) (*sidecar.GatewayGrantView, bool, error) {
+// network it stands on; made says whether this call made it. making runs before the daemon makes one, with the grant's
+// agent label and the grants of both that are there already, and its error stops it; nil runs nothing.
+func urGatewayGrant(ctx context.Context, cli *urCli, network string, harness string, agent string, making func(agent string, standing []sidecar.Id) error) (*sidecar.GatewayGrantView, bool, error) {
 	label := agent
 	if label == "" {
 		label = harness
@@ -381,10 +416,20 @@ func urGatewayGrant(ctx context.Context, cli *urCli, network string, harness str
 		return nil, false, fmt.Errorf("the gateway's grants: %w", err)
 	}
 	now := time.Now().UnixMilli()
+	standing := []sidecar.Id{}
 	for _, view := range listed.Grants {
 		grant := view.Grant
-		if grant != nil && grant.Harness == harness && grant.AgentLabel == label && (grant.ExpiresMillis == 0 || now < grant.ExpiresMillis) {
+		if grant == nil || grant.Harness != harness || grant.AgentLabel != label {
+			continue
+		}
+		if grant.ExpiresMillis == 0 || now < grant.ExpiresMillis {
 			return view, false, nil
+		}
+		standing = append(standing, grant.GrantId)
+	}
+	if making != nil {
+		if err := making(label, standing); err != nil {
+			return nil, false, err
 		}
 	}
 	made := &sidecar.GatewayGrantsReply{}

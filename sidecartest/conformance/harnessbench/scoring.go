@@ -1,5 +1,5 @@
 // Package harnessbench scores the paired Harness runs in DESIGN-COMPUTE §18.1. Its inputs come from the pinned
-// private fixture runner and its checkers. The caller supplies the expected provenance independently of the runs.
+// fixture runner and its checkers. The caller supplies the expected provenance independently of the runs.
 package harnessbench
 
 import (

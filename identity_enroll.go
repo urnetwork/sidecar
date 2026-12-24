@@ -41,9 +41,6 @@ const sidecarReaderKeyRecordName = "reader_key"
 // The device description an enrollment sends when the credential names none.
 const sidecarDefaultDeviceSpec = "ur"
 
-// A sidecar that a verified SidecarRevoke ended enrolls only as a new sidecar_id, from new state (§5.5).
-var ErrSidecarRevoked = errors.New("this sidecar is revoked")
-
 // A first ReaderKey: a fresh X-Wing seed, which the KEM must take as a private key.
 func newSidecarReaderKeySeed(random io.Reader) ([]byte, error) {
 	seed := make([]byte, 32)
@@ -78,8 +75,8 @@ func (self *SidecarApi) withByJwt(byJwt string) *SidecarApi {
 // (ErrAuthKeyIsApiKey), a bundle (ErrSidecarEnrollBundle), a child token (ErrSidecarEnrollChild), a readable
 // network credential on this host (ErrSidecarHostCredentialStore), a working enrollment (ErrSidecarEnrolled), api's
 // refusal (*SidecarEnrollError, preview and no_genesis among them), a reply without admin_refused
-// (ErrSidecarEnrollNotAdminRefused), and a key of another member than the enrolled identity's (ErrSidecarOtherMember).
-// Every refusal leaves nothing on disk.
+// (ErrSidecarEnrollNotAdminRefused), and a key of another member than the enrolled identity's or than the one who
+// started over (ErrSidecarOtherMember). Every refusal leaves nothing on disk.
 func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCredential) error {
 	if credential == nil {
 		return fmt.Errorf("%w: no credential", ErrSidecarApiArgs)
@@ -247,7 +244,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return abandon(ErrSidecarStartOverPending)
 	}
 
-	if previous != nil {
+	if previous != nil || startingOver {
 		// whose key it is, only api says, in the client it enrolled
 		if err := self.checkSameMember(networkId, result.ByClientJwt, source.operation); err != nil {
 			return abandon(err)

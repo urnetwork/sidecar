@@ -1,5 +1,5 @@
-// ur approve --events (DESIGN-COMPUTE §15.1, §23.9; MAILCAL-M13-06): a calendar write's events approved by index, the
-// selection reaching the daemon's decide as the person gave it; every event approved where none is named; and the
+// ur approve --events (DESIGN-COMPUTE §15.1, §23.9; MAILCAL-M13-06): a calendar write's events approved by number, counted
+// from 1 as the terminal prints them, the selection reaching the daemon's decide as the person gave it; every event approved where none is named; and the
 // flag refused for another kind, on a deny, naming no event or one past the batch's, before the person is asked.
 // Synthetic values only.
 
@@ -74,8 +74,9 @@ func testUrCalendarRequestItem(t *testing.T, eventCount int) *sidecar.SidecarReq
 	}
 }
 
-// --events=2,0 approves events 0 and 2 alone, named on the terminal; no --events approves every event; the flag on a
-// dns request, on a deny, naming no event or one past the batch's, is refused before the person is asked.
+// --events=3,1 approves the first and third events alone, which the decision names by index, 0 and 2; no --events approves
+// every event; the flag on a dns request, on a deny, naming no event, event 0 or one past the batch's, is refused before
+// the person is asked.
 func TestUrApproveEventsFlag(t *testing.T) {
 	calendar := testUrCalendarRequestItem(t, 3)
 	dns := testUrDnsRequestItem(t, "")
@@ -88,12 +89,12 @@ func TestUrApproveEventsFlag(t *testing.T) {
 		return cli.main(context.Background(), append([]string{"ur", "approve"}, args...)), tty
 	}
 
-	code, tty := approve(calendar.ApprovalId.String(), "--events=2,0")
+	code, tty := approve(calendar.ApprovalId.String(), "--events=3,1")
 	if code != urExitOk || len(target.decided) != 1 || !slices.Equal(target.decided[0].Selected, []uint32{0, 2}) ||
 		target.decided[0].Decision != sidecar.SidecarDecisionApprove {
-		t.Fatalf("--events=2,0: exit %d, %+v, %s", code, target.decided, stderr.String())
+		t.Fatalf("--events=3,1: exit %d, %+v, %s", code, target.decided, stderr.String())
 	}
-	if !strings.Contains(tty.written.String(), "writes events 0, 2 alone") {
+	if !strings.Contains(tty.written.String(), "writes events 1, 3 alone") {
 		t.Errorf("the terminal showed:\n%s", tty.written.String())
 	}
 	code, tty = approve(calendar.ApprovalId.String())
@@ -103,11 +104,11 @@ func TestUrApproveEventsFlag(t *testing.T) {
 	}
 
 	for name, args := range map[string][]string{
-		"another kind":   {dns.ApprovalId.String(), "--events=0"},
-		"a deny":         {calendar.ApprovalId.String(), "--deny", "--events=0"},
+		"another kind":   {dns.ApprovalId.String(), "--events=1"},
+		"a deny":         {calendar.ApprovalId.String(), "--deny", "--events=1"},
 		"no event":       {calendar.ApprovalId.String(), "--events=,"},
-		"past the batch": {calendar.ApprovalId.String(), "--events=3"},
-		"not an index":   {calendar.ApprovalId.String(), "--events=one"},
+		"past the batch": {calendar.ApprovalId.String(), "--events=4"},
+		"not a number":   {calendar.ApprovalId.String(), "--events=one"},
 	} {
 		code, tty := approve(args...)
 		if code == urExitOk || len(target.decided) != 2 {
@@ -116,5 +117,17 @@ func TestUrApproveEventsFlag(t *testing.T) {
 		if tty.written.Len() != 0 {
 			t.Errorf("%s: the person was asked:\n%s", name, tty.written.String())
 		}
+	}
+
+	// the last event is one the flag takes, and 0 names none: it says how events are numbered
+	code, _ = approve(calendar.ApprovalId.String(), "--events=3")
+	if code != urExitOk || len(target.decided) != 3 || !slices.Equal(target.decided[2].Selected, []uint32{2}) {
+		t.Fatalf("--events=3: exit %d, %+v, %s", code, target.decided, stderr.String())
+	}
+	stderr.Reset()
+	code, tty = approve(calendar.ApprovalId.String(), "--events=1,0")
+	if code == urExitOk || len(target.decided) != 3 || tty.written.Len() != 0 ||
+		!strings.Contains(stderr.String(), "Events are numbered from 1.") {
+		t.Errorf("--events=1,0: exit %d, %d decisions, %s", code, len(target.decided), stderr.String())
 	}
 }

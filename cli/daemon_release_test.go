@@ -23,7 +23,8 @@ func setTestUrVersion(t *testing.T, version string) {
 
 // An older release takes over a newer one's state only at the newer one's own path, or by the person's word.
 func TestDaemonReleaseRefusesAnOlderUr(t *testing.T) {
-	newer := &urDaemonRelease{Version: "2026.12.2+101", Path: "/usr/lib/urnetwork/ur"}
+	newer := &urDaemonRelease{Version: "2026.12.2+101", Path: "/usr/lib/urnetwork/ur", Format: urDaemonStateFormat}
+	unreadable := &urDaemonRelease{Version: "2026.12.2+101", Path: "/usr/lib/urnetwork/ur", Format: urDaemonStateFormat + 1}
 	for _, c := range []struct {
 		name    string
 		last    *urDaemonRelease
@@ -37,6 +38,8 @@ func TestDaemonReleaseRefusesAnOlderUr(t *testing.T) {
 		{name: "an older release", last: newer, version: "2026.12.1+100", path: "/usr/bin/ur"},
 		{name: "an older code", last: newer, version: "2026.12.2+100", path: "/usr/bin/ur"},
 		{name: "a rollback at its path", last: newer, version: "2026.12.1+100", path: "/usr/lib/urnetwork/ur", allowed: true},
+		{name: "a rollback over a newer format", last: unreadable, version: "2026.12.1+100", path: "/usr/lib/urnetwork/ur"},
+		{name: "a newer release that knows only the older format", last: unreadable, version: "2026.12.10+90", path: "/usr/bin/ur"},
 		{name: "a build that names no release", last: &urDaemonRelease{Version: "dev"}, version: "2026.12.1+100", allowed: true},
 	} {
 		if err := c.last.allows("default", c.version, c.path); (err == nil) != c.allowed {

@@ -23,9 +23,10 @@ const sidecarInstanceEnvironmentName = "UR_INSTANCE"
 
 // §5.9's files. These are format values: every build of an instance reads the same tree.
 const (
-	stateJsonPath       = "sidecar.json"
+	stateJsonPath       = "sidecar.json" // beside it workspaces.json (state_workspaces.go)
 	unlockWrapPath      = "unlock.wrap"
 	networkTreeName     = "net"
+	storeTreeName       = "store"
 	keychainWrapName    = "keychain.wrap"
 	keychainRecordsName = "keychain.ur"
 )

@@ -140,7 +140,8 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 	"merge": {usage: []string{"merge [<commit>]", "merge --abort"}, flags: []gitArgsFlag{{names: []string{"--abort"}}}},
 	"fetch": {usage: []string{"fetch [origin] [<branch>...]"}},
 	"pull":  {usage: []string{"pull [origin] [<branch>]"}},
-	"push":  {usage: []string{"push [-u] [origin] [<branch>[:<remote branch>]]"}, flags: []gitArgsFlag{{names: []string{"-u", "--set-upstream"}}}},
+	"push": {usage: []string{"push [-u] [origin] [<branch>[:<remote branch>]]", "push [--force] [--delete] [origin] <branch or tag>... (outside hosts)"},
+		flags: []gitArgsFlag{{names: []string{"-u", "--set-upstream"}}, {names: []string{"-f", "--force"}}, {names: []string{"-d", "--delete"}}}},
 	"stash": {usage: []string{"stash [push]", "stash pop", "stash list", "stash drop"}, readForms: []string{"list"}},
 	"tag": {
 		usage:     []string{"tag [-l]", "tag <name> [<commit>]", "tag -a <name> -m <message> [<commit>]"},

@@ -24,6 +24,7 @@ type programScheduledRun struct {
 	life              programScheduledExecution
 	review            func(context.Context, *HarnessCall) (*programStandingDecision, error)
 	fetchHosts        []string
+	gitRepositories   []string
 	clock             Clock
 	deadline          time.Time
 	pauseLimit        time.Duration
@@ -51,7 +52,7 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	run := &programScheduledRun{cheapestBy: approval.Schedule.CheapestBy, deadline: self.Deadline, pauseLimit: time.Duration(approval.Schedule.PauseLimitMinutes) * time.Minute,
 		runnerId: approval.Schedule.RunnerSidecarId, approval: self.ApprovalId, program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
 		models: map[string]string{}, disclosures: map[string]ProgramStandingAgent{}, manifest: approval.Schedule.ManifestSha256,
-		tools: slices.Clone(approval.Tools), fetchHosts: slices.Clone(approval.Scope.FetchHosts), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
+		tools: slices.Clone(approval.Tools), fetchHosts: slices.Clone(approval.Scope.FetchHosts), gitRepositories: slices.Clone(approval.Scope.GitRepositories), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
 	run.reviewers = map[string]ProgramStandingReviewer{}
 	run.reviewTasks = map[string]string{}
 	run.threads.grants = slices.Clone(approval.Scope.FinishThreads)

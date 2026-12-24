@@ -211,11 +211,45 @@ type mailParseWalk struct {
 	textPlain bool
 	// bytes decoded so far
 	decodedByteCount int
+	// sees each entity as it is met, nil for none
+	visitor mailParseVisitor
+	// the leaves met, the first being 1
+	leafCount int
+}
+
+// What sees a walk's entities, in the message's order, within the walk's bounds: how a message is shown as it was sent
+// (mail_sent.go) and one part's bytes are read, by the same count of leaves and attachments as the walk's own.
+type mailParseVisitor interface {
+	// A multipart begins, its type as multipart/alternative, and ends after its parts.
+	multipart(mediaType string)
+	multipartEnd()
+	// One leaf, its body still encoded. True where the visitor has read what it wants of the body, which the walk then
+	// neither decodes nor lists; false leaves the body to the walk, unread.
+	leaf(leaf *mailParseLeaf) bool
+}
+
+// One leaf as a visitor meets it.
+type mailParseLeaf struct {
+	// Its place among the message's leaves, from 1: the same at each walk of the same bytes under the same bounds.
+	number int
+	// Its place among the message's attachments, from 1; 0 for a text body part.
+	attachment int
+	mediaType  string
+	params     map[string]string
+	// The file name it was sent with, "" for none, as sent.
+	name string
+	get  func(string) string
+	body io.Reader
 }
 
 // A walk of message under settings, nil taking DefaultMailParseSettings. A reader's own error, such as a store
 // failing mid-read, is the only error: a malformed message or a bound gives what was read, its cut marked.
 func MailParseMessage(message io.Reader, settings *MailParseSettings) (*MailParsed, error) {
+	return mailParseVisit(message, settings, nil)
+}
+
+// MailParseMessage's walk, visitor seeing each entity; nil for none.
+func mailParseVisit(message io.Reader, settings *MailParseSettings, visitor mailParseVisitor) (*MailParsed, error) {
 	if settings == nil {
 		settings = DefaultMailParseSettings()
 	}
@@ -223,6 +257,7 @@ func MailParseMessage(message io.Reader, settings *MailParseSettings) (*MailPars
 		settings: settings,
 		source:   &mailParseSource{reader: message},
 		parsed:   &MailParsed{Attachments: []*protocol.MailAttachment{}},
+		visitor:  visitor,
 	}
 	walk.message()
 	if walk.source.err != nil {
@@ -377,6 +412,10 @@ func (self *mailParseWalk) entity(get func(string) string, body io.Reader, depth
 			io.Copy(io.Discard, body)
 			return
 		}
+		if self.visitor != nil {
+			self.visitor.multipart(mediaType)
+			defer self.visitor.multipartEnd()
+		}
 		self.multipart(body, boundary, depth+1)
 		return
 	}
@@ -426,6 +465,19 @@ func (self *mailParseWalk) leaf(get func(string) string, body io.Reader, mediaTy
 		name = params["name"]
 	}
 	text := (mediaType == "text/plain" || mediaType == "text/html") && disposition != "attachment" && name == ""
+	self.leafCount += 1
+	if self.visitor != nil {
+		leaf := &mailParseLeaf{number: self.leafCount, mediaType: mediaType, params: params, name: name, get: get, body: body}
+		if !text {
+			leaf.attachment = self.parsed.AttachmentCount + 1
+		}
+		if self.visitor.leaf(leaf) {
+			if !text {
+				self.parsed.AttachmentCount += 1
+			}
+			return
+		}
+	}
 	if !text {
 		self.attachment(body, mediaType, name)
 		return
