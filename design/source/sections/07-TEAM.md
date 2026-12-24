@@ -101,7 +101,8 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
   replay    SET {dpop_<client_id>}<jti> 1 NX EX 120; iat within ±60 s
   clock     a sidecar signs iat by the api's clock: it keeps its offset from the Date header (or a server_time
             field) of its api answers, as §9.6's registrar reads the sockets service's, and signs iat at its own
-            time plus that offset; a refusal for iat refreshes the offset once and retries; the ±60 s window
+            time plus that offset; a refusal for iat refreshes the offset once and retries, and so does one of
+            a proof that grew old on its way, as in a laptop that slept before api had it; the ±60 s window
             and the replay ttl stay as they are, at api and in sidecartest's fake api, so a strict_exp sidecar
             10 min fast or slow still renews, exchanges and mints (§22.8's skew row; owner decision 316); a
             page Worker, calling api cross-origin, reads Date because the lb's Access-Control-Expose-Headers
