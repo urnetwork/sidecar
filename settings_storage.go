@@ -222,6 +222,9 @@ type SidecarStorageDeviceSettings struct {
 	// 20 s: how long a person's call waits while this device goes over to another store, by a join or because the store
 	// it used left it, before it is refused in words for a person (Sidecar.AwaitStoreClients).
 	StoreClientsTimeout time.Duration
+	// How long a listing of this device's moves waits for the moves the store's holder adds to it: 10 s, well under a
+	// control call's 30 s, so a holder that has just gone away does not take the device's own moves with it.
+	HolderListTimeout time.Duration
 	// 2^62 B: the largest cap or cache cap the person's storage acts take (storage.cap, storage.cache, an app's SetCap
 	// and SetCacheCap; storage_acts.go), past any disk, so a count read from a wire or a binding cannot overflow a sum.
 	ChoiceMaxByteCount int64
@@ -275,6 +278,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			JoinReadPageByteCount: 16 * 1024 * 1024,
 			JoinReadTimeout:       60 * time.Second,
 			StoreClientsTimeout:   20 * time.Second,
+			HolderListTimeout:     10 * time.Second,
 			ChoiceMaxByteCount:    int64(1) << 62,
 		},
 	}
