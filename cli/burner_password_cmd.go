@@ -88,19 +88,10 @@ func runUrBurnerPassword(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if err != nil {
 		return err
 	}
-	// the prompt stands outside a call's own timeout
-	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+cli.settings.CallTimeout)
-	defer cancel()
-	client, err := cli.connectDaemon(callCtx, cli.hello(sidecar.DaemonModeControl), nil)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	defer urUnlockOnTerminal(callCtx, client.DaemonPid())()
 	reply := &sidecar.DaemonMailSecretReply{}
-	err = client.Call(callCtx, sidecar.DaemonMethodMailSecretReveal, &sidecar.DaemonMailSecretRevealParams{
+	err = cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodMailSecretReveal, &sidecar.DaemonMailSecretRevealParams{
 		MemberReviewScope: *scope, EntryId: *login.EntryId, Field: field,
-	}, true, reply)
+	}, reply)
 	defer clear(reply.Value)
 	if err != nil {
 		return err

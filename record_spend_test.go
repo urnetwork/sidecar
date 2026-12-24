@@ -187,9 +187,12 @@ func testSpendDecisionBody(action *StoredCanonicalAction, approvalId Id, approve
 		AuthPin:            pin,
 		Version:            1,
 	}
-	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
+	switch channel {
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
 		evidence := sha256.Sum256(append([]byte("spend test hook event "), approvalId[:]...))
 		body.EvidenceSha256 = evidence[:]
+	case ApprovalChannelUnlock:
+		body.Version = approvalDecisionVersionUnlock
 	}
 	return body
 }
@@ -1414,6 +1417,46 @@ func testSpendVectorCases(t testing.TB) []*testSpendVectorCase {
 			body.AuthPin = &bridge.AuthPin{Version: 3, Chain: offChain[:]}
 		}, device)), ""),
 	)
+
+	// channel unlock (owner decision 1151): the asking computer's word that its person unlocked it, over an act that is
+	// over once it ran, alone, for one approver, under a list that names it or is the format's own three
+	unlockBody := func(approver Id, action *StoredCanonicalAction) *protocol.ApprovalDecision {
+		body := world.body(approver, ApprovalChannelUnlock)
+		payload := action.PayloadSha256()
+		body.PayloadSha256 = payload[:]
+		return body
+	}
+	unlockOf := func(name string, state *testSpendFixtureState, action *StoredCanonicalAction, refusal SpendRefusalCode) *testSpendVectorCase {
+		vector := one(name, state, world.signed(t, world.laptop, unlockBody(world.member, action)), refusal)
+		vector.action = action.Bytes
+		return vector
+	}
+	unlockSigned := world.signed(t, world.laptop, unlockBody(world.member, world.action))
+	unlockNamed := world.state()
+	unlockNamed.rule.evidence = []protocol.ApprovalChannel{ApprovalChannelUnlock}
+	unlockUnnamed := world.state()
+	unlockUnnamed.rule.evidence = []protocol.ApprovalChannel{device, presence}
+	unlockNotCapable := world.state()
+	delete(unlockNotCapable.approvalCapable, [2]Id{world.laptop, world.member})
+	twoApprovers := world.state()
+	twoApprovers.rule.count = 2
+	lasting, err := NewCanonicalAction(testBuildableActions()["bridge_expose"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases = append(cases,
+		one("unlock", world.state(), unlockSigned, ""),
+		one("unlock under a list that names it", unlockNamed, unlockSigned, ""),
+		one("unlock under a list that leaves it out", unlockUnnamed, unlockSigned, SpendRefusalEvidence),
+		one("unlock by another device of the member", world.state(), world.signed(t, world.phone, unlockBody(world.member, world.action)), SpendRefusalSigner),
+		one("unlock of a computer not approval-capable", unlockNotCapable, unlockSigned, SpendRefusalSigner),
+		one("unlock for another member", world.state(), world.signed(t, world.laptop, unlockBody(world.other, world.action)), SpendRefusalSigner),
+		one("unlock of another action", world.state(), world.signed(t, world.laptop, unlockBody(world.member, testSpendDnsAction(t, "192.0.2.21"))), SpendRefusalPayload),
+		one("unlock judged alone at k = 2", twoApprovers, unlockSigned, SpendRefusalUnlock),
+		unlockOf("unlock of an act that lasts", world.state(), lasting, SpendRefusalUnlock),
+		unlockOf("unlock of a template", world.state(), world.template, SpendRefusalUnlock),
+	)
+
 	ruleRefused := world.state()
 	ruleRefused.rule.refused = true
 	cases = append(cases, one("no rule governs", ruleRefused, phoneSigned, SpendRefusalRule))
@@ -1452,6 +1495,9 @@ func testSpendVectorCases(t testing.TB) []*testSpendVectorCase {
 		set("an approver twice", quorum, SpendRefusalSet, phoneSigned, world.signed(t, world.phone, world.body(world.member, device))),
 		set("two requests", quorum, SpendRefusalSet, phoneSigned, world.signed(t, world.otherDevice, otherRequestBody)),
 		set("the admin clause unmet", adminClause, SpendRefusalQuorum, phoneSigned, otherSigned),
+		set("an unlock as a set of one", world.state(), "", unlockSigned),
+		set("an unlock alone at k = 2", quorum, SpendRefusalUnlock, unlockSigned),
+		set("an unlock beside another's decision", quorum, SpendRefusalUnlock, unlockSigned, otherSigned),
 		// an admin the rule does not name meets the clause and is never one of the k (owner decision 471)
 		set("an admin the rule does not name, at k = 2", adminClause, SpendRefusalQuorum, phoneSigned, adminSigned),
 		set("the admin clause met beside k named approvers", adminClause, "", phoneSigned, otherSigned, adminSigned),
@@ -1514,7 +1560,7 @@ func TestSpendEachRefusalHasItsCode(t *testing.T) {
 	for _, code := range []SpendRefusalCode{
 		SpendRefusalForked, SpendRefusalSigner, SpendRefusalSignature, SpendRefusalVerdict, SpendRefusalRequester,
 		SpendRefusalPayload, SpendRefusalTemplate, SpendRefusalExpired, SpendRefusalPin, SpendRefusalRule,
-		SpendRefusalApprover, SpendRefusalEvidence, SpendRefusalSet, SpendRefusalQuorum,
+		SpendRefusalApprover, SpendRefusalEvidence, SpendRefusalSet, SpendRefusalQuorum, SpendRefusalUnlock,
 	} {
 		if !codes[code] {
 			t.Errorf("no case ends in %s", code)

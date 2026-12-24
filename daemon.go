@@ -75,6 +75,9 @@ type DaemonSettings struct {
 	LabelRoot string
 	// $HOME, which bounds the search for `.ur` (§5.8). Empty: the OS's.
 	Home string
+	// The home folder of the account the daemon runs as, by the system's own list and not by $HOME, or empty for none:
+	// where the person's other instances are looked for (daemon_first_sign_in.go). Nil: the OS's.
+	AccountHome func() string
 	// `.ur`'s format limits and the bounds on reading a project's git config (daemon_project.go). Nil:
 	// DefaultSidecarProjectSettings().
 	Project *SidecarProjectSettings

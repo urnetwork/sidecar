@@ -1172,7 +1172,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1148"></a>1148 | 2026-12-23 | What does a person need to start and to use the product? | Any one app: Android, iOS, ur.io in the browser, Windows, Linux or `ur`. Each can start a network. The free plan's own storage on phones and in the browser is part of the same release. Not built. | §7, §11, §18, §23 |
 | <a id="od-1149"></a>1149 | 2026-12-23 | Where do `ur`'s releases and updates live? | On the sidecar repository, signed, published by factury/release from the full build. `ur update` looks there. The keys that sign the apps' releases sign them. Not built. | §2, §4 |
 | <a id="od-1150"></a>1150 | 2026-12-23 | May ur.io/app receive a person's mail? | Yes, while its page is open. While it is closed senders are told to try again later, and the page says so. The key that receives the mail stays in the browser, apart from the page. Not built. | §2, §3, §4, §9, §15, §18, §23 |
-| <a id="od-1151"></a>1151 | 2026-12-23 | May a person approve, on their computer, what an agent on that same computer asks for? | Yes, with the computer's own unlock, one request at a time. One lasting exception, the lead's reading: receiving mail on that computer. A Team's admins can turn it off. Not built. | §2, §5, §15, §16, §18 |
+| <a id="od-1151"></a>1151 | 2026-12-23 | May a person approve, on their computer, what an agent on that same computer asks for? | Yes, with the computer's own unlock, one request at a time. One lasting exception, the lead's reading: receiving mail on that computer. A Team's admins can turn it off. Not built. | §2, §5, §8, §15, §16, §18 |
 | <a id="od-1152"></a>1152 | 2026-12-23 | How long does the permission to receive mail last? | Until mail is turned off, the device is removed or an admin takes it back. Taken as recommended; not built. | §8, §15, §16, §18 |
 | <a id="od-1153"></a>1153 | 2026-12-23 | How does somebody with only a phone or a browser send mail to other people's addresses? | They can't yet, and the apps say so. A prover for them comes later. Taken as recommended; not built. | §14, §18 |
 | <a id="od-1154"></a>1154 | 2026-12-23 | What approves on an Android phone whose app didn't come from Google Play? | A key in the phone's own key store, in place of a passkey, and only with a screen lock. Taken as recommended; not built. | §16 |
@@ -9234,7 +9234,9 @@ message AclRows {
   repeated uint32 evidence_default = 10;  // the document's effective evidenceDefault, compiled at each base
                                           // as each AclRequestRule's evidence is: the ApprovalDecision.channel
                                           // values accepted for an action no requests rule names; default
-                                          // all three (owner decision 342)
+                                          // device, presence and harness (owner decision 342), which admits
+                                          // unlock too: a list without unlock is told from no list on devices
+                                          // alone (§16.6; owner decision 1151)
   AclComputeRows compute_rows = 11;       // DESIGN-COMPUTE.md §16.4's compute block as the broker enforces it,
                                           // once the network's compute_policy feature is on (§7.9); unset, the
                                           // broker applies DESIGN-COMPUTE.md §16.5's defaults (owner decision 750)
@@ -20150,6 +20152,7 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 | `presence` | `ur approve <id>`, the daemon's presence prompt or the app: the deciding device's identity key, the requesting device's included, with the countersignature of a registered presence key of a profile below beside it; the presence key never signs alone ([owner decision 821](#od-821)'s answer 2; D-MCP-43) |
 | `harness` | the harness's prompt for the call, or `ur`'s `/dev/tty` confirmation of a typed command; the requesting sidecar, under `harness_ok` |
 | `auto` ([owner decision 772](#od-772)) | channel 4, for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule: the requesting device's own safety classifier, in the person's auto mode, the default, under `auto_ok` (DESIGN-COMPUTE.md §27.9); the decision's signer is its spender, its action version 5 with basis taint and no rule, its request tainted, spendable only by its signer and never at a server gate or for a grant, TS1 taking it as a decision on a tainted request; recorded with its `auto_verdict` entry and never presented as a person's approval; `evidenceDefault`, every channel, admits `auto`, and a document or rule that lists channels without it forces ask |
+| `unlock` ([owner decision 1151](#od-1151)) | channel 6, for the requesting computer's own request alone: after the person unlocked that computer for this one request, below; its identity key. It is weaker than `device` and `presence` and never recorded or shown as either; `evidenceDefault`, where the document writes none, admits `unlock`, and a document or rule that lists channels without it refuses it |
 
 **The computer's own unlock ([owner decision 1151](#od-1151); not built, 2026-12-23).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off ([owner decision 1152](#od-1152)); the prompt says so and how to turn it off, and it never allows sending. The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off. Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions [1155](#od-1155), [1156](#od-1156); DESIGN-UI.md; not built, 2026-12-24).
 
@@ -20168,6 +20171,8 @@ iOS or Android app, local mode            others' requests; its own   device; pr
 ur daemon, ur approve <id> on /dev/tty    other sidecars' requests    device
 ur daemon, its own agents' requests       its own                     presence (the daemon's prompt); harness
                                                                       under harness_ok
+desktop app, remote mode, or ur approve   the computer's own, one     unlock, asked for by ur daemon itself
+  <id> on the same computer                 act each
 desktop app, remote mode                  other sidecars' requests    device, after the app's confirmation
                                           revoking its own devices    presence by §5.8's two calls, else
                                                                       its confirmation (§5.6)
@@ -20271,7 +20276,10 @@ spendable(d, a, s, P)   decision d, canonical action a, spender s, the spender's
       decision 821's answer 2), or s itself under harness_ok (harness; its
       conditions, taint included, are the signing daemon's own, which no gate sees), or s itself under
       auto_ok (auto, channel 4; DESIGN-COMPUTE.md §27.9: action version 5 with basis taint and no rule, a
-      tainted request, spendable only by its signer and never at a gate or for a grant; owner decision 772)
+      tainted request, spendable only by its signer and never at a gate or for a grant; owner decision 772),
+      or s itself, an approval-capable device of d.approver_member_id, by its own unlock (unlock, channel 6:
+      decision version 5, one use, alone and under a rule of k = 1, an action of Approving with the
+      computer's unlock, below; owner decision 1151)
   and d.requester_sidecar_id = s                (a gate: the bearer token's ur_sidecar_id)
   and d.payload_sha256 = SHA-256(a as stored)   (a gate also checks that the fields it sees, parsed from a,
                                                  equal its request's: host, port, audience, expiry, name, rdata)
@@ -20279,7 +20287,9 @@ spendable(d, a, s, P)   decision d, canonical action a, spender s, the spender's
   and d.auth_pin.version <= P.version and, where s retains the chain digest at that version (every position
       since its previous base, §7.9), the digests are equal
   and under P the approver is still eligible, d.channel is in the governing evidence list (the matching
-      requests rule's, else evidenceDefault), and a still falls inside the matching rule where one governs
+      requests rule's, else evidenceDefault), and a still falls inside the matching rule where one governs;
+      for unlock that list names it or is the three others, which is what a document that names no list
+      compiles to, and s, which reads the document, refuses one that names those three
   and, on the daemon, d.request_sha256 = SHA-256(its stored ApprovalRequest), whose daemon-built
       local_port, weight, alpn and socket_name it applies (16.8)
 k approvers  a rule asking for k needs k decisions with one request_sha256 from distinct approvers the rule
@@ -20322,6 +20332,44 @@ AD2  one approval activates at most one grant or uses bridge rules, and a revoke
 AD3  a decision evaluated on a projection the spender knows to be forked is refused
 AD4  a gate learns no field it lacked: requester_sidecar_id is the bearer's own, auth_pin holds public ids
 ```
+
+**Approving with the computer's unlock ([owner decision 1151](#od-1151)).** Somebody who has only a computer may approve there what an agent on that computer asks for. The proof is that the person unlocked the computer for this one request, asked for by `ur daemon` itself with the system's own prompt, as for a saved login's password (§15.10; [owner decision 1102](#od-1102) has where a system gives no such prompt: the request is then refused with the reason and another device approves it).
+
+```text
+prompt       ur was asked to approve: <act>, for the agent "<name>" on this computer (request <code>). Unlock
+             only if you have read this request in the app or with "ur approve".
+             The act names the kind and the target, never the content. A request made after the agent read text
+             from outside says so in the prompt too. The name is what the agent's owner calls it, cleaned
+code         six letters and digits, a keyed hash of the stored request under a secret the daemon draws for that
+             request once it is stored, and never gives out. So nobody who files a request can choose or foresee
+             its code. The app and ur approve show the same code beside the whole request, for the person to compare
+order        the app sends approvals.unlock with the request's id and review, the hash of what it showed; the
+             daemon works out what is shown from its own stored copy, refuses before any prompt where the two
+             differ, asks, and reads the request again: it must be the same bytes, still open and under the same
+             policy. Then it signs over the stored bytes, once. A denial takes the ordinary yes and no unlock
+refused      before any prompt: a caller that is an agent, a container, below a harness's process or one whose
+             process cannot be told; another sidecar's request; anything that lasts or covers more than one act
+             (below); a policy without unlock; a network whose keys are lost. One prompt at a time, and the
+             same limits as a login's password has
+one act      alias_create without a group, alias_delete, dns_set, dns_delete, mail_send, restore, enclave_create,
+             enclave_delete, fetch_unlisted_url, tainted_send, calendar_write, service_write, support_send,
+             mail_unsubscribe, delivery_review, git_push, and threads_finish for one Finish. A push says the
+             worst it does: deletes, replaces commits, moves a tag, else pushes. A template, a schedule, a
+             standing Finish, an agent's use of a git repository, reach, a share, an invite, a publish, an egress change, an agent's configuration
+             and a budget are refused: an unlock never gives a lasting permission. A new kind is refused until
+             this list names it
+exception    the listen for this device's own mail, smtp/25/mx or a scope's beneath it (owner decisions 1151,
+             1152). It lasts until mail is turned off, it receives and never sends, and the prompt says which
+             addresses, that it lasts and how to turn it off
+kept         nothing. A recipient, a destination or a program that another device's yes makes known stays unknown
+             after an unlock, and no standing approval (DESIGN-COMPUTE.md §29.10) rests on one
+presence     where this sidecar registered a presence key, that key's prompt stays what it is and nothing asks
+             twice: approvals.unlock is one more way, never one after the other
+admins       a network that names its kinds of proof (§8.5's evidenceDefault, a rule's evidence) and leaves unlock
+             out refuses it. The switch for a Team's admins is not built yet
+```
+
+What this does not stop. The computer vouches for itself, so a gate takes its word as it takes `harness`'s: the rows cannot tell a document that names the three other channels from one that names none, and there the computer that asks is the only one that refuses. Another program of the same person can raise the prompt for a real open request, draw its own window over the app, or have an agent file the request it wants approved; it cannot approve without the unlock, nor change the request between the prompt and the signature. A program that reads `ur`'s memory or key store can sign with no prompt at all. Windows Hello with a face may unlock for somebody who only looks at the screen. The refusal of an agent's shell knows harnesses as 16.6's An agent's shell says, with the same limits.
 
 **Evidence by adapter (QD-1594, QD-1824).** Read only documented, named fields and version every corrected schema. An unbound event creates a gap and taints the run. An unknown answer gives no approval. Gemini CLI and Antigravity follow DESIGN-COMPUTE §7.12. For those two and Copilot CLI, no hook event qualifies as approval evidence. An outward call must wait for a device or presence decision, or the person’s terminal confirmation of a typed command. A relayed prompt answer applies only to the exact prompt, stays out of the evidence store and gives no permission for an outward call.
 
@@ -20540,7 +20588,9 @@ TS1         once a run is tainted, no outward action in it passes the gate on a 
 
 Every method of the daemon has a row in one table: whether it gives content or a secret, whether its handler asks for the caller's ancestry or taints, whether it needs a confirmation or an unlock, and whether the daemon refuses an agent's shell, taints or marks it before the handler runs, or puts the guard over the reads it makes. An agent's shell is refused a method without a row, and a test holds the table to the methods the daemon registers. A daemon built without the guard, which no shipped build is, takes every caller for an agent's. A person's calls, and an app's, go through as they did.
 
-A method that needs a person's confirmation (§5.8) is refused to an agent's shell before its handler runs, by the method's own registration and not by its row. The confirmation is how a person's call is told from an agent's, and any program of the person can send one, so one that comes from an agent's shell says nothing. An act in two calls is refused at each of them. An exception would stand in the table by the method's name with its reason, and there is none. Where a method takes a confirmation without needing one, as `ur program`'s do (DESIGN-COMPUTE.md §29.6), an agent's counts for nothing: the call is answered, held for an approval or refused as an unconfirmed one is. `mail.list`, `mail.read` and `mail.send`, which `ur` and the apps read and send the person's mail by, are refused to an agent's shell too, since an agent has `mail_list`, `mail_read` and `mail_send` (16.2), with their taint and their gate. So is `logout`, which wipes the device's keys for the network. A person who types `ur` in a shell that an agent's harness runs is refused the same, and the refusal says to do it in the app or in their own terminal.
+A method that needs a person's confirmation (§5.8) is refused to an agent's shell before its handler runs, by the method's own registration and not by its row. The confirmation is how a person's call is told from an agent's, and any program of the person can send one, so one that comes from an agent's shell says nothing. An act in two calls is refused at each of them. An exception stands in the table by the method's name with its reason. There is one, `enroll`: a cloud session signs its empty, ephemeral machine in from below the harness, and the method refuses an agent every other sign-in ([owner decision 1173](#od-1173)). Where a method takes a confirmation without needing one, as `ur program`'s do (DESIGN-COMPUTE.md §29.6), an agent's counts for nothing: the call is answered, held for an approval or refused as an unconfirmed one is. `mail.list`, `mail.read` and `mail.send`, which `ur` and the apps read and send the person's mail by, are refused to an agent's shell too, since an agent has `mail_list`, `mail_read` and `mail_send` (16.2), with their taint and their gate. So is `logout`, which wipes the device's keys for the network. A person who types `ur` in a shell that an agent's harness runs is refused the same, and the refusal says to do it in the app or in their own terminal.
+
+The same holds for a method that does what an outward (O) tool does and waits for an approval: `tls.publish`, `bridge.expose`, `bridge.forward`, `id.create`, `burner.create` and `compute.budget.raise`. The gate reads a daemon call as the person's own, so a request made this way by an agent's shell would name no agent and carry no taint. The shell is refused instead, and the refusal names the agent's own tool where there is one. A person's call files its request and waits as before. A test holds every O tool to the daemon methods for the same act.
 
 **What this does not stop.** The daemon knows a harness that has `ur`'s hooks, since only those have run files. A process that detaches itself from its harness looks like the person's own, and a program of the same user can read `ur`'s memory, its key store and its files. The guard stops misuse by an agent that calls `ur` as it calls any program. It does not stop a hostile one, and no text may say that it does.
 
@@ -21067,7 +21117,8 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
                                                                      // once (D-MCP-11); uses > 1 only with a
                                                                      // scope = true template (16.6)
   bytes approver_member_id = 7;
-  uint32 channel = 8;                       // evidence: device, presence or harness (owner decision 75)
+  uint32 channel = 8;                       // evidence: device, presence, harness (owner decision 75) or
+                                            // unlock (owner decision 1151)
   bytes sshsig = 9;                         // reserved: ignored, never trusted (owner decision 279)
   bytes evidence_sha256 = 10;               // harness: the matched hook event, which stays in the record;
                                             // device and presence: empty, a presence decision's assertion
@@ -21076,8 +21127,10 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
   AuthPin auth_pin = 12;                    // §7.9's pin the approver evaluated the request under
   uint32 version = 13;                      // 1; 2 adds selected; 3, channel 4's alone, adds DESIGN-COMPUTE.md's
                                             // auto (15) and auto_verdict (16), which its own fence holds as it
-                                            // extends this one, and may carry selected; a reader that does not
-                                            // know a version refuses it whole (owner decisions 756, 772)
+                                            // extends this one, and may carry selected; 5, channel 6's alone, an
+                                            // approval of one use, adds no field and may carry selected; a reader
+                                            // that does not know a version refuses it whole (owner decisions 756,
+                                            // 772, 1151)
   repeated uint32 selected = 14;            // version 2's: the indexes of the events a kind-25 decision approves,
                                             // ascending, an empty list approving none
 }
@@ -21141,6 +21194,7 @@ enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROV
 enum ApprovalChannel {                      // ApprovalDecision.channel and AclRequestRule.evidence
   APPROVAL_CHANNEL_UNSPECIFIED = 0; APPROVAL_CHANNEL_DEVICE = 1; APPROVAL_CHANNEL_PRESENCE = 2;
   APPROVAL_CHANNEL_HARNESS = 3;
+  APPROVAL_CHANNEL_UNLOCK = 6;              // the requesting computer's own unlock: decision version 5 alone
   // DESIGN-COMPUTE.md appends APPROVAL_CHANNEL_AUTO = 4, at decision version 3 alone (owner decision 772),
   // which record.proto declares and its own fence holds as it extends this one
 }
@@ -25640,7 +25694,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-8 (proposed).** Adopt 18.10's gates. *Why:* 18.3's iOS headroom and 18.10's wasm sizes.
 
-**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` only as `device` evidence for another sidecar's request, after the person confirms at the host. *Why:* I-4, I-8; owner decisions [112](#od-112), [126](#od-126), [127](#od-127), [149](#od-149). **Amended by [owner decision 1151](#od-1151) (2026-12-23; not built):** on a computer the person may also approve one request of an agent on that same computer, with the computer's own unlock (§16.6).
+**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` as `device` evidence for another sidecar's request, after the person confirms at the host, and as `unlock` evidence for one request of the computer's own, after `ur daemon` itself had the person unlock that computer (§16.6; [owner decision 1151](#od-1151)). *Why:* I-4, I-8; owner decisions [112](#od-112), [126](#od-126), [127](#od-127), [149](#od-149), [1151](#od-1151).
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* [owner decision 88](#od-88); §2.8 ext-8.
 

@@ -87,7 +87,7 @@ type harnessCrossingEffect struct {
 }
 
 // The gate already validated signatures, expiry, rule and action. The
-// effect additionally requires a device or presence grant by the person.
+// effect additionally requires the person's own decision (approvalPersonChannel).
 func (self *harnessCrossingEffect) approved(spend *ApprovalSpend) bool {
 	return harnessPersonSpend(spend, self.action.Bytes, self.view.guest, self.view.sponsor)
 }
@@ -111,9 +111,7 @@ func harnessPersonSpend(spend *ApprovalSpend, canonical []byte, requester, spons
 			protocol.ApprovalVerdict(decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 			return false
 		}
-		switch protocol.ApprovalChannel(decision.GetChannel()) {
-		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-		default:
+		if !approvalPersonChannel(protocol.ApprovalChannel(decision.GetChannel())) {
 			return false
 		}
 		if bytes.Equal(decision.GetApproverMemberId(), sponsor.Bytes()) {
