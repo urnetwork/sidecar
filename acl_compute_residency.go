@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-
-	"golang.org/x/text/language"
 )
 
 // Empty means anywhere. Nonempty values require evidence of a custodian
@@ -19,14 +17,30 @@ type ComputeResidency string
 // Fail closed on an unknown country, unsupported rule or ambiguous list.
 var ErrComputeResidency = errors.New("a valid compute residency is required")
 
+// The two-letter country codes a restriction may name, one after another: those golang.org/x/text/language calls
+// countries, withdrawn ones among them, since a policy signed before keeps its reading. They stand here so that the
+// forwarding extension, which reads a policy too, does not link that package's tables (TestComputeResidencyCountries
+// holds them to it).
+const computeResidencyCountries = "" +
+	"ACADAEAFAGAIALAMANAOAQARASATAUAWAXAZBABBBDBEBFBGBHBIBJBLBMBNBOBQBRBSBTBUBVBWBYBZCACCCDCFCGCHCICK" +
+	"CLCMCNCOCPCQCRCSCTCUCVCWCXCYCZDDDEDGDJDKDMDODYDZEAECEEEGEHERESETEZFIFJFKFMFOFQFRFXGAGBGDGEGFGGGH" +
+	"GIGLGMGNGPGQGRGSGTGUGWGYHKHMHNHRHTHUHVICIDIEILIMINIOIQIRISITJEJMJOJPJTKEKGKHKIKMKNKPKRKWKYKZLALB" +
+	"LCLILKLRLSLTLULVLYMAMCMDMEMFMGMHMIMKMLMMMNMOMPMQMRMSMTMUMVMWMXMYMZNANCNENFNGNHNINLNONPNQNRNTNUNZ" +
+	"OMPAPCPEPFPGPHPKPLPMPNPRPSPTPUPWPYPZQARERHRORSRURWSASBSCSDSESGSHSISJSKSLSMSNSOSRSSSTSUSVSXSYSZTA" +
+	"TCTDTFTGTHTJTKTLTMTNTOTPTRTTTVTWTZUAUGUKUMUNUSUYUZVAVCVDVEVGVIVNVUWFWKWSXKYDYEYTYUZAZMZRZW"
+
 // A country is a canonical ISO two-letter code. EU/EEA is the one bloc
 // named by the current policy. Neither is a provider's free-form region.
 func computeResidencyCountry(text string) bool {
 	if len(text) != 2 {
 		return false
 	}
-	parsed, err := language.ParseRegion(text)
-	return err == nil && parsed.IsCountry() && parsed.String() == text
+	for i := 0; i < len(computeResidencyCountries); i += 2 {
+		if computeResidencyCountries[i:i+2] == text {
+			return true
+		}
+	}
+	return false
 }
 
 // Accept only a single nonempty list under allow or deny. A token reader
