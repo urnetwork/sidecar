@@ -42,6 +42,7 @@ type DaemonStorageLeftReply struct {
 	Refusal *DaemonStorageRefusal    `json:"refusal,omitempty"`
 }
 
+// The reply that lists items, and names dir as the folder an export of them made.
 func newDaemonStorageLeftReply(items []*StorageLeftItem, dir string) *DaemonStorageLeftReply {
 	reply := &DaemonStorageLeftReply{Items: []*DaemonStorageLeftItem{}, Dir: dir}
 	for _, item := range items {

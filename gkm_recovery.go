@@ -1265,6 +1265,7 @@ func gkmRewrapRecordName(repoId Id) string {
 	return gkmRepoRecordName(repoId, "rewrap")
 }
 
+// What such a record is led by, its ciphertext after it: a record with another header is of another wrap.
 func gkmRewrapRecordHeader(groupId Id, key *EvsRepoKey, args *GkmRecoveryArgs) []byte {
 	digest := sha256.New()
 	digest.Write([]byte("ur gkm recovery rewrap"))

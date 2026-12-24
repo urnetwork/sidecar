@@ -144,6 +144,7 @@ func (self *EnclaveProvisioner) recordRunning(ctx context.Context, target Enclav
 	return nil
 }
 
+// Remembers whether key's incarnation has its running record. The caller holds stateLock.
 func (self *EnclaveProvisioner) setRunningRecordWithLock(key enclaveStopKey, seen bool) {
 	if self.runningRecords == nil {
 		self.runningRecords = map[enclaveStopKey]bool{}
