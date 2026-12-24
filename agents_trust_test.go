@@ -103,10 +103,10 @@ func TestTrustClasses(t *testing.T) {
 		Support: &AgentMessageSupport{Product: AgentMessageSupportFrom, Entry: "100171", Seq: 1, Type: "note", Status: "in_progress"}}
 	judge := &agentMessageJudge{authority: &testAgentsAuthority{world: world}, memberId: world.member}
 	provenance := &EvsPushProvenance{State: EvsProvenanceUnattributed}
-	if trust := judge.judge(notice, world.phone, provenance); trust.Class != AgentMessageTrustSupport || trust.Taints() || trust.Trusted() {
+	if trust, err := judge.judge(notice, world.phone, provenance); err != nil || trust.Class != AgentMessageTrustSupport || trust.Taints() || trust.Trusted() {
 		t.Errorf("a member device's notice: %+v", trust)
 	}
-	if trust := judge.judge(notice, world.otherDevice, provenance); trust.Class != AgentMessageTrustRefused {
+	if trust, err := judge.judge(notice, world.otherDevice, provenance); err != nil || trust.Class != AgentMessageTrustRefused {
 		t.Errorf("another member's notice: %+v", trust)
 	}
 }
