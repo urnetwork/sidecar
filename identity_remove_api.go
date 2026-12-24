@@ -20,8 +20,10 @@
 //	        a 401 (this device's token refused, not the removal), a 408, a 429, a 5xx, no token or an unavailable api
 //	replaced  the client a re-enrollment or a re-pair replaced (§5.6) goes the same way, with no statement: where api
 //	        leaves its removal unanswered (finishBinding), its record, kind 2, holds that client's own token, the only
-//	        credential that removes it. Its post goes with that token on every tier, any refusal but a 408 or a 429
-//	        ends it, the reaper having a client whose token api takes no more, and it holds no queued write
+//	        credential that removes it. Its post goes with that token on every tier, and any refusal but a 408 or a 429
+//	        ends it, the reaper having a client whose token api takes no more. It holds no queued write, and none waits
+//	        for its post; its records have a prefix of their own, which a build that knows no kind 2 never reads and so
+//	        never stops at; and this device signs out only once api has answered it, since the wipe takes the token
 //	own     this device's own sign-out (ur logout) is the one removal that waits for its statement: without its client
 //	        the device could not reach a store another device holds, and the sign-out would never be in the log
 //	retry   a record api has not answered goes again every PendingRemoveRetryInterval while the Sidecar runs, one loop
@@ -49,9 +51,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The pending removes' prefix in the core namespace, and their record's values.
+// The pending removes' prefixes in the core namespace, a statement's and a replaced client's, and their record's values.
 const (
 	sidecarPendingRemovePrefix    = "pending-remove/"
+	sidecarPendingReplacedPrefix  = "pending-remove-replaced/"
 	sidecarPendingRemoveVersion   = 1
 	sidecarPendingRemoveKindPlain = 0
 	sidecarPendingRemoveKindStale = 1
@@ -104,6 +107,14 @@ func sidecarRemovesAtApi(signedType bridge.SignedType, body []byte) bool {
 func (self *Sidecar) removesAtApi() bool {
 	mode := self.StorageMode()
 	return mode != StorageModeHosted && mode != ""
+}
+
+// The record's name in the core namespace.
+func (self *sidecarPendingRemove) recordName() string {
+	if self.replacedByJwt != "" {
+		return sidecarPendingReplacedPrefix + self.id
+	}
+	return sidecarPendingRemovePrefix + self.id
 }
 
 // The record's bytes.
@@ -179,16 +190,27 @@ func (self *Sidecar) keepPendingRemove(remove *sidecarPendingRemove) error {
 	if secrets == nil {
 		return ErrSidecarNoIdentity
 	}
-	return secrets.Put(sidecarPendingRemovePrefix+remove.id, remove.encode())
+	return secrets.Put(remove.recordName(), remove.encode())
 }
 
-// Every pending remove, in id order.
+// Every pending remove of a statement's, in id order.
 func (self *Sidecar) pendingRemoves() ([]*sidecarPendingRemove, error) {
+	return self.readPendingRemoves(sidecarPendingRemovePrefix)
+}
+
+// Every pending remove of a replaced client, in id order.
+func (self *Sidecar) pendingReplacedRemoves() ([]*sidecarPendingRemove, error) {
+	return self.readPendingRemoves(sidecarPendingReplacedPrefix)
+}
+
+// The pending removes kept under prefix, in id order: one that went while they were read is left out, and one that does
+// not read fails them all, since the device it names would stay admitted unseen.
+func (self *Sidecar) readPendingRemoves(prefix string) ([]*sidecarPendingRemove, error) {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {
 		return nil, ErrSidecarNoIdentity
 	}
-	names, err := secrets.List(sidecarPendingRemovePrefix)
+	names, err := secrets.List(prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +223,7 @@ func (self *Sidecar) pendingRemoves() ([]*sidecarPendingRemove, error) {
 		if err != nil {
 			return nil, err
 		}
-		remove, err := decodeSidecarPendingRemove(strings.TrimPrefix(name, sidecarPendingRemovePrefix), record)
+		remove, err := decodeSidecarPendingRemove(strings.TrimPrefix(name, prefix), record)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +263,7 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		if err := self.removeReplacedClient(ctx, remove.replacedByJwt); err != nil {
 			return err
 		}
-		return secrets.Delete(sidecarPendingRemovePrefix + remove.id)
+		return secrets.Delete(remove.recordName())
 	}
 	own := self.signsOutThisDevice(remove.signed)
 	if own {
@@ -259,7 +281,7 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 			return err
 		}
 		if !post {
-			return secrets.Delete(sidecarPendingRemovePrefix + remove.id)
+			return secrets.Delete(remove.recordName())
 		}
 	}
 	testHookBarrier("identity.remove_api.post.before", remove.id)
@@ -273,7 +295,7 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 	} else if own {
 		self.noteOwnClientRemoved()
 	}
-	return secrets.Delete(sidecarPendingRemovePrefix + remove.id)
+	return secrets.Delete(remove.recordName())
 }
 
 // Removes the client a newer binding replaced, with its own token. An error means api did not answer: a refusal ends
@@ -341,13 +363,17 @@ func (self *Sidecar) postRemoves(ctx context.Context, removes []*sidecarPendingR
 	return left, firstErr
 }
 
-// Posts every pending remove once, in id order. Answers how many stay, and the first error that left one.
+// Posts every pending remove once, a replaced client's last. Answers how many stay, and the first error that left one.
 func (self *Sidecar) postPendingRemoves(ctx context.Context) (int, error) {
 	removes, err := self.pendingRemoves()
 	if err != nil {
 		return 0, err
 	}
-	return self.postRemoves(ctx, removes)
+	replaced, err := self.pendingReplacedRemoves()
+	if err != nil {
+		return 0, err
+	}
+	return self.postRemoves(ctx, append(removes, replaced...))
 }
 
 // Posts removes at once, the retry loop taking any api leaves unanswered.
@@ -358,10 +384,10 @@ func (self *Sidecar) postRemovesAtApi(ctx context.Context, removes []*sidecarPen
 	}
 }
 
-// Posts every pending remove at once, ahead of a repost of the pending statements (postPendingStatements), the retry
-// loop taking any api leaves unanswered.
-func (self *Sidecar) repostPendingRemoves(ctx context.Context) {
-	removes, err := self.pendingRemoves()
+// Posts every pending remove read reads at once, ahead of a repost of the pending statements, the retry loop taking any
+// api leaves unanswered.
+func (self *Sidecar) repostPendingRemoves(ctx context.Context, read func() ([]*sidecarPendingRemove, error)) {
+	removes, err := read()
 	if err != nil {
 		if !errors.Is(err, ErrSidecarNoIdentity) {
 			self.log.Infof("[identity]the pending removals at api did not read: %s", err)
@@ -398,7 +424,7 @@ func (self *Sidecar) dropPendingRemoves(removes []*sidecarPendingRemove) {
 		return
 	}
 	for _, remove := range removes {
-		if err := secrets.Delete(sidecarPendingRemovePrefix + remove.id); err != nil {
+		if err := secrets.Delete(remove.recordName()); err != nil {
 			self.log.Warningf("[identity]a kept removal at api was not taken back: %s", err)
 		}
 	}

@@ -80,8 +80,10 @@ func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	if err != nil {
 		return nil, err
 	}
-	view.SoFar = harnessJobLines(view.SoFar, in.From, in.Lines)
-	view.Result = harnessJobLines(view.Result, in.From, in.Lines)
+	if in.From != nil || in.Lines != nil {
+		view.SoFar = harnessJobLines(caller.run.checkedText(view.SoFar), in.From, in.Lines)
+		view.Result = harnessJobLines(caller.run.checkedText(view.Result), in.From, in.Lines)
+	}
 	result, err := harnessJobResult(view, untrusted)
 	if err == nil && (view.Status == "done" || view.Status == "stopped") {
 		caller.jobs.consume(view.Job)

@@ -160,6 +160,61 @@ func TestThreadLaterDecisionStandsWhateverCameAfterIt(t *testing.T) {
 	}
 }
 
+// Which of two acts came later can't be told where the clock of one is told wrong: by a version its device had read, which
+// names a later time, or by the store that took it long before. A drop that waits, which the device that holds the work
+// carries out unseen, then stands over no other act, and still over what only saw the thread.
+func TestThreadWaitingDropOfAWrongClockStandsOverNoOtherAct(t *testing.T) {
+	waiting := func(thread *Thread) { thread.DropMillis, thread.Next = 1, "Drop waits for sam-laptop" }
+	finishing := func(thread *Thread) { thread.State = ThreadStateFinishing }
+	stopped := func(thread *Thread) { thread.State, thread.Next = ThreadStateOpen, threadFinishStopped }
+	seen := func(thread *Thread) { thread.SeenMillis += 1000 }
+	for _, test := range []struct {
+		name string
+		// what the person's phone wrote, then the laptop that holds the work, and how far each one's clock is off
+		phone, laptop       []func(*Thread)
+		phoneOff, laptopOff time.Duration
+		waits               bool
+	}{
+		{name: "clocks that agree", laptop: []func(*Thread){finishing, stopped}, phone: []func(*Thread){waiting}, waits: true},
+		{name: "a laptop behind", laptop: []func(*Thread){finishing, stopped}, phone: []func(*Thread){waiting}, laptopOff: -time.Hour},
+		{name: "a phone behind", laptop: []func(*Thread){finishing, stopped}, phone: []func(*Thread){waiting}, phoneOff: -time.Hour},
+		{name: "a phone ahead", laptop: []func(*Thread){finishing, stopped}, phone: []func(*Thread){waiting}, phoneOff: time.Hour},
+		{name: "a phone behind, and a laptop that saw", laptop: []func(*Thread){seen}, phone: []func(*Thread){waiting}, phoneOff: -time.Hour, waits: true},
+		{name: "a phone ahead, and a laptop that saw", laptop: []func(*Thread){seen}, phone: []func(*Thread){waiting}, phoneOff: time.Hour, waits: true},
+	} {
+		clock := newHarnessTestClock()
+		store, log := newThreadTestStore(clock)
+		ctx, holder := t.Context(), NewId()
+		filed := threadActionFixture(t, store, &Thread{
+			Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "A branch",
+			Source: ThreadSource{Kind: ThreadSourceFolder, Folder: "/home/example/src", SidecarId: &holder}, Where: ThreadWhere{Repository: "/home/example/src/app", Branch: "feature"},
+		})
+		for _, side := range []struct {
+			changes []func(*Thread)
+			off     time.Duration
+		}{{changes: test.laptop, off: test.laptopOff}, {changes: test.phone, off: test.phoneOff}} {
+			held := filed
+			for _, change := range side.changes {
+				clock.Advance(time.Second)
+				thread := held.Thread.Clone()
+				change(thread)
+				written, err := store.Put(ctx, &ThreadPutArgs{Thread: thread, Replaces: held})
+				if err != nil {
+					t.Fatalf("%s: %v", test.name, err)
+				}
+				held = written
+				// as its vault gives it: the time by the writer's clock, and whether its push told that one ahead
+				log.versions[held.EntryId].TimeMillis += side.off.Milliseconds()
+				log.versions[held.EntryId].Skewed = 0 < side.off
+			}
+		}
+		held, err := store.Get(ctx, filed.Thread.Id)
+		if err != nil || held.Thread.State != ThreadStateOpen || (held.Thread.DropMillis != 0) != test.waits || !held.Forked {
+			t.Errorf("%s: the thread reads %+v, %v", test.name, held.Thread, err)
+		}
+	}
+}
+
 // Two devices settled the same fork, and on one of them the person then said Finish, which takes the place of the drop
 // that waited: the drop does not come back with the other's version once that Finish stopped.
 func TestThreadDecisionAfterTwoDevicesSettledStands(t *testing.T) {

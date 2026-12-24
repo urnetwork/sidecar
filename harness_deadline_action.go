@@ -201,7 +201,7 @@ func (self *harnessAgent) laterCall(tool HarnessTool, args []byte) bool {
 	if plan == nil {
 		return false
 	}
-	keys := harnessCallKeys(tool, args)
+	keys := self.callKeys(tool, args)
 	for _, step := range plan.Steps {
 		if step.State != AgentWorkDoing || step.Pass != AgentWorkLater {
 			continue

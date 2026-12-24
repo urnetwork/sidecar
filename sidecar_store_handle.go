@@ -622,6 +622,11 @@ type storageStoreTracker struct {
 	follow any
 }
 
+// What a tracker's follow is told as a store is left in the middle of its move, one it knew from an earlier move among them.
+type storageStoreFollower interface {
+	beginAgain()
+}
+
 // The selected reference, with whether its generation matches the originating request.
 func (self *storageStoreTracker) activeSelection(selection uint64, requireIdle bool) (StorageStoreRef, bool) {
 	self.stateLock.Lock()
@@ -760,6 +765,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 	self.moving = moving
 	self.provisional = provisional
 	inUse = self.inUse.clone()
+	if follow, ok := self.follow.(storageStoreFollower); ok && followed != nil {
+		follow.beginAgain()
+	}
 	if storageStoreLeft != nil && (followed != nil || movedUp != nil) {
 		defer storageStoreLeft(sidecar)
 	}

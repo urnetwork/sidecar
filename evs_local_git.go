@@ -18,9 +18,12 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 )
 
 // §22.9's matrix floor.
@@ -133,6 +136,84 @@ type EvsGitRunArgs struct {
 	Input io.Reader
 	// NAME=value pairs beside environment()'s, such as a quarantine's object directories. Never a credential.
 	Env []string
+	// Bounds what the command goes without writing to its error output instead of the whole of it, for one told to show its
+	// progress whose work has no size of ours; 0 bounds the whole by GitCommandTimeout.
+	SilentTimeout time.Duration
+}
+
+// The time bound of one git command and its error output, whose every write is a sign that the command moves.
+type evsGitBound struct {
+	clock     Clock
+	byteCount int
+	// the command's whole time, or with moves the longest it may write nothing
+	timeout time.Duration
+	moves   bool
+	cancel  context.CancelFunc
+
+	stateLock sync.Mutex
+	movedAt   time.Time
+	output    []byte
+	stop      func() bool
+	ended     bool
+	// the bound ended the command
+	passed bool
+}
+
+// Keeps the end of the error output and notes that the command moved.
+func (self *evsGitBound) Write(data []byte) (int, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.movedAt = self.clock.Now()
+	self.output = append(self.output, data...)
+	if over := len(self.output) - self.byteCount; 0 < over {
+		self.output = append(self.output[:0], self.output[over:]...)
+	}
+	return len(data), nil
+}
+
+// Looks at the command again after wait.
+func (self *evsGitBound) after(wait time.Duration) {
+	stop := self.clock.AfterFunc(wait, self.look)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.ended {
+		stop()
+		return
+	}
+	self.stop = stop
+}
+
+// Ends the command at its bound, or waits on where it moved since.
+func (self *evsGitBound) look() {
+	rest := func() time.Duration {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.ended {
+			return 0
+		}
+		if rest := self.timeout - self.clock.Now().Sub(self.movedAt); self.moves && 0 < rest {
+			return rest
+		}
+		self.ended, self.passed = true, true
+		return 0
+	}()
+	if 0 < rest {
+		self.after(rest)
+		return
+	}
+	self.cancel()
+}
+
+// Ends the bound with its command: whether it ended it, and the error output.
+func (self *evsGitBound) close() (bool, []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.ended = true
+	if self.stop != nil {
+		self.stop()
+		self.stop = nil
+	}
+	return self.passed, self.output
 }
 
 // Runs one command as Run does, with its input and added variables. The exit status of a failure is in
@@ -140,8 +221,6 @@ type EvsGitRunArgs struct {
 func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]byte, error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := self.clock.AfterFunc(self.settings.GitCommandTimeout, cancel)
-	defer stop()
 	fullArgs := args.Args
 	if args.Dir != "" {
 		if !filepath.IsAbs(args.Dir) {
@@ -155,9 +234,15 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 	command.Stdin = args.Input
 	stdout := &bytes.Buffer{}
 	command.Stdout = stdout
-	stderr := &bytes.Buffer{}
-	command.Stderr = stderr
-	if err := command.Run(); err != nil {
+	bound := &evsGitBound{clock: self.clock, byteCount: self.settings.GitErrorByteCount, timeout: self.settings.GitCommandTimeout, cancel: cancel, movedAt: self.clock.Now()}
+	if 0 < args.SilentTimeout {
+		bound.timeout, bound.moves = args.SilentTimeout, true
+	}
+	command.Stderr = bound
+	bound.after(bound.timeout)
+	err := command.Run()
+	passed, stderr := bound.close()
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -167,9 +252,11 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		if errors.As(err, &exitError) && runCtx.Err() == nil {
 			exitCode = exitError.ExitCode()
 		}
-		// git's words for it under LC_ALL=C, a quota's among them
-		diskFull := bytes.Contains(stderr.Bytes(), []byte("No space left on device")) || bytes.Contains(stderr.Bytes(), []byte("Disk quota exceeded"))
-		return nil, &EvsGitExitError{Command: firstWordOf(args.Args), Code: exitCode, DiskFull: diskFull}
+		// git's words for it under LC_ALL=C, a quota's among them, which macOS spells its own way
+		diskFull := slices.ContainsFunc([]string{"No space left on device", "Disk quota exceeded", "Disc quota exceeded"}, func(words string) bool {
+			return bytes.Contains(stderr, []byte(words))
+		})
+		return nil, &EvsGitExitError{Command: firstWordOf(args.Args), Code: exitCode, DiskFull: diskFull, TimedOut: passed}
 	}
 	return stdout.Bytes(), nil
 }
@@ -181,6 +268,13 @@ type EvsGitExitError struct {
 	Code int
 	// Git said that this device's disk has no room.
 	DiskFull bool
+	// Its time bound ended it.
+	TimedOut bool
+}
+
+// TimedOut, for a caller that is built without git too.
+func (self *EvsGitExitError) timedOut() bool {
+	return self.TimedOut
 }
 
 // The subcommand and code.

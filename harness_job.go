@@ -263,6 +263,14 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	return nil
 }
 
+// What of the job's output shows within limit bytes, checked whole before a part of it is left out.
+func (self *harnessJob) excerpt(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return harnessJobExcerpt(self.agent.run.checkedText(text), limit)
+}
+
 // Keep the head and tail on character boundaries even for a narrow card.
 func harnessJobExcerpt(text string, limit int) string {
 	if len(text) <= limit {
@@ -326,6 +334,9 @@ func (self *harnessJob) viewWithLock() (*harnessJobView, bool) {
 		if self.snapshot != nil {
 			view.SoFar = self.snapshot()
 		}
+		if !self.stopped {
+			view.SoFar = self.agent.run.checkedSoFar(view.SoFar)
+		}
 		return view, view.SoFar != ""
 	}
 	view.Status = "done"
@@ -356,7 +367,7 @@ func (self *harnessJob) publishWithLock() {
 	self.id = NewId().String()
 	jobs.idJobs[self.id] = self
 	view, untrusted := self.viewWithLock()
-	view.SoFar = harnessJobExcerpt(view.SoFar, self.agent.harness.settings.JobExcerptByteCount)
+	view.SoFar = self.excerpt(view.SoFar, self.agent.harness.settings.JobExcerptByteCount)
 	data, _ := json.Marshal(view)
 	self.foreground <- &harnessCallResult{toolCall: self.call, keep: true, text: string(data), details: data, untrusted: untrusted}
 	jobs.changedWithLock()
@@ -377,7 +388,7 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 		}
 		if self.snapshot != nil {
 			if self.stopped {
-				self.partial = self.snapshot()
+				self.partial = self.agent.run.checkedStart(self.snapshot())
 			}
 			self.snapshot = nil
 		}
@@ -420,8 +431,8 @@ func (self *harnessJob) deliverCompletion() {
 	jobs.stateLock.Unlock()
 	self.emitUpdate(event)
 	limit := self.agent.harness.settings.JobExcerptByteCount
-	view.Result = harnessJobExcerpt(view.Result, limit)
-	view.SoFar = harnessJobExcerpt(view.SoFar, limit)
+	view.Result = self.excerpt(view.Result, limit)
+	view.SoFar = self.excerpt(view.SoFar, limit)
 	data, err := json.Marshal(view)
 	if err != nil {
 		return
@@ -484,7 +495,7 @@ func (self *harnessJob) eventWithLock() *HarnessEvent {
 	if view.Result != "" && (output == "" || !self.stopped) {
 		output = view.Result
 	}
-	output = harnessJobExcerpt(output, self.agent.harness.settings.JobExcerptByteCount)
+	output = self.excerpt(output, self.agent.harness.settings.JobExcerptByteCount)
 	if self.lastStatus == view.Status && self.lastOutput == output {
 		return nil
 	}
