@@ -169,6 +169,9 @@ type GkmGroupClientArgs struct {
 	// after its commits and rotations, since the witness stop never holds a Remove, a rotation or a revocation
 	// (owner decision 129). Nil allows.
 	SealAllowed func(groupId Id) error
+	// Waits, before EnsureWritable's flow, until this device has read the authorization log to its end since it started
+	// (config_client_start_read.go). Nil waits for nothing.
+	AwaitStartRead func(ctx context.Context) error
 	// HeadStopState.ReportFork: a pin this client refuses stops sealing there as a fork HeadCheck finds does
 	// (§6.4). It must not block. Nil reports none.
 	ReportFork func(fork HeadFork)

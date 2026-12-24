@@ -196,6 +196,12 @@ func gkmLeafWaits(err error) bool {
 
 // The generation new content seals to. See the file header.
 func (self *GkmGroupClient) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	// outside the flow, since what the wait ends with may need it
+	if self.args.AwaitStartRead != nil {
+		if err := self.args.AwaitStartRead(ctx); err != nil {
+			return nil, err
+		}
+	}
 	manager := self.manager(repoId)
 	// the team directory's unhinted writers wait before a rotation, outside the flow (gkm_directory.go)
 	if err := manager.directoryRotateWait(ctx); err != nil {
