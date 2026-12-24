@@ -145,6 +145,8 @@ type testRecordStreamsTap struct {
 	refusedRepoIds map[sidecar.Id]bool
 	pushes         []*sidecar.RecordStreamPush
 	deposits       []*sidecar.RecordStreamDeposit
+	// what the device does while a push of it is under way, nil for nothing
+	pushing func(repoId sidecar.Id)
 }
 
 var errTestRecordEvsDown = errors.New("evs unreachable")
@@ -204,6 +206,9 @@ func (self *testRecordStreamsTap) Append(ctx context.Context, repoId sidecar.Id,
 	}()
 	if self.isDown() || self.refusesRepo(repoId) {
 		return nil, errTestRecordEvsDown
+	}
+	if self.pushing != nil {
+		self.pushing(repoId)
 	}
 	commit, err := self.RecordStreams.Append(ctx, repoId, push)
 	if err == nil && self.loseOutcome() {

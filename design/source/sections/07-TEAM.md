@@ -61,7 +61,7 @@ allowlist  a strict_exp bearer reaches only:
              routes route_authz.go classifies sidecar: those §5-§21 add (/sidecar/*, GET /sidecar/label
                among them (§12.5; owner decision 421), /network/config/*, /network/enroll,
                /network/bridge/share/*, /acl/*, POST /approval/cancel, /tls/*, /mail/*, /smtp/*, /socket/*,
-               /dns/*, GET /abuse/status) and POST /oauth/token's exchange; each route's own class still
+               /dns/*, GET /abuse/status, POST /abuse/mail-report) and POST /oauth/token's exchange; each route's own class still
                applies, so /smtp/appeal and /mail/direct-mx stay refused, and GET /sidecar/scim-changes
                answers only the client of the sidecar scim_signer names (7.6; owner decision 321)
              POST /sidecar/cloud-invite requires 7.8's additional checks and a fresh ClientKey DPoP proof.
@@ -101,7 +101,8 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
   replay    SET {dpop_<client_id>}<jti> 1 NX EX 120; iat within ±60 s
   clock     a sidecar signs iat by the api's clock: it keeps its offset from the Date header (or a server_time
             field) of its api answers, as §9.6's registrar reads the sockets service's, and signs iat at its own
-            time plus that offset; a refusal for iat refreshes the offset once and retries; the ±60 s window
+            time plus that offset; a refusal for iat refreshes the offset once and retries, and so does one of
+            a proof that grew old on its way, as in a laptop that slept before api had it; the ±60 s window
             and the replay ttl stay as they are, at api and in sidecartest's fake api, so a strict_exp sidecar
             10 min fast or slow still renews, exchanges and mints (§22.8's skew row; owner decision 316); a
             page Worker, calling api cross-origin, reads Date because the lb's Access-Control-Expose-Headers
@@ -312,7 +313,8 @@ POST /oauth/token  grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 
 - **Cloud enrollment (QD-1539, QD-2030).** `POST /sidecar/cloud-invite` accepts only `duration_seconds` from 300 to 900. Return one untagged, single-use `auth_key` only to the calling sidecar, with no preapproval or admission. Use the existing key, notice, event and enrollment paths. Require the caller’s `strict_exp` client bearer, a fresh DPoP proof by the current ClientKey (§7.4), active owner, current binding and a live role permitting management of the caller’s own devices. Take network, user, member, device and client only from that session. Refuse child, forwarding-only, tagged, ephemeral and guest credentials, stale or replayed proofs and any extra request field, including identity, tag, use count or preapproval. The general auth-key routes keep their existing admin gates, including for a tagged indexer enclave.
 - **Enrollment** creates a top-level client with owner or `tagged`, sponsor, the mark and, from MG2, `network_client.acl_subject_client_id` (7.7; counted by §20.8), replacing RA:930's unscoped, unexpiring `urn_` key (server/apikey/apikey.go:20-53); pre-approved keys carry the genesis hash, head and a Delegation's signing and reader seeds only in a client-only `#<bundle>` that the client splits off before any request (D-TEAM-22); the enrollment request has no field for it, and `POST /network/enroll` refuses an `auth_key` containing `#`. In a team the mint names the key creator's live membership for an untagged client and the owner of record for a tagged one (7.5), the key's creator compared with the sponsor (owner decision 700); and a tagged or pre-approved key enrolls only while its creator's current role, as `network_member` mirrors it, holds the keys permission, which the enrollment checks from the sign-in before any admission and again under the membership's lock in the mint's transaction, answering 401 `auth_key_invalid` otherwise, a key's tags and pre-approval read from the row it spends, while untagged keys, which every role makes, stand, so a key reaches what its creator's role allows, as an API key does (owner decision 701). An agents' enclave's client enrolls by its sponsor's single-use untagged key, so it is minted on the sponsor's live membership and ends with it, its tags and bit 3 its admission's alone, and the network's indexer enclave's by an Owner's or Admin's single-use tagged key, on the owner of record (owner decision 775; DESIGN-COMPUTE.md §11.7). On Community api, which holds no log, answers no `no_genesis`: a tagged or ephemeral sidecar enrolls, and a store admits it only by the admission its own bundle or admitter signs there, its bundle's genesis naming the store (7.9's Local stores; owner decision 816). The apps' cloud wizard (owner decision 817) enrolls each VM it makes with a single-use auth key that expires within 15 minutes of minting, is never pre-approved and carries a client-only bundle naming the store the VM joins, its genesis, head and holder (§5.8's first boot): untagged and its creator's for a cloud indexer or an agents' enclave, an Owner's or Admin's tagged key for the indexer enclave, as the enclave clauses above say; it passes the key in the VM's startup metadata or user data, which the person's own cloud account keeps, the daemon enrolls with it at first boot, and a member device then admits the VM (7.9's Cloud enclaves and cloud indexers).
-- **OAuth clients** use `client_credentials` on `network_oauth_client` with scopes `devices:core`, `auth_keys`, `policy:read`, `logs:read`, `all` (TM:737-748), intersected with those of the member that created the client, which its row keeps as `creator_member_id` for the client's whole life, so a re-joined creator's clients do not regain reach (7.5; api-11; owner decision 260); CI pairs `auth_keys`' ≤1 h keys with its Delegation. An auth key's Delegation's `not_after` is required, at most 90 days; CI and cloud Delegations default to 30 and are replaced, not extended. A forwarding Delegation has none (7.9's forwarding row).
+- **Pre-approved keys** (D-TEAM-22, D-TEAM-31) are made in the app on a member device of an Owner, Admin or Network admin who owns each of the key's tags, one tag at least, and nowhere else: `POST /network/auth-keys` refuses `pre_approved` from an admin token (QD-2030), and an app over `ur daemon`'s socket makes none, since the socket would carry the bundle. The device asks first whether its log would take the Delegation; api mints the key; the device signs the Delegation with exactly the key's tags, its uses as `max_admits` and a `not_after` no later than its expiry, reads it back from the verified log, writes its DelegationWraps, best effort, and only then joins the `#<bundle>`, whose head therefore holds the Delegation. A failure after the mint revokes the key and erases both seeds, so a Delegation that landed admits nothing. On Community the key is made where the network has a store indexer, whose `sidecar_id` the bundle names; on an island, whose store no other device joins, the app refuses it before the mint. On the device, the anchor (Genesis hash and head) is checked before anything is signed, on the log the new client reads before its admission, then the Delegation's standing and that its tags are the bundle's; the admission's tags and `not_after` are the Delegation's exactly, an ephemeral device's `not_after` too, and its `ephemeral` mark is the key's, which api tells the device by the close capability it returns. The signed admission is kept with the enrollment before `sidecar.json` commits it and is posted only after, so a crash leaves either nothing or the same bytes to post again, and the signing seed is erased whatever the outcome. While api does not answer, the running device posts those bytes again, at waits that double up to a minute, until the log takes or refuses them or their `not_after` passes; a 409 refuses nothing. A read of the log api did not answer is asked again within its bound, since the key's use is spent; an enrollment that fails before its commit removes the client it minted, also when its caller is gone; and what a killed one left in the keychain, its anchor, its Delegation's reader seed and its signed admission, goes before the next enrollment writes its own. A device that enrolls again keeps its admission and signs nothing by the bundle, whose anchor it records only where it holds none. api takes that one statement from the unadmitted client at `POST /network/config/delta` only while the key's row stands, its creator still holds the key as at enrollment, and the statement names the client's own bound sidecar and identity key with exactly the key's tags and mark; whether the Delegation may admit is the log's rule alone. A refusal then leaves the device enrolled and unadmitted, hosted by its daemon as any other, for a person to admit. On Community the signing seed waits in memory alone, 10 minutes at most, for the join to find the store (7.9's Local stores), and is then erased. The app ends a key's Delegation with the key, by a DelegationRevoke the device signs, and lists every Delegation that still admits, since revoking a key's bearer alone leaves a copy of its bundle admitting.
+- **OAuth clients** use `client_credentials` on `network_oauth_client` with scopes `devices:core`, `auth_keys`, `policy:read`, `logs:read`, `all` (TM:737-748), intersected with those of the member that created the client, which its row keeps as `creator_member_id` for the client's whole life, so a re-joined creator's clients do not regain reach (7.5; api-11; owner decision 260); CI pairs `auth_keys`' ≤1 h keys with its Delegation: the client mints the bearer alone, may ask `pre_approved` for it, and signs nothing, so its runner admits itself only by the bundle of a key a person made in the app, with exactly that bundle's tags and the minted key's own mark. An auth key's Delegation's `not_after` is required, at most 90 days; CI and cloud Delegations default to 30 and are replaced, not extended. A forwarding Delegation has none (7.9's forwarding row).
 - **Guided setup** (owner decisions 924, 933). Decided ahead of its code: software in `ur admin` and the apps' Team screen that plans a team's network from its admin's answers and runs each step on the team's own devices as that admin's own consented command, the invitations, identity provider and SCIM, domain, roles and rules, auth keys and OAuth clients, bridge, names and mail, each under a one-command admin token (below), so it adds no authority; it ends with a pass-or-fail check of every machine, name and mailbox and a handover, a runbook and a page listing what URnetwork's servers see (Appendix G). URnetwork's people use it on every service contract, never as the team's members, each contract adding a step; once it is reliable every Team admin gets it in the app and the CLI, and agents follow it from ur.io's agents.md, each step still the admin's own consent.
 - **`ur-cli`** is the public client of `ur login` and `ur admin` (loopback PKCE, RFC 8252, or the RFC 8628 device grant) with code-matched consent, fresh `auth_time` and one-command DPoP tokens (§5.7); v0 ships only single-use auth keys of ≤5 min (§5.6):
 
@@ -1038,6 +1040,9 @@ entry 0   proj/<network_id>/00000000000000000000/_ holds the Signed Genesis byte
           written If-None-Match and kept for the network's life: retention never deletes n = 0; GET
           /network/config/projection?after=0 returns genesis beside the entries, to unadmitted clients too,
           and answers 503 while entry 1 exists without entry 0 (§2.8 api-7)
+page tip  each page names its newest entry's (n, A_n) as its tip, and one with nothing after the position asked
+          names the entry at that position, none where the log ends before it: a reader that must hold the whole
+          log, as a merge into the store does (§11.13.1), tells the two apart
 exchange  issues repo:<config_repo_id>:admin from base 1 to that sidecar, then the only config writer, which
           creates the repo (§11.12), forms the group from its draft, the repo activating once generation 1's
           deliveries stand (§10.7's KF1), and then pushes the head; a race's loser is admitted
@@ -1425,7 +1430,12 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              follower stands; once it holds the key it re-reads every base it applied rows-only, from its
              anchor, judging each head in full, and stands only when that pass agrees, a head that fails
              withholding as ever; the network's first device and a device restarting with its keys keep the
-             full check from the start
+             full check from the start, but where a device lost its kept log and a head is sealed under a
+             generation newer than any it holds, it takes that generation as a device with none does, and
+             then stands on the same full pass alone; and a device that stands, whose ReaderKey gkm did not
+             serve while the config key changed (off for longer than a ReaderKey lives, or after a site loss),
+             reads the bases past its own rows-only for that key's late delivery, signed at a state past its
+             own, and goes on from where it stands once it holds the key
     follower (owner decision 317) ur daemon runs one config follower per network it hosts, the device's one
              judge of this log: its projection reader over that Sidecar's api, on Community over its current
              store's holder, and while a migration moves its old store, over that one's too until it ends
@@ -1600,7 +1610,10 @@ join       a device the network's current store does not admit (an island's devi
            it fully in place of its bit-5 admission, as a tag change re-admits (retire), while every other
            device, one paired only with another island's device included, compares as above; a code-only
            recovering device reads the store and its recovery wraps the same way and admits itself by its
-           recovery key (Recovery); an agent's bundle names its store's holder (7.8); a device that finds a
+           recovery key (Recovery); an agent's bundle names its store's holder (7.8), and the network entry
+           whose log chains to the bundle's Genesis and holds its head is the one its key names: the agent
+           admits itself there with its bundle and joins with no comparison, the anchor standing in for the
+           safety number, while an invite's anchor and any other entry change nothing; a device that finds a
            network store at its first use joins it so, and one that finds none bootstraps an island
 pair       with no store indexer two untagged member devices whose islands differ pair directly, each island
            admitting the other device for reach alone (owner decision 816's answer 19; D-TEAM-41, D-TEAM-42),
@@ -1626,7 +1639,11 @@ pair       with no store indexer two untagged member devices whose islands diffe
            derivation's i, the subnet routes it serves the asker, and, for each blinded name it listens on that
            its island's policy lets the asker dial, that name with its token path (§9.9), never K_sock, the
            config or the policy, listed services' entries and badges coming by the live LISTENERS ask, the
-           device's own evaluation (DESIGN-COMPUTE.md §26.8); the paired device then reaches that device's
+           device's own evaluation (DESIGN-COMPUTE.md §26.8); the answer also carries the address, i and routes,
+           never a socket or a token path, as a PairedReach the answering device signed for the asker (below),
+           which the asker's VPN component checks, since the stream that proved the answer ends in the app; and
+           the confirm and reach forms and their answers carry each device's PairedSshKey for the other, the key
+           a Harness attach between the two is held to (below); the paired device then reaches that device's
            listed services and maps at its address (§17.4, §17.8), those routes through it, those sockets and
            its Harness, under that island's policy, which that device's hooks and admission enforce, and where
            that device is the network's mail receiver its remote mail service, a service call, the paired
@@ -1719,7 +1736,18 @@ downgrade  from NetworkDowngradeTime api appends no more, answering 409 local_st
            call: the holder's continuation through VerifyContinuation, or an Owner device's empty
            continuation pinned at api's tip, which its own verified pin attests, the caller an untagged,
            not read_only device client whose sidecar the run admits standing at its tip, site loss's
-           uploader rule (QD-1569)
+           uploader rule (QD-1569). Before it sequences, the destination's holder, an Owner's device, has api
+           stop at its tip by POST /network/config/release, which records the hand-back's pin there and then:
+           hosted copies kept on credits have no grace whose payment would record it, so api would go on from
+           its own tip beside the holder. An append api judged before the stop was recorded may still be on its
+           way: each create is judged against the stop again right before it is sent and carries a deadline the
+           store holds, and api answers the stop only once every such deadline has passed. A log an entry landed
+           in meanwhile stays stopped at that entry and answers 409 config_tip_moved with it, so the holder
+           reads it and asks again, and nothing api answered for is left behind. A hand-back begun and never
+           finished ends with the next stop. While the plan keeps the log hosted, a Team's or a compute plan's,
+           api refuses the release. A Pro network with no compute plan moves the same way while its Pro is
+           paid (QD-1933): api goes on with its log up to that stop, and from it reads as Community's in a
+           grace, the POSTs 409 local_store and its own copy still served while api keeps it
 restore    a store restored from an export (§11.13.1), or a holder whose tip lies below a device's pin, as
            after a host rolled an indexer enclave's disk back, appends nothing until it has adopted devices'
            retained entries past its tip by site loss's local row; a device refuses its lower head meanwhile,
@@ -1728,6 +1756,59 @@ restore    a store restored from an export (§11.13.1), or a holder whose tip li
            log's own newest one as its tip, which tells the two apart
 removal    a signed revocation binds the holder and every device, never api, which sees no log, and the
            revoking device also removes the revoked client at api (7.10)
+```
+
+**What paired devices state for one another (pair, above; D-ACL-29, D-SDK-35; CO-48).** The pairing stream proves the device that answers, and only to the process that holds the stream. Two readers stand past it: the asker's VPN component, which trusts its sidecar role with nothing it does not verify, and an SSH handshake, where each island's config holds the keys of its own devices alone. So each of two paired devices signs two statements for the other, each a §6 `Signed` under its identity key with both halves of §6.9's double signature, carrying that key, which the reader holds to the hash its own bit-5 row names:
+
+```proto
+// sidecar/protocol/bridge/bridge.proto: what one of two paired devices states of itself for the other
+message PairedReach {                 // Signed, purpose paired-reach (0x1003)
+  bytes network_id = 1; bytes pairing_sha256 = 2; bytes sidecar_id = 3; bytes peer_sidecar_id = 4;
+  string address = 5; uint32 derivation = 6; repeated string routes = 7; int64 issued_ms = 8;
+  bytes forward_delegation_id = 9; bytes forward_key_sha256 = 10;
+}
+message PairedSshKey {                // Signed, purpose paired-ssh-key (0x1004)
+  bytes network_id = 1; bytes pairing_sha256 = 2; bytes sidecar_id = 3; bytes peer_sidecar_id = 4;
+  bytes ssh_public_key = 5; int64 issued_ms = 6;
+}
+```
+
+```text
+binding      pairing_sha256 is the digest the pairing number's digits are of (§5.6's pairing row), so a statement
+             holds for the two keys whose number the persons compared, in that network, and names the one device
+             that made it and the one it is for. A reader refuses one with another signer, key, peer, network or
+             pairing, and one that fails either half of its signature
+reach        the reach form's answer states its address, i and routes so, and no socket or token path, which never
+             leave the asking app. The asker's sidecar role hands its VPN component every paired device at once,
+             each with the last answer it signed (§18.6's community row). The component checks each when it takes
+             it and again at each compile, against the row then in force, so an unpairing, a revocation or a
+             suspension ends the route whatever it holds. Of two answers the later issued stands, one issued more
+             than 10 minutes ahead of the component's clock is passed over, and a device that did not answer keeps
+             its last, as the component keeps its last verified state between the role's runs. An answer that does
+             not check refuses the page that brings it and changes nothing
+forwarding   a device whose VPN component bridges for it (§18.6) also states the forwarding Delegation in force in its
+             own island and that key's hash, since that Delegation is in no other island's log and the peer's host
+             takes a window client only under a key it can check (§17.9's verify). The peer's daemon alone reads it,
+             asks again every 30 seconds and holds it no longer than the answer that states it, so a Delegation
+             revoked or superseded there ends at the next answer, or at the first ask that fails; its VPN component,
+             where no paired device's link ends, reads none. A key or id that any Delegation in the reader's own log
+             names, live or ended, is never taken, and one that two paired devices state is neither's. The key signs
+             what §7.9's forwarding row lets it, that device's WindowDelegations, and gives no reach the island's
+             policy does not give the device
+ssh key      the Ed25519 key the device registered in its own island (DESIGN-COMPUTE.md §12.5), or none where its
+             person registered none: a statement never makes or registers a key. Each side's travels in the confirm
+             form and its answer, the answering side's once its person confirmed too, and in each reach form and
+             its answer, so a key replaced or revoked is learned at the next. What arrives is kept only once the
+             pairing is filed, for at most 24 hours after the device last stated it (Storage.Pairing's
+             PairedSshKeyMaxAge), and is dropped by an unpairing on either side. Of two statements the later issued
+             stands, and one issued more than 10 minutes ahead of the reader's clock (PairedIssuedSkew) is passed
+             over. One the reader cannot write stands while it runs, and the one kept before it goes, so a revoked
+             key comes back at no restart. One that does not check is
+             dropped, and the pairing goes on without it
+what it opens  neither statement opens anything by itself. The compile, the island's policy, both devices' standing
+             and the attach's own rule decide as they do for a member's device (D-ACL-29). A key any row of the
+             reader's own registry holds, live or ended, is never taken from a statement, and one that two paired
+             devices state is neither's
 ```
 
 **Recovery** (owner decisions 3, 62, 112, 126-128, 592; D-TEAM-21). A member M's recovery key (`RecoveryBind`) admits M's new untagged device:
@@ -1748,7 +1829,8 @@ in the AdminSet           an AuthorityProposal plus k-1 cosigns       at an ApiT
                                                                         signature, with no valid veto
 personal network (k = 1)  the proposal alone                          at activation, after 72 h
 before      after ur login (§5.6) the device holds an unadmitted client of M; it may only read the log (GET
-admission   /network/config/projection?after=), submit a recovery-signed statement (POST
+admission   /network/config/projection?after=), submit a recovery-signed statement, or its own admission by the
+            Delegation of the pre-approved key that enrolled it (7.8's Pre-approved keys), (POST
             /network/config/delta) and fetch M's recovery wraps under recovery:<member_id> (aud gkm, only
             GET /gkm/recovery/<member_id>/wraps, M from the token), which it keeps, the newest per group,
             and opens once admitted, when gen/<g> reaches it: the config group's first, then the anchor,
@@ -1833,6 +1915,14 @@ api      tokens, keys, auth codes, listeners, publishes and certificates end, an
          in <= 90 s (a denial: unsigned); each effect is idempotent, so after a restore §19.10
          re-applies them, before the token exchange reopens, for every removal recorded after the main
          dump's snapshot
+refused  a removal's effects end the subject's clients at the entry that removes it, so its device may be refused
+         before it read that entry. api's 401 to GET /network/config/projection then carries the entry's bytes,
+         {"error", "code": "sidecar_revoked", "revocation": <AuthEntry>}, where the credential is one api signed,
+         unexpired, of a client bound to a sidecar the network's own log holds revoked by a signed statement. It
+         carries nothing else of the log, no earlier or later entry, no rows and no tip, and opens nothing: the
+         credential stays refused on every route. The plain 401 answers for a reap, which an ApiTick carries and no
+         member signs, for an entry past the retention point, for a client no sidecar binds, and on Community, whose
+         log api does not hold (D-CORE-29)
 role     a signed AdminSet or role change that leaves a key's creator a role without the keys permission
          (7.5's table) ends that creator's tagged and pre-approved keys' reach at the next enrollment, which
          re-checks the creator's current role and refuses auth_key_invalid; its untagged keys, which every
@@ -2022,7 +2112,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 
 **D-TEAM-37 (proposed; its discovery by the sockets service's list decided by owner decision 816, answer 23).** A device that its network's current store does not admit (an island's device once a network store exists, a new device, a recovering one) learns of that store from §9.6's listeners list, whose `evs/store` entry marked `network` names its holder and its Genesis's SHA-256, live and to the network's own clients alone, routing metadata and never policy, api keeping no row of it, and joins that store only by an ordinary admission there, before anything of its own moves: it dials the holder's plain `evs/store` (§9.4) for the pre-admission routes, holds the store's Signed Genesis to the entry's hash, and the migration wizard's first step has the person compare §5.6's safety number over that Genesis on it and on a device of the store, which then signs the admission and delivers its first config key, a device paired with the designating device joining with no second comparison, its pairing having verified its identity key, its full admission replacing its bit-5 one (D-TEAM-42); an agent's auth key bundle names its store's holder; a code-only recovering device takes the offer from any device of the store and admits itself by its recovery key; before admission a holder answers a client holding the store's anchor only the log's routes and its own member's recovery wraps, as api and gkm answer an unadmitted client; an island's holder serves its own device and the tagged and ephemeral sidecars its config admits, giving another member device only the pairing route and a paired one only that route's paired forms and a receiver's remote mail (7.9's Local stores; §6.4). *Why:* owner decision 816's "each device sees its own storage" until an indexer exists, and its answer 23, "Sockets lists listeners (Recommended)": "Devices find the store's holder by listing `evs/store` (marked `network`) and the receiver by listing `smtp/25/mx`. api keeps no store row and no receiver row; admission still compares safety numbers."; a store's existence learned from anything unsigned must not move a device's content or keys, and a safety number is the design's one check for a device's first sight of a genesis (EX5).
 
-**D-TEAM-38 (proposed).** On Community api reads no log, and Community's rules, the exchange's, the gates' and enrollment's below, apply as well, while api holds no entry 0, to a Pro network whose store is its own devices', having neither a compute plan nor a Team, its first device enrolled on Pro included (the owner, 2026-12-22: "Same rules as Community"), and to an upgraded network with sidecars enrolled while its store was its own devices' (`model.NetworkLogLocal`; QD-1578); api decides both from its own rows of the plan, the renewals and the enrollments, never from a device's word, and a compute plan's or a Team's network enrolled there keeps every check: its exchange checks no admission, issues sockets, dns, certs and mail tokens to any active sidecar client of the network with `proj_v` 0 and no evs or gkm audience outside a downgrade's grace (7.8); enrollment answers no `no_genesis`; edge login checks only that the host is one of the network's names; it owes no notice for a statement; and the revoking device of a signed revocation, but an unpairing's (`unpaired`, which leaves its device a client of the network, api refusing it here), also removes the revoked client at api, by `POST /network/remove-client {signed}` carrying the Signed `SidecarRevoke`, a `MemberRevoke`, or a `SidecarRevoke` inside an `AuthorityProposal`, which api takes from an untagged, non-ephemeral sidecar client of the network when the statement verifies under the caller's binding key, its identity key, and names one of the network's sidecars of the caller's member, or any where the caller's member holds Owner, Admin or IT admin in api's member rows, applying it as a sidecar-kind removal, so the identity turns revoked (QD-1568), and keeping nothing but the admin event; until it lands, gates pass the revoked client and devices refuse it (7.10). *Why:* owner decision 816's "URnetwork holds none of a Community network's policy or membership graph"; api's own rows, clients, keys and sign-ins, stay its to act on, and a signed statement checked against api's own identity rows lets the revoking device end a removed client's server-side reach at once with no log at api.
+**D-TEAM-38 (proposed).** On Community api reads no log, and Community's rules, the exchange's, the gates' and enrollment's below, apply as well, while api holds no entry 0 or once api stopped its log for the network's own store (§7.9's downgrade row), to a Pro network whose store is its own devices', having neither a compute plan nor a Team, its first device enrolled on Pro included (the owner, 2026-12-22: "Same rules as Community"), and to an upgraded network with sidecars enrolled while its store was its own devices' (`model.NetworkLogLocal`; QD-1578); api decides both from its own rows of the plan, the renewals and the enrollments, never from a device's word, and a compute plan's or a Team's network enrolled there keeps every check: its exchange checks no admission, issues sockets, dns, certs and mail tokens to any active sidecar client of the network with `proj_v` 0 and no evs or gkm audience outside a downgrade's grace (7.8); enrollment answers no `no_genesis`; edge login checks only that the host is one of the network's names; it owes no notice for a statement; and the revoking device of a signed revocation, but an unpairing's (`unpaired`, which leaves its device a client of the network, api refusing it here), also removes the revoked client at api, by `POST /network/remove-client {signed}` carrying the Signed `SidecarRevoke`, a `MemberRevoke`, or a `SidecarRevoke` inside an `AuthorityProposal`, which api takes from an untagged, non-ephemeral sidecar client of the network when the statement verifies under the caller's binding key, its identity key, and names one of the network's sidecars of the caller's member, or any where the caller's member holds Owner, Admin or IT admin in api's member rows, applying it as a sidecar-kind removal, so the identity turns revoked (QD-1568), and keeping nothing but the admin event; until it lands, gates pass the revoked client and devices refuse it (7.10). *Why:* owner decision 816's "URnetwork holds none of a Community network's policy or membership graph"; api's own rows, clients, keys and sign-ins, stay its to act on, and a signed statement checked against api's own identity rows lets the revoking device end a removed client's server-side reach at once with no log at api.
 
 **D-TEAM-39 (proposed).** A Community store restored from an export, and a holder whose tip lies below a device's pin, as after a host rolled an indexer enclave's disk back, append nothing until they have adopted the entries devices retained past their tip by 7.9's site-loss upload and adopt rows, the holder playing api, one member's devices sufficing in a personal network, and needing no `reseed` switch; devices refuse the lower head meanwhile and re-deliver their write queues (7.9's site loss and Local stores). *Why:* an export, or a rolled-back disk, is older than the devices' pins, so a holder appending at its tip would fork every newer device, which site loss's adoption already prevents (owner decision 816's answer 12: pins catch a rollback).
 
@@ -2096,10 +2186,12 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
                        POST /network/config/reseed (member devices but read_only ones, reseed only; 7.9);
                        POST /network/config/adopt (a Team's or a compute plan's network with no entry 0 at api, an
                        upgrade's first migration, or a renewal's entries past api's tip; 7.9's Local stores;
-                       owner decision 816); on Community and local-store Pro api answers the log's POSTs 409
-                       local_store and keeps no route or row of its stores, each local store's holder
-                       answering the log's routes on its evs/store socket with these bodies, and an island's
-                       holder POST
+                       owner decision 816); POST /network/config/release (an Owner's device of a Community
+                       network or a Pro one with no compute plan, api's log stopped at its tip for the store that
+                       takes it; 7.9's downgrade row);
+                       on Community and local-store Pro api answers the log's POSTs 409 local_store and keeps no
+                       route or row of its stores, each local store's holder answering the log's routes on its
+                       evs/store socket with these bodies, and an island's holder POST
                        /evs/v1/store/pair to another member device while its pairing is open (7.9's Local
                        stores; owner decision 816's answers 19 and 23);
                        POST /sidecar/cloud-invite (own membership, current binding and DPoP, 7.8);

@@ -507,6 +507,19 @@ type QuotaLease interface {
 }
 ```
 
+**Sentences.** A person who meets a limit reads which one, its number and what lifts it, in the same words at every door: the CLI's error, the apps, DNS, evs, api's routes and a held message. `sidecar.LimitSentence(*QuotaRefusal)` (sidecar/limit_sentence.go) is the one table, by limit_key; a server test holds it to 20.4's keys. A sentence names the limit and numbers, never a network, a name or a path. An app that has the person's language words the refusal's `limit_key` and `limit` itself.
+
+```text
+a plan's count     Your network has reached its plan's limit of 5 DNS records.
+a plan's rate      Your network has reached its plan's limit of 5 sends a day.
+not in the plan    Your network's plan doesn't include groups in access rules.
+sidecar_abuse:     Your network has reached the limit of 60 DNS changes an hour.    never "its plan's": every plan has it
+team_seats         Your team is using all of its 3 paid seats. An Owner or a Billing admin can add a seat at ur.io.
+upgrade: true      + A higher plan lifts this.                                      never on a sidecar_abuse: key
+retry_after_ms     + Try again in 2 minutes.                                        rounded up
+unknown key        Your network has reached a limit (<key>).
+```
+
 **Context history at the storage limit** (owner decision 757; DESIGN-COMPUTE.md §24.10). DESIGN-COMPUTE.md's context history stops leaving the device at 90% of the network's storage and at each member's share, the `compute` block's `history.member_share`, by default all of it for one member and 2/n for n, its nodes' bodies waiting in the device's spool while their headers still leave and its blobs kept by hash and size, so mail and repos keep writing. On Community the network's storage is its holder's cap where one is set, and DESIGN-COMPUTE.md §24.10 states what an uncapped store keeps of these rules (owner decision 816).
 
 **The compute balance** (owner decisions 735, 741, 742, 754, 761, 762, 767, 773, 774; DESIGN-COMPUTE.md §9, §11.13). Beside the transfer balance, and never converting with it, a network holds a prepaid USD compute balance that pays for remote inference, enclaves, but for a cloud enclave in the person's own cloud account, which that cloud bills (owner decision 817), and web searches, each with its own charge, bought with fiat credits and auto-renew, its spend shown per service in all and over the last 7 days; local inference is free and touches it not at all; enclaves take DESIGN-COMPUTE.md §11.13's limits.

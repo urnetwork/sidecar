@@ -268,6 +268,12 @@ func TestIndexRebuildOfAGitRepo(t *testing.T) {
 			t.Fatalf("the rebuild asked with %+v: %+v, %v", args, again, err)
 		}
 	}
+	// ur/index and ur/lfs are refs of files too, and neither has an index of its own to build
+	for _, name := range [][]byte{sidecar.EvsIndexRefName, sidecar.EvsLfsRefName} {
+		if built, err := index.Repo().IndexRebuild(t.Context(), &sidecar.EvsIndexRebuildArgs{RefName: name}); !errors.Is(err, sidecar.ErrEvsIndexNoRef) {
+			t.Fatalf("a rebuild of %s's own index: %+v, %v", name, built, err)
+		}
+	}
 }
 
 // The same of a repo of plain folders, whose main keeps its own index: files pushed by a device that wrote none are

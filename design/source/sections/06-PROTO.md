@@ -610,7 +610,9 @@ enum MessageType {
 enum SignedType {
   SIGNED_TYPE_NONE = 0;
   reserved 0x1A02;                        // AgentCert has no signature (§5.5, owner decision 821)
-  // 0x10xx §9: SIGNED_SOCKET_REGISTRATION 0x1001, SIGNED_SOCKET_TICKET 0x1002
+  // 0x10xx §9: SIGNED_SOCKET_REGISTRATION 0x1001, SIGNED_SOCKET_TICKET 0x1002; and what a paired device states of
+  //   itself (§7.9's pair row): SIGNED_PAIRED_REACH 0x1003 (purpose paired-reach), SIGNED_PAIRED_SSH_KEY 0x1004
+  //   (paired-ssh-key)
   // 0x11xx §8 acl statements, GrantActivate: 0x1101 to 0x110F in §8.8's row order, then 0x1110
   //   ApprovalDelivery (§16.8; owner decision 447), which signed.proto reserves until its code, and 0x1111
   //   RepoPrefixRules

@@ -502,19 +502,11 @@ func (self *recordWriter) nextWake() (time.Time, bool) {
 	return time.UnixMilli(next), true
 }
 
-// Pushes and deposits everything due, or everything queued when force, ignoring backoff then; the first failure.
+// Pushes and deposits everything queued now, ignoring backoff; the first failure, or an error where a log's entries can go
+// no way now. An entry sealed once its log was sent, as a run that writes on seals it, is not this flush's: it is
+// journaled, and the loop's next pass sends it.
 func (self *recordWriter) Flush(ctx context.Context) error {
-	if err := self.pump(ctx, true); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for _, queue := range self.logQueues {
-		if queue.plan != nil || queue.waitingWithLock() {
-			return fmt.Errorf("record: log %s still has entries to send", queue.logId)
-		}
-	}
-	return nil
+	return self.pump(ctx, true)
 }
 
 // One pass over every queue: each due log sends plans until one fails or nothing is due.
@@ -597,6 +589,9 @@ func (self *recordWriter) pumpLog(ctx context.Context, logId Id, force bool) (bo
 			}()
 			if waits {
 				self.backoff(logId)
+				if force {
+					return false, fmt.Errorf("record: log %s still has entries to send", logId)
+				}
 			}
 			return false, nil
 		}

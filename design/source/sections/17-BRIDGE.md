@@ -66,6 +66,11 @@ claim    a sidecar's BridgeAddress files the first of its derivations that no ot
          store, naming its i; a reader holds every claim of its own store, and a paired device's address as
          the pairing route's reach answer states it (§7.9's pair row), to that derivation of the claimant's
          verified sidecar_id, refusing any other address, so no sidecar takes an address another's id derives
+stated   a device that has claimed no address states the derivation a claim would file now in its reach
+         answers, and signs no claim for it: its own hook answers its paired devices' Harness attach there, on
+         TCP 22 under its island's policy, and nothing else, no hosted port, map, listener or name, which wait
+         for the person's own claim as on any device (BridgeRules.paired_ssh_address, 15, which QD-2105's
+         restriction covers: only a sink that reads the private Harness fields gets it); a claim replaces it
 meet     where a paired device's address equals a sidecar of the other device's own island, which that
          device finds as it takes the reach answer, it routes its own island's sidecar and says so in its own
          reach answer, and of the two the one with the greater sidecar_id moves to its next derivation, its
@@ -756,7 +761,9 @@ verify   once per contract, before the first flow's dial: the signature, by the 
          pinned through its SidecarAdmit and neither revoked nor suspended at this state, by the key of the
          subject's forwarding Delegation live at this state (§7.9's forwarding row: forward names the
          subject, and it is neither superseded, revoked nor void; a 32-byte signer_id is its delegation_id,
-         verified only under the key whose hash is that subject's BridgeIdentity.forward_key_sha256, never by trying keys), which
+         verified only under the key whose hash is that subject's BridgeIdentity.forward_key_sha256, never by trying keys;
+         for a device paired across islands, whose Delegation is in its own island's log, the one its PairedReach
+         states, §7.9), which
          the host denies again from the entry that revokes or supersedes it (§17.8's forwarding roles), or by
          a ShareSigner that share signers
          admit; window_client_id = the contract's source; window_client_public_key = the
