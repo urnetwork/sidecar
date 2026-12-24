@@ -45,6 +45,11 @@ var Exceptions = map[string]string{
 	"harness_reopen.go:reopenAsClaimsLapse:<-self.clock.After(wait)": "Pace a restarted daemon's reopening while its own earlier claim lapses. No run is open yet, so no agent waits.",
 	"harness_reopen.go:reopenAsClaimsLapse:<-ctx.Done()":             "The daemon's stop ends that pacing.",
 
+	"harness_config_act.go:harnessConfigAct:<-clock.After(settings.ConfigWriteMovedInterval)": "Pace a person's own write of a setting while the network's config moves on under it. Only their terminal or app writes one, and no run waits.",
+	"harness_config_act.go:harnessConfigAct:<-locked":                                         "The app's or the daemon's lock ends that write.",
+	"harness_config_act.go:harnessConfigAct:<-timeout":                                        "Past ConfigWriteMovedTimeout the person hears that their device still takes in a change.",
+	"harness_config_act.go:harnessConfigAct:<-ctx.Done()":                                     "The person's command ends its write.",
+
 	"harness_agent.go:closeAgentWhere:self.jobs.workers.Wait()":                "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:closeAgentWhere:self.summaries.Wait()":                   "Join the canceled provisional summary after the owning turn has stopped.",
 	"harness_cache_pause.go:renewWhileParked:<-ctx.Done()":                     "A background renewal of a settled run hears that its parked K-29 approval or its job ended.",
