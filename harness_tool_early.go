@@ -50,7 +50,7 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 			self.prefixClosed = true
 			return
 		}
-		keys := harnessCallKeys(tool, args)
+		keys := agent.callKeys(tool, args)
 		if slices.ContainsFunc(keys, func(key HarnessToolKey) bool { return key.Writes }) {
 			self.prefixClosed = true
 			return

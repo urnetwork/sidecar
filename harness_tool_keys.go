@@ -21,8 +21,9 @@
 //	wait      agent_wait reads agent:<id> among its own agent's calls alone: what it waits for may need any key of the
 //	          workspace the two share
 //	agent     agent_prompt and agent_stop write agent:<id>, the id also where the call gives the agent's name, so a
-//	          wait after a prompt in one batch waits for that prompt's answer. An agent of another Harness keeps the name
-//	          it was called by
+//	          wait after a prompt in one batch waits for that prompt's answer. A child the caller launched on another device
+//	          or in an enclave has its id too, however it is named (callKeys). Any other agent elsewhere keeps the name it
+//	          was called by
 //	enclave   ssh_exec writes enclave:<host>. One that may run in several enclaves (§35.16) is a build or a shard of its
 //	          own, so it only keeps the order of its own agent's calls
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
@@ -98,7 +99,22 @@ func harnessToolTurnWide(tool HarnessTool) bool {
 	return false
 }
 
-// The keys one call touches, as the file header says.
+// The keys a call of this agent touches: harnessCallKeys's, with the id of a child on another host, which only the agent
+// that launched it can tell, in place of <where>/<name>. So every spelling of one child is one key.
+func (self *harnessAgent) callKeys(tool HarnessTool, args []byte) []HarnessToolKey {
+	keys := harnessCallKeys(tool, args)
+	for i := range keys {
+		if keys[i].Kind != "agent" {
+			continue
+		}
+		if childId, child, err := self.linkedChildById(keys[i].Name); err == nil && child != nil {
+			keys[i].Name = childId.String()
+		}
+	}
+	return keys
+}
+
+// The keys one call touches whoever makes it, as the file header says.
 func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 	if harnessToolTurnWide(tool) {
 		return []HarnessToolKey{}
