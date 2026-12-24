@@ -197,7 +197,7 @@ func StoreRemovalNotice(migration *SidecarMigration) []string {
 			storageRemovalName(migration.Source.Name, "the device that holds it"), keeper, keeper))
 	}
 	for _, leave := range migration.Leaves {
-		lines = append(lines, fmt.Sprintf("%s keeps its own storage again: it keeps the files in its folders and starts from the changes it holds waiting, git commits among them. "+
+		lines = append(lines, fmt.Sprintf("%s keeps its own storage again: it keeps the files in its folders and starts from the changes it holds waiting, git commits among them, in new repos of the same names, which it makes by itself. "+
 			"Mail and record entries it could not send by then stay on it alone, to read and to export. "+
 			"It no longer reads or writes what %s holds, until both sides compare the numbers and pair again.",
 			storageRemovalName(leave.Name, "A device with no name"), keeper))

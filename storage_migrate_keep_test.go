@@ -64,6 +64,7 @@ func TestStoreRemovalNoticeNamesEachDevice(t *testing.T) {
 	} {
 		lines := StoreRemovalNotice(each.migration)
 		if len(lines) != 4 || !strings.Contains(lines[0], each.first) || !strings.HasPrefix(lines[1], "phone keeps its own storage again") ||
+			!strings.Contains(lines[1], "in new repos of the same names, which it makes by itself") ||
 			!strings.HasPrefix(lines[2], "A device with no name keeps") || !strings.Contains(lines[3], "stays readable on nas") {
 			t.Errorf("the review reads %q", lines)
 		}
