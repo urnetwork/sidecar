@@ -425,13 +425,13 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 	const fail = `{"pass":false,"severity":"major","criteria":["Sorted?"],"reasons":[{"criterion":"Sorted?","finding":"It lost a row.","evidence":"out.json"}]}`
 	for _, each := range []struct {
 		name, file, reply string
-		checks, asked     int
+		spent, asked      int
 		ahead, kept       bool
 	}{
 		{name: "passed", file: "out.json", reply: pass, asked: 1, kept: true},
 		{name: "failed", file: "out.json", reply: fail, asked: 1},
 		{name: "malformed twice", file: "out.json", reply: "yes", asked: 2},
-		{name: "no check left", file: "out.json", reply: pass, checks: 2},
+		{name: "no check left", file: "out.json", reply: pass, spent: 1},
 		{name: "beside the first pass", file: "extra.json", reply: fail, kept: true},
 		{name: "before the prompt's own delivery", file: "out.json", reply: fail, ahead: true, kept: true},
 	} {
@@ -455,7 +455,7 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 		}
 		agent.delivery.laterActive, agent.delivery.laterStep = 1, AgentWorkStep{Title: "Sort it", Makes: []string{each.file}}
 		asked := []string{}
-		budget := &harnessReviewBudget{checks: each.checks}
+		budget := &harnessReviewBudget{}
 		agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: budget, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
 			asked = append(asked, request.Messages[1].Text())
 			receive(&InferEvent{Kind: InferEventText, Text: each.reply})
@@ -464,7 +464,8 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 			return nil
 		}}
 		agent.reviewer.task.Task.Request = "Sort it"
-		before := &harnessDeliveryReviewer{agent: agent}
+		// the first pass took one of the run's two checks, and an item before this one maybe the other
+		before := &harnessDeliveryReviewer{agent: agent, budget: &harnessReviewBudget{checks: 1, cost: 40}, earlierChecks: each.spent}
 		before.task.Task.Request = "Prepare the output"
 		agent.pinReviewCheckout(t.Context(), before)
 		if each.ahead {
@@ -498,6 +499,9 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 			if data, _, err := agent.workspace.ReadFile("out.json", agent.workspace.CapByteCount()); err != nil || string(data) != content {
 				t.Fatalf("%s: the run delivers %q, %v", each.name, data, err)
 			}
+		}
+		if checks, cost := agent.reviewer.spent(); checks != 1+each.spent+min(each.asked, 1) || cost != 40 {
+			t.Fatalf("%s: the run's reviews came to %d checks for %d", each.name, checks, cost)
 		}
 		if standing := agent.reviewer.last == earlier; standing != (!each.kept || each.asked == 0) {
 			t.Fatalf("%s: the delivery's verdict is %+v", each.name, agent.reviewer.last)

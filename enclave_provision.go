@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -78,6 +79,10 @@ type EnclaveProvisioner struct {
 	lifecycle *EnclaveLifecycle
 	// The installed controls' own revocation, for incarnations other than the one the settings name last.
 	revoke func(context.Context, EnclaveLifecycleTarget, []byte) error
+
+	stateLock sync.Mutex
+	// The incarnations whose running record this process saw to: false while a pass looks, true once none is missing.
+	runningRecords map[enclaveStopKey]bool
 }
 
 // Register only after all required components and current policy gates
@@ -751,7 +756,7 @@ func (self *enclaveAttempt) running(ctx context.Context, report *protocol.Enclav
 		}
 		// this write arrived and its answer was lost, so its record is still to be made
 	}
-	return self.host.recorder.Running(ctx, self.target, EnclaveReadiness{HarnessServing: report.HarnessServing, CardsTakenOver: report.CardsTakenOver,
+	return self.host.recordRunning(ctx, self.target, EnclaveReadiness{HarnessServing: report.HarnessServing, CardsTakenOver: report.CardsTakenOver,
 		MailReceiverUp: report.MailReceiverUp, SearchUp: report.SearchUp})
 }
 

@@ -31,6 +31,9 @@ const (
 	// The network's compute tier renews through a store, where it is changed (§48.6: "Change Compute Pro in the App
 	// Store on Dana's iPhone"): Stripe sells it no second tier.
 	ComputeCheckoutRefusalStoreTier ComputeCheckoutRefusal = "store_tier"
+	// The card the network's plan on Stripe renews with did not pay a move to another tier (§48.6): nothing changed and
+	// nothing was charged, and the same move may be asked again.
+	ComputeCheckoutRefusalCardDeclined ComputeCheckoutRefusal = "card_declined"
 )
 
 var (

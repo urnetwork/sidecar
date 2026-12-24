@@ -11,7 +11,8 @@
 //	answer    {"url", "expire_time_ms"}: Stripe Checkout's hosted url, which the person opens in their browser; or
 //	          {"changed": true} where the network's tier on Stripe moved to the one asked for in place, prorated
 //	refusal   409 sales_closed, balance_cap, daily_limit, monthly_on (the tier is on already), store_tier (the tier
-//	          renews in a store, where it is changed); 400 bad_request for credits off the steps, a tier not sold, or the monthly
+//	          renews in a store, where it is changed), card_declined (the plan's card did not pay a move to another
+//	          tier, which left the plan as it was); 400 bad_request for credits off the steps, a tier not sold, or the monthly
 //	          mode, which is the tiers now; 501 not_built for what auto-renew (BAL-M12-11) builds; 403
 //	          credential_refused for a caller whose mount names no paying member; 503 unavailable where the host holds
 //	          no Stripe checkout or no payer key

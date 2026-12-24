@@ -513,7 +513,7 @@ func (self *harnessAgent) reviewLater(ctx context.Context, checks harnessOutcome
 	if reviewer == nil || !reviewer.judged {
 		return true
 	}
-	if !reviewer.budget.room() {
+	if !reviewer.room() {
 		return false
 	}
 	guard := &self.amplifier

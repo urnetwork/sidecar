@@ -3,11 +3,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -95,6 +97,97 @@ func TestWaitingDeviceStaysRefusedUntilNamed(t *testing.T) {
 	}
 	if posts := world.api.delta.postsSoFar(); len(posts) != 1 {
 		t.Fatalf("%d statements", len(posts))
+	}
+}
+
+// An approval whose post was lost stands as the person's decision only while its statement can still land: once the
+// statement lapses or api refuses it, the device is asked about again and the approvals event says so, in the list and by
+// the device's id alike. Naming the device meanwhile signs no second admission.
+func TestWaitingDeviceIsAskedAboutAgainOnceItsApprovalCannotLand(t *testing.T) {
+	for _, lapsed := range []bool{true, false} {
+		world := newTestDeviceAdmission(t)
+		world.consentSelf()
+		world.look(t, world.memberId)
+		items := world.pending(t)
+		if len(items) != 1 {
+			t.Fatalf("lapsed %t: %d items", lapsed, len(items))
+		}
+		preview, err := world.sidecar.PreviewDeviceAdmission(t.Context(), world.api.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.api.delta.answers = []string{"lost"}
+		if err := world.sidecar.DecideApproval(t.Context(), items[0].ApprovalId, SidecarDecisionApprove, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("lapsed %t: an approval whose answer was lost: %v", lapsed, err)
+		}
+		world.look(t, world.memberId)
+		if err := world.sidecar.ConfirmDeviceAdmission(t.Context(), world.api.target, *preview, nil); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("lapsed %t: the device named while its approval goes again: %v", lapsed, err)
+		}
+		if items, posts := world.pending(t), world.api.delta.postsSoFar(); len(items) != 0 || len(posts) != 1 {
+			t.Fatalf("lapsed %t: %d items and %d statements while the approval goes again", lapsed, len(items), len(posts))
+		}
+
+		if lapsed {
+			world.clock.advance(world.sidecar.settings.StatementTimeout + time.Second)
+		} else {
+			world.api.delta.answers = []string{"refused"}
+		}
+		if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
+			t.Fatalf("lapsed %t: %d statements still pending: %v", lapsed, len(pendings), err)
+		}
+		world.look(t, world.memberId)
+		again, events := world.pending(t), world.events.of(SidecarEventApprovalPending)
+		if len(again) != 1 || again[0].ApprovalId != items[0].ApprovalId || again[0].SafetyNumber != world.number {
+			t.Fatalf("lapsed %t: %d items once the approval cannot land", lapsed, len(again))
+		}
+		if len(events) != 2 || *events[1].ApprovalId != items[0].ApprovalId || *events[1].SidecarId != world.api.target {
+			t.Fatalf("lapsed %t: %d pending events", lapsed, len(events))
+		}
+
+		signedBefore := len(world.api.delta.postsSoFar())
+		if err := world.sidecar.ConfirmDeviceAdmission(t.Context(), world.api.target, *preview, nil); err != nil {
+			t.Fatalf("lapsed %t: the device approved again: %v", lapsed, err)
+		}
+		posts := world.api.delta.postsSoFar()
+		if len(posts) != signedBefore+1 || bytes.Equal(posts[0], posts[len(posts)-1]) {
+			t.Fatalf("lapsed %t: %d statements after the second approval, or the first one's bytes", lapsed, len(posts)-signedBefore)
+		}
+	}
+}
+
+// A device whose approval was lost before this release, its item closed and nothing pending for it, is let in by a person
+// who names it, and so is one closed by an admission that the log no longer shows.
+func TestWaitingDeviceNamedOpensAnAnswerWithNothingBehindIt(t *testing.T) {
+	for _, decision := range []string{SidecarDecisionApprove, "closed"} {
+		world := newTestDeviceAdmission(t)
+		world.consentSelf()
+		world.look(t, world.memberId)
+		func() {
+			world.sidecar.alarms.stateLock.Lock()
+			defer world.sidecar.alarms.stateLock.Unlock()
+			record, err := world.sidecar.loadAlarmRecord()
+			if err != nil || len(record.Items) != 1 {
+				t.Fatalf("%s: the items: %v", decision, err)
+			}
+			record.Items[0].Decided, record.Items[0].Decision = true, decision
+			if err := world.sidecar.persistAlarmRecord(record); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		preview, err := world.sidecar.PreviewDeviceAdmission(t.Context(), world.api.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := world.sidecar.ConfirmDeviceAdmission(t.Context(), world.api.target, *preview, nil); err != nil {
+			t.Fatalf("%s: %v", decision, err)
+		}
+		if posts := world.api.delta.postsSoFar(); len(posts) != 1 {
+			t.Fatalf("%s: %d statements", decision, len(posts))
+		}
 	}
 }
 

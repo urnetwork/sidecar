@@ -174,6 +174,46 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	}
 }
 
+// An answer signed on the page and not sent yet keeps its card, which says so and takes no second answer, until the
+// record holds it: a page that dropped the card would tell its person that the answer had gone.
+func TestPageApprovalSaysThatAnAnswerIsUnsent(t *testing.T) {
+	world := newTestApproverWorld(t)
+	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	view, err := channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || view.Items[0].AnswerUnsent {
+		t.Fatalf("pending: %+v %v", view, err)
+	}
+	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: view.Items[0].Confirmation}
+	if err := channel.Decide(t.Context(), decision); err != nil {
+		t.Fatal(err)
+	}
+	unsent := func(is bool) {
+		world.log.stateLock.Lock()
+		defer world.log.stateLock.Unlock()
+		world.log.pending[0].AnswerUnsent = is
+	}
+	unsent(true)
+	view, err = channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || !view.Items[0].AnswerUnsent || view.Items[0].Decisions == nil || len(view.Items[0].Decisions) != 0 ||
+		!strings.Contains(view.Items[0].Text, "not sent yet") {
+		t.Fatalf("a signed answer that has not gone out: %+v %v", view, err)
+	}
+	decision.Confirmation = view.Items[0].Confirmation
+	if err := channel.Decide(t.Context(), decision); err == nil || world.decisionCount() != 1 {
+		t.Fatalf("a second answer: %v, filed %d", err, world.decisionCount())
+	}
+	unsent(false)
+	if view, err = channel.Pending(t.Context(), ""); err != nil || len(view.Items) != 0 {
+		t.Fatalf("an answer that went out: %+v %v", view, err)
+	}
+}
+
 func TestPageApprovalReachesAnOpenPageOnly(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))

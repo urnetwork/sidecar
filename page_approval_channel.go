@@ -53,6 +53,9 @@ type PageApprovalItem struct {
 	// A request on the presence channel, this sidecar's own: whether this browser can decide it (PagePresenceReady),
 	// may enroll a key first (PagePresenceEnroll) or has no presence (PagePresenceUnavailable).
 	Presence string `json:"presence,omitempty"`
+	// The person answered it in this browser and the signed answer has not reached the record yet: the card says so and
+	// takes no second answer.
+	AnswerUnsent bool `json:"answer_unsent,omitempty"`
 }
 
 // A snapshot of pending cards, with the revision that the next watch waits on.
@@ -203,14 +206,14 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 	}
 	_, presenceState := self.presenceState()
 	for _, item := range requests {
-		if item.Render == nil || item.ApprovalId == (Id{}) || len(item.Decisions) == 0 {
+		if item.Render == nil || item.ApprovalId == (Id{}) || len(item.Decisions) == 0 && !item.AnswerUnsent {
 			continue
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
-			Text: item.Render.Text(), Decisions: slices.Clone(item.Decisions),
-			Calendar: item.Calendar,
-			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
+			Text: item.Render.Text(), Decisions: append([]string{}, item.Decisions...),
+			Calendar: item.Calendar, AnswerUnsent: item.AnswerUnsent,
+			entry: &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
 		if item.Files != nil && item.Files.Withheld == "" {
 			// a page shows no file, so it approves no message naming one (DESIGN-COMPUTE §28.8)
 			view.Text += "\nIts files are not shown in a browser, so it takes no approval here: approve it with ur or an app on the device that holds them."
@@ -222,12 +225,17 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 			// this sidecar's own request takes a live presence key of this device held in this browser (§16.6's host
 			// table, CO-48), never device: until one is held the card shows why and decides nothing
-			view.Presence = presenceState
+			if !item.AnswerUnsent {
+				view.Presence = presenceState
+			}
 			if presenceState != PagePresenceReady {
 				view.Decisions = []string{}
 			}
 		default:
 			continue
+		}
+		if item.AnswerUnsent {
+			view.Text += "\nYou answered this here. The answer is signed and not sent yet: it goes out once this browser is online."
 		}
 		items = append(items, view)
 	}
@@ -240,7 +248,7 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		return slices.Clone(self.decided)
 	}()
 	items = slices.DeleteFunc(items, func(item PageApprovalItem) bool {
-		return slices.ContainsFunc(decided, func(id Id) bool { return item.Id == id.String() })
+		return !item.AnswerUnsent && slices.ContainsFunc(decided, func(id Id) bool { return item.Id == id.String() })
 	})
 	for i := range items {
 		items[i].Confirmation = self.confirmation(struct {

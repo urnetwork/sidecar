@@ -84,6 +84,7 @@ func (self *RecordHold) String() string {
 	return fmt.Sprintf("%s%s since %s: %s", self.Step.words(), of, self.Since.UTC().Format(time.RFC3339), self.Reason)
 }
 
+// What tells one hold from another: the step that waits, and the log, the zero id where the hold is not one log's.
 type recordHoldKey struct {
 	step  RecordHoldStep
 	logId Id

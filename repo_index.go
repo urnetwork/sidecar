@@ -399,6 +399,7 @@ type repoIndexTextWriter struct {
 	remaining *int64
 }
 
+// Takes data whole or refuses it whole, so that no text comes cut.
 func (self *repoIndexTextWriter) Write(data []byte) (int, error) {
 	if *self.remaining < int64(len(data)) {
 		return 0, errRepoIndexTextBound

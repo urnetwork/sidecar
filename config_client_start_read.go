@@ -97,7 +97,7 @@ func (self *ConfigClient) awaitStartRead(ctx context.Context) error {
 	}
 }
 
-// awaitStartRead of the installed authority; nothing to wait for where it follows no log.
+// The same wait on the installed authority's client; nothing to wait for where it follows no log.
 func (self *Sidecar) awaitStartRead(ctx context.Context) error {
 	configAuthority, ok := self.authority().(*ConfigAuthority)
 	if !ok || configAuthority == nil || configAuthority.client == nil {

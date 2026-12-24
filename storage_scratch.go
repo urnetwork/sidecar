@@ -31,6 +31,7 @@ var _ BlobScratchStore = (*storageBlobStore)(nil)
 // The family a scratch file's name is led by.
 const storageScratchFamily = "scratch"
 
+// A temporary file of the device's store, lent to a job as its scratch file.
 type storageScratchFile struct {
 	temp *storageTemp
 }

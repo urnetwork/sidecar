@@ -73,6 +73,8 @@ const (
 	ComputeRefusalMayNotBuy = "may_not_buy"
 	// A mode turned on names no card its person saved for it in that act: buy a pack with the mode turned on (§9.5).
 	ComputeRefusalCardRequired = "card_required"
+	// The card a compute plan renews with did not pay a move to another tier: the plan stays as it was (§48.6).
+	ComputeRefusalCardDeclined = "card_declined"
 	// A purchase that would pass the $10,000 cap (§9.11).
 	ComputeRefusalBalanceCap = "balance_cap"
 	// A purchase or code past a day's load (§9.11).

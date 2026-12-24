@@ -18,6 +18,11 @@
 // mailbox (a page, a count, the aliases, the status) is dropped at each act this device takes and each change a poll
 // hears of, and the whole cache at a change of receiver or an unpairing (Purge), so remote mail ends at once.
 //
+// A message's read outlives its page, so it is held against the receiver (§15.4, §11.12's after row): each entry names
+// the receiver's revision it is known to stand at, and an ask that hears another one has the receiver compare the state
+// each kept read shows (mailRemoteCall.settleMessages). One whose message was erased, or whose flags changed, goes. The
+// index keeps the revisions, so what changed while this device's process was away is found at its first ask.
+//
 // An entry is written before it is indexed and unindexed before it is removed, so a kill leaves at worst a file no
 // entry names, which the next purge takes. Safe for concurrent use.
 
@@ -74,10 +79,33 @@ type mailRemoteCacheEntry struct {
 	// entry kept before calls were named.
 	Call string `json:"call,omitempty"`
 	// A message's <yyyymm>/<id>, for a message's reads alone.
-	Message   string `json:"message,omitempty"`
+	Message string `json:"message,omitempty"`
+	// The state a message was read in (mailRemoteKeptState), for a message's reads alone.
+	State string `json:"state,omitempty"`
+	// The receiver's revision the reply is known to stand at, 0 for none.
+	Revision  uint64 `json:"revision,omitempty"`
 	ByteCount int64  `json:"byte_count"`
 	// Unix ms of its last put or get.
 	AccessMillis int64 `json:"access_ms"`
+	// An earlier process of this device kept it.
+	loaded bool
+}
+
+// What a read's reply is kept as (Put).
+type mailRemoteKept struct {
+	// The message's <yyyymm>/<id>, "" for a view.
+	message string
+	// The state it was read in, "" for a view.
+	state string
+	// The receiver's revision as this device knew it before the read, 0 for none: the reply is at least as new.
+	revision uint64
+}
+
+// One message's read as the cache held it when it was asked for (unsettledMessages).
+type mailRemoteUnsettled struct {
+	entry   *mailRemoteCacheEntry
+	message string
+	state   string
 }
 
 // The paired device's remote mail cache. See the file header.
@@ -90,6 +118,8 @@ type MailRemoteCache struct {
 	stateLock sync.Mutex
 	loaded    bool
 	entries   map[string]*mailRemoteCacheEntry
+	// the receiver's revision at this process's last ask, 0 before its first
+	revision uint64
 }
 
 // A cache over args.Store, its index read at first use.
@@ -154,6 +184,7 @@ func (self *MailRemoteCache) loadWithLock() {
 	}
 	for _, entry := range entries {
 		if entry != nil && len(entry.Key) == sha256.Size*2 && 0 <= entry.ByteCount {
+			entry.loaded = true
 			self.entries[entry.Key] = entry
 		}
 	}
@@ -275,17 +306,17 @@ func (self *mailRemoteCacheBody) Close() error {
 	return self.closer.Close()
 }
 
-// Keeps reply as call's answer to request, message naming a message's read ("" for a view), and answers the reply
-// again to be read from the kept file, so its body streams through the cache rather than memory. A reply that cannot
-// be kept, or that alone passes the cap, answers an error and the caller reads nothing of it: its body has been read.
-func (self *MailRemoteCache) Put(call string, request []byte, message string, reply *MailRemoteReply) (*MailRemoteReply, error) {
+// Keeps reply as call's answer to request, as kept says, and answers the reply again to be read from the kept file, so
+// its body streams through the cache rather than memory. A reply that cannot be kept, or that alone passes the cap,
+// answers an error and the caller reads nothing of it: its body has been read.
+func (self *MailRemoteCache) Put(call string, request []byte, kept mailRemoteKept, reply *MailRemoteReply) (*MailRemoteReply, error) {
 	key := mailRemoteCacheKey(call, request)
 	byteCount, err := self.write(key, reply)
 	if err != nil {
 		return nil, err
 	}
 	kind := mailRemoteCacheKindView
-	if message != "" {
+	if kept.message != "" {
 		kind = mailRemoteCacheKindMessage
 	}
 	self.stateLock.Lock()
@@ -294,7 +325,9 @@ func (self *MailRemoteCache) Put(call string, request []byte, message string, re
 		Key:          key,
 		Kind:         kind,
 		Call:         call,
-		Message:      message,
+		Message:      kept.message,
+		State:        kept.state,
+		Revision:     kept.revision,
 		ByteCount:    byteCount,
 		AccessMillis: self.clock.Now().UnixMilli(),
 	}
@@ -403,7 +436,91 @@ func (self *MailRemoteCache) drop(match func(entry *mailRemoteCacheEntry) bool) 
 	self.remove(removed)
 }
 
-// Drops every view of the mailbox, keeping messages' reads: after an act, or a change a poll heard of.
+// The receiver's revision at this process's last ask, 0 before its first: what a read made now is at least as new as.
+func (self *MailRemoteCache) askedRevision() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.revision
+}
+
+// Settles the views with the receiver's revision, as an ask hears it: every view known at another one goes, and so does
+// one an earlier process kept that names none. What this process read before its first ask stands, nothing having told
+// of a change since. Messages' reads wait for the receiver's word (unsettledMessages).
+func (self *MailRemoteCache) settleViews(revision uint64) {
+	removed := func() []string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.loadWithLock()
+		first := self.revision == 0
+		self.revision = revision
+		removed := []string{}
+		changed := false
+		for key, entry := range self.entries {
+			if entry.Kind == mailRemoteCacheKindMessage || entry.Revision == revision {
+				continue
+			}
+			changed = true
+			if first && entry.Revision == 0 && !entry.loaded {
+				entry.Revision = revision
+				continue
+			}
+			delete(self.entries, key)
+			removed = append(removed, key)
+		}
+		if changed {
+			self.saveWithLock()
+		}
+		return removed
+	}()
+	self.remove(removed)
+}
+
+// The messages' reads not known to stand at the receiver's revision, by message, so its months are asked in order.
+func (self *MailRemoteCache) unsettledMessages(revision uint64) []*mailRemoteUnsettled {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loadWithLock()
+	unsettled := []*mailRemoteUnsettled{}
+	for _, entry := range self.entries {
+		if entry.Kind == mailRemoteCacheKindMessage && entry.Revision != revision {
+			unsettled = append(unsettled, &mailRemoteUnsettled{entry: entry, message: entry.Message, state: entry.State})
+		}
+	}
+	slices.SortFunc(unsettled, func(a *mailRemoteUnsettled, b *mailRemoteUnsettled) int {
+		return strings.Compare(a.message, b.message)
+	})
+	return unsettled
+}
+
+// Settles reads with the receiver's word at revision: those of a message in gone go, the others stand at revision. One
+// read again meanwhile is a newer entry, which this word does not cover.
+func (self *MailRemoteCache) settleMessages(reads []*mailRemoteUnsettled, gone []string, revision uint64) {
+	absent := map[string]bool{}
+	for _, message := range gone {
+		absent[message] = true
+	}
+	removed := func() []string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		removed := []string{}
+		for _, read := range reads {
+			if self.entries[read.entry.Key] != read.entry {
+				continue
+			}
+			if !absent[read.message] {
+				read.entry.Revision = revision
+				continue
+			}
+			delete(self.entries, read.entry.Key)
+			removed = append(removed, read.entry.Key)
+		}
+		self.saveWithLock()
+		return removed
+	}()
+	self.remove(removed)
+}
+
+// Drops every view of the mailbox, keeping messages' reads: after an act of this device's own.
 func (self *MailRemoteCache) DropViews() {
 	self.drop(func(entry *mailRemoteCacheEntry) bool {
 		return entry.Kind != mailRemoteCacheKindMessage
@@ -422,6 +539,7 @@ func (self *MailRemoteCache) Purge() error {
 	self.stateLock.Lock()
 	self.loaded = true
 	self.entries = map[string]*mailRemoteCacheEntry{}
+	self.revision = 0
 	self.stateLock.Unlock()
 	files, err := self.store.List("")
 	if err != nil {

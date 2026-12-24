@@ -66,6 +66,10 @@ type EnclaveSettings struct {
 	// §11.11: how far a stop's time at the broker may stand outside a suspension of the account as the device read it,
 	// whose clock and reads differ from the broker's, and still be the balance's. 10 minutes.
 	BalanceStopSlack time.Duration
+	// §11.7: how old the step running is before its record, where none stands, is held to be missing and is made: the
+	// device that saved the step writes it at once, and its entry reaches the member's other devices within it. 10
+	// minutes.
+	RunningRecordWait time.Duration
 	// §11.11: how long before the image profile's expires an incarnation's card says so and its keeper replaces it. 7
 	// days.
 	ProfileExpiryNotice time.Duration
@@ -190,6 +194,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		TryMaxCount:                 3,
 		UnreachableAfter:            5 * time.Minute,
 		BalanceStopSlack:            10 * time.Minute,
+		RunningRecordWait:           10 * time.Minute,
 		ProfileExpiryNotice:         7 * 24 * time.Hour,
 		IndexerReceiveTimeout:       30 * time.Minute,
 		IndexerTeamReceptionDelay:   24 * time.Hour,

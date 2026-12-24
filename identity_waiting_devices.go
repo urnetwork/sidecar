@@ -3,7 +3,8 @@
 // A member's new device waits for one of their others to let it in (DESIGN §5.6; START-2). Api names the devices bound
 // under the member in its core answer, and this device checks each against the log it follows: one that log does not
 // admit opens an admission item, which `ur approve` and an app's approvals list show with its safety number, once,
-// whatever the person then decides. Api's list is only where to look. The key an approval admits is the one the number
+// whatever the person then decides, and once more where the approval they signed never landed
+// (reopenRefusedAdmission). Api's list is only where to look. The key an approval admits is the one the number
 // covers, read and verified as `ur approve device` reads it (identity_approve_device.go), so a device api makes up is
 // one whose number no screen of the person's shows.
 //
@@ -15,8 +16,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 )
 
 // What the reading of api's list is held to.
@@ -47,9 +50,10 @@ func (self *Sidecar) openWaitingDevices() {
 	if !self.waitingDevices.start() {
 		return
 	}
+	ctx := self.ctx
 	go func() {
 		for {
-			if err := self.openWaitingDevicesPass(self.ctx); err != nil && self.log.V(1).Enabled() {
+			if err := self.openWaitingDevicesPass(ctx); err != nil && self.log.V(1).Enabled() {
 				self.log.Infof("[identity]a waiting device was not read, and is again at the next sync: %s", err)
 			}
 			if !self.waitingDevices.again() {
@@ -197,9 +201,20 @@ func (self *sidecarApprovalRecord) waitsForAdmission() bool {
 	return self.Kind == SidecarApprovalAdmission && !self.Decided && self.Browser == nil && self.SidecarId != nil
 }
 
-// Opens a denied admission item again for a person who has since named the device and compared its number
-// (ConfirmDeviceAdmission): what they refused in the list is no bar to what they then ask for by its id.
-func (self *Sidecar) reopenDeniedAdmission(itemId Id) error {
+// Opens an answered admission item again for a person who has since named the device and compared its number
+// (ConfirmDeviceAdmission), which the log does not admit: what was answered in the list is no bar to what they then ask
+// for by its id. ErrSidecarActPending, the item left as it is, while an approval this device signed still goes to the
+// log by itself, since another one would only be refused beside it.
+func (self *Sidecar) reopenAnsweredAdmission(itemId Id, sidecarId Id) error {
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return err
+	}
+	for _, pending := range pendings {
+		if admit := pending.admission(); admit != nil && bytes.Equal(admit.GetSidecarId(), sidecarId.Bytes()) {
+			return fmt.Errorf("%w: this device's approval of it is signed and goes again by itself", ErrSidecarActPending)
+		}
+	}
 	self.alarms.stateLock.Lock()
 	defer self.alarms.stateLock.Unlock()
 	record, err := self.loadAlarmRecord()
@@ -207,7 +222,7 @@ func (self *Sidecar) reopenDeniedAdmission(itemId Id) error {
 		return err
 	}
 	for _, item := range record.Items {
-		if item.ItemId == itemId && item.Kind == SidecarApprovalAdmission && item.Decided && item.Decision == SidecarDecisionDeny {
+		if item.ItemId == itemId && item.Kind == SidecarApprovalAdmission && item.Decided {
 			item.Decided = false
 			item.Decision = ""
 			return self.persistAlarmRecord(record)

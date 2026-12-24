@@ -121,6 +121,10 @@ type DeviceSealSettings struct {
 	// (EXACT_HEAD), reads the repo again and decides again: 3. Past it the sync leaves the repo, and the next sync
 	// tries again. Negative counts as 0.
 	WriteRetryCount int
+	// How long a secret repo that this device filed may stand without its placement, group or activation before a read
+	// of it finishes its creation (finishRepo): 10 seconds, past the few that a creation under way takes. Until
+	// then each read of it fails, and with it a list of the member's connections. Non-positive finishes at the first.
+	RepoFinishWait time.Duration
 }
 
 // The seal's defaults, the only place one is set.
@@ -135,6 +139,7 @@ func DefaultDeviceSealSettings() *DeviceSealSettings {
 		ValueMaxByteCount:   64 * 1024,
 		PurposeMaxByteCount: 1024,
 		WriteRetryCount:     3,
+		RepoFinishWait:      10 * time.Second,
 	}
 }
 
