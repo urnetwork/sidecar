@@ -1948,8 +1948,9 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 // own scope.
 func TestMailConfigAMembersForgedAdminRecordIsHonoredByNobody(t *testing.T) {
 	names := []string{"admin", "postmaster", "abuse", "administrator", "webmaster", "hostmaster"}
-	for _, policy := range []string{"", string(AclTeamStartDocument())} {
+	for _, policy := range []string{"", string(AclTeamStartDocumentFor(AuthFeatureMailRules))} {
 		world := newAclCompileWorld("a forged admin record")
+		world.authFeatures = AuthFeatureMailRules
 		world.tag("sidecar")
 		owner, member := world.member("olga@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		ownerLaptop, memberLaptop, memberPhone := world.device("olga laptop", owner), world.device("dana laptop", member), world.device("dana phone", member)
@@ -2055,17 +2056,18 @@ func TestMailConfigAMembersForgedAdminRecordIsHonoredByNobody(t *testing.T) {
 }
 
 // Under the policies a network starts with, unchanged, the implicit one and a Team's own, each member's device makes an
-// address of their own mailbox, which another device then finds; an Owner makes admin@ of theirs
-// and a member doesn't; and nobody makes one that leads to a colleague's mailbox or to nowhere (§15.8).
+// address of their own mailbox, which another device then finds; an Owner makes admin@ of theirs and a group's address
+// before the group's repo is, and a member doesn't; and nobody makes one that leads to a colleague's mailbox (§15.8).
 func TestMailConfigMembersMakeTheirAddressesUnderTheStartingPolicies(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		policy string
 	}{
 		{name: "the implicit document"},
-		{name: "Team's starting document", policy: string(AclTeamStartDocument())},
+		{name: "Team's starting document", policy: string(AclTeamStartDocumentFor(AuthFeatureMailRules))},
 	} {
 		world := newAclCompileWorld("starting policies")
+		world.authFeatures = AuthFeatureMailRules
 		world.tag("sidecar")
 		olga, dana := world.member("olga@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		olgaPhone, danaPhone := world.device("olga phone", olga), world.device("dana phone", dana)
@@ -2082,7 +2084,8 @@ func TestMailConfigMembersMakeTheirAddressesUnderTheStartingPolicies(t *testing.
 			})
 		}
 		olgas, danas := device(olgaPhone), device(danaPhone)
-		id, admin := protocol.MailAddressKind_MAIL_ADDRESS_ID, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN
+		id, admin, group := protocol.MailAddressKind_MAIL_ADDRESS_ID, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, protocol.MailAddressKind_MAIL_ADDRESS_GROUP
+		support := NewId()
 		for _, one := range []struct {
 			name    string
 			device  *mailConfigTestDevice
@@ -2096,6 +2099,9 @@ func TestMailConfigMembersMakeTheirAddressesUnderTheStartingPolicies(t *testing.
 			{name: "dana's to nowhere", device: danas, args: MailCreateAddressArgs{LocalPart: "boss", Kind: id, MailboxRepoId: NewId()}, refused: true},
 			{name: "dana's admin@", device: danas, args: MailCreateAddressArgs{Kind: admin, MailboxRepoId: danaMailbox}, refused: true},
 			{name: "olga's admin@", device: olgas, args: MailCreateAddressArgs{Kind: admin, MailboxRepoId: olgaMailbox}},
+			{name: "olga's group", device: olgas, args: MailCreateAddressArgs{LocalPart: "support", Kind: group, MailboxRepoId: support, MemberIds: []Id{olga, dana}}},
+			{name: "dana's group", device: danas, args: MailCreateAddressArgs{LocalPart: "sales", Kind: group, MailboxRepoId: NewId(), MemberIds: []Id{olga, dana}}, refused: true},
+			{name: "olga's group in dana's mailbox", device: olgas, args: MailCreateAddressArgs{LocalPart: "sales", Kind: group, MailboxRepoId: danaMailbox, MemberIds: []Id{olga, dana}}, refused: true},
 		} {
 			lookup, err := one.device.config.CreateAddress(t.Context(), &one.args)
 			if one.refused {
@@ -2111,7 +2117,8 @@ func TestMailConfigMembersMakeTheirAddressesUnderTheStartingPolicies(t *testing.
 		reader := device(olgaPhone)
 		reader.sync(t)
 		for address, mailbox := range map[string]Id{
-			"dana@acme.root.example": danaMailbox, "olga@acme.root.example": olgaMailbox, "webmaster@acme.root.example": olgaMailbox, "boss@acme.root.example": {},
+			"dana@acme.root.example": danaMailbox, "olga@acme.root.example": olgaMailbox, "webmaster@acme.root.example": olgaMailbox,
+			"support@acme.root.example": support, "sales@acme.root.example": {}, "boss@acme.root.example": {},
 		} {
 			if lookup := reader.resolve(t, address); lookup.Known != (mailbox != Id{}) || lookup.MailboxRepoId != mailbox {
 				t.Errorf("%s: %s leads to %+v", c.name, address, lookup)
@@ -2124,6 +2131,7 @@ func TestMailConfigMembersMakeTheirAddressesUnderTheStartingPolicies(t *testing.
 // colleague's device that starts later, find them, and the phone still changes them. The removed laptop makes no more.
 func TestMailConfigAnAddressOutlivesTheDeviceThatMadeIt(t *testing.T) {
 	world := newAclCompileWorld("a removed laptop")
+	world.authFeatures = AuthFeatureMailRules
 	member, colleague := world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("amir@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	laptop, phone, other := world.device("dana laptop", member), world.device("dana phone", member), world.device("amir laptop", colleague)
 	mailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, member)
