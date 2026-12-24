@@ -467,7 +467,7 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 		}
 		// nothing there: the same bytes go again
 	}
-	return nil, nil, fmt.Errorf("%w: the claim of generation %d got no answer", ErrGkmUnavailable, generation)
+	return nil, nil, fmt.Errorf("%w: the claim of generation %d %w", ErrGkmUnavailable, generation, errAnswerLost)
 }
 
 // 201: generation g*+1 is this device's. Its key and Signed bytes go to the keychain, the pin moves forward and the

@@ -690,7 +690,7 @@ func (self *gkmGroupManager) uploadCommitInFlow(ctx context.Context, state GkmAu
 	landed := false
 	for sendCount := 0; !landed; sendCount += 1 {
 		if max(1, client.settings.CommitSendCount) <= sendCount {
-			return 0, fmt.Errorf("%w: the commit of epoch %d got no answer", ErrGkmUnavailable, epoch)
+			return 0, fmt.Errorf("%w: the commit of epoch %d %w", ErrGkmUnavailable, epoch, errAnswerLost)
 		}
 		testHookBarrier(gkmBarrierCommitEpochBefore, barrierKey)
 		err := client.args.Api.CommitEpoch(ctx, self.repoId, groupId, epoch, request)
