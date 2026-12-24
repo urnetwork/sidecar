@@ -336,8 +336,8 @@ func TestProgramImportRepositoryOwnBranchAlone(t *testing.T) {
 	if read, err := stranger.Branch(ctx, branch, tip); err == nil {
 		t.Fatalf("another enclave's device: %+v", read)
 	}
-	if _, err := world.imported.Branch(ctx, branch, sidecar.EvsGitOid{1}); err == nil {
-		t.Fatal("a tip the store does not hold")
+	if _, err := world.imported.Branch(ctx, branch, sidecar.EvsGitOid{1}); err == nil || !strings.Contains(err.Error(), tip.String()) {
+		t.Fatal("a tip the store does not hold, with nothing said of the one it has", err)
 	}
 	for _, name := range []string{"main", "ur/index", "ur/lfs", "erasure", "ur/another/limits", "ur/" + sidecar.NewId().String() + "/limits"} {
 		if !world.imported.Protected(ctx, name) {

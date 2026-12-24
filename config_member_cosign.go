@@ -6,7 +6,8 @@
 //	read    MemberProposals lists the open ones at the newest verified state, each with whose roles it changes there and
 //	        to what, who signed, how many it still needs, when it expires, and whether this device may sign it. An
 //	        AdminSet names all four of its lists, so what it does depends on the state it lands on: the moves are read
-//	        at this one, and Effect digests them
+//	        at this one, and Effect digests them. ReadMemberProposals adds the shared inboxes whose keys the removal
+//	        or role change may take along, as the cosigner's own device finds them (config_inbox_keys.go)
 //	cosign  CosignMemberProposal reads the proposal again and signs only while its Effect is the one the person was
 //	        shown; one that closed, expired or came to do something else signs nothing. Under one presence check where
 //	        the log covers it
@@ -60,6 +61,9 @@ type MemberProposal struct {
 	// This device may sign it, and does so under its presence check.
 	MaySign  bool
 	Presence bool
+	// The shared inboxes that may lose their keys once it lands, as this device sees them; ReadMemberProposals' alone.
+	// Shown and never held: whoever proposed it was, and went on all the same.
+	Inboxes []*InboxKeys
 	// Lowercase hex of what it does at this state, which CosignMemberProposal takes back.
 	Effect string
 	// The member a MemberRevoke removes.
@@ -171,6 +175,30 @@ func (self *Sidecar) MemberProposals() ([]*MemberProposal, error) {
 		proposal.Presence = authority.PresenceRequired(&SidecarStatement{
 			SignerId: identity.SidecarId, Type: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, Body: body,
 		})
+	}
+	return proposals, nil
+}
+
+// MemberProposals with each one's Inboxes, for the person who decides whether to sign it: this device looks once for
+// the key of each inbox it goes on reading.
+func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal, error) {
+	proposals, err := self.MemberProposals()
+	if err != nil {
+		return nil, err
+	}
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, err
+	}
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	for _, proposal := range proposals {
+		proposal.Inboxes, err = self.inboxKeysLost(ctx, state.inboxesLosingMoves(proposal, identity.SidecarId), 0)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return proposals, nil
 }

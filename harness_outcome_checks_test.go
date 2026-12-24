@@ -277,7 +277,7 @@ func TestHarnessMentorSwitchKeptWithOpenRun(t *testing.T) {
 	if err := runs.Put(run); err != nil {
 		t.Fatal(err)
 	}
-	if err := runs.mentorUpdate(run.RunId, "", true); err != nil {
+	if err := runs.mentorUpdate(run.RunId, "", "", true); err != nil {
 		t.Fatal(err)
 	}
 	held, err := runs.List()

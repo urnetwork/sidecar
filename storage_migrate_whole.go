@@ -44,6 +44,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
@@ -57,6 +59,8 @@ var (
 	errStorageWholeNotHolder = fmt.Errorf("%w: only the device that will hold the store can move it there", ErrStorageMigrationIncomplete)
 	// The destination's directory holds another log's store, which joins the network's store by a merge.
 	errStorageWholeKeepsOther = fmt.Errorf("%w: this device still keeps a store of another log", ErrStorageMigrationIncomplete)
+	// A repo the source did not hold has not been asked for again, so what its device pushed there since is not known.
+	errStorageWholeUnasked = fmt.Errorf("%w: the store that is left was not asked again for a repo it did not hold", ErrStorageMigrationIncomplete)
 	// Another migration stopped the config repo first, so another device is moving the store.
 	errStorageWholeClaimed = fmt.Errorf("%w: another device is moving the store", ErrStorageMigrationIncomplete)
 	// The destination holds another log: this store joins it by a merge.
@@ -86,11 +90,15 @@ type StorageMigrationWholeAccess struct {
 	Arrive func(ctx context.Context, migrationId Id, repoId Id) error
 	// Has this device's clients use the destination, idempotently.
 	Switch func(ctx context.Context) error
+	// Whether the source has nothing left to say before the switch: this device's clients use the destination already,
+	// after a run cut off between its switch and its end, or the source is gone.
+	SourceOver bool
 	// Releases what the access opened, nil for nothing.
 	Close func()
 }
 
-// Opens a whole move's stores; sourceNeeded is false once only the switch remains.
+// Opens a whole move's stores; sourceNeeded is false once every repo is finished. The engine asks again with it true
+// where a repo the source did not hold is asked for once more before the switch, unless the source is over.
 type StorageMigrationWholeAccessFunction func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error)
 
 // The whole moves a Sidecar runs, set by the leg that holds stores; nil elsewhere, where every whole move is refused.
@@ -126,6 +134,11 @@ func (self *SidecarMigration) wholeRefusal() error {
 	return nil
 }
 
+// Whether a whole move goes on without a repo its source did not hold when it was last asked.
+func (self *SidecarMigration) unplaced() bool {
+	return slices.ContainsFunc(self.Repos, func(repo *SidecarMigrationRepo) bool { return repo.Unplaced })
+}
+
 // Why the store's holder does not run migration for the device that drives it: a store moves to another device by that
 // one's own hand alone. Nil for a move the holder runs, whole or not.
 func (self *SidecarMigration) heldRefusal() error {
@@ -148,12 +161,13 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 	sourceNeeded := !storageMigrationInventoried(migration) || slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
 		return !repo.Finished()
 	})
+	here := migration.removesStoreHere()
 	if migration.removesStore() && !migration.LogHandedOver {
 		if err := self.nameRemoval(ctx, migration); err != nil {
 			return nil, err
 		}
 	}
-	if migration.removesStoreHere() {
+	if here {
 		// the network's store stands here already, so nothing moves
 		return &storageMigrationRun{engine: self, migration: migration, whole: &StorageMigrationWholeAccess{
 			Switch: func(context.Context) error { return nil },
@@ -162,6 +176,26 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 	access, err := self.args.WholeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), sourceNeeded)
 	if err != nil {
 		return nil, err
+	}
+	if !sourceNeeded && migration.unplaced() && access != nil && !access.SourceOver {
+		// however long the move stood still since the source was asked, it is asked right before the switch
+		asked, err := self.args.WholeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), true)
+		refused := (*SidecarApiError)(nil)
+		switch {
+		case err == nil:
+			if access.Close != nil {
+				access.Close()
+			}
+			access, sourceNeeded = asked, true
+		case storageRefHosted(migration.Source) && errors.As(err, &refused) && refused.localStore():
+			// api keeps no copy of the log past the grace's end, once the hosted repos are gone (§7.9's downgrade row)
+			access.SourceOver = true
+		default:
+			if access.Close != nil {
+				access.Close()
+			}
+			return nil, err
+		}
 	}
 	if access == nil || access.Switch == nil ||
 		sourceNeeded && (access.Source == nil || access.Destination == nil || access.Repos == nil || access.HandOver == nil || access.Arrive == nil) {
@@ -313,10 +347,14 @@ func (self *storageMigrationRun) handOverLog(ctx context.Context) error {
 }
 
 // Asks the source again for each repo it did not hold, since its device may have reached the store after the move asked:
-// one that is there by now moves as any other, on the next run.
+// one that is there by now moves as any other, on the next run. Only the source's own word that it holds nothing of a
+// repo lets the clients switch without it.
 func (self *storageMigrationRun) checkUnplaced(ctx context.Context) error {
-	if self.source == nil {
+	if !self.migration.unplaced() || self.whole != nil && self.whole.SourceOver {
 		return nil
+	}
+	if self.source == nil {
+		return errors.Join(errStorageMigrateRetryPending, errStorageWholeUnasked)
 	}
 	placed := false
 	for _, repo := range self.migration.Repos {
@@ -324,20 +362,19 @@ func (self *storageMigrationRun) checkUnplaced(ctx context.Context) error {
 			continue
 		}
 		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
-		if storageMigrateUnkeyed(err) {
+		if err != nil {
 			empty, err := self.emptyAtSource(ctx, repo.RepoId, err)
-			if err != nil {
-				return errors.Join(errStorageMigrateRetryPending, err)
-			}
-			if empty {
+			if empty || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) {
+				// still not there or without a key, or deleted since, and so with nothing in it
 				continue
+			}
+			if err != nil {
+				// no word on what the source holds, which may be what its device pushed there meanwhile
+				return errors.Join(errStorageMigrateRetryPending, err)
 			}
 			if objectCount, byteCount, err = storageMigrateCountObjects(ctx, self.source, repo.RepoId); err != nil {
 				return errors.Join(errStorageMigrateRetryPending, err)
 			}
-		} else if err != nil {
-			// still not there, and so with nothing in it
-			continue
 		}
 		repo.Unplaced, repo.Step = false, SidecarMigrationStepInventoried
 		repo.ObjectCount, repo.ByteCount = objectCount, byteCount
@@ -373,11 +410,11 @@ func (self *storageMigrationRun) switchStores(ctx context.Context) error {
 	return self.save()
 }
 
-// The migration as it was before its start, its destination having refused the log.
+// The migration as it was before its start, its destination having refused the log. A removal still knows where it named
+// this device, for that stands in the log: a person who names the device again gives up this removal too.
 func (self *storageMigrationRun) returnToPending(cause error) error {
 	migration := self.migration
 	migration.State, migration.Destination, migration.Error = SidecarMigrationPending, nil, cause.Error()
-	migration.StoreNamedAt = 0
 	migration.NeedsReview, migration.Reviewed, migration.Detected = false, false, false
 	migration.RoomByteCount = -1
 	for _, repo := range migration.Repos {
