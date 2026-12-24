@@ -51,9 +51,10 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		},
 		Dial:    egress.Dial,
 		DialOwn: egress.DialOwn, OwnAllowed: egress.OwnAllowed,
-		Clock: sidecar.clock,
-		Log:   sidecar.log,
-		Names: sidecar.deviceNames,
+		Clock:   sidecar.clock,
+		Log:     sidecar.log,
+		Names:   sidecar.deviceNames,
+		Network: &gitRepositorySidecarNetwork{sidecar: sidecar},
 		Poke: func() {
 			if keeper, err := sidecar.DeviceSealKeeper(); err == nil {
 				keeper.Poke()

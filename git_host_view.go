@@ -157,12 +157,15 @@ const (
 // A host whose keys come with the release takes no confirmation and no removal.
 var errGitHostKnown = errors.New("git: this host's keys come with the release")
 
-// Each refusal's code and sentence, the first that matches an error.
-var gitHostRefusals = []struct {
+// What an error is refused as.
+type gitRefusal struct {
 	err     error
 	code    string
 	message string
-}{
+}
+
+// Each refusal's code and sentence, the first that matches an error.
+var gitHostRefusals = []gitRefusal{
 	{ErrSidecarNoIdentity, GitHostCodeNotEnrolled, "This device isn't set up in the network yet."},
 	{ErrGitHostUnconfirmed, GitHostCodeUnconfirmed, "Only you can change this, not an agent."},
 	{ErrGitHostOff, GitHostCodeOff, "Your team has turned off git hosts outside URnetwork."},
@@ -195,7 +198,12 @@ var gitHostRefusals = []struct {
 
 // err as a refusal, nil for one that is none.
 func GitHostRefusalOf(err error) *GitHostRefusal {
-	for _, refusal := range gitHostRefusals {
+	return gitRefusalOf(gitHostRefusals, err)
+}
+
+// err as the first of refusals that matches it, nil for none.
+func gitRefusalOf(refusals []gitRefusal, err error) *GitHostRefusal {
+	for _, refusal := range refusals {
 		if errors.Is(err, refusal.err) {
 			return &GitHostRefusal{Code: refusal.code, Message: refusal.message}
 		}

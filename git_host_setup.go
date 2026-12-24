@@ -11,6 +11,7 @@
 //	  git-repositories/   a file for each allowed repository, named by its name's SHA-256
 //	  git-host-keys/      a file for each confirmed host, named the same way
 //	  git-person.json     the name and email
+//	  ur-repositories.json  the names of their repositories in URnetwork (git_repositories.go)
 //
 // Whose word counts. evs proves to each reader which device wrote a file. A row counts while its writer is one of the
 // person's own devices and no enclave: what a device they removed since had allowed is asked again. A repository's row
@@ -105,6 +106,8 @@ type gitHostSetupArgs struct {
 	Poke func()
 	// The names of the network's devices, as far as this one knows them; nil knows none.
 	Names func() map[Id]string
+	// What the person's repositories in URnetwork are made and read with; nil for none.
+	Network gitRepositoryNetwork
 	// Nil reads crypto/rand.
 	Random io.Reader
 }
@@ -123,8 +126,11 @@ type GitHostSetup struct {
 	log        Logger
 	poke       func()
 	names      func() map[Id]string
+	network    gitRepositoryNetwork
 	random     io.Reader
 
+	// one new repository at a time on this device
+	makeLock sync.Mutex
 	// one change at a time on this device, held across its I/O
 	writeLock sync.Mutex
 
@@ -143,7 +149,7 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	setup := &GitHostSetup{
 		sealer: gitHostKeySealer(args.Sealer), repos: args.Repos, settings: args.Settings, hosts: args.Hosts, allowed: args.Allowed, dial: args.Dial, dialOwn: args.DialOwn, ownAllowed: args.OwnAllowed,
-		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
+		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
 	}
 	if setup.settings == nil {
 		setup.settings = DefaultGitHostSettings()
@@ -194,15 +200,20 @@ const (
 	// Opens repositories by it.
 	gitHostActUse
 	gitHostActChange
+	// Makes a repository in URnetwork and names it, which ur.io's page may too: no key is in it.
+	gitHostActName
 )
 
-// The person whose own device this is and no enclave; for more than showing no page, and for a change one that writes.
+// The person whose own device this is and no enclave; for a key's use or change no page, and for a change one that
+// writes.
 func (self *GitHostSetup) member(act gitHostAct) (Id, error) {
 	me, err := self.sealer.host.self()
 	if err != nil {
 		return Id{}, err
 	}
-	if me.MemberId == nil || !me.Platform.deviceValid() || me.Platform == DeviceSealPlatformPage && act != gitHostActShow || act == gitHostActChange && me.ReadOnly {
+	changes := act == gitHostActChange || act == gitHostActName
+	noKey := act == gitHostActShow || act == gitHostActName
+	if me.MemberId == nil || !me.Platform.deviceValid() || me.Platform == DeviceSealPlatformPage && !noKey || changes && me.ReadOnly {
 		return Id{}, ErrGitHostDevice
 	}
 	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)
@@ -554,7 +565,14 @@ func (self *GitPerson) check(settings *GitHostSettings) error {
 // Changes one row by an act of the person: change is given the row as it counts, nil for none, and answers the row to
 // write, nil to remove it. A write that lost to another device's is decided again.
 func (self *GitHostSetup) changeRow(ctx context.Context, path string, change func(memberId Id, content []byte) (any, error)) error {
-	memberId, err := self.member(gitHostActChange)
+	return self.changeFile(ctx, gitHostActChange, path, self.readRow, change)
+}
+
+// See changeRow; read gives what counts of the file, and errGitHostUnchanged of change's leaves it as it is.
+func (self *GitHostSetup) changeFile(ctx context.Context, act gitHostAct, path string,
+	read func(ctx context.Context, repoId Id, memberId Id, path string) ([]byte, uint64, error), change func(memberId Id, content []byte) (any, error),
+) error {
+	memberId, err := self.member(act)
 	if err != nil {
 		return err
 	}
@@ -565,11 +583,14 @@ func (self *GitHostSetup) changeRow(ctx context.Context, path string, change fun
 		return err
 	}
 	for conflicts := 0; ; {
-		content, version, err := self.readRow(ctx, mainRepoId, memberId, path)
+		content, version, err := read(ctx, mainRepoId, memberId, path)
 		if err != nil {
 			return err
 		}
 		value, err := change(memberId, content)
+		if errors.Is(err, errGitHostUnchanged) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

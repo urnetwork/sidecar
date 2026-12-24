@@ -36,6 +36,12 @@ type GitHostSettings struct {
 	// How often a change that lost to another device's is decided again.
 	WriteRetryCount int
 
+	// The longest name of a repository in URnetwork, and the most bytes a person's names take together.
+	RepositoryNameByteCount  int
+	RepositoryNamesByteCount int
+	// How long a name one device began a repository with is that device's alone.
+	RepositoryMakeWindow time.Duration
+
 	// Whether a run that has read anything untrusted asks the person before it opens a repository it hasn't opened yet,
 	// although the repository is on their list (Q-GITH-1).
 	AskAgainInTaintedRun bool
@@ -67,36 +73,39 @@ type GitHostSettings struct {
 
 func DefaultGitHostSettings() *GitHostSettings {
 	settings := &GitHostSettings{
-		AddressByteCount:     1024,
-		PathByteCount:        512,
-		PathPartCount:        20,
-		PathPartByteCount:    255,
-		KeyByteCount:         16 * 1024,
-		RsaBitCount:          3072,
-		RepositoryCount:      1000,
-		HostCount:            100,
-		HostPinCount:         8,
-		RowByteCount:         16 * 1024,
-		KeyCount:             16,
-		KeyNameByteCount:     64,
-		PersonNameByteCount:  254,
-		WriteRetryCount:      3,
-		AskAgainInTaintedRun: true,
-		ConnectTimeout:       30 * time.Second,
-		IdleTimeout:          2 * time.Minute,
-		RefCount:             200 * 1000,
-		RefByteCount:         32 * 1024 * 1024,
-		TransferByteCount:    1024 * 1024 * 1024,
-		HaveCount:            200,
-		PackObjectCount:      2_000_000,
-		NamedObjectCount:     4_000_000,
-		PackWorkByteCount:    32 * 1024 * 1024 * 1024,
-		MessageByteCount:     2 * 1024,
-		PushRefCount:         50,
-		PushAttemptCount:     20,
-		PushCommitCount:      20,
-		PushFileCount:        10,
-		PushLineByteCount:    200,
+		AddressByteCount:         1024,
+		PathByteCount:            512,
+		PathPartCount:            20,
+		PathPartByteCount:        255,
+		KeyByteCount:             16 * 1024,
+		RsaBitCount:              3072,
+		RepositoryCount:          1000,
+		HostCount:                100,
+		HostPinCount:             8,
+		RowByteCount:             16 * 1024,
+		KeyCount:                 16,
+		KeyNameByteCount:         64,
+		PersonNameByteCount:      254,
+		WriteRetryCount:          3,
+		RepositoryNameByteCount:  100,
+		RepositoryNamesByteCount: 512 * 1024,
+		RepositoryMakeWindow:     10 * time.Minute,
+		AskAgainInTaintedRun:     true,
+		ConnectTimeout:           30 * time.Second,
+		IdleTimeout:              2 * time.Minute,
+		RefCount:                 200 * 1000,
+		RefByteCount:             32 * 1024 * 1024,
+		TransferByteCount:        1024 * 1024 * 1024,
+		HaveCount:                200,
+		PackObjectCount:          2_000_000,
+		NamedObjectCount:         4_000_000,
+		PackWorkByteCount:        32 * 1024 * 1024 * 1024,
+		MessageByteCount:         2 * 1024,
+		PushRefCount:             50,
+		PushAttemptCount:         20,
+		PushCommitCount:          20,
+		PushFileCount:            10,
+		PushLineByteCount:        200,
 	}
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
 		settings.TransferByteCount = 256 * 1024 * 1024

@@ -22,8 +22,8 @@
 //	           structured diff for diff and show, and merge's and pull's files and conflicts
 //
 // Commits are this sidecar's client's, the agent's registered name the committer's name (owner decision 81). init of a
-// new repo is refused: the policy's leave for an agent to make one is not built (incomplete), so only an existing repo's
-// init passes, through the same guard. The remote's <net> is not checked against the Harness's network's names (the
+// new repo is refused with where the person makes one (owner decision 1176), so only an existing repo's init passes,
+// through the same guard. The remote's <net> is not checked against the Harness's network's names (the
 // repo's id is, and ids are unique across networks). Safe for concurrent use: each call opens its own repository.
 
 package sidecar
@@ -65,8 +65,6 @@ var (
 	errGitToolNoWorkspace = errors.New("the git tool runs in the agent's workspace, and this call has none")
 	// A command naming no worktree where the workspace holds several or none.
 	errGitToolWhichWorktree = errors.New("fatal: not a git repository: name the worktree with -C <dir>, or clone one first")
-	// init of a new repo, which no policy lets an agent make yet.
-	errGitToolInitNew = errors.New("making a new repo needs the policy's leave, which agents are not given yet")
 )
 
 // The measured Linux profile supplies its private per-call transport.
@@ -501,8 +499,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		observedBranch: call.run.noteProgramGit,
 		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
-		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
-		Committer:  committer, RunTainted: run.Tainted(), AgentId: &agentId,
+		Committer: committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
 	if self.harness != nil && result.ExitCode == 0 && (parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
 		if active, ok := self.harness.Agent(agentId); ok {
