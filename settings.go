@@ -1015,9 +1015,12 @@ type GkmSettings struct {
 	// How many times one run of the pending engine commits again after losing an epoch to another's commit (KF6), or
 	// after gkm refused a header a newer generation outran, which it then took (QD-956): 4.
 	PendingPassCount int
-	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3. A
-	// creation gkm shed counts too.
+	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
 	CommitSendCount int
+	// How many times a group's creation is sent while gkm sheds it: 6, over 25 s. A gkm process that wrote nothing in
+	// the last interval of the write budget (§11.13) is given no share while another process writes, and its next
+	// share comes up to three intervals of 5 s after a write asks for one. Non-positive sends it once.
+	CreateShedSendCount int
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
 	CreateGroupDrawCount int
@@ -1101,6 +1104,7 @@ func DefaultGkmSettings() *GkmSettings {
 		SeatCount:                    1000,
 		PendingPassCount:             4,
 		CommitSendCount:              3,
+		CreateShedSendCount:          6,
 		CreateGroupDrawCount:         4,
 		AgentRepoFormWait:            3 * time.Second,
 		AgentRepoFormTryCount:        5,
