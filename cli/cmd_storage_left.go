@@ -46,7 +46,7 @@ func runUrStorageLeft(ctx context.Context, cli *urCli, network string, dir strin
 		return nil
 	}
 	written := &sidecar.DaemonStorageLeftReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageLeftExport, &sidecar.DaemonStorageFolderParams{Network: network, Dir: absolute}, true, written); err != nil {
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodStorageLeftExport, &sidecar.DaemonStorageFolderParams{Network: network, Dir: absolute}, true, written); err != nil {
 		return err
 	}
 	if written.Refusal != nil {
@@ -57,6 +57,9 @@ func runUrStorageLeft(ctx context.Context, cli *urCli, network string, dir strin
 		return nil
 	}
 	cli.printf("written into %s: index.jsonl names each. They also stay on this device.\n", written.Dir)
+	if 0 < written.Unwritten {
+		cli.printf("%d could not be read and are not there: index.jsonl says why.\n", written.Unwritten)
+	}
 	return nil
 }
 

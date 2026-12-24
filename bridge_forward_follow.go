@@ -438,8 +438,12 @@ func (self *Forwarder) follow() error {
 		if projection == nil {
 			return fmt.Errorf("%w: no answer", errForwarderPageRefused)
 		}
+		unserved := self.args.Community.anchorUnserved()
 		if err := self.keepGenesis(projection.SignedGenesis); err != nil {
 			return err
+		}
+		if unserved && 0 < len(projection.SignedGenesis) {
+			self.keepServedAnchor()
 		}
 		if len(projection.Entries) == 0 {
 			break
@@ -455,7 +459,7 @@ func (self *Forwarder) follow() error {
 			if err := self.records.resetLog(); err != nil {
 				return err
 			}
-			from = 0
+			from, self.servedFrom = 0, 0
 		}
 		if err := self.keepPageRows(entries, projection.Rows); err != nil {
 			return err
@@ -467,6 +471,11 @@ func (self *Forwarder) follow() error {
 		if from == 0 {
 			from = first
 		}
+		if !unserved {
+			self.servedFrom = 0
+		} else if self.servedFrom == 0 {
+			self.servedFrom = first
+		}
 		last := entries[len(entries)-1]
 		through = last.entry.GetN()
 		tip = &bridge.AuthPin{Version: through, Chain: bytes.Clone(last.chain[:])}
@@ -477,6 +486,7 @@ func (self *Forwarder) follow() error {
 			self.tip = tip
 		}()
 		self.handDeltas(from, through, pageAt)
+		self.noteServedAnchor()
 		if !projection.More {
 			break
 		}
@@ -516,6 +526,33 @@ func (self *Forwarder) keepGenesis(signedGenesis []byte) error {
 		return err
 	}
 	return self.records.write(forwarderGenesisName, signedGenesis)
+}
+
+// Ends the feed's tier once the sink stands on an entry api served: the sink verified it onto its own pin, or a compile
+// judged from the anchor, so the log api serves is the anchored one (ForwarderStoreHeldLocally). That a page chains onto
+// the store's tip says less, since one past api's retention point starts the store again on entries nothing has judged.
+func (self *Forwarder) noteServedAnchor() {
+	if self.servedFrom == 0 {
+		return
+	}
+	decision := self.readDecision()
+	if decision.State != BridgeSinkEnforcing || decision.Pin.GetVersion() < self.servedFrom {
+		return
+	}
+	pin, err := self.records.pinAt(decision.Pin.GetVersion())
+	if err != nil || !bytes.Equal(pin.GetChain(), decision.Pin.GetChain()) {
+		return
+	}
+	self.keepServedAnchor()
+}
+
+// Keeps that api serves the anchored log. A store that does not take it is asked again at the next entry api serves.
+func (self *Forwarder) keepServedAnchor() {
+	if err := self.args.Community.anchorServed(); err != nil {
+		self.log.Warningf("[forward]%s that api serves the anchored log was not kept: %v", self.args.NetworkId, err)
+		return
+	}
+	self.servedFrom = 0
 }
 
 // A page's entries parsed and held to the store's chain: each this network's, at consecutive positions, each chaining

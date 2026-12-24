@@ -11,11 +11,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 // An investigation cannot earn an unattended extension (§35.9).
-var harnessInvestigation = regexp.MustCompile(`(?i)\b(investigate|explore|find (out |why|whether)|diagnose|research|figure out|look into|discover)\b`)
+var harnessInvestigation = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b(investigate|explore|find (out |why|whether)|diagnose|research|figure out|look into|discover)\b`)
+})
 
 // A private projection of accepted declarations, never a status publication.
 func (self *agentWorkRun) deadlinePlan() (*AgentWorkPlan, *agentWorkIntent) {

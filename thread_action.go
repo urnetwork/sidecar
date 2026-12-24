@@ -270,7 +270,7 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 			if wait == nil {
 				return nil, ErrThreadReviewChanged
 			}
-			return decision, decision.dropQuestion(wait, versions)
+			return decision, decision.dropQuestion(ctx, wait, versions)
 		}
 		return decision, decision.liveQuestion(request, choice)
 	}
@@ -278,8 +278,12 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	if v == nil {
 		return nil, ErrThreadNotFound
 	}
+	if v, err = store.settle(ctx, v); err != nil {
+		return nil, err
+	}
+	decision.version = v
 	t := v.Thread
-	if v.Forked || t.State == ThreadStateFinishing && (t.Kind == ThreadKindWork && !threadRunFinishes(t) || self.threads.continuing(t.Id)) {
+	if t.State == ThreadStateFinishing && (t.Kind == ThreadKindWork && !threadRunFinishes(t) || self.threads.continuing(t.Id)) {
 		return nil, ErrThreadReviewChanged
 	}
 	if t.What == ThreadWhatRedacted {

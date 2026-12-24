@@ -694,6 +694,8 @@ func TestHarnessStandingInstructionsWaitForTheVaultFirstKey(t *testing.T) {
 	}
 
 	evs.settings = DefaultEvsSettings()
+	// the world's own clock fires every wait at once, and the bound would race the key
+	evs.clock = evsTestStillClock{}
 	for len(keys.asked) != 0 {
 		<-keys.asked
 	}
@@ -704,7 +706,7 @@ func TestHarnessStandingInstructionsWaitForTheVaultFirstKey(t *testing.T) {
 	ended := make(chan started, 1)
 	go func() {
 		text, err := harness.standingInstructions(t.Context())
-		ended <- started{text, err}
+		ended <- started{text: text, err: err}
 	}()
 	select {
 	case <-keys.asked:

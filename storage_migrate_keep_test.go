@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -13,10 +14,11 @@ import (
 type storageRemovalTestSteps struct {
 	kept    []uint64
 	keepErr error
+	nameErr error
 }
 
 func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, namedAt uint64) (uint64, error) {
-	return max(namedAt, 7), nil
+	return max(namedAt, 7), self.nameErr
 }
 
 func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, namedAt uint64) error {
@@ -47,8 +49,8 @@ func TestStoreRemovalNoticeNamesEachDevice(t *testing.T) {
 		migration *SidecarMigration
 		first     string
 	}{
-		{away, "moves from laptop to nas"},
-		{here, "nothing moves"},
+		{migration: away, first: "moves from laptop to nas"},
+		{migration: here, first: "nothing moves"},
 	} {
 		lines := StoreRemovalNotice(each.migration)
 		if len(lines) != 4 || !strings.Contains(lines[0], each.first) || !strings.HasPrefix(lines[1], "phone keeps its own storage again") ||
@@ -99,6 +101,70 @@ func TestStoreRemovalsLastStepIsTriedAgainOrGivenUp(t *testing.T) {
 	}
 	if len(steps.kept) != 3 || steps.kept[0] != 7 {
 		t.Errorf("the last step ran for the namings at %d", steps.kept)
+	}
+}
+
+// A person who names this device again once its removal began gives the removal up: the next run goes on as an ordinary
+// move that lets no device go, and one that moves nothing has no more to do.
+func TestStoreRemovalNamedAgainGoesOnAsAMove(t *testing.T) {
+	nas := testConfigId("nas")
+	for _, holder := range []Id{testConfigId("laptop"), nas} {
+		migration := newStorageRemovalTest(holder, nas)
+		migration.Source.GenesisSha256 = bytes.Repeat([]byte{1}, 32)
+		migration.Destination.GenesisSha256 = migration.Source.GenesisSha256
+		steps := &storageRemovalTestSteps{nameErr: errStorageRemovalGivenUp}
+		opened := 0
+		engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore(), Client: storageMergeTestNoClient,
+			Removal: &StorageMigrationRemoval{Name: steps.Name, Keep: steps.Keep},
+			WholeAccess: func(context.Context, StorageStoreRef, StorageStoreRef, bool) (*StorageMigrationWholeAccess, error) {
+				opened += 1
+				return nil, errStorageMigrateWholeIncomplete
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := engine.newWholeRun(t.Context(), migration)
+		if holder == nas && (err != nil || run == nil || opened != 0) || holder != nas && opened != 1 {
+			t.Fatalf("a removal from %s given up opens %d stores, %v", holder, opened, err)
+		}
+		kept, err := engine.Get(migration.MigrationId)
+		if err != nil || kept.removesStore() || kept.Reason != SidecarMigrationStoreMoved || 0 < len(kept.Leaves) || kept.StoreNamedAt != 0 {
+			t.Fatalf("a removal from %s given up is kept as %+v, %v", holder, kept, err)
+		}
+		if len(steps.kept) != 0 {
+			t.Error("a removal given up lets devices go")
+		}
+	}
+}
+
+// A removal whose start did not take is as it was, but for where it named this device: a person who names the device again
+// gives it up all the same, and what waits then is an ordinary move that lets no device go.
+func TestStoreRemovalReturnedToPendingIsGivenUp(t *testing.T) {
+	nas := testConfigId("nas")
+	migration := newStorageRemovalTest(testConfigId("laptop"), nas)
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore(), Client: storageMergeTestNoClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	migration.State = SidecarMigrationRunning
+	run := &storageMigrationRun{engine: engine, migration: migration}
+	if err := run.returnToPending(errStorageMigrateWholeIncomplete); err != nil {
+		t.Fatal(err)
+	}
+	waits, err := engine.Get(migration.MigrationId)
+	if err != nil || waits.State != SidecarMigrationPending || waits.Destination != nil || !waits.removesStore() {
+		t.Fatalf("a removal whose start did not take is %+v, %v", waits, err)
+	}
+	if waits.namedAgain(7) || !waits.namedAgain(8) {
+		t.Fatalf("a removal that named its device at 7 keeps %d", waits.StoreNamedAt)
+	}
+	if err := engine.giveUpRemoval(migration.MigrationId); err != nil {
+		t.Fatal(err)
+	}
+	moves, err := engine.Get(migration.MigrationId)
+	if err != nil || moves.State != SidecarMigrationPending || moves.removesStore() || moves.Reason != SidecarMigrationStoreMoved ||
+		moves.Destinations[0].Mode != StorageModeNetwork || 0 < len(moves.Leaves) || moves.namedAgain(9) {
+		t.Errorf("given up it waits as %+v, %v", moves, err)
 	}
 }
 

@@ -161,3 +161,33 @@ func TestPlanHeadAndEffortKeepThePrefix(t *testing.T) {
 		t.Fatalf("a call at its own effort: %s with %s", other.Input, other.Reasoning)
 	}
 }
+
+// Nothing shows that xAI's Responses takes configuration_update, so a Grok plan's change of effort is the next
+// request's own, and its turn loop counts a planned break (§50.4 rule 2).
+func TestPlanGrokEffortIsTheRequestsOwn(t *testing.T) {
+	request := &InferRequest{Messages: []*InferMessage{testCacheFormText(InferRoleUser, "First.")}}
+	request.noteCacheEffort("grok-plain-low", "grok-plain-high")
+	request.Messages = append(request.Messages, testCacheFormText(InferRoleUser, "Second."))
+	for _, each := range []struct {
+		provider string
+		inBand   bool
+	}{{provider: PlanIdChatGpt, inBand: true}, {provider: PlanIdGrok, inBand: false}} {
+		entry := &InferCatalogEntry{Provider: each.provider, Model: "plain", Kind: InferCatalogKindPlan}
+		raw, err := planResponseBody(&InferCall{Entry: entry, Request: request, Effort: InferEffortHigh})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `"reasoning":{"effort":"high"}`
+		if each.inBand {
+			want = `"reasoning":{"effort":"low"}`
+		}
+		if bytes.Contains(raw, []byte("configuration_update")) != each.inBand || !bytes.Contains(raw, []byte(want+`,"store"`)) ||
+			InferApiResponses.changesEffortInBand(entry) != each.inBand {
+			t.Fatalf("a change of effort on %s: %s", each.provider, raw)
+		}
+	}
+	if !InferApiResponses.changesEffortInBand(&InferCatalogEntry{Provider: "openai", Kind: InferCatalogKindDirect}) ||
+		InferApiChatCompletions.changesEffortInBand(nil) {
+		t.Fatal("a direct seller's form no longer decides")
+	}
+}

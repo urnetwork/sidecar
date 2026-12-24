@@ -35,13 +35,16 @@ type DaemonStorageLeftItem struct {
 	ByteCount int64    `json:"byte_count,omitempty"`
 }
 
-// Both methods' reply. Dir is the folder an export made, "" with nothing to write.
+// Both methods' reply. Dir is the folder an export made, "" with nothing to write; Unwritten counts what is not in it, a
+// change or a record entry that no longer reads, each named in its index with why.
 type DaemonStorageLeftReply struct {
-	Items   []*DaemonStorageLeftItem `json:"items"`
-	Dir     string                   `json:"dir,omitempty"`
-	Refusal *DaemonStorageRefusal    `json:"refusal,omitempty"`
+	Items     []*DaemonStorageLeftItem `json:"items"`
+	Dir       string                   `json:"dir,omitempty"`
+	Unwritten int                      `json:"unwritten,omitempty"`
+	Refusal   *DaemonStorageRefusal    `json:"refusal,omitempty"`
 }
 
+// The reply that lists items, and names dir as the folder an export of them made.
 func newDaemonStorageLeftReply(items []*StorageLeftItem, dir string) *DaemonStorageLeftReply {
 	reply := &DaemonStorageLeftReply{Items: []*DaemonStorageLeftItem{}, Dir: dir}
 	for _, item := range items {
@@ -73,6 +76,8 @@ func DaemonStorageLeftMethods(daemon *Daemon) []*DaemonMethod {
 			Name:    DaemonMethodStorageLeftExport,
 			Network: true,
 			Confirm: true,
+			// one cut short leaves a part of the content, readable, in a folder its caller never hears of
+			Long: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonStorageFolderParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {
@@ -91,7 +96,9 @@ func DaemonStorageLeftMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return newDaemonStorageLeftReply(exported.Items, exported.Dir), nil
+				reply := newDaemonStorageLeftReply(exported.Items, exported.Dir)
+				reply.Unwritten = exported.UnwrittenCount
+				return reply, nil
 			},
 		},
 	}

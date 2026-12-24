@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The codes a completed run of each tool ends with. Gremlins ends with 10 or
@@ -152,13 +153,15 @@ func templateDeptryFindings(data []byte) ([]string, error) {
 }
 
 // "encode.py:12: unused function 'legacy' (60% confidence)".
-var templateVultureLine = regexp.MustCompile(`^[^:]+\.py:[1-9][0-9]*: (unused|unreachable|redundant|unsatisfiable) .+`)
+var templateVultureLine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[^:]+\.py:[1-9][0-9]*: (unused|unreachable|redundant|unsatisfiable) .+`)
+})
 
 // Every line vulture prints is a finding. Its own errors take another form.
 func templateVultureFindings(data []byte) ([]string, error) {
 	findings := templateTextFindings(data)
 	for _, finding := range findings {
-		if !templateVultureLine.MatchString(finding) {
+		if !templateVultureLine().MatchString(finding) {
 			return nil, errTemplateReport
 		}
 	}

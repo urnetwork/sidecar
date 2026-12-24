@@ -28,7 +28,7 @@ func (self *evsStartReadTestGkm) EnsureWritable(ctx context.Context, repoId Id) 
 // that ends so counts against a change, however many there are, and once the log is read each lands once and in the order
 // made.
 func TestEvsQueueTakesChangesBeforeARestartReadsItsLog(t *testing.T) {
-	for _, test := range []struct{ holderAway, kept bool }{{true, true}, {true, false}, {false, true}, {false, false}} {
+	for _, test := range []struct{ holderAway, kept bool }{{holderAway: true, kept: true}, {holderAway: true, kept: false}, {holderAway: false, kept: true}, {holderAway: false, kept: false}} {
 		world := newTestConfigClientWorld(t)
 		world.publish()
 		settings := DefaultConfigClientSettings()

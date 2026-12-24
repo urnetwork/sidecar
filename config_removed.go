@@ -35,10 +35,12 @@ type ConfigRemovedError struct {
 	Entry []byte
 }
 
+// The refusal's own words.
 func (self *ConfigRemovedError) Error() string {
 	return self.Refusal.Error()
 }
 
+// The refusal, for a caller that asks which one it is.
 func (self *ConfigRemovedError) Unwrap() error {
 	return self.Refusal
 }

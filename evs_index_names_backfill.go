@@ -7,8 +7,8 @@
 //	due      the oldest push past the partition that changed a name is BackfillAge old; or NamesVersionCount versions
 //	         passed that changed none, which a find has to look through all the same
 //	fold     the pushes' names, or all that stand where there is no partition or it is too far behind
-//	commit   right after the head it read (indexPush.exact), since the manifest's own version says that the partition holds
-//	         every push below it
+//	commit   right after the head it read (indexPush.exact), so the partition holds every push below its manifest's own
+//	         and no find has to read any of them again (indexView.namesThrough)
 package sidecar
 
 import (

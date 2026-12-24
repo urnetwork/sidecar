@@ -745,7 +745,7 @@ func TestHarnessGnuGrepSettingsBoundTheAlias(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if printer := newRgPrintGnuOutput(t.Context(), args, []string{"hit"}, program, false, gnu, nil); printer.fillByteCount != os.Getpagesize() {
+	if printer := newRgPrintGnuOutput(t.Context(), args, []string{"hit"}, program, false, gnu, nil, nil); printer.fillByteCount != os.Getpagesize() {
 		t.Errorf("one-byte fill rounds to %d, want the page size %d", printer.fillByteCount, os.Getpagesize())
 	}
 }

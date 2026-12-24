@@ -131,6 +131,22 @@ var iosExtensionLegSeams = []*closureSeam{
 		name:   "storage_join_recover.go",
 		reason: "init sets identity_recover.go's recoveryConfirmedStore (DESIGN 11.13.1): the legs recover no device, so there no recovery asks for a confirmed store",
 	},
+	{
+		name:   "directory_runs_config.go",
+		reason: "init sets directory_client.go's directoryRunsConfigOf (DESIGN-DETAILS 4.2.3): on the legs a directory client keeps no claims value of its member, and the forwarding role links no member harness config",
+	},
+	{
+		name:   "identity_bundle.go",
+		reason: "init sets repostBundleAdmission (START-3, DESIGN §5.6): the legs enroll no device from a bundle, so a generation's start there posts no kept admission again",
+	},
+	{
+		name:   "storage_current_switch.go",
+		reason: "init sets identity_revoke_self.go's sidecarLogHeldLocally (owner decision 816): the legs hold no store, so there the network's log is api's",
+	},
+	{
+		name:   "storage_restore_merge.go",
+		reason: "init sets identity_recover.go's recoveryImportedStore (owner decision 816): the legs hold no store, so there a recovery finds no imported one waiting",
+	},
 }
 
 // The list's header, which a rewrite writes above its sorted names.

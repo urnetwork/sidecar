@@ -99,6 +99,9 @@ type EvsReadArgs struct {
 	// History: the most versions the walk answers, one round each, for a caller that wants the newest alone; 0 for
 	// EvsSettings.HistoryVersionCount, which it never passes.
 	VersionCount int
+	// History: that the ref never wrote the path is kept in this device's cache, as a List of it keeps it
+	// (evs_list_offline.go), so while the store's holder is away a List of the path tells the caller so.
+	KeepAbsence bool
 	// ReadHead and ReadVersion: the most of the file the caller takes, 0 for any size. A version whose sealed size is
 	// past it is refused with ErrEvsReadTooLarge once its fields open, before a record of its chain is fetched or read,
 	// so a caller bounded to far less never has a 2 GiB file read (the evs_read tools; owner decision 815).

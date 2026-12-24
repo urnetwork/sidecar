@@ -1,3 +1,5 @@
+//go:build !js
+
 // The randomness beacon beside FakeTeeEvidence (DESIGN-COMPUTE §5.6): a drand-like chain of the fake's own, its key from
 // the seed, which AttestSettings pins in place of drand's, so a broker and a device under those settings verify its
 // rounds as they would drand's and no test asks a relay.

@@ -10,10 +10,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A daemon target whose indexer designations, store designations and networks a test sets.
@@ -424,6 +426,86 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 			strings.Contains(tty.written.String(), "Delete the 1 store(s) this device holds, 3 MiB of the network's data, for good?")
 		if named != c.named {
 			t.Errorf("%s: named %t: stdout %q, tty %q", c.name, named, stdout.String(), tty.written.String())
+		}
+	}
+}
+
+// A daemon target that also reviews its networks' sign-outs.
+type testReviewedStoreUrDaemonTarget struct {
+	testStoreUrDaemonTarget
+	review  *sidecar.SidecarLogoutReview
+	failure error
+	by      []string
+}
+
+func (self *testReviewedStoreUrDaemonTarget) reviewLogout(ctx context.Context, networkId sidecar.Id) (*sidecar.SidecarLogoutReview, map[sidecar.Id]string, error) {
+	return self.review, nil, self.failure
+}
+
+func (self *testReviewedStoreUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, pid int) error {
+	self.by = append(self.by, params.ReviewSha256)
+	return nil
+}
+
+// --purge names what each sign-out loses beside the stores before it asks, signs out by that review, and stops where the
+// review fails.
+func TestUrUninstallDaemonPurgeReviewsEachSignOut(t *testing.T) {
+	networkId, notes := sidecar.NewId(), sidecar.NewId()
+	review := &sidecar.SidecarLogoutReview{
+		OnlyCopies: []sidecar.SidecarLogoutRepo{{RepoId: notes, Kind: protocol.RepoKind_REPO_KIND_GENERAL}}, Queued: 2, ReviewSha256: "as shown",
+	}
+	for _, c := range []struct {
+		name    string
+		failure error
+		answer  string
+		by      []string
+		told    string
+	}{
+		{name: "a yes", answer: "y", by: []string{"as shown"}},
+		{name: "a no", answer: "n"},
+		{name: "a review that fails", failure: errors.New("the migrations cannot be read"), told: "the migrations cannot be read"},
+	} {
+		runner := &testUnitRunner{}
+		target := &testReviewedStoreUrDaemonTarget{
+			testStoreUrDaemonTarget: testStoreUrDaemonTarget{
+				testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
+				networks:                  []urNetworkStatus{{NetworkId: networkId, State: "running"}},
+			},
+			review: review, failure: c.failure,
+		}
+		migrations := &testUrMigrations{status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}}}
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			for _, method := range migrations.methods() {
+				if err := daemon.RegisterMethod(method); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		cli, tty, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.answer)
+		state := t.TempDir()
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		stdout, stderr := &strings.Builder{}, &strings.Builder{}
+		cli.stdout, cli.stderr = stdout, stderr
+		code := cli.main(t.Context(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		if (code == urExitOk) != (c.failure == nil) || !strings.Contains(stderr.String(), c.told) || !slices.Equal(target.by, c.by) {
+			t.Errorf("%s: exit %d, signed out by %q: %s", c.name, code, target.by, stderr.String())
+		}
+		if c.failure != nil {
+			if tty.written.Len() != 0 {
+				t.Errorf("%s: asked %q", c.name, tty.written.String())
+			}
+			continue
+		}
+		for _, told := range []string{notes.String() + ", general", "ur storage migrate --network=" + networkId.String(), "2 change(s) written here"} {
+			if !strings.Contains(stdout.String(), told) {
+				t.Errorf("%s: %q is not told: %q", c.name, told, stdout.String())
+			}
 		}
 	}
 }

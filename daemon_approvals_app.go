@@ -75,6 +75,8 @@ type DaemonApprovalsAppItem struct {
 // approvals.app.requests' reply.
 type DaemonApprovalsAppReply struct {
 	Items []*DaemonApprovalsAppItem `json:"items"`
+	// The requests could not be read now, so Items is empty and tells nothing: more may wait.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // approvals.app.request's params.
@@ -130,11 +132,17 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				items, err := approver.ForHost(ApprovalHostAppRemote).Pending(ctx)
-				if err != nil {
-					return nil, err
-				}
 				reply := &DaemonApprovalsAppReply{Items: []*DaemonApprovalsAppItem{}}
+				items, err := approver.ForHost(ApprovalHostAppRemote).Pending(ctx)
+				if errors.Is(err, ErrRecordNotReader) {
+					// a device that does not read the record has no requests in it
+					return reply, nil
+				}
+				if err != nil {
+					// said apart from a daemon with no record, which the app takes to hold none
+					reply.Unread = true
+					return reply, nil
+				}
 				withSources := daemonApprovalsAppSources(ctx, call, items)
 				for _, item := range items {
 					replyItem := &DaemonApprovalsAppItem{

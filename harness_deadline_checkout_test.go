@@ -103,7 +103,7 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 		t.Fatalf("refused original tests that pass %+v", checks)
 	}
 	copied := container.original
-	if !harnessCheckoutTemporary.MatchString(copied) || agent.enclaveDir != harnessAttemptSource || !strings.HasSuffix(container.commands[len(container.commands)-2], "rm -rf -- "+copied) {
+	if !harnessCheckoutTemporary().MatchString(copied) || agent.enclaveDir != harnessAttemptSource || !strings.HasSuffix(container.commands[len(container.commands)-2], "rm -rf -- "+copied) {
 		t.Fatalf("the original tests' copy was not removed: %q", copied)
 	}
 	container.originalFails = true
@@ -222,5 +222,38 @@ func TestHarnessDeadlineCheckoutRejectsAuthority(t *testing.T) {
 	agent.enclaveDir = harnessAttemptSource
 	if _, err := agent.checkoutCommand(t.Context(), "g write-tree"); err == nil {
 		t.Fatal("local shell was reachable")
+	}
+}
+
+// An enclave run whose question the person answers after its time was up is held to the tree it started with, on a new
+// clock: its first pass can pass, and a test it changed before it asked is run as it stood.
+func TestHarnessDeadlineCheckoutAnsweredLate(t *testing.T) {
+	container := &testDeadlineCheckout{tree: strings.Repeat("c", 40)}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+		harnessToolBash:   harnessToolSpecs[harnessToolBash],
+	}, &HarnessArgs{Container: container})
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.enclaveDir = harnessAttemptSource
+	agent.spec.Test = "make test"
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	agent.startAmplifier()
+	if err := agent.freezeCheckout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pinned := *agent.delivery.checkout
+	agent.delivery.checkout.verified = strings.Repeat("c", 40)
+	world.clock.Advance(48 * time.Hour)
+	answer := &harnessInput{requested: world.clock.Now(), wake: true, person: true}
+	agent.startDeadline(answer)
+	if c := agent.delivery.checkout; c == nil || *c != pinned || agent.deadlineSnapshot(world.clock.Now()).Phase == "stop" {
+		t.Fatalf("the answered run is held to %+v, want %+v", c, pinned)
+	}
+	if checks := agent.deliveryChecks(t.Context(), ""); checks.status != "passed" {
+		t.Fatalf("the answered run's work came to %+v", checks)
+	}
+	container.changedTest, container.originalFails = true, true
+	if checks := agent.deliveryChecks(t.Context(), ""); checks.status != "failed" || !strings.Contains(checks.detail, "The original tests fail") {
+		t.Fatalf("the answered run's changed test came to %+v", checks)
 	}
 }

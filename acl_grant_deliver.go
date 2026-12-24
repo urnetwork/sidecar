@@ -9,7 +9,14 @@
 //	          requester's grant, it files the GrantActivate itself, under the grant_id the approval fixes, embedding the
 //	          approvals its log holds on the request. No verifier asks who signs a GrantActivate but for a Harness grant
 //	          (AclState.CheckGrantActivate): its authority is the approvals it embeds, so the approver's device gives
-//	          nothing the requester could not have filed. Under a rule asking k approvers the last one's device files it
+//	          nothing the requester could not have filed. Under a rule asking k approvers the last one's device files it.
+//	          So it is for an admin's approval of a member's device's grant, filed in the team record, which that device
+//	          does not read
+//	again     grantActivationWatch: two approvers who answer at once each see their own approval alone, and a device can
+//	          stop between its filing and its activation. Any device that signed one of a whole set's approvals so files
+//	          the activation once the log has shown the set for a poll interval and still holds no such grant. While it
+//	          holds none, as after a refusal by a state that moves on, the device files it again after
+//	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires
 //	take      ApprovalInbox.pollActivation: the requester's poll, answered undeliverable by the record, reads those
 //	          approvals back out of the activation its verified log holds, and each is kept by the inbox's own intake,
 //	          verified as one from the vault is. The approval then spends as any other: the grant component finds its
@@ -27,6 +34,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -37,31 +47,6 @@ import (
 // The approver's device filed its approval, and the network refused the activation of the grant it gives.
 var ErrApprovalNotActivated = errors.New("the approval is filed and its grant was not activated")
 
-// The approvals a log this device reads holds on one request, which an activation for a requester that reads no such
-// log embeds. Optional beside ApproverLog: with a log that lacks it, an activation embeds the device's own alone.
-type approverApprovals interface {
-	// Each decision approving approvalId in logId, its Signed as stored, in the log's order.
-	approvals(logId Id, approvalId Id) [][]byte
-}
-
-var _ approverApprovals = (*RecordApprovals)(nil)
-
-// See approverApprovals, over the entries this device's reader holds.
-func (self *RecordApprovals) approvals(logId Id, approvalId Id) [][]byte {
-	approvals := [][]byte{}
-	for _, entry := range self.reader.Entries(logId) {
-		answered, ok := recordAnswerApprovalId(entry)
-		if !ok || answered != approvalId || entry.Kind() == RecordKindApprovalCancel {
-			continue
-		}
-		decision, err := ParseStoredApprovalDecision(entry.Body)
-		if err == nil && protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
-			approvals = append(approvals, bytes.Clone(entry.Body))
-		}
-	}
-	return approvals
-}
-
 // Whether requester reads no vault its approver files a decision in: a tagged sidecar, or an ephemeral one its member
 // has not consented to (§16.8).
 func approvalDepositOnly(authority SidecarAuthority, requesterId Id, requester *AclSidecar) bool {
@@ -71,30 +56,41 @@ func approvalDepositOnly(authority SidecarAuthority, requesterId Id, requester *
 	return 0 < len(requester.TagIds) || (requester.Ephemeral && !authority.Consented(requesterId, requester.MemberId))
 }
 
-// Activates the grant request asks for, its approval by this device filed as storedSigned in logId, where its requester
-// reads no vault (the file header's activate row). Nil for every other request, and where the rule asks more approvers
-// than have approved. An activation whose post did not land is kept and posted again with the same bytes, so it is no
-// error here; one the network refused is ErrApprovalNotActivated.
-func (self *ApprovalApprover) activateGrant(ctx context.Context, authority SidecarAuthority, logId Id, request *StoredApprovalRequest, storedSigned []byte) error {
+// The grant that request, in logId, asks for and its approvers' devices activate: its requester finds no decision filed
+// there, since it reads no vault or the log is the team record and it reads that no more than any member's device does.
+// Nil for a requester that reads logId and spends its approvals itself, an action that asks no grant, and a grant only
+// its requester may activate.
+func (self *ApprovalApprover) activatedAsk(authority SidecarAuthority, logId Id, request *StoredApprovalRequest) *AclGrantAsk {
 	requesterId := recordIdOf(request.Request.GetRequesterSidecarId())
-	if !approvalDepositOnly(authority, requesterId, authority.Admission(requesterId)) || request.Action.Action.GetScope() {
+	log, ok := self.log.(approverApprovals)
+	if !approvalDepositOnly(authority, requesterId, authority.Admission(requesterId)) && (!ok || log.reads(logId, requesterId)) {
+		return nil
+	}
+	if request.Action.Action.GetScope() {
 		return nil
 	}
 	ask, err := ParseAclGrantAction(request.Action.Action)
 	if err != nil || ask.Subject != requesterId || ask.harnessRequest() {
-		// an action that asks no grant, or one only its requester may activate
 		return nil
 	}
-	approvals := [][]byte{storedSigned}
-	if log, ok := self.log.(approverApprovals); ok {
-		for _, approval := range log.approvals(logId, request.ApprovalId()) {
-			if !bytes.Equal(approval, storedSigned) {
-				approvals = append(approvals, approval)
-			}
+	return ask
+}
+
+// Activates the grant that request, in logId, asks for with the approvals its log holds, each its Signed as stored,
+// where its requester does not read them (activatedAsk). Nil for every other request, and while the rule that governs
+// it still asks for another approver, whose device activates it then. An activation whose post did not land is kept and
+// posted again with the same bytes, so it is no error here; one the network refused is ErrApprovalNotActivated.
+func (self *ApprovalApprover) activateGrant(ctx context.Context, authority SidecarAuthority, logId Id, request *StoredApprovalRequest, approvals [][]byte) error {
+	if self.activatedAsk(authority, logId, request) == nil {
+		return nil
+	}
+	if state := self.countingState(); state != nil {
+		if tally := approvalTallyOf(state, request, approvals, self.sidecar.clock.Now()); tally != nil && tally.whole() {
+			approvals = tally.counted
+		} else if tally != nil && tally.asksMany() {
+			return nil
 		}
-	}
-	if len(approvals) < self.grantApprovers(ask) {
-		return nil
+		// else the network says why one approval does not give the grant, to the person who gave it
 	}
 	grantId := AclGrantId(request.ApprovalId(), request.Action.PayloadSha256())
 	activate := &protocol.GrantActivate{GrantId: grantId[:], CanonicalAction: bytes.Clone(request.Action.Bytes)}
@@ -118,22 +114,253 @@ func (self *ApprovalApprover) activateGrant(ctx context.Context, authority Sidec
 	return nil
 }
 
-// How many approvers the requests rule that takes ask counts, by the state this device's engine holds; 1 where it holds
-// none or no rule takes it, which leaves the count to the network's own check.
-func (self *ApprovalApprover) grantApprovers(ask *AclGrantAsk) int {
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil {
-		return 1
+// Files again what an approver's device left (the file header's again row). One per record; safe for concurrent use.
+type grantActivationWatch struct {
+	sidecar  *Sidecar
+	reader   *RecordReader
+	approver func() (*ApprovalApprover, error)
+	retry    sidecarRetryLoop
+
+	stateLock sync.Mutex
+	// how far each log was read
+	logIdRead map[Id]int
+	// the approvals that ask a grant, and those that this device signed one of
+	asksGrant map[Id]bool
+	signed    map[Id]bool
+	// the rounds an activation has waited, and how this device last filed it
+	waited map[Id]int
+	filed  map[Id]*grantActivationFiling
+	// ends the wait for the next time one is filed again, nil while none waits
+	stopWake func() bool
+}
+
+// One activation as this device last filed it, or left it to its pending statement.
+type grantActivationFiling struct {
+	// how many approvals it held: one more has it filed at once
+	approvalCount int
+	// when it is filed again where the log holds no such grant by then, and how long after this filing that is
+	againAt time.Time
+	wait    time.Duration
+}
+
+// A watch over what reader reads, which files through approver.
+func newGrantActivationWatch(sidecar *Sidecar, reader *RecordReader, approver func() (*ApprovalApprover, error)) *grantActivationWatch {
+	return &grantActivationWatch{
+		sidecar: sidecar, reader: reader, approver: approver, logIdRead: map[Id]int{}, asksGrant: map[Id]bool{}, signed: map[Id]bool{},
+		waited: map[Id]int{}, filed: map[Id]*grantActivationFiling{},
 	}
-	engine, _ := follower.StandingPolicy()
-	if engine == nil || engine.State() == nil {
-		return 1
+}
+
+// Watches this record's logs for the activations sidecar's approvals leave, from now for the record's life; a second
+// call changes nothing.
+func (self *SidecarRecord) watchGrantActivations(sidecar *Sidecar) {
+	watch := func() *grantActivationWatch {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.activating != nil {
+			return nil
+		}
+		watch := newGrantActivationWatch(sidecar, self.reader, sidecar.ApprovalApprover)
+		self.activating = watch
+		return watch
+	}()
+	if watch != nil {
+		self.reader.addSyncHook(func(ctx context.Context, logId Id) { watch.read(logId) })
 	}
-	match, err := MatchAclRequest(engine.State(), ask, self.sidecar.clock.Now())
+}
+
+// Reads what a sync brought of one log, and has the rounds run where that may leave an activation (gained).
+func (self *grantActivationWatch) read(logId Id) {
+	identity := self.sidecar.currentIdentity()
+	if identity != nil && self.gained(logId, identity.SidecarId) {
+		self.start()
+	}
+}
+
+// Has the rounds run, the first a poll interval from now.
+func (self *grantActivationWatch) start() {
+	self.retry.start(self.sidecar, self.sidecar.settings.Mcp.ApprovalPollInterval, self.round)
+}
+
+// Has the rounds run again once the clock reaches at, in place of the time set before; a zero at sets none.
+func (self *grantActivationWatch) wakeAt(at time.Time) {
+	var stopWake func() bool
+	if !at.IsZero() {
+		stopWake = ClockAfterFuncAt(self.sidecar.clock, at, self.start)
+	}
+	stopBefore := func() func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		stopBefore := self.stopWake
+		self.stopWake = stopWake
+		return stopBefore
+	}()
+	if stopBefore != nil {
+		stopBefore()
+	}
+}
+
+// Whether the entries read of a log since the last call hold an approval, or the request, of a grant that sidecarId's
+// device approved: its own approval, or one beside it.
+func (self *grantActivationWatch) gained(logId Id, sidecarId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entries, read := self.reader.EntriesOfKinds(logId, self.logIdRead[logId], RecordKindApproval, RecordKindApprovalDecision)
+	self.logIdRead[logId] = read
+	touched := map[Id]bool{}
+	for _, entry := range entries {
+		if entry.Body == nil {
+			continue
+		}
+		if entry.Kind() == RecordKindApproval {
+			if request, err := ParseStoredApprovalRequest(entry.Body); err == nil && len(request.Action.Action.GetRuleId()) != 0 {
+				self.asksGrant[request.ApprovalId()] = true
+				touched[request.ApprovalId()] = true
+			}
+			continue
+		}
+		decision, err := ParseStoredApprovalDecision(entry.Body)
+		if err != nil {
+			continue
+		}
+		approvalId := recordIdOf(decision.Decision.GetApprovalId())
+		touched[approvalId] = true
+		if bytes.Equal(decision.Signed.GetSignerId(), sidecarId.Bytes()) {
+			self.signed[approvalId] = true
+		}
+	}
+	for approvalId := range touched {
+		if self.asksGrant[approvalId] && self.signed[approvalId] {
+			return true
+		}
+	}
+	return false
+}
+
+// One round: files each activation that is still owed, the approvers' devices taking turns, a round each, so that the
+// network is not asked twice. Whether one is left for another round. The rounds run again by themselves when one filed
+// is to be filed again (wakeAt).
+func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
+	approver, err := self.approver()
 	if err != nil {
-		return 1
+		return false, nil
 	}
-	return max(1, int(match.Rule.GetApprovers()))
+	authority, identity, _, err := approver.standing()
+	if errors.Is(err, ErrSidecarActNoAuthority) {
+		// a start that has not verified the authorization log yet
+		return true, nil
+	}
+	log, ok := approver.log.(approverApprovals)
+	if err != nil || !ok {
+		return false, nil
+	}
+	approved, err := log.approved()
+	if err != nil {
+		return false, nil
+	}
+	state := approver.countingState()
+	left := false
+	wakeAt := time.Time{}
+	for _, waiting := range approved {
+		if waiting.Request == nil || approver.activatedAsk(authority, waiting.LogId, waiting.Request) == nil {
+			continue
+		}
+		if state == nil {
+			// nothing says yet whether the grant stands
+			left = true
+			continue
+		}
+		approvalId := waiting.Request.ApprovalId()
+		tally := approvalTallyOf(state, waiting.Request, waiting.Approvals, self.sidecar.clock.Now())
+		if tally == nil || !tally.whole() || !slices.Contains(tally.signerIds, identity.SidecarId) {
+			continue
+		}
+		grantId := AclGrantId(approvalId, waiting.Request.Action.PayloadSha256())
+		if grants, ok := state.(approvalGrants); ok && grants.holdsGrant(grantId[:]) {
+			continue
+		}
+		pending, err := self.sidecar.activationPending(grantId[:])
+		if err != nil {
+			continue
+		}
+		turn := 0
+		for _, signerId := range tally.signerIds {
+			if signerId.Cmp(identity.SidecarId) < 0 {
+				turn += 1
+			}
+		}
+		due, againAt := self.due(approvalId, len(tally.counted), turn)
+		if againAt.IsZero() {
+			left = true
+			continue
+		}
+		if wakeAt.IsZero() || againAt.Before(wakeAt) {
+			wakeAt = againAt
+		}
+		if !due || pending {
+			// one signed already goes again by itself, and is looked after here in case the network refuses it then
+			continue
+		}
+		if err := approver.activateGrant(ctx, authority, waiting.LogId, waiting.Request, tally.counted); err != nil {
+			self.sidecar.log.Warningf("[approval]the grant of approval %s: %s", approvalId, err)
+		}
+	}
+	self.wakeAt(wakeAt)
+	return left, nil
+}
+
+// Whether this device files an activation of approvalCount approvals now, which it notes, and when it files it again: at
+// first, with one approval more, and once the wait since the last filing is over. A zero time while the devices of the
+// turn approvers before this one have their rounds.
+func (self *grantActivationWatch) due(approvalId Id, approvalCount int, turn int) (bool, time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.sidecar.clock.Now()
+	settings := self.sidecar.settings.Mcp
+	wait := settings.ApprovalActivateRetryWait
+	if filing := self.filed[approvalId]; filing != nil && filing.approvalCount == approvalCount {
+		if now.Before(filing.againAt) {
+			return false, filing.againAt
+		}
+		wait = min(2*filing.wait, settings.ApprovalActivateRetryLimit)
+	}
+	if self.waited[approvalId] < turn {
+		self.waited[approvalId] += 1
+		return false, time.Time{}
+	}
+	self.filed[approvalId] = &grantActivationFiling{approvalCount: approvalCount, againAt: now.Add(wait), wait: wait}
+	return true, now.Add(wait)
+}
+
+// What a SpendState may also answer: whether the authorization log holds a grant.
+type approvalGrants interface {
+	holdsGrant(grantId []byte) bool
+}
+
+var _ approvalGrants = (*ConfigSpendState)(nil)
+
+// Whether P holds a grant_id: an active rule, or a spent id, as AclEngine.holdsGrant reads its installed state.
+func (self *ConfigSpendState) holdsGrant(grantId []byte) bool {
+	return self.acl.spentGrant(grantId) != nil || self.acl.grantRule(grantId) != nil
+}
+
+// Whether a GrantActivate of grantId is signed here and has not landed yet.
+func (self *Sidecar) activationPending(grantId []byte) (bool, error) {
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return false, err
+	}
+	for _, pending := range pendings {
+		signed := &bridge.Signed{}
+		if proto.Unmarshal(pending.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_GRANT_ACTIVATE {
+			continue
+		}
+		activate := &protocol.GrantActivate{}
+		if proto.Unmarshal(signed.GetBody(), activate) == nil && bytes.Equal(activate.GetGrantId(), grantId) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // The approvals a requester that reads no vault takes from its network's log (the file header's take row). Safe for

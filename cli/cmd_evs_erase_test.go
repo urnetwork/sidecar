@@ -159,3 +159,53 @@ func TestEvsErasuresNamesWhoMayHoldACopy(t *testing.T) {
 		t.Fatalf("--json: %s: %v", stdout.String(), err)
 	}
 }
+
+// An erasure and a repo's name whose work takes longer than a call may take still end well: the daemon's methods have no
+// request bound and stop once their caller leaves, so only ur's connection is under CallTimeout.
+func TestEvsEraseAndNameOutlastTheCallTimeout(t *testing.T) {
+	const callTimeout = 2 * time.Second
+	for _, method := range append(urEvsEraseMethods(&testUrEvsEraseTarget{}), urEvsNameMethods(&testUrEvsNameTarget{})...) {
+		if want := method.Name == urMethodEvsErase || method.Name == urMethodEvsName; method.Long != want {
+			t.Errorf("%s is long: %t", method.Name, method.Long)
+		}
+	}
+	// it starts after the caller's own timeout did, so the answer comes when that has passed
+	slow := func(answer any) func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+		return func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			work, cancel := context.WithTimeout(ctx, callTimeout+callTimeout/2)
+			defer cancel()
+			<-work.Done()
+			return answer, ctx.Err()
+		}
+	}
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: urMethodEvsErasePreview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return &urEvsErasePreviewReply{PreviewId: sidecar.NewId().String(), Path: "plan.md", Route: string(sidecar.EvsFileEraseHistory), VersionCount: 1}, nil
+			}},
+			{Name: urMethodEvsErase, Confirm: true, Long: true, Handler: slow(&urEvsErasure{ErasureId: sidecar.NewId().String(), State: sidecar.SidecarErasureDone})},
+			{Name: urMethodEvsName, Confirm: true, Long: true, Handler: slow(struct{}{})},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	repoId := sidecar.NewId().String()
+	for _, row := range []struct {
+		args    []string
+		answers []string
+		said    string
+	}{
+		{[]string{"ur", "evs", "erase", repoId, "plan.md"}, []string{"plan.md", sidecar.EvsFileEraseConfirmWord}, "plan.md is erased"},
+		{[]string{"ur", "evs", "name", repoId, "notes"}, []string{"y"}, `is "notes" now`},
+	} {
+		cli, stdout, stderr := newTestUrCli(started.socketPath)
+		cli.settings.CallTimeout = callTimeout
+		tty := &testTty{lines: row.answers}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), row.args); code != urExitOk || !strings.Contains(stdout.String(), row.said) {
+			t.Errorf("%q: %d, %q, %q", row.args, code, stdout.String(), stderr.String())
+		}
+	}
+}

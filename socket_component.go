@@ -521,6 +521,14 @@ func (self *SocketComponent) currentKeyRing() *SocketKeyRing {
 	return self.registrar.state.ring
 }
 
+// The newest K_sock ring the registrar was ever given: currentKeyRing's, or the one before while it holds none, as while
+// the newest config's detail is read. It names what is open already and nothing new.
+func (self *SocketComponent) standingKeyRing() *SocketKeyRing {
+	self.registrar.stateLock.Lock()
+	defer self.registrar.stateLock.Unlock()
+	return self.registrar.state.standingRing
+}
+
 // The registrar a listener registers through.
 func (self *SocketComponent) socketRegistrar() *socketRegistrar {
 	return self.registrar

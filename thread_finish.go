@@ -149,7 +149,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			continue
 		}
 		if v.Forked {
-			return ErrThreadReviewChanged
+			settled, err := d.store.settle(ctx, v)
+			if err != nil {
+				return err
+			}
+			if v, t = settled, settled.Thread; !threadFinishable(t) {
+				return ErrThreadReviewChanged
+			}
 		}
 		if v.Pending {
 			landed, err := d.store.land(ctx, t.Id, v.EntryId)

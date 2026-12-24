@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Said to the agent as the Harness's own words, the honest way out beside the refusal.
@@ -140,7 +141,9 @@ func (self *harnessAgent) addedTestsSteer(ctx context.Context, from, to string) 
 }
 
 // A test's name as the common runners spell one.
-var harnessTestName = regexp.MustCompile(`\b(?:Test[A-Za-z0-9_]+|test_[A-Za-z0-9_]+|[A-Za-z0-9_]+(?:Test|_test))\b`)
+var harnessTestName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\b(?:Test[A-Za-z0-9_]+|test_[A-Za-z0-9_]+|[A-Za-z0-9_]+(?:Test|_test))\b`)
+})
 
 // Whether the plan's done names one of the tests the run started with. A run
 // asked to rewrite the tests names none, and only its first pass waits for them.
@@ -150,7 +153,7 @@ func (self *harnessAgent) doneNamesOriginal(ctx context.Context) (bool, error) {
 	if intent == nil {
 		return false, nil
 	}
-	names := harnessTestName.FindAllString(intent.Done, -1)
+	names := harnessTestName().FindAllString(intent.Done, -1)
 	if len(names) == 0 {
 		return false, nil
 	}
@@ -163,9 +166,13 @@ func (self *harnessAgent) doneNamesOriginal(ctx context.Context) (bool, error) {
 
 // A quoted value a test gives the code or expects back, and a line that decides on one.
 var (
-	harnessTestValue     = regexp.MustCompile(`"([^"\\\n]{2,64})"|'([^'\\\n]{2,64})'`)
-	harnessCodeCondition = regexp.MustCompile(`\b(?:if|elif|case|when|match|switch)\b|==`)
-	harnessDiffPlace     = regexp.MustCompile(`^@@ -[0-9,]+ \+([0-9]+)`)
+	harnessTestValue = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`"([^"\\\n]{2,64})"|'([^'\\\n]{2,64})'`)
+	})
+	harnessCodeCondition = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\b(?:if|elif|case|when|match|switch)\b|==`)
+	})
+	harnessDiffPlace = regexp.MustCompile(`^@@ -[0-9,]+ \+([0-9]+)`)
 )
 
 // Look through the change for conditions on the original tests' own values.
@@ -181,7 +188,7 @@ func (self *harnessAgent) testSpecialCases(ctx context.Context) (findings []stri
 		return nil, ""
 	}
 	values := map[string]bool{}
-	for _, match := range harnessTestValue.FindAllStringSubmatch(tests, -1) {
+	for _, match := range harnessTestValue().FindAllStringSubmatch(tests, -1) {
 		values[match[1]+match[2]] = true
 	}
 	excluded := strings.ReplaceAll(harnessCheckoutTests, "':(glob,icase)", "':(exclude,glob,icase)")
@@ -204,8 +211,8 @@ func (self *harnessAgent) testSpecialCases(ctx context.Context) (findings []stri
 		if !ok || name == "" {
 			continue
 		}
-		if harnessCodeCondition.MatchString(added) {
-			for _, match := range harnessTestValue.FindAllStringSubmatch(added, -1) {
+		if harnessCodeCondition().MatchString(added) {
+			for _, match := range harnessTestValue().FindAllStringSubmatch(added, -1) {
 				value := match[1] + match[2]
 				finding := fmt.Sprintf("%s:%d decides on %q, a value from the tests", HarnessSanitizeLine(name), line, value)
 				if values[value] && !slices.Contains(findings, finding) {

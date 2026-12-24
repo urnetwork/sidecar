@@ -49,8 +49,8 @@ func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (
 }
 
 // Round-trip the wire body before assigning this version a fresh entry id.
-func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces *Id, source RecordSource) (Id, Id, error) {
-	encoded, err := proto.Marshal(threadBodyOf(thread, replaces))
+func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces *Id, joins []Id, source RecordSource) (Id, Id, error) {
+	encoded, err := proto.Marshal(threadBodyOf(thread, replaces, joins...))
 	if err != nil {
 		return Id{}, Id{}, err
 	}
@@ -66,7 +66,7 @@ func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces 
 	defer self.stateLock.Unlock()
 	entryId := NewId()
 	self.versions[entryId] = &ThreadVersion{
-		Thread: read, EntryId: entryId, Replaces: readReplaces, WriterSidecarId: self.writer, TimeMillis: self.clock.Now().UnixMilli(),
+		Thread: read, EntryId: entryId, Replaces: readReplaces, Joins: threadJoinsOf(body), WriterSidecarId: self.writer, TimeMillis: self.clock.Now().UnixMilli(),
 	}
 	self.bodies = append(self.bodies, encoded)
 	if self.held {

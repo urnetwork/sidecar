@@ -226,8 +226,10 @@ type storageRemoteStore struct {
 	stopCleanup func()
 	// the holder's config device name, "" where the device has not read it
 	name string
-	// the holder answered a dial, and none failed since
+	// the holder answered a dial, and none that began since failed
 	answered bool
+	// how many dials it answered, by which a dial that fails knows whether one was answered since it began
+	answers uint64
 	// the first failed dial since the holder's last answer; zero while it answers and before any dial
 	offlineSince time.Time
 	// the link's hints stream as KeepHints last answered it, nil before any
@@ -303,12 +305,13 @@ func newStorageRemoteStore(sidecar *Sidecar, holder *StorageHolder, name string,
 	// answer or its failure; a dial its caller cancelled says nothing of the holder
 	link, err := NewStorageHolderLink(&StorageHolderLinkArgs{
 		Dial: func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+			answers := self.answerCount()
 			conn, err := holderDial(ctx, kind)
 			switch {
 			case err == nil:
 				self.noteAnswered()
 			case ctx.Err() == nil:
-				self.noteFailed(err)
+				self.noteFailedSince(answers, err)
 			}
 			return conn, err
 		},
@@ -383,6 +386,7 @@ func (self *storageRemoteStore) isClosed() bool {
 // One stream of kind to the holder through the link: any failure but the caller's own cancellation answers
 // *EvsHolderOfflineError (the file header's offline row), the link's own at once while it is offline among them.
 func (self *storageRemoteStore) dial(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+	answers := self.answerCount()
 	conn, err := self.link.Dial(ctx, kind)
 	if err == nil {
 		return conn, nil
@@ -390,7 +394,7 @@ func (self *storageRemoteStore) dial(ctx context.Context, kind protocol.StoreOpe
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
-	return nil, self.noteFailed(err)
+	return nil, self.noteFailedSince(answers, err)
 }
 
 // The holder answered a dial: it is reachable, and nothing is held against it. Where it had not answered, the hints
@@ -401,6 +405,7 @@ func (self *storageRemoteStore) noteAnswered() {
 		defer self.stateLock.Unlock()
 		changed, failed := !self.answered, !self.offlineSince.IsZero()
 		self.answered = true
+		self.answers += 1
 		self.offlineSince = time.Time{}
 		return changed, failed, self.hints
 	}()
@@ -419,14 +424,30 @@ func (self *storageRemoteStore) noteAnswered() {
 	self.askReport()
 }
 
-// A dial failed with err: the holder is unreachable since the first such failure, and the answer is the error every
-// client hands its caller.
+// How many dials the holder answered.
+func (self *storageRemoteStore) answerCount() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.answers
+}
+
+// A dial that began just now failed with err (noteFailedSince).
 func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
+	return self.noteFailedSince(self.answerCount(), err)
+}
+
+// A dial that began after answers answers failed with err: the holder is unreachable since the first such failure, and
+// the answer is the error every client hands its caller. Where the holder answered another dial since, the failure is
+// the caller's alone and says nothing of the holder now.
+func (self *storageRemoteStore) noteFailedSince(answers uint64, err error) *EvsHolderOfflineError {
 	now := self.clock.Now()
 	name := self.holderName()
 	offline, changed := func() (*EvsHolderOfflineError, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.answers != answers {
+			return &EvsHolderOfflineError{HolderId: self.holder.SidecarId, Holder: name, Since: now, Err: err}, false
+		}
 		changed := self.answered || self.offlineSince.IsZero()
 		if self.offlineSince.IsZero() {
 			self.offlineSince = now
@@ -544,11 +565,12 @@ func (self *storageRemoteStore) silentFor() *time.Duration {
 // stood online and the holder does not read reachable, after a dial that failed for another reason than its absence
 // or before any dial, one stream's open, closed at once, says whether the holder answers now.
 func (self *storageRemoteStore) retry(ctx context.Context) error {
+	answers := self.answerCount()
 	if err := self.link.Retry(ctx); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		return self.noteFailed(err)
+		return self.noteFailedSince(answers, err)
 	}
 	if self.reachable() {
 		self.askReport()

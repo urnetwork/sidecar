@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // SmtpSender.Send (SMTP-M9-08) on testSenderWorld: a two-domain send whose domains come out apart, one sent and one
 // too_large; each outcome kind reaching SmtpDomainOutcome, or/ and a mail_send event; a replay after a crash between

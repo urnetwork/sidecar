@@ -252,8 +252,8 @@ func (self *indexView) readNames(ctx context.Context, refKey []byte) ([]*indexLa
 // content are distinct files and never inherit one another's links.
 //
 // since, nil for none, is what pushes without the partition changed after it was written, which this push folds in: the
-// partition's own version then says that every push up to it is in. Where that is more than one reading takes, the
-// partition stays as it is, and a find reads this push's names from the push.
+// partition then holds every push up to the version this one is planned on (namesThrough). Where that is more than one
+// reading takes, the partition stays as it is, and a find reads this push's names from the push.
 func (self *indexView) writeNames(ctx context.Context, plan *EvsWritePlan, changes []*indexWriterChange, since func(after uint64) (*evsNamesSince, error), refKey []byte, writerId Id, signedTimeMs int64, normalizer *indexNormalizer, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
 	layout, files, err := self.readNames(ctx, refKey)
 	if err != nil {
@@ -341,12 +341,19 @@ func (self *indexView) writeNames(ctx context.Context, plan *EvsWritePlan, chang
 	return self.layoutNames(layout, changed, appended, padKey)
 }
 
-// The ref version a file-mode ref's partition holds every name through: its manifest's own push, 0 for none.
+// The ref version a file-mode ref's partition holds every name through, 0 for none: its manifest's own push, where that
+// committed right after the version it was planned on. evs takes a push that shares no path with those that landed in
+// between, and one of them that wrote no names is not in the partition, so there it holds every name through the base
+// alone, and whoever reads on from there meets its own push's names again.
 func (self *indexView) namesThrough() uint64 {
-	if manifest := self.writeRoot().namesManifestFile; manifest != nil {
-		return manifest.commitVersion
+	manifest := self.writeRoot().namesManifestFile
+	switch {
+	case manifest == nil:
+		return 0
+	case manifest.baseVersion+1 < manifest.commitVersion:
+		return manifest.baseVersion
 	}
-	return 0
+	return manifest.commitVersion
 }
 
 // The file writer and git companion use identical padded layout and

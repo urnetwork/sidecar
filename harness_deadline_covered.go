@@ -28,7 +28,9 @@ import (
 // the command can be written again with the runner's own flags beside them.
 var (
 	harnessGoTest     = regexp.MustCompile(`^go test((?: [A-Za-z0-9_./=-]+)*)$`)
-	harnessPythonTest = regexp.MustCompile(`^(?:python3? -m )?(unittest|pytest)((?: [A-Za-z0-9_./=-]+)*)$`)
+	harnessPythonTest = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:python3? -m )?(unittest|pytest)((?: [A-Za-z0-9_./=-]+)*)$`)
+	})
 )
 
 // Go's prints the module it names files under, then its profile. Python's prints what each line of the named files did, 1
@@ -199,7 +201,7 @@ func (self *harnessAgent) checkoutLinesRun(ctx context.Context, tree string, nam
 	goTest := harnessGoTest.FindStringSubmatch(test)
 	if goTest != nil {
 		command, read = fmt.Sprintf(harnessGoLines, goTest[1]), harnessGoLinesRun
-	} else if match := harnessPythonTest.FindStringSubmatch(test); match != nil {
+	} else if match := harnessPythonTest().FindStringSubmatch(test); match != nil {
 		command = fmt.Sprintf(harnessPythonLines, match[1], match[2], strings.Join(names, " "))
 	} else {
 		return nil, errHarnessCheckout

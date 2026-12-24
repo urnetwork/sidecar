@@ -3,7 +3,7 @@
 // A reply the list's server took and returned later (D-BW-8). The send's
 // own result says sent by then. The notice comes back as ordinary mail to
 // the mailbox's bounce address, so ingest reads it and corrects the
-// history. The block holds either way.
+// history as it files the notice. The block holds either way.
 //
 // Anyone can write a notice. One counts only when it names the reply's
 // Message-ID, whose 16 random bytes went to the list's server alone.
@@ -19,6 +19,9 @@ import (
 	"mime/multipart"
 	"net/textproto"
 	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The send named by a report that a delivery failed for good (RFC 3464,
@@ -79,11 +82,17 @@ func mailBlockSendId(messageId string) Id {
 	return sendId
 }
 
-// Marks the automatic reply a notice returns as failed, inside the reply's
-// own window. A concurrent change is this call's error, so the notice is
-// read again before it is filed.
-func (self *MailClient) mailBlockBounce(ctx context.Context, message BlobSource) error {
-	if message == nil {
+// Marks the automatic reply a notice returns as failed, where the notice was
+// received inside the reply's own window: in a downgrade's grace it waits
+// for weeks before it is filed. A concurrent change is this call's error,
+// so the notice is read again before it is filed.
+func (self *MailClient) mailBlockBounce(ctx context.Context, repo Id, deposit *protocol.MailDeposit, receiveTime time.Time, message BlobSource) error {
+	// a delivery notice uses the null reverse path
+	if message == nil || len(deposit.GetMailFrom()) != 0 {
+		return nil
+	}
+	mailboxId, err := self.mailboxId()
+	if err != nil || mailboxId != repo {
 		return nil
 	}
 	limit := min(message.Size(), int64(self.settings.Vault.blockSettings().NoticeMaxByteCount))
@@ -99,9 +108,8 @@ func (self *MailClient) mailBlockBounce(ctx context.Context, message BlobSource)
 	if err != nil {
 		return err
 	}
-	now := self.clock.Now()
 	for _, record := range book.decisions {
-		if record.Card.Unsubscribe != "mailto" || (record.State != "queued" && record.State != "sent") || !now.Before(record.deadline()) {
+		if record.Card.Unsubscribe != "mailto" || (record.State != "queued" && record.State != "sent") || !receiveTime.Before(record.deadline()) {
 			continue
 		}
 		sent, _, err := mailbox.ReadSendOutcomes(ctx, record.effectKey())

@@ -359,6 +359,7 @@ func (self *tlsReachReceipts) flush() {
 	self.write(self.drainAll())
 }
 
+// Takes every count held, due or not, for its receipt.
 func (self *tlsReachReceipts) drainAll() []*tlsReachDrained {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

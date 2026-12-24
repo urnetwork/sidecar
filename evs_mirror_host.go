@@ -13,10 +13,10 @@
 //	check     after the first whole sync, then every CheckInterval, everything held is read again and hashed
 //	failure   a sync or check that fails is tried again after RetryMinWait, doubling to RetryMaxWait; what was held stays
 //	leaving   a mirror whose repo leaves the plan is judged by its fate (EvsMirrorFate): paused, it stays as it is;
-//	          ended, its designation retired, it goes once evs answers a head above each it holds, or the same one, so
-//	          the last copy of what evs lost is never deleted; gone, the device reads the repo no longer or its restore
-//	          window passed, it goes at once (§5.9's delete row). A repo mounted here keeps its objects, which the mount
-//	          reads, and is judged again every SyncInterval, so they go once no mount stands
+//	          ended, its designation retired, it goes once evs answers each head it holds, or one whose history goes on
+//	          from it, so the last copy of what evs lost or replaced is never deleted; gone, the device reads the repo
+//	          no longer or its restore window passed, it goes at once (§5.9's delete row). A repo mounted here keeps its
+//	          objects, which the mount reads, and is judged again every SyncInterval, so they go once no mount stands
 //
 // The repos mirrored are kept in the evs component's sealed store under mirrored-repos, written before a repo's first
 // sync and after its files are gone, so a restart still knows a mirror whose designation ended while it was off.
@@ -630,8 +630,9 @@ func (self *EvsClient) repoMounted(repoId Id) (bool, error) {
 	return true, reader.Close()
 }
 
-// Whether evs answers each ref the mirror holds at a later version, or at the mirror's own with the same chain, so
-// nothing the mirror holds is lost with it. A head lost, put back or replaced by another history keeps the mirror.
+// Whether evs answers each ref the mirror holds at the mirror's own version with the same chain, or at a later one whose
+// history goes on from it, so nothing the mirror holds is lost with it. A head lost, put back or replaced by another
+// history, however far that one went, keeps the mirror.
 func (self *EvsMirror) superseded(ctx context.Context) (bool, error) {
 	heads, err := self.listHeads(ctx)
 	if err != nil {
@@ -646,10 +647,42 @@ func (self *EvsMirror) superseded(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return !slices.ContainsFunc(refs, func(ref *EvsMirrorRef) bool {
-		head := refIdHeads[ref.RefId]
-		return head.GetVersion() < ref.Version || head.GetVersion() == ref.Version && !bytes.Equal(head.GetChain(), ref.Chain[:])
-	}), nil
+	for _, ref := range refs {
+		if continued, err := self.continued(ctx, ref, refIdHeads[ref.RefId]); err != nil || !continued {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// Whether head, as evs lists it and nil for none, is the one ref holds or continues it: every statement evs has past
+// ref verified and chained from ref's chain to head's, as a sync takes them. A version evs does not serve, or a chain
+// that ends elsewhere, is no continuation; a read that failed is an error, and says neither.
+func (self *EvsMirror) continued(ctx context.Context, ref *EvsMirrorRef, head *protocol.EvsHeadSummary) (bool, error) {
+	version, chain := ref.Version, ref.Chain
+	if version < head.GetVersion() {
+		if err := self.askMovedBoundary(ctx, ref.RefId, head); err != nil {
+			return false, err
+		}
+	}
+	key := evsRefKey{repoId: self.repoId, refId: ref.RefId}
+	// as many statements a walk as its bound holds, whatever their size
+	windowCount := max(1, uint64(self.client.settings.CatchUpByteCount/int64(DefaultEvsFormatSettings().StatementMaxByteCount)))
+	for version < head.GetVersion() {
+		walked, gap, err := self.client.subscriber.walkLog(ctx, key, version, chain, min(head.GetVersion(), version+windowCount))
+		if errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsVersionRule) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if gap || len(walked) == 0 {
+			return false, nil
+		}
+		last := walked[len(walked)-1]
+		version, chain = last.Version, last.Chain
+	}
+	return version == head.GetVersion() && bytes.Equal(head.GetChain(), chain[:]), nil
 }
 
 // Takes the full mirror away, its refs first, so a kill part way leaves objects a later sync finds and never a ref

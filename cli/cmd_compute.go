@@ -229,6 +229,8 @@ func urComputeRefusalFix(code string) string {
 		return "the server failed: try again later"
 	case "plan_changed":
 		return "the plan's price, or the plan it replaces, changed since you confirmed: nothing was charged; run it again and read it"
+	case "card_declined":
+		return "the card your plan renews with was declined: nothing was charged and the plan stays as it was; check the card, then run it again"
 	case "sales_closed":
 		return "credits go on sale once something your network may use can spend them (Q-BAL-13)"
 	case "code_unknown":
@@ -364,10 +366,13 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 		}
 	}
 	switch {
-	case !balance.MayBuy:
+	case !balance.MayBuy && !balance.OwnerSignIn:
 		cli.printf("buy        not this person: %s\n", urComputeRefusalFix("may_not_buy"))
 	case !balance.SalesOpen:
 		cli.printf("buy        closed: %s\n", urComputeRefusalFix("sales_closed"))
+	case !balance.MayBuy:
+		// api cannot tell the device for its owner's, and takes the owner's own sign-in (D-CACL-9)
+		cli.printf("buy        open to this network's owner, who signs in for it: ur compute buy <usd>\n")
 	default:
 		cli.printf("buy        open to this person: ur compute buy <usd>\n")
 	}

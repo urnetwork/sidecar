@@ -235,7 +235,9 @@ var (
 // The parameters' patterns: an FMSPC, a chip id, a RIM id.
 var (
 	attestCollateralFmspcPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
-	attestCollateralHwidPattern  = regexp.MustCompile(`^[0-9a-f]{128}$`)
+	attestCollateralHwidPattern  = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-f]{128}$`)
+	})
 	attestCollateralRimIdPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
@@ -467,7 +469,7 @@ func attestAmdVcekParams(params map[string]string, settings *AttestSettings) err
 	if _, ok := attestAmdProducts[params[AttestCollateralParamProduct]]; !ok {
 		return errors.New("product is milan, genoa or turin")
 	}
-	if err := attestCollateralParamMatch(params, AttestCollateralParamHwid, attestCollateralHwidPattern); err != nil {
+	if err := attestCollateralParamMatch(params, AttestCollateralParamHwid, attestCollateralHwidPattern()); err != nil {
 		return err
 	}
 	for _, name := range names[2:] {

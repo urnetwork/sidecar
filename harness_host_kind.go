@@ -10,13 +10,18 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 var (
 	harnessCommandAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:,=+-]*$`)
-	harnessCommandProgram    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
-	harnessCommandTask       = regexp.MustCompile(`^[a-z][a-z0-9:_-]{0,31}$`)
+	harnessCommandProgram    = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
+	})
+	harnessCommandTask = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z][a-z0-9:_-]{0,31}$`)
+	})
 	// Programs whose first word names the work they do.
 	harnessCommandTasks = []string{"bazel", "bun", "cargo", "deno", "dotnet", "go", "gradle", "just", "make", "mvn", "ninja", "npm", "pnpm", "swift", "yarn"}
 )
@@ -39,7 +44,7 @@ func harnessCommandKind(args []byte) string {
 			continue
 		}
 		program := path.Base(words[0])
-		if !harnessCommandProgram.MatchString(program) {
+		if !harnessCommandProgram().MatchString(program) {
 			break
 		}
 		kind := harnessToolBash + " " + program
@@ -47,7 +52,7 @@ func harnessCommandKind(args []byte) string {
 		if len(words) > 1 && words[0] == "run" {
 			words = words[1:]
 		}
-		if slices.Contains(harnessCommandTasks, program) && len(words) > 0 && harnessCommandTask.MatchString(words[0]) {
+		if slices.Contains(harnessCommandTasks, program) && len(words) > 0 && harnessCommandTask().MatchString(words[0]) {
 			kind += " " + words[0]
 		}
 		return kind

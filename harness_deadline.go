@@ -185,7 +185,9 @@ type harnessDeadlineState struct {
 
 // A relative interval or a clock time in the person's zone. The model's
 // account of the same words has no authority over the bound.
-var harnessRelativeTime = regexp.MustCompile(`(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`)
+var harnessRelativeTime = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`)
+})
 var harnessWallTime = regexp.MustCompile(`(?i)\bby\s+([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\b`)
 
 // Resolve a concrete time from the admitted person's request only.
@@ -193,7 +195,7 @@ func harnessRequestDeadline(text string, now time.Time, zone *time.Location) tim
 	if zone != nil {
 		now = now.In(zone)
 	}
-	if parts := harnessRelativeTime.FindStringSubmatch(text); parts != nil {
+	if parts := harnessRelativeTime().FindStringSubmatch(text); parts != nil {
 		count, err := strconv.Atoi(parts[1])
 		if err != nil {
 			count = 1
@@ -290,7 +292,12 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	state.driftWarned, state.checksPassed, state.withdrawn = false, nil, nil
 	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
+	pinned := self.delivery.pinned()
 	self.resetDelivery()
+	if input.wake {
+		// the agent has worked since the run started, so only what was pinned then is the original
+		self.delivery.checkout, self.delivery.protected = pinned.checkout, pinned.protected
+	}
 	state.scope, state.laterTaken = nil, 0
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
 	self.setDeadlineWithLock(reading, requested)

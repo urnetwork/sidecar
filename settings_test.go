@@ -85,6 +85,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// record_approval_app.go's phone row, and a reading of how soon an app asks again
 				ApprovalPhoneResyncInterval: time.Hour,
 				ApprovalPhoneRetryWait:      5 * time.Second,
+				// acl_grant_deliver.go's again row, readings
+				ApprovalActivateRetryWait:  time.Minute,
+				ApprovalActivateRetryLimit: time.Hour,
 				// MCP-M3-09's reading: §7.9 requires a presence key's not_after and states none
 				PresenceKeyLifetime: 365 * 24 * time.Hour,
 				// sig-presence's reading: §7.9 requires an sshsig key's not_after and states none
@@ -455,6 +458,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		StreamMaxPeerCreditFraction:      0.125,
 		PingTimeout:                      15 * time.Second,
 		PeerSilenceTimeout:               45 * time.Second,
+		ContractRenewTimeout:             10 * time.Second,
 		HeadCheckInterval:                1 * time.Hour,
 		HeadCheckRoundPeerCount:          4,
 		HeadCheckRoundOtherMemberCount:   2,

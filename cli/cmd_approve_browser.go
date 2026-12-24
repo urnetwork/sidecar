@@ -41,8 +41,25 @@ func urBrowserApprovalMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, &args); err != nil {
 				return nil, err
 			}
-			return nil, call.Sidecar.ConfirmBrowserAdmission(ctx, args.Target, args.BrowserAdmissionPreview, network.presenceCheck(call.Sidecar))
+			return newUrBrowserConfirmReply(call.Sidecar.ConfirmBrowserAdmission(ctx, args.Target, args.BrowserAdmissionPreview, network.presenceCheck(call.Sidecar)))
 		}}}
+}
+
+// approvals.browser_confirm's reply.
+type urBrowserConfirmReply struct {
+	// The statements are signed and api's answer to them was lost: their post goes again.
+	Pending bool `json:"pending,omitempty"`
+}
+
+// The decision is made once its statements are signed, so an answer lost on the way back is no refusal.
+func newUrBrowserConfirmReply(err error) (*urBrowserConfirmReply, error) {
+	if errors.Is(err, sidecar.ErrSidecarActPending) {
+		return &urBrowserConfirmReply{Pending: true}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &urBrowserConfirmReply{}, nil
 }
 
 func runUrApproveBrowser(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -100,8 +117,13 @@ func runUrApproveBrowser(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodBrowserConfirm, args, true, nil); err != nil {
+	reply := &urBrowserConfirmReply{}
+	if err := cli.callDaemon(ctx, urMethodBrowserConfirm, args, true, reply); err != nil {
 		return err
+	}
+	if reply.Pending {
+		cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
+		return nil
 	}
 	cli.printf("Browser device %s approved.\n", target)
 	return nil

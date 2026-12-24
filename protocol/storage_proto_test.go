@@ -66,6 +66,7 @@ var testStorageEvsFields = map[protoreflect.Name][]string{
 	"EvsMigrateRequest": {
 		"1 statement bytes", "2 payload bytes", "3 parts repeated bytes", "4 slot_id bytes", "5 slot bytes",
 		"6 part_number uint32", "7 part_places repeated EvsPlace", "8 moved bytes",
+		"9 drops repeated EvsReseedDrop",
 	},
 	"EvsObjectsReply":      {"1 objects repeated EvsListedObject", "2 after string"},
 	"EvsListedObject":      {"1 key string", "2 byte_count uint64", "3 sha256 bytes", "4 entry_state string"},
@@ -157,15 +158,22 @@ func TestStorageEvsRouteBodiesDescriptor(t *testing.T) {
 		}
 		testStorageCheckMessage(t, message, want)
 	}
-	// the take route's body is the re-seed body, field for field, with the merge's EvsMoved after it
+	// The take route's body is the re-seed body's first seven fields, then the merge's EvsMoved, then the re-seed
+	// body's drops, which came later and so stand one number on (11.13.1).
 	reseed := testMessage(t, "EvsReseedRequest").Fields()
 	migrate := testMessage(t, "EvsMigrateRequest").Fields()
 	if migrate.Len() != reseed.Len()+1 {
 		t.Fatalf("EvsMigrateRequest has %d fields, EvsReseedRequest %d", migrate.Len(), reseed.Len())
 	}
+	const shared = 7
 	for i := range reseed.Len() {
-		if got, want := testStorageFieldLine(migrate.Get(i)), testStorageFieldLine(reseed.Get(i)); got != want {
-			t.Errorf("EvsMigrateRequest's %q is not EvsReseedRequest's %q", got, want)
+		of, line := i, testStorageFieldLine(reseed.Get(i))
+		if shared <= i {
+			_, rest, _ := strings.Cut(line, " ")
+			of, line = i+1, fmt.Sprintf("%d %s", int(reseed.Get(i).Number())+1, rest)
+		}
+		if got := testStorageFieldLine(migrate.Get(of)); got != line {
+			t.Errorf("EvsMigrateRequest's %q is not EvsReseedRequest's %q", got, line)
 		}
 	}
 }

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The fake store enforces the same token check as a local digest or an
 // EVS version. A second session simulates a restart on another device.
@@ -298,7 +298,7 @@ func TestFileEditorSettlesAChoiceWithoutAnAnswer(t *testing.T) {
 		}
 		view, err := session.save(t.Context(), "", "mine")
 		if crossed {
-			if !errors.Is(err, ErrFileVersionChanged) || store.saved != 1 || len(store.settled) != 0 {
+			if err != nil || view.State != "conflict" || view.Version != "4" || store.saved != 1 || len(store.settled) != 0 {
 				t.Fatalf("over a version nobody showed: %+v, %v", view, err)
 			}
 			continue
@@ -306,6 +306,71 @@ func TestFileEditorSettlesAChoiceWithoutAnAnswer(t *testing.T) {
 		if err != nil || view.State != "saved" || view.Text != "mine" || store.saved != 1 || !slices.Equal(store.settled, []string{"2 to saved"}) {
 			t.Fatalf("%+v, %v, saved %d times, recorded %q", view, err, store.saved, store.settled)
 		}
+	}
+}
+
+// A file that moves past the conflict on screen is written by no choice made there. Each answers the merge with the
+// version there is now, whose choice then goes through. What the person settled by hand goes on from the version they
+// settled it with, so a change they kept or left out is not asked again.
+func TestFileEditorShowsAConflictTheFileMovedPastAnew(t *testing.T) {
+	const theirs, moved, settled = "theirs\nanchor\nb\n", "theirs\nanchor\nB\n", "both\nanchor\nb\n"
+	for _, choice := range []string{"mine", "theirs", "copy", "resolve"} {
+		store := &testFileEditorStore{version: &fileEditorVersion{path: "notes.md", token: "1", data: []byte("a\nanchor\nb\n")}}
+		session := store.open()
+		store.version = &fileEditorVersion{path: "notes.md", token: "2", data: []byte(theirs)}
+		if view, err := session.save(t.Context(), "mine\nanchor\nb\n", ""); err != nil || view.State != "conflict" || view.Version != "2" {
+			t.Fatalf("%+v, %v", view, err)
+		}
+		store.version = &fileEditorVersion{path: "notes.md", token: "3", data: []byte(moved), writer: "build-helper"}
+		text, kept := "", "mine\nanchor\nb\n"
+		if choice == "resolve" {
+			text, kept = settled, settled
+		}
+		view, err := session.save(t.Context(), text, choice)
+		if err != nil || view.State != "conflict" || view.Version != "3" || view.Writer != "build-helper" || store.saved != 0 || store.kept != nil || string(store.edit) != kept {
+			t.Fatalf("%s for a version that is gone: %+v, %v, saved %d times, draft %q", choice, view, err, store.saved, store.edit)
+		}
+		merged := "both\nanchor\nB\n"
+		if choice != "resolve" {
+			merged = "<<<<<<< Mine\nmine\n||||||| Opened\na\n=======\ntheirs\n>>>>>>> Theirs\nanchor\nB\n"
+		}
+		if view.Text != merged {
+			t.Fatalf("%s shows %q, want %q", choice, view.Text, merged)
+		}
+		if choice == "resolve" {
+			text = view.Text
+		}
+		view, err = session.save(t.Context(), text, choice)
+		want := map[string]struct {
+			state, path, text string
+			saved             int
+		}{
+			"mine": {state: "saved", path: "notes.md", text: kept, saved: 1}, "theirs": {state: "draft_kept", path: "notes.md", text: moved},
+			"copy": {state: "copied", path: "notes (my copy).md", text: kept, saved: 1}, "resolve": {state: "saved", path: "notes.md", text: merged, saved: 1},
+		}[choice]
+		if err != nil || view.State != want.state || view.Path != want.path || view.Text != want.text || store.saved != want.saved {
+			t.Fatalf("%s made again: %+v, %v, saved %d times", choice, view, err, store.saved)
+		}
+	}
+}
+
+// Text settled by hand that got through without an answer is the person's own version, which what they type after it
+// goes on from.
+func TestFileEditorGoesOnFromAnUnansweredResolve(t *testing.T) {
+	store := &testFileEditorStore{version: &fileEditorVersion{path: "notes.md", token: "1", data: []byte("old")}}
+	session := store.open()
+	store.version = &fileEditorVersion{path: "notes.md", token: "2", data: []byte("other")}
+	if view, err := session.save(t.Context(), "mine", ""); err != nil || view.State != "conflict" {
+		t.Fatalf("%+v, %v", view, err)
+	}
+	store.unanswered = true
+	if _, err := session.save(t.Context(), "both", "resolve"); !errors.Is(err, ErrFileHostAway) || store.saved != 1 {
+		t.Fatal(err)
+	}
+	store.unanswered = false
+	view, err := session.save(t.Context(), "both, and more", "resolve")
+	if err != nil || view.State != "saved" || view.Text != "both, and more" || store.saved != 2 || !slices.Equal(store.settled, []string{"2 to saved"}) {
+		t.Fatalf("%+v, %v, saved %d times, recorded %q", view, err, store.saved, store.settled)
 	}
 }
 

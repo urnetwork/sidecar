@@ -30,7 +30,9 @@ type harnessDeadlineCheckout struct {
 // for the host, since the deadline is when the open item is put aside (§35.9). A command's own timeout bounds each.
 type harnessCheckoutSaveKey struct{}
 
-var harnessCheckoutTemporary = regexp.MustCompile(`^/tmp/ur-later-[0-9a-f]{32}$`)
+var harnessCheckoutTemporary = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^/tmp/ur-later-[0-9a-f]{32}$`)
+})
 
 var errHarnessCheckout = errors.New("the enclave checkout could not be verified")
 
@@ -82,7 +84,7 @@ func (self *harnessAgent) checkoutCommand(ctx context.Context, command string) (
 	expected := self.delivery.checkout.directory
 	if expected == "" {
 		expected = harnessAttemptSource
-	} else if !harnessCheckoutTemporary.MatchString(expected) {
+	} else if !harnessCheckoutTemporary().MatchString(expected) {
 		return "", errHarnessCheckout
 	}
 	self.stateLock.Lock()
@@ -150,7 +152,7 @@ func (self *harnessAgent) checkoutTree(ctx context.Context) (string, error) {
 func (self *harnessAgent) checkCheckout(ctx context.Context, report string) harnessOutcome {
 	return self.checkPinned(ctx, func() harnessOutcome {
 		checks := self.outcome(ctx, report)
-		if self.spec.Test == "" && len(self.amplifier.commands) == 0 && len(self.amplifier.files) == 0 && !harnessTestClaim.MatchString(report) && checks.status != "failed" {
+		if self.spec.Test == "" && len(self.amplifier.commands) == 0 && len(self.amplifier.files) == 0 && !harnessTestClaim().MatchString(report) && checks.status != "failed" {
 			checks = self.testOutcome(ctx, self.repositoryTest)
 		}
 		return checks
@@ -270,7 +272,7 @@ func (self *harnessAgent) closeCheckout(ctx context.Context) {
 		return
 	}
 	dir := c.directory
-	if !harnessCheckoutTemporary.MatchString(dir) {
+	if !harnessCheckoutTemporary().MatchString(dir) {
 		return
 	}
 	self.runCommandsIn(harnessAttemptSource)
@@ -335,13 +337,15 @@ grep -Fxc -f "$tmp/first" "$tmp/item" || test $? = 1`)
 }
 
 // Only a generated run branch receives an object, by compare-and-create.
-var harnessCheckoutBranch = regexp.MustCompile(`^ur/[a-zA-Z0-9_-]+/(first(-[1-9][0-9]*)?|(later|tried)/[1-9][0-9]*)$`)
+var harnessCheckoutBranch = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^ur/[a-zA-Z0-9_-]+/(first(-[1-9][0-9]*)?|(later|tried)/[1-9][0-9]*)$`)
+})
 
 // A failed attempt may have a tree but never becomes the verified parent.
 // Transfer objects only from this same container's owned candidate.
 func (self *harnessAgent) commitCheckout(ctx context.Context, branch string) (string, error) {
 	c := self.delivery.checkout
-	if !harnessCheckoutBranch.MatchString(branch) || c.parent == "" {
+	if !harnessCheckoutBranch().MatchString(branch) || c.parent == "" {
 		return "", errHarnessCheckout
 	}
 	ctx = context.WithValue(ctx, harnessCheckoutSaveKey{}, true)

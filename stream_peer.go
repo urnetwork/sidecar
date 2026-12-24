@@ -96,9 +96,10 @@ type streamPeer struct {
 	// opens whose accept function has not answered
 	pendingAcceptCount int
 	// the keepalive (stream_keepalive.go): the last frame from the peer that passed the inline checks, and
-	// whether a Ping went since
-	lastInboundTime time.Time
-	pinged          bool
+	// whether a Ping went since, and then how many asks for a new contract with the peer have fallen due
+	lastInboundTime    time.Time
+	pinged             bool
+	contractRenewCount int
 }
 
 // What the stream layer has counted, each a running total.
@@ -114,6 +115,8 @@ type streamStats struct {
 	identityResetCount    atomic.Uint64
 	peerTimeoutResetCount atomic.Uint64
 	pingCount             atomic.Uint64
+	// new contracts asked for with silent peers
+	contractRenewCount atomic.Uint64
 	// frames the sender put back for another try
 	sendRetryCount atomic.Uint64
 	// frames of a sidecar stream held for a Hello to prove their session's epoch, and frames dropped for riding
@@ -184,6 +187,7 @@ type SubprotocolStreamStats struct {
 	IdentityResetCount    uint64
 	PeerTimeoutResetCount uint64
 	PingCount             uint64
+	ContractRenewCount    uint64
 	SendRetryCount        uint64
 	// frames held for a Hello to prove their session's new epoch, and frames dropped for riding another session than
 	// their stream's (stream_session.go)
@@ -205,6 +209,7 @@ func (self *Subprotocol) StreamStats() SubprotocolStreamStats {
 		IdentityResetCount:       stats.identityResetCount.Load(),
 		PeerTimeoutResetCount:    stats.peerTimeoutResetCount.Load(),
 		PingCount:                stats.pingCount.Load(),
+		ContractRenewCount:       stats.contractRenewCount.Load(),
 		SendRetryCount:           stats.sendRetryCount.Load(),
 		SessionHeldFrameCount:    stats.sessionHeldFrameCount.Load(),
 		SessionDroppedFrameCount: stats.sessionDroppedFrameCount.Load(),

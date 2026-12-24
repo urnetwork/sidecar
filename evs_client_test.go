@@ -567,10 +567,10 @@ func TestEvsTransportAsksForAnAdminScopeInARestore(t *testing.T) {
 		role   string
 		want   string
 	}{
-		{configRepoId, evsScopeRead, evsScopeAdmin},
-		{configRepoId, evsScopeWrite, evsScopeAdmin},
-		{configRepoId, evsScopeAdmin, evsScopeAdmin},
-		{otherRepoId, evsScopeWrite, evsScopeWrite},
+		{repoId: configRepoId, role: evsScopeRead, want: evsScopeAdmin},
+		{repoId: configRepoId, role: evsScopeWrite, want: evsScopeAdmin},
+		{repoId: configRepoId, role: evsScopeAdmin, want: evsScopeAdmin},
+		{repoId: otherRepoId, role: evsScopeWrite, want: evsScopeWrite},
 	} {
 		test.tokens.scopes = nil
 		call := &evsCall{route: "DELETE /evs/v1/repos/{repo_id}", method: http.MethodDelete,

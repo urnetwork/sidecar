@@ -3,14 +3,17 @@
 // ApprovalInbox keep the requester's local state on top of it and hold no second route table, and MCP-M3-07's
 // ApprovalRender shows what Pending hands it.
 //
-//	request    to a log its approver reads: the member's vault, copied to any team record with the same bytes; for
-//	           a tagged sidecar its sponsor's, by deposit; for a tagged sidecar with no sponsor, or an approver who is
-//	           not the author, an admin's, the team record alone (RECORD-M6-01), its copy in the requester's vault;
-//	           in a network with no team record such a request is refused and stays pending, failing closed
+//	request    to a log each approver reads: the member's vault, copied to any team record with the same bytes; for
+//	           a tagged sidecar its sponsor's, by deposit; for a tagged sidecar with no sponsor, or approvers the author
+//	           is none of, admins, the team record alone (RECORD-M6-01), its copy in the requester's vault; so one that
+//	           names the author and an admin waits for each where they read; in a network with no team record a request
+//	           that names another than the author is refused and stays pending, failing closed
 //	decision   back through that log, by the approver's device: a member's through the vault, copied to the team
 //	           record; an admin's into the team record, where only a requester that reads it finds it, so a member
 //	           device's admin-approved non-grant action stays pending until the ApprovalDelivery delta exists; read by
-//	           the requester by hint, and by Decision, the poll behind ur://approval/{id}
+//	           the requester by hint, and by Decision, the poll behind ur://approval/{id}; every one of them by
+//	           Decisions where the governing rule asks more than one approver, whose devices are shown the request
+//	           until it has them (record_approval_quorum.go)
 //	use        approval_use, after §16.6's Outcome, never instead of it
 //	auto       from M13, an automatic decision (DESIGN-COMPUTE §27.9, channel 4; SAFE-M13-09): the requester's own
 //	           classifier's decision and the request it decides, filed together by FileAutoDecided into the
@@ -41,6 +44,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
@@ -101,6 +105,12 @@ type RecordPendingApproval struct {
 	// This device's person answered the request, and evs does not hold the answer yet: it is kept and goes again on its
 	// own (RECORD.md section 5.3's retry row), and whoever asked hears of it then.
 	AnswerUnsent bool
+	// The log holds an approval of the request and neither a denial nor a cancel: Pending leaves it out, and
+	// approved answers it, since the rule that governs it may ask for more approvers (§16.6's k approvers).
+	Approved bool
+	// The approvals the log holds on it, each its Signed as stored, in the log's order: whether one verifies and counts
+	// is the caller's to check (record_approval_quorum.go).
+	Approvals [][]byte
 }
 
 // See approvalPollNoter.
@@ -122,30 +132,47 @@ func (self *RecordApprovals) route() (*recordRoute, error) {
 	return route, err
 }
 
-// Files request, as the ledger stores it, in the log its approver reads, and answers where it went: the author's
-// vault, or the team record for a tagged sidecar with no sponsor or an approver who is not the author. With no team
-// record those are refused here, staying pending.
+// The member whose vault a sidecar's approval-family entries go to: its own, or its sponsor, false for neither.
+func recordApprovalAuthor(auth RecordAuthView, sidecarId Id) (Id, bool) {
+	if memberId, ok := auth.Member(sidecarId); ok {
+		return memberId, true
+	}
+	return auth.Sponsor(sidecarId)
+}
+
+// Whether request's approvers name memberId, and whether they name anybody else.
+func recordApprovalNames(request *protocol.ApprovalRequest, memberId Id) (named bool, others bool) {
+	for _, approver := range request.GetApprovers() {
+		if bytes.Equal(approver, memberId[:]) {
+			named = true
+		} else {
+			others = true
+		}
+	}
+	return named, others
+}
+
+// Files request, as the ledger stores it, in the logs its approvers read, and answers where it went: the author's
+// vault, copied to any team record, or the team record alone for a tagged sidecar with no sponsor or approvers the
+// author is none of. With no team record a request that names another than the author is refused here, staying pending.
 func (self *RecordApprovals) FileRequest(request *StoredApprovalRequest) (*RecordEntryRef, error) {
 	if request == nil {
 		return nil, fmt.Errorf("%w: no request", ErrRecordDraftInvalid)
 	}
 	auth := self.writer.auth()
 	teamRecordId, _ := recordTeamLogs(auth)
-	authorId, ok := auth.Member(self.writer.sidecarId)
-	if !ok {
-		authorId, ok = auth.Sponsor(self.writer.sidecarId)
-	}
+	authorId, ok := recordApprovalAuthor(auth, self.writer.sidecarId)
 	if !ok && teamRecordId == nil {
 		return nil, fmt.Errorf("%w: no author", ErrRecordApprovalTeamRoute)
 	}
 	teamOnly := false
-	for _, approver := range request.Request.GetApprovers() {
-		if ok && !bytes.Equal(approver, authorId[:]) {
-			if teamRecordId == nil {
-				return nil, fmt.Errorf("%w: an approver who is not the author", ErrRecordApprovalTeamRoute)
-			}
-			teamOnly = true
+	if ok {
+		named, others := recordApprovalNames(request.Request, authorId)
+		if others && teamRecordId == nil {
+			return nil, fmt.Errorf("%w: an approver who is not the author", ErrRecordApprovalTeamRoute)
 		}
+		// the author reads the vault and not always the team record, so a request that asks them too goes by both
+		teamOnly = others && !named
 	}
 	draft := &RecordDraft{
 		Kind:       RecordKindApproval,
@@ -283,26 +310,20 @@ func (self *RecordApprovals) fileAnswer(ctx context.Context, logId Id, approvalI
 }
 
 // This device's vault, and whether the request the team record's entry holds is that vault's too: its writer is of this
-// device's own member and it names no other approver, so FileRequest filed it by the vault and the team record repeats
-// it, whether or not the vault's copy was read here yet.
+// device's own member and it asks that member, so FileRequest filed it by the vault and the team record repeats it,
+// whether or not the vault's copy was read here yet.
 func (self *RecordApprovals) requestVault(entry *RecordReadEntry, request *protocol.ApprovalRequest) (Id, bool) {
 	auth := self.writer.auth()
 	memberId, ok := auth.Member(self.writer.sidecarId)
 	if !ok {
 		return Id{}, false
 	}
-	writerId := recordIdOf(entry.Header.Header.GetWriterSidecarId())
-	authorId, ok := auth.Member(writerId)
-	if !ok {
-		authorId, ok = auth.Sponsor(writerId)
-	}
+	authorId, ok := recordApprovalAuthor(auth, recordIdOf(entry.Header.Header.GetWriterSidecarId()))
 	if !ok || authorId != memberId {
 		return Id{}, false
 	}
-	for _, approver := range request.GetApprovers() {
-		if !bytes.Equal(approver, memberId[:]) {
-			return Id{}, false
-		}
+	if named, others := recordApprovalNames(request, memberId); others && !named {
+		return Id{}, false
 	}
 	route, err := self.route()
 	if err != nil {
@@ -449,7 +470,7 @@ func (self *RecordApprovals) approvalLogs() ([]Id, error) {
 // not_after, in read order, the vault's first. A request this device will not render is listed refused. A request its
 // device filed again, the answer to its first filing lost, is one: the same bytes by the same writer in one log. So is
 // one the vault holds and the team record repeats, for a member who reads both, an owner or admin: the vault's is
-// listed, and once answered there the team record's waits no more. None waits for a member with no vault yet, since a
+// listed, and once answered in either it waits no more. None waits for a member with no vault yet, since a
 // request has nowhere to go before.
 func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingApproval, error) {
 	logIds, err := self.approvalLogs()
@@ -465,28 +486,56 @@ func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingAppro
 	// the bytes of every request the logs before hold, waiting or not
 	held := map[string]bool{}
 	for _, logId := range logIds {
-		logPending, err := self.pendingIn(ctx, logId, held, unsent)
-		if err != nil {
+		if err := self.reader.Sync(ctx, logId); err != nil {
 			return nil, err
 		}
-		pending = append(pending, logPending...)
 	}
-	return pending, nil
+	// an admin answers in the team record what the vault asks too
+	answers := self.answersIn(logIds...)
+	for _, logId := range logIds {
+		pending = append(pending, self.undecidedIn(logId, held, unsent, answers)...)
+	}
+	return slices.DeleteFunc(pending, func(waiting *RecordPendingApproval) bool { return waiting.Approved }), nil
 }
 
-// Pending's requests in one log, without those held has from the logs before it, and adds the log's own to held. unsent
-// names the approvals answered here whose answer waits.
-func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[string]bool, unsent map[Id]bool) ([]*RecordPendingApproval, error) {
-	if err := self.reader.Sync(ctx, logId); err != nil {
-		return nil, err
-	}
-	nowMillis := self.writer.clock.Now().UnixMilli()
-	entries := self.reader.Entries(logId)
-	answered := map[Id]bool{}
-	for _, entry := range entries {
-		if approvalId, ok := recordAnswerApprovalId(entry); ok {
-			answered[approvalId] = true
+// What logs hold of the answers to requests, by approval.
+type recordApprovalAnswers struct {
+	// a denial or a cancel stands
+	closed map[Id]bool
+	// each approval's Signed as stored, in the logs' order, the same bytes in two logs once
+	approvals map[Id][][]byte
+}
+
+// The answers among the entries this device's reader holds of logIds.
+func (self *RecordApprovals) answersIn(logIds ...Id) *recordApprovalAnswers {
+	answers := &recordApprovalAnswers{closed: map[Id]bool{}, approvals: map[Id][][]byte{}}
+	for _, logId := range logIds {
+		entries, _ := self.reader.EntriesOfKinds(logId, 0, RecordKindApprovalDecision, RecordKindApprovalCancel)
+		for _, entry := range entries {
+			approvalId, ok := recordAnswerApprovalId(entry)
+			if !ok {
+				continue
+			}
+			if !recordEntryApproves(entry) {
+				answers.closed[approvalId] = true
+			} else if !slices.ContainsFunc(answers.approvals[approvalId], func(approval []byte) bool { return bytes.Equal(approval, entry.Body) }) {
+				answers.approvals[approvalId] = append(answers.approvals[approvalId], entry.Body)
+			}
 		}
+	}
+	return answers
+}
+
+// Pending's requests among the entries this device's reader holds of one log, and with them those an approval stands
+// on, Approved set, which nobody denied or cancelled: more approvers may be asked for them. Those held has from the logs
+// before it are left out, and the log's own are added to held. unsent names the approvals answered here whose answer
+// waits: each stays listed until this log holds it. answers is what every log this device reads holds.
+func (self *RecordApprovals) undecidedIn(logId Id, held map[string]bool, unsent map[Id]bool, answers *recordApprovalAnswers) []*RecordPendingApproval {
+	nowMillis := self.writer.clock.Now().UnixMilli()
+	entries, _ := self.reader.EntriesOfKinds(logId, 0, recordApprovalAskKinds...)
+	logAnswers := answers
+	if 0 < len(unsent) {
+		logAnswers = self.answersIn(logId)
 	}
 	pending := []*RecordPendingApproval{}
 	approvalIdItems := map[Id]*RecordPendingApproval{}
@@ -514,9 +563,15 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[s
 			}
 			logHeld = append(logHeld, string(request.Bytes))
 		}
-		if answered[request.ApprovalId()] || request.Request.GetNotAfterMillis() <= nowMillis {
+		requestAnswers := answers
+		if unsent[request.ApprovalId()] {
+			requestAnswers = logAnswers
+		}
+		if requestAnswers.closed[request.ApprovalId()] || request.Request.GetNotAfterMillis() <= nowMillis {
 			continue
 		}
+		item.Approvals = requestAnswers.approvals[request.ApprovalId()]
+		item.Approved = 0 < len(item.Approvals)
 		if !sameAction {
 			item.Refused = fmt.Errorf("%w: the entry's action_id is not its request's", ErrRecordStoredInvalid)
 		} else if first := approvalIdItems[request.ApprovalId()]; first != nil && first.WriterSidecarId == item.WriterSidecarId &&
@@ -535,7 +590,19 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[s
 	for _, requestBytes := range logHeld {
 		held[requestBytes] = true
 	}
-	return pending, nil
+	return pending
+}
+
+// The kinds that say what an approver is asked and what was answered.
+var recordApprovalAskKinds = []RecordKind{RecordKindApproval, RecordKindApprovalDecision, RecordKindApprovalCancel}
+
+// Whether an answer's entry is a decision that approves.
+func recordEntryApproves(entry *RecordReadEntry) bool {
+	if entry.Kind() != RecordKindApprovalDecision {
+		return false
+	}
+	decision, err := ParseStoredApprovalDecision(entry.Body)
+	return err == nil && protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 }
 
 // The approval_id a decision or cancel entry answers, false for another entry.
@@ -566,36 +633,69 @@ func recordAnswerApprovalIdOf(kind RecordKind, body []byte) (Id, bool) {
 	return Id{}, false
 }
 
-// The requester's poll: the first decision on approvalId in its request's log, which must name the request by its
-// stored bytes (StoredApprovalDecision.Binds). ErrRecordApprovalPending while none is there, ErrRecordApprovalCancelled
-// once a cancel is, and ErrRecordApprovalUndeliverable to a deposit-only requester. The decision's signature, signer
-// and channel are the spender's to check (§16.6's spendable, MCP-M3-05's inbox).
+// The first of Decisions, with its errors.
 func (self *RecordApprovals) Decision(ctx context.Context, approvalId Id) (*StoredApprovalDecision, error) {
-	logId, requestEntry, err := self.requestLog(ctx, approvalId)
+	decisions, err := self.Decisions(ctx, approvalId)
 	if err != nil {
 		return nil, err
 	}
-	return self.decisionIn(logId, approvalId, requestEntry)
+	return decisions[0], nil
 }
 
-// The requester's poll for a cancel: the first ApprovalCancel on approvalId in its request's log, its Signed as stored,
-// whether or not a decision came before it, which Decision would answer instead. ErrRecordApprovalPending while none
-// is there, and Decision's other errors. That the cancel's signer is its approver's is the requester's to check
-// (§16.6's cancel row, MCP-M3-05's inbox).
-func (self *RecordApprovals) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
-	logId, _, err := self.requestLog(ctx, approvalId)
+// The requester's poll: every decision on approvalId in its request's logs, up to a cancel, in each log's order, the
+// vault's first and the same bytes once. Each must name the request by its stored bytes (StoredApprovalDecision.Binds).
+// Several are one approval's where its rule asks several approvers (§16.6). ErrRecordApprovalPending while none is
+// there, ErrRecordApprovalCancelled where a cancel is and no decision came before it, and
+// ErrRecordApprovalUndeliverable to a deposit-only requester. A decision's signature, signer and channel, and whether
+// the approvals suffice, are the spender's to check (§16.6's spendable, MCP-M3-05's inbox).
+func (self *RecordApprovals) Decisions(ctx context.Context, approvalId Id) ([]*StoredApprovalDecision, error) {
+	places, err := self.requestPlaces(ctx, approvalId)
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range self.reader.Entries(logId) {
-		if answered, ok := recordAnswerApprovalId(entry); ok && answered == approvalId && entry.Kind() == RecordKindApprovalCancel {
-			return bytes.Clone(entry.Body), nil
+	decisions := []*StoredApprovalDecision{}
+	cancelled := false
+	for _, place := range places {
+		logDecisions, logCancelled, err := self.decisionsIn(place, approvalId)
+		if err != nil {
+			return nil, err
+		}
+		cancelled = cancelled || logCancelled
+		for _, decision := range logDecisions {
+			if !slices.ContainsFunc(decisions, func(held *StoredApprovalDecision) bool { return bytes.Equal(held.Bytes, decision.Bytes) }) {
+				decisions = append(decisions, decision)
+			}
+		}
+	}
+	switch {
+	case 0 < len(decisions):
+		return decisions, nil
+	case cancelled:
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalCancelled, approvalId)
+	}
+	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+}
+
+// The requester's poll for a cancel: the first ApprovalCancel on approvalId in its request's logs, its Signed as
+// stored, whether or not a decision came before it, which Decision would answer instead. ErrRecordApprovalPending while
+// none is there, and Decision's other errors. That the cancel's signer is its approver's is the requester's to check
+// (§16.6's cancel row, MCP-M3-05's inbox).
+func (self *RecordApprovals) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
+	places, err := self.requestPlaces(ctx, approvalId)
+	if err != nil {
+		return nil, err
+	}
+	for _, place := range places {
+		for _, entry := range self.reader.Entries(place.logId) {
+			if answered, ok := recordAnswerApprovalId(entry); ok && answered == approvalId && entry.Kind() == RecordKindApprovalCancel {
+				return bytes.Clone(entry.Body), nil
+			}
 		}
 	}
 	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
 }
 
-// See ApprovalAnswerLog: the logs requestLog reads.
+// See ApprovalAnswerLog: the logs requestPlaces reads.
 func (self *RecordApprovals) AnswerLogs() (streams RecordStreams, streamsVersion uint64, logIds []Id) {
 	streams, streamsVersion, _ = self.writer.binding()
 	logIds, _, _ = self.answerLogs()
@@ -627,53 +727,86 @@ func (self *RecordApprovals) answerLogs() (logIds []Id, unreadTeam bool, err err
 	return logIds, teamRecordId != nil && !readsTeam, nil
 }
 
-// The log a requester's request of approvalId is in, synced, and its request entry: the author's vault, or the team
-// record where this device reads it. ErrRecordApprovalUndeliverable to a deposit-only requester and to one whose
-// request went to a team record it does not read, and ErrRecordApprovalUnknown where no read log holds it.
-func (self *RecordApprovals) requestLog(ctx context.Context, approvalId Id) (Id, *RecordReadEntry, error) {
-	logIds, unreadTeam, err := self.answerLogs()
-	if errors.Is(err, ErrRecordApprovalUndeliverable) {
-		return Id{}, nil, fmt.Errorf("%w: %s", err, approvalId)
-	}
-	if err != nil {
-		return Id{}, nil, err
-	}
-	for _, logId := range logIds {
-		if err := self.reader.Sync(ctx, logId); err != nil {
-			return Id{}, nil, err
-		}
-		if requestEntry, _, ok := self.requestEntry(logId, approvalId); ok {
-			return logId, requestEntry, nil
-		}
-	}
-	if unreadTeam {
-		// filed to the team record, which this device does not read: an admin's decision cannot reach it here
-		return Id{}, nil, fmt.Errorf("%w: %s", ErrRecordApprovalUndeliverable, approvalId)
-	}
-	return Id{}, nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
+// One log that holds a request, and its entry there.
+type recordApprovalPlace struct {
+	logId Id
+	entry *RecordReadEntry
 }
 
-// The first decision on approvalId in logId, beside its request's entry.
-func (self *RecordApprovals) decisionIn(logId Id, approvalId Id, requestEntry *RecordReadEntry) (*StoredApprovalDecision, error) {
-	request, err := ParseStoredApprovalRequest(requestEntry.Body)
+// The logs a requester's request of approvalId is in, each synced, with its request entry: the author's vault, and the
+// team record where this device reads it and the request asks another than the author, or the vault does not hold it.
+// ErrRecordApprovalUndeliverable to a deposit-only requester and to one whose request went to a team record it does not
+// read, and ErrRecordApprovalUnknown where no read log holds it.
+func (self *RecordApprovals) requestPlaces(ctx context.Context, approvalId Id) ([]*recordApprovalPlace, error) {
+	logIds, unreadTeam, err := self.answerLogs()
+	if errors.Is(err, ErrRecordApprovalUndeliverable) {
+		return nil, fmt.Errorf("%w: %s", err, approvalId)
+	}
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range self.reader.Entries(logId) {
+	authorId, hasAuthor := recordApprovalAuthor(self.writer.auth(), self.writer.sidecarId)
+	places := []*recordApprovalPlace{}
+	for _, logId := range logIds {
+		if err := self.reader.Sync(ctx, logId); err != nil {
+			return nil, err
+		}
+		entry, request, ok := self.requestEntry(logId, approvalId)
+		if !ok {
+			continue
+		}
+		places = append(places, &recordApprovalPlace{logId: logId, entry: entry})
+		if _, others := recordApprovalNames(request, authorId); hasAuthor && !others {
+			// the author's answer goes by the vault, and the team record only repeats it
+			break
+		}
+	}
+	switch {
+	case 0 < len(places):
+		return places, nil
+	case unreadTeam:
+		// filed to the team record, which this device does not read: an admin's decision cannot reach it here
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalUndeliverable, approvalId)
+	}
+	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
+}
+
+// The first decision on approvalId in logId, beside its request's entry, with Decision's errors.
+func (self *RecordApprovals) decisionIn(logId Id, approvalId Id, requestEntry *RecordReadEntry) (*StoredApprovalDecision, error) {
+	decisions, cancelled, err := self.decisionsIn(&recordApprovalPlace{logId: logId, entry: requestEntry}, approvalId)
+	switch {
+	case err != nil:
+		return nil, err
+	case cancelled:
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalCancelled, approvalId)
+	case len(decisions) == 0:
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	}
+	return decisions[0], nil
+}
+
+// The decisions on approvalId in place's log up to a cancel, and whether a cancel came before any.
+func (self *RecordApprovals) decisionsIn(place *recordApprovalPlace, approvalId Id) ([]*StoredApprovalDecision, bool, error) {
+	request, err := ParseStoredApprovalRequest(place.entry.Body)
+	if err != nil {
+		return nil, false, err
+	}
+	decisions := []*StoredApprovalDecision{}
+	for _, entry := range self.reader.Entries(place.logId) {
 		answered, ok := recordAnswerApprovalId(entry)
 		if !ok || answered != approvalId {
 			continue
 		}
 		if entry.Kind() == RecordKindApprovalCancel {
-			return nil, fmt.Errorf("%w: %s", ErrRecordApprovalCancelled, approvalId)
+			return decisions, len(decisions) == 0, nil
 		}
 		decision, err := ParseStoredApprovalDecision(entry.Body)
 		if err != nil || !decision.Binds(request) {
 			writerId := recordIdOf(entry.Header.Header.GetWriterSidecarId())
-			self.writer.raise(SidecarRecordAlarmBadDecision, logId, &writerId)
+			self.writer.raise(SidecarRecordAlarmBadDecision, place.logId, &writerId)
 			continue
 		}
-		return decision, nil
+		decisions = append(decisions, decision)
 	}
-	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	return decisions, false, nil
 }

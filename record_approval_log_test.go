@@ -3,7 +3,7 @@
 // record_approval_log.go on sidecartest's streams: a personal network's request, a decision by the member's other
 // device, and the requester reading it back; a stored action tampered after its payload_sha256 and an action version
 // this build does not know, each refused by the approver's device; §22.7's dns_set whose agent text claims other rdata
-// shown by its daemon-built dns_value; a request for an approver who is not the author refused; and a tagged
+// shown by its daemon-built dns_value; a request that asks another than the author refused where no team record stands; and a tagged
 // requester's non-grant action staying pending, since it reads no vault. External, as record_writer_test.go.
 
 package sidecar_test
@@ -77,6 +77,10 @@ func (self *testRecordDevice) decide(request *sidecar.StoredApprovalRequest) []b
 // Signs a decision on the given channel and optionally countersigns the act with a presence key.
 func (self *testRecordDevice) decideOn(request *sidecar.StoredApprovalRequest, channel protocol.ApprovalChannel, presenceKey *sidecartest.FixturePresenceKey) []byte {
 	self.t.Helper()
+	approverId, ok := self.world.fixture.Members[self.sidecarId]
+	if !ok {
+		approverId = self.world.memberId
+	}
 	requestSha256 := request.Sha256()
 	payloadSha256 := request.Action.PayloadSha256()
 	decision := &protocol.ApprovalDecision{
@@ -86,7 +90,7 @@ func (self *testRecordDevice) decideOn(request *sidecar.StoredApprovalRequest, c
 		Decision:           uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE),
 		Uses:               1,
 		NotAfterMillis:     request.Request.GetNotAfterMillis(),
-		ApproverMemberId:   self.world.memberId.Bytes(),
+		ApproverMemberId:   approverId.Bytes(),
 		Channel:            uint32(channel),
 		RequesterSidecarId: request.Request.GetRequesterSidecarId(),
 		AuthPin:            self.world.auth.Tip().Pin(),
@@ -226,6 +230,52 @@ func TestRecordApprovalsSayAnAnswerHasNotGoneOut(t *testing.T) {
 	}
 	if got := listed(approverRecord); !maps.Equal(got, map[sidecar.Id]bool{open.ApprovalId(): false}) {
 		t.Errorf("once the answer is in: %v", got)
+	}
+}
+
+// A requester reads every decision its log holds on a request, in order, Decision the first alone. An approver's list
+// holds no request that anybody approved, and a second approver's decision still files.
+func TestRecordApprovalsAnswerEveryDecision(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester := world.device(true)
+	record := requester.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set app.example", nil))
+	if _, err := record.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.Approvals().Decisions(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+		t.Fatalf("before any decision: %v", err)
+	}
+	stored := [][]byte{}
+	for i := range 2 {
+		approver := world.device(true)
+		approverRecord := approver.open()
+		decision := approver.decide(request)
+		if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, decision, nil); err != nil {
+			t.Fatalf("decision %d: %v", i, err)
+		}
+		if err := approverRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		stored = append(stored, decision)
+		if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
+			t.Errorf("decision %d: %d still pending: %v", i, len(pending), err)
+		}
+		decisions, err := record.Approvals().Decisions(t.Context(), request.ApprovalId())
+		if err != nil || len(decisions) != i+1 {
+			t.Fatalf("decision %d: %d read: %v", i, len(decisions), err)
+		}
+		for j, decided := range decisions {
+			if parsed, err := sidecar.ParseStoredApprovalDecision(stored[j]); err != nil || !bytes.Equal(parsed.Bytes, decided.Bytes) {
+				t.Errorf("decision %d of %d is another: %v", j, len(decisions), err)
+			}
+		}
+		if first, err := record.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil || !bytes.Equal(first.Bytes, decisions[0].Bytes) {
+			t.Errorf("the first of %d: %v", len(decisions), err)
+		}
 	}
 }
 
