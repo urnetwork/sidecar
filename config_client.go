@@ -1337,14 +1337,16 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 		floor = log.Pin()
 	}
 	refused := func(err error) error {
-		if hold := (&ConfigForkError{}); errors.As(err, &hold) && hold.Held() {
+		fork := &ConfigForkError{}
+		if errors.As(err, &fork) && fork.Held() {
 			// a start at a base this release cannot read holds there, with upgrade_required and no fork alarm
-			self.raiseUpgradeRequired(hold)
+			self.raiseUpgradeRequired(fork)
 			return err
 		}
 		if atBase && (errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigBelowPin)) {
 			self.log.Errorf("[config]%s a start at api's newest base refused: %v", self.args.NetworkId, err)
-			self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{configPinBytes(floor), nil}})
+			self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, SidecarId: fork.BaseSignerId,
+				Evidence: [2][]byte{configPinBytes(floor), nil}})
 		}
 		return err
 	}
