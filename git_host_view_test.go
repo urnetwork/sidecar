@@ -131,6 +131,44 @@ func TestGitHostViewSuggestsAName(t *testing.T) {
 	}
 }
 
+// A page hears of each change this device makes and reads the setup again, from inside the call too. A commit that waits
+// for the person's name says so once, until they set one.
+func TestGitHostSetupChanged(t *testing.T) {
+	_, _, _, phone, laptop := newTestGitHostViews(t)
+	ctx := t.Context()
+	heard := 0
+	phone.setup.changed = func() {
+		heard += 1
+		phone.view(t)
+		// the setup is free again
+		phone.setup.writeLock.Lock()
+		phone.setup.writeLock.Unlock()
+	}
+	expect := func(what string, want int, err error) {
+		t.Helper()
+		if err != nil || heard != want {
+			t.Errorf("%s: heard %d, %v", what, heard, err)
+		}
+		heard = 0
+	}
+	phone.setup.WantPerson()
+	phone.setup.WantPerson()
+	expect("a commit without a name", 1, nil)
+	if !phone.view(t).PersonWanted || laptop.view(t).PersonWanted {
+		t.Error("the device where the commit waits isn't the one that asks")
+	}
+	expect("a name", 1, phone.setup.SetPerson(ctx, true, &GitPerson{Name: "Ada", Email: "ada@mail.example"}))
+	if phone.view(t).PersonWanted {
+		t.Error("a name that is set is asked for")
+	}
+	key := phone.makeKey(t, "work")
+	expect("a key", 1, nil)
+	expect("a repository", 1, phone.setup.AllowAddress(ctx, true, "git@code.example:acme/app.git", key.KeyId))
+	expect("no repository", 0, phone.setup.RemoveRepository(ctx, true, "code.example/acme/other"))
+	expect("a removed repository", 1, phone.setup.RemoveRepository(ctx, true, "code.example/acme/app"))
+	expect("a removed key", 1, phone.setup.RemoveKey(ctx, true, key.KeyId))
+}
+
 // One key that doesn't read hides nothing else, and the person can remove it.
 func TestGitHostViewUnreadKey(t *testing.T) {
 	world, _, _, phone, laptop := newTestGitHostViews(t)

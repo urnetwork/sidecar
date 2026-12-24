@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // EdgeClientPool (§6.10.1, §13.6; TLS-M5-11): the K connect clients an edge process runs in urnetwork-edge, which
 // tlsedge, mxedge and smtpedge share. Each is a platform client on the credential its host's ServiceClientSource

@@ -39,6 +39,9 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 		{name: "a compute plan, told", limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierPro},
 		{name: "a compute plan whose payment is retried past Pro's grace, told", limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierPro},
 		{name: "Team, told", limits: &QuotaLimits{Tier: storageTierTeam, StorageHosted: &told.hosted}, local: false, known: true, tier: storageTierTeam},
+		// our servers hold its log and files still, whatever its plan: nothing on the device treats it as its own store
+		{name: "Community, its log still with us", limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &told.hosted, StorageRule: QuotaStorageRuleStays}, local: false, known: true, tier: storageTierPro},
+		{name: "Pro, its log still with us", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &told.hosted, StorageRule: QuotaStorageRuleStays}, local: false, known: true, tier: storageTierPro},
 	}
 	for _, c := range cases {
 		local, known := storageLimitsStoreLocal(c.limits)

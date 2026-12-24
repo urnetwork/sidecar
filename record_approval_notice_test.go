@@ -316,6 +316,32 @@ func TestApprovalNoticeRemovedAtDecisionAndCancel(t *testing.T) {
 		t.Fatalf("the cancelled request's notice stands: %+v", notice)
 	}
 
+	// one its requester takes back is removed by the requester
+	withdrawn := testApprovalNoticeRequest(t, world, requester, "198.51.100.10")
+	if _, err := requesterRecord.Approvals().FileRequest(withdrawn); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []func() error{
+		func() error { return nil },
+		func() error {
+			_, err := requesterRecord.Approvals().FileWithdrawal(withdrawn, requester.cancel(withdrawn))
+			return err
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+		if err := requesterRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if passed, err := requesterNotices.Pass(t.Context()); err != nil || passed.Written+passed.Removed != 1 {
+			t.Fatalf("the requester's pass: %+v, %v", passed, err)
+		}
+	}
+	if notice, _ := testApprovalNoticeAt(t, vault, withdrawn.ApprovalId()); notice != nil {
+		t.Fatalf("the withdrawn request's notice stands: %+v", notice)
+	}
+
 	// a decision on a request whose notice never landed writes none
 	silent := testApprovalNoticeRequest(t, world, requester, "198.51.100.9")
 	if _, err := requesterRecord.Approvals().FileRequest(silent); err != nil {

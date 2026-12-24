@@ -15,6 +15,7 @@
 //	                                   receiver it is paired with, or a receiver it is not (cmd_mail_place.go)
 //	ur mail address add, ls, rm        the network's addresses; add turns mail on first (cmd_mail_address.go)
 //	ur mail ls, unread, read, search   a mailbox's or category's messages (cmd_mail_read.go)
+//	ur mail save                       the files of one message (cmd_mail_save.go)
 //	ur mail send, reply                writes one (cmd_mail_write.go)
 //	ur mail delete, block, blocked, unblock
 //	                                   puts messages in Trash, and refuses a sender's mail (cmd_mail_change.go)
@@ -59,10 +60,14 @@ func init() {
 	urStatusSections = append(urStatusSections, printUrStatusMail)
 }
 
+// Another device filed the repo of the network's mail settings and never gave it a key, which that device alone can do.
+var errUrMailBegunElsewhere = errors.New("another of the network's devices began to turn mail on and didn't finish: turn mail on again on that device")
+
 // ur mail --help's examples. <id> is what ls and search show first on each line.
 const urMailExamples = "  ur mail address add bo                          make the address bo, and turn mail on\n" +
 	"  ur mail ls                                      the newest messages, each with its id\n" +
 	"  ur mail read <id>                               one message\n" +
+	"  ur mail save <id> --into=Downloads               the files it carries, into a folder\n" +
 	"  ur mail search \"invoice march\"                 recent messages with these words; --older for all\n" +
 	"  ur mail send --to=ada@example.com --subject=Hi  write a message and send it after a yes\n" +
 	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
@@ -257,7 +262,8 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{
 		{
-			Name: urMethodMailEnable,
+			Name:    urMethodMailEnable,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urNetworkParams{}
 				if err := decodeUrParams(call, params); err != nil {
@@ -268,6 +274,9 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				enabled, err := client.Enable(ctx)
+				if errors.Is(err, sidecar.ErrMailConfigUnseated) {
+					return nil, errUrMailBegunElsewhere
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -323,7 +332,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return runUrMailRecords(ctx, cli, options)
 	case options["enable"] == true:
 		reply := &urMailEnableReply{}
-		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, true, reply); err != nil {
 			return err
 		}
 		cli.printf("mail is on for the network; the daemon stays up while it is\n")
@@ -333,7 +342,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, reply); err != nil {
 			return err
 		}
-		for _, line := range formatUrMailStatus(reply) {
+		for _, line := range formatUrMailStatus(reply, urMailReceiverApproval(ctx, cli, reply)) {
 			cli.printf("%s\n", line)
 		}
 		return nil
@@ -349,8 +358,16 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, enable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
-// The status as a person reads it.
-func formatUrMailStatus(reply *urMailStatusReply) []string {
+// urApproveWhere's words for the approval that the receiver waits for, "" for none.
+func urMailReceiverApproval(ctx context.Context, cli *urCli, reply *urMailStatusReply) string {
+	if reply.ApprovalId == nil {
+		return ""
+	}
+	return urApproveWhere(ctx, cli, *reply.ApprovalId)
+}
+
+// The status as a person reads it. approveWhere is urMailReceiverApproval's.
+func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string {
 	lines := []string{}
 	state := "off"
 	if reply.Enabled {
@@ -380,7 +397,7 @@ func formatUrMailStatus(reply *urMailStatusReply) []string {
 	receiver := "not receiving"
 	switch {
 	case reply.ApprovalId != nil:
-		receiver = fmt.Sprintf("waiting for approval: run ur approve %s on another approval-capable device", reply.ApprovalId)
+		receiver = "waiting for approval: run " + approveWhere
 	case reply.Refused:
 		receiver = "refused: ur mail enable asks again"
 	case reply.Serving && reply.ReceiveEndTimeMillis != 0:
@@ -418,7 +435,7 @@ func printUrStatusMail(ctx context.Context, cli *urCli) {
 	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{}, false, reply); err != nil || !reply.Enabled {
 		return
 	}
-	for _, line := range formatUrMailStatus(reply) {
+	for _, line := range formatUrMailStatus(reply, urMailReceiverApproval(ctx, cli, reply)) {
 		cli.printf("%s\n", line)
 	}
 	records := &sidecar.MailRecords{}

@@ -16,8 +16,8 @@
 //	program.trust          {program, version?}: the person's act; trusts the program, refused where it changed since
 //	                       version (ProgramTrustResult)
 //
-// Each is refused to a caller with a harness process among its ancestors unless ur confirmed it on /dev/tty, as program.*
-// acts are (ErrProgramPersonAct, §29.6).
+// Each is refused to a caller with a harness process among its ancestors, as program.* acts are (program_daemon.go;
+// ErrProgramPersonAct, §29.6).
 
 package sidecar
 

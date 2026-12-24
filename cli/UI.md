@@ -234,6 +234,22 @@ ur id rm <name> [--network=<net>]
   record, its repo's admin, adds or removes anyone.
 - `ls` names an address whose creator's grant is gone as one no receiver takes, since a record outlives no grant.
 
+## ur memory (DESIGN-COMPUTE §31.12)
+
+```
+ur memory ls [--older] [--json] [--network=<net>]
+                                               what your agents wrote down for the next ones, newest first
+ur memory delete <note> [--network=<net>]      deletes one, asked on /dev/tty
+ur memory clear [--network=<net>]              deletes every one, asked on /dev/tty
+ur memory (on | off) [--network=<net>]         whether agents may write new ones
+```
+
+- The Memory page's own daemon method answers it, to the person alone. A note written since the list was read makes a
+  change refuse. `ur memory note` stays an agent's own command.
+- Where a removed device wrote much, `ur` may not have read the notes from before it. `ls` then ends with "Older notes
+  weren't read yet: ur memory ls --older shows them.", and `--older` reads on until it finds them. No agent is given
+  them, and `delete` and `clear` don't reach them.
+
 ## ur account
 
 ```
@@ -263,6 +279,8 @@ ur mail unread [--json] [--network=<net>]
                                     the unread messages of each address and category
 ur mail read <message> [--json] [--network=<net>]
                                     one message, by the id ls and search name
+ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]
+                                    the files it carries, or those named, into a folder
 ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
                                     recent mail, or all of it
 ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
@@ -306,13 +324,22 @@ ur mail unblock <sender> [--network=<net>]
   `--json` too, where they stand as `\u` escapes. `read` prints what `ur` itself says above the first empty line and the
   message's text below it.
 - `read` at a terminal marks the message read, as opening it in an app does. Into a pipe or with `--json` it doesn't.
+- The daemon refuses the messages' commands to an agent. `read` alone then asks the agent's own tool, which gives what its
+  rules allow.
+- `save` prints the path of each file it wrote. A `<file>` is its name, or its number in the message. It writes over
+  nothing: a name that is taken gets a number, as in `lease (2).pdf`. Only the person may read a saved file, `ur` opens
+  none, and it says which can run code or is another kind of file than its name says.
+- `save` marks each file as one from the internet, as the apps do, so that Windows and macOS warn before it opens. Where
+  the disk keeps no such mark, the file stays and `ur` says so.
 - `search` is `ur search` held to mail. It withholds sign-in mail by the person's own switch, as `ur search` does.
 - `send` and `reply` take the text from `--file`, or from stdin, typed or piped. They ask on /dev/tty, naming everybody
   who gets it. Mail to an address outside the network waits for an approval; `ur` waits with it, the message goes out
   once it is given, and Ctrl-C takes it back. A recipient that got nothing makes the command exit 1. A message to the
   internet that no computer has sent yet is shown as not sent.
-- `reply` goes to the message's Reply-To, else to its sender, from the address it arrived at, and quotes it. Mail to a
-  category can't be answered: an answer from another address would tell its sender who the person is.
+- `reply` goes to the message's Reply-To, else to its sender, from the address it arrived at, quotes it and names it and
+  the messages before it (In-Reply-To, References), so that the answer lands in the same conversation. Where the
+  Reply-To isn't the sender's own address, the question names both first: "The sender is X, but asks for answers at Y."
+  Mail to a category can't be answered: an answer from another address would tell its sender who the person is.
 - `delete` asks nothing, since `--undo` takes it back, but like every change it needs a terminal.
 - `block` asks on /dev/tty. If the card of the sender changes before the answer, nobody is blocked. The apps' review of
   many senders at once has no command.

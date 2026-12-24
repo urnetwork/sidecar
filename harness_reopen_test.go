@@ -143,6 +143,12 @@ func TestHarnessStopLeavesItsRunsOpen(t *testing.T) {
 	world.harness.runReader = &harnessTestRunReader{journal: world.journal}
 	keeper := world.agent(t, &HarnessAgentSpec{Name: "keeper"}).(*harnessAgent)
 	closed := world.agent(t, &HarnessAgentSpec{Name: "closed"}).(*harnessAgent)
+	// Before the first prompt: a run that has just gone idle still reads its schedule.
+	keeper.run.schedule = &programScheduledRun{}
+	if outcome := keeper.closeOutcome(true); outcome != harnessRunEnds {
+		t.Errorf("a scheduled run comes to %d at a stop", outcome)
+	}
+	keeper.run.schedule = nil
 	router.script(harnessTextCall("begun"))
 	if err := keeper.Prompt(context.Background(), "begin", nil); err != nil {
 		t.Fatal(err)
@@ -157,11 +163,6 @@ func TestHarnessStopLeavesItsRunsOpen(t *testing.T) {
 	if _, err := os.Stat(closed.workspace.HostPath()); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a closed run's workspace stayed: %v", err)
 	}
-	keeper.run.schedule = &programScheduledRun{}
-	if outcome := keeper.closeOutcome(true); outcome != harnessRunEnds {
-		t.Errorf("a scheduled run comes to %d at a stop", outcome)
-	}
-	keeper.run.schedule = nil
 
 	world.harness.Close()
 	if runs, _ := openRuns.List(); len(runs) != 1 || runs[0].RunId != keeper.Run().Id() {

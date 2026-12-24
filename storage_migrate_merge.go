@@ -267,7 +267,7 @@ func storageMigrateRequireListenerRights(client *EvsClient, repoId Id, required 
 	}
 	access := acl.EvsAccess(AclSidecarSubject(identity.SidecarId), repoId, AclTokenAudienceEvs, client.clock.Now())
 	if !access.Rights.Has(required) {
-		return fmt.Errorf("%w: insufficient rights on listeners repo %s", ErrSidecarActNoAuthority, repoId)
+		return fmt.Errorf("%w: %w on listeners repo %s", ErrSidecarActNoAuthority, errInsufficientRights, repoId)
 	}
 	return nil
 }

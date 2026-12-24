@@ -214,6 +214,8 @@ type urCli struct {
 	stdoutIsTerminal func() bool
 	// opens the controlling terminal for a pass or a confirmation, never stdin
 	openTty func() (urTty, error)
+	// marks a saved file as one that came from the internet, where the system keeps such a mark (cmd_mail_save.go)
+	markFileFromInternet func(path string) error
 	// The full-screen entry requires the terminal and session owners to register together.
 	harnessConsole *urHarnessConsole
 	// the instance's socket or pipe
@@ -296,6 +298,8 @@ func newUrCli() *urCli {
 		lookJj:           func() (string, error) { return exec.LookPath("jj") },
 		updateHost:       newUrUpdateHost(),
 		installSettings:  defaultUrInstallSettings(),
+
+		markFileFromInternet: sidecar.MarkFileFromInternet,
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
@@ -375,7 +379,8 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 			return urExitOk
 		}
 	}
-	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" {
+	// ur mail read is a person's command too, which hands an agent's call on itself (cmd_mail_read.go)
+	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" && !slices.Equal(rest[:2], []string{"mail", "read"}) {
 		return self.runHarnessCommand(ctx, rest, usage, reads)
 	}
 	switch rest[0] {
@@ -640,6 +645,20 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 	}
 	defer client.Close()
 	return client.Call(callCtx, method, params, confirmed, result)
+}
+
+// callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as the prompt may
+// stand, and a terminal without a desktop around it shows the prompt itself.
+func (self *urCli) callDaemonUnlocking(ctx context.Context, method string, params any, result any) error {
+	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+self.settings.CallTimeout)
+	defer cancel()
+	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	defer urUnlockOnTerminal(callCtx, client.DaemonPid())()
+	return client.Call(callCtx, method, params, true, result)
 }
 
 // Prints to stdout, for the person.

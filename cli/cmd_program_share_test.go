@@ -15,7 +15,8 @@ import (
 // pending, asking the daemon again with the same review, and prints the link on stdout once it is approved and written;
 // a no files nothing.
 func TestUrProgramSharePrintsLinkOnceApproved(t *testing.T) {
-	for _, method := range []string{sidecar.DaemonMethodProgramShareReview, sidecar.DaemonMethodProgramShare, sidecar.DaemonMethodProgramUnshare} {
+	for _, method := range []string{sidecar.DaemonMethodProgramShareReview, sidecar.DaemonMethodProgramShare, sidecar.DaemonMethodProgramUnshare,
+		sidecar.DaemonMethodProgramShareNarrow} {
 		if slices.Contains(nativeHostRelayedMethods, method) {
 			t.Fatalf("native-host relays %s", method)
 		}
@@ -34,7 +35,7 @@ func TestUrProgramSharePrintsLinkOnceApproved(t *testing.T) {
 					ReviewId: "synthetic-review", ProgramId: program, Name: "Weekly‮ report", Description: "Reviews the week.",
 					Agents:  []sidecar.ProgramExportSheetAgent{{Name: "drafter", Model: "model-a"}},
 					Counts:  []*sidecar.ProgramShareCount{{Category: "agents", Count: 1}},
-					Removed: []sidecar.ProgramExportRemoved{}, Audience: "anyone", Link: link, ShareId: "abcdefghijklmnopqrstuvwxyz",
+					Removed: []sidecar.ProgramExportRemoved{}, Audience: "team", Link: link, ShareId: "abcdefghijklmnopqrstuvwxyz",
 					AgentxSha256: "ab12", AgentxByteCount: 321, Warning: sidecar.ProgramCommunityServingNoneAlwaysOn,
 					Expires: time.Unix(1_800_000_000, 0),
 				}, nil
@@ -78,6 +79,7 @@ func TestUrProgramSharePrintsLinkOnceApproved(t *testing.T) {
 	}
 	shown := tty.written.String()
 	for _, want := range []string{"Weekly", "drafter  model-a", "Holds: agents 1", "History: not included", link,
+		"Who sees the graph and the file: your network's members, signed in",
 		"no device that is always on serves this share", "Share this program?"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the terminal lacks %q: %q", want, shown)
@@ -103,6 +105,131 @@ func TestUrProgramSharePrintsLinkOnceApproved(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "Waiting for approval "+approval.String()) || strings.Count(stderr.String(), "Waiting") != 1 {
 		t.Fatalf("stderr: %q", stderr.String())
+	}
+}
+
+// ur program share --audience=anyone asks the daemon for a share with any URnetwork account and shows what a stranger
+// reads; with the history too, a yes of its own comes before the share's, and a no to either files nothing. A word that
+// is no audience never reaches the daemon, and a sheet for another audience than the one picked is not shared.
+func TestUrProgramShareWithAnyAccount(t *testing.T) {
+	program := sidecar.NewId()
+	stranger := []string{"They read the example agent's instructions", "They read its history too: 2 sessions and 3 files"}
+	reviews := []*sidecar.DaemonProgramShareReviewParams{}
+	shares := 0
+	answered := ""
+	directory := shortTestDirectory(t)
+	started := startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: sidecar.DaemonMethodProgramShareReview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &sidecar.DaemonProgramShareReviewParams{}
+				if err := json.Unmarshal(call.Params, params); err != nil {
+					return nil, err
+				}
+				reviews = append(reviews, params)
+				audience := params.Audience
+				if answered != "" {
+					audience = answered
+				}
+				return &sidecar.ProgramShareReview{
+					ReviewId: "synthetic-review", ProgramId: program, Name: "Weekly report", Agents: []sidecar.ProgramExportSheetAgent{},
+					Counts: []*sidecar.ProgramShareCount{}, Removed: []sidecar.ProgramExportRemoved{}, History: params.History, Audience: audience,
+					StrangerLines: stranger, Link: "https://programs-xzc4wjqf.net.example/abcdefghijklmnopqrstuvwxyz",
+					ShareId: "abcdefghijklmnopqrstuvwxyz", AgentxSha256: "ab12", Expires: time.Unix(1_800_000_000, 0),
+				}, nil
+			}},
+			{Name: sidecar.DaemonMethodProgramShare, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				shares++
+				entry := sidecar.NewId()
+				return &sidecar.ProgramShareResult{State: sidecar.ProgramShareStateShared, ShareId: "abcdefghijklmnopqrstuvwxyz",
+					Link: "https://programs-xzc4wjqf.net.example/abcdefghijklmnopqrstuvwxyz", EntryId: &entry}, nil
+			}},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	const historyQuestion, shareQuestion = "Let anyone with a URnetwork account read this program's history too?", "Share this program?"
+	run := func(lines []string, options ...string) (int, string) {
+		stdout.Reset()
+		stderr.Reset()
+		tty := &testTty{lines: lines}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		args := append([]string{"ur", "program", "share", program.String(), "--audience=anyone"}, options...)
+		return cli.main(t.Context(), args), tty.written.String()
+	}
+
+	code, shown := run([]string{"y"})
+	if code != urExitOk || shares != 1 || len(reviews) != 1 || reviews[0].Audience != "anyone" {
+		t.Fatalf("any account: exit %d, stderr %q, %d shares, reviews %+v", code, stderr.String(), shares, reviews)
+	}
+	for _, want := range append([]string{"Who sees the graph and the file: anyone signed in with a URnetwork account, in any network", shareQuestion}, stranger...) {
+		if !strings.Contains(shown, want) {
+			t.Errorf("the terminal lacks %q: %q", want, shown)
+		}
+	}
+	if strings.Contains(shown, historyQuestion) {
+		t.Error("asked for a history the share does not hold")
+	}
+	if code, _ := run([]string{"n"}); code != urExitOk || shares != 1 || stdout.String() != "Nothing shared.\n" {
+		t.Errorf("a no: exit %d, %d shares, %q", code, shares, stdout.String())
+	}
+	// the history is asked for apart, before the share
+	if code, shown := run([]string{"n"}, "--history"); code != urExitOk || shares != 1 || stdout.String() != "Nothing shared.\n" ||
+		!strings.Contains(shown, historyQuestion) || strings.Contains(shown, shareQuestion) {
+		t.Errorf("a no to the history: exit %d, %d shares, %q", code, shares, shown)
+	}
+	if code, shown := run([]string{"y", "n"}, "--history"); code != urExitOk || shares != 1 || !strings.Contains(shown, shareQuestion) {
+		t.Errorf("a yes to the history and a no to the share: exit %d, %d shares, %q", code, shares, shown)
+	}
+	if code, _ := run([]string{"y", "y"}, "--history"); code != urExitOk || shares != 2 {
+		t.Errorf("a yes to both: exit %d, stderr %q, %d shares", code, stderr.String(), shares)
+	}
+	shares = 1
+	answered = "team"
+	if code, _ := run([]string{"y"}); code == urExitOk || shares != 1 || !strings.Contains(stderr.String(), "differs from the selected audience") {
+		t.Errorf("a sheet for the members: exit %d, %d shares, %q", code, shares, stderr.String())
+	}
+	answered = ""
+	asked := len(reviews)
+	stderr.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "program", "share", program.String(), "--audience=everyone"}); code == urExitOk || len(reviews) != asked ||
+		!strings.Contains(stderr.String(), "--audience takes team") {
+		t.Errorf("a word that is no audience: exit %d, %q", code, stderr.String())
+	}
+}
+
+// ur program narrow sends one share as the person's act and says what it changed.
+func TestUrProgramNarrow(t *testing.T) {
+	const share = "abcdefghijklmnopqrstuvwxyz"
+	calls := []*sidecar.DaemonProgramShareNarrowParams{}
+	directory := shortTestDirectory(t)
+	started := startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodProgramShareNarrow,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &sidecar.DaemonProgramShareNarrowParams{}
+				if err := json.Unmarshal(call.Params, params); err != nil {
+					return nil, err
+				}
+				calls = append(calls, params)
+				return &sidecar.ProgramShareNarrowResult{ShareId: params.Share, Narrowed: len(calls) == 1}, nil
+			}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	for _, want := range []string{
+		"Only your network's members can open share " + share + " from now on. What someone already opened or saved can't be taken back.\n",
+		"Only your network's members can open share " + share + " already.\n",
+	} {
+		stdout.Reset()
+		if code := cli.main(t.Context(), []string{"ur", "program", "narrow", share}); code != urExitOk || stdout.String() != want {
+			t.Errorf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+		}
+	}
+	if len(calls) != 2 || calls[0].Share != share {
+		t.Errorf("the calls: %+v", calls)
 	}
 }
 
@@ -150,5 +277,24 @@ func TestUrProgramShareUnavailableHost(t *testing.T) {
 	shown := urProgramShareSheetText(review)
 	if !strings.Contains(shown, review.Link) || !strings.Contains(shown, "link is unavailable") || strings.Contains(shown, "Served by:") {
 		t.Fatal(shown)
+	}
+}
+
+// ur program show says whom each link is for, and what the network's setting makes of it now.
+func TestUrProgramShareWho(t *testing.T) {
+	const anyone, team = sidecar.ProgramShareAudienceNameAnyone, sidecar.ProgramShareAudienceNameTeam
+	for _, c := range []struct {
+		audience string
+		now      string
+		want     string
+	}{
+		{audience: team, now: team, want: "your network's members"},
+		{audience: anyone, now: anyone, want: "any URnetwork account"},
+		{audience: anyone, now: team, want: "any URnetwork account, held to your network's members by its setting"},
+		{audience: team, want: "your network's members, closed to everyone while your network's sharing is off or unread"},
+	} {
+		if got := urProgramShareWho(&sidecar.ProgramListShare{Audience: c.audience, AudienceNow: c.now}); got != c.want {
+			t.Errorf("%q now %q reads %q", c.audience, c.now, got)
+		}
 	}
 }

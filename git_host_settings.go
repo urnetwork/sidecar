@@ -50,11 +50,13 @@ type GitHostSettings struct {
 
 	// From the first dialed byte until the host has taken the key.
 	ConnectTimeout time.Duration
-	// The longest a host may send nothing while a transfer runs.
-	IdleTimeout time.Duration
-	// The most refs a host may list, and their bytes.
-	RefCount     int
-	RefByteCount int64
+	// The longest a host may send nothing while a transfer runs, and the longest one session may take, whatever it sends.
+	IdleTimeout    time.Duration
+	SessionTimeout time.Duration
+	// The most refs a host may list, and their bytes; the most bytes in which it says what it can do.
+	RefCount            int
+	RefByteCount        int64
+	CapabilityByteCount int
 	// The most bytes one transfer brings, counted as they arrive, and the most commits a fetch says are here already.
 	TransferByteCount int64
 	HaveCount         int
@@ -96,8 +98,10 @@ func DefaultGitHostSettings() *GitHostSettings {
 		AskAgainInTaintedRun:     true,
 		ConnectTimeout:           30 * time.Second,
 		IdleTimeout:              2 * time.Minute,
+		SessionTimeout:           2 * time.Hour,
 		RefCount:                 200 * 1000,
 		RefByteCount:             32 * 1024 * 1024,
+		CapabilityByteCount:      64 * 1024,
 		TransferByteCount:        1024 * 1024 * 1024,
 		HaveCount:                200,
 		PackObjectCount:          2_000_000,

@@ -102,11 +102,14 @@ func TestUrIdGroupWritesCarryTheirSelectedRepo(t *testing.T) {
 		t.Fatalf("the create reply did not name the returned repo: %v", err)
 	}
 	params := map[string]any{"network": "acme", "name": "team", "expected_repo_id": repoId, "member_id": memberId}
-	for _, method := range []string{urMethodIdGroupAdd, urMethodIdGroupRemove} {
+	for _, method := range []string{urMethodIdGroupAdd, urMethodIdGroupRemove, urMethodIdRemove} {
 		var refusal *sidecar.DaemonRpcError
 		err := control.Call(ctx, method, params, false, &urIdReply{})
 		if !errors.As(err, &refusal) || refusal.Code != sidecar.DaemonRpcConfirmationRequired {
 			t.Fatalf("%s accepted an unconfirmed call: %v", method, err)
+		}
+		if method == urMethodIdRemove {
+			continue
 		}
 		if err := control.Call(ctx, method, params, true, &urIdReply{}); err != nil {
 			t.Fatal(err)
@@ -114,7 +117,7 @@ func TestUrIdGroupWritesCarryTheirSelectedRepo(t *testing.T) {
 	}
 	delete(params, "member_id")
 	removed := &urIdReply{}
-	if err := control.Call(ctx, urMethodIdRemove, params, false, removed); err != nil ||
+	if err := control.Call(ctx, urMethodIdRemove, params, true, removed); err != nil ||
 		removed.ApprovalId == nil || *removed.ApprovalId != approvalId {
 		t.Fatalf("a bound delete lost its alias approval: %v", err)
 	}
@@ -122,7 +125,7 @@ func TestUrIdGroupWritesCarryTheirSelectedRepo(t *testing.T) {
 	oldRepoId := sidecar.Id{0x52}
 	params["expected_repo_id"] = oldRepoId
 	var refusal *sidecar.DaemonRpcError
-	if err := control.Call(ctx, urMethodIdRemove, params, false, &urIdReply{}); !errors.As(err, &refusal) ||
+	if err := control.Call(ctx, urMethodIdRemove, params, true, &urIdReply{}); !errors.As(err, &refusal) ||
 		refusal.Message != sidecar.ErrMailConfigGroupChanged.Error() {
 		t.Fatalf("a stale group delete lost its refusal: %v", err)
 	}
@@ -157,7 +160,7 @@ func TestUrIdGroupWritesRefuseUnusableRepoScopes(t *testing.T) {
 	duplicate := json.RawMessage(`{"network":"acme","name":"team","expected_repo_id":"` +
 		repoId.String() + `","expected_repo_id":"` + repoId.String() + `"}`)
 	var refusal *sidecar.DaemonRpcError
-	if err := control.Call(ctx, urMethodIdRemove, duplicate, false, &urIdReply{}); !errors.As(err, &refusal) ||
+	if err := control.Call(ctx, urMethodIdRemove, duplicate, true, &urIdReply{}); !errors.As(err, &refusal) ||
 		refusal.Message != "the expected group repo is named twice" {
 		t.Fatalf("a duplicate repo scope was not refused at decode: %v", err)
 	}

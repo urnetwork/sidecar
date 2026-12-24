@@ -14,8 +14,8 @@
 //	                       path where no file stands, through a private temporary file beside it (ProgramExportResult);
 //	                       the review is spent, whatever the outcome
 //
-// Both are refused to a caller with a harness process among its ancestors unless ur confirmed them on /dev/tty, as
-// program.* acts are (ErrProgramPersonAct, §29.6).
+// Both are refused to a caller with a harness process among its ancestors, as program.* acts are (program_daemon.go;
+// ErrProgramPersonAct, §29.6).
 
 package sidecar
 

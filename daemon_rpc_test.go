@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ import (
 // A daemon with no listener, for dispatch tests.
 func newDispatchTestDaemon(t *testing.T) *Daemon {
 	t.Helper()
-	settings := &DaemonSettings{Instance: "default", StateDirectory: t.TempDir(), Local: DefaultSidecarSettings().LocalSettings, Version: "synthetic-version"}
+	settings := &DaemonSettings{Instance: "default", StateDirectory: t.TempDir(), Local: DefaultSidecarSettings().LocalSettings, Ingest: cheapKeychainSettings().Ingest, Version: "synthetic-version"}
 	return newDaemonOn(context.Background(), settings, nopCloser{}, nil)
 }
 
@@ -31,9 +32,14 @@ func runUnbounded(handler func(ctx context.Context) (any, error)) (any, error, b
 	return result, err, false
 }
 
-// One request line's response in mode.
+// One request line's response in mode, to the test's own process, which stands for a person's app: no run holds it.
 func dispatchTest(daemon *Daemon, mode string, line string) *daemonRpcResponse {
-	return daemon.dispatch([]byte(line), &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: mode, Version: "synthetic-version"}}, runUnbounded)
+	return dispatchTestFrom(daemon, mode, line, os.Getpid())
+}
+
+// One request line's response in mode, to the process pid, as the socket names it, 0 where it names none.
+func dispatchTestFrom(daemon *Daemon, mode string, line string, pid int) *daemonRpcResponse {
+	return daemon.dispatch([]byte(line), &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: mode, Version: "synthetic-version", PeerPid: int64(pid)}}, runUnbounded)
 }
 
 // D-CORE-9: the mode selects a protocol, never a privilege. A Confirm method runs only from control with the ur's

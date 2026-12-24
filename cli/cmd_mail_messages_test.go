@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -167,8 +168,13 @@ func newTestUrMailTerminalClient() *testUrMailTerminalClient {
 // A daemon on client with extra methods, and a ur whose terminal answers lines.
 func startTestUrMailTerminal(t *testing.T, client *testUrMailTerminalClient, methods []*sidecar.DaemonMethod, lines ...string) (*urCli, *testUrMailTerminal) {
 	t.Helper()
+	return startTestUrMailTerminalOn(t, &testUrMailTerminalTarget{client: client}, methods, lines...)
+}
+
+// startTestUrMailTerminal on a target that answers more than mail.
+func startTestUrMailTerminalOn(t *testing.T, target urDaemonTarget, methods []*sidecar.DaemonMethod, lines ...string) (*urCli, *testUrMailTerminal) {
+	t.Helper()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		target := &testUrMailTerminalTarget{client: client}
 		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
 			t.Fatal(err)
 		}
@@ -287,6 +293,46 @@ func TestUrMailCantDriveTheTerminal(t *testing.T) {
 		!strings.Contains(own, "\nAttached: ") || strings.Contains(own, "not for a person") ||
 		text != "Hello Bo\n"+strings.Replace(testUrMailHostileShown, "cd2J", "c\nd2J", 1)+"\nSecurity: nobody could read this\n> before\n" {
 		t.Errorf("the message printed %q, then %q", own, text)
+	}
+}
+
+// The daemon refuses mail.read to an agent, whose own tool answers ur mail read then. Any other refusal is the answer.
+func TestUrMailReadGivesAnAgentItsToolsAnswer(t *testing.T) {
+	id := testUrMailInboxMessage(1, "").Id
+	for name, testCase := range map[string]struct {
+		refusal error
+		asked   bool
+	}{
+		"an agent": {refusal: errors.New("this is for the person alone; " + urMailAgentWords), asked: true},
+		"a person": {refusal: sidecar.ErrMailViewEntryAbsent},
+	} {
+		asked := make(chan []string, 4)
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			for _, method := range []*sidecar.DaemonMethod{
+				{Name: urMethodMailRead, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) { return nil, testCase.refusal }},
+				{Name: sidecar.HarnessDaemonMethodCommand, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+					params := &sidecar.HarnessCommandParams{}
+					if err := decodeUrParams(call, params); err != nil {
+						return nil, err
+					}
+					asked <- params.Words
+					return &sidecar.HarnessCommandReply{Text: "what the tool gives " + testUrMailHostile}, nil
+				}},
+			} {
+				if err := daemon.RegisterMethod(method); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		code := testUrRun(cli, "mail", "read", id)
+		if (code == urExitOk) != testCase.asked || strings.Contains(stdout.String(), "what the tool gives") != testCase.asked || strings.ContainsRune(stdout.String(), '\x1b') ||
+			!testCase.asked && !strings.Contains(stderr.String(), testCase.refusal.Error()) {
+			t.Errorf("%s: exit %d, %q, %q", name, code, stdout, stderr)
+		}
+		if len(asked) != 0 != testCase.asked || testCase.asked && !slices.Equal(<-asked, []string{"mail", "read", id}) {
+			t.Errorf("%s: the tool was asked: %v", name, !testCase.asked)
+		}
 	}
 }
 
@@ -438,10 +484,16 @@ func (self *testUrMailSends) methods() []*sidecar.DaemonMethod {
 			if params.Action != (sidecar.Id{0x72}) || params.WaitMs <= 0 || params.Network != (sidecar.Id{0x11}).String() {
 				return nil, sidecar.ErrMailOnApprovalUnknown
 			}
-			self.waiting <- struct{}{}
+			select {
+			case self.waiting <- struct{}{}:
+			default:
+			}
 			select {
 			case <-self.approved:
 				return self.reply(), nil
+			case <-time.After(10 * time.Millisecond):
+				// the wait is over before the approval came
+				return &sidecar.DaemonMailOnApprovalReply{Action: &sidecar.Id{0x72}, ApprovalId: &sidecar.Id{0x73}}, nil
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
@@ -663,6 +715,103 @@ func TestUrMailReplyStartsAsTheAppsStartOne(t *testing.T) {
 	}
 	if len(sends.sent()) != 2 {
 		t.Errorf("%d answers went out", len(sends.sent()))
+	}
+}
+
+// The question says that an answer goes elsewhere than to its sender, naming both, and says nothing where it doesn't.
+func TestUrMailReplySaysWhoAsksForTheAnswer(t *testing.T) {
+	const ask = "send this to "
+	cases := []struct {
+		from    string
+		replyTo string
+		labels  []string
+		notice  string
+	}{
+		{from: "Ada <ada@sender.example>", replyTo: "Ada <desk@other.example>", notice: "The sender is ada@sender.example, but asks for answers at desk@other.example.\n"},
+		{
+			from: "ada@sender.example", replyTo: "ada@sender.example, desk@other.example",
+			notice: "The sender is ada@sender.example, but asks for answers at ada@sender.example, desk@other.example.\n",
+		},
+		{from: testUrMailHostile + " <ada@sender.example>", replyTo: "desk@other.example", notice: "The sender's address can't be read, and answers go to desk@other.example.\n"},
+		{from: "Ada <ada@sender.example>", replyTo: "ADA@sender.example"},
+		{from: "Ada <ada@sender.example>"},
+		{from: "Bo <bo@acme.root.example>", replyTo: "desk@other.example", labels: []string{sidecar.MailLabelSent}},
+	}
+	sends := &testUrMailSends{outcomes: []string{"queued"}}
+	client := newTestUrMailTerminalClient()
+	cli, terminal := startTestUrMailTerminal(t, client, sends.methods(), slices.Repeat([]string{"n"}, len(cases))...)
+	for i, testCase := range cases {
+		client.inbox.read.From, client.inbox.read.Labels = testCase.from, testCase.labels
+		client.inbox.read.Headers = []*sidecar.MailInboxHeader{{Name: "From", Value: testCase.from}, {Name: "To", Value: "eve@third.example"}}
+		if testCase.replyTo != "" {
+			client.inbox.read.Headers = append(client.inbox.read.Headers, &sidecar.MailInboxHeader{Name: "Reply-To", Value: testCase.replyTo})
+		}
+		cli.stdin = strings.NewReader("Thanks\n")
+		before := terminal.tty.written.Len()
+		if code := testUrRun(cli, "mail", "reply", client.inbox.read.Id); code != urExitOk {
+			_, stderr := terminal.output()
+			t.Fatalf("%d: exit %d, %q", i, code, stderr)
+		}
+		question := terminal.tty.written.String()[before:]
+		if notice, _, asked := strings.Cut(question, ask); !asked || notice != testCase.notice {
+			t.Errorf("%d: the question %q", i, question)
+		}
+	}
+	if len(sends.sent()) != 0 {
+		t.Errorf("%d answers went out without a yes", len(sends.sent()))
+	}
+}
+
+// An answer names the message it answers and those before it, so that it lands in the same conversation. Of a long one
+// the first and the last go along, and an id that no header may carry doesn't.
+func TestUrMailReplyJoinsTheConversation(t *testing.T) {
+	long, kept := []string{}, []string{"m0@sender.example"}
+	for i := range 25 {
+		long = append(long, fmt.Sprintf("<m%d@sender.example>", i))
+		if 5 < i {
+			kept = append(kept, fmt.Sprintf("m%d@sender.example", i))
+		}
+	}
+	cases := []struct {
+		name       string
+		headers    map[string]string
+		inReplyTo  string
+		references []string
+	}{
+		{name: "the first message", headers: map[string]string{"Message-ID": "<b@sender.example>"}, inReplyTo: "b@sender.example"},
+		{
+			name: "a later one", headers: map[string]string{"Message-ID": "<c@sender.example>", "In-Reply-To": "<b@sender.example>", "References": "<a@sender.example> <b@sender.example>"},
+			inReplyTo: "c@sender.example", references: []string{"a@sender.example", "b@sender.example"},
+		},
+		{
+			name: "one with no References", headers: map[string]string{"Message-ID": "<c@sender.example>", "In-Reply-To": "<b@sender.example>"},
+			inReplyTo: "c@sender.example", references: []string{"b@sender.example"},
+		},
+		{name: "a long one", headers: map[string]string{"Message-ID": "<last@sender.example>", "References": strings.Join(long, " ")}, inReplyTo: "last@sender.example", references: kept},
+		{
+			name: "ids no header may carry", headers: map[string]string{
+				"Message-ID": "<c@sender.example>", "References": "<a@sender.example> <caf\u00e9@sender.example> <nowhere> <" + strings.Repeat("x", 256) + "@sender.example> <a@sender.example> <c@sender.example> <cut@sender",
+			}, inReplyTo: "c@sender.example", references: []string{"a@sender.example"},
+		},
+		{name: "a message with no id", headers: map[string]string{"References": "<a@sender.example>"}},
+	}
+	sends := &testUrMailSends{outcomes: []string{"queued"}}
+	client := newTestUrMailTerminalClient()
+	cli, terminal := startTestUrMailTerminal(t, client, sends.methods(), slices.Repeat([]string{"y"}, len(cases))...)
+	headers := client.inbox.read.Headers
+	for i, testCase := range cases {
+		client.inbox.read.Headers = slices.Clone(headers)
+		for name, value := range testCase.headers {
+			client.inbox.read.Headers = append(client.inbox.read.Headers, &sidecar.MailInboxHeader{Name: name, Value: value})
+		}
+		cli.stdin = strings.NewReader("Thanks\n")
+		if code := testUrRun(cli, "mail", "reply", client.inbox.read.Id); code != urExitOk {
+			_, stderr := terminal.output()
+			t.Fatalf("%s: exit %d, %q", testCase.name, code, stderr)
+		}
+		if sent := sends.sent()[i]; sent.InReplyTo != testCase.inReplyTo || !slices.Equal(sent.References, testCase.references) {
+			t.Errorf("%s: answers %q after %v", testCase.name, sent.InReplyTo, sent.References)
+		}
 	}
 }
 

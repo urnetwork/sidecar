@@ -58,7 +58,9 @@ func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*Evs
 	if key, err := manager.readHeldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
 	}
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	// A flow may have published a key while this call waited.
 	if key, err := manager.heldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
@@ -137,7 +139,9 @@ func (self *GkmGroupClient) RepoKey(ctx context.Context, repoId Id, generation u
 	if key, err := manager.readHeldRepoKey(generation); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
 	}
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	if key, err := manager.heldRepoKey(generation); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
@@ -232,7 +236,9 @@ func (self *GkmGroupClient) EnsureWritable(ctx context.Context, repoId Id) (*Evs
 	if err := manager.directoryRotateWait(ctx); err != nil {
 		return nil, err
 	}
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	return manager.ensureWritableInFlow(ctx)
 }

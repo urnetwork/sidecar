@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The migration's driver and mover apart (STORAGE-814 T48; §11.13.1's driver and bar rows; question
 // storage-plan-migration-driver, QD-1557): the wizard runs on an Owner's consented, not read_only device, the driver,

@@ -656,7 +656,7 @@ func TestMailRemoteProverBurnerReplyNeedsALiveLabel(t *testing.T) {
 	domain := info.Label + ".acme.root.example"
 	args := &MailReplyArgs{
 		From: "shop@" + domain, To: []string{"orders@store.example"}, Subject: "Order", Text: "Thanks.",
-		InReplyTo: "order-77@store.example", References: []string{"order-70@store.example"},
+		InReplyTo: "order-77@store.example", References: []string{"order-70@store.example"}, ReplySubject: "Your order",
 	}
 	sent, err := pair.paired.client.Reply(ctx, args)
 	if err != nil || len(sent.EffectKey) == 0 {

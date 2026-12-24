@@ -267,7 +267,8 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	if err != nil || len(book.decisions) == 0 {
 		return 0
 	}
-	if err := self.publishMailBlocks(run.ctx, book); err != nil {
+	// the person blocked these senders before: what their receivers read is this device's to keep
+	if err := self.publishMailBlocks(withStatementUpkeep(run.ctx), book); err != nil {
 		return self.settings.Vault.blockSettings().RetryInterval
 	}
 	now := self.clock.Now()

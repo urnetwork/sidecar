@@ -10,7 +10,8 @@
 // written twice; Ctrl-C takes it back.
 //
 // An answer starts as the apps start one: to the message's Reply-To, else to its sender, from the address it arrived at,
-// with its text quoted below. Mail to a category can't be answered, since an answer from any other address would tell its
+// with its text quoted below, and in its conversation. Where the Reply-To isn't the sender's own address, the question
+// names both. Mail to a category can't be answered, since an answer from any other address would tell its
 // sender who the person is.
 
 package main
@@ -37,8 +38,8 @@ const (
 	urMailTextMaxByteCount = 32 * 1024 * 1024
 	// The most characters of a message that its answer quotes, as the apps quote.
 	urMailQuoteMaxCharCount = 20_000
-	// How long one wait for an approval takes, under the call's own timeout.
-	urMailApprovalWait = 25 * time.Second
+	// How long one wait for an approval takes, and so how long Ctrl-C may go unseen.
+	urMailApprovalWait = time.Second
 	// How long taking a message back may take, once the person ended the wait.
 	urMailWithdrawTimeout = 5 * time.Second
 )
@@ -66,7 +67,7 @@ func runUrMailSend(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if len(draft.To)+len(draft.Cc)+len(draft.Bcc) == 0 {
 		return errUrMailNoRecipient
 	}
-	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), "")
+	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), "", "")
 }
 
 func runUrMailReply(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -86,7 +87,7 @@ func runUrMailReply(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	if subject := urOptionString(options, "--subject"); subject != "" {
 		draft.Subject = subject
 	}
-	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), urMailQuoteOf(message))
+	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), urMailQuoteOf(message), urMailReplyNotice(message, draft.To))
 }
 
 // The values of a message's header field.
@@ -113,23 +114,7 @@ func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftPara
 		// an answer to what the person sent goes to whom they sent it
 		fields = [][]string{urMailHeader(message, "To")}
 	}
-	to := []string{}
-	for _, values := range fields {
-		for _, value := range values {
-			addresses, err := mail.ParseAddressList(value)
-			if err != nil {
-				continue
-			}
-			for _, address := range addresses {
-				if !slices.Contains(to, address.Address) {
-					to = append(to, address.Address)
-				}
-			}
-		}
-		if len(to) != 0 {
-			break
-		}
-	}
+	to := urMailFirstAddresses(fields...)
 	if len(to) == 0 {
 		return nil, errUrMailNoSender
 	}
@@ -137,7 +122,85 @@ func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftPara
 	if len(subject) < 3 || !strings.EqualFold(subject[:3], "Re:") {
 		subject = strings.TrimSpace("Re: " + subject)
 	}
-	return &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: subject}, nil
+	draft := &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: subject}
+	draft.InReplyTo, draft.References = urMailThreadOf(message, sidecar.DefaultMailSendSettings())
+	return draft, nil
+}
+
+// The message ids of a header field's value (RFC 5322 section 3.6.4) that a send may name, in order.
+func urMailMessageIds(settings *sidecar.MailSendSettings, values []string) []string {
+	ids := []string{}
+	for _, value := range values {
+		for _, part := range strings.Split(value, "<")[1:] {
+			id, _, closed := strings.Cut(part, ">")
+			id = strings.TrimSpace(id)
+			if closed && len(id) <= settings.MessageIdMaxByteCount && strings.Contains(id, "@") &&
+				!strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || '~' < r }) && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// The conversation that an answer to message joins: the message's own id, and those before it, oldest first. Of a long
+// one the first stays, by which a conversation is found, and the last. A message without an id has none.
+func urMailThreadOf(message *sidecar.MailInboxRead, settings *sidecar.MailSendSettings) (inReplyTo string, references []string) {
+	own := urMailMessageIds(settings, urMailHeader(message, "Message-ID"))
+	if len(own) == 0 {
+		return "", nil
+	}
+	before := urMailMessageIds(settings, urMailHeader(message, "References"))
+	if len(before) == 0 {
+		before = urMailMessageIds(settings, urMailHeader(message, "In-Reply-To"))
+	}
+	before = slices.DeleteFunc(before, func(id string) bool { return id == own[0] })
+	if over := len(before) - settings.ReferenceMaxCount; 0 < over {
+		before = slices.Delete(before, 1, 1+over)
+	}
+	return own[0], before
+}
+
+// The addresses of the first of fields that holds any, each once. A value that doesn't read counts as none.
+func urMailFirstAddresses(fields ...[]string) []string {
+	found := []string{}
+	for _, values := range fields {
+		for _, value := range values {
+			addresses, err := mail.ParseAddressList(value)
+			if err != nil {
+				continue
+			}
+			for _, address := range addresses {
+				if !slices.Contains(found, address.Address) {
+					found = append(found, address.Address)
+				}
+			}
+		}
+		if len(found) != 0 {
+			break
+		}
+	}
+	return found
+}
+
+// What the question of an answer to message says first where the answer goes to an address that isn't its sender's: a
+// Reply-To may lead to anyone. "" where every address of to is the sender's, or the person sent the message.
+func urMailReplyNotice(message *sidecar.MailInboxRead, to []string) string {
+	if slices.Contains(message.Labels, sidecar.MailLabelSent) {
+		return ""
+	}
+	senders := urMailFirstAddresses(urMailHeader(message, "From"), []string{message.From})
+	others := slices.DeleteFunc(slices.Clone(to), func(address string) bool {
+		return slices.ContainsFunc(senders, func(sender string) bool { return strings.EqualFold(sender, address) })
+	})
+	if len(others) == 0 {
+		return ""
+	}
+	sender := sidecar.HarnessSanitizeLine(strings.Join(senders, ", "))
+	if sender == "" {
+		return fmt.Sprintf("The sender's address can't be read, and answers go to %s.", strings.Join(to, ", "))
+	}
+	return fmt.Sprintf("The sender is %s, but asks for answers at %s.", sender, strings.Join(to, ", "))
 }
 
 // message as its answer quotes it, below what the person writes.
@@ -207,8 +270,9 @@ func urMailOwnAddress(ctx context.Context, cli *urCli, network string) (string, 
 	return "", errors.New("say which address to write from with --from: " + sidecar.HarnessSanitizeLine(strings.Join(addresses, ", ")))
 }
 
-// Takes the text, asks the person and sends draft, with quote below what they wrote.
-func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams, path string, quote string) error {
+// Takes the text, asks the person and sends draft, with quote below what they wrote. notice is a sentence the question
+// starts with, "" for none.
+func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams, path string, quote string, notice string) error {
 	for _, address := range slices.Concat([]string{draft.From}, draft.To, draft.Cc, draft.Bcc) {
 		if sidecar.HarnessSanitizeLine(address) != address {
 			return errUrMailAddressHidden
@@ -246,6 +310,9 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 	if 0 < len(draft.Bcc) {
 		question += ", with a hidden copy to " + strings.Join(draft.Bcc, ", ")
 	}
+	if notice != "" {
+		question = notice + "\n" + question
+	}
 	confirmed, err := confirmOnTty(cli, question+"?")
 	if err != nil {
 		return err
@@ -273,12 +340,35 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 	err = call(ctx, sidecar.DaemonMethodMailOnApprovalSend, &sidecar.DaemonMailOnApprovalSendParams{
 		DaemonMailOnApprovalParams: sidecar.DaemonMailOnApprovalParams{MemberReviewScope: *scope, WhenApproved: true},
 		From:                       draft.From, To: draft.To, Cc: draft.Cc, Bcc: draft.Bcc, Subject: draft.Subject, Text: draft.Text,
+		InReplyTo: draft.InReplyTo, References: draft.References,
 	}, true, reply)
 	if err != nil {
 		return urMailSendError(err)
 	}
+	// takes the message back on the session that holds it
+	takeBack := func(action *sidecar.DaemonMailOnApprovalActionParams) error {
+		withdrawCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), urMailWithdrawTimeout)
+		defer cancel()
+		withdrawn := &sidecar.DaemonMailOnApprovalWithdrawReply{}
+		params := &sidecar.DaemonMailOnApprovalActionParams{Network: action.Network, Action: action.Action}
+		if err := call(withdrawCtx, sidecar.DaemonMethodMailOnApprovalWithdraw, params, false, withdrawn); err == nil && withdrawn.Withdrawn {
+			cli.printf("taken back: nothing was sent\n")
+			return nil
+		}
+		return errors.New("it could not be taken back for certain: look in Sent before you send it again")
+	}
 	if !reply.Done && reply.Action != nil && reply.ApprovalId != nil {
-		cli.printf("waiting for approval: run ur approve %s on another approval-capable device, and it goes out. Ctrl-C takes it back.\n", reply.ApprovalId)
+		where, err := urApproveInPlace(ctx, cli, *reply.ApprovalId)
+		if err != nil {
+			back := takeBack(&sidecar.DaemonMailOnApprovalActionParams{Network: scope.Network, Action: *reply.Action})
+			if back != nil || ctx.Err() != nil {
+				return back
+			}
+			return err
+		}
+		if where != "" {
+			cli.printf("waiting for approval: run %s, and it goes out. Ctrl-C takes it back.\n", where)
+		}
 	}
 	for !reply.Done {
 		if reply.Action == nil {
@@ -286,23 +376,17 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 		}
 		action := &sidecar.DaemonMailOnApprovalActionParams{Network: scope.Network, Action: *reply.Action, WaitMs: urMailApprovalWait.Milliseconds()}
 		next := &sidecar.DaemonMailOnApprovalReply{}
-		if err := call(ctx, sidecar.DaemonMethodMailOnApprovalWait, action, false, next); err != nil {
-			if ctx.Err() == nil {
-				return urMailSendError(err)
-			}
-			withdrawCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), urMailWithdrawTimeout)
-			defer cancel()
-			action.WaitMs = 0
-			withdrawn := &sidecar.DaemonMailOnApprovalWithdrawReply{}
-			if err := call(withdrawCtx, sidecar.DaemonMethodMailOnApprovalWithdraw, action, false, withdrawn); err == nil && withdrawn.Withdrawn {
-				cli.printf("taken back: nothing was sent\n")
-				return nil
-			}
-			return errors.New("it could not be taken back for certain: look in Sent before you send it again")
+		// a call that is cut short ends its session, and nothing could be taken back on it: Ctrl-C counts between two waits
+		err := call(context.WithoutCancel(ctx), sidecar.DaemonMethodMailOnApprovalWait, action, false, next)
+		if err != nil && ctx.Err() == nil {
+			return urMailSendError(err)
+		}
+		if ctx.Err() != nil && (err != nil || !next.Done) {
+			return takeBack(action)
 		}
 		reply = next
 	}
-	err = printUrMailSent(cli, reply)
+	err = printUrMailSent(ctx, cli, reply)
 	refused := func(recipient *sidecar.DaemonMailOnApprovalRecipient) bool {
 		return recipient.Outcome == string(sidecar.MailSendInternetRefused)
 	}
@@ -341,10 +425,10 @@ var urMailOutcomeWords = map[string]string{
 }
 
 // Prints how a send ended, a line for each recipient, and fails where one of them got nothing.
-func printUrMailSent(cli *urCli, reply *sidecar.DaemonMailOnApprovalReply) error {
+func printUrMailSent(ctx context.Context, cli *urCli, reply *sidecar.DaemonMailOnApprovalReply) error {
 	if reply.Send == nil {
 		if reply.ApprovalId != nil {
-			cli.printf("approval pending: run ur approve %s on another approval-capable device, then send it again. ur keeps no copy of the text.\n", reply.ApprovalId)
+			cli.printf("approval pending: run %s, then send it again. ur keeps no copy of the text.\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
 			return &urExitError{code: urExitFailed, err: errors.New("the message waits for approval")}
 		}
 		return errors.New("the daemon answered no send: look in Sent before you send it again")
