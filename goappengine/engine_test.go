@@ -1,3 +1,5 @@
+//go:build ((darwin && (!ios || macos)) || (linux && !android) || windows) && !ios_extension && !sidecar_http && !sidecar_page
+
 package goappengine
 
 import (
@@ -478,21 +480,15 @@ func TestMemoryFilesCountWhatTheyHold(t *testing.T) {
 	}
 }
 
-// Whoever builds this package for a phone or for a page gets an error that says why: phone.go is part of each such build,
-// and no build has it that compiles.
+// The package has no file for a phone, a page or a network extension, so a build of theirs that names it fails.
 func TestNoPhoneBuildsThis(t *testing.T) {
-	for _, target := range []string{"android/arm64", "ios/arm64", "js/wasm"} {
-		system, processor, _ := strings.Cut(target, "/")
-		environment := append(os.Environ(), "GOOS="+system, "GOARCH="+processor, "CGO_ENABLED=0")
-		list := exec.Command("go", "list", "-f", "{{.GoFiles}}", ".")
-		list.Env = environment
-		if output, err := list.Output(); err != nil || !strings.Contains(string(output), "phone.go") {
-			t.Errorf("%s builds %s, %v", target, output, err)
-		}
-		build := exec.Command("go", "build", "-o", os.DevNull, "phone.go")
-		build.Env = environment
-		if output, err := build.CombinedOutput(); err == nil || !strings.Contains(string(output), "undefined: wazero_does_not_run_on_phones_or_in_a_page") {
-			t.Errorf("%s: %v\n%s", target, err, output)
+	for _, target := range []struct{ system, processor, tags string }{
+		{"android", "arm64", ""}, {"ios", "arm64", ""}, {"js", "wasm", ""}, {"js", "wasm", "sidecar_page"}, {"darwin", "arm64", "ios_extension"},
+	} {
+		build := exec.Command("go", "build", "-o", os.DevNull, "-tags", target.tags, ".")
+		build.Env = append(os.Environ(), "GOOS="+target.system, "GOARCH="+target.processor, "CGO_ENABLED=0")
+		if output, err := build.CombinedOutput(); err == nil || !strings.Contains(string(output), "build constraints exclude all Go files") {
+			t.Errorf("%+v: %v\n%s", target, err, output)
 		}
 	}
 }

@@ -5,6 +5,7 @@
 package check
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -217,4 +218,19 @@ func TestLayeringFailsOnThePageWorkerLinkingGoapp(t *testing.T) {
 	wantFindings(t, fixture.open().goAppLegFindings(t),
 		"sidecar_http js/wasm links @module@/goapp, which builds Go apps",
 		sidecarPageLegName+" links @module@/goapp, which builds Go apps")
+}
+
+func TestLayeringFailsOnAPhoneLinkingTheGoAppEngine(t *testing.T) {
+	fixture := newFixture(t)
+	legNames := []string{"root linux/amd64", "gomobile android/arm64", "gomobile ios/arm64", "gomobile ios/arm64 extension", sidecarPageLegName}
+	fixture.keepLegs(legNames...)
+	fixture.write("goappengine/engine.go", "package goappengine\n")
+	wantFindings(t, fixture.open().goAppEngineLegFindings(t))
+	fixture.write("planted_engine.go", "package sidecar\n\nimport _ \"@module@/goappengine\"\n")
+	want := []string{}
+	for _, name := range legNames[1:] {
+		want = append(want, name+" links @module@/goappengine, which runs Go apps on desktops alone")
+	}
+	slices.Sort(want)
+	wantFindings(t, fixture.open().goAppEngineLegFindings(t), want...)
 }
