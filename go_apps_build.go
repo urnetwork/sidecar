@@ -35,7 +35,8 @@ type GoAppFault struct {
 
 // The build that is out, or how the last one here ended.
 type GoAppBuild struct {
-	// empty when none is out
+	// Empty when none is out. GoAppPhasePrepare while the Go app's Building is false: nobody builds it, and its page made
+	// the compiler begin to get ready
 	Phase      string `json:"phase,omitempty"`
 	DoneCount  int64  `json:"done_count,omitempty"`
 	TotalCount int64  `json:"total_count,omitempty"`
@@ -188,6 +189,10 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 	if builder == nil {
 		return ErrGoAppNoEngine
 	}
+	_, toolsByteCount := builder.GoAppToolchain()
+	if agent != nil && toolsByteCount != 0 {
+		return goAppRefusal(GoAppRefusedNotAllowed, "the first build here downloads Go's compiler, so the person has to make it", nil)
+	}
 	record, err := self.record(ctx, key)
 	if err != nil {
 		return err
@@ -205,7 +210,6 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 			}
 		}
 	}
-	_, toolsByteCount := builder.GoAppToolchain()
 	buildCtx, cancel := context.WithCancel(self.ctx)
 	building := &goAppBuilding{cancel: cancel, done: make(chan struct{}), runId: runId, shown: GoAppBuild{Phase: GoAppPhaseModules, ToolsByteCount: toolsByteCount}}
 	if 0 < toolsByteCount {
@@ -375,7 +379,8 @@ func (self discardWriter) Write(content []byte) (int, error) {
 	return len(content), nil
 }
 
-// Ends a build that is out. One that is over already is as wanted.
+// Ends a build that is out, and the compiler's preparation where the Go app's page shows it. One that is over already is
+// as wanted.
 func (self *GoApps) CancelBuild(ctx context.Context, key string) error {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return err
@@ -388,6 +393,7 @@ func (self *GoApps) CancelBuild(ctx context.Context, key string) error {
 	if building != nil {
 		building.cancel()
 	}
+	self.cancelPreparing(key)
 	return nil
 }
 
@@ -448,6 +454,9 @@ func (self *GoApps) buildOf(key string) *GoAppBuild {
 		*shown = building.shown
 	} else if self.host.Builder != nil {
 		_, shown.ToolsByteCount = self.host.Builder.GoAppToolchain()
+	}
+	if preparing := self.preparing; preparing != nil && preparing.keys[key] && shown.Phase == "" {
+		shown.Phase, shown.DoneCount, shown.TotalCount = preparing.shown.Phase, preparing.shown.DoneCount, preparing.shown.TotalCount
 	}
 	if limit, ok := self.host.Builder.(GoAppBuilderLimit); ok && shown.Phase == "" {
 		shown.CannotBuild = limit.GoAppCannotBuild()

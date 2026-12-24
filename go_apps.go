@@ -142,6 +142,8 @@ type GoAppRunView struct {
 	EndsWithApp  bool             `json:"ends_with_app,omitempty"`
 	// it asked to publish in a page
 	PublishRefused bool `json:"publish_refused,omitempty"`
+	// that device interprets Go apps, as an installed ur on a Mac does, and it has made this one slow
+	Slow bool `json:"slow,omitempty"`
 }
 
 // One Go app as a list shows it.
@@ -290,6 +292,8 @@ type GoApps struct {
 	host           *GoAppsHost
 	keyRuns        map[string]*goAppLive
 	keyBuilds      map[string]*goAppBuilding
+	preparing      *goAppPreparing
+	isPrepared     bool
 	keyLogs        map[string]*goAppLog
 	keyStatus      map[string]*goAppStatusWrite
 	lastListenerId int

@@ -23,6 +23,8 @@ type GoAppBuilderArgs struct {
 	// in a browser. Both nil where it does
 	ToolsByteCount func() int64
 	LoadTools      func(ctx context.Context, progress func(doneByteCount int64, byteCount int64)) error
+	// makes the compiler ready for this computer, where that takes longer than a build. Nil where it doesn't
+	Prepared *PreparedCompiler
 	// a session for a build's module downloads, opened at the first of them (Sidecar.OpenGoModuleSession). Nil where
 	// nothing is downloaded: a build that needs a module it hasn't got says which
 	OpenModuleSession func(ctx context.Context) (sidecar.FetchSession, error)
@@ -30,6 +32,22 @@ type GoAppBuilderArgs struct {
 	Store goapp.ModuleStore
 	Cache goapp.CompileCache
 }
+
+// A compiler that is turned into this computer's own code once after an update of the app, and kept on the disk.
+type PreparedCompiler struct {
+	// progress hears the thousandths, and nothing where the compiler was ready but for its reading
+	Prepare func(ctx context.Context, progress func(thousandths int64)) error
+	// how many bytes of the disk that takes, and what frees them
+	KeptByteCount func() int64
+	RemoveKept    func() error
+}
+
+// GoAppPhasePrepare is a build's phase while the compiler is made ready for this computer, once after an update of the app,
+// by thousandths.
+const GoAppPhasePrepare = "prepare"
+
+// ErrTooLittleMemory is what a person reads when this computer has less memory free than a build needs.
+var ErrTooLittleMemory = errors.New("This computer has too little free memory to build a Go app now. Close something else and try again.")
 
 // Safe for concurrent use.
 type GoAppBuilder struct {
@@ -53,6 +71,35 @@ func (self *GoAppBuilder) GoAppToolchain() (goVersion string, toolsByteCount int
 	return goapp.ToolchainGoVersion, toolsByteCount
 }
 
+// Makes the compiler ready before somebody waits for a build, which does so itself otherwise. Ending ctx ends it, and the
+// next one starts over.
+func (self *GoAppBuilder) PrepareGoApps(ctx context.Context, progress func(progress *sidecar.GoAppBuildProgress)) error {
+	if self.args.Prepared == nil {
+		return nil
+	}
+	return self.args.Prepared.Prepare(ctx, func(thousandths int64) {
+		if progress != nil {
+			progress(&sidecar.GoAppBuildProgress{Phase: GoAppPhasePrepare, DoneCount: thousandths, TotalCount: 1000})
+		}
+	})
+}
+
+// How many bytes of this computer's disk the ready compiler takes, for the list of what takes space: 0 for none.
+func (self *GoAppBuilder) GoAppsKeptByteCount() int64 {
+	if self.args.Prepared == nil {
+		return 0
+	}
+	return self.args.Prepared.KeptByteCount()
+}
+
+// Frees them. The next build makes the compiler ready again.
+func (self *GoAppBuilder) RemoveGoAppsKept() error {
+	if self.args.Prepared == nil {
+		return nil
+	}
+	return self.args.Prepared.RemoveKept()
+}
+
 // See sidecar.GoAppBuilder.
 func (self *GoAppBuilder) BuildGoApp(ctx context.Context, run *sidecar.GoAppBuildRun) (*sidecar.GoAppBuilt, error) {
 	progress := run.Progress
@@ -65,6 +112,9 @@ func (self *GoAppBuilder) BuildGoApp(ctx context.Context, run *sidecar.GoAppBuil
 		}); err != nil {
 			return nil, err
 		}
+	}
+	if err := self.PrepareGoApps(ctx, progress); err != nil {
+		return nil, err
 	}
 	toolchain, err := self.readToolchain(ctx)
 	if err != nil {
