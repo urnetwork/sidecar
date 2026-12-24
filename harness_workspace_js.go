@@ -20,6 +20,11 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 	return newHarnessMemoryWorkspace(args), nil
 }
 
+// The workspace is memory, so it is gone whichever way it is left.
+func (self *harnessMemoryWorkspace) closeWorkspace(remove bool) error {
+	return self.Remove()
+}
+
 // The browser has no on-disk worktrees.
 func (self *harnessAgent) closeThreadWorkspace() error {
 	return self.workspace.Remove()

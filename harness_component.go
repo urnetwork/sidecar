@@ -365,6 +365,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
 		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
+		Left:          sidecar.leftNetwork,
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
 		Programs:      sources.Programs,
@@ -401,6 +402,12 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		component.unregisterContinuation = registerHarnessContinuationLookup(sidecar)
 	}
 	return component, nil
+}
+
+// Whether this device signed out of its network or was removed from it, which a device that is only offline or locked
+// was not.
+func (self *Sidecar) leftNetwork() bool {
+	return self.enrolledNetworkId() == nil || self.lifecycleState() == SidecarStateRevoked
 }
 
 // Look up only the constructed component. Calling Harness would register

@@ -284,6 +284,9 @@ type HarnessArgs struct {
 	// which reopens nothing.
 	OpenRuns  HarnessOpenRuns
 	RunReader HarnessRunReader
+	// Whether the device left the network, signed out or removed from it, so that nothing of a run stays here; nil for
+	// never.
+	Left func() bool
 	// SKILL's delivery of a reopened agent's untaken messages; nil leaves them waiting in its inbox.
 	Untaken HarnessUntaken
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
@@ -514,6 +517,7 @@ type Harness struct {
 	// Member preference for unattended runs, read again at every start and resume.
 	reviewSettings func(context.Context) (*harnessReviewSettings, error)
 	openRuns       HarnessOpenRuns
+	left           func() bool
 	runReader      HarnessRunReader
 	untaken        HarnessUntaken
 	programs       HarnessPrograms
@@ -607,6 +611,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		support:         args.Support,
 		network:         args.Network,
 		openRuns:        args.OpenRuns,
+		left:            args.Left,
 		runReader:       args.RunReader,
 		untaken:         args.Untaken,
 		programs:        args.Programs,
@@ -824,7 +829,15 @@ func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 	return agent, ok
 }
 
-// Closes every agent, ending its run and removing its workspace, the support listener and the subscribers.
+// Whether the Harness itself has begun to stop.
+func (self *Harness) stopping() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
+// Closes every agent, the support listener and the subscribers. A stop is no close by anyone, so each run that was open
+// stays registered with its workspace, for the next start to take up (harness_reopen.go).
 func (self *Harness) Close() {
 	// The host and the component may both close this Harness. Join the
 	// owner outside the lock so only one caller retires shared resources.

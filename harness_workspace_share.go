@@ -11,6 +11,19 @@ import (
 	"sync"
 )
 
+// What becomes of an agent's run, and so of its workspace, as the agent closes.
+type harnessCloseOutcome int
+
+const (
+	// The person closed it, its parent did, or what ran it was done. The workspace goes once its work is saved.
+	harnessRunEnds harnessCloseOutcome = iota
+	// The Harness stops, or this device no longer holds the run's claim. The run stays registered for the next start,
+	// and its workspace as it is.
+	harnessRunStays
+	// The device left the network, so nothing of the run stays here, and there is nowhere to save it.
+	harnessRunGone
+)
+
 // Shared storage outlives each individual agent using it.
 type harnessWorkspaceRef struct {
 	storage   *harnessHostLease
@@ -18,7 +31,9 @@ type harnessWorkspaceRef struct {
 	stateLock sync.Mutex
 	workspace *harnessWorkspace
 	owners    int
-	finish    func() error
+	// Whether the run of an owner that closed stays registered, so the workspace does too.
+	stays  bool
+	finish func() error
 }
 
 // Retain only a live workspace.
@@ -34,18 +49,31 @@ func (self *harnessWorkspaceRef) acquire() (*harnessWorkspaceRef, error) {
 
 // Remove the workspace once its final owner has closed.
 func (self *harnessWorkspaceRef) release() error {
+	return self.leave(harnessRunEnds)
+}
+
+// Lets go of the workspace as an owner's run comes to outcome. The final owner removes it, leaves it for the run's
+// next start, or saves its work first.
+func (self *harnessWorkspaceRef) leave(outcome harnessCloseOutcome) error {
 	self.stateLock.Lock()
 	self.owners -= 1
 	last := self.owners == 0
+	self.stays = self.stays || outcome == harnessRunStays
+	stays, finish := self.stays, self.finish
 	self.stateLock.Unlock()
-	if last {
-		defer self.storage.close()
-		if self.finish != nil {
-			return self.finish()
-		}
-		return self.workspace.Remove()
+	if !last {
+		return nil
 	}
-	return nil
+	defer self.storage.close()
+	switch {
+	case outcome == harnessRunGone:
+		return self.workspace.Remove()
+	case stays:
+		return self.workspace.closeWorkspace(false)
+	case finish != nil:
+		return finish()
+	}
+	return self.workspace.Remove()
 }
 
 // Implicit sharing requires a fixed read-only ceiling. Writers opt in explicitly.

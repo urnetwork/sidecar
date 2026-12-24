@@ -1326,6 +1326,7 @@ func (self *harnessAgent) Close() {
 // Reports whether this caller took ownership of teardown. An isolated
 // checkout already closed elsewhere is never eligible for selection.
 func (self *harnessAgent) closeAgent() bool {
+	stopping := self.harness.stopping()
 	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1366,7 +1367,8 @@ func (self *harnessAgent) closeAgent() bool {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
-	if err := self.workspaceRef.release(); err != nil {
+	outcome := self.closeOutcome(stopping)
+	if err := self.workspaceRef.leave(outcome); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
 	self.subscribers.close()
@@ -1379,14 +1381,32 @@ func (self *harnessAgent) closeAgent() bool {
 	self.harness.viewClosed(self.id)
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
-	// a closed run is not reopened (harness_reopen.go)
-	if self.lease.live() {
+	// a run that is over is not reopened (harness_reopen.go)
+	if outcome != harnessRunStays {
 		self.harness.openRunClosed(self)
 	}
 	// before the lease, so a reopen elsewhere in this process never meets it half freed
 	self.forgetRun()
 	self.lease.release()
 	return true
+}
+
+// What becomes of the run as its agent closes, stopping where the Harness's own stop closes it (§20.7): only a close by
+// somebody ends a run. A stop leaves it to the next start, but for one that a schedule or a candidate of a step runs,
+// which nobody would take up again.
+func (self *harnessAgent) closeOutcome(stopping bool) harnessCloseOutcome {
+	if self.harness.left != nil && self.harness.left() {
+		return harnessRunGone
+	}
+	if !self.lease.live() {
+		return harnessRunStays
+	}
+	taken := self.harness.openRuns != nil && self.harness.runReader != nil && self.run != nil && self.run.schedule == nil &&
+		self.spec != nil && self.spec.attemptDir == ""
+	if stopping && taken {
+		return harnessRunStays
+	}
+	return harnessRunEnds
 }
 
 // Keeps the Harness's global views alive if this agent is already closing.

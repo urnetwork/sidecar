@@ -1,8 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // Reopening the runs a daemon held open (DESIGN-COMPUTE §7.7's resume, §20.7, §24.7; HARN-M11-08): every agent's run
-// stays open until its agent closes it (§20.7), so a daemon that stops, or is stopped, leaves runs that were open, and
-// at its restart takes each up again, read back from the record, under the same agent and run:
+// stays open until somebody closes it (§20.7), so a daemon that stops, or is stopped, leaves runs that were open, and
+// at its restart takes each up again, read back from the record, under the same agent and run. It comes back idle: no
+// model is called and no tool runs because the daemon started:
 //
 //	registry  each open run's agent, run, name, model, profile, tools, budget, parent and depth, one record a run in the
 //	          Harness's sealed store, written when the agent starts and removed when it closes; it holds no item of
