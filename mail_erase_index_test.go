@@ -437,11 +437,6 @@ func TestMailShredTrashFormat2IsOneCutABatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	func() {
-		world.eraseStore.eraseLock.Lock()
-		defer world.eraseStore.eraseLock.Unlock()
-		world.eraseStore.pushTimes[MailFlagPath(world.month, 0)] = world.clock.Now()
-	}()
 	world.clock.now = world.clock.now.Add(31 * 24 * time.Hour)
 	eraser, index := world.format2Eraser(NewId(), world.journal, nil)
 	shred, err := eraser.ShredTrash(ctx)
@@ -464,11 +459,6 @@ func TestMailShredTrashFormat2IsOneCutABatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	func() {
-		batched.eraseStore.eraseLock.Lock()
-		defer batched.eraseStore.eraseLock.Unlock()
-		batched.eraseStore.pushTimes[MailFlagPath(batched.month, 0)] = batched.clock.Now()
-	}()
 	batched.clock.now = batched.clock.now.Add(31 * 24 * time.Hour)
 	settings := DefaultMailEraseSettings()
 	settings.ShredBatchMessageCount = 2

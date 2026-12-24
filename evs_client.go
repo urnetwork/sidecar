@@ -233,6 +233,8 @@ type EvsClient struct {
 	// the drop engine's state on the legs that drop, an *evsDropClient made on first use (evs_drop_push.go): the
 	// completed dry runs DropHistory may name, the DROP index hook, and the checked DROP bodies this device keeps
 	drops any
+	// each mail repo's erasure lock, a *sync.Mutex by repo id, which this device's erasers of it share (mail_erase.go)
+	mailEraseLocks sync.Map
 }
 
 // A creating push's 412 GATE_CLOSED as the sender keeps it for its ref: the refused statement's auth pin and

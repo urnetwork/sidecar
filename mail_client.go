@@ -170,6 +170,7 @@ type mailClientParts interface {
 	repos(args *MailReposArgs) *MailRepos
 	ingestor(repoId Id, args *MailIngestArgs) (*MailIngestor, error)
 	groupRefs(groupId, mailboxId Id) (*MailGroupRefs, error)
+	eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error)
 	// Calls wake, which never blocks, at each change of the repo's refs until stop, as an ingestor's watch does
 	// (mailIngestRepo.Watch); an error where no watch stands.
 	watch(ctx context.Context, repoId Id, wake func()) (stop func(), err error)
@@ -207,6 +208,12 @@ func (self *mailEvsClientParts) groupRefs(groupId, mailboxId Id) (*MailGroupRefs
 func (self *mailEvsClientParts) ingestor(repoId Id, args *MailIngestArgs) (*MailIngestor, error) {
 	args.Repo = self.evs.Repo(repoId)
 	return NewMailIngestor(args)
+}
+
+// The repo's eraser.
+func (self *mailEvsClientParts) eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error) {
+	args.Repo = self.evs.Repo(repoId)
+	return NewMailEraser(args)
 }
 
 // A subscription to every ref of the repo, as its ingestor holds one.

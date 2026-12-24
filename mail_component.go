@@ -27,10 +27,14 @@
 //	outcomes  while mail is on, once an OutcomeSweepInterval, the member's or/ records past their 30 days are removed
 //	          (§15.7; MAIL-M9-02); and a send watch reads or/ as it changes, raising mail_send for each outcome that
 //	          changed (§15.10's step 4; QD-1122, mail_send_result.go)
+//	trash     on a goroutine of its own, what has stood 30 days in the trash of the mailbox and of each inbox this
+//	          device administers is erased, once a day; each pass makes a consented device the mailbox's admin first
+//	          (mail_component_trash.go)
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
-// connect legs only: the page Worker runs no component (§18.10). Safe for concurrent use.
+// connect legs only, ur.io's page Worker among them where it is a member device (owner decision 794). Safe for
+// concurrent use.
 
 package sidecar
 
@@ -133,6 +137,8 @@ type mailComponentRun struct {
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
 	smtp             *mailComponentSmtp
+	// one pending look of the trash's goroutine (mail_component_trash.go)
+	trashWake chan struct{}
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -402,6 +408,7 @@ func (self *MailClient) seams() *mailComponentSeams {
 // generation asks the clock for nothing.
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
+	defer self.startTrash(run)()
 	defer self.watchMailBlocks(run)()
 	// The push callback never touches storage and coalesces overlapping requests.
 	recordsWake := run.recordsWake
@@ -444,6 +451,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
 		} else {
+			run.wakeTrash()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
 			}
@@ -523,6 +531,7 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	self.passReceive(run, binding)
 	self.passMtaSts(run, binding)
 	self.passOutcomes(run)
+	self.passRepoAdmin(run)
 	self.passGroupInboxes(run, binding)
 	// a rotated label past its end burns on the owner's first device to pass it (§15.9's Rotation)
 	if _, err := self.EndRotatedBurners(ctx); err != nil {

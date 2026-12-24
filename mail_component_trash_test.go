@@ -1,0 +1,387 @@
+//go:build !sidecar_http && !js && !ios_extension
+
+// The mail component's trash (§15.7; mail_component_trash.go) on the mail client's in-memory stand-ins, its mailbox on
+// the erase store: what a person's app put in trash is erased at 30 days with no screen asking and its erasure is told;
+// once a day a repo, by a time a restart keeps, and at the first pass where it is overdue, a device away the whole time
+// among them, which erases by the mailbox as it stands and not as it last saw it; each consented device that may becomes
+// the mailbox's admin, and one that is none erases nothing; an erasure cut off goes on at the next start, or here after
+// the retry's wait; the generation's end joins the shred, and an app's pause ends its item.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A member's device with mail on, its mailbox on an erase store, at the state that holds it.
+type mailTrashTestWorld struct {
+	*mailClientTestWorld
+	erase     *mailEraseTestWorld
+	mailboxId Id
+	events    []SidecarEvent
+	// the generation's own retry times, as startTrash keeps them
+	retryTimes map[Id]time.Time
+}
+
+func newMailTrashTestWorld(t *testing.T) *mailTrashTestWorld {
+	t.Helper()
+	world := &mailTrashTestWorld{mailClientTestWorld: newMailClientTestWorld(t), erase: newMailEraseTestWorld(t)}
+	world.ingest = world.erase.mailIngestTestWorld
+	world.mailboxId = world.enable()
+	world.erases = map[Id]*mailEraseTestWorld{world.mailboxId: world.erase}
+	world.restart()
+	return world
+}
+
+// The device started again: a client over what its store keeps, at the state as it stands, on the world's clock.
+func (self *mailTrashTestWorld) restart() {
+	self.t.Helper()
+	self.client = self.newClient()
+	self.client.clock = self.erase.clock
+	self.client.setNetworkRow(testMailIngestNetwork())
+	binding, _, err := self.client.bound()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	binding.Event = func(event SidecarEvent) { self.events = append(self.events, event) }
+	self.retryTimes = map[Id]time.Time{}
+}
+
+// One look, as the generation's goroutine makes it, and the wait it answers.
+func (self *mailTrashTestWorld) pass() time.Duration {
+	return self.client.passTrash(self.t.Context(), self.retryTimes)
+}
+
+// Into trash or out of it, through what the apps' screens call.
+func (self *mailTrashTestWorld) setTrash(client *MailClient, trash bool, messageId Id) {
+	self.t.Helper()
+	ref := MailMessageRef{Month: self.erase.month, Id: messageId}
+	if _, err := client.SetMessageFlags(self.t.Context(), []MailMessageRef{ref}, &MailInboxFlags{Trash: &trash}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+func (self *mailTrashTestWorld) advance(by time.Duration) {
+	self.erase.clock.now = self.erase.clock.now.Add(by)
+}
+
+// What an app put in trash is there through day 29 and gone at day 30, from the lists too, with its erasure told as it
+// goes; a message left alone, and one put back, stay.
+func TestMailComponentErasesTrashAtThirtyDays(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	ids := world.erase.ingestMessages("Trashed", "Put back", "Kept")
+	world.setTrash(world.client, true, ids[0])
+	world.setTrash(world.client, true, ids[1])
+	for day := range 30 {
+		if wait := world.pass(); wait != 0 {
+			t.Fatalf("day %d: the next look in %s", day, wait)
+		}
+		if day == 12 {
+			world.setTrash(world.client, false, ids[1])
+		}
+		if rows := world.erase.rowIds(); len(rows) != 3 || len(world.events) != 0 {
+			t.Fatalf("day %d: %d rows, %d events", day, len(rows), len(world.events))
+		}
+		world.advance(testMailTrashDay)
+	}
+	trash := func() int {
+		page, err := world.client.List(t.Context(), &MailListArgs{Folder: MailFolderTrash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(page.Entries)
+	}
+	if count := trash(); count != 1 {
+		t.Fatalf("day 30, before the look: %d in Trash", count)
+	}
+	if wait := world.pass(); wait != 0 {
+		t.Fatalf("day 30: the next look in %s; %v", wait, world.log.snapshot())
+	}
+	if rows := world.erase.rowIds(); !slices.Equal(testMailIdsSorted(rows...), testMailIdsSorted(ids[1:]...)) {
+		t.Errorf("day 30: %d rows, want the 2 not in trash", len(rows))
+	}
+	if len(world.erase.eraseStore.openableVersions(MailMessagePath(world.erase.month, ids[0]))) != 0 {
+		t.Error("day 30: the erased body keeps a key")
+	}
+	if count := trash(); count != 0 {
+		t.Errorf("day 30, after the look: %d in Trash", count)
+	}
+	if len(world.events) == 0 {
+		t.Fatal("the erasure was told to nobody")
+	}
+	last := world.events[len(world.events)-1]
+	if last.Kind != SidecarEventErasure || last.RepoId == nil || *last.RepoId != world.mailboxId || last.Erasure.State != SidecarErasureDone {
+		t.Errorf("the last event: %+v", last)
+	}
+}
+
+// A repo is shredded once a day whatever wakes the look, and across a restart; an overdue one at the first look after
+// the start. A kept time ahead of the clock, as after the clock was set back, counts as none.
+func TestMailComponentShredsOnceADayAndSoonWhereOverdue(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	count := int64(0)
+	look := func(step string, due bool) {
+		t.Helper()
+		if due {
+			count += 1
+		}
+		if wait := world.pass(); wait != 0 || world.eraserCount.Load() != count {
+			t.Fatalf("%s: %d shreds, want %d; the next look in %s; %v", step, world.eraserCount.Load(), count, wait, world.log.snapshot())
+		}
+	}
+	look("the first look", true)
+	look("a second at once", false)
+	world.advance(testMailTrashDay - time.Second)
+	look("a second short of a day", false)
+	world.restart()
+	look("a restart the same day", false)
+	world.advance(time.Second)
+	look("a day after", true)
+	world.advance(40 * testMailTrashDay)
+	world.restart()
+	look("a start after 40 days", true)
+	world.advance(-20 * testMailTrashDay)
+	look("a clock set back", true)
+	look("and again at once", false)
+}
+
+// A device that was away while its message's 30 days ran erases by the mailbox as it stands: what another device put
+// back in the meantime stays, though this one last saw it in trash, and what stands in trash goes at its first look.
+func TestMailComponentAwayTheWholeTimeErasesByTheMailboxAsItStands(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	ids := world.erase.ingestMessages("Put back elsewhere", "Trashed")
+	world.setTrash(world.client, true, ids[0])
+	world.setTrash(world.client, true, ids[1])
+	if page, err := world.client.List(t.Context(), &MailListArgs{Folder: MailFolderTrash}); err != nil || len(page.Entries) != 2 {
+		t.Fatalf("the device's own view before it went away: %+v, %v", page, err)
+	}
+	world.pass()
+	// 45 days pass with this device off, its client and what it cached kept, and another device puts one back
+	world.advance(29 * testMailTrashDay)
+	world.erase.trash(false, ids[0])
+	world.advance(16 * testMailTrashDay)
+	if wait := world.pass(); wait != 0 {
+		t.Fatalf("the next look in %s; %v", wait, world.log.snapshot())
+	}
+	if rows := world.erase.rowIds(); !slices.Equal(rows, ids[:1]) {
+		t.Errorf("%d rows, want the one put back", len(rows))
+	}
+}
+
+// A consented second device of the member is no admin until the component files it one, which it does once the device
+// holds the mailbox's key; until then it erases nothing, and after it does.
+func TestMailComponentMakesAConsentedDeviceTheMailboxesAdmin(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	ids := world.erase.ingestMessages("Trashed")
+	world.erase.trash(true, ids...)
+	world.advance(31 * testMailTrashDay)
+	first := world.device
+	world.device = func() Id {
+		world.repos.stateLock.Lock()
+		defer world.repos.stateLock.Unlock()
+		return world.repos.fixture.device(world.member, first.Bytes())
+	}()
+	world.repos.rebuild()
+	world.store = newMailClientFixtureStore(t)
+	world.restart()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run := &mailComponentRun{ctx: ctx, cancel: cancel}
+	look := func() int {
+		world.client.passRepoAdmin(run)
+		filed := world.repos.filedCount(bridge.SignedType_SIGNED_REPO_ADMIN)
+		// the filing's state installed, as the engine's follower does
+		world.restart()
+		world.pass()
+		return filed
+	}
+	if filed := look(); filed != 0 || world.eraserCount.Load() != 0 || len(world.erase.rowIds()) != 1 {
+		t.Fatalf("a device with no key: %d filed, %d shreds", filed, world.eraserCount.Load())
+	}
+	world.repos.setKeyed(world.device, world.mailboxId, true)
+	if filed := look(); filed != 1 || world.eraserCount.Load() != 1 || len(world.erase.rowIds()) != 0 {
+		t.Fatalf("a device with the key: %d filed, %d shreds, %d rows; %v", filed, world.eraserCount.Load(), len(world.erase.rowIds()), world.log.snapshot())
+	}
+	if filed := look(); filed != 1 {
+		t.Errorf("%d filed after a second look", filed)
+	}
+}
+
+// An erasure cut off after its first ERASE is not tried at every wake, goes on after the retry's wait where the device
+// stays on, and at the first look of the next start; the message is erased once.
+func TestMailComponentGoesOnWithAnErasureCutOff(t *testing.T) {
+	for _, restarts := range []bool{false, true} {
+		world := newMailTrashTestWorld(t)
+		ids := world.erase.ingestMessages("Trashed", "Kept")
+		world.setTrash(world.client, true, ids[0])
+		world.advance(30 * testMailTrashDay)
+		world.erase.eraseStore.failErase = errors.New("cut off between the part's closure and its erase")
+		retry := world.client.settings.TrashRetryInterval
+		if wait := world.pass(); wait != retry {
+			t.Fatalf("restarts %t: cut off, the next look in %s, want %s", restarts, wait, retry)
+		}
+		if world.pass() != retry || world.eraserCount.Load() != 1 {
+			t.Fatalf("restarts %t: a wake tried it again at once: %d shreds", restarts, world.eraserCount.Load())
+		}
+		if restarts {
+			world.restart()
+		} else {
+			world.advance(retry)
+		}
+		if wait := world.pass(); wait != 0 || world.eraserCount.Load() != 2 {
+			t.Fatalf("restarts %t: the next look in %s after %d shreds; %v", restarts, wait, world.eraserCount.Load(), world.log.snapshot())
+		}
+		if rows := world.erase.rowIds(); !slices.Equal(rows, ids[1:]) {
+			t.Errorf("restarts %t: %d rows", restarts, len(rows))
+		}
+		testMailTrashErasedOnce(t, world.erase, ids[:1])
+		erasures := world.erase.eraseStore.committedErasures()
+		if len(erasures) == 0 || !erasures[len(erasures)-1].Complete {
+			t.Errorf("restarts %t: the erasure was left open: %d erases", restarts, len(erasures))
+		}
+	}
+}
+
+// A mailbox that waits, read-only in a downgrade's grace, is not shredded and no time is kept for it, so its trash goes
+// at the first look after it moved.
+func TestMailComponentLeavesTheTrashOfAMailboxThatWaits(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	ids := world.erase.ingestMessages("Trashed")
+	world.setTrash(world.client, true, ids[0])
+	world.advance(30 * testMailTrashDay)
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grace := &MailGrace{Kind: StorageGraceKindChosen, End: world.erase.clock.now.Add(testMailTrashDay), Hosted: true}
+	binding.Grace = func() *MailGrace { return grace }
+	if world.pass(); world.eraserCount.Load() != 0 || len(world.erase.rowIds()) != 1 {
+		t.Fatalf("a mailbox that waits: %d shreds", world.eraserCount.Load())
+	}
+	grace = nil
+	if world.pass(); world.eraserCount.Load() != 1 || len(world.erase.rowIds()) != 0 {
+		t.Fatalf("after it moved: %d shreds, %d rows", world.eraserCount.Load(), len(world.erase.rowIds()))
+	}
+}
+
+// The generation's end waits for a shred under way to stop, so nothing is erased once it is over; and a look that comes
+// as it ends does nothing.
+func TestMailComponentsEndJoinsTheShred(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	ids := world.erase.ingestMessages("Trashed")
+	world.setTrash(world.client, true, ids[0])
+	world.advance(30 * testMailTrashDay)
+	reached, release := make(chan struct{}), make(chan struct{})
+	world.erase.eraseStore.beforeErase = func() {
+		close(reached)
+		<-release
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run := &mailComponentRun{ctx: ctx, cancel: cancel}
+	stop := world.client.startTrash(run)
+	testAwait(t, reached, "the shred's first ERASE")
+	stopped := make(chan struct{})
+	go func() {
+		stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Error("the generation ended with its shred under way")
+	case <-time.After(20 * time.Millisecond):
+	}
+	run.wakeTrash()
+	run.wakeTrash()
+	close(release)
+	testAwait(t, stopped, "the shred to stop")
+	if count := world.eraserCount.Load(); count != 1 {
+		t.Errorf("%d shreds, want the one the end cut off", count)
+	}
+}
+
+// An app's work policy a test opens and shuts.
+type mailTrashTestBoundary struct {
+	stateLock sync.Mutex
+	paused    bool
+}
+
+func (self *mailTrashTestBoundary) allowsItem() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.paused
+}
+
+func (self *mailTrashTestBoundary) beginItem() (func(), bool) {
+	return func() {}, self.allowsItem()
+}
+
+func (self *mailTrashTestBoundary) close() {}
+
+func (self *mailTrashTestBoundary) pause() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.paused = true
+}
+
+// An item that can stop anywhere ends as the app pauses, not with other wakes; without an app's policy, and once
+// stopped, it follows its caller alone.
+func TestSidecarUntilWorkPausesEndsAnItemAtThePause(t *testing.T) {
+	boundary := &mailTrashTestBoundary{}
+	core := &Sidecar{ctx: t.Context(), wakes: NewMonitorValue(uint64(0)), workBoundary: boundary}
+	itemCtx, stop := core.untilWorkPauses(t.Context())
+	core.wake()
+	if itemCtx.Err() != nil {
+		t.Fatal("a wake of an app that runs ended the item")
+	}
+	boundary.pause()
+	core.wake()
+	testAwait(t, itemCtx.Done(), "the item to end at the pause")
+	stop()
+
+	already, stopAlready := core.untilWorkPauses(t.Context())
+	testAwait(t, already.Done(), "an item that began as the app paused")
+	stopAlready()
+
+	free, stopFree := (&Sidecar{ctx: t.Context(), wakes: NewMonitorValue(uint64(0))}).untilWorkPauses(t.Context())
+	if free.Err() != nil {
+		t.Error("a host without an app's policy ended the item")
+	}
+	stopFree()
+	if free.Err() == nil {
+		t.Error("stop left the item open")
+	}
+}
+
+// The person's own copies go with the message: the body an agent just read is let go wherever its month.
+func TestMailTrashPurgeLetsAnErasedMessagesKeptReadGo(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	erased, kept, elsewhere := NewId(), NewId(), NewId()
+	reads := world.client.keptReads
+	keys := []mailReadKey{{repoId: world.mailboxId, id: erased}, {repoId: world.mailboxId, id: kept}, {repoId: elsewhere, id: erased}}
+	for _, key := range keys {
+		load := func(ctx context.Context) (*mailMessageRead, error) {
+			return &mailMessageRead{parsed: &MailParsed{}}, nil
+		}
+		if _, err := reads.read(t.Context(), key, load); err != nil {
+			t.Fatal(err)
+		}
+	}
+	purge := &mailTrashPurge{client: world.client}
+	if err := purge.PurgeMail(t.Context(), world.mailboxId, []Id{erased}); err != nil {
+		t.Fatal(err)
+	}
+	reads.stateLock.Lock()
+	defer reads.stateLock.Unlock()
+	if !slices.Equal(reads.keys, keys[1:]) {
+		t.Errorf("%d reads kept, want the 2 others", len(reads.keys))
+	}
+}
