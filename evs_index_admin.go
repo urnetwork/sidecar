@@ -62,6 +62,9 @@ var (
 	ErrEvsIndexNewerFormat = errors.New("evs index: the index is in a newer format than this build; update ur")
 	// Another device holds the index's lock and has not lapsed.
 	ErrEvsIndexLocked = errors.New("evs index: another device holds the index's lock; try again later")
+	// More versions than one read walks were written over an admin's settings, so they aren't known yet and the index
+	// is off. Each read goes on where the last one stopped (evs_index_settings_walk.go).
+	ErrEvsIndexSettingsUnread = errors.New("evs index: too many versions stand over an admin's settings to read at once; run it again to go on")
 )
 
 // `ur evs index`'s settings actions.
@@ -77,6 +80,8 @@ const (
 	EvsIndexStateOff    = "off"
 	EvsIndexStateUpdate = "update"
 	EvsIndexStateNone   = "none"
+	// Off, since an admin's settings were not reached yet under other writers' versions.
+	EvsIndexStateSettingsUnread = "settings_unread"
 )
 
 // What a settings change makes of a root's counted settings, nil for none.
@@ -211,6 +216,7 @@ func indexApplySettings(ctx context.Context, args *indexSettingsArgs, change ind
 func indexApplyRootSettings(ctx context.Context, args *indexSettingsArgs, rootNumber uint32, change indexSettingsChange) (*indexSettingsOutcome, error) {
 	clock := clockOrReal(args.clock)
 	outcome := &indexSettingsOutcome{rootNumber: rootNumber}
+	unread := false
 	for attempt := 0; attempt < max(1, args.attemptCount); attempt += 1 {
 		signedTime := clock.Now()
 		view, err := args.loadView(ctx)
@@ -230,6 +236,12 @@ func indexApplyRootSettings(ctx context.Context, args *indexSettingsArgs, rootNu
 		if root == nil {
 			root = &indexViewRoot{number: rootNumber, paths: indexNewPaths(args.companion, rootNumber)}
 		}
+		if root.settingsUnread {
+			// what the change keeps of them isn't known: each load goes on further
+			unread = true
+			continue
+		}
+		unread = false
 		var current *protocol.IndexSettings
 		if root.settings != nil {
 			current = proto.CloneOf(root.settings)
@@ -248,7 +260,8 @@ func indexApplyRootSettings(ctx context.Context, args *indexSettingsArgs, rootNu
 		}
 		files, settingsVersion := indexRootListing(listing, root)
 		pushFiles := []*indexPushFile{}
-		if root.settingsFile == nil || root.settings == nil || !proto.Equal(root.settings, next) {
+		if root.settingsFile == nil || root.settings == nil || root.settingsFile.version != settingsVersion || !proto.Equal(root.settings, next) {
+			// written again too where another writer's version or removal stands over the same settings
 			plaintext, err := indexEncodeSettings(next)
 			if err != nil {
 				return outcome, err
@@ -276,6 +289,9 @@ func indexApplyRootSettings(ctx context.Context, args *indexSettingsArgs, rootNu
 		outcome.version = indexWrittenVersion(committed, root.paths.settings())
 		outcome.removedCount += len(removals)
 		return outcome, nil
+	}
+	if unread {
+		return outcome, ErrEvsIndexSettingsUnread
 	}
 	return outcome, errIndexBuildAttempts
 }
@@ -421,7 +437,10 @@ func indexStatusOf(view *indexView, listing *indexListing) []*indexRootStatus {
 			allShardCount: len(root.allShards),
 			alarmCount:    len(view.alarms),
 		}
-		if root.off() {
+		switch {
+		case root.settingsUnread:
+			status.state = EvsIndexStateSettingsUnread
+		case root.off():
 			status.state = EvsIndexStateOff
 		}
 		if root.settingsFile != nil {
@@ -503,7 +522,8 @@ type EvsIndexRootStatus struct {
 	RefId      Id
 	Companion  bool
 	RootNumber uint32
-	// EvsIndexStateOn, Off, Update (a newer format this build does not read) or None (no file yet: on, unbuilt).
+	// EvsIndexStateOn, Off, Update (a newer format this build does not read), SettingsUnread (off until they are) or
+	// None (no file yet: on, unbuilt).
 	State      string
 	WindowDays uint32
 	// The counted settings' version, 0 for none.

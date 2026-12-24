@@ -281,6 +281,18 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   (QD-1658).
 - `--project` goes with the plain form alone; docopt refuses it beside `--gateway`. `ur --instance=<i> uninstall`
   takes the instance as `ur install` does.
+- An install that stopped before its end, killed or on a full disk, is put back first. `ur install` writes what each
+  file was before it writes any of them, under `<state>/harness/installs`, 0600 in a 0700 folder, and deletes that once
+  its seal is on disk. `ur uninstall` lists the files, asks `Put this back?`, and makes each as it was, with its mode; a
+  link stays a link. A file changed since stays, and is named. The grant that a stopped `--gateway` install made is
+  revoked; until ur can be reached it stays named. The daemon's unit goes in after the files. With nothing else
+  installed that is all; otherwise the removal goes on.
+- A second `ur install` lists the same and asks `Put this back, then go on with the install?`, whichever harness it is
+  for. Without a terminal it stops, with `--yes` too, and names `ur uninstall <harness> --yes`, which puts it back.
+  Below an agent's program neither command does (decision 1171). `ur doctor` names the files, never what they hold.
+- A record that does not read stops both commands for its own harness and project alone. They name the file and say to
+  update ur, where a newer one wrote it, or to check the files and delete it. Of a project whose folder is gone only
+  the record goes.
 - This release removes a Codex user install whole, one whose first write ur recorded. Another harness, a project
   install, an install made before ur recorded its first writes, and an install that holds the gateway (the refusal
   names `ur uninstall <harness> --gateway` to run first) are refused by name with nothing written, until the
@@ -422,6 +434,26 @@ ur support report <code> [--network=<net>]
 - `report <code>` names a code as `component.code` (`support.message_given_up`); the sidecar fills the rest from the
   registry and this device's support log, which must hold the code: severity, occurrences in FB's buckets, the day it
   first did, and ur's version, OS and architecture, never text.
+
+## ur repo (§11.11, "A new repository")
+
+A person's own git repositories in URnetwork, by name (owner decision 1176). The apps' Storage page has the same two.
+
+```text
+ur repo create <name> [--team] [--json] [--network=<net>]
+                                        makes one, and prints its address, the line that clones it and the two that
+                                        send a repository the person has already
+ur repo ls [--json] [--network=<net>]   each by name: its address, what holds of it and when it was made
+```
+
+- Typing `create` is the person's yes, so it asks nothing. An agent's program is refused.
+- The same name again finishes a repository whose making was cut short, and says `finished`; it never makes a second.
+  A name that is taken is refused with the address of the repository that has it.
+- `--team` shows it in the team's directory, where teammates can ask for access. It gives nobody access.
+- `ls` says which one isn't finished and on which device it is being made, which ones this device can only read or
+  can't open, and which the team sees. One without a name shows its id.
+- The address and the folder name to clone into are the daemon's. An address holds the repository's id, never its
+  name.
 
 ## ur jj (DESIGN-COMPUTE.md §52.3)
 

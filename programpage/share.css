@@ -29,6 +29,12 @@
   margin: 0;
 }
 
+.program-share__sees {
+  margin-block-start: 2rem;
+  font-size: 0.875rem;
+  opacity: 0.8;
+}
+
 .program-share-graph__drawing svg {
   inline-size: 100%;
   block-size: auto;

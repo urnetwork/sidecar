@@ -1,0 +1,565 @@
+//go:build !ios_extension
+
+// What a request holds, as lines an app's approval page draws in the person's language (owner decision 1161): each field
+// of the action a line, by an id the app has a label for, and typed values, so that the app writes a time, an amount, a
+// device or a named choice as the person reads one. The values are the render's own (approval_compute_render.go,
+// record_approval_render.go): a line shows what the text shows, already escaped, and binds nothing.
+//
+// approvalLineForms says how each field stands, by its record.proto name. The kinds in approvalLineKinds are finished:
+// every field an action of theirs may set has a form, which a test holds. A field with no form still has its line,
+// without an id, under the name the terminal prints, so that nothing stands in the text alone.
+//
+// A line for support only holds what tells a person nothing: a hash, an entry's id. The page draws those together, last,
+// one without an id under the field's name, which is the same in every language. What a person needs to decide never
+// stands there alone, which a test holds: a field this build has no form for stands in the open.
+//
+// A device and a member are values by their ids (approval_note.go says what an app shows of each, and for one it has no
+// name for).
+//
+// Values nothing changes. Safe for concurrent use. On every leg but the ios_extension legs.
+
+package sidecar
+
+import (
+	"math"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/reflect/protoreflect"
+)
+
+// One line of an approval page.
+type ApprovalLine struct {
+	// An ApprovalLine* id, or an ApprovalField* one where the two say the same; empty for a field this build has no form
+	// for, which an app shows under Name.
+	Id string `json:"id,omitempty"`
+	// The field as the terminal names it: send.text.
+	Name string `json:"name"`
+	// Which entry of several it belongs to, from 1: the second file's path. 0 where there is one.
+	Entry int `json:"entry,omitempty"`
+	// What the field holds, in order: several for a list. A text of several lines is one value.
+	Values []*ApprovalNoteValue `json:"values"`
+	// Words an agent or somebody else wrote, which keep their mark: a message's text, the agent's reason.
+	Outside bool `json:"outside,omitempty"`
+	// Only support asks for it.
+	Support bool `json:"support,omitempty"`
+}
+
+// The line's values in English, one under the other, as an app that knows none of their kinds shows them.
+func (self *ApprovalLine) Text() string {
+	texts := make([]string, 0, len(self.Values))
+	for _, value := range self.Values {
+		texts = append(texts, value.english())
+	}
+	return strings.Join(texts, "\n")
+}
+
+// The ids of the lines, beside approval_note.go's.
+const (
+	// The agent's own reason for the act, and what its device showed of the act's text.
+	ApprovalLineAgentReason = "agent_reason"
+	ApprovalLinePreview     = "preview"
+	// When the request ends unanswered.
+	ApprovalLineAnswerBy = "answer_by"
+	// The run and the agent that ask.
+	ApprovalLineRunId   = "run_id"
+	ApprovalLineAgentId = "agent_id"
+	// A mail's recipients, the address it is from, and the addresses' group.
+	ApprovalLineTo    = "to"
+	ApprovalLineFrom  = "from"
+	ApprovalLineGroup = "group"
+	// The domain mail goes to.
+	ApprovalLineMailDomain = "mail_domain"
+	// When what the approval allows ends.
+	ApprovalLineUntil = "until"
+	// The SHA-256 of what is sent, or of the message acted on.
+	ApprovalLineContentHash = "content_hash"
+	// The record an act changes: its repository, its path and the version it was read at.
+	ApprovalLineRepositoryId = "repository_id"
+	ApprovalLinePath         = "path"
+	ApprovalLineVersion      = "version"
+	// Why a request that would otherwise need no answer asks: what its run read or did.
+	ApprovalLineWhy = "why"
+	// The whole of what is sent, a command's input beside it, and the tool that sends it.
+	ApprovalLineContent = "content"
+	ApprovalLineInput   = "input"
+	ApprovalLineTool    = "tool"
+	// Whose agent it goes to, and the device it goes to or a file came from.
+	ApprovalLineMember = "member"
+	ApprovalLineDevice = "device"
+	// How it meets the work there, and what happens where the agent there is busy.
+	ApprovalLineMode     = "mode"
+	ApprovalLineWhenBusy = "when_busy"
+	// Where and with what it runs.
+	ApprovalLineFolder      = "folder"
+	ApprovalLineFile        = "file"
+	ApprovalLineFileText    = "file_text"
+	ApprovalLineTainted     = "tainted"
+	ApprovalLineModel       = "model"
+	ApprovalLineEffort      = "effort"
+	ApprovalLineTools       = "tools"
+	ApprovalLineHarness     = "harness"
+	ApprovalLineAgent       = "agent"
+	ApprovalLineSession     = "session"
+	ApprovalLineProject     = "project"
+	ApprovalLinePermissions = "permissions"
+	ApprovalLineReadOnly    = "read_only"
+	// A budget, what it is now and what it counts by.
+	ApprovalLineBudget       = "budget"
+	ApprovalLineBudgetNow    = "budget_now"
+	ApprovalLineBudgetPeriod = "budget_period"
+	// An enclave: its name, its machine, who runs it, how it is protected, where it is and what it costs.
+	ApprovalLineEnclave      = "enclave"
+	ApprovalLineSize         = "size"
+	ApprovalLineProvider     = "provider"
+	ApprovalLineProtection   = "protection"
+	ApprovalLineRegion       = "region"
+	ApprovalLinePricePerHour = "price_per_hour"
+	ApprovalLineMonthKept    = "month_kept"
+	ApprovalLineAmountKept   = "amount_kept"
+	// How its programs reach the internet.
+	ApprovalLineInternet = "internet"
+	// What a run's going on, or a command's crossing, takes along.
+	ApprovalLineTakes        = "takes"
+	ApprovalLineTakesSteps   = "takes_steps"
+	ApprovalLineTakesFlagged = "takes_flagged"
+	ApprovalLineTakesOutside = "takes_outside"
+	ApprovalLineTakesMails   = "takes_mails"
+	ApprovalLineTakesEvents  = "takes_events"
+	ApprovalLineTakesPages   = "takes_pages"
+	ApprovalLineTakesResults = "takes_results"
+	// A call to a connected service.
+	ApprovalLineConnection = "connection"
+	ApprovalLineService    = "service"
+	ApprovalLineAccount    = "account"
+	ApprovalLineMethod     = "method"
+	ApprovalLineQuery      = "query"
+	ApprovalLineEffect     = "effect"
+	// A failed review: the result it read, who read it and what that found.
+	ApprovalLineResult    = "result"
+	ApprovalLineReviewer  = "reviewer"
+	ApprovalLineSeverity  = "severity"
+	ApprovalLineCriterion = "criterion"
+	// What it checked and found nothing against.
+	ApprovalLineCriterionMet = "criterion_met"
+	ApprovalLineFinding      = "finding"
+	ApprovalLineEvidence     = "evidence"
+	ApprovalLineReviewCost   = "review_cost"
+	// What a device's own action holds, where its body does not read here.
+	ApprovalLineDetails = "details"
+	// Whose access to the gateway a budget is.
+	ApprovalLineGatewayAccess = "gateway_access"
+	// Whether a file keeps its earlier versions.
+	ApprovalLineKeepsVersions = "keeps_versions"
+	// The run whose changes are undone, and the files put back.
+	ApprovalLineRestoredRun = "restored_run"
+	ApprovalLineRestored    = "restored"
+	// A DNS record: its name in the network's domain, its type, what it says, and for how many seconds others keep it.
+	ApprovalLineRecordName  = "record_name"
+	ApprovalLineRecordType  = "record_type"
+	ApprovalLineRecordValue = "record_value"
+	ApprovalLineRecordKept  = "record_kept"
+	// A repository on an outside git host, by its host and path, and the others the session has read.
+	ApprovalLineRepository = "repository"
+	ApprovalLineAlsoRead   = "also_read"
+	// A push: the branch or the tag, its name in plain letters where it has others, and what becomes of it.
+	ApprovalLineBranch       = "branch"
+	ApprovalLineTag          = "tag"
+	ApprovalLinePlainLetters = "plain_letters"
+	ApprovalLineRefChange    = "ref_change"
+	// The commits it no longer has afterwards, exactly or at least so many, and those it gets: how many, what the newest
+	// say, and how many more there are.
+	ApprovalLineReplacedCommits        = "replaced_commits"
+	ApprovalLineReplacedCommitsAtLeast = "replaced_commits_at_least"
+	ApprovalLineNewCommits             = "new_commits"
+	ApprovalLineCommits                = "commits"
+	ApprovalLineOlderCommits           = "older_commits"
+	// The changed files that tell the host what to run, and how many more there are.
+	ApprovalLineHostRuns     = "host_runs"
+	ApprovalLineHostRunsMore = "host_runs_more"
+)
+
+// The kinds of a line's value, beside a note's (approval_note.go).
+const (
+	// A named choice: Id its word, an ApprovalWord* id, Text its name in the terminal.
+	ApprovalValueWord = "word"
+	// Text, an id or a hash.
+	ApprovalValueCode = "code"
+)
+
+// The words a value may be.
+const (
+	ApprovalWordYes = "yes"
+	ApprovalWordNo  = "no"
+	// What the approval allows never ends.
+	ApprovalWordNoEnd = "no_end"
+	// Why a request asks (RunTaintReason).
+	ApprovalWordReadOutside     = "read_outside"
+	ApprovalWordWebTool         = "web_tool"
+	ApprovalWordUnwatched       = "unwatched"
+	ApprovalWordSettingsChanged = "settings_changed"
+	ApprovalWordSameProgram     = "same_program"
+	ApprovalWordRecordUnread    = "record_unread"
+	ApprovalWordProgramNew      = "program_not_trusted"
+	ApprovalWordFromContainer   = "from_container"
+	ApprovalWordFromEnclave     = "from_enclave"
+	ApprovalWordReadsUnseen     = "reads_unseen"
+	// The same line of a program's request that needs no reason but its schedule.
+	ApprovalWordScheduled = "scheduled"
+	// How a send meets the work at the other end.
+	ApprovalWordNewTask     = "new_task"
+	ApprovalWordIntoRunning = "into_running"
+	ApprovalWordAfterwards  = "afterwards"
+	// What happens where the other end is busy.
+	ApprovalWordItDecides  = "it_decides"
+	ApprovalWordWaits      = "waits"
+	ApprovalWordNewSession = "new_session"
+	// The folder the session is in.
+	ApprovalWordSessionFolder = "session_folder"
+	// How an enclave's programs reach the internet.
+	ApprovalWordInternetExits    = "internet_exits"
+	ApprovalWordInternetChosen   = "internet_chosen"
+	ApprovalWordInternetNone     = "internet_none"
+	ApprovalWordInternetStraight = "internet_straight"
+	// What a budget counts by.
+	ApprovalWordPerDay   = "per_day"
+	ApprovalWordPerMonth = "per_month"
+	ApprovalWordPerRun   = "per_run"
+	// What a run's context goes to.
+	ApprovalWordGoesOn  = "goes_on"
+	ApprovalWordCrosses = "crosses"
+	// What a call to a service does.
+	ApprovalWordOwnData = "own_data"
+	ApprovalWordReaches = "reaches_people"
+	// How bad a review's finding is.
+	ApprovalWordMajor   = "major"
+	ApprovalWordBlocker = "blocker"
+	// Who sees a calendar's events where the provider names nobody, and whom the calendar mails where it mails no one.
+	ApprovalWordCalendarViewers = "calendar_viewers"
+	ApprovalWordNobody          = "nobody"
+	// What this device has no copy of.
+	ApprovalWordNotRead = "not_read"
+	// What becomes of a branch or a tag on a git host.
+	ApprovalWordRefNew      = "ref_new"
+	ApprovalWordRefAdds     = "ref_adds"
+	ApprovalWordRefReplaces = "ref_replaces"
+	ApprovalWordRefMoves    = "ref_moves"
+	ApprovalWordRefDeletes  = "ref_deletes"
+)
+
+// How one field stands on the page.
+type approvalLineForm struct {
+	// The line's id; empty for one that support alone reads, under its field's name.
+	id string
+	// An ApprovalValue* kind; content where empty. A bool is always a word, and bytes a code or a device.
+	kind string
+	// A number's named values, each an ApprovalWord* id. A number without one stays as the terminal shows it.
+	words map[uint64]string
+	// A text's named values, in the same way.
+	texts map[string]string
+	// The word for a field the action does not set; empty for no line then.
+	unset string
+	// Only support asks for it.
+	support bool
+	// No line of its own: another part of the page says it.
+	said bool
+}
+
+// The kinds whose every field has a form.
+var approvalLineKinds = []SidecarActionKind{
+	SidecarActionMail, SidecarActionAliasCreate, SidecarActionAliasDelete, SidecarActionMailTlsUnauthenticated,
+	SidecarActionMailUnsubscribe,
+	SidecarActionDnsSet, SidecarActionDnsDelete,
+	SidecarActionFetchUnlistedUrl, SidecarActionTaintedSend, SidecarActionServiceWrite, SidecarActionDeliveryReview,
+	SidecarActionComputeBudgetRaise,
+	SidecarActionCalendarWrite,
+	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
+	SidecarActionGitRepositoryUse, SidecarActionGitPush,
+}
+
+// The words of a run's taint reasons, which several fields hold. Those in quotes are declared in files that are not on
+// every leg this one is on (RunTaintUntrustedProgram, RunTaintEnclaveContainer, attachedEnclaveReasons,
+// ServiceTaintSession).
+var approvalLineReasons = map[string]string{
+	string(RunTaintUntrustedData): ApprovalWordReadOutside,
+	string(RunTaintWebTool):       ApprovalWordWebTool,
+	string(RunTaintCoverageLapse): ApprovalWordUnwatched,
+	string(RunTaintConfigChanged): ApprovalWordSettingsChanged,
+	string(RunTaintInherited):     ApprovalWordSameProgram,
+	string(RunTaintFileMissing):   ApprovalWordRecordUnread,
+	"untrusted_program":           ApprovalWordProgramNew,
+	"enclave_container":           ApprovalWordFromContainer,
+	"enclave_request":             ApprovalWordFromEnclave,
+	"mcp_session":                 ApprovalWordReadsUnseen,
+	approvalScheduledScopeReason:  ApprovalWordScheduled,
+}
+
+// What a version-2 write says of a file's earlier versions (§11.7): keeping them is unset, as every file has it.
+var approvalLineVersioning = map[uint64]string{1: ApprovalWordNo}
+
+// The forms by message and field name, a kind's own before the field's: "mail_send:CanonicalAction.alias".
+var approvalLineForms = map[string]approvalLineForm{
+	// the page's use_count and template say how often
+	"ApprovalRequest.uses": {said: true},
+
+	// mail: kinds 8, 9, 14, 18 and 30
+	"CanonicalAction.recipients":      {id: ApprovalLineTo},
+	"CanonicalAction.body_sha256":     {id: ApprovalLineContentHash, kind: ApprovalValueCode, support: true},
+	"CanonicalAction.alias":           {id: ApprovalFieldAddress},
+	"mail_send:CanonicalAction.alias": {id: ApprovalLineFrom},
+	"CanonicalAction.alias_group":     {id: ApprovalLineGroup},
+	"CanonicalAction.host":            {id: ApprovalFieldHost},
+	"CanonicalAction.url":             {id: ApprovalFieldUrl},
+
+	"alias_delete:CanonicalAction.repo_id":      {id: ApprovalLineRepositoryId, kind: ApprovalValueCode, support: true},
+	"alias_delete:CanonicalAction.path":         {id: ApprovalLinePath, support: true},
+	"alias_delete:CanonicalAction.base_version": {id: ApprovalLineVersion, kind: ApprovalValueCount, support: true},
+
+	"mail_tls_unauthenticated:CanonicalAction.host":           {id: ApprovalLineMailDomain},
+	"mail_tls_unauthenticated:CanonicalAction.expires_millis": {id: ApprovalLineUntil, kind: ApprovalValueTime, unset: ApprovalWordNoEnd},
+
+	// a DNS record: kinds 12 and 13
+	"CanonicalAction.dns_name":                  {id: ApprovalLineRecordName},
+	"CanonicalAction.dns_type":                  {id: ApprovalLineRecordType},
+	"CanonicalAction.dns_value":                 {id: ApprovalLineRecordValue},
+	"CanonicalAction.dns_ttl":                   {id: ApprovalLineRecordKept, kind: ApprovalValueCount},
+	"dns_set:CanonicalAction.expires_millis":    {id: ApprovalLineUntil, kind: ApprovalValueTime},
+	"dns_delete:CanonicalAction.expires_millis": {id: ApprovalLineUntil, kind: ApprovalValueTime},
+
+	// what leaves for an agent, a command, a web page or a connected service: kinds 23, 24, 26 and 31
+	"CanonicalAction.taint_reasons": {id: ApprovalLineWhy, texts: approvalLineReasons},
+	"CanonicalAction.tool":          {id: ApprovalLineTool},
+	"CanonicalAction.egress_mode": {id: ApprovalLineInternet, words: map[uint64]string{1: ApprovalWordInternetExits, 2: ApprovalWordInternetChosen,
+		3: ApprovalWordInternetNone, uint64(approvalComputeEgressModeDirect): ApprovalWordInternetStraight}},
+	"tainted_send:CanonicalAction.subject": {id: ApprovalLineDevice, kind: ApprovalValueDevice},
+	"AutoFields.basis":                     {support: true, kind: ApprovalValueCode},
+	"AutoFields.rules":                     {support: true, kind: ApprovalValueCode},
+
+	"SendFields.target_agent":     {id: ApprovalLineTo},
+	"SendFields.target_agent_id":  {support: true},
+	"SendFields.target_member_id": {id: ApprovalLineMember, kind: ApprovalValueMember},
+	"SendFields.mode": {id: ApprovalLineMode, words: map[uint64]string{1: ApprovalWordNewTask, 2: ApprovalWordIntoRunning,
+		uint64(approvalComputeSendModeFollowUp): ApprovalWordAfterwards}},
+	"SendFields.text":   {id: ApprovalLineContent},
+	"SendFields.stdin":  {id: ApprovalLineInput},
+	"SendFields.cwd":    {id: ApprovalLineFolder},
+	"SendFields.model":  {id: ApprovalLineModel},
+	"SendFields.tools":  {id: ApprovalLineTools},
+	"RefFields.repo_id": {id: ApprovalLineRepositoryId, support: true},
+	"RefFields.path":    {id: ApprovalLineFile},
+	"RefFields.version": {id: ApprovalLineVersion, kind: ApprovalValueCount, support: true},
+
+	"BudgetFields.agent_id": {support: true},
+	"BudgetFields.period": {id: ApprovalLineBudgetPeriod, words: map[uint64]string{uint64(approvalComputeBudgetPeriodDay): ApprovalWordPerDay,
+		uint64(approvalComputeBudgetPeriodMonth): ApprovalWordPerMonth, uint64(approvalComputeBudgetPeriodRun): ApprovalWordPerRun}},
+	"BudgetFields.amount":  {id: ApprovalLineBudget, kind: ApprovalValueAmount},
+	"BudgetFields.current": {id: ApprovalLineBudgetNow, kind: ApprovalValueAmount},
+
+	"EnclaveFields.enclave_id":     {support: true},
+	"EnclaveFields.name":           {id: ApprovalLineEnclave},
+	"EnclaveFields.shape":          {id: ApprovalLineSize},
+	"EnclaveFields.provider":       {id: ApprovalLineProvider},
+	"EnclaveFields.label":          {id: ApprovalLineProtection},
+	"EnclaveFields.region":         {id: ApprovalLineRegion},
+	"EnclaveFields.price_per_hour": {id: ApprovalLinePricePerHour, kind: ApprovalValueAmount},
+	"EnclaveFields.incarnation":    {support: true},
+	"EnclaveFields.reserve_month": {id: ApprovalLineMonthKept, words: map[uint64]string{uint64(enclaveReserveOn): ApprovalWordYes,
+		uint64(enclaveReserveOff): ApprovalWordNo}},
+	"EnclaveFields.reserve_nano_usd": {id: ApprovalLineAmountKept, kind: ApprovalValueAmount},
+
+	"ContextFields.run_id":          {support: true},
+	"ContextFields.entry_id":        {support: true},
+	"ContextFields.nodes":           {id: ApprovalLineTakesSteps, kind: ApprovalValueCount},
+	"ContextFields.flagged":         {id: ApprovalLineTakesFlagged, kind: ApprovalValueCount},
+	"ContextFields.untrusted":       {id: ApprovalLineTakesOutside, kind: ApprovalValueCount},
+	"ContextFields.mail_messages":   {id: ApprovalLineTakesMails, kind: ApprovalValueCount},
+	"ContextFields.calendar_events": {id: ApprovalLineTakesEvents, kind: ApprovalValueCount},
+	"ContextFields.fetched_pages":   {id: ApprovalLineTakesPages, kind: ApprovalValueCount},
+	"ContextFields.service_results": {id: ApprovalLineTakesResults, kind: ApprovalValueCount},
+	"ContextFields.act": {id: ApprovalLineTakes, words: map[uint64]string{uint64(approvalComputeContextActContinue): ApprovalWordGoesOn,
+		uint64(approvalComputeContextActCross): ApprovalWordCrosses}},
+
+	"ServiceCallFields.connection":   {support: true},
+	"ServiceCallFields.label":        {id: ApprovalLineConnection},
+	"ServiceCallFields.service":      {id: ApprovalLineService},
+	"ServiceCallFields.account":      {id: ApprovalLineAccount},
+	"ServiceCallFields.method":       {id: ApprovalLineMethod},
+	"ServiceCallFields.path":         {id: ApprovalLinePath},
+	"ServiceCallFields.query":        {id: ApprovalLineQuery},
+	"ServiceCallFields.content_type": {support: true},
+	"ServiceCallFields.body":         {id: ApprovalLineContent},
+	"ServiceCallFields.class": {id: ApprovalLineEffect, words: map[uint64]string{uint64(approvalComputeServiceClassWrite): ApprovalWordOwnData,
+		uint64(approvalComputeServiceClassSend): ApprovalWordReaches}},
+	"ServiceCallFields.feature": {support: true},
+
+	// a budget: kind 21
+	"compute_budget_raise:BudgetFields.agent_id": {id: ApprovalLineAgent, kind: ApprovalValueCode},
+	"CanonicalActionDetail5.grant_id":            {id: ApprovalLineGatewayAccess, kind: ApprovalValueCode},
+
+	// a calendar's events: kind 25, whose cards say each field (approval_compute_calendar.go)
+	"CanonicalAction.calendar_label":    {said: true},
+	"CanonicalAction.calendar_host":     {said: true},
+	"CanonicalAction.calendar_audience": {said: true},
+	"CanonicalAction.calendar_name":     {said: true},
+	"CanonicalAction.calendar_link":     {support: true},
+	"CanonicalAction.calendar_target":   {support: true},
+
+	// an agent's settings, and files put back: kinds 10, 11 and 17
+	"agent_config_write:CanonicalAction.repo_id":         {id: ApprovalLineRepositoryId, kind: ApprovalValueCode, support: true},
+	"agent_config_write:CanonicalAction.path":            {id: ApprovalLineFile},
+	"agent_config_write:CanonicalAction.content_sha256":  {id: ApprovalLineContentHash, kind: ApprovalValueCode, support: true},
+	"agent_config_write:CanonicalAction.base_version":    {id: ApprovalLineVersion, kind: ApprovalValueCount, support: true},
+	"agent_config_write:CanonicalAction.versioning":      {id: ApprovalLineKeepsVersions, words: approvalLineVersioning},
+	"agent_config_delete:CanonicalAction.repo_id":        {id: ApprovalLineRepositoryId, kind: ApprovalValueCode, support: true},
+	"agent_config_delete:CanonicalAction.path":           {id: ApprovalLineFile},
+	"agent_config_delete:CanonicalAction.content_sha256": {id: ApprovalLineContentHash, kind: ApprovalValueCode, support: true},
+	"agent_config_delete:CanonicalAction.base_version":   {id: ApprovalLineVersion, kind: ApprovalValueCount, support: true},
+	"agent_config_delete:CanonicalAction.versioning":     {id: ApprovalLineKeepsVersions, words: approvalLineVersioning},
+	"CanonicalAction.restore_run_id":                     {id: ApprovalLineRestoredRun, kind: ApprovalValueCode},
+	"CanonicalAction.restore_paths":                      {id: ApprovalLineRestored},
+	"CanonicalAction.restore_preview_id":                 {support: true},
+
+	// a device's own action, whose body's values take the place of its lines where it reads (deviceLines)
+	"DeviceActionFields.tool":              {id: ApprovalLineTool, support: true},
+	"DeviceActionFields.title":             {id: ApprovalFieldTitle},
+	"DeviceActionFields.lines":             {id: ApprovalLineDetails},
+	"DeviceActionFields.body":              {id: ApprovalLineDetails},
+	"tainted_send:DeviceActionFields.body": {id: ApprovalLineContent},
+	"DeviceActionFields.body_sha256":       {id: ApprovalLineContentHash, support: true},
+	"DeviceActionFields.taint_reasons":     {id: ApprovalLineWhy, texts: approvalLineReasons},
+	// an id or a hash for each of these, or what the body's lines say; a kind whose target is what a person decides on
+	// says so with a form of its own
+	"tainted_send:DeviceActionFields.target":     {support: true},
+	"delivery_review:DeviceActionFields.target":  {support: true},
+	"program_share:DeviceActionFields.target":    {support: true},
+	"program_schedule:DeviceActionFields.target": {support: true},
+	"threads_finish:DeviceActionFields.target":   {support: true},
+
+	"git_repository_use:DeviceActionFields.target": {id: ApprovalLineRepository},
+	"git_push:DeviceActionFields.target":           {id: ApprovalLineRepository},
+}
+
+// The form of a field of an action of kind, false for none.
+func approvalLineFormOf(kind SidecarActionKind, field protoreflect.FieldDescriptor) (approvalLineForm, bool) {
+	switch field.ContainingMessage().Name() {
+	case "CalendarEventAction", "CalendarEventFields":
+		// a calendar write's cards hold every field of an event
+		return approvalLineForm{said: true}, true
+	}
+	key := string(field.ContainingMessage().Name()) + "." + string(field.Name())
+	if form, ok := approvalLineForms[approvalKindName(kind)+":"+key]; ok {
+		return form, true
+	}
+	form, ok := approvalLineForms[key]
+	return form, ok
+}
+
+// Adds the line of a field that the action sets, by the name the terminal prints: texts are its values as the render
+// shows them, beside the values they came from. None where another part of the page says it.
+func (self *ApprovalRender) addLine(name string, field protoreflect.FieldDescriptor, values []protoreflect.Value, texts []string) *ApprovalLine {
+	form, _ := approvalLineFormOf(self.Kind, field)
+	line := &ApprovalLine{Id: form.id, Name: name, Support: form.support}
+	for i, value := range values {
+		line.Values = append(line.Values, approvalLineValue(form, field, value, texts[i]))
+	}
+	if !form.said {
+		self.Lines = append(self.Lines, line)
+	}
+	return line
+}
+
+// A line of the page's own, about no field of the action.
+func approvalLineSaying(id string, name string, value *ApprovalNoteValue) *ApprovalLine {
+	return &ApprovalLine{Id: id, Name: name, Values: []*ApprovalNoteValue{value}}
+}
+
+// One value of a field, text as the render shows it. A number too large for the page stays text.
+func approvalLineValue(form approvalLineForm, field protoreflect.FieldDescriptor, value protoreflect.Value, text string) *ApprovalNoteValue {
+	number, numbered := int64(0), false
+	switch field.Kind() {
+	case protoreflect.BoolKind:
+		word := ApprovalWordNo
+		if value.Bool() {
+			word = ApprovalWordYes
+		}
+		return &ApprovalNoteValue{Id: word, Kind: ApprovalValueWord, Text: text}
+	case protoreflect.BytesKind:
+		if form.kind == ApprovalValueDevice || form.kind == ApprovalValueMember {
+			return &ApprovalNoteValue{Id: form.id, Kind: form.kind, Text: recordIdOf(value.Bytes()).String()}
+		}
+		return &ApprovalNoteValue{Id: form.id, Kind: ApprovalValueCode, Text: text}
+	case protoreflect.Uint32Kind, protoreflect.Uint64Kind, protoreflect.Fixed32Kind, protoreflect.Fixed64Kind:
+		number, numbered = int64(value.Uint()), value.Uint() <= math.MaxInt64
+	case protoreflect.Int32Kind, protoreflect.Int64Kind, protoreflect.Sint32Kind, protoreflect.Sint64Kind,
+		protoreflect.Sfixed32Kind, protoreflect.Sfixed64Kind:
+		number, numbered = value.Int(), true
+	}
+	if word := form.words[uint64(number)]; numbered && word != "" {
+		return &ApprovalNoteValue{Id: word, Kind: ApprovalValueWord, Text: text}
+	}
+	if field.Kind() == protoreflect.StringKind {
+		if word := form.texts[value.String()]; word != "" {
+			return &ApprovalNoteValue{Id: word, Kind: ApprovalValueWord, Text: text}
+		}
+	}
+	switch form.kind {
+	case ApprovalValueCount, ApprovalValueTime, ApprovalValueAmount:
+		if numbered {
+			shown := &ApprovalNoteValue{Id: form.id, Kind: form.kind, Number: number}
+			if form.kind == ApprovalValueAmount {
+				shown.Text = approvalCurrencyUsd
+			}
+			return shown
+		}
+	case ApprovalValueCode:
+		return &ApprovalNoteValue{Id: form.id, Kind: ApprovalValueCode, Text: text}
+	}
+	return approvalContent(form.id, text)
+}
+
+// Adds the lines for what the action leaves unset, where that says something: an allowance without an end.
+func (self *ApprovalRender) addUnsetLines(message protoreflect.Message) {
+	fields := message.Descriptor().Fields()
+	for i := range fields.Len() {
+		field := fields.Get(i)
+		if form, ok := approvalLineFormOf(self.Kind, field); ok && form.unset != "" && !message.Has(field) {
+			self.Lines = append(self.Lines, approvalLineSaying(form.id, string(field.Name()),
+				&ApprovalNoteValue{Id: form.unset, Kind: ApprovalValueWord, Text: strings.ReplaceAll(form.unset, "_", " ")}))
+		}
+	}
+}
+
+// The page's lines: the act's, then what the agent wrote, then until when it can be answered and, for support, who asks.
+func (self *ApprovalRender) pageLines() []*ApprovalLine {
+	lines := append([]*ApprovalLine{}, self.Lines...)
+	for _, said := range []struct{ id, name, text string }{
+		{ApprovalLineAgentReason, "summary", self.Summary}, {ApprovalLinePreview, "preview", self.Preview},
+	} {
+		if said.text != "" {
+			line := approvalLineSaying(said.id, said.name, approvalContent(said.id, said.text))
+			line.Outside = true
+			lines = append(lines, line)
+		}
+	}
+	if end := self.NotAfter.UnixMilli(); !self.NotAfter.IsZero() {
+		// a review's answer may end before its request: the page says the earlier time alone
+		lines = slices.DeleteFunc(lines, func(line *ApprovalLine) bool {
+			return line.Id == ApprovalLineAnswerBy && end <= line.Values[0].Number
+		})
+		if !slices.ContainsFunc(lines, func(line *ApprovalLine) bool { return line.Id == ApprovalLineAnswerBy }) {
+			lines = append(lines, approvalLineSaying(ApprovalLineAnswerBy, "expires",
+				&ApprovalNoteValue{Id: ApprovalLineAnswerBy, Kind: ApprovalValueTime, Number: end}))
+		}
+	}
+	for _, asked := range []struct {
+		id, name string
+		value    Id
+	}{{ApprovalLineRunId, "run", self.RunId}, {ApprovalLineAgentId, "agent", self.AgentId}} {
+		if asked.value != (Id{}) {
+			line := approvalLineSaying(asked.id, asked.name, &ApprovalNoteValue{Id: asked.id, Kind: ApprovalValueCode, Text: asked.value.String()})
+			line.Support = true
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}

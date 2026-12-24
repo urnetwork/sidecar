@@ -91,7 +91,11 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 		}
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.client.remoteSettings().CallTimeout)
+	timeout := self.client.remoteSettings().CallTimeout
+	if call == MailRemoteCallOpenFile {
+		timeout = self.client.remoteSettings().FileTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	reply, err := caller.Call(ctx, call, request)
 	if err != nil {
 		cancel()
@@ -154,6 +158,10 @@ func (self *mailRemoteCall) readWithFreshness(ctx context.Context, call string, 
 			if cached, found := cache.Get(call, request); found {
 				return cached, false, nil
 			}
+		}
+		if errors.Is(err, ErrMailViewEntryAbsent) && message != "" && cache != nil {
+			// erased on the receiver: its text, its blocks and its pictures go here too
+			cache.DropMessages([]string{message})
 		}
 		return nil, false, err
 	}
@@ -331,6 +339,9 @@ func (self *mailRemoteCall) sendDraft(ctx context.Context, args *MailSendArgs, r
 	}
 	if 1 < args.Uses {
 		return nil, ErrMailRemoteSendGated
+	}
+	if 0 < len(args.Files) {
+		return nil, ErrMailRemoteSendFiles
 	}
 	tainted := args.Action.RunId != nil && binding.RunTainted != nil && binding.RunTainted(*args.Action.RunId)
 	if err := self.awayError(); err != nil {
@@ -553,6 +564,9 @@ func mailRemoteSendNotDone(err error) bool {
 func (self *mailRemoteCall) checkSend(ctx context.Context, args *MailSendArgs) (*SmtpSendCheck, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
+	}
+	if 0 < len(args.Files) {
+		return nil, ErrMailRemoteSendFiles
 	}
 	request, err := mailRemoteJson(mailRemoteSendRequestOf(args))
 	if err != nil {

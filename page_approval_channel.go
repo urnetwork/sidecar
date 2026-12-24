@@ -47,7 +47,10 @@ type PageApprovalItem struct {
 	Channel      string `json:"channel,omitempty"`
 	Text         string `json:"text,omitempty"`
 	// What approving allows, in one sentence, which Text holds too (ApprovalRender.Meaning). "" where a kind has none.
-	Meaning      string               `json:"meaning,omitempty"`
+	Meaning string        `json:"meaning,omitempty"`
+	Page    *ApprovalPage `json:"page,omitempty"`
+	// Page and Calendar say all that Text does, with words in this build: the card draws no Text.
+	Worded       bool                 `json:"worded,omitempty"`
 	Decisions    []string             `json:"decisions"`
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
@@ -210,9 +213,13 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
-			Text: item.Render.Text(), Meaning: item.Render.Meaning, Decisions: slices.Clone(item.Decisions),
+			Text: item.Render.Text(), Meaning: item.Render.Meaning, Page: item.Render.Page(), Decisions: slices.Clone(item.Decisions),
 			Calendar: item.Calendar,
-			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
+			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId, RequestSha256: item.RequestSha256}}
+		view.Worded = view.Page.Worded(view.Calendar)
+		if !item.RaisedAt.IsZero() {
+			view.RaisedMillis = item.RaisedAt.UnixMilli()
+		}
 		switch item.Channel {
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 			// another sidecar's request for this member, signed by this device's identity
@@ -471,7 +478,7 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		var recheck func(ctx context.Context) error
 		presence := false
 		if item.Kind == SidecarApprovalRequest {
-			request := &SidecarRequestDecision{Decision: decision.Decision, Selected: decision.Selected, pageEntry: item.entry}
+			request := &SidecarRequestDecision{Decision: decision.Decision, RequestSha256: item.entry.RequestSha256, Selected: decision.Selected, pageEntry: item.entry}
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
 				return approver.Decide(ctx, decision.ApprovalId, request, SidecarActConfirmed, check)
 			}

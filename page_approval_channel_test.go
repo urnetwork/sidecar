@@ -125,7 +125,7 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 		t.Fatalf("pending: %+v %v", view, err)
 	}
 	item := view.Items[0]
-	if item.Id != request.ApprovalId().String() || item.Channel != "device" || !strings.Contains(item.Text, "198.51.100.7") {
+	if item.Id != request.ApprovalId().String() || item.Channel != "device" || !strings.Contains(item.Text, "198.51.100.7") || item.Page == nil {
 		t.Fatalf("wrong approval card: %+v", item)
 	}
 	// the page's own request takes presence, which this page has none of: shown, decided by nothing
@@ -144,7 +144,7 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) || world.decisionCount() != 0 {
 		t.Fatalf("signed after the shown entry changed: %v", err)
 	}
-	wrong := &SidecarRequestDecision{Decision: decision.Decision, pageEntry: item.entry}
+	wrong := &SidecarRequestDecision{Decision: decision.Decision, RequestSha256: item.entry.RequestSha256, pageEntry: item.entry}
 	if err := world.approver.Decide(t.Context(), request.ApprovalId(), wrong, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalUnknown) {
 		t.Fatalf("the final lookup accepted a different entry: %v", err)
 	}

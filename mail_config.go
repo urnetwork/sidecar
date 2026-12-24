@@ -73,9 +73,13 @@ var (
 	ErrMailConfigNoGate = errors.New("mail config: no gate")
 	// An outward action whose effect may or may not have happened: the same call again completes it.
 	ErrMailConfigUncertain = errors.New("mail config: the effect's outcome is uncertain")
-	// A path with more versions than a reader replays, or one whose versions below a creation or a removal evs could
-	// not read (History's BelowUnknown; QD-1006): its record is unknown.
+	// A path on which a writer that may change its record wrote more versions than a reader replays, or one whose
+	// versions below a creation or a removal evs could not read (History's BelowUnknown; QD-1006): its record is
+	// unknown.
 	ErrMailConfigReplayBound = errors.New("mail config: a record past the replay bound")
+	// A path with more versions than one read walks: its record is unknown until later reads have walked the rest,
+	// each going on where the last one stopped.
+	ErrMailConfigReplayUnfinished = errors.New("mail config: a record with versions left to read; try again")
 )
 
 // What MailConfig is tuned by (MAIL-M7-04).
@@ -83,8 +87,9 @@ type MailConfigSettings struct {
 	// The most one record's bytes take, encoded: a version past it counts for nothing. A group of 100 members is
 	// under 2 KiB; 16 KiB leaves room for a tier that raises mail_group_members. Non-positive takes 1.
 	RecordMaxByteCount int
-	// The most versions of one path a reader replays, past which the record is unknown: a burner paused and
-	// resumed daily for ten years is under 8,192. Non-positive takes 1.
+	// The most versions of one writer on one path a reader replays, past which the record is unknown where that writer
+	// may change it: a burner paused and resumed daily for ten years is under 8,192. And the most versions of a path
+	// one read walks. Non-positive takes 1.
 	ReplayVersionMaxCount int
 	// A group's members, §20.4's mail_group_members, whose default is 100: a writer refuses past it. The mail
 	// component sets it from GET /sidecar/limits. Non-positive takes none.
@@ -312,6 +317,21 @@ type mailConfigEntry struct {
 	// A replay that failed for good, such as one past ReplayVersionMaxCount: the record is unknown until the path
 	// moves.
 	unreadable bool
+	// A replay with versions left to walk: unreadable until a later Sync has read them, whether or not the path moves.
+	unfinished bool
+	// The record a reader honored before an unfinished replay, nil for none.
+	recordBefore *mailConfigRecord
+}
+
+// The record a reader last honored there, which the next replay starts from, nil for none.
+func (self *mailConfigEntry) honored() *mailConfigRecord {
+	switch {
+	case self == nil:
+		return nil
+	case self.unfinished:
+		return self.recordBefore
+	}
+	return self.record
 }
 
 // A record a reader honors.
@@ -383,7 +403,7 @@ func NewMailConfig(args *MailConfigArgs) (*MailConfig, error) {
 	if args == nil || args.Repo == nil {
 		return nil, fmt.Errorf("%w: no repo", ErrMailConfigInvalid)
 	}
-	store := &mailConfigEvsStore{mailEvsStore: newMailEvsStore(args.Repo, nil, nil)}
+	store := newMailConfigEvsStore(args.Repo)
 	config := newMailConfig(store, args)
 	config.startFollower()
 	return config, nil

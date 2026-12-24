@@ -172,7 +172,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** A release log, named in §2.19's Later row and nowhere else in DESIGN.md. It has no requirement, D- item, task or FS row.
 - **Why.** DESIGN.md gives no reason beyond the Later row.
-- **Launch instead.** A release is promoted: both holders of the offline two-person Ed25519 key sign its `SHA256SUMS`, and `install.sh` checks that signature before it installs (§4.10; owner decision 264).
+- **Launch instead.** A release is promoted, its `SHA256SUMS` signed, and `install.sh` checks the signature before it installs (§4.10; owner decision 264). The two keys that sign the apps' releases will sign it, and a person confirms each release (owner decision 1149; not built).
 - **Lost.** A public record of every promoted release. A signed release offered to one host and to no one else leaves no trace that others can find.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
@@ -794,7 +794,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** Scheduled, encrypted backups of a Community network's local stores to a folder the person picks, such as an external disk or a synced cloud-drive folder. This is the "Scheduled encrypted backup" option that owner decision 816 did not take (§11.13.1).
 - **Why.** The owner chose to say plainly where Community's data lives and to offer an export the person runs, with no automatic backups (owner decision 816's ninth answer).
-- **Launch instead.** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard restores it. Pro and Team keep hosted copies (§11.13.1).
+- **Launch instead.** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard is to restore it, which isn't built yet. Compute plans and Team keep hosted copies (§11.13.1).
 - **Lost.** If a Community store's holder is lost, only what its last export and other devices' caches hold survives.
 - **Dark in code.** Nothing is built. The export's sealed copy and manifest are what a schedule would write.
 - **Held.** Nothing: no task or track waits on it.
@@ -1022,7 +1022,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 *Later. DESIGN.md: §14.8, §14.16.*
 
-- **Deferred.** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for Pro and Team (§14.8, §14.16).
+- **Deferred.** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for hosted networks (§14.8, §14.16).
 - **Why.** For a Community network, gkm holds none of its deliveries and api none of its log or rows (owner decision 816). So the intake can neither find the key nor check `holders_shrunk_at`.
 - **Launch instead.** A Community network's reports keep their fields only, and `GET /smtp/reports` returns no sealed copy.
 - **Lost.** A Community network cannot read the raw ARF headers or the aggregate XML of its reports.
@@ -1399,7 +1399,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 *Later. DESIGN.md: §7.9, §7.14, §7.19, §23.4, §23.11.*
 
 - **Deferred.** Pairing for browser devices, ur.io's page Worker and the extension: a browser's Community island pairing with another island of its network for reach alone (D-SDK-40, D-TEAM-42; §7.9, §18.4, §18.5).
-- **Why.** A page Worker never listens, so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
+- **Why.** A page Worker listens for nothing but mail (owner decision 1150), so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
 - **Launch instead.** A browser island pairs with none. The person reaches the network's other devices from an app or `ur daemon`, or designates a store indexer, which a browser device joins as any device does.
 - **Lost.** A browser device reaches no other island's services by pairing, and no island reaches it.
 - **Dark in code.** Nothing is built: the browser legs carry no pairing route.

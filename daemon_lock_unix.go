@@ -9,6 +9,7 @@ package sidecar
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -35,4 +36,21 @@ func acquireDaemonLock(stateDirectory string) (io.Closer, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// Whether a daemon has the instance's lock now. It makes nothing, and holds the lock for no longer than the look.
+func DaemonLockHeld(stateDirectory string) (bool, error) {
+	file, err := os.Open(filepath.Join(stateDirectory, daemonLockFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	err = unix.Flock(int(file.Fd()), unix.LOCK_SH|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
 }

@@ -99,6 +99,8 @@ type mailReceiverFactoryArgs struct {
 	// The signed network-scope mail designation of this daemon, checked before each direct bind.
 	DirectMxEligible func() bool
 	recordsWake      chan<- struct{}
+	// A phone's: its listener doesn't hold off the idle lock (MailClient.Active).
+	YieldsToIdleLock bool
 	Evs              *EvsClient
 	Config           *MailConfig
 	Api              MailApi
@@ -367,9 +369,10 @@ func (self *MailClient) Close() {
 	self.closePairedMailWake()
 }
 
-// Whether mail is on, which keeps a daemon from idling out (§5.8).
+// Whether mail is on, which keeps a daemon from idling out (§5.8) and its keychain open. A phone's locks all the same:
+// receiving pauses, senders try again later, and the next unlock starts it.
 func (self *MailClient) Active() bool {
-	return self.Enabled()
+	return !self.Profile().ForegroundOnly() && self.Enabled()
 }
 
 // After a restore check both signing and receiving keys on the owning desktop.
@@ -512,7 +515,7 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	binding, _, err := self.bound()
 	if err != nil || !passBound {
 		self.replaceSmtp(run, nil)
-		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: "mail has nothing to work on yet"})
+		self.setReceiverStatus(run, MailClientReceiverStatus{Starting: true, Problem: "mail has nothing to work on yet"})
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "mail has nothing to work on yet"})
 		return false
 	}
@@ -1027,15 +1030,16 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		return nil, err
 	}
 	args := &mailReceiverFactoryArgs{
-		recordsWake: run.recordsWake,
-		Evs:         binding.Evs,
-		Config:      config,
-		Api:         binding.Api,
-		Store:       self.store,
-		Asks:        self.receiverAsks,
-		Settings:    self.settings.Receive,
-		Clock:       self.clock,
-		Log:         self.log,
+		recordsWake:      run.recordsWake,
+		YieldsToIdleLock: self.Profile().ForegroundOnly(),
+		Evs:              binding.Evs,
+		Config:           config,
+		Api:              binding.Api,
+		Store:            self.store,
+		Asks:             self.receiverAsks,
+		Settings:         self.settings.Receive,
+		Clock:            self.clock,
+		Log:              self.log,
 	}
 	if binding.Config != nil {
 		state, err := binding.Config()

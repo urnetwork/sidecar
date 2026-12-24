@@ -147,6 +147,9 @@ type SocketListenSettings struct {
 	// that waits is not filed twice and a decision made meanwhile is found. A grant so asked that ended before its end,
 	// a revoked one, is not asked again: ErrAclGrantEnded beside ErrSocketDenied. Zero asks by Expires.
 	ExpiresAt time.Time
+	// The listener doesn't count as at work (SocketComponent.Active): the idle lock ends it, as it does a phone's mail
+	// receiver.
+	YieldsToIdleLock bool
 }
 
 // §9.5's protocol and app mode names, and §8.4's action name a listen's grant allows.
@@ -186,6 +189,8 @@ type SocketListener struct {
 	statesExpiry    bool
 	statedSidecarId Id
 	statedAppMode   string
+	// SocketListenSettings.YieldsToIdleLock, fixed at the listen
+	yieldsToIdleLock bool
 	// the conns admitted and not yet taken, at most max_streams, which in flight bounds
 	accepted chan *SocketConn
 	// closed by Close
@@ -1397,24 +1402,25 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	}
 
 	listener := &SocketListener{
-		component:       self,
-		settings:        self.settings,
-		clock:           self.clock,
-		networkId:       self.networkId,
-		listenId:        NewId(),
-		namespace:       namespace,
-		name:            name,
-		target:          labels.Label + ":" + name,
-		grantExpireTime: grantExpireTime,
-		statesExpiry:    statesExpiry,
-		statedSidecarId: statedSidecarId,
-		statedAppMode:   args.AppMode,
-		accepted:        make(chan *SocketConn, args.MaxStreams),
-		closed:          make(chan struct{}),
-		serving:         !args.NotServing,
-		attachments:     map[uint64]*socketListenerAttachment{},
-		streams:         map[*socketListenerStream]bool{},
-		streamsChanged:  make(chan struct{}),
+		yieldsToIdleLock: settings.YieldsToIdleLock,
+		component:        self,
+		settings:         self.settings,
+		clock:            self.clock,
+		networkId:        self.networkId,
+		listenId:         NewId(),
+		namespace:        namespace,
+		name:             name,
+		target:           labels.Label + ":" + name,
+		grantExpireTime:  grantExpireTime,
+		statesExpiry:     statesExpiry,
+		statedSidecarId:  statedSidecarId,
+		statedAppMode:    args.AppMode,
+		accepted:         make(chan *SocketConn, args.MaxStreams),
+		closed:           make(chan struct{}),
+		serving:          !args.NotServing,
+		attachments:      map[uint64]*socketListenerAttachment{},
+		streams:          map[*socketListenerStream]bool{},
+		streamsChanged:   make(chan struct{}),
 	}
 	listener.admission = newSocketAdmission(self.settings, self.clock, self.networkId, listener.listenId, namespace, name, listener.nameTokens, args.MaxStreams)
 	if store != nil {

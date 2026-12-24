@@ -73,6 +73,13 @@ const approvalRenderSealedPrefix = "sealed_detail."
 // 5 holds and RenderApprovalRequestCompute shows field by field.
 const approvalRenderUnshownValue = "(not shown by this build)"
 
+// Why a render of versions 1 to 4 takes no approval, as Text says it (ApprovalRender.reasons).
+const (
+	approvalRenderSealedUnread = "sealed_detail: its prefixes and ports did not open on this device"
+	approvalRenderNameUnread   = "socket_name: it does not read as the action's grant_dst on this device"
+	approvalRenderUnshownField = "this build cannot show every field of the action"
+)
+
 // The action holds a field this device's render cannot show whole, so it approves nothing it did not show (D-MCP-17).
 var ErrApprovalUnshown = errors.New("the action holds a field this device cannot show, so it is not approved here")
 
@@ -102,10 +109,14 @@ type ApprovalRender struct {
 	// What approving the action allows, in words around its daemon-built fields, for a kind whose fields alone do
 	// not say it; empty for the rest. Printable.
 	Meaning string
+	// The same for an app's page, by id and without the values (approval_meaning.go).
+	Meanings []*ApprovalNote
 	// Each field the action sets, in field order, kind, version, scope, preview and sealed_detail aside, then the
 	// request's socket_name, local_port, weight and alpn where set, then its uses where set, then what an opened
 	// sealed_detail holds, each named sealed_detail.<name>: the action the person approves.
 	Fields []*ApprovalRenderField
+	// The same, and what Compute.Sections holds, as an app's page draws it (approval_lines.go).
+	Lines []*ApprovalLine
 	// The action carries a sealed_detail, and whether Fields holds what it opened to. Sealed and not opened, the
 	// device shows the rest and takes no approval.
 	Sealed bool
@@ -251,10 +262,17 @@ func approvalRenderNested(field protoreflect.FieldDescriptor) bool {
 	return field.Kind() == protoreflect.MessageKind || field.Kind() == protoreflect.GroupKind
 }
 
-// One field's value, printable; a nested message's approvalRenderUnshownValue.
-func approvalRenderValue(field protoreflect.FieldDescriptor, value protoreflect.Value) string {
+// Adds one field and its line: its values printable, a nested message's approvalRenderUnshownValue.
+func (self *ApprovalRender) addField(name string, field protoreflect.FieldDescriptor, value protoreflect.Value) {
+	values, texts := approvalRenderValues(field, value)
+	self.Fields = append(self.Fields, &ApprovalRenderField{Name: name, Value: strings.Join(texts, ", ")})
+	self.addLine(name, field, values, texts)
+}
+
+// One field's values, each beside itself printable; a nested message's approvalRenderUnshownValue.
+func approvalRenderValues(field protoreflect.FieldDescriptor, value protoreflect.Value) ([]protoreflect.Value, []string) {
 	if approvalRenderNested(field) {
-		return approvalRenderUnshownValue
+		return []protoreflect.Value{value}, []string{approvalRenderUnshownValue}
 	}
 	scalar := func(value protoreflect.Value) string {
 		switch field.Kind() {
@@ -272,15 +290,15 @@ func approvalRenderValue(field protoreflect.FieldDescriptor, value protoreflect.
 	}
 	if field.IsList() {
 		list := value.List()
-		values := make([]string, 0, list.Len())
+		values, texts := make([]protoreflect.Value, 0, list.Len()), make([]string, 0, list.Len())
 		for i := 0; i < list.Len(); i += 1 {
-			values = append(values, scalar(list.Get(i)))
+			values, texts = append(values, list.Get(i)), append(texts, scalar(list.Get(i)))
 		}
-		return strings.Join(values, ", ")
+		return values, texts
 	}
 	text := scalar(value)
 	if field.ContainingMessage().Name() != "CanonicalAction" {
-		return text
+		return []protoreflect.Value{value}, []string{text}
 	}
 	switch field.Number() {
 	case approvalRenderAudienceField:
@@ -300,7 +318,7 @@ func approvalRenderValue(field protoreflect.FieldDescriptor, value protoreflect.
 			text += " (" + strings.ToLower(strings.TrimPrefix(name, "BRIDGE_EGRESS_MODE_")) + ")"
 		}
 	}
-	return text
+	return []protoreflect.Value{value}, []string{text}
 }
 
 // The render of a request as Pending parsed it, its action's sealed_detail, where it carries one, not opened.
@@ -344,7 +362,7 @@ func RenderApprovalRequestDetail(request *StoredApprovalRequest, detail *protoco
 		return RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request})
 	}
 	render := approvalRenderHead(request)
-	render.Meaning = approvalRenderMeaning(action)
+	render.Meaning, render.Meanings = approvalRenderMeaning(action), approvalMeaningNotes(request, nil)
 	if request.Request.GetVersion() == approvalRequestVersion3 {
 		if SidecarActionKind(action.GetKind()) == SidecarActionMail {
 			render.Meaning = "Approving sends this message. " + render.Meaning
@@ -367,20 +385,15 @@ func RenderApprovalRequestDetail(request *StoredApprovalRequest, detail *protoco
 			// only version 5 declares a nested field, which RenderApprovalRequestCompute shows: named and not approved here
 			render.Unshown = true
 		}
-		render.Fields = append(render.Fields, &ApprovalRenderField{
-			Name:  string(field.Name()),
-			Value: approvalRenderValue(field, message.Get(field)),
-		})
+		render.addField(string(field.Name()), field, message.Get(field))
 	}
+	render.addUnsetLines(message)
 	// the request's own daemon-built fields, which the parse held to the action's kind
 	requestMessage := request.Request.ProtoReflect()
 	for _, number := range append(slices.Clone(approvalRequestDetailFields), approvalRequestFieldUses) {
 		field := requestMessage.Descriptor().Fields().ByNumber(number)
 		if requestMessage.Has(field) {
-			render.Fields = append(render.Fields, &ApprovalRenderField{
-				Name:  string(field.Name()),
-				Value: approvalRenderValue(field, requestMessage.Get(field)),
-			})
+			render.addField(string(field.Name()), field, requestMessage.Get(field))
 		}
 	}
 	if render.Sealed && detail != nil {
@@ -388,10 +401,7 @@ func RenderApprovalRequestDetail(request *StoredApprovalRequest, detail *protoco
 		detailMessage := detail.ProtoReflect()
 		for _, number := range setFieldNumbers(detailMessage) {
 			field := detailMessage.Descriptor().Fields().ByNumber(number)
-			render.Fields = append(render.Fields, &ApprovalRenderField{
-				Name:  approvalRenderSealedPrefix + string(field.Name()),
-				Value: approvalRenderValue(field, detailMessage.Get(field)),
-			})
+			render.addField(approvalRenderSealedPrefix+string(field.Name()), field, detailMessage.Get(field))
 		}
 	}
 	return render
@@ -433,7 +443,9 @@ func (self *ApprovalRender) Text() string {
 	for _, field := range self.Fields {
 		lines = append(lines, fmt.Sprintf("  %s: %s", field.Name, field.Value))
 	}
+	withheldCount := 0
 	if self.Compute != nil {
+		withheldCount = len(self.Compute.Withheld)
 		for _, section := range self.Compute.Sections {
 			lines = append(lines, fmt.Sprintf("  %s, %s, untrusted text, each line after a bar:", section.Name, section.Title))
 			for _, line := range section.Lines {
@@ -441,23 +453,18 @@ func (self *ApprovalRender) Text() string {
 			}
 		}
 		for _, flag := range self.Compute.Flags {
-			lines = append(lines, "  note: "+flag)
+			lines = append(lines, "  note: "+flag.Text)
 		}
 		for _, withheld := range self.Compute.Withheld {
-			lines = append(lines, "  "+withheld+", so it takes no approval here")
+			lines = append(lines, "  "+withheld.Text+", so it takes no approval here")
 		}
 		if self.Compute.Auto != nil {
 			lines = append(lines, self.Compute.Auto.Lines()...)
 		}
 	}
-	if self.Sealed && !self.Opened && self.Compute == nil {
-		lines = append(lines, "  sealed_detail: its prefixes and ports did not open on this device, so it takes no approval here")
-	}
-	if self.NameUnread {
-		lines = append(lines, "  socket_name: it does not read as the action's grant_dst on this device, so it takes no approval here")
-	}
-	if self.Unshown && self.Compute == nil {
-		lines = append(lines, "  this build cannot show every field of the action, so it takes no approval here")
+	// the reasons a version-5 render did not print above
+	for _, reason := range self.reasons()[withheldCount:] {
+		lines = append(lines, "  "+reason.Text+", so it takes no approval here")
 	}
 	asked := fmt.Sprintf("asked by sidecar %s", self.RequesterSidecarId)
 	if self.RunId != (Id{}) {
@@ -467,17 +474,8 @@ func (self *ApprovalRender) Text() string {
 		asked += fmt.Sprintf(", agent %s", self.AgentId)
 	}
 	lines = append(lines, asked)
-	state := fmt.Sprintf("expires %s", self.NotAfter.UTC().Format(time.RFC3339))
-	if self.Risk == SidecarRiskHigh {
-		state += "; high risk"
-	}
-	if self.Tainted {
-		state += "; the run read untrusted data"
-	}
-	if self.Flagged {
-		state += "; its entry is flagged"
-	}
-	lines = append(lines, state)
+	state := append([]string{"expires " + self.NotAfter.UTC().Format(time.RFC3339)}, approvalNoteTexts(self.asked())...)
+	lines = append(lines, strings.Join(state, "; "))
 	if self.Summary != "" || self.Preview != "" {
 		lines = append(lines, "untrusted text the agent wrote, which is not the action:")
 		if self.Summary != "" {
