@@ -231,7 +231,7 @@ func (self *EnclaveTools) PrepareSshExec(ctx context.Context, tool string, args 
 	return self.prepareSshExec(ctx, tool, args, progress, nil)
 }
 
-// RunSshExec prepares one command, has ask put it to its person where it needs one, and runs it. Where their yes no
+// Prepares one command, has ask put it to its person where it needs one, and runs it. Where their yes no
 // longer held, since what it rested on changed, nothing was sent, and a new card says what changed, at most
 // HarnessSettings.ChangedAskCount cards. A refusal of ask's is answered as it is.
 func (self *EnclaveTools) RunSshExec(ctx context.Context, tool string, args SshExecInput, progress func(),

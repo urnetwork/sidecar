@@ -74,6 +74,7 @@ func (self *EnclaveIndexerGrant) review(ctx context.Context, preview bool) (*Enc
 	}
 }
 
+// One whole check at one state: ErrEnclaveSettingsConflict where the log moved while the indexer was asked.
 func (self *EnclaveIndexerGrant) reviewOnce(ctx context.Context, preview bool) (*EnclaveMailboxReview, error) {
 	if self == nil || self.Config == nil || self.Clock == nil || self.State == nil || self.Services == nil ||
 		self.Verify == nil || self.Check == nil {

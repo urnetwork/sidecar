@@ -251,6 +251,8 @@ type storageLeftExporter struct {
 	index   []*storageLeftIndexLine
 }
 
+// Writes what every record and log holds into the export's folder, then the index of it all. A change that cannot be read
+// stops none of the others.
 func (self *storageLeftExporter) run(ctx context.Context, records []*evsQueueRecord, logs []*storageLeftLog) error {
 	pushes := map[Id][]*evsQueueRecord{}
 	for i, record := range records {

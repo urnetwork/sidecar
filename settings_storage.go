@@ -188,11 +188,11 @@ type SidecarStorageMigrateSettings struct {
 	// 8 MiB: the largest record of one migration, its repos and clashes, about 20,000 repos, inside a driver's answer
 	// (storage_migrate_record.go). A move with more is refused as it is proposed.
 	RecordMaxByteCount int64
-	// 2 s and 2 min: how often a run asks again for the deliveries of a moved repo's keys that wait, and for how long
-	// before it stops paused; no interval, never. A device's first use of a moved repo turns its key, and until that
-	// rotation is at the store no delivery can be made.
+	// 2 s: how often a run asks again for the deliveries of a moved repo's keys that wait; no interval, never. A device's
+	// first use of a moved repo turns its key, and until that rotation is at the store no delivery can be made.
 	KeysRetryInterval time.Duration
-	KeysRetryTime     time.Duration
+	// 2 min: for how long it asks before it stops paused.
+	KeysRetryTime time.Duration
 	// 30 days: how long the holder of a store that moved up whole goes on telling the Owner's other devices how that move
 	// ended (storage_follow.go). A device away for longer reads it from the hosted store.
 	MovedAnswerTime time.Duration

@@ -51,6 +51,7 @@ type evsHeldDrops struct {
 	cancelled map[string]bool
 }
 
+// A ref's DROPs before any was read.
 func newEvsHeldDrops() *evsHeldDrops {
 	return &evsHeldDrops{cancelled: map[string]bool{}}
 }
@@ -125,6 +126,7 @@ type evsRefDrops struct {
 	past bool
 }
 
+// The DROPs of head's ref, none of them read yet.
 func newEvsRefDrops(repo *EvsRepo, head *EvsVerifiedHead) *evsRefDrops {
 	return &evsRefDrops{repo: repo, head: head, held: newEvsHeldDrops()}
 }
@@ -198,6 +200,7 @@ func (self *evsRefDrops) lookPast(ctx context.Context) error {
 	return nil
 }
 
+// Takes the DROPs and cancels among the ref's pushes from first through through, each verified as it is read.
 func (self *evsRefDrops) takeLogged(ctx context.Context, head *EvsVerifiedHead, first uint64, through uint64) error {
 	return self.repo.eachLogged(ctx, self.head.RefId, first, through, func(signer Id, statement *EvsVerifiedStatement) (bool, error) {
 		return true, self.take(ctx, head, statement)

@@ -545,14 +545,15 @@ type SidecarSearchSettings struct {
 	CompanionAttemptCount int
 	// What bounds a git-mode ref's companion (evs_index_companion.go), each a reading; non-positive bounds nothing but
 	// the first. The versions of a ref past what the index holds that one looks through before it leaves the ref to a
-	// backfill: 4,096. The entries one of its pushes carries, 8 MiB. The names partition a device that may not merge
-	// reads, 32 MiB (§18.4's partition cap).
-	CompanionLogCount       int
+	// backfill: 4,096.
+	CompanionLogCount int
+	// 8 MiB: the entries one of a companion's pushes carries.
 	CompanionBuildByteCount int
+	// 32 MiB: the names partition a device that may not merge reads (§18.4's partition cap).
 	CompanionNamesByteCount int64
-	// The pushes of its own whose journal is lost that a device that may not merge makes up for itself: 64. And how long
-	// a push that no unit holds is left to the process that is journaling it: 30 s.
+	// The pushes of its own whose journal is lost that a device that may not merge makes up for itself: 64.
 	CompanionMissedCount int
+	// 30 s: how long a push that no unit holds is left to the process that is journaling it.
 	CompanionJournalWait time.Duration
 	// A "search more" whose missing all passes this on a metered link waits, reporting waiting=metered and the bytes,
 	// until the host repeats it with AllowMetered: 25 MiB (§18.4's metered row).

@@ -314,6 +314,7 @@ func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
 // A push whose holder no send of it reached: each one that failed ended at the dial, or was refused with nothing applied.
 type evsUnsentPushError struct{ cause error }
 
+// Says that the push never left, with the failure of its last send.
 func (self *evsUnsentPushError) Error() string {
 	return fmt.Sprintf("evs: the push never reached the holder: %v", self.cause)
 }
@@ -811,6 +812,7 @@ func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
 	return call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
 }
 
+// Waits before a retry, for wait or until ctx ends, whose error it answers.
 func (self *evsHttp) awaitRetry(ctx context.Context, wait time.Duration) error {
 	select {
 	case <-ctx.Done():
