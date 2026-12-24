@@ -24,6 +24,11 @@
 // caller's runs. A call no harness run's process made, a person's or an app's, is dispatched as before the table: these
 // rows stop misuse by an agent, and not another program of the same person, which methodUnlock alone holds off.
 //
+// Every build that ships and has a daemon links the guard. The tags that leave daemon_content_guard.go out beside a
+// daemon's own are ios_extension and sidecar_http, and the builds that carry them have no daemon either: the extension's
+// has sdk_mobile_bind too, and the Worker's is js. A daemon built with one of the two alone could tell nobody from an
+// agent, so each caller counts as one there (daemonNoGuard).
+//
 // The rows are what the handlers were read to do on 2026-12-23. The table never changes; safe for concurrent use.
 
 package sidecar
@@ -105,9 +110,40 @@ type daemonCallGuard interface {
 	markPrivate(ctx context.Context) error
 }
 
-// Makes a call's guard, which daemon_content_guard.go registers from its init; nil on a build with no evs client.
-// Written only by init.
+// Makes a call's guard, which daemon_content_guard.go registers from its init; nil on a build that leaves the file out.
+// Written only by init, and read by daemonCallGuardOf alone.
 var daemonContentGuardOf func(daemon *Daemon, hello *DaemonHello) daemonCallGuard
+
+// The guard of a call or a git session, daemonNoGuard where the build links none.
+func daemonCallGuardOf(daemon *Daemon, hello *DaemonHello) daemonCallGuard {
+	if daemonContentGuardOf == nil {
+		return daemonNoGuard{}
+	}
+	return daemonContentGuardOf(daemon, hello)
+}
+
+// The guard of a build that links none: every caller counts as an agent's, and nothing can be opened or tainted for it.
+type daemonNoGuard struct{}
+
+func (self daemonNoGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
+	return ErrDaemonMethodUnruled
+}
+
+func (self daemonNoGuard) taintContent(ctx context.Context) error {
+	return ErrDaemonMethodUnruled
+}
+
+func (self daemonNoGuard) contentTainted() bool {
+	return false
+}
+
+func (self daemonNoGuard) harness(ctx context.Context) bool {
+	return true
+}
+
+func (self daemonNoGuard) markPrivate(ctx context.Context) error {
+	return ErrDaemonMethodUnruled
+}
 
 // The Confirm methods whose confirmed call an agent's shell may make, by name, each with why (see the file header). None
 // was found among the methods read on 2026-12-23.
@@ -131,10 +167,10 @@ func (self *Daemon) ruledContext(ctx context.Context, method *DaemonMethod, call
 	}
 	// a confirmation the method doesn't need, which is worth asking who sent it
 	offered := call.Confirmed && !method.Confirm
-	if daemonContentGuardOf == nil || (ruled && rule&methodDispatched == 0 && !offered) {
+	if ruled && rule&methodDispatched == 0 && !offered {
 		return ctx, nil
 	}
-	guard := daemonContentGuardOf(self, call.Hello)
+	guard := daemonCallGuardOf(self, call.Hello)
 	ruledCtx, err := ruledCallContext(ctx, rule, ruled, guard)
 	if errors.Is(err, ErrDaemonMethodPersonOnly) && daemonMethodOwnWays[method.Name] != "" {
 		return nil, fmt.Errorf("%w; %s", err, daemonMethodOwnWays[method.Name])
@@ -176,16 +212,16 @@ func ruledCallContext(ctx context.Context, rule DaemonMethodRule, ruled bool, gu
 
 // Whether a harness run's process made the call, or one that cannot be told from it.
 func (self *DaemonCall) underHarness(ctx context.Context) bool {
-	return daemonContentGuardOf != nil && self.daemon != nil && daemonContentGuardOf(self.daemon, self.Hello).harness(ctx)
+	return self.daemon != nil && daemonCallGuardOf(self.daemon, self.Hello).harness(ctx)
 }
 
 // Asks the guard for the whole of repo on behalf of a method that judges each push itself (git.run). Nil for a call no
 // harness run's process made.
 func (self *DaemonCall) admitRepo(ctx context.Context, repo *EvsRepo) error {
-	if daemonContentGuardOf == nil || self.daemon == nil {
+	if self.daemon == nil {
 		return nil
 	}
-	return daemonContentGuardOf(self.daemon, self.Hello).admitContent(ctx, repo, evsContentWhole, "")
+	return daemonCallGuardOf(self.daemon, self.Hello).admitContent(ctx, repo, evsContentWhole, "")
 }
 
 // The rows, by method.
