@@ -26,7 +26,10 @@
 //	moved    a migration's frees (§11.12's Migration): repo/ moved under the migration the job names in its deletion's
 //	         place runs phases 1 to 6 as shredding does, a hold stopping them alike, and never phase 7: moved stays
 //	         the store's tombstone, and the final pass ends EvsShredFreed. The keys live on in the destination's slots
-//	         (move.go queues the job at the completion, and the reconciler's walk while an object of the repo is left)
+//	         (move.go queues the job at the completion, and the reconciler's walk while an object of the repo is left).
+//	         A moved repo can turn arriving again at any time, so repo/ is read again right before each delete, gkm's
+//	         too, and the run ends stale where it no longer shows the move. The store takes no delete later than
+//	         evsRemovalDeleteWait after that read, and the arrival waits longer than that (place.go)
 //
 // Every step is idempotent: a delete of a key already gone is no error, and a rerun after a crash at any step does
 // the steps again. The 20 s and 10 min waits are fixed by §11.8's windows and §19.6's request deadline, so they are
@@ -57,6 +60,9 @@ const (
 	evsShredSettleWait = 20 * time.Second
 	// Step 6: past repo/'s 5 s cache, which P2 and gkm writes recheck at issue, plus the request deadline.
 	evsShredStragglerWait = 10 * time.Minute
+	// How long after a read of repo/ that shows it moved a delete may still land: §19.6's request deadline, half of
+	// evsShredSettleWait, which a repo that arrives again waits out, so two hosts' clocks may differ by the rest.
+	evsRemovalDeleteWait = 10 * time.Second
 )
 
 // An args body: repo id, deletion id, then the pass.
@@ -261,6 +267,9 @@ type evsShredRun struct {
 // A hold step 5's read at a DELETE found (owner decision 629): the step stops there, the rest of the ciphertext kept.
 var errShredHeld = errors.New("evs shred: a hold covers the repo at a DELETE of its ciphertext")
 
+// A read of repo/ at a delete no longer showed the move the frees run under: the run ends stale, the rest kept.
+var errShredReturned = errors.New("evs shred: the moved repo is arriving again")
+
 // The run: the start where repo/ is deleted, then the pass's steps while repo/ shows shredding under the deletion.
 func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 	object, err := self.reread(ctx)
@@ -283,6 +292,7 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 	case protocol.EvsRepoState_EVS_REPO_SHREDDING:
 	case protocol.EvsRepoState_EVS_REPO_MOVED:
 		moved = true
+		ctx = sidecar.WithEvsRemovalCheck(ctx, self.movedStill)
 	default:
 		return EvsShredStale, nil
 	}
@@ -366,10 +376,26 @@ func (self *evsShredRun) step(ctx context.Context, name string, do func() error)
 	testHookBarrier(BarrierShredStepBefore, barrierKey)
 	err = do()
 	testHookBarrier(BarrierShredStepAfter, barrierKey)
+	if errors.Is(err, errShredReturned) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("evs shred step %s: %w", name, err)
 	}
 	return true, nil
+}
+
+// The check at each delete of a moved repo's frees: until when one may land, or errShredReturned.
+func (self *evsShredRun) movedStill(ctx context.Context) (time.Time, error) {
+	readAt := self.clock.Now()
+	object, err := self.reread(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if object == nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
+		return time.Time{}, errShredReturned
+	}
+	return readAt.Add(evsRemovalDeleteWait), nil
 }
 
 // The start of a deleted repo: 0 and nil once it went to shredding (or already had), else the outcome to answer.
@@ -469,10 +495,15 @@ var (
 // ending at the first that stands. The reconciler's walk and a network's deletion ask it before they take a moved repo
 // as finished.
 func EvsMovedRepoLeft(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id) (bool, error) {
+	return evsRepoLeft(ctx, blobs, cluster, repoId, func(*sidecar.BlobInfo) bool { return true })
+}
+
+// EvsMovedRepoLeft over the first object of each family alone, counting those that counts takes.
+func evsRepoLeft(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id, counts func(info *sidecar.BlobInfo) bool) (bool, error) {
 	repoKey := sidecar.EvsKeyId(repoId) + "/"
 	stands := func(cluster sidecar.BlobCluster, prefix string) (bool, error) {
 		infos, _, err := cluster.List(ctx, prefix, "", 1)
-		return 0 < len(infos), err
+		return 0 < len(infos) && counts(infos[0]), err
 	}
 	prefixes := []string{evsGkmFormPrefix(repoId), slotKeyPrefix + repoKey, DropsKey(repoId)}
 	for _, prefix := range evsShredFamilyPrefixes {
@@ -512,14 +543,16 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 			return err
 		}
 		// one hash tag a call (§11.10's slots row)
-		if err := self.host.Redis.Delete(ctx, []string{PushSequenceKey(self.repoId)}); err != nil {
-			return err
-		}
-		if err := self.host.Redis.Delete(ctx, []string{LeaseKey(self.repoId), LeaseVersionKey(self.repoId)}); err != nil {
-			return err
-		}
-		if err := self.host.Redis.Delete(ctx, []string{HeadCacheKey(self.repoId)}); err != nil {
-			return err
+		for _, keys := range [][]string{
+			{PushSequenceKey(self.repoId)}, {LeaseKey(self.repoId), LeaseVersionKey(self.repoId)}, {HeadCacheKey(self.repoId)},
+		} {
+			deleteCtx, err := sidecar.EvsRemovalDeleteContext(ctx)
+			if err != nil {
+				return err
+			}
+			if err := self.host.Redis.Delete(deleteCtx, keys); err != nil {
+				return err
+			}
 		}
 	}
 	segmentCluster, err := self.blobs.SegmentCluster()
@@ -555,13 +588,17 @@ func (self *evsShredRun) deletePrefix(ctx context.Context, cluster sidecar.BlobC
 }
 
 // Deletes key, P0 of kind shred on a metadata cluster; a key already gone is no error. After step 4 it issues only on
-// a hold/ read held to its bound (holdsAtDelete).
+// a hold/ read held to its bound (holdsAtDelete), and a moved repo's only on a read of repo/ made for it (movedStill).
 func (self *evsShredRun) deleteKey(ctx context.Context, cluster sidecar.BlobCluster, key string) error {
 	price, err := self.priceTable.Price(WriteOperation{Kind: WriteOperationDelete, Count: 1})
 	if err != nil {
 		return err
 	}
 	if err := self.holdsAtDelete(ctx); err != nil {
+		return err
+	}
+	ctx, err = sidecar.EvsRemovalDeleteContext(ctx)
+	if err != nil {
 		return err
 	}
 	return cluster.Delete(self.host.Budget.IssueP0(ctx, cluster.ClusterId(), sidecar.WriteP0KindShred, price), key)

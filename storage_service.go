@@ -183,6 +183,9 @@ type StorageServiceArgs struct {
 	// This device's id, the only one an upload of its own log run is taken for when the store waits for its log after
 	// a restore (ConfigLogRouteSettings.HolderId). Nil takes none from inside the process.
 	HolderId func() Id
+	// The whole move to a device that the person started here and that waits for the log to go there
+	// (ConfigLogRouteSettings.HandoffTo); nil hands the log to nobody.
+	HandoffTo func(ctx context.Context, holderId Id) (migrationId Id, err error)
 	// The holder's own current designation and api's word on this joining client. Missing refuses.
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
 	// api's word on whether an ephemeral sidecar's clients are gone, which a reap asks (storage_log_tick.go); nil reaps
@@ -485,6 +488,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		logRouteSettings = &copied
 	}
 	logRouteSettings.HolderId = args.HolderId
+	logRouteSettings.HandoffTo = args.HandoffTo
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, logRouteSettings)
 	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
 	evsHandler := evs.Handler()
@@ -549,6 +553,19 @@ func (self *StorageService) Push() *StorageHintRouter {
 // The log core: the store's sequencer and its routes.
 func (self *StorageService) ConfigSequencer() *ConfigSequencer {
 	return self.sequencer
+}
+
+// Takes the store's log over from the holder that sequences it (ConfigSequencer.TakeOverLog), then gives the hint router
+// and the log's ticks what an opening store's log gives them.
+func (self *StorageService) TakeOverLog(ctx context.Context, args *ConfigLogTakeOverArgs) (*ConfigState, error) {
+	state, err := self.sequencer.TakeOverLog(ctx, self.networkId, args)
+	if err != nil {
+		return nil, err
+	}
+	self.states.Changed(self.networkId)
+	self.hints.HintTeam(state.Pin().GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
+	self.logTicks.Start()
+	return state, nil
 }
 
 // The holder's cap, 0 for none (storage.cap; §11.13.1's cap row), refusing pushes that add payload once the store

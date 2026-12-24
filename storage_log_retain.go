@@ -74,8 +74,8 @@ func (self *ConfigSequencer) Retain(ctx context.Context, id Id, now time.Time, s
 	if err := self.checkpointRead(ctx, network); err != nil {
 		return nil, err
 	}
-	if network.checkpoint.restoring() {
-		return nil, configSequencerRestoreRequired()
+	if err := network.checkpoint.refusal(); err != nil {
+		return nil, err
 	}
 	if err := self.catchUp(ctx, network); err != nil {
 		return nil, err
