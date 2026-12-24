@@ -753,6 +753,14 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 	return nil
 }
 
+// Whether the daemon's service manager keeps it running, which its unit says with --unit (unitDaemonArguments). An
+// ephemeral device isn't always on under any unit: its network forgets it once it was away for half an hour.
+func urDaemonAlwaysOn(options docopt.Opts) bool {
+	unit, _ := options.Bool("--unit")
+	ephemeral, _ := options.Bool("--ephemeral")
+	return unit && !ephemeral
+}
+
 // Runs the daemon until ctx ends and the gateway's calls in flight with it, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
@@ -785,7 +793,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// §11.7's "The device's source")
 	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
 	// a daemon its service manager keeps running may keep an enclave (DESIGN-COMPUTE §11.7)
-	settings.Enclave.AlwaysOn, _ = options.Bool("--unit")
+	settings.Enclave.AlwaysOn = urDaemonAlwaysOn(options)
 	// an indexer's key is the signed-in person's to make, in their own ur or app (cmd_enclave_key.go)
 	enclaveKeys := sidecar.NewEnclaveKeyRelay(settings.Clock, nil)
 	settings.Enclave.Client.IndexerKeys = enclaveKeys

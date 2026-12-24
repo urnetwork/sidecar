@@ -763,18 +763,18 @@ func TestHarnessDrivenRefusesTheLoopsOwn(t *testing.T) {
 
 // A card shows every character that could hide or reorder text as its number, and an act whole or not at all.
 func TestHarnessDrivenCardShowsAll(t *testing.T) {
-	ask := newHarnessDrivenPermission("1", &harnessDrivenAct{wants: "Claude Code wants to run a command.", shown: "rm a\u202etxt.b\r\u200bls\x1b[2K"}, nil)
+	ask := newHarnessDrivenPermission("1", &harnessDrivenAct{wants: "Claude Code wants to run a command.", shown: "rm a\u202etxt.b\r\u200bls\x1b[2K"}, func(text string) string { return text }, nil)
 	if got := ask.questions[0].Options[harnessDrivenAllow].Preview; got != `rm a\u{202E}txt.b\u{D}\u{200B}ls\u{1B}[2K` {
 		t.Errorf("the card shows %q", got)
 	}
 	if err := validateHarnessQuestions(ask.questions); err != nil {
 		t.Error(err)
 	}
-	ask = newHarnessDrivenPermission("2", &harnessDrivenAct{wants: "Claude Code wants to run a command.", shown: strings.Repeat("a", harnessQuestionPreviewByteCount+1)}, nil)
+	ask = newHarnessDrivenPermission("2", &harnessDrivenAct{wants: "Claude Code wants to run a command.", shown: strings.Repeat("a", harnessQuestionPreviewByteCount+1)}, func(text string) string { return text }, nil)
 	if ask.questions != nil || !strings.Contains(ask.refused, "Nobody was asked") {
 		t.Errorf("a command too long to show is asked as %+v", ask)
 	}
-	ask = newHarnessDrivenPermission("3", &harnessDrivenAct{wants: "Claude Code wants to change a file.", shown: "file_path: /work/a", contents: strings.Repeat("é", 4000)}, nil)
+	ask = newHarnessDrivenPermission("3", &harnessDrivenAct{wants: "Claude Code wants to change a file.", shown: "file_path: /work/a", contents: strings.Repeat("é", 4000)}, func(text string) string { return text }, nil)
 	shown := ask.questions[0].Options[harnessDrivenAllow].Preview
 	if harnessQuestionPreviewByteCount < len(shown) || !strings.HasSuffix(shown, "[the start of 8000 bytes]") {
 		t.Errorf("a long file shows as %d bytes ending %q", len(shown), shown[max(len(shown)-40, 0):])
@@ -807,7 +807,7 @@ func TestHarnessDrivenQuestionsRefused(t *testing.T) {
 		"the same twice": {{question: "Which?", options: []harnessDrivenOption{option, option}}},
 	} {
 		why := ""
-		ask := newHarnessDrivenQuestions("1", asked, func(answers [][]string, refused string) error { why = refused; return nil })
+		ask := newHarnessDrivenQuestions("1", asked, func(text string) string { return text }, func(answers [][]string, refused string) error { why = refused; return nil })
 		if ask.refused == "" {
 			t.Errorf("%s: asked as %+v", name, ask.questions)
 			continue

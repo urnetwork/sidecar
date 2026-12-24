@@ -347,6 +347,9 @@ func TestProgramImportSetupFailures(t *testing.T) {
 		{step: "snapshot", err: &harnessCutWork{work: context.Canceled, wait: ErrHarnessWaitDeadline}, minutes: 45, code: "snapshot", why: "It ran past its 45 minutes."},
 		{step: "install", err: &harnessCutWork{work: context.Canceled, wait: errHarnessWaitRunLimit}, code: "install", why: "This device ended it."},
 		{step: "install", err: context.DeadlineExceeded, code: "install", why: ""},
+		{step: "ready", err: ErrProgramImportBudget, code: "install", why: "The import has reached its monthly budget."},
+		{step: "ready", err: ErrProgramImportBudgetHeld, code: "install", why: "A call that is still under way holds what is left of the import's monthly budget."},
+		{step: "ready", err: ErrProgramImportBudgetOther, code: "install", why: "Another budget that the import's calls count against has no room left."},
 	} {
 		code, why := importSetupFailure(&ProgramImportReference{Fields: &protocol.ImportFields{SetupMinutes: sample.minutes}}, sample.step, sample.err)
 		if step, sentence := importFailure(code); code != sample.code || why != sample.why || step == "" || sentence == "" || strings.Contains(why, "said") {

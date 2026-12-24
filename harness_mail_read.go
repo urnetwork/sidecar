@@ -46,6 +46,9 @@ type HarnessMailReadArgs struct {
 	Zone     *time.Location
 	// The extractor's caps for an HTML body; nil reads the defaults.
 	Fetch *FetchExtractSettings
+	// Reads the body whole before the window is cut from it, since a value the person hid shows in a part of it as none
+	// (§37.8); nil for none.
+	Checked func(text string) string
 }
 
 // A message as an agent reads it.
@@ -202,7 +205,11 @@ func (self *MailClient) ReadForAgent(ctx context.Context, args *HarnessMailReadA
 	if !utf8.ValidString(agent.Body) {
 		agent.Body = strings.ToValidUTF8(agent.Body, "�")
 	}
-	agent.Window, agent.TotalChars, agent.NextStart = harnessMailWindow(agent.Body, args.Start, args.MaxChars)
+	body := agent.Body
+	if args.Checked != nil {
+		body = args.Checked(body)
+	}
+	agent.Window, agent.TotalChars, agent.NextStart = harnessMailWindow(body, args.Start, args.MaxChars)
 	agent.Start = min(max(0, args.Start), agent.TotalChars)
 	if walked.calendar != nil || walked.calendarCut {
 		caps := NewCalendarIcsCaps(calendar, calendar.InvitationMaxByteCount, calendar.InvitationEventMaxCount)

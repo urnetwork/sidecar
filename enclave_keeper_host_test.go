@@ -170,8 +170,17 @@ func TestEnclaveKeeperHostUnreadStanding(t *testing.T) {
 		test.check(t, "a record that can't be read", here, enclaveKeeperUnread)
 	}
 	test.EnclaveKeeperHost.state = read
-	if _, err := test.ObserveEnclaveKeeper(t.Context(), testConfigId("another network"), here); !errors.Is(err, ErrSidecarGateDenied) {
+	other := testConfigId("another network")
+	if _, err := test.ObserveEnclaveKeeper(t.Context(), other, here); !errors.Is(err, ErrSidecarGateDenied) {
 		t.Fatalf("answered for another network: %v", err)
+	}
+	// the ledger is this network's, so it is never asked for another's enclave
+	asked := test.lefts
+	if left, known := test.EnclaveCommitment(t.Context(), other, test.file.EnclaveId); known || left != 0 || test.lefts != asked {
+		t.Fatalf("another network's month: %d, known %t, the ledger asked %d times", left, known, test.lefts-asked)
+	}
+	if left, known := test.EnclaveCommitment(t.Context(), test.net.log.State().NetworkId(), test.file.EnclaveId); !known || left != 3_600_000_000 {
+		t.Fatalf("this network's month: %d, known %t", left, known)
 	}
 	test.offline = true
 	test.check(t, "no launch host", here, enclaveKeeperUnread)

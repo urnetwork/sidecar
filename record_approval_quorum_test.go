@@ -2,7 +2,8 @@
 
 // §16.6's k approvers while a request gathers them: the request stays on the list of each approver the rule still
 // wants, the last one's device files the activation with every approval, two who answer at once leave one activation to
-// the watch, and a requester's inbox and gate wait until the set is whole.
+// the watch, and a requester's inbox and gate wait until the set is whole. An approver whose device is revoked before
+// its approval was used is asked again, and a request whose grant the network's log holds asks nobody.
 
 package sidecar
 
@@ -334,6 +335,87 @@ func TestActivationWatchFollowsThisDevicesApprovals(t *testing.T) {
 	expect("its approval", false, RecordKindApprovalDecision, own)
 }
 
+// An admin answers in the team record, which a member's device does not read. The grant that the approval activated is
+// in the network's log, which every device reads, so the member's card goes with it, and a request whose grant is not
+// there stays.
+func TestRequestWhoseGrantTheNetworkHoldsAsksNobody(t *testing.T) {
+	for _, approverCount := range []int{1, 2} {
+		world := newTestQuorumWorld(t)
+		world.states.rule.count = approverCount
+		answered := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		waiting := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		if !world.lists(answered.ApprovalId()) || !world.lists(waiting.ApprovalId()) {
+			t.Fatalf("%d approvers: a request nobody answered is not listed", approverCount)
+		}
+		grantId := AclGrantId(answered.ApprovalId(), answered.Action.PayloadSha256())
+		world.states.grantIds = append(world.states.grantIds, grantId[:])
+		if world.lists(answered.ApprovalId()) {
+			t.Errorf("%d approvers: a request whose grant stands is still listed", approverCount)
+		}
+		if !world.lists(waiting.ApprovalId()) {
+			t.Errorf("%d approvers: another request went with it", approverCount)
+		}
+		if err := world.approve(answered); !errors.Is(err, ErrSidecarApprovalUnknown) {
+			t.Errorf("%d approvers: an answer to a request whose grant stands: %v", approverCount, err)
+		}
+		if counts := world.activations(); len(counts) != 0 {
+			t.Errorf("%d approvers: activated again: %v", approverCount, counts)
+		}
+	}
+}
+
+// An approver whose device is revoked while its approval still waits, for the second approver or to be used at all, is
+// asked again on the member's other device. The activation embeds the new approval, never the revoked device's.
+func TestApproverIsAskedAgainOnceItsDeviceIsRevoked(t *testing.T) {
+	for _, test := range []struct {
+		approverCount int
+		otherApproved bool
+		want          []int
+	}{
+		{approverCount: 2, want: []int{}},
+		{approverCount: 2, otherApproved: true, want: []int{2}},
+		{approverCount: 1, want: []int{1}},
+	} {
+		world := newTestQuorumWorld(t)
+		world.states.rule.count = test.approverCount
+		phone := world.spend.phone
+		world.states.approvalCapable[[2]Id{phone, world.memberId}] = true
+		request := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		world.log.decisions = append(world.log.decisions,
+			testQuorumDecision(t, world.spend, request, world.memberId, phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE))
+		if test.otherApproved {
+			world.otherApproves(request)
+		}
+		if world.lists(request.ApprovalId()) {
+			t.Fatalf("%+v: a member who answered on the phone is asked again", test)
+		}
+
+		delete(world.states.approvalCapable, [2]Id{phone, world.memberId})
+		delete(world.states.identityKeys, phone)
+		if !world.lists(request.ApprovalId()) {
+			t.Fatalf("%+v: with the phone revoked its member is not asked again", test)
+		}
+		if err := world.approve(request); err != nil {
+			t.Fatal(err)
+		}
+		if counts := world.activations(); !slices.Equal(counts, test.want) {
+			t.Errorf("%+v: the activations' approvals: %v", test, counts)
+		}
+		for _, post := range world.api.postsSoFar() {
+			signed, activate := &bridge.Signed{}, &protocol.GrantActivate{}
+			if proto.Unmarshal(post, signed) != nil || proto.Unmarshal(signed.GetBody(), activate) != nil {
+				t.Fatal("a post that is no GrantActivate")
+			}
+			if slices.ContainsFunc(activate.GetDecisions(), func(decision *bridge.Signed) bool { return slices.Equal(decision.GetSignerId(), phone.Bytes()) }) {
+				t.Errorf("%+v: the activation counts the revoked phone's approval", test)
+			}
+		}
+		if world.lists(request.ApprovalId()) {
+			t.Errorf("%+v: a member who answered again is asked a third time", test)
+		}
+	}
+}
+
 // The requester's log, answering every decision in order as the record does.
 type testQuorumAnswers struct {
 	*testApprovalLog
@@ -426,6 +508,72 @@ func TestRequesterWaitsForEveryApproverItsRuleAsks(t *testing.T) {
 		action := world.action(stored)
 		if err := world.gate.Authorize(t.Context(), action, nil); err != nil || action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone || world.effect.runCount != 1 {
 			t.Errorf("both approvals: %v, %+v, the effect ran %d times", err, action.Outcome, world.effect.runCount)
+		}
+	}
+}
+
+// An approver's device is revoked before its approval was used, with the other approver still missing, with both there,
+// and under a rule that asks one. The requester's approval is pending again, and its gate says so beside what is wrong
+// and runs nothing. It goes on asking its log, and the approver's second approval, from another device, makes the set
+// without the first.
+func TestRequesterWaitsAgainOnceAnApproversDeviceIsRevoked(t *testing.T) {
+	approve := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
+	for _, test := range []struct {
+		approverCount int
+		// when the other approver answers, neither where the rule asks one
+		otherBefore bool
+		otherAfter  bool
+	}{
+		{approverCount: 2, otherAfter: true},
+		{approverCount: 2, otherBefore: true},
+		{approverCount: 1},
+	} {
+		world := newTestApprovalWorld(t)
+		member, other, phone := world.spend.member, world.spend.other, world.spend.phone
+		tablet := testConfigId("spend vector tablet")
+		world.spend.keys[tablet] = testConfigDeviceKey("spend vector " + tablet.String())
+		world.states.rule.count = test.approverCount
+		world.states.rule.named = []Id{member, other}
+		world.states.approvers = []Id{member, other}
+		log := &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}
+		world.args.Approvals = log
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		approvalId := request.ApprovalId()
+		put := func(memberId Id, signerId Id) {
+			t.Helper()
+			log.approvalIdLater[approvalId] = append(log.approvalIdLater[approvalId], testQuorumDecision(t, world.spend, request, memberId, signerId, approve))
+			if err := world.inbox.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		put(member, phone)
+		if test.otherBefore {
+			put(other, world.spend.otherDevice)
+		}
+
+		delete(world.states.approvalCapable, [2]Id{phone, member})
+		delete(world.states.identityKeys, phone)
+		if test.otherAfter {
+			put(other, world.spend.otherDevice)
+		}
+		err := world.gate.Authorize(t.Context(), world.action(stored), nil)
+		if waiting := world.pendingRequest(err); waiting.ApprovalId() != approvalId || SpendRefusalCodeOf(err) != SpendRefusalSigner {
+			t.Fatalf("%+v: with the phone revoked: %v", test, err)
+		}
+		if got := world.status(approvalId); got != ApprovalStatusPending || world.effect.runCount != 0 {
+			t.Fatalf("%+v: with the phone revoked: status %s, the effect ran %d times", test, got, world.effect.runCount)
+		}
+
+		world.states.identityKeys[tablet] = testIdentityPublicKey(world.spend.keys[tablet])
+		world.states.approvalCapable[[2]Id{tablet, member}] = true
+		put(member, tablet)
+		if got := world.status(approvalId); got != ApprovalStatusApproved || world.inbox.waits() {
+			t.Fatalf("%+v: approved again: status %s, waits %t", test, got, world.inbox.waits())
+		}
+		action := world.action(stored)
+		if err := world.gate.Authorize(t.Context(), action, nil); err != nil || action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone || world.effect.runCount != 1 {
+			t.Errorf("%+v: approved again: %v, %+v, the effect ran %d times", test, err, action.Outcome, world.effect.runCount)
 		}
 	}
 }
