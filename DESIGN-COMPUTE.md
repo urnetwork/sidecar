@@ -13146,7 +13146,9 @@ evs       evs:<path>: evs_read, evs_list, search and rg over ur:// read; evs wri
 conn      conn:<id>, a connection or a calendar link: reads read; writes and sends write
 enclave   enclave:<name>: enclave_list reads; create, stop, start and delete write
 agent     agent:<id>: agent_prompt, agent_stop and agent_send to that agent write; agent_wait reads. The id
-          stands for each name the call may give, a child's on another host too, <where>/<name>
+          stands for each name the call may give, a child's on another host too, <where>/<name>, and is that of
+          the agent the call itself would meet, where one here is named as such a child is spelled. A child
+          whose host gives it the id of an agent here is refused
 screen    screen: a ui_request writes it, so a device's dialogs come one at a time
 workspace workspace:<dir>, the command's directory on its host: bash, ssh_exec and enclave_exec read it when
           the command is on the read-only list, and write it otherwise
