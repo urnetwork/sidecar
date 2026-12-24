@@ -94,8 +94,10 @@ func AwaitCalendarFeedCallsForTest(t *testing.T, transport *CalendarTransport, c
 		transport.icsReads.stateLock.Lock()
 		defer transport.icsReads.stateLock.Unlock()
 		callerCount := 0
-		for _, work := range transport.icsReads.keyWorks {
-			callerCount += work.callerCount
+		for _, works := range transport.icsReads.keyWorks {
+			for _, work := range works {
+				callerCount += work.callerCount
+			}
 		}
 		return callerCount
 	}

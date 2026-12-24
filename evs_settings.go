@@ -201,8 +201,8 @@ type EvsSettings struct {
 	// 256 KiB on a phone. A larger one is read alone, so its bytes stay in the read's own budget.
 	ReadShareValueByteCount int64 `settings:"zero"`
 	// How long a caller waits for a read another caller has in flight while evs sends nothing of its answer, before it
-	// asks for itself: 2 s, longer than evs ordinarily takes to begin an answer, and little beside RequestTimeout, which
-	// a request with no answer takes.
+	// joins a newer one or asks for itself: 2 s, longer than evs ordinarily takes to begin an answer, and little beside
+	// RequestTimeout, which a request with no answer takes, and which it waits for others' reads in all.
 	ReadJoinTimeout time.Duration
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
@@ -399,6 +399,12 @@ type EvsSettings struct {
 	// A read whose reply left out a drop body the reader lacks is read again at most DropBodyReadCount times, 4, its
 	// missing body first each time (10.2.3's reply size).
 	DropBodyReadCount int
+	// A device with no full mirror looks for executed drops behind its own reads (evs_drop_follow.go): a repo's once each
+	// DropFollowInterval, 24 h, 0 never; again after DropFollowRetryInterval, 1 h, where a pass left something, which is
+	// also the soonest it asks a repo twice; and at most DropFollowCount drops a pass, 16.
+	DropFollowInterval      time.Duration
+	DropFollowRetryInterval time.Duration
+	DropFollowCount         int
 	// `ur status` names at most StatusPathCount versioned paths whose history holds most of a ref's storage, 5
 	// (evs_storage_status.go).
 	StatusPathCount int
@@ -571,6 +577,9 @@ func DefaultEvsSettings() *EvsSettings {
 		DropCancelMargin:               60 * time.Second,
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
+		DropFollowInterval:             24 * time.Hour,
+		DropFollowRetryInterval:        time.Hour,
+		DropFollowCount:                16,
 		StatusPathCount:                5,
 		CacheByteCount:                 DefaultSidecarStorageSettings().CacheByteCount,
 		CachePageCount:                 256,

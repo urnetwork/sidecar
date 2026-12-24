@@ -57,19 +57,31 @@ func (self *EvsClient) SetDropApplier(apply func(ctx context.Context, drop *Side
 	drops.applier = apply
 }
 
-// Makes this host what client hands an executed drop to, where nothing is yet.
+// Makes this host what client hands an executed drop to, where nothing is yet, and follows the client's drops
+// (evs_drop_follow.go).
 func (self *Sidecar) bindDropApplier(client *EvsClient) {
 	drops := client.dropClient()
-	drops.stateLock.Lock()
-	defer drops.stateLock.Unlock()
-	if drops.applier != nil {
-		return
+	bound := func() bool {
+		drops.stateLock.Lock()
+		defer drops.stateLock.Unlock()
+		if drops.applier != nil {
+			return false
+		}
+		drops.applier = self.clientDropApplier(client)
+		return true
+	}()
+	if bound {
+		self.followDrops(client)
 	}
-	drops.applier = func(ctx context.Context, drop *SidecarExecutedDrop) error {
+}
+
+// ApplyExecutedDrop for the drops client hands on, asked at each whether this host is still the client's device.
+func (self *Sidecar) clientDropApplier(client *EvsClient) func(ctx context.Context, drop *SidecarExecutedDrop) error {
+	return func(ctx context.Context, drop *SidecarExecutedDrop) error {
 		if self.ctx != nil && self.ctx.Err() != nil {
 			return ErrSidecarClosed
 		}
-		// asked again at each drop: a host that enrolled anew holds another device's copies
+		// a host that enrolled anew holds another device's copies
 		if !self.matchesEvsIdentity(client) {
 			return fmt.Errorf("%w: its host is another device", ErrEvsDropApplierMissing)
 		}

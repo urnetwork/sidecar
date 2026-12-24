@@ -179,6 +179,9 @@ func (self *EvsClient) noteVerifiedHead(repoId Id, refId Id, head *protocol.EvsH
 // Captures a mode only from a signed shared-ref statement that reached the pinned head. Path reads can also prove
 // the ref is main when a key they already opened can derive K_ref.
 func (self *EvsClient) noteVerifiedReadHead(head *EvsVerifiedHead, keys *evsReadKeys) {
+	if follow := self.dropFollower(); follow != nil {
+		follow.read()
+	}
 	var mode *evsHeldRefMode
 	statement, ok := head.StatementAt(head.Version)
 	if head.pinned && !head.Gap && ok && statement != nil && statement.Statement != nil && statement.Chain == head.Chain {

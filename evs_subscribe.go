@@ -374,6 +374,9 @@ func (self *EvsClient) Close() {
 		<-done
 	}
 	self.subscriber.endPinWaits()
+	if follow := self.dropFollower(); follow != nil {
+		follow.stop()
+	}
 	if self.sharing != nil {
 		self.sharing.close()
 	}
