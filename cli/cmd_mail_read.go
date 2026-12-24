@@ -33,6 +33,7 @@ import (
 const urMailMessagesUsage = "  ur mail ls [<place>] [--folder=<folder>] [--limit=<n>] [--cursor=<cursor>] [--json] [--network=<net>]\n" +
 	"  ur mail unread [--json] [--network=<net>]\n" +
 	"  ur mail read <message> [--json] [--network=<net>]\n" +
+	"  ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]\n" +
 	"  ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]\n" +
 	"  ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]\n" +
 	"  ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]\n" +
@@ -55,6 +56,7 @@ func runUrMailMessages(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		{name: "ls", run: runUrMailList},
 		{name: "unread", run: runUrMailUnread},
 		{name: "read", run: runUrMailRead},
+		{name: "save", run: runUrMailSave},
 		{name: "search", run: runUrMailSearch},
 		{name: "send", run: runUrMailSend},
 		{name: "reply", run: runUrMailReply},

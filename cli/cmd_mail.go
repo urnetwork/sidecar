@@ -15,6 +15,7 @@
 //	                                   receiver it is paired with, or a receiver it is not (cmd_mail_place.go)
 //	ur mail address add, ls, rm        the network's addresses; add turns mail on first (cmd_mail_address.go)
 //	ur mail ls, unread, read, search   a mailbox's or category's messages (cmd_mail_read.go)
+//	ur mail save                       the files of one message (cmd_mail_save.go)
 //	ur mail send, reply                writes one (cmd_mail_write.go)
 //	ur mail delete, block, blocked, unblock
 //	                                   puts messages in Trash, and refuses a sender's mail (cmd_mail_change.go)
@@ -63,6 +64,7 @@ func init() {
 const urMailExamples = "  ur mail address add bo                          make the address bo, and turn mail on\n" +
 	"  ur mail ls                                      the newest messages, each with its id\n" +
 	"  ur mail read <id>                               one message\n" +
+	"  ur mail save <id> --into=Downloads               the files it carries, into a folder\n" +
 	"  ur mail search \"invoice march\"                 recent messages with these words; --older for all\n" +
 	"  ur mail send --to=ada@example.com --subject=Hi  write a message and send it after a yes\n" +
 	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
