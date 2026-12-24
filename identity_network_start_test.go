@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -317,6 +319,10 @@ type networkStartLog struct {
 	unread    bool
 	team      bool
 	posted    [][]byte
+	// a store that takes base 1, and the one still on its way to it, whose answer was lost
+	store *ConfigSequencer
+	late  *sidecarConfigProjectionPublishWire
+	pins  []*bridge.AuthPin
 }
 
 // Puts the log in front of the world's api. It gives base 1 no answer of use until refuse.
@@ -347,9 +353,30 @@ func (self *networkStartLog) RoundTrip(request *http.Request) (*http.Response, e
 			return nil, err
 		}
 		self.posted = append(self.posted, wire.Genesis)
+		if self.store != nil {
+			return self.land(request.Context(), wire)
+		}
 		return testApiAnswer(self.status, map[string]string{"error": "synthetic: no base 1", "code": self.code})
 	}
 	return self.world.api.RoundTrip(request)
+}
+
+// Holds the first base 1 back and answers nothing of it; the next one comes to the store after it.
+func (self *networkStartLog) land(ctx context.Context, wire *sidecarConfigProjectionPublishWire) (*http.Response, error) {
+	if self.late == nil {
+		self.late = wire
+		return nil, errors.New("synthetic: the answer was lost")
+	}
+	for _, base := range []*sidecarConfigProjectionPublishWire{self.late, wire} {
+		pin, err := self.store.AppendBase(ctx, self.world.api.networkId,
+			&ConfigLogBase{SignedHeader: base.SignedHeader, Rows: base.Rows, Genesis: base.Genesis, ConfigPushes: base.ConfigPushes})
+		if err != nil {
+			return testApiAnswer(http.StatusForbidden, map[string]string{"error": err.Error(), "code": "config_refused"})
+		}
+		self.pins = append(self.pins, pin)
+	}
+	last := self.pins[len(self.pins)-1]
+	return testApiAnswer(http.StatusOK, &sidecarConfigPinReply{N: last.GetVersion(), Chain: last.GetChain()})
 }
 
 // The Genesis posted last.
@@ -518,6 +545,38 @@ func TestACutStartPostsTheSameGenesis(t *testing.T) {
 	genesis, signed := log.last(t)
 	if bytes.Equal(signed, posts[0]) || !bytes.Equal(genesis.GetOwnerMemberId(), world.api.networkId.Bytes()) {
 		t.Fatal("the draft of an earlier owner was posted again")
+	}
+}
+
+// The first base 1 lands only after a second read of the log said that there is none. The second one carries the same
+// Genesis, and the store answers it as the one that landed: the device keeps the network it started.
+func TestAStartThatLandsLateIsNotRefused(t *testing.T) {
+	world := newNetworkStartWorld(t)
+	running := world.sidecar
+	running.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	log := world.startLog(running)
+	log.store = NewConfigSequencer(newMemoryBlobCluster(), &ConfigSequencerSettings{Clock: running.clock}, nil)
+	world.ask(running, 2)
+	if err := world.turn(running); err == nil || errors.Is(err, ErrConfigRefused) {
+		t.Fatalf("the lost answer: %v", err)
+	}
+	_, first := log.last(t)
+	if len(log.pins) != 0 {
+		t.Fatal("the first base 1 landed already")
+	}
+
+	// it can't write the config repo in this world, so the turn doesn't end the start
+	err := world.turn(running)
+	_, second := log.last(t)
+	switch {
+	case !bytes.Equal(first, second):
+		t.Fatal("the second base 1 carries another genesis")
+	case len(log.posted) != 2 || len(log.pins) != 2 || !proto.Equal(log.pins[0], log.pins[1]):
+		t.Fatalf("the store answered %d of %d posts: %v", len(log.pins), len(log.posted), err)
+	case errors.Is(err, ErrConfigRefused) || running.NetworkStartRefused():
+		t.Fatalf("the device took its own genesis for a refusal: %v", err)
+	case world.draft(running) == nil || running.NetworkStart() != SidecarNetworkStartAsked:
+		t.Fatalf("the genesis that landed was thrown away: %q", running.NetworkStart())
 	}
 }
 
