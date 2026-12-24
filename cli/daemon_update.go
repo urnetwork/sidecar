@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/tuning"
 )
 
 // What the daemon gives its update job.
@@ -287,10 +288,10 @@ type urDaemonUpdateRun struct {
 	stopErr error
 }
 
-// Starts the update job of runUrDaemon's daemon: the root's quiet and each hosted Harness's runs, beside the model pulls,
-// decide its idle minute, and a restart closes the daemon. None for an ephemeral daemon, whose state is in memory.
+// Starts the update job of runUrDaemon's daemon: the root's quiet and each hosted Harness's runs, beside the model pulls
+// and a running tuning, decide its idle minute, and a restart closes the daemon. None for an ephemeral daemon, whose state is in memory.
 func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon, localInference *urLocalInference,
-	signIn *urDaemonSignIn, unit bool, autoSpawned bool, ephemeral bool, appUr string, log sidecar.Logger) *urDaemonUpdateRun {
+	tunes *tuning.Service, signIn *urDaemonSignIn, unit bool, autoSpawned bool, ephemeral bool, appUr string, log sidecar.Logger) *urDaemonUpdateRun {
 	running := &urDaemonUpdateRun{}
 	if ephemeral {
 		return running
@@ -304,7 +305,7 @@ func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon
 
 		OtherVersionHello: daemon.OtherVersionHello,
 		Quiet: func(quiet time.Duration) bool {
-			return daemon.Quiet(quiet) && !localInference.pulling() && !urDaemonHarnessRunOpen(daemon)
+			return daemon.Quiet(quiet) && !localInference.pulling() && !tunes.Busy() && !urDaemonHarnessRunOpen(daemon)
 		},
 		Stop: func(err error) {
 			func() {

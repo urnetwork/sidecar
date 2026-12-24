@@ -179,6 +179,9 @@ type urcliHttpError struct {
 	Code   string
 }
 
+// The command was sent and no answer came: the server may have done what it asked.
+var errUrcliAnswerLost = errors.New("ur-cli: the command's answer was lost")
+
 func (self *urcliHttpError) Error() string {
 	if self.Code != "" {
 		return fmt.Sprintf("ur-cli: %d %s", self.Status, self.Code)
@@ -457,5 +460,5 @@ func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant)
 		}
 		lastErr = err
 	}
-	return nil, fmt.Errorf("ur-cli: the command's answer was lost %d times: %w", env.settings.CommandAttemptCount, lastErr)
+	return nil, fmt.Errorf("%w %d times: %w", errUrcliAnswerLost, env.settings.CommandAttemptCount, lastErr)
 }

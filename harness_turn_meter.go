@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -65,6 +66,11 @@ const (
 	harnessMeterCompute = "compute"
 	harnessMeterLocal   = "local"
 	harnessMeterPlan    = "plan"
+	// The person's own provider key: the run's own cap counts it, and nothing of the compute balance does
+	// (DESIGN-THIRD-PASS §56.6).
+	harnessMeterKey = "key"
+	// The same, of a model whose price nobody has said.
+	harnessMeterKeyUnpriced = "key_unpriced"
 )
 
 // The meter is a member of the Harness's tool result envelope. No tool text or
@@ -84,7 +90,7 @@ func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 		return nil
 	}
 	switch meter.Billing {
-	case harnessMeterCompute, harnessMeterLocal, harnessMeterPlan:
+	case harnessMeterCompute, harnessMeterLocal, harnessMeterPlan, harnessMeterKey, harnessMeterKeyUnpriced:
 	default:
 		return nil
 	}
@@ -140,10 +146,14 @@ func (self *HarnessTurnMeter) text(share bool) string {
 		charge, budget = "local, no charge", ""
 	case harnessMeterPlan:
 		charge, budget = "on your plan", ""
-	default:
-		if left := self.BudgetLeft; left != nil {
-			budget = fmt.Sprintf(" | budget left %s (%s)", harnessMeterMoney(left.NanoUsd), left.Period)
-		}
+	case harnessMeterKey:
+		// the provider's bill is what counts, so the amount is about
+		charge, budget = "about "+charge+", on your key", ""
+	case harnessMeterKeyUnpriced:
+		charge, budget = "on your key, price unknown", ""
+	}
+	if left := self.BudgetLeft; left != nil && self.Billing != harnessMeterLocal && self.Billing != harnessMeterPlan {
+		budget = fmt.Sprintf(" | budget left %s (%s)", harnessMeterMoney(left.NanoUsd), left.Period)
 	}
 	seconds := self.ElapsedMs / 1000
 	elapsed := fmt.Sprintf("%d s", seconds)
@@ -199,8 +209,10 @@ func (self *HarnessTurnMeter) text(share bool) string {
 		harnessMeterTokens(self.RunOutputTokens, 0), charge, budget, elapsed)
 }
 
-var harnessMeterLinePattern = regexp.MustCompile(`(?m)(^|[\r\x{2028}\x{2029}])([ \t]*` +
-	regexp.QuoteMeta(harnessMeterLinePrefix) + `[0-9]+(?: of [0-9,]+)? \| )`)
+var harnessMeterLinePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)(^|[\r\x{2028}\x{2029}])([ \t]*` +
+		regexp.QuoteMeta(harnessMeterLinePrefix) + `[0-9]+(?: of [0-9,]+)? \| )`)
+})
 
 // Turn limits use grouped digits so the model reads the weak backstop as 1,000.
 func harnessMeterCap(cap int) string {
@@ -217,7 +229,7 @@ func harnessQuoteMeterLines(text string) string {
 	if !strings.Contains(text, harnessMeterLinePrefix) {
 		return text
 	}
-	return harnessMeterLinePattern.ReplaceAllString(text, "${1}> ${2}")
+	return harnessMeterLinePattern().ReplaceAllString(text, "${1}> ${2}")
 }
 
 // Selects the largest decimal display unit the token count reaches.
@@ -304,13 +316,18 @@ func harnessMeterBudget(run *HarnessBudget, spent uint64, left *harnessMeterBudg
 }
 
 // The selected catalog record establishes the billing path. The plan router
-// supplies kind plan (§30.7); a zero charge does not establish a plan.
+// supplies kind plan (§30.7), and the person's own store kind key; a zero charge establishes neither.
 func harnessMeterBilling(entry *InferCatalogEntry) string {
 	switch entry.Kind {
 	case InferCatalogKindLocal:
 		return harnessMeterLocal
 	case InferCatalogKindPlan:
 		return harnessMeterPlan
+	case InferCatalogKindKey:
+		if entry.Key == nil || entry.Key.Price == nil {
+			return harnessMeterKeyUnpriced
+		}
+		return harnessMeterKey
 	default:
 		return harnessMeterCompute
 	}
@@ -536,6 +553,10 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	}
 	if !meter.started.IsZero() {
 		settled.ElapsedMs = max(0, at.Sub(meter.started).Milliseconds())
+	}
+	if response.Billing == harnessMeterKey {
+		// the run's cap alone: no budget of the compute balance counts a key
+		settled.BudgetLeft = harnessMeterBudget(self.spec.Budget, settled.RunNanoUsd, nil)
 	}
 	if response.Billing == harnessMeterCompute {
 		settled.BudgetLeft = harnessMeterBudget(self.spec.Budget, settled.RunNanoUsd, left)

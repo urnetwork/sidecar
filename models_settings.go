@@ -13,6 +13,8 @@
 
 package sidecar
 
+import "time"
+
 // DESIGN-COMPUTE §16.4, the person's models key: the default model, TEE-only, the models allowed and each harness's
 // tiers; and the member's harness config file that holds it beside the other compute keys (CACL-M11-01).
 type ModelsKeySettings struct {
@@ -24,9 +26,15 @@ type ModelsKeySettings struct {
 	// (DESIGN-COMPUTE §16.6's reading row), each a round with evs: 256. The next read goes on from there, and until one
 	// reaches the end the file is not read to its end, never an older copy. Must be positive.
 	ConfigReadVersionMaxCount int
+	// The most devices the file names whose versions count no longer: 16. Must be positive.
+	ConfigPassedOverMaxCount int
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
+	// How long a read of the file for a start or for a model on this device waits before the store counts as silent, 3 s, and how long
+	// the steps after it then take the device's own copy without waiting again, 10 s (models_member_held.go).
+	ConfigOfflineAfter   time.Duration
+	ConfigSilenceTimeout time.Duration
 	// The most UTF-8 bytes the person's standing instructions hold (DESIGN-COMPUTE §33.7): 8 KiB, the format's own
 	// limit, which every device that reads or writes them shares. A longer text is refused, on write and on read
 	// (ErrHarnessInstructionsInvalid). Nonpositive takes the default.
@@ -58,7 +66,10 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 	return &ModelsKeySettings{
 		ConfigMaxByteCount:        64 * 1024,
 		ConfigReadVersionMaxCount: 256,
+		ConfigPassedOverMaxCount:  16,
 		ConfigWriteAttemptCount:   4,
+		ConfigOfflineAfter:        3 * time.Second,
+		ConfigSilenceTimeout:      10 * time.Second,
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,
 		AllowGlobWildcardMaxCount: 4,

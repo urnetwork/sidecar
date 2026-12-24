@@ -6,8 +6,9 @@
 // is http://127.0.0.1:<port>/cb/<service> and lands on this device alone, never on a URnetwork host.
 //
 //   - It takes one request: the first GET on /cb/<service>, whatever its query holds, which the flow then judges. The
-//     listener closes as that request is taken, before its answer is written, so no later request reaches the port;
-//     the request's own connection closes once the page is sent.
+//     listener closes as that request is taken, before its answer is written, so no later connection reaches the port;
+//     the request's own connection closes once the page is sent. A request on a connection that a browser had opened
+//     already is answered 410 by a page that says the sign-in was used, and changes nothing.
 //   - The page is static, the same bytes whatever came, with no script, under a content policy that loads nothing, no
 //     referrer and no cache, so nothing of the redirect is reflected and nothing on it runs.
 //   - Any other path answers 404 and any other method on the path 405, neither taken, so a favicon's request or a
@@ -38,6 +39,9 @@ const (
 	// The page: static, no script.
 	connectLoopbackPage = "<!doctype html><meta charset=\"utf-8\"><title>URnetwork</title>" +
 		"<p>The sign-in has returned to URnetwork. You can close this tab and go back to the app or the terminal.</p>"
+	// what a second request on it is answered, no less static
+	connectLoopbackUsedPage = "<!doctype html><meta charset=\"utf-8\"><title>URnetwork</title>" +
+		"<p>This sign-in was already used. You can close this tab.</p>"
 	connectLoopbackContentSecurityPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 
@@ -130,12 +134,19 @@ func (self *ConnectLoopback) serve(w http.ResponseWriter, r *http.Request) {
 		return true
 	}()
 	if !took {
-		http.Error(w, http.StatusText(http.StatusGone), http.StatusGone)
+		connectLoopbackAnswer(w, http.StatusGone, connectLoopbackUsedPage)
 		return
 	}
 	// no later request reaches the port; this one's connection ends with its page
 	self.listener.Close()
 	redirect := &url.URL{Scheme: connectLoopbackScheme, Host: self.address.String(), Path: r.URL.Path, RawPath: r.URL.RawPath, RawQuery: r.URL.RawQuery}
+	connectLoopbackAnswer(w, http.StatusOK, connectLoopbackPage)
+	self.taken <- redirect
+}
+
+// Answers page, whole: its length named and flushed before the flow hears of it, so a Close that follows cuts nothing
+// short.
+func connectLoopbackAnswer(w http.ResponseWriter, status int, page string) {
 	header := w.Header()
 	header.Set("Content-Type", "text/html; charset=utf-8")
 	header.Set("Content-Security-Policy", connectLoopbackContentSecurityPolicy)
@@ -143,14 +154,12 @@ func (self *ConnectLoopback) serve(w http.ResponseWriter, r *http.Request) {
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Connection", "close")
-	// its whole length named and flushed before the flow hears of it, so a Close that follows cuts nothing short
-	header.Set("Content-Length", strconv.Itoa(len(connectLoopbackPage)))
-	w.WriteHeader(http.StatusOK)
-	io.WriteString(w, connectLoopbackPage)
+	header.Set("Content-Length", strconv.Itoa(len(page)))
+	w.WriteHeader(status)
+	io.WriteString(w, page)
 	if flusher, ok := w.(http.Flusher); ok {
 		flusher.Flush()
 	}
-	self.taken <- redirect
 }
 
 // Ends the loopback: the listener and every connection.

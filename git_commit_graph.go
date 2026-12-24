@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// git's commit-graph file in the device's store (DESIGN-COMPUTE §52.2's speed row, §53.5; gitformat-commit-graph): each
+// git's commit-graph file in the device's store (DESIGN-COMPUTE §52.2's graph row, §53.5; gitformat-commit-graph): each
 // commit's tree, parents, committer's time and generation in one sorted file, so a history walk opens it once instead
 // of an object a commit. Stock git reads the same file through a worktree's alternates.
 //

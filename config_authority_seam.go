@@ -36,6 +36,15 @@ type SidecarAuthorityProposals interface {
 	Settings() *bridge.ProjectionSettings
 }
 
+// Whether an authority's log carried one statement at an entry, for who has to know that what the state shows is that
+// statement's doing and no other's. Optional beside SidecarAuthority; one without it can't say so.
+type SidecarAuthorityEntries interface {
+	// Whether entry n is the statement of that id (bridge.SignedBytesSha256 of its purpose, type and body), or a cosign or
+	// the activation of the proposal of that id. False for an entry this device no longer holds, unless the state still
+	// names the statement's position.
+	EntryCarries(n uint64, statementId []byte) bool
+}
+
 // The Recovery values an authority's verifier judges activations by (ConfigRecoverySettings), which a device shows a
 // pending recovery's window from. Optional beside SidecarAuthority; one without it is read at the defaults.
 type SidecarAuthorityRecovery interface {
@@ -64,6 +73,7 @@ var (
 	_ SidecarIndexerAuthority   = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityProposals = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityRecovery  = (*ConfigAuthority)(nil)
+	_ SidecarAuthorityEntries   = (*ConfigAuthority)(nil)
 	_ SidecarAdmissionAuthority = (*ConfigAuthority)(nil)
 )
 
@@ -114,6 +124,32 @@ func admissionForKeyHash(authority SidecarAuthority, sidecarId Id) *AclSidecar {
 		return reader.admissionForKeyHash(sidecarId)
 	}
 	return authority.Admission(sidecarId)
+}
+
+// Whether sidecarId started the log and is alone in it: the Genesis names it first, and no entry admitted another
+// person's device or one more of its member's, a paired one included. Each device of a Community network starts with such
+// a log (storage_island.go), so being in it says nothing of anybody having let the device in.
+func (self *ConfigAuthority) foundedAlone(sidecarId Id) bool {
+	return self.client.State().foundedAlone(sidecarId)
+}
+
+// ConfigAuthority.foundedAlone at this state, false for none.
+func (self *ConfigState) foundedAlone(sidecarId Id) bool {
+	if self == nil || !bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
+		return false
+	}
+	for otherId, row := range self.sidecars {
+		if _, untagged := configRowMember(row); otherId != sidecarId && untagged && !row.GetEphemeral() {
+			return false
+		}
+	}
+	return true
+}
+
+// foundedAlone of an authority that answers it. One that does not reads no log of its own device's.
+func foundedAlone(authority SidecarAuthority, sidecarId Id) bool {
+	reader, ok := authority.(interface{ foundedAlone(Id) bool })
+	return ok && reader.foundedAlone(sidecarId)
 }
 
 // Every sidecar whose untagged admission names memberId, revoked ones included, in id order.

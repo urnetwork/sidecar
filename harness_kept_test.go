@@ -22,6 +22,8 @@ type testHarnessKept struct {
 	*testHarnessGitDevice
 	starts *testHarnessStarts
 	store  *ThreadStore
+	// What the store files in.
+	filed *threadTestLog
 	// The answer to each use of the network, by which a save goes on.
 	reach func(ctx context.Context) error
 	// Holds one word once the network was asked for.
@@ -32,8 +34,8 @@ func newTestHarnessKept(t *testing.T, starts *testHarnessStarts) *testHarnessKep
 	t.Helper()
 	device := newTestHarnessGitDevice(t, newTestHarnessGitRepository(t), starts.args())
 	starts.first(device.world)
-	store, _ := newThreadTestStore(nil)
-	return &testHarnessKept{testHarnessGitDevice: device, starts: starts, store: store, asked: make(chan struct{}, 1),
+	store, filed := newThreadTestStore(nil)
+	return &testHarnessKept{testHarnessGitDevice: device, starts: starts, store: store, filed: filed, asked: make(chan struct{}, 1),
 		reach: func(ctx context.Context) error { return nil }}
 }
 
@@ -125,21 +127,33 @@ func (self *testHarnessStarts) holds(folder string, subject string) {
 	}
 }
 
-// A session ends while the device is offline. Its folder stays and is listed with what it holds, the device tries again
-// by itself, and once it is online the commit stands on the run's own branch, an open thread names it, and the folder
-// goes.
+// A session ends while the device is offline. Its folder stays and is listed with what it holds, and the device tries
+// again by itself. Online, it goes on where a try stopped: in the push, and before the thread was filed. Then the commit
+// stands on the run's own branch, an open thread names it, and the folder goes.
 func TestHarnessKeptSavedOnceOnline(t *testing.T) {
 	kept := newTestHarnessKept(t, newTestHarnessStarts(t))
 	kept.commitNote("Kept.\n", "Add the note")
 	run, offline := kept.agent.Run().Id(), errors.New("offline")
-	online := make(chan struct{})
+	online, uses := make(chan struct{}), 0
 	folder := kept.close(func(ctx context.Context) error {
 		select {
 		case <-online:
-			return nil
 		default:
 			return offline
 		}
+		// a try asks twice, for its look and for its push
+		uses += 1
+		switch uses {
+		case 1:
+			// the server knows no such branch yet, so the first try's push fails
+		case 3:
+			// the second try's push arrives, and its thread isn't filed
+			kept.writer.world.otherRef([]byte(threadRunBranch(run)))
+			kept.filed.refuse(offline)
+		case 5:
+			kept.filed.refuse(nil)
+		}
+		return nil
 	})
 	held := kept.kept()
 	if held.Id != folder || held.Path != filepath.Join(kept.starts.parent, folder) || held.RunId != run || held.AgentId != kept.agent.Id() || held.Name != "coder" ||
@@ -164,12 +178,20 @@ func TestHarnessKeptSavedOnceOnline(t *testing.T) {
 
 	close(online)
 	kept.await(nil)
+	if kept.starts.stands(folder) {
+		harness := kept.world.harness
+		_, left := harness.saveKept(t.Context(), harness.folderSweep(false), folder)
+		t.Errorf("the device didn't save the folder: %v", errors.Join(left...))
+	}
 	kept.gone(folder)
+	if uses != 6 {
+		t.Errorf("%d uses of the network, not two for each of three tries", uses)
+	}
 	threads, err := kept.store.List(t.Context())
-	if err != nil || len(threads) != 1 || !strings.HasPrefix(threads[0].Thread.Where.Branch, "ur/") {
+	branch := threadRunBranch(run)
+	if err != nil || len(threads) != 1 || threads[0].Thread.Where.Branch != branch {
 		t.Fatalf("%d threads: %v", len(threads), err)
 	}
-	branch := threads[0].Thread.Where.Branch
 	other := newTestHarnessGitDevice(t, kept.writer.otherDevice(t, "second device"), nil)
 	events := other.prompt("What was saved?",
 		testHarnessGitCall(t, "clone", "clone", other.remote(), "copy"),

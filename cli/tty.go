@@ -66,6 +66,28 @@ func confirmOnTty(cli *urCli, question string) (bool, error) {
 	return answer == "y" || answer == "yes", nil
 }
 
+// A question whose answer the person gives, a yes or a no: anything else asks again.
+func askOnTty(cli *urCli, question string) (bool, error) {
+	tty, err := cli.openTty()
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	defer tty.Close()
+	for {
+		fmt.Fprintf(tty, "%s [y/n] ", question)
+		answer, err := tty.readLine()
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		}
+	}
+}
+
 // One line from reader, at most urTtyMaxLineByteCount bytes, without its line ending.
 func readTtyLine(reader *bufio.Reader) ([]byte, error) {
 	line := []byte{}

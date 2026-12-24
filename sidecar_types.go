@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One network's sidecar: its own Required client, durable sidecar_id and identity key (D-CORE-4,
@@ -253,6 +255,21 @@ const (
 	SidecarRiskHigh SidecarRisk = 2
 )
 
+// What the person is told of an earlier act (approval_earlier_act.go). The run keeps no text of it, so it is an act of the same kind, and the same act only where
+// Same says so.
+type ApprovalEarlierAct struct {
+	// the device that began it, or may have; the zero Id for the device that asks
+	SidecarId Id
+	// when it began, the zero time where only the device is known
+	Began    time.Time
+	Evidence protocol.ApprovalEarlierEvidence
+	// it is the request's action to the byte
+	Same bool
+
+	// the approval that it was reserved under, the zero Id for none: its use answers a retry of the same action, as ever
+	approvalId Id
+}
+
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
@@ -260,7 +277,13 @@ type SidecarAction struct {
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool
-	Kind         SidecarActionKind
+	// An act of the run that may already have been done, and that this one may repeat; set by the run, nil for none. Only a person who
+	// is told of it decides (approval_earlier_act.go).
+	earlier *ApprovalEarlierAct
+	// Only a person decides, though nothing may already have been done (harness_act_mark.go): no standing grant, schedule or automatic
+	// decision counts.
+	asksPerson bool
+	Kind       SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
@@ -825,6 +848,9 @@ type SidecarErasure struct {
 	ObjectsLeft int64
 	// Their closure bytes.
 	BytesLeft int64
+	// The last try that couldn't read a path's oldest versions: what it came to is destroyed, and a part is left no
+	// erasure can name until evs shows it. Zero where the last try read every path down to its first version.
+	Unreached time.Time
 	// The last 429's retry_after_ms. Zero when none waits.
 	NextTry time.Time
 	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit.
@@ -929,8 +955,11 @@ type MemberDevice struct {
 	// live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9 removed its
 	// leaf as stale from every group this device is a leaf of that seated it, at least one) or
 	// revoked.
-	State      string
-	AdmittedAt time.Time
+	State string
+	// Why a revoked one was: lost, removed, compromise, unpaired or reaped. Empty for one that stands, and where the
+	// log doesn't say.
+	RevokeReason string
+	AdmittedAt   time.Time
 	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
 	LastChange time.Time
 }
@@ -1001,3 +1030,15 @@ type HarnessSaveStep struct {
 	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
 	Accepts string
 }
+
+// A migration's state (§18's SidecarMigration.state).
+type SidecarMigrationState string
+
+const (
+	SidecarMigrationPending SidecarMigrationState = "pending"
+	SidecarMigrationClashed SidecarMigrationState = "clash"
+	SidecarMigrationRunning SidecarMigrationState = "running"
+	SidecarMigrationPaused  SidecarMigrationState = "paused"
+	SidecarMigrationDone    SidecarMigrationState = "done"
+	SidecarMigrationFailed  SidecarMigrationState = "failed"
+)

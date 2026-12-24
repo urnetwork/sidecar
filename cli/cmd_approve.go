@@ -626,7 +626,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	fmt.Fprintf(tty, "A proposal to revoke device %s %s of member %s as %s", urDeviceName(proposal.Name), proposal.SidecarId, proposal.MemberId, proposal.Reason)
+	fmt.Fprintf(tty, "A proposal to revoke device %s %s of member %s as %s", urDeviceName(proposal.Name), proposal.SidecarId, proposal.MemberId, urDeviceRevokeReasonText(proposal.Reason))
 	if proposal.SinceN != 0 {
 		fmt.Fprintf(tty, ", from entry %d", proposal.SinceN)
 		if proposal.SinceTimeMs != 0 {

@@ -31,6 +31,9 @@
 //	record    the new run's stage-2 context entry names continues_run_id and continues_entry_id, the old run and the
 //	          session_entry of the node it continues (RECORD.md section 4.3 as Appendix D amends it), so an erasure
 //	          finds the continuation
+//	checked   it starts at a node whose writer's right was judged (record_unchecked.go), and over none that is unchecked;
+//	          vouched ones may lie below it. Any other is refused, naming the last node a fork could start at: the start
+//	          never moves by itself, and the person can still read and copy the text (owner decision 1125)
 //	enclave   the person's confirmation binds an enclave and its incarnation to this plan (session_continue_enclave.go)
 //	store     a run is read from this device's vault in the network's current store, and continues or forks only where
 //	          that store is read (D-CTXH-5, D-HARN-17): on Community the network store or this device's island, so a run
@@ -177,10 +180,11 @@ type SessionContinueArgs struct {
 
 // Continues and forks runs on this device. See the file header.
 type SessionContinue struct {
-	reader   *SessionReader
-	harness  *Harness
-	live     SessionRunLiveness
-	settings *SessionSettings
+	reader    *SessionReader
+	harness   *Harness
+	live      SessionRunLiveness
+	settings  *SessionSettings
+	available harnessSessionAvailable
 }
 
 // A continuer over args.
@@ -192,7 +196,11 @@ func NewSessionContinue(args *SessionContinueArgs) (*SessionContinue, error) {
 	if settings == nil {
 		settings = DefaultSessionSettings()
 	}
-	return &SessionContinue{reader: args.Reader, harness: args.Harness, live: args.Live, settings: settings}, nil
+	continues := &SessionContinue{reader: args.Reader, harness: args.Harness, live: args.Live, settings: settings}
+	if args.Harness != nil {
+		continues.available = args.Harness.sessionAvailable()
+	}
+	return continues, nil
 }
 
 // The current plan and one page of earlier goals from the member's vault.
@@ -310,6 +318,8 @@ type sessionContinueWork struct {
 	context []*sessionContinueNode
 	tip     *sessionContinueNode
 	liveErr error
+	// the outward acts that may already have been done, which the new run may repeat (harness_act_mark.go)
+	acts []*harnessOpenAct
 }
 
 // The act a spec asks, continue where it names none.
@@ -395,6 +405,10 @@ func sessionContinueTip(view *SessionRunView) (*SessionReadNode, error) {
 		if entry == nil {
 			return nil, fmt.Errorf("%w: a node that is no Harness entry", ErrSessionContinueRefused)
 		}
+		if harnessIsActEntry(entry) {
+			// beside the path, as Reopen has it
+			continue
+		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
 			if len(node.Body.GetParentRunId()) != 0 {
 				return nil
@@ -476,6 +490,34 @@ func (self *SessionContinue) walk(ctx context.Context, view *SessionRunView, sta
 	}
 	slices.Reverse(path)
 	return path, cut, ctx.Err()
+}
+
+// Whether the path may be continued: its start judged, with no unchecked node above it, items read through a same_as
+// node included. The refusal names the node, its writer and the newest node of the path a fork can start at.
+func sessionContinueJudged(path []*sessionContinueNode) error {
+	judged := func(node *sessionContinueNode) bool {
+		return node.read.Right == RecordEntryRightJudged && node.itemNode.Right == RecordEntryRightJudged
+	}
+	refusedIndex := slices.IndexFunc(path, func(node *sessionContinueNode) bool {
+		return node.read.Right == RecordEntryRightUnchecked || node.itemNode.Right == RecordEntryRightUnchecked
+	})
+	if refusedIndex < 0 {
+		if refusedIndex = len(path) - 1; judged(path[refusedIndex]) {
+			return nil
+		}
+	}
+	refused := path[refusedIndex].read
+	refusedId, _ := refused.NodeId()
+	last := "no node before it was"
+	for i := refusedIndex - 1; 0 <= i; i -= 1 {
+		if judged(path[i]) {
+			lastId, _ := path[i].read.NodeId()
+			last = fmt.Sprintf("the last one checked before it is node %s of run %s, where a fork can start", lastId, path[i].runId)
+			break
+		}
+	}
+	return fmt.Errorf("%w: %w: node %s is from %s, which was removed before this device had checked it; %s",
+		ErrSessionContinueRefused, ErrSessionRunUnchecked, refusedId, refused.WriterSidecarId, last)
 }
 
 // Each path node's entry: its item with its parts put back, a part not held as its marker; its trust read and taken
@@ -602,32 +644,60 @@ func (self *RecordReader) sessionEntryAgent(logId Id, entryId Id) (Id, bool) {
 	return Id{}, false
 }
 
-// Whether the run is live, and its state: its agent running in this Harness, else its status (SessionRunLiveness).
-func (self *SessionContinue) liveness(ctx context.Context, agentId Id, runId Id) (AgentState, error) {
-	if self.harness != nil {
-		if self.harness.sessionClaims != nil {
-			free, err := self.harness.sessionClaims.available(ctx, runId)
-			if err != nil {
-				return "", err
-			}
-			if !free {
-				return AgentStateWorking, nil
-			}
+// Whether the run is live, and its state: its agent running in this Harness, else its status (SessionRunLiveness). And whether the
+// device that wrote it, another one than this, never gave the session up.
+func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinuePlan) (AgentState, bool, error) {
+	runId, isAway := plan.RunId, false
+	if self.available != nil {
+		var free bool
+		var err error
+		if free, isAway, err = self.available(ctx, runId, plan.WriterSidecarId); err != nil {
+			return "", false, err
 		}
+		if !free {
+			return AgentStateWorking, false, nil
+		}
+	}
+	if self.harness != nil {
 		for _, agent := range self.harness.Agents() {
 			if agent.Run().Id() == runId && agent.Running() {
-				return AgentStateWorking, nil
+				return AgentStateWorking, isAway, nil
 			}
 		}
 	}
 	if self.live == nil {
-		return "", errors.New("no agent status is read on this device")
+		return "", isAway, errors.New("no agent status is read on this device")
 	}
-	if agentId == (Id{}) {
+	if plan.AgentId == (Id{}) {
 		// a run filed under no agent has no status to show it live
-		return "", nil
+		return "", isAway, nil
 	}
-	return self.live.RunState(ctx, agentId, runId)
+	state, err := self.live.RunState(ctx, plan.AgentId, runId)
+	return state, isAway, err
+}
+
+// What a child of the run left open. One that is open here says so itself, and nothing says what it did to a run that goes on.
+func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAct, isSent func(runId Id) bool,
+	open func(runId Id) (*SessionRunView, error)) *harnessChildActs {
+	if self.harness != nil && self.harness.hasRun(child.id) {
+		return &harnessChildActs{isHere: true, mayDoMore: true}
+	}
+	// the claim first: a device that gave the session up has written all of it
+	known := &harnessChildActs{mayDoMore: self.available.mayAct(ctx, child.id, child.deviceId)}
+	known.isUnread = !isSent(child.id)
+	view, err := open(child.id)
+	if err != nil {
+		known.isUnread = known.isUnread || !harnessRecordGone(err)
+		return known
+	}
+	openActs, left, isHeld := sessionOpenActs(view, child)
+	switch {
+	case isHeld && openActs.isMarked:
+		known.acts, known.isRead = left, true
+	case !isHeld && !sessionRunPartGone(view):
+		known.isUnread = true
+	}
+	return known
 }
 
 // Plans spec: see the file header. Nothing is started.
@@ -654,7 +724,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		if view, ok := views[runId]; ok {
 			return view, nil
 		}
-		view, err := self.reader.Open(ctx, vaultId, runId)
+		view, err := self.reader.openShown(ctx, vaultId, runId, nil)
 		if err != nil {
 			return nil, sessionContinueReadError(err)
 		}
@@ -692,6 +762,9 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 	if len(path) == 0 {
 		return nil, fmt.Errorf("%w: the node's item is not held", ErrSessionContinueUnheld)
 	}
+	if err := sessionContinueJudged(path); err != nil {
+		return nil, err
+	}
 	if err := sessionContinueEntries(path); err != nil {
 		return nil, err
 	}
@@ -713,7 +786,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		body := node.read.Body
 		if program := body.GetProgramId(); len(program) != 0 {
 			id, err := IdFromBytes(program)
-			if err != nil || id == (Id{}) || node.read.Source != RecordSourceObserved ||
+			if err != nil || id == (Id{}) || node.read.Source != RecordSourceObserved || node.read.Right != RecordEntryRightJudged ||
 				len(body.GetSameAs()) != 0 || !nativeProgramRunRoot(spec.RunId, body) {
 				return nil, ErrSessionContinueRefused
 			}
@@ -757,8 +830,22 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 			plan.PreviousModelHere = err == nil
 		}
 	}
+	isSent := func(runId Id) bool { return true }
+	if self.harness != nil {
+		isSent = self.harness.sending(ctx)
+	}
+	work.acts = sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return self.childActs(ctx, child, isSent, open) })
+	if act != SessionContinueActContinue && self.available.mayAct(ctx, plan.RunId, plan.WriterSidecarId) {
+		// the agent of a fork, or of a clone, knows as little of what that device did since
+		work.acts = append(work.acts, &harnessOpenAct{id: NewId(), deviceId: plan.WriterSidecarId,
+			evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY})
+	}
 	if act == SessionContinueActContinue {
-		state, err := self.liveness(ctx, plan.AgentId, spec.RunId)
+		state, isAway, err := self.liveness(ctx, plan)
+		if isAway {
+			work.acts = append(work.acts, &harnessOpenAct{id: NewId(), deviceId: plan.WriterSidecarId,
+				evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY})
+		}
 		switch {
 		case err != nil:
 			work.liveErr = err
@@ -818,7 +905,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 	// the new run holds the path itself from its first node
 	defer adopter.releaseAdopted(work.path)
 	continuation := &HarnessContinuation{
-		effect:      work.effect,
+		effect: work.effect, acts: work.acts,
 		ParentRunId: work.tip.runId, ParentNodeId: work.tip.key, PreviousModel: plan.PreviousModel,
 	}
 	for _, node := range work.context {

@@ -301,14 +301,16 @@ ur account                                     the ur.io pages for what only ur.
 ## ur mail (§15.6, §15.15)
 
 ```text
-ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable
+ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable. Asked on
+                                    /dev/tty where another device began that and never finished
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
                                     prompt
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ur mail address add <name> [--json] [--network=<net>]
-                                    <name>@<net>.<root>, with mail turned on first where it is off
+                                    <name>@<net>.<root>, with mail turned on first where it is off; the person then
+                                    also says whether this computer receives the network's mail
 ur mail address ls [--json] [--network=<net>]
 ur mail address rm <name> [--network=<net>]
                                     removes an address, asked on /dev/tty
@@ -336,7 +338,8 @@ ur mail unblock <sender> [--network=<net>]
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
 - Until a mail indexer stands, both print §15.6's prompt: a phone alone cannot reliably receive mail, and a desktop
   `ur daemon`, a NAS or a VPS is needed.
-- A receiver whose listen waits on a person shows `ur approve <id>` for another approval-capable device.
+- A receiver whose listen waits on a person shows `ur approve <id>`, on this computer where its own unlock may approve
+  it, and on another approval-capable device elsewhere.
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
   it does not pass, such as being no prover host or mail enabled on another device alone, or the error its
   composition answered. A daemon from before the line prints none.
@@ -478,6 +481,22 @@ ur admin scopes add <label> (--member=<member_id> | --tag=<tag>) [--network=<nam
   owner, a brand-confusable one, a client name, a host the policy publishes, a member the network does not hold and a
   tag the policy declares no owners of.
 
+## ur admin mail disable (§15.15)
+
+Mail off for the whole network, where `ur mail disable` turns it off on this device alone (owner decision 1166).
+
+```text
+ur admin mail disable [--network=<name>] [--device]
+                                        POST /mail/disable, after a yes on /dev/tty and in the browser
+```
+
+- The question says what stops: mail to every address is refused, codes with it, while the addresses and the saved mail
+  stay. It names the custom domains, whose MX records only their owner can take out of their DNS.
+- The daemon refuses a caller with a harness process among its ancestors before anything is asked. The server takes the
+  command only from a person: a personal network's owner, or a Team's Owner or Admin.
+- Afterwards the daemon reads the network's status again, so this device stops receiving at once. Where that status
+  still says on, the browser approved the command for another network, and `ur` says so.
+
 ## ur admin members --after (§7.5, §7.8)
 
 ```text
@@ -488,6 +507,25 @@ ur admin members [list] [--after=<member_id>] [--device]
 - One command a page (QD-1162): the page's admin token covers no query, so `--after` rides in the command's signed body,
   and each page takes its own consent in the browser. `ur acl push` reads pages the same way while a member its policy
   names is on none read yet, at most `AclMemberPageCount` (8), and sends no email of the policy's in any of them.
+
+## ur admin team (§20.4)
+
+```text
+ur admin team [--device]                the plan, its seats and how many wait for one, or what a plan costs
+ur admin team create                    says where a team is made: signed in, by the network's Owner
+ur admin team buy [--year] [--seats=<seats>] [--device]
+                                        the price, then the payment page's link
+ur admin team seats <seats> [--device]  what the change costs, a question on /dev/tty, then the change
+```
+
+- Each server command takes its own agreement in the browser, so `seats` asks for two: one to read the price, one to
+  change the seats. `<seats>` is all that the team is to have, not how many to add.
+- `create` runs nothing. The server takes that act from a signed-in Owner alone, never from an admin token, since it is
+  made once and for good.
+- `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
+- `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
+- The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
+  changed: it says to read `ur admin team` first.
 
 ## ur support (DESIGN-COMPUTE §28.4)
 
@@ -587,3 +625,26 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
 - `--json` answers `dir`, `jj_version`, `git_version`, `settings`, `restated_count` and `untested`, with `network_id`,
   `client_id`, `sidecar_id`, `agent` and `enclave`.
 - After it, push with `jj git push -c @`.
+
+## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
+
+```text
+ur git-host                           the name on the agents' commits, SSH keys, hosts and allowed repositories
+ur git-host name <name> <email>       the name and address on the agents' commits
+ur git-host key add [--name=<name>] [--from=<file>] [--replaces=<key>]
+                                      a new key, or one of the person's from a file, for all their devices
+ur git-host key rm <key>              takes a key, by id or name, from all of them
+ur git-host add <host> [--own-connection]
+                                      shows the key the host shows, and keeps it once the person compared it
+ur git-host rm <host>
+ur git-host allow <address> [--key=<key>]
+                                      lets agents read a repository without asking. Each push still asks
+ur git-host disallow <repository>
+```
+
+- Each takes `--network=<net>`. All but the list ask on /dev/tty and are refused to an agent's program.
+- `key add` prints the public line and each host's page for it. A private key comes from its file alone and its passphrase
+  from the terminal, never as an argument.
+- `add` on a host whose key changed is refused: the person removes the host first, after asking who runs it.
+- A host whose git port only the device's own connection reaches takes `--own-connection`, which says first that the host
+  may then see this device's own internet address.

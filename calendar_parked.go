@@ -98,11 +98,11 @@ func (self *calendarParkedDelivery) publish(ctx context.Context, agent *harnessA
 	}
 	// A receipt can remain queued for longer than the prior holder's entire
 	// term. Its local clock alone cannot prove that the session is still held.
-	if agent.lease != nil && !agent.sessionHeld(ctx) {
+	if agent.lease.work(ctx) != nil {
 		return
 	}
 	agent.emitCalendarNotices(self.proposals, seq, func() bool {
-		return ctx.Err() == nil && agent.lifeCtx.Err() == nil && agent.lease.live() &&
+		return ctx.Err() == nil && agent.lifeCtx.Err() == nil && agent.lease.open() &&
 			agent.harness.clock.Now().Before(self.view.Expires) && self.source.current(agent)
 	})
 }

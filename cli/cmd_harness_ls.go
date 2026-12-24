@@ -115,7 +115,7 @@ func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	} else if request.Enclave == "" && !request.Live {
 		roster := &sidecar.HarnessRemoteParams{Network: request.Network, Operation: sidecar.HarnessDeviceRoster}
 		if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodDeviceRead, roster, false, result); err != nil {
-			return err
+			return urHarnessLinkError(err)
 		}
 	} else if err := cli.callDaemon(ctx, urHarnessListMethod, request, false, result); err != nil {
 		return err

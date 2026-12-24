@@ -87,6 +87,8 @@ type AgentListEntry struct {
 	SummaryAge int64  `json:"summary_age_seconds,omitempty"`
 	// agent or harness: who wrote the summary's words (§20.6).
 	SummarySource string `json:"summary_source,omitempty"`
+	// No summary was found so far under the many versions other writers left: the next list reads on.
+	SummaryNotRead bool `json:"summary_not_read,omitempty"`
 	// Whether every text of the agent is a writer's IC-12 trusts.
 	Trusted bool `json:"trusted"`
 	// A model's view of an untrusted writer's agent.
@@ -99,6 +101,8 @@ type AgentList struct {
 	// Agents past the stub cap, counted and not listed, and the cursor that lists them next; 0 and "" for none.
 	More   int    `json:"more,omitempty"`
 	Cursor string `json:"cursor,omitempty"`
+	// Agents left out because their cards have more versions than one read walks: the next list goes on with them.
+	NotRead int `json:"not_read,omitempty"`
 	// How many agents' texts a model's list withheld as stubs.
 	UntrustedWithheld int `json:"untrusted_withheld"`
 	// The answer holds an untrusted writer's text: the caller's run was tainted first.
@@ -169,6 +173,8 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 	if summary := read.Summary; summary != nil && summary.Summary != nil {
 		entry.Summary, entry.SummarySource = summary.Summary.Text, string(summary.Summary.Source)
 		entry.SummaryAge = agentListSeconds(now.Sub(summary.Time))
+	} else if summary != nil {
+		entry.SummaryNotRead = summary.NotRead
 	}
 	return entry
 }
@@ -202,7 +208,7 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 	}
 	now := self.clock.Now()
 	list := &AgentList{
-		Agents: []*AgentListEntry{}, More: read.More, Cursor: string(read.Cursor), Untrusted: read.Untrusted,
+		Agents: []*AgentListEntry{}, More: read.More, Cursor: string(read.Cursor), NotRead: read.NotRead, Untrusted: read.Untrusted,
 		Island: self.island(), Now: now,
 	}
 	for _, agent := range read.Agents {
@@ -216,12 +222,20 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 	return list, nil
 }
 
+// The sentence for the agents NotRead counts.
+func (self *AgentList) NotReadNote() string {
+	if self.NotRead == 1 {
+		return "1 more agent is not listed yet: its card has many versions, and the next list reads on."
+	}
+	return fmt.Sprintf("%d more agents are not listed yet: their cards have many versions, and the next list reads on.", self.NotRead)
+}
+
 // The list as a model reads it: a line per agent with its state, activity, task and status age, and its newest summary
 // below, trusted writers' text as it stands and every other writer's as its stub between untrusted-data markers, or,
 // once the run was tainted for it, its text between them, labeled with the agent; last, on an island, the island it
 // covers. fence puts text between the markers.
 func (self *AgentList) ModelText(fence func(sender string, text string) string) string {
-	if len(self.Agents) == 0 {
+	if len(self.Agents) == 0 && self.NotRead == 0 {
 		if self.Island != nil {
 			return "No agents are registered in your member's agents repo. " + self.Island.Note()
 		}
@@ -246,6 +260,9 @@ func (self *AgentList) ModelText(fence func(sender string, text string) string) 
 	}
 	if 0 < self.More {
 		builder.WriteString(fmt.Sprintf("\n%d more agents written by untrusted writers are not listed: call agent_list with cursor %s.\n", self.More, self.Cursor))
+	}
+	if 0 < self.NotRead {
+		builder.WriteString("\n" + self.NotReadNote() + "\n")
 	}
 	if 0 < self.UntrustedWithheld {
 		builder.WriteString(fmt.Sprintf("\n%d agents' text is withheld as stubs, since untrusted writers wrote it; untrusted: include returns it and taints your run.\n", self.UntrustedWithheld))

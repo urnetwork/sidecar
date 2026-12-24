@@ -610,7 +610,8 @@ func (self *ApprovalInbox) candidates(action *StoredCanonicalAction, detail *Sid
 // tainted when the run is tainted, since a decision on an untainted request spends nothing in a tainted run (TS1),
 // and asking for uses, since an approver signs the count its request names (QD-1010), so a template asked again for
 // another count, or one a version-1 request filed with none, is filed anew. Nil for none.
-func (self *ApprovalInbox) waitingFor(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, tainted bool, uses uint32, now time.Time) *approvalIndexed {
+func (self *ApprovalInbox) waitingFor(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, tainted bool, uses uint32, now time.Time,
+	accepts func(request *StoredApprovalRequest) bool) *approvalIndexed {
 	for _, candidate := range self.candidates(action, detail, runId, agentId) {
 		request := candidate.request
 		approvalId := request.ApprovalId()
@@ -619,6 +620,9 @@ func (self *ApprovalInbox) waitingFor(action *StoredCanonicalAction, detail *Sid
 			continue
 		}
 		if requestUses, named := request.Uses(); !named || requestUses != uses {
+			continue
+		}
+		if !accepts(request) {
 			continue
 		}
 		return candidate
@@ -675,6 +679,9 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 			if !approvalPersonChannel(protocol.ApprovalChannel(decision.Decision.GetChannel())) {
 				return false, fmt.Errorf("%w: completion requires a person's decision", ErrApprovalRefused)
 			}
+		}
+		if request.Request.GetEarlier() != nil && !approvalPersonChannel(protocol.ApprovalChannel(decision.Decision.GetChannel())) {
+			return false, fmt.Errorf("%w: an act that may already have been done needs a person's decision", ErrApprovalRefused)
 		}
 		if approvalChannelUnlock(decision) {
 			if err := approvalUnlockTakes(request.Action, self.args.SidecarId); err != nil {
@@ -908,6 +915,16 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 // Asks the log for one approval's decision, as Poll does.
 func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 	decision, err := self.args.Approvals.Decision(ctx, approvalId)
+	if err == nil {
+		// both arrived while this device was away: the action hasn't run, so the person's cancel holds
+		cancelled, cancelErr := self.cancelsDecision(ctx, approvalId, decision)
+		if cancelErr != nil {
+			return cancelErr
+		}
+		if cancelled {
+			err = ErrRecordApprovalCancelled
+		}
+	}
 	switch {
 	case err == nil:
 		storedSigned, err := proto.Marshal(decision.Signed)
@@ -941,6 +958,31 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 		return nil
 	}
 	return err
+}
+
+// Whether the log holds a cancel of approvalId that takes back decision, which this device hasn't taken up yet.
+func (self *ApprovalInbox) cancelsDecision(ctx context.Context, approvalId Id, decision *StoredApprovalDecision) (bool, error) {
+	storedSigned, err := self.args.Approvals.Cancel(ctx, approvalId)
+	switch {
+	case errors.Is(err, ErrRecordApprovalPending), errors.Is(err, ErrRecordApprovalUndeliverable),
+		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(storedSigned, signed); err != nil {
+		return false, nil
+	}
+	states, err := self.args.states()
+	if err != nil {
+		return false, err
+	}
+	if err := CheckApprovalCancel(signed, decision, states); err != nil {
+		self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
+		return false, nil
+	}
+	return true, nil
 }
 
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach
@@ -1014,7 +1056,11 @@ func (self *ApprovalRouter) FindOrFile(ctx context.Context, action *SidecarActio
 
 // FindOrFile, with the action parsed and the run's taint read.
 func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool) (*StoredApprovalRequest, error) {
-	return self.fileVersion(ctx, action, stored, tainted, approvalRequestVersion2)
+	version := approvalRequestVersion2
+	if action.earlier != nil {
+		version = approvalRequestVersion4
+	}
+	return self.fileVersion(ctx, action, stored, tainted, version)
 }
 
 // Version 3 always gets a new id. Nothing else can join a person's in-memory action.
@@ -1031,8 +1077,12 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	}
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
-	if version == approvalRequestVersion2 {
-		if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now()); waiting != nil {
+	if version != approvalRequestVersion3 {
+		waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now(),
+			func(request *StoredApprovalRequest) bool {
+				return approvalAnswersEarlier(action, request, self.args.SidecarId)
+			})
+		if waiting != nil {
 			if _, exact := action.Effect.(approvalToolLaunch); exact {
 				// The original sealed launch already has an invocation. Its
 				// continuation uses that id directly, never this filing path.
@@ -1111,6 +1161,9 @@ func (self *ApprovalRouter) newRequest(action *SidecarAction, stored *StoredCano
 		NotAfterMillis:     notAfterMillis,
 		Version:            version,
 		Uses:               uses,
+	}
+	if version == approvalRequestVersion4 {
+		request.Earlier = action.earlier.proto(self.args.SidecarId)
 	}
 	if action.RunId != nil {
 		request.RunId = action.RunId.Bytes()

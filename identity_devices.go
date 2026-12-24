@@ -14,6 +14,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"time"
@@ -53,6 +54,26 @@ type SidecarRevokeAuthority interface {
 	RegisteredKeys(sidecarId Id) []*bridge.KeyRow
 	// api's time for entry n, from the retained entries; false for one not retained.
 	EntryTime(n uint64) (time.Time, bool)
+}
+
+// Why the log says a device was revoked, "" while it stands.
+func memberDeviceRevokeReason(row *bridge.SidecarRow) string {
+	if row.GetRevokedAt() == 0 {
+		return ""
+	}
+	switch row.GetRevokeReason() {
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST:
+		return DeviceRevokeLost
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
+		return "removed"
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE:
+		return DeviceRevokeCompromise
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:
+		return "unpaired"
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:
+		return "reaped"
+	}
+	return ""
 }
 
 // The state the log gives a device's row, before any group view speaks.
@@ -132,15 +153,18 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 	device := func(admission *AclSidecar) MemberDevice {
 		sidecarId, _ := IdFromBytes(admission.Row.GetSidecarId())
 		memberDevice := MemberDevice{
-			SidecarId:  sidecarId,
-			Name:       names[sidecarId],
-			This:       sidecarId == identity.SidecarId,
-			ReadOnly:   sidecarIsPageWorker(admission.Row.GetCapabilities()),
-			Ephemeral:  admission.Ephemeral,
-			CanApprove: revokes != nil && revokes.ApprovalCapable(sidecarId),
-			State:      memberDeviceState(admission, revokes != nil && revokes.Suspended(sidecarId)),
+			SidecarId:    sidecarId,
+			Name:         names[sidecarId],
+			This:         sidecarId == identity.SidecarId,
+			ReadOnly:     sidecarIsPageWorker(admission.Row.GetCapabilities()),
+			Ephemeral:    admission.Ephemeral,
+			CanApprove:   revokes != nil && revokes.ApprovalCapable(sidecarId),
+			State:        memberDeviceState(admission, revokes != nil && revokes.Suspended(sidecarId)),
+			RevokeReason: memberDeviceRevokeReason(admission.Row),
 		}
-		if revokes != nil {
+		if admittedMillis := admission.Row.GetAdmittedTimeMs(); 0 < admittedMillis {
+			memberDevice.AdmittedAt = time.UnixMilli(admittedMillis)
+		} else if revokes != nil {
 			if admittedAt, ok := revokes.EntryTime(admission.Row.GetAdmittedAt()); ok {
 				memberDevice.AdmittedAt = admittedAt
 			}
@@ -237,4 +261,15 @@ func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// SidecarAuthorityEntries over the client's retained entries and the state's replay ring.
+func (self *ConfigAuthority) EntryCarries(n uint64, statementId []byte) bool {
+	if len(statementId) != sha256.Size {
+		return false
+	}
+	self.client.followLock.Lock()
+	defer self.client.followLock.Unlock()
+	log := self.client.configLog.Load()
+	return log != nil && log.entryCarries(n, [sha256.Size]byte(statementId))
 }

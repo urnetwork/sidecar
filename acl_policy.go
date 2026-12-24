@@ -198,7 +198,7 @@ type AclRequest struct {
 	Approver []AclSelector
 	// How many of them must: 1 unless the rule says. Never 0.
 	Approvers uint32
-	// The longest a grant under this rule lasts: 30 days unless the rule says.
+	// The longest a grant under this rule lasts: 30 days unless the rule says. AclMaxExpiryNone where it says "none".
 	MaxExpiry time.Duration
 	// As the rule wrote it, nil if it did not, since a harness decision in a tainted run counts only
 	// where the rule itself names harness (owner decision 142). AclPolicy.EvidenceDefault fills in for
@@ -990,7 +990,7 @@ func (self *aclPolicyReader) readRequest() (AclRequest, error) {
 			}
 		case "maxExpiry":
 			return func() (err error) {
-				request.MaxExpiry, err = aclPolicyRead(self, parseAclDuration)
+				request.MaxExpiry, err = aclPolicyRead(self, parseAclMaxExpiry)
 				return err
 			}
 		case "evidence":
@@ -1298,6 +1298,14 @@ func parseAclDuration(text string) (time.Duration, error) {
 		return 0, aclPolicyRefusal("not a duration")
 	}
 	return time.Duration(count) * unit, nil
+}
+
+// maxExpiry's: a duration, or none, under which a grant may be asked with no end (AclGrantNoEnd).
+func parseAclMaxExpiry(text string) (time.Duration, error) {
+	if text == "none" {
+		return AclMaxExpiryNone, nil
+	}
+	return parseAclDuration(text)
 }
 
 // One test check: <resource>#<action>, then :<ports> for a subject or ip resource. A check names one

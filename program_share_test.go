@@ -98,16 +98,7 @@ type testShareWorld struct {
 func newTestShareWorld(t *testing.T) *testShareWorld {
 	t.Helper()
 	records := newTestRecordWorld(t)
-	world := &testShareWorld{
-		t: t, records: records, device: records.device(true), gate: &testShareGate{approvalId: sidecar.NewId()},
-		removed: map[string]int{}, host: "programs-xzc4wjqf",
-		serving: &sidecar.ProgramCommunityServing{Readers: []*sidecar.ProgramCommunityReader{}, Warning: sidecar.ProgramCommunityServingNone},
-		policy:  protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE,
-		created: time.Date(2026, time.December, 2, 0, 0, 0, 0, time.UTC),
-		body:    sidecar.DefaultRecordBodySettings(),
-	}
-	world.record = world.device.open()
-	world.store = testOpenProgramStore(t, world.record)
+	world := newTestShareDevice(t, records, records.device(true))
 	program := testVaultProgram()
 	program.Agents = append(program.Agents, sidecar.ProgramAgent{Spec: sidecar.HarnessAgentSpec{
 		Name: "helper", Model: "example-model", Profile: sidecar.HarnessProfileLocal, Instructions: "Help with the example.\n",
@@ -120,6 +111,22 @@ func newTestShareWorld(t *testing.T) *testShareWorld {
 	if err := world.record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
 		t.Fatal(err)
 	}
+	return world
+}
+
+// The shares of device, one of records' member's, with no program yet.
+func newTestShareDevice(t *testing.T, records *testRecordWorld, device *testRecordDevice) *testShareWorld {
+	t.Helper()
+	world := &testShareWorld{
+		t: t, records: records, device: device, gate: &testShareGate{approvalId: sidecar.NewId()},
+		removed: map[string]int{}, host: "programs-xzc4wjqf",
+		serving: &sidecar.ProgramCommunityServing{Readers: []*sidecar.ProgramCommunityReader{}, Warning: sidecar.ProgramCommunityServingNone},
+		policy:  protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE,
+		created: time.Date(2026, time.December, 2, 0, 0, 0, 0, time.UTC),
+		body:    sidecar.DefaultRecordBodySettings(),
+	}
+	world.record = world.device.open()
+	world.store = testOpenProgramStore(t, world.record)
 	world.open()
 	return world
 }

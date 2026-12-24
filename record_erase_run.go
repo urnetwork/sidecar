@@ -78,7 +78,7 @@ func (self *RecordEraser) RunEntries(ctx context.Context, logId Id, runId Id, sc
 	if log == nil {
 		return entryIds, nil
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) || entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog {
 			continue
 		}
@@ -106,7 +106,7 @@ func (self *RecordEraser) WithSessionBlobs(ctx context.Context, logId Id, entryI
 	}
 	nodes := map[Id]bool{}
 	for _, entryId := range entryIds {
-		if entry, ok := reader.Entry(logId, entryId); ok && entry.Kind() == RecordKindSessionEntry {
+		if entry, ok := reader.shownEntry(logId, entryId); ok && entry.Kind() == RecordKindSessionEntry {
 			nodes[entryId] = true
 		}
 	}
@@ -121,7 +121,7 @@ func (self *RecordEraser) WithSessionBlobs(ctx context.Context, logId Id, entryI
 		if !nodes[entryId] {
 			continue
 		}
-		entry, ok := reader.Entry(logId, entryId)
+		entry, ok := reader.shownEntry(logId, entryId)
 		if !ok || entry.Body == nil {
 			continue
 		}
@@ -150,7 +150,7 @@ func (self *RecordEraser) SessionImpact(ctx context.Context, logId Id, entryIds 
 	runIds := []Id{}
 	for _, entryId := range entryIds {
 		erasing[entryId] = true
-		entry, ok := reader.Entry(logId, entryId)
+		entry, ok := reader.shownEntry(logId, entryId)
 		if !ok {
 			continue
 		}
@@ -165,7 +165,7 @@ func (self *RecordEraser) SessionImpact(ctx context.Context, logId Id, entryIds 
 	impact := &RecordEraseSessionImpact{}
 	sessions := self.record.SessionReader()
 	for _, runId := range runIds {
-		view, err := sessions.Open(ctx, logId, runId)
+		view, err := sessions.openShown(ctx, logId, runId, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -209,8 +209,7 @@ func (self *RecordEraser) SessionImpact(ctx context.Context, logId Id, entryIds 
 		}
 	}
 	// the runs that continue a run the erasure takes from, by their stage-2 context entries
-	contexts, _ := reader.EntriesOfKinds(logId, 0, RecordKindContext)
-	for _, entry := range contexts {
+	for _, entry := range reader.shownEntriesOfKinds(logId, RecordKindContext) {
 		body := &protocol.ContextBody{}
 		if entry.Body == nil || proto.Unmarshal(entry.Body, body) != nil || len(body.GetContinuesRunId()) != len(Id{}) {
 			continue

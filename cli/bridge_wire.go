@@ -469,6 +469,12 @@ type urBridgeNetwork struct {
 	destination urTunDestination
 	// §17.7.1's discovery beside the bridge, nil where none runs (bridge_discovery_wire.go)
 	discovery *urBridgeDiscovery
+	// whether the network's Sidecar still follows the config through the follower the bridge was built over, which it
+	// does not once it has closed, or has joined another store: such a bridge is ended and another built. Nil reads
+	// that it does
+	current func() bool
+	// takes the bridge off the daemon's, set as it is added
+	forget func()
 }
 
 // What builds a network's bridge over the daemon's config follower for it.
@@ -639,7 +645,7 @@ func (self *urBridgeDaemon) addNetwork(network *urBridgeNetwork) (func(), error)
 	// each change of the bridge's, a block among them, has the shared blocks judged again
 	removeChange := network.bridge.AddChangeCallback(self.wantSharedBlocks)
 	self.wantSharedBlocks()
-	return func() {
+	forget := func() {
 		forgotten := func() bool {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -653,10 +659,44 @@ func (self *urBridgeDaemon) addNetwork(network *urBridgeNetwork) (func(), error)
 		if forgotten {
 			self.wantSharedBlocks()
 		}
-	}, nil
+	}
+	network.forget = forget
+	return forget, nil
 }
 
-// The network's bridge: the one held, else one built now. Under operationLock.
+// Ends a network's bridge, and the tun first where that carries it. Under operationLock.
+func (self *urBridgeDaemon) endNetworkWithLock(network *urBridgeNetwork) {
+	tun := func() *urTun {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.tun
+	}()
+	if tun != nil && tun.networkId == network.networkId {
+		tun.close()
+	}
+	network.forget()
+	if network.close != nil {
+		network.close()
+	}
+}
+
+// Ends the bridge of a network whose Sidecar has closed, a logout's, so it serves nothing on for a device that left,
+// and the next device of the same network here has a bridge, and so an approval gate, of its own. One that is still
+// current stays.
+func (self *urBridgeDaemon) endStale(networkId sidecar.Id) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	network := func() *urBridgeNetwork {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.networks[networkId]
+	}()
+	if network != nil && network.current != nil && !network.current() {
+		self.endNetworkWithLock(network)
+	}
+}
+
+// The network's bridge: the one held where it is current, else one built now. Under operationLock.
 func (self *urBridgeDaemon) networkWithLock(networkId sidecar.Id, running *sidecar.Sidecar) (*urBridgeNetwork, error) {
 	network, closed := func() (*urBridgeNetwork, bool) {
 		self.stateLock.Lock()
@@ -667,7 +707,10 @@ func (self *urBridgeDaemon) networkWithLock(networkId sidecar.Id, running *sidec
 		return nil, errUrTunClosed
 	}
 	if network != nil {
-		return network, nil
+		if network.current == nil || network.current() {
+			return network, nil
+		}
+		self.endNetworkWithLock(network)
 	}
 	if self.build == nil || running == nil {
 		return nil, errUrBridgeUnwired
@@ -856,8 +899,10 @@ func (self *urBridgeDaemon) close() {
 
 // Builds the network's bridge once running's follower stands (QD-1478): each followed network's bridge is composed, so
 // its host serves its routes and exits and its egress links to the compute block's exits, whether or not ur tun ever
-// asks. Waits on a goroutine close joins; a follower that never stands, or a daemon that closes first, builds nothing,
-// and a build that fails is logged and left to the next command that asks for the bridge (ur tun, ur tun ip).
+// asks. The network's approval gate is installed with it, so without a bridge every action that needs one is refused:
+// a build that fails is logged and tried again, FollowRetryInterval after, each wait twice the one before up to
+// FollowRetryMaxInterval. Waits on a goroutine close joins; a follower that never stands or closes, or a daemon that
+// closes first, builds nothing.
 func (self *urBridgeDaemon) follow(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower) {
 	if running == nil || follower == nil || self.build == nil {
 		return
@@ -876,17 +921,32 @@ func (self *urBridgeDaemon) follow(running *sidecar.Sidecar, follower *sidecar.S
 	}
 	go func() {
 		defer self.followers.Done()
-		client, err := follower.WaitStanding(self.ctx)
-		if err != nil {
-			return
-		}
-		networkId := client.NetworkId()
-		_, err = self.bridgeNetwork(networkId, running)
-		if err != nil && !errors.Is(err, errUrTunClosed) {
-			self.log.Warningf("[bridge]%s no bridge was built as the network's follower stood: %s", networkId, err)
-		}
-		if self.onFollowBuilt != nil {
-			self.onFollowBuilt(networkId, err)
+		wait := self.settings.FollowRetryInterval
+		said := ""
+		for {
+			client, err := follower.WaitStanding(self.ctx)
+			if err != nil {
+				return
+			}
+			networkId := client.NetworkId()
+			_, err = self.bridgeNetwork(networkId, running)
+			closed := errors.Is(err, errUrTunClosed)
+			if err != nil && !closed && err.Error() != said {
+				said = err.Error()
+				self.log.Warningf("[bridge]%s no bridge was built as the network's follower stood: %s", networkId, err)
+			}
+			if self.onFollowBuilt != nil {
+				self.onFollowBuilt(networkId, err)
+			}
+			if err == nil || closed {
+				return
+			}
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-self.clock.After(wait):
+			}
+			wait = min(2*wait, self.settings.FollowRetryMaxInterval)
 		}
 	}()
 }
