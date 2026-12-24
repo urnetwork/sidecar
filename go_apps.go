@@ -140,6 +140,9 @@ type GoApp struct {
 	Name   string `json:"name"`
 	RepoId Id     `json:"repo_id"`
 	Folder string `json:"folder"`
+	// the folder as the file editor opens it, "ur://" with the network, the repo and the folder; "" where that can't be
+	// told now. A file of the source is this, "/" and the file's path.
+	Address string `json:"address,omitempty"`
 	// nil while nothing was built
 	File *GoAppFile `json:"file,omitempty"`
 	// this device's first
@@ -494,6 +497,7 @@ func (self *GoApps) List(ctx context.Context) ([]*GoApp, error) {
 		}
 		return strings.Compare(a.Key, b.Key)
 	})
+	self.addAddresses(apps...)
 	return apps, nil
 }
 
@@ -580,6 +584,9 @@ func (self *GoApps) shownFile(file *GoAppFile) *GoAppFile {
 }
 
 func (self *GoApps) deviceName(ctx context.Context, deviceId Id) string {
+	if thisId, thisName, err := self.parts.thisDevice(); err == nil && thisId == deviceId {
+		return thisName
+	}
 	places, err := self.parts.places(ctx)
 	if err != nil {
 		return ""
@@ -592,13 +599,55 @@ func (self *GoApps) deviceName(ctx context.Context, deviceId Id) string {
 	return ""
 }
 
-// The key of the Go app that address is or lies in: its folder, or a file or a folder in it. ErrGoAppUnknown where no
-// folder above it has a go.mod.
+// The remote of each of the network's general repos that has one now, which its files' addresses begin with.
+func (self *GoApps) repoRemotes() map[Id]string {
+	network := self.network().design()
+	kinds := map[Id]protocol.RepoKind{}
+	for _, repoId := range network.RepoIds() {
+		if kind := network.RepoKind(repoId); kind == protocol.RepoKind_REPO_KIND_GENERAL {
+			kinds[repoId] = kind
+		}
+	}
+	remotes := map[Id]string{}
+	for repoId, remote := range network.EvsRepoRemotes(kinds) {
+		if remote.Url != "" && kinds[repoId] == protocol.RepoKind_REPO_KIND_GENERAL {
+			remotes[repoId] = remote.Url
+		}
+	}
+	return remotes
+}
+
+// Gives each Go app its folder's address.
+func (self *GoApps) addAddresses(apps ...*GoApp) {
+	remotes := self.repoRemotes()
+	for _, app := range apps {
+		if remote := remotes[app.RepoId]; remote != "" {
+			app.Address = strings.TrimSuffix(remote+"/"+app.Folder, "/")
+		}
+	}
+}
+
+// The repo and the path of a file editor's address, or of a Go app's key.
+func (self *GoApps) parseAddress(address string) (Id, string, error) {
+	if !strings.HasPrefix(address, gitRemoteScheme) {
+		return parseGoAppKey(address)
+	}
+	for repoId, remote := range self.repoRemotes() {
+		if rest, ok := strings.CutPrefix(address, remote); ok && (rest == "" || rest[0] == '/') {
+			// a path of the editor's own that names another branch has "@" here, and no Go app is built from one
+			return parseGoAppKey(repoId.String() + ":" + strings.Trim(rest, "/"))
+		}
+	}
+	return Id{}, "", ErrGoAppUnknown
+}
+
+// The key of the Go app that address is or lies in: its folder, or a file or a folder in it, named as a key is or as the
+// file editor names it. ErrGoAppUnknown where no folder above it has a go.mod.
 func (self *GoApps) Resolve(ctx context.Context, address string) (string, error) {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return "", err
 	}
-	repoId, folder, err := parseGoAppKey(address)
+	repoId, folder, err := self.parseAddress(address)
 	if err != nil {
 		return "", err
 	}
@@ -644,6 +693,7 @@ func (self *GoApps) Page(ctx context.Context, key string) (*GoAppPage, error) {
 	if err != nil {
 		return nil, err
 	}
+	self.addAddresses(app)
 	host, network := self.theHost(), self.network()
 	page := &GoAppPage{App: app, Source: source.list(), Build: self.buildOf(key), DayBudgetNanoUsd: record.DayBudgetNanoUsd,
 		DataHere: host.EndsWithApp && self.parts.storageHere(), CanMoveData: host.CanMoveData, InPage: host.InPage}
@@ -655,7 +705,7 @@ func (self *GoApps) Page(ctx context.Context, key string) (*GoAppPage, error) {
 		if err != nil {
 			return nil, err
 		}
-		page.Permissions = grants.standing(self.parts.clock.Now())
+		page.Permissions = self.shownPermissions(ctx, grants)
 	}
 	if log, err := self.logOf(key); err == nil {
 		count := 0
@@ -674,6 +724,23 @@ func (self *GoAppGrants) standing(now time.Time) []*GoAppPermission {
 	return slices.DeleteFunc(slices.Clone(self.Permissions), func(permission *GoAppPermission) bool {
 		return permission.ExpiresMillis != 0 && permission.ExpiresMillis <= now.UnixMilli()
 	})
+}
+
+// The permissions that hold now, each with its device's name.
+func (self *GoApps) shownPermissions(ctx context.Context, grants *GoAppGrants) []*GoAppPermission {
+	shown := []*GoAppPermission{}
+	idNames := map[Id]string{}
+	for _, permission := range grants.standing(self.parts.clock.Now()) {
+		named := *permission
+		if deviceId := permission.DeviceId; deviceId != nil {
+			if _, ok := idNames[*deviceId]; !ok {
+				idNames[*deviceId] = self.deviceName(ctx, *deviceId)
+			}
+			named.DeviceName = idNames[*deviceId]
+		}
+		shown = append(shown, &named)
+	}
+	return shown
 }
 
 // The lines of a Go app's log on one device, nil for this one: at most limit of those that hold search, before the
@@ -695,6 +762,26 @@ func (self *GoApps) Log(ctx context.Context, key string, deviceId *Id, search st
 	}
 	lines, more := log.page(search, beforeSeq, limit)
 	return lines, more, nil
+}
+
+// The log of a Go app's last run here, for an agent. Another run's holds what that one read, so it taints the agent's
+// first; the agent's own Go app is under the same taint already.
+func (self *GoApps) LogForAgent(ctx context.Context, key string, agent *GoAppAgentRun, search string, beforeSeq uint64, limit int) ([]*GoAppLogLine, bool, error) {
+	if err := goAppPersonCalls(ctx); err != nil {
+		return nil, false, err
+	}
+	if agent == nil || agent.Run == nil {
+		return nil, false, ErrGoAppUnavailable
+	}
+	self.stateLock.Lock()
+	last := self.keyRuns[key]
+	self.stateLock.Unlock()
+	if last == nil || last.run.agent == nil || last.run.harness.Id() != agent.Run.Id() {
+		if err := agent.Run.Taint(ctx, RunTaintUntrustedData); err != nil {
+			return nil, false, err
+		}
+	}
+	return self.Log(ctx, key, nil, search, beforeSeq, limit)
 }
 
 func (self *GoApps) logOf(key string) (*goAppLog, error) {

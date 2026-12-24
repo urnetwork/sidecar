@@ -1,13 +1,16 @@
 //go:build !ios_extension && !sidecar_http
 
 // What a Go app said (DESIGN-UI T73): its standard output and error, line by line, on the device it ran on, the newest
-// within a limit. The words are the program's own and so untrusted. A line of the app's says so itself, never the
-// program: GoAppLogLine.App. The log of the last run stays in the network's local store until the next one replaces it.
+// within a limit, a fixed size counted for each line beside its text. The words are the program's own and so untrusted.
+// A line of the app's says so itself, never the program: GoAppLogLine.App. The log of the last run stays in the network's
+// local store until the next one replaces it.
 
 package sidecar
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -15,6 +18,12 @@ import (
 
 // The longest line, past which it is cut into more.
 const goAppLogLineByteCount = 16 * 1024
+
+// What each line counts beside its text, so that empty lines end too.
+const goAppLogLineHeadByteCount = 64
+
+// How far back the reason of a failed run is looked for: a trace of all goroutines comes after it.
+const goAppLogTraceLineCount = 10000
 
 type GoAppLogLine struct {
 	// rises by one with each line of a log
@@ -61,7 +70,7 @@ func newGoAppLog(localStore SidecarStore, clock Clock, appKey string, maxByteCou
 	if data, err := readGoAppLocalFile(store, self.name); err == nil && data != nil && json.Unmarshal(data, kept) == nil {
 		self.lines, self.acts, self.actCount = kept.Lines, kept.Acts, kept.ActCount
 		for _, line := range self.lines {
-			self.byteCount += len(line.Text)
+			self.byteCount += goAppLogLineHeadByteCount + len(line.Text)
 			self.lastSeq = max(self.lastSeq, line.Seq)
 		}
 	}
@@ -75,14 +84,18 @@ func (self *goAppLog) write(content []byte, droppedByteCount int64) {
 		defer self.stateLock.Unlock()
 		self.partial = append(self.partial, content...)
 		for {
-			end := strings.IndexByte(string(self.partial), '\n')
-			if end < 0 {
-				if len(self.partial) < goAppLogLineByteCount {
-					break
-				}
+			end := bytes.IndexByte(self.partial, '\n')
+			if end < 0 && len(self.partial) <= goAppLogLineByteCount {
+				break
+			}
+			if end < 0 || goAppLogLineByteCount < end {
+				// cut before a letter, or anywhere in bytes that aren't text
 				end = goAppLogLineByteCount
-				for 0 < end && !utf8.RuneStart(self.partial[end-1]) {
-					end -= 1
+				for back := range utf8.UTFMax {
+					if utf8.RuneStart(self.partial[end-back]) {
+						end -= back
+						break
+					}
 				}
 				self.addWithLock(string(self.partial[:end]), false)
 				self.partial = self.partial[end:]
@@ -102,10 +115,10 @@ func (self *goAppLog) addWithLock(text string, app bool) {
 	self.lastSeq += 1
 	text = strings.ToValidUTF8(text, "�")
 	self.lines = append(self.lines, &GoAppLogLine{Seq: self.lastSeq, AtMillis: self.clock.Now().UnixMilli(), Text: text, App: app})
-	self.byteCount += len(text)
+	self.byteCount += goAppLogLineHeadByteCount + len(text)
 	dropCount := 0
 	for self.maxByteCount < self.byteCount {
-		self.byteCount -= len(self.lines[dropCount].Text)
+		self.byteCount -= goAppLogLineHeadByteCount + len(self.lines[dropCount].Text)
 		dropCount += 1
 	}
 	self.lines = self.lines[dropCount:]
@@ -143,19 +156,27 @@ func (self *goAppLog) lastActs() ([]*GoAppAct, int) {
 	return acts, self.actCount
 }
 
-// The last line that the program said, for a run that failed.
-func (self *goAppLog) lastLine() string {
+// What the program said last of why it failed: the line by which Go's own runtime ends it, "panic: " or "fatal error: ",
+// without the trace after it, or else its last line. panicked says that it is the first.
+func (self *goAppLog) lastWords() (words string, panicked bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if 0 < len(self.partial) {
-		return strings.ToValidUTF8(string(self.partial), "�")
-	}
-	for i := len(self.lines) - 1; 0 <= i; i -= 1 {
-		if !self.lines[i].App && strings.TrimSpace(self.lines[i].Text) != "" {
-			return self.lines[i].Text
+	last := strings.ToValidUTF8(string(self.partial), "�")
+	texts := []string{last}
+	for i := len(self.lines) - 1; 0 <= i && len(texts) < goAppLogTraceLineCount; i -= 1 {
+		if !self.lines[i].App {
+			texts = append(texts, self.lines[i].Text)
 		}
 	}
-	return ""
+	for _, text := range texts {
+		if strings.HasPrefix(text, "panic: ") || strings.HasPrefix(text, "fatal error: ") {
+			return text, true
+		}
+		if strings.TrimSpace(last) == "" {
+			last = text
+		}
+	}
+	return last, false
 }
 
 // The lines before beforeSeq, 0 for the newest, that hold search, at most limit of them, the oldest first, and whether
@@ -164,18 +185,20 @@ func (self *goAppLog) page(search string, beforeSeq uint64, limit int) ([]*GoApp
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	search = strings.ToLower(search)
-	found := []*GoAppLogLine{}
+	found, more := []*GoAppLogLine{}, false
 	for i := len(self.lines) - 1; 0 <= i; i -= 1 {
 		line := self.lines[i]
 		if beforeSeq != 0 && beforeSeq <= line.Seq || !strings.Contains(strings.ToLower(line.Text), search) {
 			continue
 		}
 		if len(found) == limit {
-			return found, true
+			more = true
+			break
 		}
-		found = append([]*GoAppLogLine{line}, found...)
+		found = append(found, line)
 	}
-	return found, false
+	slices.Reverse(found)
+	return found, more
 }
 
 // Keeps the log for when no run is there. The last line may have had no end.

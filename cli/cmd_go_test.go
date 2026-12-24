@@ -4,7 +4,6 @@ package main
 // session leads to a stand-in proxy: goapp's own tests hold the build itself.
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/x509"
@@ -16,7 +15,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +24,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goapp"
+	"github.com/urnetwork/sidecar/goappbuilder"
 )
 
 const testUrGoManifest = `{"formatVersion":1,"goVersion":"go1.27.5","id":"test","packages":[
@@ -56,8 +55,8 @@ func setTestUrGoToolchain(t *testing.T, runner goapp.ToolRunner) {
 	cacheFolder := t.TempDir()
 	opened, cached := openUrGoToolchain, urGoCacheFolder
 	t.Cleanup(func() { openUrGoToolchain, urGoCacheFolder = opened, cached })
-	openUrGoToolchain = func() (*urGoToolchain, error) {
-		return &urGoToolchain{toolchain: toolchain, manifest: []byte(testUrGoManifest), runner: runner, close: func() error { return nil }}, nil
+	openUrGoToolchain = func() (*goappbuilder.DesktopToolchain, error) {
+		return &goappbuilder.DesktopToolchain{Toolchain: toolchain, Manifest: []byte(testUrGoManifest), Runner: runner}, nil
 	}
 	urGoCacheFolder = func() (string, error) { return cacheFolder, nil }
 }
@@ -197,43 +196,10 @@ func TestUrGoHandsTheRestToTheHost(t *testing.T) {
 	}
 }
 
+// The compiler is looked for beside ur itself, and a ur without it says where one comes from.
 func TestUrGoToolchainIsBesideUr(t *testing.T) {
-	folder := t.TempDir()
-	if _, err := readUrGoToolchain(folder); !errors.Is(err, errUrGoNoToolchain) {
-		t.Errorf("an empty folder: %v", err)
-	}
-	toolName := urGoToolName
-	if runtime.GOOS == "windows" {
-		toolName += ".exe"
-	}
-	if err := os.WriteFile(filepath.Join(folder, toolName), nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readUrGoToolchain(folder); !errors.Is(err, errUrGoNoToolchain) {
-		t.Errorf("a tool without its library: %v", err)
-	}
-	library := bytes.Buffer{}
-	writer := zip.NewWriter(&library)
-	entry, err := writer.Create(urGoManifestName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry.Write([]byte(testUrGoManifest))
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, urGoLibraryName), library.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	toolchain, err := readUrGoToolchain(folder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if toolchain.toolchain.Manifest.Id != "test" {
-		t.Errorf("manifest %+v", toolchain.toolchain.Manifest)
-	}
-	if err := toolchain.close(); err != nil {
-		t.Error(err)
+	if _, err := openUrGoToolchain(); !errors.Is(err, errUrGoNoToolchain) {
+		t.Errorf("beside the test program: %v", err)
 	}
 }
 
@@ -374,58 +340,21 @@ func TestUrGoBuildSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
-// The daemon keeps what its builds made by network, and nothing before it is in one.
-func TestUrGoDaemonKeepsBuildsByNetwork(t *testing.T) {
-	stateDirectory, networkId := t.TempDir(), (*sidecar.Id)(nil)
-	kept := &urGoNetworkFiles{networkId: func() *sidecar.Id { return networkId }, directory: stateDirectory, settings: defaultUrGoSettings()}
-	key := strings.Repeat("ab", 32)
-	kept.PutCompiled(key, []byte("before"))
-	if _, ok := kept.GetCompiled(key); ok {
-		t.Error("a package was kept without a network")
-	}
-	first, second := sidecar.Id{1}, sidecar.Id{2}
-	networkId = &first
-	kept.PutCompiled(key, []byte("first"))
-	if err := kept.WriteModuleFile(t.Context(), "text.example/@v/v1.0.0.mod", []byte("module text.example\n")); err != nil {
-		t.Fatal(err)
-	}
-	networkId = &second
-	if _, ok := kept.GetCompiled(key); ok {
-		t.Error("another network's package was given")
-	}
-	if _, err := kept.ReadModuleFile(t.Context(), "text.example/@v/v1.0.0.mod"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("another network's module: %v", err)
-	}
-	networkId = &first
-	if archive, ok := kept.GetCompiled(key); !ok || string(archive) != "first" {
-		t.Errorf("kept %q, %t", archive, ok)
-	}
-	if entries, err := os.ReadDir(stateDirectory); err != nil || len(entries) != 1 || entries[0].Name() != first.String() {
-		t.Errorf("the folder holds %v, %v", entries, err)
-	}
-}
-
 func TestUrGoDaemonBuildsWithTheCompilerBesideUr(t *testing.T) {
 	opened := openUrGoToolchain
 	t.Cleanup(func() { openUrGoToolchain = opened })
-	openUrGoToolchain = func() (*urGoToolchain, error) { return nil, errUrGoNoToolchain }
+	openUrGoToolchain = func() (*goappbuilder.DesktopToolchain, error) { return nil, errUrGoNoToolchain }
 	if builder, err := newUrGoAppBuilder(t.Context(), &sidecar.Sidecar{}, t.TempDir()); builder != nil || err != nil {
 		t.Errorf("without the compiler: %v, %v", builder, err)
 	}
 	setTestUrGoToolchain(t, &testUrGoRunner{})
-	kept := &urGoNetworkFiles{networkId: func() *sidecar.Id { return nil }, settings: defaultUrGoSettings()}
-	builder := newUrGoAppBuilderOf(t.Context(), mustOpenTestUrGoToolchain(t), kept, nil)
+	// a Sidecar that is in no network yet
+	builder, err := newUrGoAppBuilder(t.Context(), &sidecar.Sidecar{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	built, err := builder.BuildGoApp(t.Context(), &sidecar.GoAppBuildRun{Source: fstest.MapFS{"main.go": {Data: []byte(testUrGoMain)}}})
 	if err != nil || string(built.File) != testUrGoFile {
 		t.Errorf("built %+v, %v", built, err)
 	}
-}
-
-func mustOpenTestUrGoToolchain(t *testing.T) *urGoToolchain {
-	t.Helper()
-	toolchain, err := openUrGoToolchain()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return toolchain
 }

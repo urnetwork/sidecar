@@ -1,5 +1,5 @@
 // The prebuilt standard library of Go apps (DESIGN-COMPUTE.md §58.3, Q-WASM-8): one archive for each package, for
-// wasip1/wasm, from the pinned release with the changes in library/ laid over its runtime. The release's own go command
+// wasip1/wasm, from the pinned release with the changes in library/ made to its runtime. The release's own go command
 // builds it, since the library has assembly and the copied tools have no assembler. An app opens only the archives a
 // build needs.
 
@@ -15,6 +15,7 @@ import (
 	"go/token"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,14 +42,13 @@ type manifestGodebug struct {
 	Old     string `json:"old"`
 }
 
-// Lays the changed files over the release's source for the go command, which reads each from its place in directory.
-// Returns the overlay file and the changed files by their path in the source.
-func writeLibraryOverlay(goRoot string, changes fs.FS, directory string) (string, map[string][]byte, error) {
+// The library's files that the changes touch, by their path in the source, changed.
+func changedLibraryFiles(goRoot string, changes fs.FS) (map[string][]byte, error) {
 	source := os.DirFS(filepath.Join(goRoot, "src"))
 	files := map[string][]byte{}
 	entries, err := fs.ReadDir(source, "runtime")
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -56,37 +56,71 @@ func writeLibraryOverlay(goRoot string, changes fs.FS, directory string) (string
 		}
 		filePath := "runtime/" + entry.Name()
 		if files[filePath], err = fs.ReadFile(source, filePath); err != nil {
-			return "", nil, err
+			return nil, err
 		}
 	}
 	changedPaths, err := applyChanges(files, changes)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	changedFiles := map[string][]byte{}
-	replacements := map[string]string{}
 	for _, filePath := range changedPaths {
 		changedFiles[filePath] = files[filePath]
-		replacements[filepath.Join(goRoot, "src", filepath.FromSlash(filePath))] = filepath.Join(directory, filepath.FromSlash(filePath))
 	}
-	if err := writeTree(directory, changedFiles); err != nil {
-		return "", nil, err
-	}
-	overlay, err := json.Marshal(map[string]any{"Replace": replacements})
-	if err != nil {
-		return "", nil, err
-	}
-	overlayPath := filepath.Join(directory, "overlay.json")
-	return overlayPath, changedFiles, os.WriteFile(overlayPath, overlay, 0o644)
+	return changedFiles, nil
 }
 
-// Builds the packages that the pattern names, in the module of moduleDirectory (empty for none), and copies their
-// archives to lib/ in the output directory.
-func buildLibrary(goRoot string, overlayPath string, moduleDirectory string, pattern string, outputDirectory string) ([]manifestPackage, error) {
+// Makes directory a GOROOT whose library has the changed files: a copy of the release's source without its tests and
+// commands, beside links to the release's own tools. The go command's -overlay would do without the copy, but it refuses
+// files in the module cache, which is where a release that Go downloaded for itself lies.
+func writeLibraryRoot(goRoot string, changedFiles map[string][]byte, directory string) error {
+	entries, err := os.ReadDir(goRoot)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "src" {
+			continue
+		}
+		if err := os.Symlink(filepath.Join(goRoot, entry.Name()), filepath.Join(directory, entry.Name())); err != nil {
+			return err
+		}
+	}
+	source := os.DirFS(filepath.Join(goRoot, "src"))
+	files := map[string][]byte{}
+	err = fs.WalkDir(source, ".", func(filePath string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if filePath == "cmd" || entry.Name() == "testdata" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() || strings.HasSuffix(filePath, "_test.go") {
+			return nil
+		}
+		files[filePath], err = fs.ReadFile(source, filePath)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	maps.Copy(files, changedFiles)
+	return writeTree(filepath.Join(directory, "src"), files)
+}
+
+// Builds the packages that the pattern names, in the module of moduleDirectory (empty for none), with the library of
+// libraryRoot, and copies their archives to lib/ in the output directory.
+func buildLibrary(libraryRoot string, moduleDirectory string, pattern string, outputDirectory string) ([]manifestPackage, error) {
 	// DWARF would be two fifths of the archives, and the linker is told to leave it out of a Go app. A panic's file and
 	// line don't come from it
-	command := goCommand(goRoot, moduleDirectory, "wasip1", "wasm", "list", "-export", "-trimpath", "-buildvcs=false",
-		"-gcflags=all=-dwarf=false", "-overlay", overlayPath, "-json=ImportPath,Export,Imports,ImportMap", pattern)
+	command := goCommand(libraryRoot, moduleDirectory, "wasip1", "wasm", "list", "-export", "-trimpath", "-buildvcs=false",
+		"-gcflags=all=-dwarf=false", "-json=ImportPath,Export,Imports,ImportMap", pattern)
 	listed, err := command.Output()
 	if err != nil {
 		return nil, commandError(command, err)
@@ -138,7 +172,7 @@ const bridgeImportPath = "github.com/urnetwork/" + "sidecar/ur"
 
 // Adds the bridge's package to the library, from its folder in the release's source. It imports the standard library
 // alone, so it is built as a module of its own, and the root's requirements stay out of it.
-func buildBridge(goRoot string, overlayPath string, bridgeDirectory string, workDirectory string, outputDirectory string, library []manifestPackage) (manifestPackage, error) {
+func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory string, outputDirectory string, library []manifestPackage) (manifestPackage, error) {
 	files := map[string][]byte{"go.mod": []byte("module " + bridgeImportPath + "\n\ngo " + strings.TrimPrefix(goVersion, "go") + "\n")}
 	entries, err := os.ReadDir(bridgeDirectory)
 	if err != nil {
@@ -156,7 +190,7 @@ func buildBridge(goRoot string, overlayPath string, bridgeDirectory string, work
 	if err := writeTree(moduleDirectory, files); err != nil {
 		return manifestPackage{}, err
 	}
-	packages, err := buildLibrary(goRoot, overlayPath, moduleDirectory, ".", outputDirectory)
+	packages, err := buildLibrary(libraryRoot, moduleDirectory, ".", outputDirectory)
 	if err != nil {
 		return manifestPackage{}, err
 	}

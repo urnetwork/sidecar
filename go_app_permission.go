@@ -57,8 +57,10 @@ type GoAppPermission struct {
 	// the thing as a person reads it, untrusted where the program chose it
 	Name   string `json:"name"`
 	Access string `json:"access"`
-	// a publish: the one device it is for, who may open it and until when
+	// a publish: the one device it is for, who may open it and until when. The device's name is filled in where it is
+	// shown, "" where it isn't known, and never kept.
 	DeviceId      *Id    `json:"device_id,omitempty"`
+	DeviceName    string `json:"device_name,omitempty"`
 	Audience      string `json:"audience,omitempty"`
 	ExpiresMillis int64  `json:"expires_millis,omitempty"`
 	// the grant that this device's publish runs under, which withdrawing it ends

@@ -92,11 +92,8 @@ func (self *goAppRun) evsPlace(args *goAppEvsArgs, write bool, isList bool) (*go
 			base = ""
 		}
 		rest := strings.TrimPrefix(strings.TrimPrefix(place.path, base), "/")
-		first, _, inFolder := strings.Cut(rest, "/")
-		asked = base
-		if inFolder || isList || !strings.Contains(rest, "/") {
-			asked = strings.Trim(base+"/"+first, "/")
-		}
+		first, _, _ := strings.Cut(rest, "/")
+		asked = strings.Trim(base+"/"+first, "/")
 	} else {
 		if strings.HasPrefix(args.Path, "/") {
 			return nil, newGoAppError(GoAppCodeInvalid, "a path in a folder starts in it, without a slash", nil)
