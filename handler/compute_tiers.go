@@ -196,7 +196,7 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 		Plans:     public.Plans, PriceList: prices,
 		NetworkPlan: computeNetworkPlanOf(caller), MayBuy: caller.MayBuy(),
 		Paygo:       ComputePaygoBodyOf(ledger, paygo),
-		OwnerSignIn: caller.Credential == ComputeApiCredentialSidecar && (caller.Community || caller.LocalLog),
+		OwnerSignIn: caller.OwnerSignsIn(),
 	}
 	level := model.ComputeTierLevel(0)
 	if row != nil && row.State != model.ComputeTierStateEnded {

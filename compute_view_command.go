@@ -11,6 +11,10 @@
 //	daemon   holds the answer to the checks of one it fetched itself, and names its ids; the terms need no daemon to
 //	         name them, so `ur` checks and prints them itself
 //
+// An app holds its person's sign-in beside the Sidecar, never in it (I-6): it sends the same view itself, whose query
+// ParseComputeViewCommand reads from the command, and hands the answer to its own core with
+// ContextWithComputeViewAnswer, or to the daemon it is attached to as `ur` does.
+//
 // The command holds no secret and changes nothing.
 
 package sidecar
@@ -164,6 +168,16 @@ func withComputeViewAnswer(ctx context.Context, route string, body []byte, perso
 		return nil, errComputeViewAnswer
 	}
 	return context.WithValue(ctx, computeViewAnswerKey{}, &computeViewAnswer{route: route, body: body}), nil
+}
+
+// ctx with body as what api answered the person's own sign-in for the view at path, one of ComputeViewCommandPaths,
+// which the ComputeClient's next read of that view names and checks as one it fetched, sending nothing. Only the app
+// whose person is signed in calls it: nothing an agent reaches does.
+func ContextWithComputeViewAnswer(ctx context.Context, path string, body []byte) (context.Context, error) {
+	if _, ok := computeViewCommandKeys[path]; !ok || len(body) == 0 {
+		return nil, ErrComputeViewCommand
+	}
+	return withComputeViewAnswer(ctx, http.MethodGet+" "+path, body, true)
 }
 
 // Sends request, or takes the answer ctx holds for its route.
