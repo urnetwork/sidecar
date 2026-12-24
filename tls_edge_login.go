@@ -147,7 +147,7 @@ func newTlsEdgeLogin(front *TlsFront, issuerUrl string, client *http.Client) *tl
 	return &tlsEdgeLogin{
 		front:         front,
 		issuerUrl:     strings.TrimSuffix(issuerUrl, "/"),
-		client:        client,
+		client:        HttpClientWithoutRedirects(client),
 		pendingStates: map[string]time.Time{},
 		jwksKeys:      map[string]*TokenPairPublicKey{},
 	}

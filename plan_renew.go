@@ -444,11 +444,7 @@ func (self *PlanRenewer) present(ctx context.Context, attempt *ConnectionRefresh
 
 // A plan's client as the token request leaves by it: never following a redirect, so a token goes to no other host.
 func planHttpDoer(client *http.Client) connectHttpDoer {
-	held := *client
-	held.CheckRedirect = func(request *http.Request, via []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	return &held
+	return HttpClientWithoutRedirects(client)
 }
 
 // The attempt's answer: its tokens written in one write while the record names the attempt, else dropped as late.

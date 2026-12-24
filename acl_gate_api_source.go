@@ -126,7 +126,7 @@ func NewAclGateApiSource(baseUrl string, client *http.Client, credential func() 
 	}
 	return &AclGateApiSource{
 		baseUrl:    strings.TrimSuffix(baseUrl, "/"),
-		client:     client,
+		client:     HttpClientWithoutRedirects(client),
 		credential: credential,
 		settings:   settings,
 	}, nil
