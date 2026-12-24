@@ -359,6 +359,19 @@ func TestUnlockTakesNothingThatLasts(t *testing.T) {
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), func(request *protocol.ApprovalRequest) { request.Version, request.Uses = 2, 3 }, true)
 }
 
+// What may already have been done once is refused before anything is shown, since the prompt doesn't say it: whoever
+// approves it decides on a device that shows it, or with a presence key.
+func TestUnlockTakesNothingThatMayBeDoneAlready(t *testing.T) {
+	action := testBuildableActions()["dns_set"]
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, action), nil, false)
+	world := newTestUnlockWorld(t)
+	world.checkUnlock(buildTestAction(t, action), func(request *protocol.ApprovalRequest) {
+		request.Version, request.Uses = approvalRequestVersion4, 1
+		request.Earlier = &protocol.ApprovalEarlierAct{SidecarId: world.hostId.Bytes(), BeganMillis: 1,
+			Evidence: uint32(protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT)}
+	}, true)
+}
+
 // Puts action as this computer's own request and fails unless an unlock is refused for it, or taken.
 func (self *testUnlockWorld) checkUnlock(action *StoredCanonicalAction, edit func(request *protocol.ApprovalRequest), refused bool) *ApprovalUnlockAsk {
 	self.t.Helper()
