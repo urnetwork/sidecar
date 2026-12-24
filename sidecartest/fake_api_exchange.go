@@ -139,6 +139,8 @@ type fakeApiExchangeState struct {
 	clientKeys map[sidecar.Id]ed25519.PublicKey
 	// each spent jti, until it may be forgotten
 	spentJtiExpireTimes map[fakeApiJtiKey]time.Time
+	// exchanges refused for their proof
+	refusedProofCount int
 	// sidecar.yml's reseed (§19.10)
 	reseed      bool
 	scopeSource FakeApiScopeSource
@@ -216,9 +218,16 @@ type fakeApiExchangeResult struct {
 	Scope           string `json:"scope,omitempty"`
 }
 
+// How many exchanges were refused for the ClientKey's proof itself, its time among it.
+func (self *FakeApi) ExchangeRefusedProofCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.exchange.refusedProofCount
+}
+
 // The route, on the api's mux.
 func (self *FakeApi) addExchangeRoutes() {
-	self.mux.HandleFunc("POST /oauth/token", self.handleToken)
+	self.mux.HandleFunc("POST /oauth/token", self.counted("POST /oauth/token", self.handleToken))
 }
 
 // The service audience a resource names (RFC 8707): exactly https://<audience>.<ServiceDomain> for a service
@@ -346,6 +355,11 @@ func (self *FakeApi) exchangeToken(ctx context.Context, args *fakeApiExchangeArg
 		replayId: client.clientId,
 	})
 	if err != nil {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.exchange.refusedProofCount += 1
+		}()
 		return nil, fmt.Errorf("%w: %w", errFakeApiInvalidDpopProof, err)
 	}
 
