@@ -59,7 +59,6 @@ func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember
 	engineSettings := enginenet.DefaultEnginesSettings()
 	engineSettings.EvsInstanceFormat = format
 	engineSettings.FollowBeforeExchange = true
-	engineSettings.FollowBeforeLifecycle = true
 	engines := enginenet.NewEngines(t, world.net, engineSettings)
 	quotedNetworkIds := make([]string, 0, networkCount)
 	for _, network := range world.networks {

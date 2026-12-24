@@ -608,25 +608,26 @@ func (self *EvsRepo) Shred(ctx context.Context) error {
 	return self.client.pins.Forget(self.repoId)
 }
 
-// One lifecycle route, which answers 200 with no body. STATEMENT_MISSING and GROUP_NOT_READY go again after
-// ReadRetryWait, ReadRetryCount times, since the projection reaches evs within §8.9's 5 s and KF1's group within its
-// own run; a 429 or 503 that refuses nothing goes again after its retry_after_ms.
+// One lifecycle route, which answers 200 with no body. STATEMENT_MISSING and GROUP_NOT_READY go again ReadRetryWait apart
+// until ExchangeScopeWaitTimeout is waited out, since the projection reaches evs within §8.9's 5 s and KF1's group within
+// its own run; a 429 or 503 that refuses nothing goes again after its retry_after_ms.
 func (self *EvsRepo) callLifecycle(ctx context.Context, call *evsCall) error {
 	call.retry = true
-	var err error
-	for attempt := 0; attempt <= self.client.settings.ReadRetryCount; attempt += 1 {
-		err = self.client.http.callMessage(ctx, call, nil)
-		if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) &&
+	left := self.client.settings.ExchangeScopeWaitTimeout
+	for {
+		err := self.client.http.callMessage(ctx, call, nil)
+		if left <= 0 || !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) &&
 			!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY) {
 			return err
 		}
+		wait := min(self.client.settings.ReadRetryWait, left)
+		left -= wait
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-self.client.clock.After(self.client.settings.ReadRetryWait):
+		case <-self.client.clock.After(wait):
 		}
 	}
-	return err
 }
 
 // The directory of per-sidecar inventory slots.
