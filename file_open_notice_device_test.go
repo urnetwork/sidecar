@@ -113,3 +113,54 @@ func TestFileDeviceSavesOf(t *testing.T) {
 		t.Errorf("the vault's saves are %+v", saves)
 	}
 }
+
+// A save waits once for a store that is away, however many of the agent's reads it concerns: at two refs a path is two
+// reads. Past the limit older saves give way to newer ones of the same file and device.
+func TestFileDeviceSavesWaitOnce(t *testing.T) {
+	laptop, phone, repoId := NewId(), NewId(), NewId()
+	read := func(path string) *protocol.FileLink {
+		return &protocol.FileLink{Kind: 2, Who: 2, Where: 1, RepoId: repoId.Bytes(), RefId: NewId().Bytes(), FileId: NewId().Bytes(), Path: path, Version: 13}
+	}
+	save := func(path string, writer Id, second int64) *fileDeviceSave {
+		return &fileDeviceSave{repoId: repoId, path: path, writer: writer, at: time.Unix(second, 0)}
+	}
+	reads := []*protocol.FileLink{read("a.md"), read("a.md"), read("b.md"), read("c.md")}
+	var tellErr error
+	told := 0
+	tell := func(read *protocol.FileLink, of []*fileDeviceSave) error {
+		told += len(of)
+		if read.Path == "b.md" {
+			return nil
+		}
+		return tellErr
+	}
+
+	tellErr = &EvsHolderOfflineError{}
+	first := save("a.md", laptop, 100)
+	waiting := []*fileDeviceSave{first, save("b.md", laptop, 100), save("unread.md", laptop, 100)}
+	for request := range 5 {
+		waiting = fileDeviceSavesTold(reads, waiting, 8, tell)
+		if len(waiting) != 1 || waiting[0] != first {
+			t.Fatalf("after request %d %d saves wait", request+1, len(waiting))
+		}
+	}
+
+	// the oldest saves go, and never the last word of a device on a file
+	only, other := save("c.md", laptop, 1), save("a.md", phone, 2)
+	waiting = []*fileDeviceSave{save("a.md", laptop, 104), save("a.md", laptop, 103), only, other, first, save("a.md", laptop, 101), save("a.md", laptop, 102)}
+	kept := fileDeviceSavesTold(reads, waiting, 4, tell)
+	if len(kept) != 4 || kept[0] != only || kept[1] != other || kept[2] != waiting[1] || kept[3] != waiting[0] {
+		t.Errorf("past the limit %d saves wait: %+v", len(kept), kept)
+	}
+	if kept = fileDeviceSavesTold(reads, waiting, 1, tell); len(kept) != 3 || kept[0] != only || kept[1] != other || kept[2] != waiting[0] {
+		t.Errorf("each device's last save of a file does not wait: %+v", kept)
+	}
+
+	// a store that answers, or refuses, leaves none waiting
+	for _, tellErr = range []error{nil, errors.New("refused")} {
+		told = 0
+		if left := fileDeviceSavesTold(reads, []*fileDeviceSave{first}, 8, tell); len(left) != 0 || told != 2 {
+			t.Errorf("with %v %d saves wait, %d told", tellErr, len(left), told)
+		}
+	}
+}

@@ -255,6 +255,7 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 	if err != nil {
 		return nil, err
 	}
+	call.keepForAttempt(process)
 	go capture.own(process, self.clock)
 	if room == nil {
 		finish := call.prefetchBuild(ctx, self.container, argv)
