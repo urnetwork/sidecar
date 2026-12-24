@@ -132,8 +132,24 @@ func (self *GoAppModulesError) Unwrap() error {
 type GoAppBuilder interface {
 	// *GoAppSourceError and *GoAppModulesError say what the person can change.
 	BuildGoApp(ctx context.Context, run *GoAppBuildRun) (*GoAppBuilt, error)
-	// The Go version it builds with, and how many bytes the first build has to bring before it starts, 0 for none.
+	// The Go version it builds with, and how many bytes the first build has to bring before it starts: 0 for none, below
+	// zero while that isn't known.
 	GoAppToolchain() (goVersion string, toolsByteCount int64)
+}
+
+// Why a builder can't build on this device.
+const (
+	// the browser, or the phone's web view, is too old for the compiler, and for a Go app
+	GoAppCannotBuildEngine = "engine_old"
+	// this app or site came without the compiler
+	GoAppCannotBuildTools = "no_tools"
+)
+
+// A GoAppBuilder that finds out only on the device whether it can build there.
+type GoAppBuilderLimit interface {
+	// Why it can't, empty while it can or before it knows. Known before anything of the compiler is downloaded. A change
+	// is told as GoAppToolchain's is (GoApps.BuilderChanged).
+	GoAppCannotBuild() string
 }
 
 // A folder's files in memory, by path, as fs.FS.
