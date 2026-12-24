@@ -5,7 +5,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -477,14 +476,13 @@ func TestAttachedWaitingTaskKeptPastAStaleRead(t *testing.T) {
 		if d.next(t, false) != nil || !d.card(t).Acknowledged {
 			t.Fatal("the run does not wait in the session's queue")
 		}
-		// what a turn reads before it takes a waiting run
-		cards(math.MaxInt)
-		if d.next(t, false) != nil || reads == 0 {
-			t.Fatalf("a busy session's turn read %d cards", reads)
-		}
-		cards(reads)
-		if task, err := d.host.Next(t.Context(), d.relay, "session", "hook", true); task != nil || !errors.Is(err, errAttachedStale) || len(d.session.tasks) != 1 {
-			t.Fatalf("a store that went away left %d runs, %+v, %v", len(d.session.tasks), task, err)
+		held := d.session.tasks[d.sent.Message.Thread]
+		// the store goes away one read later each time, until it is the last read before the start that fails
+		for limit := 0; held.staleAt.IsZero(); limit++ {
+			cards(limit)
+			if task, err := d.host.Next(t.Context(), d.relay, "session", "hook", true); task != nil || err == nil || len(d.session.tasks) != 1 {
+				t.Fatalf("a store that went away after %d reads left %d runs, %+v, %v", limit, len(d.session.tasks), task, err)
+			}
 		}
 		if !stays {
 			d.local.agents.args.Repo = repo
@@ -495,7 +493,6 @@ func TestAttachedWaitingTaskKeptPastAStaleRead(t *testing.T) {
 		}
 		clock.Advance(d.local.agents.settings.Attached.WatchTimeout)
 		cards(0)
-		held := d.session.tasks[d.sent.Message.Thread]
 		if task, err := d.host.begin(t.Context(), d.local, d.session, held); task != nil || !errors.Is(err, errAttachedStale) || len(d.session.tasks) != 0 {
 			t.Fatalf("a thread that stays unverified left %d runs, %+v, %v", len(d.session.tasks), task, err)
 		}
