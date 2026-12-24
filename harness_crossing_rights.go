@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -85,6 +86,31 @@ func harnessYesChanged(card []harnessYesFact, now []harnessYesFact) []string {
 		if !slices.ContainsFunc(card, func(was harnessYesFact) bool { return was.What == is.What }) {
 			changed = append(changed, is.What)
 		}
+	}
+	return changed
+}
+
+// facts as an approval's row keeps them (SidecarRestingEffect).
+func harnessYesRests(facts []harnessYesFact) []byte {
+	rests, _ := json.Marshal(facts)
+	return rests
+}
+
+// The facts of the card that rests is of. One that kept none, or none that reads, was made for nothing known, and then
+// every fact differs.
+func harnessYesRestsOf(rests []byte) []harnessYesFact {
+	facts := []harnessYesFact{}
+	if json.Unmarshal(rests, &facts) != nil || facts == nil {
+		return []harnessYesFact{}
+	}
+	return facts
+}
+
+// What changed, where outcome is a yes that no longer held and sent nothing, else nil.
+func harnessYesChangedOf(outcome *SidecarOutcome) *harnessYesChangedError {
+	var changed *harnessYesChangedError
+	if outcome == nil || !errors.As(outcome.Err, &changed) {
+		return nil
 	}
 	return changed
 }
