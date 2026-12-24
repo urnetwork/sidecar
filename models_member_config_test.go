@@ -192,6 +192,12 @@ func (self *testMemberConfigAuthority) ConfigWriter(sidecarId Id, memberId Id) b
 	return found && owner == memberId && self.consented[sidecarId] && !self.enclaves[sidecarId]
 }
 
+// A device of the member that isn't consented is one they removed.
+func (self *testMemberConfigAuthority) ConfigWriterRemoved(sidecarId Id, memberId Id) bool {
+	owner, found := self.members[sidecarId]
+	return found && owner == memberId && !self.consented[sidecarId] && !self.enclaves[sidecarId]
+}
+
 func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 	return self.approvalCapable[sidecarId] && !self.enclaves[sidecarId]
 }

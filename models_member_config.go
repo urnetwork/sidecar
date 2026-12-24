@@ -128,6 +128,12 @@ type memberHarnessConfigAdmissions interface {
 	ConfigWritersSince(memberId Id) uint64
 }
 
+// An authority that knows which of the member's own devices the person removed.
+type memberHarnessConfigRemovals interface {
+	// Whether the sidecar was one of the member's untagged devices, no enclave, and is revoked.
+	ConfigWriterRemoved(sidecarId Id, memberId Id) bool
+}
+
 // The store's judgments at one verified state: its rows, its acl and its record logs.
 type memberHarnessConfigStateAuthority struct {
 	state *ConfigState
@@ -173,6 +179,16 @@ func (self *memberHarnessConfigStateAuthority) ConfigWriter(sidecarId Id, member
 		return false
 	}
 	return self.acl.ConsentedFor(sidecarId, memberId)
+}
+
+// See memberHarnessConfigRemovals.
+func (self *memberHarnessConfigStateAuthority) ConfigWriterRemoved(sidecarId Id, memberId Id) bool {
+	row := self.state.SidecarRow(sidecarId)
+	if row == nil || row.GetRevokedAt() == 0 || configRowEnclave(row) {
+		return false
+	}
+	rowMemberId, untagged := configRowMember(row)
+	return untagged && rowMemberId == memberId
 }
 
 // The earliest admission among the member's devices that count today, one admitted a second time included: only a
@@ -281,9 +297,18 @@ type MemberHarnessConfigRead struct {
 	base uint64
 	// whether a version by this device would be taken now
 	writer func(Id) bool
+	// whether a device was the member's own until the person removed it, and whether such a one wrote a version passed
+	// over; nil and false where nobody knows
+	writerRemoved     func(Id) bool
+	passedOverRemoved bool
 	// the file's bytes and its object, nil for the defaults
 	data   []byte
 	object *harnessJsonObject
+}
+
+// Whether a version that doesn't count lies over the one taken.
+func (self *MemberHarnessConfigRead) isPassedOver() bool {
+	return len(self.PassedOver) != 0 || self.Version != 0 && self.base != self.Version
 }
 
 // The file's bytes as read, nil for the defaults.
@@ -358,6 +383,12 @@ type memberHarnessConfigPlace struct {
 // Whether the store takes what this device writes.
 func (self *memberHarnessConfigPlace) writer(sidecarId Id) bool {
 	return self.authority.ConfigWriter(sidecarId, self.memberId)
+}
+
+// Whether the person removed the device, false where the authority can't tell.
+func (self *memberHarnessConfigPlace) writerRemoved(sidecarId Id) bool {
+	removals, ok := self.authority.(memberHarnessConfigRemovals)
+	return ok && removals.ConfigWriterRemoved(sidecarId, self.memberId)
 }
 
 // The place, or the defaults' read where there is none to read.
@@ -465,7 +496,7 @@ func (self *MemberHarnessConfig) keepHeld(place *memberHarnessConfigPlace, path 
 
 // The file as it stood below a version, for what a person asks to see again: 0 reads it as it is now.
 func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
-	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId, writer: place.writer}
+	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId, writer: place.writer, writerRemoved: place.writerRemoved}
 	key := vaultFileKey{vaultId: place.vaultId, path: path, below: below}
 	walk, err := self.walks.read(ctx, place.vault, key, newVaultFileJudge(place.authority, place.memberId), &EvsReadArgs{}, self.settings.ConfigReadVersionMaxCount)
 	if errors.Is(err, ErrEvsPathAbsent) {
@@ -476,6 +507,7 @@ func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *membe
 	}
 	read.base, read.PassedOver = walk.newest.Version, walk.passedOver
 	for _, version := range walk.writers {
+		read.passedOverRemoved = read.passedOverRemoved || place.writerRemoved(version.SignerSidecarId)
 		self.alarm(place.vaultId, version)
 	}
 	version := walk.taken
@@ -648,6 +680,10 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 				})
 			}
 		}
+		if path == MemberHarnessConfigPath && read.data != nil && read.isPassedOver() {
+			// what lies over it may have taken the person's tuned settings back, so they don't ride along with another change
+			edits = append([]*MemberHarnessConfigEdit{{Path: []string{harnessTunedKey}}}, edits...)
+		}
 		for _, edit := range edits {
 			if data, err = applyHarnessConfigEdit(data, edit); err != nil {
 				return nil, err
@@ -670,6 +706,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 			WriterSidecarId: place.sidecarId,
 			OlderBelow:      read.OlderBelow,
 			writer:          place.writer,
+			writerRemoved:   place.writerRemoved,
 			data:            data,
 			object:          object,
 		}

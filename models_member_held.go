@@ -64,6 +64,8 @@ type memberHarnessConfigCopy struct {
 	Source          MemberHarnessConfigSource `json:"source"`
 	Reason          string                    `json:"reason,omitempty"`
 	Data            []byte                    `json:"data,omitempty"`
+	// see MemberHarnessConfigRead.passedOverRemoved
+	OverRemoved bool `json:"over_removed,omitempty"`
 }
 
 func (self *memberHarnessConfigCopy) sameFile(other *memberHarnessConfigCopy) bool {
@@ -79,6 +81,7 @@ func (self *memberHarnessConfigHeld) keep(place *memberHarnessConfigPlace, read 
 	file := &memberHarnessConfigCopy{
 		Format: memberHarnessConfigCopyFormat, MemberId: place.memberId, VaultId: place.vaultId, StoreId: storeId, Newest: read.base,
 		Version: read.Version, WriterSidecarId: read.WriterSidecarId, Source: read.Source, Reason: read.Reason, Data: read.data,
+		OverRemoved: read.passedOverRemoved,
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -148,7 +151,7 @@ func (self *memberHarnessConfigHeld) load(ctx context.Context, place *memberHarn
 		return nil, false
 	}
 	read := &MemberHarnessConfigRead{Source: file.Source, VaultId: file.VaultId, Version: file.Version, WriterSidecarId: file.WriterSidecarId,
-		OnDevice: true, base: file.Newest}
+		OnDevice: true, base: file.Newest, writer: place.writer, writerRemoved: place.writerRemoved, passedOverRemoved: file.OverRemoved}
 	switch file.Source {
 	case MemberHarnessConfigSourceMissing:
 	case MemberHarnessConfigSourceUnreadable:
