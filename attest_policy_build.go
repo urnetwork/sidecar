@@ -93,6 +93,8 @@ var (
 	errComputePolicyBuildCloudEndorsement = errors.New("cloud endorsement signing is disabled")
 	// Releases predating §43.14's policy line reject the entire document.
 	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
+	// The same for DESIGN-THIRD-PASS §56.2's line.
+	errComputePolicyBuildProviderKeys = errors.New("provider_keys signing is disabled")
 	// An optional line this release has no reader for: only its reader's entry says that it takes nothing away.
 	errComputePolicyBuildOptional = errors.New("an optional line has no reader")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
@@ -142,6 +144,8 @@ type ComputePolicyBuildSettings struct {
 	// Off for staging and production until every supported release reads
 	// featured_delistings. An empty line still requires the new reader.
 	FeaturedDelistingsSignable bool
+	// Off until every supported release reads provider_keys, as for featured_delistings.
+	ProviderKeysSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
@@ -157,6 +161,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		CacheSignable:              false,
 		CloudEndorsementSignable:   false,
 		FeaturedDelistingsSignable: false,
+		ProviderKeysSignable:       false,
 	}
 }
 
@@ -207,6 +212,7 @@ type ComputePolicyChangeSet struct {
 	Plans              json.RawMessage `json:"plans,omitempty"`
 	Support            json.RawMessage `json:"support,omitempty"`
 	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
+	ProviderKeys       json.RawMessage `json:"provider_keys,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
 	// Custody registries, each put whole by its provider.
@@ -294,6 +300,7 @@ type ComputePolicyRemovals struct {
 	Plans              bool `json:"plans,omitempty"`
 	Support            bool `json:"support,omitempty"`
 	FeaturedDelistings bool `json:"featured_delistings,omitempty"`
+	ProviderKeys       bool `json:"provider_keys,omitempty"`
 	// Optional lines by name.
 	Optional []string `json:"optional,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
@@ -616,6 +623,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "plans", raw: changes.Plans, field: &policy.Plans},
 		{name: "support", raw: changes.Support, field: &policy.Support},
 		{name: "featured_delistings", raw: changes.FeaturedDelistings, field: &policy.FeaturedDelistings},
+		{name: "provider_keys", raw: changes.ProviderKeys, field: &policy.ProviderKeys},
 	} {
 		if len(line.raw) == 0 {
 			continue
@@ -707,6 +715,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "plans", remove: removals.Plans, field: &policy.Plans},
 		{name: "support", remove: removals.Support, field: &policy.Support},
 		{name: "featured_delistings", remove: removals.FeaturedDelistings, field: &policy.FeaturedDelistings},
+		{name: "provider_keys", remove: removals.ProviderKeys, field: &policy.ProviderKeys},
 	} {
 		if !line.remove {
 			continue
@@ -1116,6 +1125,7 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 		{name: "plans", put: 0 < len(changes.Plans), remove: removals.Plans},
 		{name: "support", put: 0 < len(changes.Support), remove: removals.Support},
 		{name: "featured_delistings", put: 0 < len(changes.FeaturedDelistings), remove: removals.FeaturedDelistings},
+		{name: "provider_keys", put: 0 < len(changes.ProviderKeys), remove: removals.ProviderKeys},
 	} {
 		if line.put && line.remove {
 			checks = append(checks, computePolicyBuildError(errComputePolicyBuildChange, "the %s line is both put and removed", line.name))
@@ -1607,6 +1617,9 @@ func ComputePolicyReleaseCopyNames(staging bool) (document string, signature str
 func (self *ComputePolicyBuilder) checkFeaturedReaders(policy *ComputePolicy) error {
 	if policy.FeaturedDelistings != nil && !self.settings.FeaturedDelistingsSignable {
 		return computePolicyBuildError(errComputePolicyBuildFeaturedDelistings, "every supported release must read featured_delistings before signing")
+	}
+	if policy.ProviderKeys != nil && !self.settings.ProviderKeysSignable {
+		return computePolicyBuildError(errComputePolicyBuildProviderKeys, "every supported release must read provider_keys before signing")
 	}
 	return nil
 }

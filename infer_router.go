@@ -174,6 +174,11 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 	if plans, ok := remotePaths.paths[InferCatalogKindPlan].(*planPath); ok {
 		plans.checker, _ = args.Checker.(*inferSourceChecker)
 	}
+	if keys, ok := remotePaths.paths[InferCatalogKindKey].(*providerKeyPath); ok {
+		if checker, ok := args.Checker.(*inferSourceChecker); ok {
+			keys.checker, checker.keyPath = checker, keys
+		}
+	}
 	manifest, manifestErr := args.Manifest, args.ManifestErr
 	if manifest == nil && manifestErr == nil {
 		manifest, manifestErr = InferReleaseManifest(args.Settings)
@@ -286,6 +291,14 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 	if provider == PlanIdGoogle {
 		return self.local(ctx)
 	}
+	keys, _ := self.remotePaths.paths[InferCatalogKindKey].(*providerKeyPath)
+	if ProviderKeySlug(provider) {
+		// the broker is never told that a model of a person's own key is asked for
+		if keys == nil {
+			return self.local(ctx)
+		}
+		return keys.join(ctx, self.local(ctx), provider)
+	}
 	if model != "" && !planLoginIdKnown(provider) {
 		return self.brokerCatalog(ctx)
 	}
@@ -293,11 +306,13 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 	if model == "" {
 		base = self.brokerCatalog(ctx)
 	}
-	plans, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath)
-	if plans == nil {
-		return base
+	if plans, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath); plans != nil {
+		base = plans.join(ctx, base, provider)
 	}
-	return plans.join(ctx, base, provider)
+	if model == "" && keys != nil {
+		base = keys.join(ctx, base, "")
+	}
+	return base
 }
 
 // catalog, its entries shared, saying why it offers no remote entry.
@@ -319,6 +334,9 @@ func (self *inferRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
 func (self *inferRouter) catalogForModel(ctx context.Context, model string) (*InferCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if model != "" {
+		ctx = context.WithValue(ctx, inferCheckNamedKey{}, true)
 	}
 	return self.checker.limit(ctx, self.baseForModel(ctx, model)), nil
 }
@@ -493,6 +511,9 @@ func inferModelSelectionMatches(expected *InferCatalogResolution, resolved *Infe
 	if got.Kind == InferCatalogKindPlan {
 		return want.plan != nil && got.plan != nil && *want.plan == *got.plan
 	}
+	if got.Kind == InferCatalogKindKey {
+		return want.key != nil && got.key != nil && *want.key == *got.key
+	}
 	if got.Kind == InferCatalogKindLocal {
 		// Admission binds the release file set. The host chooses its accelerator and file within that set.
 		if want.Local == nil || !slices.Equal(want.Local.Accelerators, got.Local.Accelerators) {
@@ -538,7 +559,7 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 			return nil, refused(newInferError(InferErrorModelRefused, "no local engine runs on this host"))
 		}
 		return engine.Generate, nil
-	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan:
+	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan, InferCatalogKindKey:
 		path, inferError := self.remotePaths.path(call.Entry.Kind)
 		if inferError != nil {
 			return nil, refused(inferError)
