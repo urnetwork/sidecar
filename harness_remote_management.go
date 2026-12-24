@@ -330,7 +330,11 @@ func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRem
 		return nil, ErrHarnessRpcRefused
 	}
 	if err := host.link.refusal(ctx, host.link.codec.Mode()); err != nil {
-		if !host.link.down() && ctx.Err() == nil && host.core != nil && host.core.log != nil {
+		if host.link.down() {
+			// it may have ended since the act found it up, and carried nothing of it
+			return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
+		}
+		if ctx.Err() == nil && host.core != nil && host.core.log != nil {
 			host.core.log.Infof("[harness]the link to %s may not be used: %v", host.name, err)
 		}
 		return nil, ErrHarnessRpcRefused

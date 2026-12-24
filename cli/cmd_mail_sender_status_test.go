@@ -84,3 +84,18 @@ func TestUrMailStatusTellsOfTheIndexerEnclave(t *testing.T) {
 		t.Errorf("the lines %q", lines)
 	}
 }
+
+// ur mail status names each mail app on another computer whose TLS falls short, on a line of its own.
+func TestUrMailStatusNamesTheMailAppsWhoseTlsFallsShort(t *testing.T) {
+	reply := sidecar.NewDaemonMailStatus(&sidecar.MailClientStatus{Enabled: true})
+	reply.MailApps = []*sidecar.MailAppConnection{
+		{Service: "imap", Address: "192.0.2.22", Problem: sidecar.MailAppProblemClassical, LastMillis: 1798104000000},
+		{Service: "submission", Address: "192.0.2.23", Problem: sidecar.MailAppProblemOldTls, LastMillis: 1798104000000},
+	}
+	lines := formatUrMailStatus(reply)
+	for _, app := range reply.MailApps {
+		if !slices.Contains(lines, "mail app:   "+app.Text()) {
+			t.Errorf("no line names %s: %q", app.Address, lines)
+		}
+	}
+}

@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // The base a network's tag:mail indexers wait for once its mail is turned on. Their kind default compiles into rules
 // over the mail repos a base folds (aclCompiler.compileKindRules), so a config head that named tag:mail before the
 // network had any mail names no indexer: each could neither read the network's mailcfg nor deposit, and answered every

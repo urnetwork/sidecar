@@ -243,8 +243,14 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 		}
 	}
 	if _, oldClientId, ok := sidecarJwtClient(pending.PreviousByJwt); ok && oldClientId != binding.ClientId {
-		if err := self.sidecarApi.withByJwt(pending.PreviousByJwt).RemoveClient(ctx, oldClientId); err != nil {
-			self.log.Infof("[identity]the previous client was not removed, and the reaper will: %s", err)
+		if err := self.removeReplacedClient(ctx, pending.PreviousByJwt); err != nil {
+			// api said nothing of it: the removal is kept, and goes again until api answers (identity_remove_api.go)
+			self.log.Infof("[identity]the previous client's removal goes again: %s", err)
+			remove := &sidecarPendingRemove{id: oldClientId.String(), replacedByJwt: pending.PreviousByJwt}
+			if err := secrets.Put(sidecarPendingRemovePrefix+remove.id, remove.encode()); err != nil {
+				return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
+			}
+			self.retryPendingRemoves()
 		}
 	}
 	if err := secrets.Delete(sidecarPendingBindingName); err != nil {

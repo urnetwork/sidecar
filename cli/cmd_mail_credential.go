@@ -12,7 +12,8 @@
 // /dev/tty first, and with no terminal it makes nothing.
 //
 // The daemon serves IMAP once a network has mail on and a credential made: at its start, after an unlock, and after
-// this command, binding every interface unless --listen narrows it, TLS off loopback (Daemon.MailImap). The design
+// this command, binding every interface unless --listen narrows it, TLS off loopback (Daemon.MailImap), post-quantum
+// where the mail app has it, which ur says here and ur mail status app by app (mail_app_tls.go). The design
 // names this command's flags nowhere: --network is ur mail's, as cli/UI.md records (plan-CORE-cli-ui-missing).
 
 package main
@@ -189,6 +190,7 @@ func runUrMailCredential(ctx context.Context, cli *urCli, network string) error 
 		cli.printf("IMAP does not listen: %s\n", reply.ImapProblem)
 	case reply.ImapLanExposed:
 		cli.printf("IMAP listens on every interface, TLS off loopback; --listen narrows it\n")
+		cli.printf("a mail app on another computer needs TLS 1.3; one whose TLS has no X25519MLKEM768 still connects, over X25519, without post-quantum protection, and ur mail status names it and any app refused\n")
 	}
 	return nil
 }

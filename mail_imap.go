@@ -8,7 +8,8 @@
 //	          off loopback, chosen per connection by its local address, and plaintext only on 127.0.0.1 and ::1. A
 //	          connection that is neither, which that helper never hands out, is closed unanswered. Off loopback the
 //	          certificate is the device's for the address the client reached, never a name the client chose, so a
-//	          LAN host cannot make the daemon mint a leaf per hello
+//	          LAN host cannot make the daemon mint a leaf per hello. TLS 1.3, X25519MLKEM768 first and X25519 as a named
+//	          exception, which ur mail status tells of (mail_app_tls.go)
 //	auth      LOGIN, and AUTHENTICATE PLAIN, which go-imap routes to the same call, on every connection, loopback
 //	          included (I-17): MailLocalLogin over every account's credential, whose matching secret names the network
 //	          the session serves, and whose refusal costs the client its delay (mail_local_credential.go). STARTTLS is
@@ -115,6 +116,8 @@ type MailImapServerArgs struct {
 	Accounts func() []*MailImapAccount
 	// The check and its cost, shared with submission. Nil: one of the server's own.
 	Login *MailLocalLogin
+	// What is told of mail apps whose TLS falls short, submission's too. Nil tells nothing.
+	Apps *MailAppTls
 	// Nil: real time.
 	Clock Clock
 	// Nil: DefaultMailImapServerSettings.
@@ -127,6 +130,7 @@ type MailImapServer struct {
 	cancel   context.CancelFunc
 	accounts func() []*MailImapAccount
 	login    *MailLocalLogin
+	apps     *MailAppTls
 	clock    Clock
 	settings *MailImapServerSettings
 	server   *imapserver.Server
@@ -175,6 +179,7 @@ func newMailImapServer(ctx context.Context, args *MailImapServerArgs, imapLog im
 		cancel:    cancel,
 		accounts:  args.Accounts,
 		login:     login,
+		apps:      args.Apps,
 		clock:     clock,
 		settings:  settings,
 		sessions:  NewMonitorValue(0),
@@ -363,6 +368,8 @@ type DaemonMailImap struct {
 	daemon *Daemon
 	ctx    context.Context
 	login  *MailLocalLogin
+	// the TLS of mail apps on other computers and what is told of them, submission's too
+	apps *MailAppTls
 	// the hosted networks' accounts; a test stands its own in
 	accounts func() []*MailImapAccount
 	// held across a whole Start, which reads keychains and binds a port, so two never open two listeners; a lock of
@@ -381,7 +388,8 @@ func (self *Daemon) MailImap() *DaemonMailImap {
 		return held
 	}
 	login, _ := NewMailLocalLogin(self.clock, nil)
-	held := &DaemonMailImap{daemon: self, ctx: self.ctx, login: login}
+	apps, _ := NewMailAppTls(self.clock, nil)
+	held := &DaemonMailImap{daemon: self, ctx: self.ctx, login: login, apps: apps}
 	held.accounts = held.hostedAccounts
 	self.mailImap = held
 	return held
@@ -445,6 +453,7 @@ func (self *DaemonMailImap) Start() (*DaemonLocalListenerStatus, error) {
 	server, err := NewMailImapServer(self.ctx, &MailImapServerArgs{
 		Accounts: self.accounts,
 		Login:    self.login,
+		Apps:     self.apps,
 		Clock:    self.daemon.clock,
 	})
 	if err != nil {
@@ -452,10 +461,7 @@ func (self *DaemonMailImap) Start() (*DaemonLocalListenerStatus, error) {
 	}
 	listener, err := self.daemon.LocalListen(&DaemonLocalListenArgs{
 		Service: DaemonLocalImap,
-		Tls: &tls.Config{
-			MinVersion:     tls.VersionTLS12,
-			GetCertificate: self.certificate,
-		},
+		Tls:     self.apps.config(DaemonLocalImap, self.certificate),
 	})
 	if err != nil {
 		server.Close()
