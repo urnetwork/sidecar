@@ -15,21 +15,9 @@ import (
 func TestHarnessRemoteAnswerOfAnotherLinkIsDropped(t *testing.T) {
 	for name, move := range map[string]func(self *testHarnessReconnect, owner *HarnessManagement, end func()){
 		"the link broke": func(self *testHarnessReconnect, owner *HarnessManagement, end func()) {
-			self.host.lock.Lock()
-			link := self.host.link
-			self.host.lock.Unlock()
+			link := self.link()
 			link.Close()
-			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
-				self.host.lock.Lock()
-				isReplaced := self.host.link != nil && self.host.link != link
-				self.host.lock.Unlock()
-				if isReplaced {
-					return
-				}
-				if time.Now().After(deadline) {
-					self.t.Fatal("no other link")
-				}
-			}
+			evsTestAwait(self.t, "another link", func() bool { return self.link() != nil && self.link() != link })
 		},
 		"the view ended": func(self *testHarnessReconnect, owner *HarnessManagement, end func()) { end() },
 		"the device was left": func(self *testHarnessReconnect, owner *HarnessManagement, end func()) {
@@ -38,159 +26,158 @@ func TestHarnessRemoteAnswerOfAnotherLinkIsDropped(t *testing.T) {
 			self.host.shutdownWithLock()
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			self := newTestHarnessReconnect(t, 16)
-			for range cap(self.goOn) {
-				self.goOn <- struct{}{}
-			}
-			calm := self.agent("calm")
-			life, end := context.WithCancel(t.Context())
-			defer end()
-			owner, err := self.host.acquire(life)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer owner.Close()
-			if err := owner.Watch(life, &HarnessWatchOptions{Agents: []string{calm.id.String()}}, func(*HarnessEvent) {}); err != nil {
-				t.Fatal(err)
-			}
-			isAsked := false
-			err = owner.ask(t.Context(), time.Minute, func(context.Context, *HarnessRemoteSession) error {
-				isAsked = true
-				move(self, owner, end)
-				return nil
-			})
-			if !isAsked || err == nil {
-				t.Errorf("asked %t, and the answer counted: %v", isAsked, err)
-			}
-		})
-	}
-}
-
-// Who closes a page or signs out waits for nobody: neither for a call that the device doesn't answer, nor for a link that is being
-// opened again. A view gets no event once it is closed, and with the last one the link and its rights are gone.
-func TestHarnessRemoteCloseWaitsForNobody(t *testing.T) {
-	const atOnce = 5 * time.Second
-	open := func(t *testing.T) (self *testHarnessReconnect, calm *harnessAgent, asking, last *testHarnessReconnectView) {
-		self = newTestHarnessReconnect(t, 16)
+		self := newTestHarnessReconnect(t, 16)
 		for range cap(self.goOn) {
 			self.goOn <- struct{}{}
 		}
-		calm = self.agent("calm")
-		options := func() *HarnessWatchOptions { return &HarnessWatchOptions{Agents: []string{calm.id.String()}} }
-		return self, calm, self.watch(options()), self.watch(options())
+		calm := self.agent("calm")
+		life, end := context.WithCancel(t.Context())
+		owner, err := self.host.acquire(life)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := owner.Watch(life, &HarnessWatchOptions{Agents: []string{calm.id.String()}}, func(*HarnessEvent) {}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		isAsked := false
+		err = owner.ask(t.Context(), time.Minute, func(context.Context, *HarnessRemoteSession) error {
+			isAsked = true
+			move(self, owner, end)
+			return nil
+		})
+		if !isAsked || err == nil {
+			t.Errorf("%s: asked %t, and the answer counted: %v", name, isAsked, err)
+		}
+		owner.Close()
+		end()
 	}
-	within := func(t *testing.T, what string, leave func()) {
-		t.Helper()
-		left := make(chan struct{})
-		go func() {
-			defer close(left)
-			leave()
-		}()
-		select {
-		case <-left:
-		case <-time.After(atOnce):
-			t.Fatalf("%s waited", what)
+}
+
+// Two views of one device, neither of which has a call under way.
+func newTestHarnessLeaving(t *testing.T) (self *testHarnessReconnect, calm *harnessAgent, asking, last *testHarnessReconnectView) {
+	t.Helper()
+	self = newTestHarnessReconnect(t, 16)
+	for range cap(self.goOn) {
+		self.goOn <- struct{}{}
+	}
+	calm = self.agent("calm")
+	options := func() *HarnessWatchOptions { return &HarnessWatchOptions{Agents: []string{calm.id.String()}} }
+	return self, calm, self.watch(options()), self.watch(options())
+}
+
+// Fails where leave waits for a call or a dial, which takes longer than this.
+func (self *testHarnessReconnect) atOnce(what string, leave func()) {
+	self.t.Helper()
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		leave()
+	}()
+	select {
+	case <-left:
+	case <-time.After(testScaled(5 * time.Second)):
+		self.t.Fatalf("%s waited", what)
+	}
+}
+
+func (self *testHarnessReconnect) wantGone() {
+	self.t.Helper()
+	self.host.lock.Lock()
+	defer self.host.lock.Unlock()
+	if self.host.grant != nil || self.host.link != nil || len(self.host.owners) != 0 || self.host.retry != nil {
+		self.t.Fatal("the link or its rights are kept")
+	}
+}
+
+// Who closes a page waits for no call that the device doesn't answer. One that closes beside others cuts off nobody's call, and the last
+// one ends the link and its rights at once, and its own call.
+func TestHarnessRemoteCloseWaitsForNoCall(t *testing.T) {
+	self, calm, asking, last := newTestHarnessLeaving(t)
+	device := self.world.server.target
+	device.stateLock.Lock()
+	unlock := sync.OnceFunc(device.stateLock.Unlock)
+	defer unlock()
+	link := self.link()
+	stopped := self.begin(self.stop(asking.owner, calm))
+	self.awaitCall()
+	self.atOnce("the view that asked", func() { asking.owner.Close() })
+	self.atOnce("the host that lets it go", func() { <-asking.owner.gone })
+	select {
+	case <-link.closed:
+		t.Error("a view that closed beside others cut off the call")
+	default:
+	}
+	own := self.begin(self.stop(last.owner, calm))
+	self.atOnce("the last view", func() { last.owner.Close() })
+	for what, ended := range map[string]chan error{"the call": stopped, "the last view's own": own} {
+		if err := self.end(what, ended); err == nil {
+			t.Errorf("%s was answered", what)
 		}
 	}
-	wantGone := func(self *testHarnessReconnect) {
-		self.t.Helper()
+	unlock()
+	self.wantGone()
+}
+
+// Who closes a page waits for no link that is being opened again.
+func TestHarnessRemoteCloseWaitsForNoDial(t *testing.T) {
+	self, _, asking, last := newTestHarnessLeaving(t)
+	self.drop(func() {
+		self.atOnce("a view", func() { asking.owner.Close() })
+		self.atOnce("the last view", func() { last.owner.Close() })
+		self.wantGone()
+	})
+}
+
+// Nor does who signs out.
+func TestHarnessRemoteSignOutWaitsForNoDial(t *testing.T) {
+	self, _, _, last := newTestHarnessLeaving(t)
+	self.host.table = &harnessManagementTable{hosts: map[harnessManagementKey]*harnessManagementHost{{name: self.host.name}: self.host}}
+	self.drop(func() {
+		self.atOnce("signing out", self.host.table.close)
+		self.wantGone()
+		self.atOnce("a view after it", func() { last.owner.Close() })
+	})
+}
+
+// A view that opens in the moment in which the last one closes has a link of its own rights, and the closed one gets nothing more.
+func TestHarnessRemoteOpenAsTheLastViewCloses(t *testing.T) {
+	self, calm, asking, last := newTestHarnessLeaving(t)
+	asking.owner.Close()
+	// between the end of the last view's rights and the moment when the host lets it go
+	last.owner.isClosed.Store(true)
+	self.host.views.remove()
+	next := self.watch(&HarnessWatchOptions{Agents: []string{calm.id.String()}})
+	self.emit(calm, 1)
+	self.expect("the next view", next, 1)
+	select {
+	case <-last.owner.gone:
+	default:
+		t.Error("the closed view is kept")
+	}
+	if 0 < len(last.seqs) {
+		t.Error("a closed view got an event")
+	}
+}
+
+// A view gets no event once it is closed. The others go on, on a subscription of only what they watch.
+func TestHarnessRemoteOthersGoOnAfterAClose(t *testing.T) {
+	self, calm, asking, last := newTestHarnessLeaving(t)
+	self.emit(calm, 1)
+	self.expect("before it", asking, 1)
+	self.expect("before it", last, 1)
+	busy := self.agent("busy")
+	wide := self.watch(&HarnessWatchOptions{Agents: []string{busy.id.String()}})
+	wide.owner.Close()
+	asking.owner.Close()
+	self.emit(calm, 2)
+	self.expect("the other view", last, 2, 3)
+	if err := self.missed(last); err != nil || 0 < len(asking.seqs) || 0 < len(wide.seqs) {
+		t.Fatalf("%v, %d and %d events after the close", err, len(asking.seqs), len(wide.seqs))
+	}
+	evsTestAwait(t, "the subscription of what the last one watches", func() bool {
 		self.host.lock.Lock()
 		defer self.host.lock.Unlock()
-		if self.host.grant != nil || self.host.link != nil || len(self.host.owners) != 0 || self.host.retry != nil {
-			self.t.Fatal("the link or its rights are kept")
-		}
-	}
-
-	t.Run("a call isn't answered", func(t *testing.T) {
-		self, calm, asking, last := open(t)
-		device := self.world.server.target
-		device.stateLock.Lock()
-		unlock := sync.OnceFunc(device.stateLock.Unlock)
-		defer unlock()
-		stopped := self.begin(self.stop(asking.owner, calm))
-		within(t, "the view that asked", func() { asking.owner.Close() })
-		select {
-		case err := <-stopped:
-			t.Errorf("a view that closed beside others cut off the call: %v", err)
-		case <-time.After(50 * time.Millisecond):
-		}
-		own := self.begin(self.stop(last.owner, calm))
-		within(t, "the last view", func() { last.owner.Close() })
-		for what, ended := range map[string]chan error{"the call": stopped, "the last view's own": own} {
-			select {
-			case err := <-ended:
-				if err == nil {
-					t.Errorf("%s was answered", what)
-				}
-			case <-time.After(atOnce):
-				t.Errorf("%s goes on", what)
-			}
-		}
-		unlock()
-		wantGone(self)
-	})
-	t.Run("the link is being opened again", func(t *testing.T) {
-		self, _, asking, last := open(t)
-		self.drop(func() {
-			within(t, "a view", func() { asking.owner.Close() })
-			within(t, "the last view", func() { last.owner.Close() })
-			wantGone(self)
-		})
-	})
-	t.Run("the person signs out", func(t *testing.T) {
-		self, _, _, last := open(t)
-		self.host.table = &harnessManagementTable{hosts: map[harnessManagementKey]*harnessManagementHost{{name: self.host.name}: self.host}}
-		self.drop(func() {
-			within(t, "signing out", self.host.table.close)
-			wantGone(self)
-			within(t, "a view after it", func() { last.owner.Close() })
-		})
-	})
-	t.Run("a view opens as the last one closes", func(t *testing.T) {
-		self, calm, asking, last := open(t)
-		asking.owner.Close()
-		// between the end of the last view's rights and the moment when the host lets it go
-		last.owner.isClosed.Store(true)
-		self.host.views.remove()
-		next := self.watch(&HarnessWatchOptions{Agents: []string{calm.id.String()}})
-		self.emit(calm, 1)
-		self.expect("the next view", next, 1)
-		select {
-		case <-last.owner.gone:
-		default:
-			t.Error("the closed view is kept")
-		}
-		if 0 < len(last.seqs) {
-			t.Error("a closed view got an event")
-		}
-	})
-	t.Run("no event comes after it, and the others go on", func(t *testing.T) {
-		self, calm, asking, last := open(t)
-		self.emit(calm, 1)
-		self.expect("before it", asking, 1)
-		self.expect("before it", last, 1)
-		busy := self.agent("busy")
-		wide := self.watch(&HarnessWatchOptions{Agents: []string{busy.id.String()}})
-		wide.owner.Close()
-		asking.owner.Close()
-		self.emit(calm, 2)
-		self.expect("the other view", last, 2, 3)
-		if err := self.missed(last); err != nil || 0 < len(asking.seqs) || 0 < len(wide.seqs) {
-			t.Fatalf("%v, %d and %d events after the close", err, len(asking.seqs), len(wide.seqs))
-		}
-		// the subscription is only what the last one watches
-		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
-			self.host.lock.Lock()
-			isDone := !self.host.isWide && len(self.host.owners) == 1 && self.host.watched != nil
-			self.host.lock.Unlock()
-			if isDone {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the subscription wasn't narrowed")
-			}
-		}
+		return !self.host.isWide && len(self.host.owners) == 1 && self.host.watched != nil
 	})
 }
 
@@ -198,74 +185,70 @@ func TestHarnessRemoteCloseWaitsForNobody(t *testing.T) {
 // first call after the start. The same where the start isn't answered at all, which ends the link.
 func TestHarnessRemoteStopWaitsForALaunch(t *testing.T) {
 	for name, isAnswered := range map[string]bool{"the start is answered": true, "it never is": false} {
-		t.Run(name, func(t *testing.T) {
-			self := newTestHarnessReconnect(t, 16)
-			clock := newHarnessTestClock()
-			self.host.core.clock = clock
-			for range cap(self.goOn) {
-				self.goOn <- struct{}{}
-			}
-			working := self.agent("working")
-			reached := make(chan struct{}, 1)
-			func() {
-				working.stateLock.Lock()
-				defer working.stateLock.Unlock()
-				working.cancelRun = func() { reached <- struct{}{} }
-			}()
-			options := &HarnessWatchOptions{Agents: []string{working.id.String()}}
-			starting, person := self.watch(options), self.watch(options)
-			start := self.host.core.settings.Ssh.RemoteHarnessStartTimeout
+		self := newTestHarnessReconnect(t, 16)
+		clock := newHarnessTestClock()
+		self.host.core.clock = clock
+		for range cap(self.goOn) {
+			self.goOn <- struct{}{}
+		}
+		working := self.agent("working")
+		reached := make(chan struct{}, 1)
+		func() {
+			working.stateLock.Lock()
+			defer working.stateLock.Unlock()
+			working.cancelRun = func() { reached <- struct{}{} }
+		}()
+		options := &HarnessWatchOptions{Agents: []string{working.id.String()}}
+		starting, person := self.watch(options), self.watch(options)
+		start := self.host.core.settings.Ssh.RemoteHarnessStartTimeout
 
-			answer := make(chan struct{})
-			started := self.begin(func(ctx context.Context) error {
-				return starting.owner.ask(ctx, start, func(ctx context.Context, link *HarnessRemoteSession) error {
-					select {
-					case <-answer:
-						_, err := link.ManagedAgents(ctx)
-						return err
-					case <-ctx.Done():
-						// as a call that was sent and isn't answered
-						link.Close()
-						return ctx.Err()
-					}
-				})
-			})
-			clock.Advance(time.Second)
-			stopped := self.begin(self.stop(person.owner, working))
-			clock.Advance(2*time.Minute - time.Second)
-			listed := self.begin(func(ctx context.Context) error {
-				_, err := person.owner.Agents(ctx)
-				return err
-			})
-			select {
-			case err := <-stopped:
-				t.Fatalf("the Stop ended behind the start: %v", err)
-			case <-reached:
-				t.Fatal("the Stop overtook the start")
-			case <-time.After(50 * time.Millisecond):
-			}
-			if isAnswered {
-				close(answer)
-			} else {
-				// a call without a person who waits for it gives up in its time
-				clock.Advance(time.Minute)
-				if err := self.end("the list", listed); err == nil {
-					t.Error("the list was read")
+		asked, answer := make(chan struct{}), make(chan struct{})
+		started := self.begin(func(ctx context.Context) error {
+			return starting.owner.ask(ctx, start, func(ctx context.Context, link *HarnessRemoteSession) error {
+				close(asked)
+				select {
+				case <-answer:
+					_, err := link.ManagedAgents(ctx)
+					return err
+				case <-ctx.Done():
+					// as a call that was sent and isn't answered
+					link.Close()
+					return ctx.Err()
 				}
-				clock.Advance(start)
-			}
-			if err := self.end("the start", started); (err == nil) != isAnswered {
-				t.Errorf("the start: %v", err)
-			}
-			if err := self.end("the Stop", stopped); err != nil || len(reached) != 1 {
-				t.Errorf("the Stop: %v, arrived %d times", err, len(reached))
-			}
-			if isAnswered {
-				if err := self.end("the list", listed); err != nil {
-					t.Errorf("the list: %v", err)
-				}
-			}
+			})
 		})
+		self.atOnce(name+": the start's call", func() { <-asked })
+		clock.Advance(time.Second)
+		stopped := self.begin(self.stop(person.owner, working))
+		clock.Advance(2*time.Minute - time.Second)
+		listed := self.begin(func(ctx context.Context) error {
+			_, err := person.owner.Agents(ctx)
+			return err
+		})
+		if waiting := self.waiting(); len(waiting) != 2 || !waiting[0].isStop || len(stopped) != 0 || len(reached) != 0 {
+			t.Fatalf("%s: %d calls wait behind the start, the Stop ended %d times and arrived %d times", name, len(waiting), len(stopped), len(reached))
+		}
+		if isAnswered {
+			close(answer)
+		} else {
+			// a call without a person who waits for it gives up in its time
+			clock.Advance(time.Minute)
+			if err := self.end(name+": the list", listed); err == nil {
+				t.Errorf("%s: the list was read", name)
+			}
+			clock.Advance(start)
+		}
+		if err := self.end(name+": the start", started); (err == nil) != isAnswered {
+			t.Errorf("%s: the start: %v", name, err)
+		}
+		if err := self.end(name+": the Stop", stopped); err != nil || len(reached) != 1 {
+			t.Errorf("%s: the Stop: %v, arrived %d times", name, err, len(reached))
+		}
+		if isAnswered {
+			if err := self.end(name+": the list", listed); err != nil {
+				t.Errorf("%s: the list: %v", name, err)
+			}
+		}
 	}
 }
 
@@ -333,9 +316,10 @@ func TestHarnessLinkTurns(t *testing.T) {
 func TestHarnessRemoteStopEndsWithThePerson(t *testing.T) {
 	host := &harnessManagementHost{core: &Sidecar{settings: &SidecarSettings{Ssh: DefaultSshSettings()}}}
 	host.turns.enter(&harnessLinkTurn{})
-	ctx, leave := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer leave()
-	if _, ok := host.turn(ctx, &harnessLinkTurn{isStop: true}); ok || len(host.turns.waiting) != 0 {
+	ctx, leave := context.WithCancel(t.Context())
+	// the person leaves as the Stop waits
+	waiting := &testHarnessWaitedContext{Context: ctx, waited: leave}
+	if _, ok := host.turn(waiting, &harnessLinkTurn{isStop: true}); ok || len(host.turns.waiting) != 0 {
 		t.Fatal("the Stop is still in the line")
 	}
 	host.turns.next()
