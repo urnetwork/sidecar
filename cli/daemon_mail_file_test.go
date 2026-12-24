@@ -84,8 +84,8 @@ func TestUrMailFileComesInParts(t *testing.T) {
 	}
 }
 
-// What is decoded is let go at the last part, when another file is asked for, once the message is gone, and after a
-// minute without a next part.
+// What is decoded is let go at the last part, once the message is gone, and after a minute without a next part. Four files
+// are read side by side, and one more ends the one asked for longest ago.
 func TestUrMailFileIsLetGo(t *testing.T) {
 	clock := &testUrMailFileClock{}
 	files := newUrMailFiles(clock)
@@ -96,7 +96,7 @@ func TestUrMailFileIsLetGo(t *testing.T) {
 		return file, err
 	}
 	here := func() error { return nil }
-	first, second := urMailFileKey{number: 1}, urMailFileKey{number: 2}
+	first, second, third := urMailFileKey{number: 1}, urMailFileKey{number: 2}, urMailFileKey{number: 3}
 	part := func(key urMailFileKey, number int64, here func() error) error {
 		_, err := files.part(t.Context(), key, number*urMailFilePartByteCount, here, open)
 		return err
@@ -106,24 +106,26 @@ func TestUrMailFileIsLetGo(t *testing.T) {
 		key    urMailFileKey
 		part   int64
 		opened int
-		kept   bool
+		kept   int
 	}{
-		{"the first part", first, 0, 1, true}, {"the next", first, 1, 1, true}, {"the last", first, 2, 1, false},
-		{"again", first, 0, 2, true}, {"another file", second, 0, 3, true}, {"the first after it", first, 1, 4, true},
+		{"the first part", first, 0, 1, 1}, {"the next", first, 1, 1, 1}, {"the last", first, 2, 1, 0},
+		{"again", first, 0, 2, 1}, {"another file", second, 0, 3, 2}, {"the first beside it", first, 1, 3, 2},
+		{"a third", third, 0, 4, 3}, {"a fourth", urMailFileKey{number: 4}, 0, 5, 4}, {"a fifth", urMailFileKey{number: 5}, 0, 6, 4},
+		{"the first is still there", first, 1, 6, 4}, {"the second went", second, 1, 7, 4}, {"and then the third", third, 1, 8, 4},
 	} {
-		if err := part(step.key, step.part, here); err != nil || len(opened) != step.opened || (files.file != nil) != step.kept {
-			t.Fatalf("%s: %v, %d opened, one kept %t", step.name, err, len(opened), files.file != nil)
+		if err := part(step.key, step.part, here); err != nil || len(opened) != step.opened || len(files.files) != step.kept {
+			t.Fatalf("%s: %v, %d opened, %d kept", step.name, err, len(opened), len(files.files))
 		}
 	}
 	gone := errors.New("the message is gone")
-	if err := part(first, 2, func() error { return gone }); !errors.Is(err, gone) || files.file != nil {
-		t.Errorf("an erased message's file: %v, kept %t", err, files.file != nil)
+	if err := part(first, 2, func() error { return gone }); !errors.Is(err, gone) || len(files.files) != 3 {
+		t.Errorf("an erased message's file: %v, %d kept", err, len(files.files))
 	}
-	if err := part(first, 9, here); !errors.Is(err, sidecar.ErrMailClientInvalid) || files.file != nil {
-		t.Errorf("a part past the end: %v, kept %t", err, files.file != nil)
+	if err := part(first, 9, here); !errors.Is(err, sidecar.ErrMailClientInvalid) || len(files.files) != 3 {
+		t.Errorf("a part past the end: %v, %d kept", err, len(files.files))
 	}
-	if err := part(first, 0, here); err != nil || clock.end() != 1 || files.file != nil || clock.end() != 0 {
-		t.Errorf("after a minute: %v, kept %t", err, files.file != nil)
+	if err := part(first, 0, here); err != nil || clock.end() != 4 || len(files.files) != 0 || clock.end() != 0 {
+		t.Errorf("after a minute: %v, %d kept", err, len(files.files))
 	}
 	for index, file := range opened {
 		if _, err := file.Bytes.ReadAt(make([]byte, 1), 0); err == nil {
@@ -133,7 +135,7 @@ func TestUrMailFileIsLetGo(t *testing.T) {
 }
 
 // A file that is slow to come is waited for over several calls, one reading of it, and is given up where nobody asks on
-// or another is asked for.
+// or four others are asked for.
 func TestUrMailFileIsWaitedFor(t *testing.T) {
 	clock := &testUrMailFileClock{after: make(chan time.Time, 8)}
 	files := newUrMailFiles(clock)
@@ -172,12 +174,14 @@ func TestUrMailFileIsWaitedFor(t *testing.T) {
 	comes = make(chan struct{})
 	for name, leave := range map[string]func(){
 		"nobody asks on": func() { clock.end() },
-		"another is asked for": func() {
-			clock.after <- time.Time{}
-			files.part(t.Context(), urMailFileKey{number: 3}, 0, here, func(ctx context.Context) (*sidecar.MailOpenedFile, error) {
-				<-ctx.Done()
-				return nil, ctx.Err()
-			})
+		"four others are asked for": func() {
+			for number := range urMailFileMaxCount {
+				clock.after <- time.Time{}
+				files.part(t.Context(), urMailFileKey{number: number + 3}, 0, here, func(ctx context.Context) (*sidecar.MailOpenedFile, error) {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				})
+			}
 		},
 	} {
 		clock.after <- time.Time{}

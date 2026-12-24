@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -43,13 +44,18 @@ type urMailReadFileReply struct {
 	Data    []byte                `json:"data"`
 }
 
-// The one file of a message an app is reading in parts, decoded once and kept sealed (sidecar.Blob) until its last part
-// is read, another is asked for, or a minute has passed. Safe for concurrent use.
+// The most files of messages read at once: an app's, a command's and another window's do not end each other's.
+const urMailFileMaxCount = 4
+
+// The files of messages being read in parts, each decoded once and kept sealed (sidecar.Blob) until its last part is
+// read, a minute has passed, or one more than urMailFileMaxCount is asked for: then the one asked for longest ago goes.
+// Safe for concurrent use.
 type urMailFiles struct {
 	clock sidecar.Clock
 
 	stateLock sync.Mutex
-	file      *urMailFile
+	// the one asked for longest ago first
+	files []*urMailFile
 }
 
 type urMailFileKey struct {
@@ -111,21 +117,27 @@ func (self *urMailFiles) part(ctx context.Context, key urMailFileKey, offset int
 	return reply, nil
 }
 
-// key's file, and whether this call began the reading of it; any other file is let go.
+// key's file, and whether this call began the reading of it.
 func (self *urMailFiles) enter(ctx context.Context, key urMailFileKey, open func(ctx context.Context) (*sidecar.MailOpenedFile, error)) (*urMailFile, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if file := self.file; file != nil {
-		file.stop()
+	for index, file := range self.files {
 		if file.key == key {
+			file.stop()
+			self.files = append(slices.Delete(self.files, index, index+1), file)
 			return file, false
 		}
-		file.end()
+	}
+	if urMailFileMaxCount <= len(self.files) {
+		oldest := self.files[0]
+		self.files = slices.Delete(self.files, 0, 1)
+		oldest.stop()
+		oldest.end()
 	}
 	// the calls after this one read on
 	openCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), urMailFileOpenTimeout)
 	file := &urMailFile{key: key, cancel: cancel, done: make(chan struct{}), stop: func() bool { return true }}
-	self.file = file
+	self.files = append(self.files, file)
 	go file.open(openCtx, open)
 	return file, true
 }
@@ -134,7 +146,7 @@ func (self *urMailFiles) enter(ctx context.Context, key urMailFileKey, open func
 func (self *urMailFiles) wait(file *urMailFile) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.file == file {
+	if slices.Contains(self.files, file) {
 		file.stop()
 		file.stop = self.clock.AfterFunc(urMailFileKeepTimeout, func() { self.drop(file) })
 	}
@@ -143,9 +155,9 @@ func (self *urMailFiles) wait(file *urMailFile) {
 func (self *urMailFiles) drop(file *urMailFile) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.file == file {
+	if index := slices.Index(self.files, file); 0 <= index {
 		file.stop()
-		self.file = nil
+		self.files = slices.Delete(self.files, index, index+1)
 	}
 	file.end()
 }
