@@ -180,7 +180,8 @@ func (self *Sidecar) MemberProposals() ([]*MemberProposal, error) {
 }
 
 // MemberProposals with each one's Inboxes, for the person who decides whether to sign it: this device looks once for
-// the key of each inbox it goes on reading.
+// the key of each inbox it goes on reading, for inboxKeyLook in all. One whose key it could not find by then reads as
+// waiting, so that a key server out of reach never keeps a change from the admin who is asked to sign it.
 func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal, error) {
 	proposals, err := self.MemberProposals()
 	if err != nil {
@@ -194,11 +195,15 @@ func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	lookCtx, cancel := context.WithTimeout(ctx, self.inboxKeySettings().inboxKeyLook)
+	defer cancel()
 	for _, proposal := range proposals {
-		proposal.Inboxes, err = self.inboxKeysLost(ctx, state.inboxesLosingMoves(proposal, identity.SidecarId), 0)
-		if err != nil {
-			return nil, err
+		inboxes := state.inboxesLosingMoves(proposal, identity.SidecarId)
+		self.lookForInboxKeys(lookCtx, inboxes)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
+		proposal.Inboxes = inboxesNotHere(inboxes)
 	}
 	return proposals, nil
 }

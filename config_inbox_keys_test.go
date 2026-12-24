@@ -271,3 +271,35 @@ func TestMemberProposalsNameTheInboxesTheyMayLose(t *testing.T) {
 		t.Errorf("a removal of the one who reads a group's inbox alone: %v", inboxes)
 	}
 }
+
+// A key server that does not answer never keeps an open change from the admin who is asked to sign it: the look ends
+// after its bound for all the changes together, and an inbox it could not tell of reads as on its way.
+func TestMemberProposalsAreShownWhileNoKeyIsFound(t *testing.T) {
+	team := newTestConfigTeam(t)
+	adminInbox := team.inbox(team.owner, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
+	verdict, _ := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT,
+		&protocol.MemberAdmit{Header: team.header(), MemberId: team.adminC.memberId.Bytes(), Role: testRoleMember})
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	// a device's state is the log's as it opens
+	cosigner, _, _ := newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
+	cosigner.revokePlans.settings = defaultSidecarRevokePlanSettings()
+	cosigner.revokePlans.settings.inboxKeyLook = time.Millisecond
+	cosigner.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	proposals, err := cosigner.ReadMemberProposals(t.Context())
+	if err != nil || len(proposals) != 1 || !proposals[0].MaySign {
+		t.Fatalf("the open changes: %+v, %v", proposals, err)
+	}
+	if inboxes := proposals[0].Inboxes; len(inboxes) != 1 || inboxes[0].RepoId != adminInbox || inboxes[0].Keys != InboxKeysWaiting {
+		t.Errorf("an inbox no key was found of: %+v", inboxes)
+	}
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	if _, err := cosigner.ReadMemberProposals(left); !errors.Is(err, context.Canceled) {
+		t.Errorf("a list nobody waits for: %v", err)
+	}
+}

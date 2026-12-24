@@ -174,11 +174,13 @@ type sidecarRevokePlanSettings struct {
 	// (config_inbox_keys.go).
 	inboxKeyWait time.Duration
 	inboxKeyPoll time.Duration
+	// How long the list of open changes looks for the keys of all the inboxes it names (config_member_cosign.go).
+	inboxKeyLook time.Duration
 }
 
 // The preview limits a Sidecar starts with.
 func defaultSidecarRevokePlanSettings() *sidecarRevokePlanSettings {
-	return &sidecarRevokePlanSettings{previewMaxCount: 32, inboxKeyWait: 10 * time.Second, inboxKeyPoll: time.Second}
+	return &sidecarRevokePlanSettings{previewMaxCount: 32, inboxKeyWait: 10 * time.Second, inboxKeyPoll: time.Second, inboxKeyLook: 5 * time.Second}
 }
 
 // The previews a Sidecar holds, in memory only, under their own lock.

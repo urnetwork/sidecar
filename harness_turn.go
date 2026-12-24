@@ -109,9 +109,13 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	defer self.releaseWorkSlot()
 	self.run.startPrompt()
+	before := self.reviewer
 	if err := self.beginDeliveryReview(ctx, input.text); err != nil {
 		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 		return
+	}
+	if input.wake {
+		self.followDelivery(before)
 	}
 	defer self.leaveDeliveryReview()
 	started := NewHarnessAgentStartEvent()
@@ -786,9 +790,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
 			self.pinReviewCheckout(ctx, before)
-		} else if self.reviewer != nil {
+		} else {
 			// the turns this starts end in a delivery of their own
-			self.reviewer.judged = false
+			self.followDelivery(self.reviewer)
 		}
 		self.progress = harnessProgress{}
 		self.startThreadCheck()

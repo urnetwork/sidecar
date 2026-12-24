@@ -427,11 +427,12 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 		name, file, reply string
 		spent, asked      int
 		ahead, kept       bool
+		detail            string
 	}{
 		{name: "passed", file: "out.json", reply: pass, asked: 1, kept: true},
-		{name: "failed", file: "out.json", reply: fail, asked: 1},
-		{name: "malformed twice", file: "out.json", reply: "yes", asked: 2},
-		{name: "no check left", file: "out.json", reply: pass, spent: 1},
+		{name: "failed", file: "out.json", reply: fail, asked: 1, detail: harnessLaterReviewFailed},
+		{name: "malformed twice", file: "out.json", reply: "yes", asked: 2, detail: harnessLaterReviewNone},
+		{name: "no check left", file: "out.json", reply: pass, spent: 1, detail: harnessLaterReviewSpent},
 		{name: "beside the first pass", file: "extra.json", reply: fail, kept: true},
 		{name: "before the prompt's own delivery", file: "out.json", reply: fail, ahead: true, kept: true},
 	} {
@@ -492,7 +493,7 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 			stage, branch, content = "kept", "", "[]"
 		}
 		result := agent.delivery.results[0]
-		if result.Stage != stage || !strings.Contains(result.Branch, branch) || result.Checkpoint == "" || !each.kept && result.Detail != harnessLaterReviewFailed {
+		if result.Stage != stage || !strings.Contains(result.Branch, branch) || result.Checkpoint == "" || !each.kept && result.Detail != each.detail {
 			t.Fatalf("%s: the item came to %+v", each.name, result)
 		}
 		if each.file == "out.json" {
@@ -502,6 +503,9 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 		}
 		if checks, cost := agent.reviewer.spent(); checks != 1+each.spent+min(each.asked, 1) || cost != 40 {
 			t.Fatalf("%s: the run's reviews came to %d checks for %d", each.name, checks, cost)
+		}
+		if agent.reviewer.blocked {
+			t.Fatalf("%s: nothing the run delivers from here on can be reviewed", each.name)
 		}
 		if standing := agent.reviewer.last == earlier; standing != (!each.kept || each.asked == 0) {
 			t.Fatalf("%s: the delivery's verdict is %+v", each.name, agent.reviewer.last)

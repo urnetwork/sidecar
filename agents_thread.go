@@ -655,9 +655,12 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 	}
 	if agentMessageIngested(place.authority, place.memberId, repoId, message, first.version.SignerSidecarId, first.provenance) {
 		// an ingest wrote it: its ingester's word for its depositor (agents_deposit.go)
-		read.Trust = judge.judgeDeposited(message)
+		read.Trust, err = judge.judgeDeposited(message)
 	} else {
-		read.Trust = self.judgeWithEnclaves(place, judge, message, first.version.SignerSidecarId, first.provenance)
+		read.Trust, err = self.judgeWithEnclaves(place, judge, message, first.version.SignerSidecarId, first.provenance)
+	}
+	if err != nil {
+		return nil, err
 	}
 	if repoId == place.teamInboxId && read.Trust.Class != AgentMessageTrustRefused {
 		// every message in the Team inbox is untrusted to every reader (§20.4): a support notice is no Team inbox's
@@ -680,15 +683,19 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 }
 
 // What the messages of a pass at place are judged by: the label key, read once for the pass, and this member's cards as
-// the pass's cardReader answers them, which confirm from's name and repo.
+// the pass's cardReader answers them, which confirm from's name and repo. A card withheld, or no agents repo,
+// confirms nothing; a card that could not be read fails the read of its message, which is no bad entry and is judged at the next pass.
 func (self *AgentsClient) threadJudge(ctx context.Context, place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) *agentMessageJudge {
 	return &agentMessageJudge{authority: place.authority, memberId: place.memberId, labeled: self.labeler(ctx, place),
-		card: func(name AgentName) *AgentCard {
+		card: func(name AgentName) (*AgentCard, error) {
 			read, err := readCard(name)
-			if err != nil {
-				return nil
+			if errors.Is(err, ErrAgentCardWithheld) || errors.Is(err, ErrAgentsRepoAbsent) {
+				return nil, nil
 			}
-			return read.Card
+			if err != nil {
+				return nil, err
+			}
+			return read.Card, nil
 		}}
 }
 
