@@ -44,8 +44,8 @@ var (
 	ErrSidecarStartOverNothingLost = errNothingLost
 	// The backend cannot move and durably isolate one network's tree.
 	ErrSidecarStartOverStore = errors.New("the state store does not support retaining a lost network")
-	// The network is waiting for a fresh enrollment after a confirmed loss.
-	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
+	// The network waits for its new device after a confirmed loss. The text says what helps: a logout is refused with it too.
+	ErrSidecarStartOverPending = errors.New("this network waits for its new device after starting over: set this device up again in it, or take the start over back")
 	// Nothing of a start over of this network is kept: there was none, or it stands since the new device's admission.
 	ErrSidecarStartOverNothingKept = errors.New("no old device of this network is kept here: it was never started over, or another device has let the new one in since")
 	// The old device's keychain had no pass, so only its member's recovery code opens it.
