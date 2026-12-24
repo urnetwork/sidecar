@@ -35,7 +35,7 @@ func newTestUrInviteBearer(t *testing.T) string {
 func newTestUrInviter() *sidecar.DaemonMembersInviterReply {
 	fill := func(value byte) []byte { return bytes.Repeat([]byte{value}, 32) }
 	return &sidecar.DaemonMembersInviterReply{
-		GenesisSha256: fill(1), PinVersion: 7, PinChain: fill(2), SidecarId: sidecar.NewId(), IdentityPublicKey: fill(3), NetworkId: sidecar.NewId(),
+		GenesisSha256: fill(1), PinVersion: 7, PinChain: fill(2), SidecarId: sidecar.NewId(), IdentityPublicKey: bytes.Repeat([]byte{3}, bridge.SigningPublicKeySize), NetworkId: sidecar.NewId(),
 	}
 }
 
@@ -327,7 +327,7 @@ func TestAdminInviteThatLetsNobodyInShowsNoLink(t *testing.T) {
 // they can't be read.
 func TestApproveReadsTheInvitedDevicesFirst(t *testing.T) {
 	members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersJoinsRead: &sidecar.DaemonMembersJoinsTakeReply{}}}
-	cli, stdout, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrDaemonTarget{}, members).socketPath)
+	cli, stdout, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrApprovalsTarget{}, members).socketPath)
 	if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk || !members.call(t, sidecar.DaemonMethodMembersJoinsRead, &struct{}{}) ||
 		!strings.Contains(stdout.String(), "nothing waits") || strings.Contains(stderr.String(), "invited") {
 		t.Fatalf("exit %d, %d calls: %q %q", code, len(members.calls), stdout, stderr)

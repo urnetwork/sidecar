@@ -118,6 +118,8 @@ func TestDaemonTellsWhereItsDeviceStands(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatalf("the device stands as %+v, want %q", status.Standing, state)
 			case <-time.After(10 * time.Millisecond):
+				// it reads the log again as time goes on
+				world.net.Clock().Advance(time.Second)
 			}
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -23,7 +24,15 @@ func newTestUrPosterDevice(t *testing.T) (device *testUrGitDevice, world *testUr
 	device.awaitVault()
 	return device, world, func(method string, params any, reply any) {
 		t.Helper()
-		world.memberVault(engines).during(method, func() error { return device.client.Call(device.ctx, method, params, true, reply) })
+		world.memberVault(engines).during(method, func() error {
+			for {
+				// a network's mail starts beside the daemon, which every ur command waits for
+				if err := device.client.Call(device.ctx, method, params, true, reply); !isUrMailUnready(err) || device.ctx.Err() != nil {
+					return err
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
 	}
 }
 

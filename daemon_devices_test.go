@@ -59,6 +59,8 @@ type devicesTestWorld struct {
 
 func newDevicesTestWorld(t *testing.T) *devicesTestWorld {
 	t.Helper()
+	// the calls are a person's, whoever runs this test: a shell below an agent's program counts as that agent's
+	withoutTestDaemonRules(t)
 	world := newRevokeTestWorld(t)
 	proposals := &devicesTestAuthority{revokeTestAuthority: world.authority, proposals: map[[sha256.Size]byte]*bridge.ProposalRow{}}
 	t.Cleanup(world.sidecar.InstallAuthority(proposals))
