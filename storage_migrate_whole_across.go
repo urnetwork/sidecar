@@ -19,8 +19,8 @@
 //	          device's store judges the run before the holder is asked to stop, as in a move down; one that stopped for
 //	          a third device since takes the log back with a run that goes on past that stop
 //	back      until the holder has stopped the log, a claim another move holds, a run that does not verify or that this
-//	          device's store does not take, or a log that names another device by now opens the config repo again, and
-//	          nothing moved. From then on the move only goes on
+//	          device's store does not take, a log that names another device by now, or repos that changed since the move
+//	          listed them open the config repo again, and nothing moved. From then on the move only goes on
 //	repo      as in a move down: the holder's evs stops each repo, its gkm gives the stopped repo's key objects to the
 //	          mover, and its copy is freed once this device's holds every object and is active
 //	switch    this device's clients take its store once every repo is freed or left behind. The old holder's own clients
@@ -144,8 +144,8 @@ func (self *storageWholeAcross) handOver(ctx context.Context, migrationId Id, ch
 	if err == nil {
 		err = self.takeLog(ctx, migrationId, configRepoId, check)
 	}
-	if errors.Is(err, ErrStorageMigrationHandoverRefused) {
-		// the store that was to arrive closes again
+	if errors.Is(err, ErrStorageMigrationHandoverRefused) || errors.Is(err, errStorageWholeReposChanged) {
+		// the store that was to arrive closes again, until the move's next run
 		if component := self.sidecar.storageComponent(); component != nil {
 			component.reconcile()
 		}
@@ -183,29 +183,33 @@ func (self *storageWholeAcross) releasedRun(ctx context.Context, migrationId Id,
 	if err != nil || run == nil {
 		return nil, err
 	}
-	if !storageWholeNames(run.state, self.destination) {
-		return nil, errors.Join(errStorageWholeNotReleased, errStorageWholeNotNamed)
-	}
-	repos, err := self.sidecar.storageWholeRepos(ctx)
-	if err != nil {
-		return nil, errors.Join(errStorageMigrateRetryPending, err)
-	}
-	if err := check(repos); err != nil {
+	if err := self.stopRun(ctx, migrationId, configRepoId, run, check); err != nil {
 		return nil, err
+	}
+	return run, nil
+}
+
+// Has the holder stop its log at the end of run, once run names this device and check takes the repos the log names.
+func (self *storageWholeAcross) stopRun(ctx context.Context, migrationId Id, configRepoId Id, run *ConfigAdoptedRun, check func(repos []*SidecarMigrationRepo) error) error {
+	if !storageWholeNames(run.state, self.destination) {
+		return errors.Join(errStorageWholeNotReleased, errStorageWholeNotNamed)
+	}
+	if err := self.checkRepos(ctx, migrationId, configRepoId, check); err != nil {
+		return err
 	}
 	released, err := self.askRelease(ctx, run)
 	switch {
 	case errors.Is(err, ErrConfigTipMoved):
-		return nil, err
+		return err
 	case err != nil && configAdoptRefused(err):
-		return nil, errors.Join(errStorageWholeNotReleased, err)
+		return errors.Join(errStorageWholeNotReleased, err)
 	case err != nil:
-		return nil, err
+		return err
 	case !equalConfigAdoptionPin(released, run.Tip()):
 		// stopped for this device at an earlier tip than the follower has read: no log goes on past its stop
-		return nil, errors.Join(errStorageMigrateRetryPending, ErrConfigAdoptDisagrees)
+		return errors.Join(errStorageMigrateRetryPending, ErrConfigAdoptDisagrees)
 	}
-	return run, nil
+	return nil
 }
 
 // Records the move of the network store into this device, which its verified log names the store indexer while its

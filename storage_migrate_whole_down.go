@@ -112,14 +112,7 @@ func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, chec
 		}
 		return errors.Join(ErrStorageMigrationHandoverRefused, err)
 	}
-	repos, err := self.sidecar.storageWholeRepos(ctx)
-	if err != nil {
-		return errors.Join(errStorageMigrateRetryPending, err)
-	}
-	if err := check(repos); err != nil {
-		if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
-			return errors.Join(errStorageMigrateRetryPending, err, backErr)
-		}
+	if err := self.checkRepos(ctx, migrationId, configRepoId, check); err != nil {
 		return err
 	}
 	err = self.takeLog(ctx, migrationId, configRepoId)
@@ -136,6 +129,23 @@ func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, chec
 		return errors.Join(errStorageMigrateRetryPending, err, backErr)
 	}
 	return errors.Join(ErrStorageMigrationHandoverRefused, err)
+}
+
+// Has check judge the repos the log names at its newest entry, before its source is asked to stop. Repos that changed
+// since the move listed them say that the log goes on, whatever an earlier run asked of it, so nothing has left the
+// source: the config repo opens again there, and no change to the network's settings waits for the person's next answer.
+func (self *storageWholeDown) checkRepos(ctx context.Context, migrationId Id, configRepoId Id, check func(repos []*SidecarMigrationRepo) error) error {
+	repos, err := self.sidecar.storageWholeRepos(ctx)
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	if err := check(repos); err != nil {
+		if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
+			return errors.Join(errStorageMigrateRetryPending, err, backErr)
+		}
+		return err
+	}
+	return nil
 }
 
 // Stops the config repo under the move's id (the file header's claim row), the move recorded open first.
