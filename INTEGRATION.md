@@ -7471,7 +7471,7 @@ when the page closes.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
 **Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not built yet) gets mail while the page is
+store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not joined yet) gets mail while the page is
 open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
 is open again.
 
