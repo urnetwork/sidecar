@@ -1223,6 +1223,7 @@ barrier storage.backend.sync.after storage_backend_object.go
 barrier storage.backend.sync.before storage_backend_object.go
 barrier storage.backend.write.after storage_backend_object.go
 barrier storage.backend.write.before storage_backend_object.go
+barrier storage.join.closed storage_migrate_designate.go
 barrier storage_backend_wake.send.after storage_backend_wake.go
 barrier storage_backend_wake.send.before storage_backend_wake.go
 barrier storage_clock.deletion.after storage_clock.go

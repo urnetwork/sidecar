@@ -23,7 +23,8 @@ func testWorkPlanReminderTools() map[string]*HarnessToolSpec {
 
 func testWorkPlanReminderPrompt(t *testing.T, world *harnessTestWorld, agent HarnessAgent, calls ...*harnessScriptedCall) []*InferRequest {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	// only ends a run that hangs: thirty turns take 4 to 11 seconds on a busy machine
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(60*time.Second))
 	defer cancel()
 	start := len(world.router.made())
 	world.router.script(calls...)

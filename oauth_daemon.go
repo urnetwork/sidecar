@@ -409,7 +409,7 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 		client, state := reader.client, reader.state
 		log := client.configLog.Load()
 		if log == nil || log.rowsOnly || log.State() != state || client.ctx == nil || client.ctx.Err() != nil ||
-			client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.startFork.Load() != nil ||
+			client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.stoppedAtStart() ||
 			client.hinted > state.n || !client.withheldSince.IsZero() {
 			return nil, ErrConnectionRefused
 		}

@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -41,5 +42,40 @@ func TestMailFillRemoteRequiresLiveConsent(t *testing.T) {
 		if mailRemoteCallIsRead(MailRemoteCallFillCredential) || mailRemoteCallIsRead(MailRemoteCallFillLogins) {
 			t.Fatal("fill routes became cacheable")
 		}
+	}
+}
+
+// A paired device narrows and pages the receiver's vault as its own.
+func TestMailFillRemotePages(t *testing.T) {
+	pair, receiver := newMailRemoteAppsTestPair(t, true)
+	device := pair.paired.client
+	for i := range 5 {
+		entry := testMailVaultEntry(testMailIngestRecipient, "synthetic password")
+		entry.Title = fmt.Sprintf("Shop %d", i)
+		if _, err := receiver.client.PutVaultEntry(t.Context(), entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	titles := map[string]bool{}
+	query := &MailFillQuery{App: true, Max: 2}
+	for pageCount := 1; ; pageCount += 1 {
+		page, err := device.FillLogins(t.Context(), query)
+		if err != nil || pageCount > 3 {
+			t.Fatalf("page %d: %v", pageCount, err)
+		}
+		for _, login := range page.Logins {
+			titles[login.Title] = true
+		}
+		if !page.More {
+			break
+		}
+		query.Cursor = page.Cursor
+	}
+	if len(titles) != 5 {
+		t.Fatalf("listed %d of 5", len(titles))
+	}
+	page, err := device.FillLogins(t.Context(), &MailFillQuery{App: true, Max: 2, Query: "shop 3"})
+	if err != nil || page.More || len(page.Logins) != 1 || page.Logins[0].Title != "Shop 3" {
+		t.Fatalf("a query through the pairing: %v", err)
 	}
 }

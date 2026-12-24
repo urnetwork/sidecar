@@ -385,6 +385,32 @@ func (self *configLogSuiteEnv) baseNaming(signer configLogSuiteDevice, tip *brid
 	})
 }
 
+// The rows a base folding through foldedThrough holds: the log's own there, from the cluster's entries, as a verifier
+// that opens no config head replays them.
+func (self *configLogSuiteEnv) foldRows(foldedThrough uint64) ([]byte, error) {
+	log, err := sidecar.NewConfigLogRowsOnly(sidecar.DefaultConfigLogSettings(), self.signedGenesis)
+	if err != nil {
+		return nil, err
+	}
+	entries := [][]byte{}
+	for n := uint64(1); n <= foldedThrough; n += 1 {
+		entry, err := self.read(sidecar.ConfigEntryKey(self.networkId, n))
+		if err != nil {
+			return nil, err
+		}
+		if entry == nil {
+			return nil, fmt.Errorf("the cluster holds no entry %d", n)
+		}
+		entries = append(entries, entry)
+	}
+	if _, err := log.ApplyRun(entries, sidecar.ConfigRowsOnlySource(func(networkId sidecar.Id, rowsSha256 []byte) ([]byte, error) {
+		return self.read(sidecar.ConfigRowsKey(networkId, rowsSha256))
+	})); err != nil {
+		return nil, err
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(log.State().Rows())
+}
+
 // The tail_verdicts a base after tip folding through foldedThrough carries (DESIGN-DETAILS 5.2.2), as the cluster
 // holds the tail: every statement and tick the suite lands takes effect, and a base carries 0. Two bits an entry,
 // entry foldedThrough+1+j at bits 2j and 2j+1 of byte j/4; empty when nothing is unfolded or a read fails, which the
@@ -773,12 +799,15 @@ func caseConfigLogBases(env *configLogSuiteEnv) error {
 		return err
 	}
 	oldTip := env.tip
-	rows := env.baseOneRows(env.owner, env.signedGenesis)
+	rows, err := env.foldRows(2)
+	if err != nil {
+		return err
+	}
 	if _, err := env.post(sequencer, env.memberAdmit()); err != nil {
 		return err
 	}
 	// signed at the old tip: the tip moved
-	_, err := sequencer.AppendBase(env.ctx, env.networkId, env.base(env.owner, oldTip, rows, 2, 2), rows, nil, env.configRepo.pushes(1, 2))
+	_, err = sequencer.AppendBase(env.ctx, env.networkId, env.base(env.owner, oldTip, rows, 2, 2), rows, nil, env.configRepo.pushes(1, 2))
 	refusal, err := configLogSuiteRefusal(err, http.StatusConflict)
 	if err != nil {
 		return fmt.Errorf("a base at an old tip: %w", err)
@@ -1094,15 +1123,24 @@ func (self *ConfigLogSuiteWorld) Start(sequencer ConfigLogSequencer) error {
 	return self.env.start(sequencer)
 }
 
-// A compactor's fold: a base at the tip folding every entry before it, over rows (the owner's base-1 rows when nil),
-// naming the config head's next version with its push. What bounds the entries a verifier retains (§7.9's retain
-// row); the keyless sequencer takes the rows on their signer's word, as clients check the fold.
+// The rows of a base folding every entry through the tip: the log's own there (§7.9's base row).
+func (self *ConfigLogSuiteWorld) FoldRows() ([]byte, error) {
+	return self.env.foldRows(self.env.tip.GetVersion())
+}
+
+// A compactor's fold: a base at the tip folding every entry before it, over rows (FoldRows' when nil), naming the config
+// head's next version with its push. What bounds the entries a verifier retains (§7.9's retain row). The keyless
+// sequencer refuses rows whose members, devices or other parts the log gives differ from the log's, and takes the rest on
+// the signer's word, as clients check it.
 func (self *ConfigLogSuiteWorld) PostFold(sequencer ConfigLogSequencer, rows []byte) (*bridge.AuthPin, error) {
 	if self.configVersion == 0 {
 		self.configVersion = 1
 	}
 	if rows == nil {
-		rows = self.env.baseOneRows(self.env.owner, self.env.signedGenesis)
+		var err error
+		if rows, err = self.FoldRows(); err != nil {
+			return nil, err
+		}
 	}
 	tip := self.env.tip
 	version := self.configVersion + 1

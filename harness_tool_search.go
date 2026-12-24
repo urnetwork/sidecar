@@ -234,7 +234,7 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 func harnessSearchEnv(ctx context.Context, call *HarnessCall, network harnessDesignNetwork, result *harnessDesignResult, matches func(text []byte) bool) *SearchToolEnv {
 	var visible func(context.Context, *SearchHitRef) bool
 	if host, ok := network.(*harnessSidecarNetwork); ok && host.sidecar != nil {
-		visible = host.sidecar.AgentSearchVisible
+		visible = host.sidecar.AgentSearchVisible()
 	}
 	return &SearchToolEnv{
 		Visible: visible,

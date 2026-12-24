@@ -852,9 +852,10 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	refs, err := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
-		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		auth, device := record.writer.auth(), record.writer.sidecarId
+		vaultId, ok := recordProgramVault(auth, device)
 		if !ok {
-			return nil, self.logReadFailure(approvalId, ErrProgramVaultUnavailable)
+			return nil, self.logReadFailure(approvalId, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable))
 		}
 		catalog, err := programScheduleVersions(ctx, record, vaultId)
 		if err != nil {
@@ -1075,9 +1076,10 @@ func (self *ProgramStanding) lookup(ctx context.Context, canonical []byte, effec
 	if err != nil {
 		return nil, err
 	}
-	vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	auth, device := record.writer.auth(), record.writer.sidecarId
+	vaultId, ok := recordProgramVault(auth, device)
 	if !ok {
-		return nil, ErrProgramVaultUnavailable
+		return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 	}
 	catalog, err := programScheduleVersions(ctx, record, vaultId)
 	if err != nil {

@@ -93,7 +93,6 @@ bridge_statement_rules.go
 clock.go
 clock_at.go
 codec_envelope.go
-compute_config_names_none.go
 config_admit.go
 config_agent_plan.go
 config_apply.go
@@ -101,8 +100,10 @@ config_authkey.go
 config_authority.go
 config_authority_seam.go
 config_base.go
+config_base_log_part.go
 config_cascade.go
 config_client.go
+config_client_refused.go
 config_client_store.go
 config_client_store_json.go
 config_client_store_read.go
@@ -118,11 +119,13 @@ config_keys.go
 config_leaves.go
 config_member_remove.go
 config_names.go
+config_names_none.go
 config_presence.go
 config_projection_local_extents.go
 config_projection_values.go
 config_read_only.go
 config_records.go
+config_records_in_force.go
 config_recovery.go
 config_recovery_veto.go
 config_replay.go
@@ -250,6 +253,7 @@ gkm_yield.go
 id.go
 identity_act.go
 identity_act_stale.go
+identity_act_stop.go
 identity_admission.go
 identity_admission_signing.go
 identity_alarms.go

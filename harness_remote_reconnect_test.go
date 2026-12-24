@@ -407,3 +407,53 @@ func TestHarnessRemoteReconnectWithoutTheList(t *testing.T) {
 		}
 	}
 }
+
+// A device that is open and doesn't answer a subscription loses its connection after the time that a new one has. Until then
+// every other call of its views waits, and after it they go on.
+func TestHarnessRemoteSubscribeOnAnOpenLinkEnds(t *testing.T) {
+	self := newTestHarnessReconnect(t, 4)
+	for range cap(self.goOn) {
+		self.goOn <- struct{}{}
+	}
+	busy := self.agent("busy")
+	owner, err := self.host.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	setLimit := func(limit time.Duration) {
+		self.host.lock.Lock()
+		defer self.host.lock.Unlock()
+		self.host.core.settings.Ssh.EvidenceTimeout = limit
+	}
+	limit := self.host.core.settings.Ssh.EvidenceTimeout
+	setLimit(100 * time.Millisecond)
+	device := self.world.server.target
+	options := &HarnessWatchOptions{Agents: []string{busy.id.String()}}
+	// nothing that needs the device's state is answered
+	device.stateLock.Lock()
+	ended := make(chan error, 1)
+	go func() { ended <- owner.Watch(t.Context(), options, func(*HarnessEvent) {}) }()
+	isEnded := false
+	select {
+	case err = <-ended:
+		isEnded = true
+	case <-time.After(20 * time.Second):
+	}
+	device.stateLock.Unlock()
+	if !isEnded || err == nil {
+		t.Fatalf("a subscription that isn't answered: ended %t, %v", isEnded, err)
+	}
+	setLimit(limit)
+	// the link is opened again by itself
+	view := &testHarnessReconnectView{owner: owner, seqs: make(chan uint64, 64)}
+	deadline := time.Now().Add(20 * time.Second)
+	for owner.Watch(t.Context(), options, func(event *HarnessEvent) { view.seqs <- event.Seq }) != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("no subscription after it")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	self.emit(busy, 1)
+	self.expect("after it", view, 1)
+}
