@@ -22735,6 +22735,8 @@ money      a paid check needs a limit in dollars for each pair. The most a call 
 
 **What it would cost.** Before any paid run, the check measures each harness's real first request against a script and works out a cost from the list prices of 2026-12-23. For the small and the large model of each: Claude Code $3.23 and $42.86, Codex $1.31 and $26.49, sidecar's Harness $1.83 and $12.41. That is about $88 for all six pairs, where entry 3 had guessed $177 from the paper's price for a whole task.
 
+**What has been run (2026-12-24).** The first pair, Claude Code with Claude's small model, ran all 234 times for $0.54, where the estimate was $3.23. Only the calendar skill met the goal, opened in 6 of its 6 judging runs. The other twelve missed it: connections 4 of 6; git and approvals 3; network, programs and enclaves 2; sharing, publish, mail, search, models and support none. No near miss opened a skill in 39 runs. The core skill was opened in 3 of 78. The descriptions are being rewritten. After that the owner has this pair run again, and Claude Code with Claude's large model once, which stops at $15 ([owner decision 1194](DESIGN.md#od-1194)). The other four pairs aren't decided.
+
 ### 54.7 Alternatives considered
 
 | Alternative | Why not |
