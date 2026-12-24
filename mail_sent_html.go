@@ -72,6 +72,8 @@ type mailSentState struct {
 	noSize    bool
 	// a field's or a drawing's own content, already counted
 	dropped bool
+	// inside a drawing or a formula, whose elements close themselves, as HTML's own never do
+	drawing bool
 }
 
 // Whether text at this place shows.
@@ -172,7 +174,7 @@ func (self *mailSentBuilder) html(data []byte) {
 			self.broken = true
 			break
 		}
-		switch tokenizer.Next() {
+		switch token := tokenizer.Next(); token {
 		case html.ErrorToken:
 			// the end: a tokenizer over bytes in memory has no other error
 			self.closeAll()
@@ -191,6 +193,12 @@ func (self *mailSentBuilder) html(data []byte) {
 			if hasAttributes {
 				attributes.read(tokenizer)
 			}
+			if token == html.SelfClosingTagToken && (tag == atom.Svg || tag == atom.Math || self.state.drawing) {
+				// it has no content, not even the raw text that a title's or a style's name begins
+				tokenizer.NextIsNotRawText()
+				self.drawing()
+				continue
+			}
 			self.start(tag, unknownName, &attributes)
 		case html.EndTagToken:
 			name, _ := tokenizer.TagName()
@@ -199,6 +207,13 @@ func (self *mailSentBuilder) html(data []byte) {
 		}
 	}
 	self.closeAll()
+}
+
+// Counts a drawing or a formula that shows here. One inside another is part of it.
+func (self *mailSentBuilder) drawing() {
+	if self.state.shows() {
+		self.message.LeftOut.Embeds += 1
+	}
 }
 
 // The name of an element HTML does not know, "" for one it does.
@@ -439,7 +454,10 @@ func (self *mailSentBuilder) start(tag atom.Atom, name string, attributes *mailS
 		}
 		// a button's words stand, since some mail draws its links as buttons
 		self.state.dropped = self.state.dropped || tag != atom.Button
-	case atom.Svg, atom.Math, atom.Object, atom.Applet, atom.Iframe, atom.Frameset, atom.Audio, atom.Video, atom.Canvas:
+	case atom.Svg, atom.Math:
+		self.drawing()
+		self.state.dropped, self.state.drawing = true, true
+	case atom.Object, atom.Applet, atom.Iframe, atom.Frameset, atom.Audio, atom.Video, atom.Canvas:
 		if self.state.shows() {
 			self.message.LeftOut.Embeds += 1
 		}
@@ -605,7 +623,7 @@ func (self *mailSentBuilder) write(text string) {
 	if text == "" {
 		return
 	}
-	if self.settings.TextMaxByteCount < self.textByteCount+len(text) {
+	if self.settings.TextMaxByteCount < self.textByteCount+len(self.space)+len(text) {
 		self.stopFull()
 		return
 	}
@@ -805,7 +823,7 @@ func (self *mailSentBuilder) picture(attributes *mailSentAttributes) {
 		return
 	}
 	picture := &MailSentPicture{
-		Text:  mailCleanLine(attributes.alt, mailSentPictureTextMaxByteCount),
+		Text:  mailSentLine(attributes.alt, mailSentPictureTextMaxByteCount),
 		Width: max(width, 0), Height: max(height, 0),
 	}
 	source := mailSentAddress(attributes.src)

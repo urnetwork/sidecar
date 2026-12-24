@@ -206,8 +206,34 @@ func TestMailReadSentThroughThePairing(t *testing.T) {
 		"another host's name": func(message *MailSentMessage) {
 			message.Links = append(message.Links, &MailSentLink{Url: "https://a.example/", Host: "b.example"})
 		},
-		"no block":             func(message *MailSentMessage) { message.Blocks[0] = nil },
-		"more blocks than fit": func(message *MailSentMessage) { message.Blocks = make([]*MailSentBlock, settings.BlockMaxCount+1) },
+		"an address that turns around": func(message *MailSentMessage) {
+			message.Links = append(message.Links, &MailSentLink{Url: "https://a.example/?q=\u05d0", Host: "a.example"})
+		},
+		"words that name no host": func(message *MailSentMessage) {
+			message.Links = append(message.Links, &MailSentLink{Url: "https://a.example/", Host: "a.example", OtherHost: "a site"})
+		},
+		"a person of a look-alike": func(message *MailSentMessage) {
+			message.Links = append(message.Links, &MailSentLink{MailTo: &MailSentMailTo{To: []string{"lee@b\u0430nk.example"}}})
+		},
+		"nobody to write to": func(message *MailSentMessage) {
+			message.Links = append(message.Links, &MailSentLink{MailTo: &MailSentMailTo{To: []string{}, Cc: []string{"lee@post.example"}}})
+		},
+		"a subject of two lines": func(message *MailSentMessage) {
+			message.Links = append(message.Links, &MailSentLink{MailTo: &MailSentMailTo{To: []string{"lee@post.example"}, Subject: "a\nBcc: b"}})
+		},
+		"a letter that turns around": func(message *MailSentMessage) {
+			message.Links = append(message.Links, &MailSentLink{MailTo: &MailSentMailTo{To: []string{"lee@post.example"}, Text: "a\u202eb"}})
+		},
+		"words that turn around":         func(message *MailSentMessage) { message.Blocks[0].Spans[0].Text = "a\u202eb" },
+		"a picture's words in two lines": func(message *MailSentMessage) { message.Pictures[0].Text = "a\nb" },
+		"a picture from no host":         func(message *MailSentMessage) { message.Pictures[1].Host = "" },
+		"a picture from a look-alike":    func(message *MailSentMessage) { message.Pictures[1].Host = "cdn.ex\u00e4mple" },
+		"a picture of a file it has not": func(message *MailSentMessage) { message.Pictures[0].Attachment = 2 },
+		"a picture as wide as a wall":    func(message *MailSentMessage) { message.Pictures[0].Width = 1 << 20 },
+		"a heading below the last":       func(message *MailSentMessage) { message.Blocks[0].Level = 7 },
+		"less than nothing left out":     func(message *MailSentMessage) { message.LeftOut.Forms = -1 },
+		"no block":                       func(message *MailSentMessage) { message.Blocks[0] = nil },
+		"more blocks than fit":           func(message *MailSentMessage) { message.Blocks = make([]*MailSentBlock, settings.BlockMaxCount+1) },
 	} {
 		message, err := pair.receiver.client.ReadSent(ctx, ref)
 		if err != nil {

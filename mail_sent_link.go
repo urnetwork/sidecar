@@ -3,10 +3,11 @@
 // Where the links of a message go (mail_sent.go; DESIGN-UI.md B12, QD-1745): what the page says before one opens.
 //
 //	web     http and https, with a host and no name before it, which would make one address look like another. The host
-//	        is its ASCII form, so a look-alike shows the code it stands for, and no direction mark or unseen character
-//	        is part of it. The address that opens is the one shown
-//	mail    a mailto link's addresses, subject and text, each cleaned and bounded. Its Bcc is dropped, since the person
-//	        would send to someone they were not shown, and so is a file it names
+//	        is its ASCII form, so a look-alike shows the code it stands for, and every other letter of the address is an
+//	        escape, so none turns it around or goes unseen. The address that opens is the one shown
+//	mail    a mailto link's addresses, subject and text, each cleaned and bounded, and an address's domain as a link's
+//	        host. Its Bcc is dropped, since the person would send to someone they were not shown, and so is a file it
+//	        names
 //	words   the host a link's words name, where they are an address and nothing else: another host than the link's is
 //	        told apart by its registrable domain, so www. and a sender's own subdomains are the same place
 //
@@ -15,6 +16,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"net/mail"
 	"net/url"
 	"strings"
@@ -63,7 +65,23 @@ func mailSentAddress(value string) string {
 	}, value)
 }
 
-// An http or https address with its host in ASCII, and that host; false for one that is not plainly anyone's.
+// address with each byte past ASCII as its escape: a query's stand as sent in net/url's own form.
+func mailSentAscii(address string) string {
+	if !strings.ContainsFunc(address, func(character rune) bool { return unicode.MaxASCII < character }) {
+		return address
+	}
+	builder := strings.Builder{}
+	for index := range len(address) {
+		if one := address[index]; one <= unicode.MaxASCII {
+			builder.WriteByte(one)
+		} else {
+			fmt.Fprintf(&builder, "%%%02X", one)
+		}
+	}
+	return builder.String()
+}
+
+// An http or https address in ASCII, and its host; false for one that is not plainly anyone's.
 func mailSentWebAddress(value string, maxByteCount int) (string, string, bool) {
 	if strings.HasPrefix(value, "//") {
 		// the page's own scheme, which mail has none of
@@ -86,7 +104,7 @@ func mailSentWebAddress(value string, maxByteCount int) (string, string, bool) {
 	if port != "" {
 		address.Host += ":" + port
 	}
-	opened := address.String()
+	opened := mailSentAscii(address.String())
 	if maxByteCount < len(opened) {
 		return "", "", false
 	}
@@ -143,7 +161,7 @@ func mailSentMailToOf(value string, settings *MailSentSettings) *MailSentMailTo 
 		case "cc":
 			mailTo.Cc = addresses(mailTo.Cc, text)
 		case "subject":
-			mailTo.Subject = mailCleanLine(text, mailIndexSubjectMaxByteCount)
+			mailTo.Subject = mailSentLine(text, mailIndexSubjectMaxByteCount)
 		case "body":
 			mailTo.Text = mailCleanText([]byte(text), settings.MailToTextMaxByteCount)
 		}
@@ -154,7 +172,8 @@ func mailSentMailToOf(value string, settings *MailSentSettings) *MailSentMailTo 
 	return mailTo
 }
 
-// One address of a mailto link without its name, which is the link's word for someone and not the person's; "" for none.
+// One address of a mailto link without its name, which is the link's word for someone and not the person's, its domain
+// as a link's host is; "" for none, and for one that has to be written in quotes.
 func mailSentPerson(value string) string {
 	if MailAddressMaxByteCount < len(value) {
 		return ""
@@ -163,7 +182,21 @@ func mailSentPerson(value string) string {
 	if err != nil || strings.ContainsFunc(parsed.Address, func(character rune) bool { return isMailControl(character) || unicode.IsSpace(character) }) {
 		return ""
 	}
-	return parsed.Address
+	at := strings.LastIndexByte(parsed.Address, '@')
+	host := mailSentHost(parsed.Address[at+1:])
+	if host == "" {
+		return ""
+	}
+	address := parsed.Address[:at+1] + host
+	if again, err := mail.ParseAddress(address); err != nil || again.Address != address || MailAddressMaxByteCount < len(address) {
+		return ""
+	}
+	return address
+}
+
+// value as one line of at most maxByteCount bytes, which again is itself.
+func mailSentLine(value string, maxByteCount int) string {
+	return strings.TrimRight(mailCleanLine(value, maxByteCount), " ")
 }
 
 // The host a link's words name, in ASCII, where they are one address and nothing else; "" for any other words.

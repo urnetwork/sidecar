@@ -20,7 +20,12 @@ func testMailSentHtml(html string, settings *MailSentSettings, parts ...string) 
 		walk.parts[part] = &mailSentPart{leafNumber: index + 2, attachment: index + 1}
 	}
 	walk.add([]mailSentSection{{html: true, data: []byte(html)}})
-	return mailSentMessageOf(context.Background(), walk, settings)
+	message := mailSentMessageOf(context.Background(), walk, settings)
+	for index := range parts {
+		message.Files = append(message.Files, &MailSentFile{Number: index + 1, Name: "file"})
+	}
+	message.FileCount = len(message.Files)
+	return message
 }
 
 // A message's blocks, one line each: what a page draws, in letters.
@@ -244,6 +249,74 @@ func TestMailSentWalkChoosesTheParts(t *testing.T) {
 	}
 }
 
+// A drawing or a formula that closes itself hides nothing after it, and neither does one whose own elements close
+// themselves, however many: only these do, as HTML has it.
+func TestMailSentHtmlDrawingsThatCloseThemselves(t *testing.T) {
+	for html, c := range map[string]struct {
+		lines  []string
+		embeds int
+	}{
+		"<p>a<svg viewBox='0 0 1 1'/>b</p>": {[]string{"ab"}, 1},
+		"<math/><p>after</p>":               {[]string{"after"}, 1},
+		"<p>a</p><svg>" + strings.Repeat("<path d='M0 0'/>", 600) + "</svg><p>b</p>": {[]string{"a", "b"}, 1},
+		"<svg><title/><style/><path d='M0 0'></path></svg><p>b</p>":                  {[]string{"b"}, 1},
+		"<svg><title>Logo</title><g/><svg/></svg><svg/><p>b</p>":                     {[]string{"b"}, 2},
+		"<p><b/>bold</p>": {[]string{"b{bold}"}, 0},
+	} {
+		message := testMailSentHtml(html, DefaultMailSentSettings())
+		if lines := testMailSentLines(message); message.Broken || !slices.Equal(lines, c.lines) || message.LeftOut.Embeds != c.embeds {
+			t.Errorf("%.40s: %q, broken %t, %d drawings", html, lines, message.Broken, message.LeftOut.Embeds)
+		}
+	}
+}
+
+// The address of a link is ASCII to its last letter, so nothing in it turns around where a page shows it, and reading
+// it again changes nothing.
+func TestMailSentLinkIsAscii(t *testing.T) {
+	settings := DefaultMailSentSettings()
+	for href, want := range map[string]string{
+		"https://a.example/p\u00e4th?q=\u05d0\u05d1&b=%D7%90#\u0436": "https://a.example/p%C3%A4th?q=%D7%90%D7%91&b=%D7%90#%D0%B6",
+		"HTTPS://b\u0430nk.example/?\xff":                            "https://xn--bnk-6cd.example/?%FF",
+		"http://a.example/?" + strings.Repeat("\u044f", 1500):        "",
+	} {
+		link := mailSentLinkOf(href, settings)
+		if want == "" {
+			if link != nil {
+				t.Errorf("an address of %d bytes was taken", len(link.Url))
+			}
+			continue
+		}
+		if link == nil || link.Url != want {
+			t.Errorf("%q gave %+v", href, link)
+			continue
+		}
+		if !link.valid(settings) {
+			t.Errorf("%q is not taken again", link.Url)
+		}
+	}
+}
+
+// A file past the ones a message lists is no picture's own.
+func TestMailSentPictureOfAnUnlistedFile(t *testing.T) {
+	settings := DefaultMailSentSettings()
+	settings.FileMaxCount = 1
+	walk := newMailSentWalk(settings)
+	message := "Subject: x\r\nContent-Type: multipart/related; boundary=r\r\n\r\n"
+	for _, part := range []string{
+		"Content-Type: text/html\r\n\r\n<img src=cid:a><img src=cid:b>", "Content-ID: <a>\r\nContent-Type: image/png; name=a.png\r\n\r\nx",
+		"Content-ID: <b>\r\nContent-Type: image/png; name=b.png\r\n\r\nx",
+	} {
+		message += "--r\r\n" + part + "\r\n"
+	}
+	if _, err := mailParseVisit(strings.NewReader(message+"--r--\r\n"), nil, walk); err != nil {
+		t.Fatal(err)
+	}
+	sent := mailSentMessageOf(context.Background(), walk, settings)
+	if len(walk.files) != 1 || walk.fileCount != 2 || len(sent.Pictures) != 2 || sent.Pictures[0].Attachment != 1 || sent.Pictures[1].Attachment != 0 || !sent.Pictures[1].Inside {
+		t.Errorf("%d of %d files listed, the pictures %q", len(walk.files), walk.fileCount, testMailSentLines(sent))
+	}
+}
+
 // A mailto link gives what it asks to be written, and never a hidden copy or a file.
 func TestMailSentMailToDropsWhatThePersonWouldNotSee(t *testing.T) {
 	settings := DefaultMailSentSettings()
@@ -261,7 +334,12 @@ func TestMailSentMailToDropsWhatThePersonWouldNotSee(t *testing.T) {
 	if err != nil || strings.Contains(string(encoded), "passwd") || strings.Contains(string(encoded), "bcc") {
 		t.Errorf("the link carries %s: %v", encoded, err)
 	}
-	for _, href := range []string{"mailto:", "mailto:?bcc=spy@evil.example", "mailto:not an address"} {
+	// an address's domain is shown as a link's host is
+	link = mailSentLinkOf("mailto:Lee@Post.Example,lee@b\u0430nk.example,lee@[192.0.2.1],lee@-a.example?cc=%22a%20b%22@post.example", settings)
+	if link == nil || !slices.Equal(link.MailTo.To, []string{"Lee@post.example", "lee@xn--bnk-6cd.example"}) || len(link.MailTo.Cc) != 0 || !link.valid(settings) {
+		t.Errorf("the addresses %+v", link)
+	}
+	for _, href := range []string{"mailto:", "mailto:?bcc=spy@evil.example", "mailto:not an address", "mailto:lee@[192.0.2.1]"} {
 		if link := mailSentLinkOf(href, settings); link != nil {
 			t.Errorf("%q opened %+v", href, link)
 		}

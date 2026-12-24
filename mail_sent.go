@@ -239,7 +239,12 @@ func mailSentHasHtml(sections []mailSentSection) bool {
 func (self *mailSentWalk) leaf(leaf *mailParseLeaf) bool {
 	if name := strings.Trim(strings.TrimSpace(leaf.get("Content-Id")), "<>"); name != "" && len(name) <= mailSentPartNameMaxByteCount {
 		if self.parts[name] == nil {
-			self.parts[name] = &mailSentPart{leafNumber: leaf.number, attachment: leaf.attachment}
+			part := &mailSentPart{leafNumber: leaf.number}
+			if leaf.attachment <= self.fileMaxCount {
+				// past it the file is not listed
+				part.attachment = leaf.attachment
+			}
+			self.parts[name] = part
 		}
 	}
 	if leaf.attachment != 0 {

@@ -2,8 +2,9 @@
 
 // A message as it was sent on a device whose mail is on the receiver it is paired with (mail_sent.go; mail_remote.go):
 // the receiver makes the blocks and the pictures' copies, and this device keeps them sealed as it keeps the message's
-// text (mail_remote_cache.go). What arrives is checked as a stranger's is: a place that names nothing is refused, so an
-// app draws every number it is given, and a copy is read for its size before an app draws it.
+// text (mail_remote_cache.go). What arrives is checked as a stranger's is, by the functions that make it: a text, a
+// host, an address or a link that this device would not have made is refused, and so is a place that names nothing, so an
+// app draws every number and word it is given. A copy is read for its size before an app draws it.
 
 package sidecar
 
@@ -15,6 +16,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"slices"
 )
 
 // The bytes of a reply's body, ErrMailStoreTooLarge past maxByteCount.
@@ -49,10 +51,12 @@ func (self *mailRemoteCall) readSent(ctx context.Context, ref MailMessageRef) (*
 	if err := json.Unmarshal(data, message); err != nil || !message.valid(settings) {
 		return nil, fmt.Errorf("%w: a message out of shape", ErrMailRemoteRefused)
 	}
+	message.Trust = message.Trust.received()
 	return message, nil
 }
 
-// Whether a message from the receiver names only what it has, within settings, and opens only what a link may.
+// Whether a message from the receiver names only what it has, within settings, shows only text this device would, and
+// opens only what a link may.
 func (self *MailSentMessage) valid(settings *MailSentSettings) bool {
 	if self.LeftOut == nil {
 		self.LeftOut = &MailSentLeftOut{}
@@ -64,39 +68,58 @@ func (self *MailSentMessage) valid(settings *MailSentSettings) bool {
 		return false
 	}
 	for _, link := range self.Links {
-		if link == nil {
-			return false
-		}
-		if link.MailTo != nil {
-			if link.Url != "" || len(link.MailTo.To) == 0 {
-				return false
-			}
-			continue
-		}
-		if opened, host, ok := mailSentWebAddress(link.Url, settings.LinkMaxByteCount); !ok || opened != link.Url || host != link.Host {
+		if link == nil || !link.valid(settings) {
 			return false
 		}
 	}
+	within := func(number int, most int) bool { return 0 <= number && number <= most }
 	for _, picture := range self.Pictures {
-		if picture == nil {
+		if picture == nil || picture.Text != mailSentLine(picture.Text, mailSentPictureTextMaxByteCount) ||
+			!within(picture.Width, mailSentPictureSideMaxCount) || !within(picture.Height, mailSentPictureSideMaxCount) ||
+			!within(picture.Attachment, len(self.Files)) || picture.Inside != (picture.Host == "") || picture.Host != mailSentHost(picture.Host) {
 			return false
 		}
 	}
-	names := func(place int, count int) bool { return 0 <= place && place <= count }
-	spanCount := 0
+	spanCount, textByteCount := 0, 0
 	for _, block := range self.Blocks {
-		if block == nil || !names(block.Link, len(self.Links)) || !names(block.Picture, len(self.Pictures)) ||
-			(block.Kind == MailSentBlockPicture) != (block.Picture != 0) {
+		if block == nil || !within(block.Link, len(self.Links)) || !within(block.Picture, len(self.Pictures)) ||
+			(block.Kind == MailSentBlockPicture) != (block.Picture != 0) || !within(block.Level, 6) || !within(block.Quote, mailSentQuoteMaxCount) ||
+			!within(block.List, mailSentListMaxCount) || !within(block.Number, mailSentNumberMaxCount) {
 			return false
 		}
 		spanCount += len(block.Spans)
 		for _, span := range block.Spans {
-			if span == nil || !names(span.Link, len(self.Links)) {
+			if span == nil || !within(span.Link, len(self.Links)) || span.Text != mailCleanText([]byte(span.Text), len(span.Text)) {
+				return false
+			}
+			textByteCount += len(span.Text)
+		}
+	}
+	leftOut := self.LeftOut
+	return spanCount <= settings.SpanMaxCount && textByteCount <= settings.TextMaxByteCount &&
+		0 <= min(leftOut.Forms, leftOut.Hidden, leftOut.Embeds, leftOut.Trackers, leftOut.Pictures, leftOut.Links)
+}
+
+// Whether a link from the receiver is one that this device would make: its address, the host it opens and the one its
+// words name, or what it asks to be written.
+func (self *MailSentLink) valid(settings *MailSentSettings) bool {
+	if mailTo := self.MailTo; mailTo != nil {
+		if self.Url != "" || self.Host != "" || self.OtherHost != "" || len(mailTo.To) == 0 || mailSentMailToMaxCount < len(mailTo.To)+len(mailTo.Cc) {
+			return false
+		}
+		for _, address := range slices.Concat(mailTo.To, mailTo.Cc) {
+			if address == "" || address != mailSentPerson(address) {
 				return false
 			}
 		}
+		return mailTo.Subject == mailSentLine(mailTo.Subject, mailIndexSubjectMaxByteCount) &&
+			mailTo.Text == mailCleanText([]byte(mailTo.Text), settings.MailToTextMaxByteCount)
 	}
-	return spanCount <= settings.SpanMaxCount
+	opened, host, ok := mailSentWebAddress(self.Url, settings.LinkMaxByteCount)
+	if !ok || opened != self.Url || host != self.Host {
+		return false
+	}
+	return self.OtherHost == "" || self.OtherHost == mailSentHost(self.OtherHost) && !mailSentSameHost(self.OtherHost, self.Host)
 }
 
 // One picture that came inside the message (MailClient.ReadSentPicture), through the receiver.
@@ -131,6 +154,6 @@ func mailSentRemoteImage(reply *MailRemoteReply, settings *MailSentPictureSettin
 		settings.SidePixelMaxCount < config.Width || settings.SidePixelMaxCount < config.Height || settings.PixelMaxCount < config.Width*config.Height {
 		return nil, fmt.Errorf("%w: a picture out of shape", ErrMailRemoteRefused)
 	}
-	image.Data = data
+	image.Data, image.Trust = data, image.Trust.received()
 	return image, nil
 }
