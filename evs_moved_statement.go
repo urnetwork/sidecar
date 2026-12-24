@@ -14,7 +14,8 @@
 //	         says
 //	whole    a whole move needs none: its pins lie in the log it carries (D-EVS-82)
 //
-// A legacy EvsMoved without a signed pin is still judged at the newest state.
+// A legacy EvsMoved without a signed pin is still judged at the newest state, and so is one a reader is served whose pin
+// lies before what the reader retains.
 //
 // The migrate route verifies the driver's boundary against the destination's staged head and migration.
 
@@ -365,6 +366,27 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 	return boundary, nil
 }
 
+// The boundary of an EvsMoved that VerifyEvsMoved refused for its pin alone, which lies before what state retains. The
+// merge was judged at that pin when it filed the EvsMoved, and a reader keeps a boundary in memory alone, so after a
+// start past a new base the merged history would be refused as a fork for good. The signer vouches for it while it is a
+// repo admin now, as for an EvsMoved that names no pin: that admin could sign one at a retained pin.
+func verifyEvsMovedPruned(state GkmAuthView, signedBytes []byte, refId Id) (*EvsMovedBoundary, error) {
+	signed, boundary, err := parseEvsMoved(signedBytes)
+	if err != nil {
+		return nil, err
+	}
+	if boundary.RefId != refId {
+		return nil, fmt.Errorf("%w: an EvsMoved of another ref", ErrEvsStatementRefused)
+	}
+	if !EvsRepoAdminIn(state, boundary.RepoId, boundary.SignerId) {
+		return nil, fmt.Errorf("%w: an EvsMoved pinned before what the reader retains, by one that is no repo admin now", ErrEvsStatementRefused)
+	}
+	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
+		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrEvsStatementRefused, err)
+	}
+	return boundary, nil
+}
+
 // Checks a served Signed EvsMoved against the reader's verified authorization log and keeps its boundary on the client,
 // where the walk finds it. A boundary already kept with another head is never replaced: the merge's history has one
 // boundary per ref.
@@ -374,6 +396,9 @@ func (self *EvsVerifier) AcceptMoved(signedBytes []byte, repoId Id, refId Id) (*
 		return nil, err
 	}
 	boundary, err := VerifyEvsMoved(state, signedBytes, repoId, refId)
+	if errors.Is(err, ErrGkmAuthNotRetained) {
+		boundary, err = verifyEvsMovedPruned(state, signedBytes, refId)
+	}
 	if err != nil {
 		return nil, err
 	}

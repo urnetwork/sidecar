@@ -409,6 +409,12 @@ func (self *BridgeFiler) view(ctx context.Context) (*bridgeFileView, error) {
 		if block, err := readBridgeBlockInForce(view.head, state); err == nil {
 			view.block = block
 		}
+		if !view.policy.community() {
+			// a Team's own roles say where a device's address lies (§17.4's Role ranges)
+			if view.policy, err = hostedBridgeAddressPolicyFor(view.head, state, self.clock.Now()); err != nil {
+				return nil, fmt.Errorf("%w: the team's roles: %w", ErrBridgeFileNoState, err)
+			}
+		}
 	}
 	return view, nil
 }

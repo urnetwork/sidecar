@@ -247,7 +247,7 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 			// api said nothing of it: the removal is kept, and goes again until api answers (identity_remove_api.go)
 			self.log.Infof("[identity]the previous client's removal goes again: %s", err)
 			remove := &sidecarPendingRemove{id: oldClientId.String(), replacedByJwt: pending.PreviousByJwt}
-			if err := secrets.Put(sidecarPendingRemovePrefix+remove.id, remove.encode()); err != nil {
+			if err := secrets.Put(remove.recordName(), remove.encode()); err != nil {
 				return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
 			}
 			self.retryPendingRemoves()

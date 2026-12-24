@@ -109,10 +109,14 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 }
 
 // Publish plan transitions to the workers that can remake parked calls.
+// The open run's record holds them too, since a restart lifts no wait for Go.
 func (self *harnessAgent) setPlanning(plan harnessPlanning) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.planning = plan
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.planning = plan
+	}()
+	self.harness.openRunPlanningUpdate(self, plan)
 }
 
 // A start or revision stays read-only across all calls in the same batch.

@@ -555,6 +555,16 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // A removal nothing was done for: the plan's lines name the inboxes and what to do first.
 var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
 
+// A removal nothing was done for: the person said yes to one that takes no device along.
+var errUrMemberAdmittedSince = errors.New("nothing changed: the member was admitted meanwhile, so removing them now does more than you were shown; run this again to see what")
+
+// Whether err, a daemon call's, says that the verified log holds no such member: the daemon's refusal carries the core's
+// error as its words alone.
+func urMemberUnlogged(err error) bool {
+	refusal, ok := errors.AsType[*sidecar.DaemonRpcError](err)
+	return ok && refusal.Message == sidecar.ErrMemberPlanNoMember.Error()
+}
+
 // The plan's lines, as the terminal shows them before the person answers.
 func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 	ids := func(values []sidecar.Id) string {
@@ -594,9 +604,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	params := &urMemberRevokeParams{MemberId: memberId}
 	plan := &urMemberRevokePlanReply{}
 	err = cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan)
-	// the daemon's refusal carries the core's error as its words alone
-	rpcErr := &sidecar.DaemonRpcError{}
-	unlogged := errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrMemberPlanNoMember.Error()
+	unlogged := urMemberUnlogged(err)
 	if err != nil && !unlogged {
 		return err
 	}
@@ -627,6 +635,16 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	if !confirmed {
 		cli.printf("nothing changed\n")
 		return nil
+	}
+	if unlogged {
+		// another admin's device may have admitted them while the person read, and the denial ends what could hand their
+		// keys on
+		switch err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan); {
+		case err == nil:
+			return errUrMemberAdmittedSince
+		case !urMemberUnlogged(err):
+			return err
+		}
 	}
 	command, err := urAdminCommand("POST", "/network/member-remove", map[string]any{"member_id": memberId.String()})
 	if err != nil {
@@ -661,11 +679,13 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 			cli.printf("%s\n", urAdminMemberRemoveBundleNote)
 		}
 	}
-	if unlogged {
+	act := &urMemberRevokeActReply{}
+	err = cli.callDaemon(ctx, urMethodAdminMemberAct, params, true, act)
+	if urMemberUnlogged(err) {
+		// asked all the same, since an admission can land beside the denial: the log holds nothing of them, so none is owed
 		return nil
 	}
-	act := &urMemberRevokeActReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminMemberAct, params, true, act); err != nil {
+	if err != nil {
 		return fmt.Errorf("the MemberRevoke is still owed, and members still encrypt to the member's devices: %w", err)
 	}
 	switch {

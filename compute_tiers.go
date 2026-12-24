@@ -259,16 +259,20 @@ type ComputeTierReview struct {
 	Current      ComputePeriod `json:"current"`
 }
 
-// What a smaller plan's review tells the person before they confirm: the plan they paid for runs to its end, and only
-// the next renewal is the smaller one's, at its price, so nothing is charged or given back today (D-BAL-8). Empty for
-// a larger plan or a first one, which start at once.
+// What the review of a smaller plan, or of the plan the running month was paid at, tells the person before they confirm:
+// the plan they paid for runs to its end, and only the next renewal is the smaller one's, at its price, or theirs again
+// where they had moved down before, so nothing is charged or given back today (D-BAL-8). Empty for a larger plan or a
+// first one, which start at once.
 func (self *ComputeTierReview) RenewalLine() string {
 	current, ok := ParseComputeTier(self.Current.Tier)
-	if !ok || current <= self.Tier || self.Current.EndMs <= 0 {
+	if !ok || current < self.Tier || self.Current.EndMs <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s starts when %s renews on %s", self.Tier.Name(), current.Name(),
-		time.UnixMilli(self.Current.EndMs).UTC().Format("Jan 2, 2006"))
+	end := time.UnixMilli(self.Current.EndMs).UTC().Format("Jan 2, 2006")
+	if current == self.Tier {
+		return fmt.Sprintf("%s renews on %s", current.Name(), end)
+	}
+	return fmt.Sprintf("%s starts when %s renews on %s", self.Tier.Name(), current.Name(), end)
 }
 
 // The exact change the control app or CLI presents to the person.

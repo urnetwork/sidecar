@@ -111,7 +111,8 @@ type scrubRewrite struct {
 	scanned map[Id]Id
 	// each entry a scan of this process found a value in, by value: a copy keeps no marker that says so afterwards
 	placed map[string]map[Id]bool
-	// the erasures a replacement names that did not finish, by id: nothing counts as gone until each did
+	// the erasures that did not finish, by id, those this device's journals hold among them (finish): nothing counts as
+	// gone until each did
 	unmade map[Id]*RecordEraseArgs
 	// the person's memory, a file of the vault beside its record (scrub_rewrite_memory.go); nil for a record no Sidecar
 	// holds
@@ -205,10 +206,17 @@ func scrubRewriteTurn(holders []scrubHolder, self Id, firstId Id, timeout time.D
 	return time.Duration(turn) * timeout, found
 }
 
-// Finishes every erasure a replacement in the vault names and nobody made: this device's own at once, another's once
-// it had its time. Answers the erasures it made.
+// Finishes every erasure a replacement in the vault names and nobody made: this device's own at once, one an earlier pass
+// or process of it began among them, another's once it had its time. Answers the erasures it made.
 func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *ScrubSettings) ([]Id, error) {
 	made := []Id{}
+	begun, _, err := self.record.Eraser().redactionsBegun(self.vault)
+	if err != nil {
+		return made, err
+	}
+	for _, args := range begun {
+		self.leaveUnmade(args)
+	}
 	for _, erasureId := range slices.SortedFunc(maps.Keys(self.unmade), Id.Cmp) {
 		if err := self.erase(ctx, self.unmade[erasureId]); err != nil {
 			return made, err
@@ -238,6 +246,18 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 	return made, nil
 }
 
+// Whether an erasure of a redaction in the vault has more to do, those of made aside where this device finished them: its
+// entries may still open, or the search index still list them.
+func (self *scrubRewrite) erasing(made []Id) (bool, error) {
+	begun, waits, err := self.record.Eraser().redactionsBegun(self.vault)
+	if err != nil {
+		return true, err
+	}
+	return waits || 0 < len(begun) || slices.ContainsFunc(self.record.reader.redactionsOpen(self.vault), func(id Id) bool {
+		return !slices.Contains(made, id)
+	}), nil
+}
+
 // Whether the last finished scan looked for all of values in log as it stands at revision.
 func (self *scrubRewrite) current(log *recordReadLog, revision uint64, values map[string]*RedactionEntry) bool {
 	for id := range values {
@@ -251,15 +271,20 @@ func (self *scrubRewrite) current(log *recordReadLog, revision uint64, values ma
 // Makes one erasure, kept as unmade until it is through: a refused one leaves its entries' keys standing while this
 // device's reader counts them erased already.
 func (self *scrubRewrite) erase(ctx context.Context, args *RecordEraseArgs) error {
-	if self.unmade == nil {
-		self.unmade = map[Id]*RecordEraseArgs{}
-	}
-	self.unmade[*args.ErasureId] = args
+	self.leaveUnmade(args)
 	if _, err := self.record.Eraser().Erase(ctx, args); err != nil {
 		return err
 	}
 	delete(self.unmade, *args.ErasureId)
 	return nil
+}
+
+// Keeps args as an erasure still to make.
+func (self *scrubRewrite) leaveUnmade(args *RecordEraseArgs) {
+	if self.unmade == nil {
+		self.unmade = map[Id]*RecordEraseArgs{}
+	}
+	self.unmade[*args.ErasureId] = args
 }
 
 // Has the scans look for values: from the start where one of them is new.
