@@ -31,3 +31,35 @@ func WithAuthFeaturesImplementedForTest(t testing.TB, features AuthFeature, frag
 	}
 	authFeatureRegistrations = registrations
 }
+
+// Runs run as a release without feature, which every log made meanwhile stays: a device that did not update.
+func WithoutAuthFeatureForTest(feature AuthFeature, run func()) {
+	saved := authFeatureRegistrations
+	defer func() {
+		authFeatureRegistrations = saved
+	}()
+	authFeatureRegistrations = slices.DeleteFunc(slices.Clone(saved), func(registration *authFeatureRegistration) bool {
+		return registration.feature == feature
+	})
+	run()
+}
+
+// Runs run as a release from before every feature.
+func WithoutAuthFeaturesForTest(run func()) {
+	saved := authFeatureRegistrations
+	defer func() {
+		authFeatureRegistrations = saved
+	}()
+	authFeatureRegistrations = []*authFeatureRegistration{}
+	run()
+}
+
+// Runs run as a later release, which implements a feature this build's format doesn't name.
+func WithLaterAuthFeatureForTest(run func()) {
+	saved := authFeatureRegistrations
+	defer func() {
+		authFeatureRegistrations = saved
+	}()
+	authFeatureRegistrations = append(slices.Clone(saved), &authFeatureRegistration{feature: 1 << 6})
+	run()
+}

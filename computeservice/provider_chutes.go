@@ -248,6 +248,7 @@ func (self *chutesProvider) teeAdapter(route computeTeeRoute) (*computeChutesTee
 		canInvoke: self.canInvoke,
 		transport: transport,
 		now:       self.args.Clock.Now,
+		log:       self.args.Log,
 	})
 }
 

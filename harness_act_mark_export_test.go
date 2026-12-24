@@ -49,6 +49,11 @@ func (self *GateForTest) Requests() []*protocol.ApprovalRequest {
 	return requests
 }
 
+// The person has chosen that a child works without a reviewer, for which these tests have no second model.
+func (self *Harness) SetSingleWorkerForTest() {
+	self.reviewSettings = harnessTestSingleWorkerSettings
+}
+
 // Says that every session is free, and that silentId never gave up the ones it wrote, the zero Id for nobody. Where runIds are given,
 // those alone: it gave up the others.
 func (self *SessionContinue) SetSilentHolderForTest(silentId Id, runIds ...Id) {

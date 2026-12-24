@@ -102,6 +102,8 @@ func TestPushTakesTheFirstHeadTheLogNamesAtAnyTime(t *testing.T) {
 			if refusal := fixture.postAsWriter(fixture.aged(26*time.Hour, "second")); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
 				t.Fatalf("an old push on the first head: %v", refusal)
 			}
+			// a ref records one refusal in each interval
+			fixture.clock.Advance(fixture.settings.RefusalFenceInterval)
 			if refusal := fixture.postAsWriter(rival); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
 				t.Fatalf("the refused push again, past the first head: %v", refusal)
 			}

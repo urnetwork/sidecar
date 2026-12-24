@@ -216,6 +216,21 @@ func ComputeTeeFinish(ctx context.Context, db operator.Db, opKey operator.Id, op
 	}, operator.DbIsolationReadCommitted)
 }
 
+// Gives the network's request id back once its operation finished as decision, a release: nothing ran for it, so the
+// device may send the same request to another instance under another grant. The row keeps its nonce, spent for good, and
+// spent in the request's place, which must be a digest no request has.
+func ComputeTeeReopen(ctx context.Context, db operator.Db, opKey operator.Id, decision []byte, request, spent [sha256.Size]byte) error {
+	if len(decision) == 0 || request == spent || spent == ([sha256.Size]byte{}) {
+		return ErrComputeTeeGrant
+	}
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		return computeTeeWrite(ctx, tx, `
+			UPDATE compute_tee_grant SET request_digest = $4
+			WHERE op_key = $1 AND decision = $2 AND request_digest = $3 AND finished IS NOT NULL
+		`, opKey, decision, request[:], spent[:])
+	}, operator.DbIsolationReadCommitted)
+}
+
 // Read a committed operation for reconciliation. A missing row proves nothing about execution.
 func ComputeTeeRead(ctx context.Context, db operator.Db, opKey operator.Id) (*ComputeTeeReceipt, error) {
 	receipt := &ComputeTeeReceipt{}

@@ -79,6 +79,9 @@ var clientPatterns = []string{".", "./protocol", "./protocol/bridge", "./device"
 // What a desktop's sdk links beside those: an app there builds and runs Go apps itself (DESIGN-COMPUTE §58.2, §58.3).
 var desktopPatterns = slices.Concat(clientPatterns, []string{"./goappbuilder", "./goappengine"})
 
+// What a Mac's sdk links beside those: its apps hear there what changed in the person's folders (owner decision 1227).
+var macPatterns = slices.Concat(desktopPatterns, []string{"./macfolders"})
+
 // The packages Apple's network extensions link (D-SDK-20; DESIGN-DETAILS 4.2.3): device and protocol/bridge whole, and
 // the root and protocol as the forwarding leg's list leaves them, every other file of theirs carrying !ios_extension.
 var iosExtensionPatterns = []string{".", "./protocol", "./protocol/bridge", "./device"}
@@ -108,7 +111,10 @@ const (
 func defaultBuildLegs() []*buildLeg {
 	clientLeg := func(name string, goos string, goarch string, cgoEnabled bool, tags ...string) *buildLeg {
 		patterns := clientPatterns
-		if goos == "linux" || goos == "windows" || goos == "darwin" || slices.Contains(tags, gomobileMacosTag) {
+		switch {
+		case goos == "darwin" || slices.Contains(tags, gomobileMacosTag):
+			patterns = macPatterns
+		case goos == "linux" || goos == "windows":
 			patterns = desktopPatterns
 		}
 		return &buildLeg{

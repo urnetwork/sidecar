@@ -91,7 +91,7 @@ func TestClaim(t *testing.T) {
 	world := newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
 		outcome := testMediumIsBetter(arm, task, number)
 		if task == "sort-1" && number == 1 {
-			outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorEngineFailed, Message: canary, Model: canary, Reason: canary}
+			outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorCapacity, Message: canary, Model: canary, Reason: canary}
 		}
 		return outcome
 	})
@@ -136,7 +136,7 @@ func TestClaim(t *testing.T) {
 	change("another schema", ClaimSchema, "ur-tuning-2")
 	change("other tasks", tasks.Sha256, strings.Repeat("0", 64))
 	change("a field of its own", `"schema"`, `"note": "x", "schema"`)
-	change("a text of its own", `"channel": "stable"`, `"channel": "write to me@example.com"`)
+	change("a text of its own", `"version": "1.2.3"`, `"version": "write to me@example.com"`)
 	change("no claim at all", "{", "[")
 	fewer := *claim
 	fewer.Runs = claim.Runs[1:]
@@ -168,7 +168,7 @@ func TestClaimOfAKey(t *testing.T) {
 		{"anthropickey", "glm-5.2", "anthropickey", "glm-5.2", "glm-5.2", ""},
 	} {
 		world := newTestWorld(t, testMediumIsBetter)
-		world.models.entry.Kind, world.models.entry.Provider, world.models.entry.Model = "key", test.label, test.name
+		world.models.entry = testKeyEntry(test.label, test.name, testPrice(1, .1, 1.25, 5))
 		started, err := world.tuner.Start(t.Context(), test.label+"-"+test.name, Limit{NanoUsd: 100_000_000_000})
 		if err != nil {
 			t.Fatal(err)

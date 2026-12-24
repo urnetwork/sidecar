@@ -36,4 +36,10 @@ func TestScheduledPlanNeedsLocalSeal(t *testing.T) {
 	if checkScheduledPlanCopy(t.Context(), selection, PlanIdChatGpt, limited, other.plans) != ErrScheduledPlanLimit {
 		t.Fatal("a limited plan was runnable")
 	}
+	offline := func(context.Context, *InferRequest) error {
+		return &InferError{Code: InferErrorModelRefused, Reason: InferRefusedRuleConnection}
+	}
+	if checkScheduledPlanCopy(t.Context(), selection, PlanIdChatGpt, offline, other.plans) != ErrScheduledModelAway {
+		t.Fatal("a device that is offline has lost its plan")
+	}
 }

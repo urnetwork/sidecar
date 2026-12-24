@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -144,6 +145,16 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		}
 		self.stopDropWatch = stop
 	}
+	// The reconciler judges no repo before the network's state is loaded, and a store opens with none: its first run would
+	// leave every shred that the last close cut off to the next day's, which an app that is never open that long has not.
+	var firstLoad sync.Once
+	self.gate.AddInstallCallback(func(networkId sidecar.Id, snapshot *sidecar.AclGateSnapshot) {
+		firstLoad.Do(func() {
+			if err := host.Tasks.Schedule(self.ctx, localEvsJobStart(EvsReconcileTaskName, clock.Now())); err != nil && deps.Log != nil {
+				deps.Log.Infof("[evs]the reconciler runs again only in %v: %s", settings.ReconcileInterval, err)
+			}
+		})
+	})
 	for _, job := range jobs {
 		host.Tasks.Register(job.name, func(ctx context.Context, args []byte) error {
 			if self.ctx.Err() != nil {

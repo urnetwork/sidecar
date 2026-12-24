@@ -306,14 +306,24 @@ type MemberHarnessConfigRead struct {
 	NotUsed []*MemberSettingNotUsed
 	// The path's newest version, which a write is made on: 0 where evs shows nothing of the path.
 	base uint64
-	// whether a version by this device would be taken now
+	// whether a version by this device would be taken now, and whether it is or was one of the member's own; nil where
+	// nobody can tell
 	writer func(Id) bool
+	owned  func(Id) bool
+	// whether one of the member's own devices wrote a version that was passed over just now, unlike PassedOverDevices,
+	// which also names those of an earlier write
+	isOwnPassedOver bool
 	// the file's bytes and its object, nil for the defaults; with the unconfirmed settings at what counts of them where
 	// isShown, the file's own bytes then in stored
 	data    []byte
 	object  *harnessJsonObject
 	stored  []byte
 	isShown bool
+}
+
+// Whether a version that doesn't count lies over the one taken.
+func (self *MemberHarnessConfigRead) isPassedOver() bool {
+	return len(self.PassedOver) != 0 || self.Version != 0 && self.base != self.Version
 }
 
 // The file's bytes as read, nil for the defaults.
@@ -390,6 +400,12 @@ type memberHarnessConfigPlace struct {
 // Whether the store takes what this device writes.
 func (self *memberHarnessConfigPlace) writer(sidecarId Id) bool {
 	return self.authority.ConfigWriter(sidecarId, self.memberId)
+}
+
+// Whether the device is or was one of the member's own, false where the authority can't tell.
+func (self *memberHarnessConfigPlace) owned(sidecarId Id) bool {
+	own, ok := self.authority.(memberHarnessConfigOwnDevices)
+	return ok && own.OwnDevice(sidecarId, self.memberId)
 }
 
 // The place, or the defaults' read where there is none to read.
@@ -497,7 +513,7 @@ func (self *MemberHarnessConfig) keepHeld(place *memberHarnessConfigPlace, path 
 
 // The file as it stood below a version, for what a person asks to see again: 0 reads it as it is now.
 func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
-	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId, writer: place.writer}
+	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId, writer: place.writer, owned: place.owned}
 	key := vaultFileKey{vaultId: place.vaultId, path: path, below: below}
 	walks := self.walks
 	if place.isDraft {
@@ -511,8 +527,9 @@ func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *membe
 		return nil, err
 	}
 	read.base, read.PassedOver = walk.newest.Version, walk.passedOver
-	if !place.isDraft {
-		for _, version := range walk.writers {
+	for _, version := range walk.writers {
+		read.isOwnPassedOver = read.isOwnPassedOver || place.owned(version.SignerSidecarId)
+		if !place.isDraft {
 			self.alarm(place.vaultId, version)
 		}
 	}
@@ -742,6 +759,10 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 				})
 			}
 		}
+		if path == MemberHarnessConfigPath && read.fileBytes() != nil && read.isPassedOver() {
+			// what lies over it may have taken the person's tuned settings back, so they don't ride along with another change
+			edits = append([]*MemberHarnessConfigEdit{{Path: []string{harnessTunedKey}}}, edits...)
+		}
 		for _, edit := range edits {
 			if data, err = applyHarnessConfigEdit(data, edit); err != nil {
 				return nil, err
@@ -764,6 +785,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 			WriterSidecarId: place.sidecarId,
 			OlderBelow:      read.OlderBelow,
 			writer:          place.writer,
+			owned:           place.owned,
 			data:            data,
 			object:          object,
 		}
