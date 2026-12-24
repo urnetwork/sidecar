@@ -353,6 +353,61 @@ func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
 	}
 }
 
+// The holder is away from the moment this device goes over: it shows the move as its holder last listed it before.
+func TestStorageFollowShowsTheMoveListedBeforeItWentOver(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	store, _ := device.storeFollowed()
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	move := &SidecarMigration{MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationRunning}
+	// as before it went over
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreFollowed = nil }); err != nil {
+		t.Fatal(err)
+	}
+	tracker := device.storeTracker()
+	setInUse := func(inUse StorageStoreRef) {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		tracker.inUse = inUse
+	}
+	setInUse(store)
+	device.noteHeldMigrations([]*SidecarMigration{move}, nil)
+	setInUse(hosted)
+	left := storageStateStoreRef(store)
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreFollowed = &left }); err != nil {
+		t.Fatal(err)
+	}
+	for what, err := range map[string]error{"away": ErrStorageHolderOffline, "names no move": nil} {
+		if held := device.noteHeldMigrations(nil, err); len(held) != 1 || held[0].MigrationId != move.MigrationId {
+			t.Errorf("a holder that is %s: %+v", what, held)
+		}
+	}
+}
+
+// The end of the move closes the way to the holder under a list that asks it: that list shows the move done.
+func TestStorageFollowListsTheMoveThatEndedUnderIt(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	store, _ := device.storeFollowed()
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	done := &SidecarMigration{MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationDone}
+	jobs := NewStorageMigrationJobs(t.Context(), nil)
+	jobs.holderDriver = func(running *Sidecar) (*StorageMigrateDriver, Id, error) {
+		transport := evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			device.endStoreFollowed(store, done)
+			return nil, net.ErrClosed
+		})
+		driver, err := NewStorageMigrateDriver(StorageEndpoint{Url: StorageServiceUrl, Transport: transport}, device.storageMigrateSettings())
+		return driver, *store.HolderId, err
+	}
+	for range 2 {
+		list, err := jobs.List(t.Context(), device)
+		if err != nil || len(list.Migrations) != 1 || list.Migrations[0].Migration.MigrationId != done.MigrationId || list.Migrations[0].Migration.State != SidecarMigrationDone {
+			t.Fatalf("the list the end came under: %+v, %v", list, err)
+		}
+	}
+}
+
 func TestStorageFollowIsKeptAcrossARestart(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	restarted := newTestStorageSidecar(t, world.device.instance, world.holder.peer.SidecarId)

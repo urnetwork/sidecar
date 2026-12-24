@@ -34,6 +34,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -374,6 +375,14 @@ func (self *Sidecar) noteHeldMigrations(held []*SidecarMigration, err error) []*
 	if store, followed := self.storeFollowed(); followed {
 		return self.noteFollowedMigrations(store, held, err)
 	}
+	if inUse, initialized := self.storageJoinInUse(); err == nil && initialized && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil {
+		// this device may go over to the hosted store before it asks again, with the holder away
+		follow := self.storageFollow()
+		follow.stateLock.Lock()
+		defer follow.stateLock.Unlock()
+		follow.followWithLock(inUse)
+		follow.held = cloneStorageMigrations(held)
+	}
 	return held
 }
 
@@ -381,10 +390,14 @@ func (self *Sidecar) noteHeldMigrations(held []*SidecarMigration, err error) []*
 // its last one while it does not answer. The end of the move ends the following.
 func (self *Sidecar) noteFollowedMigrations(store StorageStoreRef, held []*SidecarMigration, err error) []*SidecarMigration {
 	follow := self.storageFollow()
-	if err != nil {
+	if err != nil || !slices.ContainsFunc(held, func(migration *SidecarMigration) bool { return migration.movesUp(store) }) {
+		// a holder that no longer names the move says no more of it than one that is away
 		follow.stateLock.Lock()
 		defer follow.stateLock.Unlock()
 		follow.followWithLock(store)
+		if len(follow.held) == 0 {
+			return held
+		}
 		return cloneStorageMigrations(follow.held)
 	}
 	var done *SidecarMigration

@@ -223,7 +223,10 @@ func (self *StorageMigrationJobs) List(ctx context.Context, running *Sidecar) (*
 			list.Migrations = append(list.Migrations, state)
 		}
 	}
-	if done, holderId, over := running.followedStoreDone(); over && driver == nil {
+	// a move this device followed to its end stays listed, also where the end came while its holder was asked
+	if done, holderId, over := running.followedStoreDone(); over && !slices.ContainsFunc(list.Migrations, func(state *StorageMigrationJobState) bool {
+		return state.Migration.MigrationId == done.MigrationId
+	}) {
 		running.NameStorageMigrations([]*SidecarMigration{done})
 		state, _ := storageHeldAnswer(holderId, done, nil)
 		list.Migrations = append(list.Migrations, state)
