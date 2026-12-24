@@ -22,6 +22,9 @@ type ApprovalPage struct {
 	// Why this device takes no approval of it: said where Approve would be, one the app does not know as well. Empty
 	// where the render showed it whole.
 	Reasons []*ApprovalNote `json:"reasons,omitempty"`
+	// What the person can do on a device that takes no yes to it, as a computer whose unlock approves nothing that lasts
+	// (owner decision 1151): said in place of Approve there, and nowhere else. Nil where nothing but another device helps.
+	Instead *ApprovalNote `json:"instead,omitempty"`
 	// What the person should notice, above the buttons.
 	Warnings []*ApprovalNote `json:"warnings,omitempty"`
 	// What approving does, a sentence each, under the request's name (approval_meaning.go).
@@ -48,6 +51,7 @@ func (self *ApprovalRender) Page() *ApprovalPage {
 	return &ApprovalPage{
 		Subject:  self.subject(),
 		Reasons:  approvalPageNotes(self.reasons()),
+		Instead:  self.instead(),
 		Warnings: approvalPageNotes(warnings),
 		Meanings: self.Meanings,
 		Lines:    self.pageLines(),
@@ -56,6 +60,15 @@ func (self *ApprovalRender) Page() *ApprovalPage {
 		Template: self.Template,
 		Uses:     self.Uses,
 	}
+}
+
+// See ApprovalPage.Instead. A repository that isn't on the person's list they can put there themselves, and the request
+// is then withdrawn. One that is there already asks for this session or run alone, which no setting answers.
+func (self *ApprovalRender) instead() *ApprovalNote {
+	if self.Kind == SidecarActionGitRepositoryUse && len(self.Meanings) != 0 && self.Meanings[0].Id == ApprovalNoteDoesGitList {
+		return approvalNoteSaying(ApprovalNoteInsteadGitList, "Another device can approve this, or add the repository yourself in Settings.")
+	}
+	return nil
 }
 
 // The lines that say what a kind's request is about, by their names, the first the request has.
