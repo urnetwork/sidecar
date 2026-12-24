@@ -276,9 +276,10 @@ type goAppsParts struct {
 
 // The Go apps of the person whose device this is. Safe for concurrent use.
 type GoApps struct {
-	parts  *goAppsParts
-	ctx    context.Context
-	cancel context.CancelFunc
+	parts        *goAppsParts
+	ctx          context.Context
+	cancel       context.CancelFunc
+	changeCounts *goAppChanges
 
 	// one start, stop or change of a run at a time, for each Go app
 	startLock sync.Mutex
@@ -309,7 +310,7 @@ func (self *Sidecar) GoApps() (*GoApps, error) {
 func newGoApps(ctx context.Context, parts *goAppsParts) *GoApps {
 	ctx, cancel := context.WithCancel(ctx)
 	return &GoApps{
-		parts: parts, ctx: ctx, cancel: cancel, host: &GoAppsHost{}, keyRuns: map[string]*goAppLive{}, keyBuilds: map[string]*goAppBuilding{},
+		parts: parts, ctx: ctx, cancel: cancel, changeCounts: newGoAppChanges(), host: &GoAppsHost{}, keyRuns: map[string]*goAppLive{}, keyBuilds: map[string]*goAppBuilding{},
 		keyLogs: map[string]*goAppLog{}, keyStatus: map[string]*goAppStatusWrite{}, idListeners: map[int]func(key string, logOnly bool){},
 	}
 }
@@ -358,6 +359,7 @@ func (self *GoApps) Follow(changed func(key string, logOnly bool)) func() {
 }
 
 func (self *GoApps) notify(key string, logOnly bool) {
+	self.changeCounts.note(key, logOnly)
 	listeners := func() []func(string, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
