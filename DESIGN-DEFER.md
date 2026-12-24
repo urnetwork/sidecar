@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-111 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+110 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -97,8 +97,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [HTTP/3 on the edge's UDP 443](#tls-h3-edge) | Later | §13.17 |
 |  | [Anycast for the edge](#tls-anycast) | Later | §13.17 |
 |  | [§13's v1 set](#tls-v1) | v1 (M6) | §13.17 |
-| [§14 The SMTP edge: outbound mail and abuse attribution](#s14) | [Mail proofs built on hashes](#smtp-hash-proofs) | Later | §14.15, §14.16 |
-|  | [A designated-verifier prover](#smtp-designated-verifier-prover) | Later | §14.16, §23.4 |
+| [§14 The SMTP edge: outbound mail and abuse attribution](#s14) | [A designated-verifier prover](#smtp-designated-verifier-prover) | Later | §14.16, §23.4 |
 |  | [DKIM2](#smtp-dkim2) | Later | §14.16 |
 |  | [§14's v1 set](#smtp-v1) | v1 (Team, from M9) | §14.16 |
 |  | [Sealed report copies for Community networks](#smtp-community-sealed-reports) | Later | §14.8, §14.16 |
@@ -965,31 +964,18 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 <a id="s14"></a>
 ## §14 The SMTP edge: outbound mail and abuse attribution
 
-<a id="smtp-hash-proofs"></a>
-### Mail proofs built on hashes
-
-*Later. DESIGN.md: §14.15, §14.16.*
-
-- **Deferred.** Replacing the BN254 proofs of TLS delivery (§14.5) with proofs whose soundness rests on hashes alone (§14.15's risk rows; §14.16; owner decision 821's answer 8).
-- **Why.** The owner kept the BN254 proofs for version 0: only abuse control rests on them, and hash-based proofs are far larger and slower, with months of new work before anyone could send mail.
-- **Launch instead.** The proofs as designed (D-SMTP-16, D-SMTP-22). The security page says that they may be forged if 256-bit curves are weak, and that mail's contents stay hidden either way.
-- **Lost.** If the curve is weak, someone could forge a proof and hide where spam comes from, until §14.8's report joins and halts stop the sender.
-- **Dark in code.** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A hash-based proof system whose prover meets D-SMTP-16's times on its hardware, a soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`.
-
 <a id="smtp-designated-verifier-prover"></a>
 ### A designated-verifier prover
 
 *Later. DESIGN.md: §14.16, §23.4.*
 
-- **Deferred.** A designated-verifier (VOLE) prover for the proofs of TLS delivery, so that phones can prove and DATA mode carries megabytes a message (§14.15's risk rows; §14.16; §23.4).
-- **Why.** DESIGN.md gives no reason beyond the Later rows. M9's gate is the proofs as designed: sound BDAT and DATA circuits, working and fast enough (owner decisions 35, 99, 125).
-- **Launch instead.** M9's prover runs on a member's prover hosts, never on a phone: a phone writes its mailbox outbox and a prover host sends it (D-SMTP-18). A message goes in one-record parts, each proving within 2 minutes. DATA mode proves minutes per 100 KiB, so a message above `smtp_data_proof_bytes`, about 3 MiB on an M1, to an MX without CHUNKING gets a DSN, and `Check` and the `too_large` outcome name the size, the cap and the domain.
-- **Lost.** A member with only phones sends no internet mail; an MX without a covered TLS version or suite gets none; and DATA-mode mail to an MX without CHUNKING is slow and capped (§14.15's risk rows).
+- **Deferred.** A proof of TLS delivery that the edge checks in a conversation with the prover, a designated-verifier (VOLE) scheme, for a much smaller upload in DATA mode (§14.15's risk rows; §14.16; §23.4).
+- **Why.** Owner decision 1214 has every device prove with VOLE-in-the-head, which needs no conversation and assumes only SHA-256 and a pseudorandom generator. That also brings the phones, for which this entry first stood, into this release (owner decision 1197). A conversation adds round trips, the edge's state for each send and two more assumptions (oblivious transfer and LPN).
+- **Launch instead.** The proof of §14.5. In DATA mode it uploads about 240 octets for each octet of the body, so a phone or a browser sends at most about 100 KB to an MX without CHUNKING, and above that the app says so in plain words (owner decision 1215). `Check` and the `too_large` outcome name the size, the cap and the domain.
+- **Lost.** Larger mail from a phone or a browser to an MX without CHUNKING, and a small upload there: by calculation about 3 MB for a mail of 200 KB, where the proof of §14.5 takes about 50 MB.
 - **Dark in code.** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`. Owner decision 1197 (2026-12-24) has phones and browsers make the proof themselves in this release. Whether they use this scheme isn't decided yet, so the entry stands as written until it is.
+- **To bring back.** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review alongside, and a second implementation behind `SmtpProver`.
 
 <a id="smtp-dkim2"></a>
 ### DKIM2

@@ -1364,6 +1364,7 @@ On 2026-11-16 the owner said: "Accept all recommended decisions going forward. R
     - Cost: a prover host's address is marked as one to whoever serves ur.io's static files, Cloudflare included (ext-11).
     - Not taken: (2) shipping the transcripts in the `ur` package, about a gigabyte more for every install.
     - Raised by the design details (DESIGN-DETAILS.md 3.8; the build's ledger, QD-716).
+    - Changed by 1214 (2026-12-24): the new proof has no key set, so smtp-7 goes and smtp-2 lists the proof's version once it is built.
 
 254. **A certificate row keeps its issued chain, a requested revocation's reason and the time of its latest state, and a failed order's row goes 30 days after its failure (option 1 of each question, the recommendations).**
     - Question: cert-1 named chains only for Team custom domains, yet `GET /tls/cert-order/<id>` answers a chain to a device that polls after a restart or while it was offline, and a revocation requested by a route is made later by a sweep, which needs its reason (`keyCompromise` or `cessationOfOperation`). And cert-1's ttl, 30 d after expiry or revocation, had nothing to read for a revoked row, whose validity ends later than its revocation, and named no time at all for a failed order.
@@ -1460,6 +1461,7 @@ The design-records track for §4 folded the answers below on 2026-11-16, each ci
     - Cost: a download and a disk cost on every sending desktop, a slow first send, and a prover host's address marked to whoever serves ur.io's static files.
     - Not taken: (2) shipping the keys in the `ur` package, a package of gigabytes; (3) a universal setup serving every shape, at several times the proving cost against a speed gate already at risk.
     - Raised by the build (smtpproof; the build's ledger, QD-123).
+    - Ended by 1214 (2026-12-24): the new proof has no key set, and none was ever made.
 
 267. **server's competition graph and sn's release gates take sidecar as a repository before the first merge to `main`, the competition through new producer releases under the identifiers the build chose (option 1 of each question, the recommendations; the first accepted in bulk on 2026-11-06).**
     - Question: server's competition evaluator and sn's release gates each hold a closed list of the repositories a build's sources come from, ten and thirteen, and sidecar is in neither, though server and sn compile it from M0. The evaluator's programs are sealed by hash, its source ledger pins every repository per generation, and one historical pin did not match the tree's file.
@@ -2654,6 +2656,7 @@ The design-records track for §12, §13 and §14 folded the answers below on 202
     - Cost: a gadget of about 150 lines and its zero-knowledge argument to review, confidentiality also resting on the blind's uniform draw; an m5.large prover takes about 150 s for the gate's send.
     - Not taken: for the commitment, (2) a SHA-256 hash commitment, computationally hiding only and 5 to 8% of every unit, (3) no commitment, which keeps 11 units for the gate's send and splits recipients over connections, and (4) recursion or folding, which this module cannot use; for the bar, (2) 60 s for a smaller send of three units, (3) dropping the m5.large as a prover class and (4) reopening SPEC.md 10.1 for lookups; QD-144's own options (1) keeping D-SMTP-22 and accepting the miss and (3) lookups for AES gave way to the measurements.
     - Raised by the build (smtpproof-start; the build's ledger, QD-144) and the design details (DESIGN-DETAILS.md section 3; the build's ledger, QD-712, QD-713).
+    - Changed by 1214 (2026-12-24): the key part, the parts and their order stay. The commitments become SHA-256's, which no longer hide perfectly, and the times and units become the new proof's.
 
 434. **Many recipients at one domain go as envelope groups on one connection, each group's replies proven with the next (option 1, the recommendation).**
     - Question: a part sized ahead of time held about 10 recipients, while §20.4 lets one message reach 5, 50 or 100; the build asked whether shapes should hold 50 or 100 recipients or the sender split one domain's recipients over connections, and the design details offered a third way.
@@ -2668,6 +2671,7 @@ The design-records track for §12, §13 and §14 folded the answers below on 202
     - Cost: a silent leak stays useful until the next change.
     - Not taken: (2) yearly, the old set's `not_after` 90 days after the release that pins the new one; (3) with every release.
     - Raised by the design details (DESIGN-DETAILS.md section 3; the build's ledger, QD-715).
+    - Ended by 1214 (2026-12-24): the new proof has no ceremony, and none was ever run.
 
 436. **§14.4's TL4 allowance for a recipient domain is an outward action of its own, `SidecarActionKind` 18, `mail_tls_unauthenticated` (option 1, the recommendation).**
     - Question: a TL4 allowance passes `Sidecar.Authorize` as an action built from a `CanonicalAction` held to its kind's row, and no kind's row carried a recipient domain; reusing `mail_send` would let any approval of a message to that domain stand as consent for an active edge to read its mail.
@@ -3087,6 +3091,7 @@ The design-records track for §17 and §18 folded the answers below on 2026-11-1
     - Answer: desktop behavior selects on `macos` as well as on GOOS: sdk's two remote dial files become `!ios_extension && !js && ((ios && !macos) || android)` and `!ios_extension && !js && (!ios || macos) && !android`, and the root's daemon client files that carry `!ios` gain `|| macos` the same way, the daemon's server files staying out through `!sdk_mobile_bind`; so the macOS app's `NewSidecarRemote` reaches `ur daemon` as §18.4, §18.5 and R-SDK-9 say, and one xcframework is kept. The leg tables model the macOS slices as gomobile builds them, GOOS=ios with `macos` (sdk's messaging boundary legs for macos/arm64 and macos/amd64, and check/'s mirror), and the root's desktop client files are checked to build under GOOS=ios with `macos`. If the daemon client cannot run under GOOS=ios, a separate GOOS=darwin bind for the macOS slices is a new question. Until built, the macOS app's remote mode refuses, the closed direction (§4.7's legs, §5.10, §18.4, §18.5, §18.10).
     - Cost: a cross-lane change of build constraints and leg rows, and a check that the root's desktop client files build under GOOS=ios.
     - Not taken: (2) a separate GOOS=darwin bind for the macOS slices, a second toolchain pin and two xcframeworks; (3) no remote mode on the macOS app, a design change against R-SDK-9.
+    - Amended by 1226 and 1227 (2026-12-24): the desktop apps run the sidecar inside themselves, so the Mac app's remote mode is no longer how it reaches one.
     - Raised by the build (SDK-M10-01; the build's ledger, QD-991).
 
 ## The build's owner questions on server services (2026-11-06 to 2026-11-16)
@@ -5696,7 +5701,7 @@ The owner sent Filippo Valsorda's post on the NSA's advisory of 2026-12-01 (http
       - (d) Answer 3 (§7.8, D-TEAM-43): admin, service and ID tokens, charge grants and `rev/` objects. ID tokens for outside relying parties carry RS256 alone, which is all a standard library checks.
       - (e) Answer 4 (§6.9, §13.7, §18.8, D-PROTO-29): between URnetwork's own ends. DESIGN-DEFER.md's entry on hybrid-only TLS groups is brought back for them.
       - (f) Answer 5 (§12.6, §13.8, §15.5; D-TLS-6 and D-TLS-17): ECDSA P-384 for device certificates, the mail host's, ACME accounts, and DNSSEC's algorithm 14.
-      - (g) Answer 6 (§4.10, D-REPO-12). Answer 8 (§14.5 and §14.16; DESIGN-DEFER.md's `smtp-hash-proofs`). Answers 7 and 9 are DESIGN-COMPUTE.md's, as CO-53.
+      - (g) Answer 6 (§4.10, D-REPO-12). Answer 8 (§14.5 and §14.16; DESIGN-DEFER.md's `smtp-hash-proofs`). Answers 7 and 9 are DESIGN-COMPUTE.md's, as CO-53. Since 2026-12-24 answer 8 is replaced by 1214: the proofs are built on hashes, on no curve, in this release, and DESIGN-DEFER.md has no entry for them any more.
       - (h) Kept, with why (§2.6): agent subkeys and their certificates stay Ed25519, since they are read only inside a double-signed statement; DPoP's proof stays the ClientKey's, since it guards only a stolen token and the token is double-signed; a socket ticket is admitted on a MAC under the listener's lease key, its Ed25519 signature kept as evidence (D-SOCK-23); DKIM stays RSA-2048; MLS, dark, takes a suite whose signatures are ML-DSA when it returns.
     - Cost: a signature grows from 64 to 3,373 bytes and a key from 32 to 1,984, so a `Hello` takes three envelopes instead of one, a ReaderKey 4.7 KB instead of 1.3, and an authorization entry about 3.6 KB; §6.5, §10.6, §11.13 and §16.11 carry the new budgets, which §22.8 measures at M2. The code that signs and verifies with Ed25519 changes before any format freezes; nothing has shipped, so nothing migrates, and test networks are made again. Not estimated in engineer-months here: §23.5's estimate follows once M2's schedules are redrawn.
     - Not taken: for answer 1, "ML-DSA-44" and "ML-DSA-87"; for 2, "Chips sign ML-DSA too" and "Only ML-DSA chips count"; for 3, "RSA now, ML-DSA later (Recommended)" and "ML-DSA only"; for 4, "Everywhere" and "Warn only"; for 5, "RSA for both" and "P-384 and RSA split"; for 6, "ML-DSA only" and "OpenSSH's new key"; for 7, "Unproven, still usable (Recommended)" and "Off until Intel fixes it"; for 8, "Replace them in version 0" and "No sending until replaced"; for 9, "Half a day, plus a stop" and "No chain payments for now". ML-DSA alone, with no Ed25519 half: signing twice holds if either kind turns out weak.
@@ -7226,6 +7231,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Settings on Windows, on Linux and in the Mac app that ur.io gives out has "Keep running in the background". It is off at first. On, the app's `ur daemon` starts when the person signs in to the computer and does not end when idle, as after `ur install-daemon`. It outlives an update of the app and goes with the app's package. A unit that the person installed from their own `ur` is shown and left alone. The App Store's app, a Flatpak and an AppImage carry no `ur` that stays in place, so they do not show it. Where a person first schedules a program, the page may point to it. Amends nothing: 5.8's units stay the person's own.
     - Cost: a process of the person's that runs whenever they are signed in, which is why it is theirs to turn on.
     - Not taken: always on once the app is installed; and no switch, `ur install-daemon` in a terminal staying the only way.
+    - Amended by 1226 and 1227 (2026-12-24): every desktop app runs the sidecar inside itself. The switch then keeps the app itself running, in the tray or the menu bar, and the App Store's app, a Flatpak and an AppImage are no longer left out for want of a `ur`.
     - Raised by: the desktop apps' daemon, 2026-12-23.
 
 1099. **Does a send or a new address in a desktop app finish by itself once it is approved?**
@@ -7718,7 +7724,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1195. **When does mail to addresses outside URnetwork open?**
     - Statement: asked when mail to addresses outside URnetwork should open, the owner said (2026-12-24): “we need to release sending mail with sidecar. We must have sufficient tests to measure the proof version 1 effectiveness. All reviews will be in parallel and not block release.”
     - Answer: Sending mail is part of this release. The tests that measure the first version of the proof gate it. The reviews of the proof run alongside and hold nothing.
-    - The key files for the proof are not made yet (2026-12-24), so nothing sends to outside addresses until they are.
+    - Until the proof of 1214 is built, nothing sends to outside addresses. The key files that this waited for will not be made.
 
 1196. **Do reviews hold the release?**
     - Statement: the owner said (2026-12-24): “All of sidecar must be released with the current set of tests and correctness checks. All reviews will be done in parallel and not block release.”
@@ -7729,7 +7735,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1197. **How does somebody with only a phone or a browser send mail to outside addresses?**
     - Statement: asked about mail to outside addresses from a phone or a browser alone, and told that it is new work for iPhone, Android and browsers, that its download and memory may rule out many phones, and that the release would wait for it, the owner chose “Make the proof on the phone” (2026-12-24).
     - Answer: The phone, or the browser, makes the proof itself. It replaces owner decision 1153, which left that for later.
-    - So the proof's key files are made only once the circuits that a phone can prove are settled.
+    - How was decided the same day by 1214: by a new method, everywhere, that needs no key files.
     - Not built yet (2026-12-24).
 
 1198. **What does the privacy page say about Burner and Bot?**
@@ -7744,12 +7750,14 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The two keys that sign the apps' and `ur`'s releases (1149) vouch for the compute policy (DESIGN-COMPUTE.md §5.4). They take the place of the offline two-person key and of the four holders with hardware tokens, none of which was ever made.
     - It answers what 1149 left open, and changes CO-42's answer to Q-ATTEST-4.
     - Cost: the owner can sign alone on the release Mac, and whoever controls that Mac could point people's work at a wrong provider.
+    - The builder may sign it too, with keys of its own (1217).
     - Built on 2026-12-24. No policy has been signed or published yet, and until one is, every device refuses remote models and cloud computers.
-    - As built, the daily tickets are signed at most 14 days ahead, so the owner signs at least every 14 days. That is more often than the 90 days the question named.
+    - The daily tickets run out sooner than the 90 days the question named. The owner was told so, and decided that by itself (1216).
 
 1200. **What signs a release?**
     - Statement: on the question of 1199, the owner added: “all release signings need to be done by the factury/release/main.go tool” (2026-12-24).
     - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149), and the compute policy's (1199).
+    - Changed by 1217 the same day: the owner with that tool, or the builder.
     - Built for `ur` and the compute policy too (2026-12-24). Nothing of either is published yet.
 
 1201. **Where does a person find their Go apps?**
@@ -7762,3 +7770,152 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It stops before it writes anything, wherever such a version comes from the first push that wrote under `vault/` or from a later one. One older than any login leaves its stub, as in any other repo. Nothing raises a tamper alarm.
     - What it costs: a person whose mailbox has such history gets no plain git export of it. Burner, the exports of other repos and `ur storage export` go on.
     - In the core, not joined yet (2026-12-24).
+
+1203. **What happens to hosted storage after a Team's or a compute plan's credits run out, while the network can't move it home?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: It isn't deleted 30 days after the credits ran out for as long as the network has no way to move its storage home. It turns read-only, as Q-TIER-22 has it, and URnetwork carries the cost until the move exists.
+    - It extends 1188 to these networks. Once the move exists, the 30 days of DESIGN-COMPUTE.md §48.11 hold as the owner decided them.
+    - Not built yet (2026-12-24).
+
+1204. **May a person sign out of a device that can't leave the network?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: Yes. Where the device can't leave the network, the apps still offer “Sign out and leave it here”. That is so when it is offline, when others use its storage, while that storage is being moved, when its keys are gone or locked, and when it was removed.
+    - Its keys and its storage stay on the device, and the next sign-in there finds them.
+    - It widens 1187, by which such a sign-out was refused.
+    - Not built yet (2026-12-24).
+
+1205. **Does buying a Team in a store end the person's compute plan?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. The Team gets a subscription group of its own in the App Store and on Google Play, “URnetwork Team”, so buying it never ends a compute plan.
+    - Cost: somebody who has UR Pro from a store pays for both until they end Pro. The app says so before the purchase.
+    - Not built yet (2026-12-24).
+
+1206. **How does ur.io's page program stay under its size limit?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: After the build, the bytes that Go never reads are left out of the file. A check stops the build if Go's layout has changed. No feature is cut.
+    - The limit of 151,136,471 bytes isn't raised without the owner.
+    - Not joined yet (2026-12-24).
+
+1207. **Where can a tuning run?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: On a computer, as the entry had it (DESIGN-THIRD-PASS.md's entry 4, 55.9), and also on a phone, as long as its app is open. ur.io shows the settings in use and runs none.
+    - Not built yet (2026-12-24).
+
+1208. **How does a person start a new Go app?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: “New Go app” stands in the Programs page's menu. It makes a folder with `main.go` and `go.mod`.
+    - Not built yet (2026-12-24).
+
+1209. **How does an admin turn off approving with a computer's own unlock?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: By a key of its own in the network's policy, `evidenceUnlock`. Turning it off doesn't stop automatic approvals.
+    - It says how the switch of 1151 is kept.
+    - Not built yet (2026-12-24).
+
+1210. **How does a Team turn off its members' own provider keys?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: The switch “Members' own keys” is one extra name in the Team's list of allowed providers, which means “no provider keys”. So providers that are added later aren't switched off with it.
+    - Not built yet (2026-12-24).
+
+1211. **Is Cathedral in this release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: This release's server build has Cathedral switched on. It serves nothing until its gate is recorded, its key is in the config and the signed compute policy names it.
+
+1212. **What else does the computer's own unlock approve?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: The two repeated questions about an outside git repository that is already on the person's list: that the session has read text from outside, and that a scheduled program didn't name the repository. The yes ends with that session or run.
+    - It extends 1151. Putting a repository on the list, and each push, keep the approval they have (DESIGN-COMPUTE.md §57.2, §57.3).
+    - Not built yet (2026-12-24).
+
+1213. **Can a free network rent a cloud computer from URnetwork?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. A free network keeps its own log, so our server can't check the approval that a rented cloud computer needs. The page says so and offers the person's own Google Cloud or AWS instead.
+    - Not built yet (2026-12-24).
+
+1214. **How is outgoing mail to addresses outside URnetwork proven?**
+    - Statement: told that with today's method a browser would need an estimated 13 to 20 minutes a mail, and a phone 6 GB of memory and a download of 0.9 GB, the owner chose “New method everywhere (Recommended)” (2026-12-24).
+    - Answer: The proof of §14.5 is made with VOLE-in-the-head and QuickSilver, everywhere: on phones, in browsers and on computers. It takes Groth16's place, over the curve BN254. It needs no trusted setup, so there is no key set to make, publish or download, and no key ceremony.
+    - It replaces 821's answer 8, which kept the elliptic curve for version 0. It also ends what 253, 266 and 435 say of key sets, and 1195's and 1197's waiting for key files.
+    - What the owner was told: a proof should take 1 to 8 seconds on phones and 2 to 25 in browsers, which is calculated and not yet measured on phones. A mail uploads 3 to 5 MB, and one of 100 KB to some older servers about 25 MB. Our servers do more work. One step of the security argument isn't covered by published work, and an outside review of it runs alongside (1196).
+    - It is built first, and the release waits for it. Not built yet (2026-12-24).
+
+1215. **What limits and settings does the new mail proof have?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it. It follows from 1214.
+    - Answer: To a server that can't take mail in pieces (DATA mode), a phone or a browser sends a body of at most about 100 KB. Above that it says: “This mail is too large to send from this phone to <domain>, whose server can't take mail in pieces. Send it from a computer, or make it smaller.”
+    - The parameters are k = 8 and tau = 16. The pseudorandom generator is AES-CTR in native code. In a browser it is AES through WebCrypto if a measurement there shows that this isn't slower than ChaCha12, and ChaCha12 otherwise.
+    - The review runs alongside. Its first question is the bound on the hash at our lengths.
+    - Open: a computer's own limit in DATA mode, which is set once the new proof is measured there.
+    - Not built yet (2026-12-24).
+
+1216. **How far ahead are the compute policy's daily tickets signed, and by whom?**
+    - Statement: asked who signs the daily note that says the list of AI and cloud providers is still current, and told that signing every 90 days, as said before, isn't enough, the owner chose “I sign every month” (2026-12-24).
+    - Answer: The owner signs up to 35 daily tickets at one sitting on the release Mac, where 14 were planned. A daily job on that Mac publishes one a day.
+    - It replaces the 14 days of DESIGN-COMPUTE.md §5.4 and the separate host for unreleased tickets of CO-42.
+    - What the owner was told: the Mac has to be on at least every other day. If the tickets run out, or the Mac is off for more than two days, remote models and cloud computers stop for everybody. Somebody who holds back the removal of a provider could keep it in use for up to 35 days.
+    - Built but for the 35 days, which the code still holds at 14 (2026-12-24). No ticket is signed yet.
+
+1217. **May the builder sign too?**
+    - Statement: asked when the signatures that the build makes itself should move into factury/release, the owner said (2026-12-24): “the builder can also sign. the builder can sign the model provider list too. i should have said me or the builder”.
+    - Answer: A release signing is made by the owner, with factury/release, or by the builder, the machine that runs the full build with its keys. So the signatures of the apps, and `ur`'s for Apple and Windows, stay in the build, and nothing moves.
+    - The builder may sign the compute policy and its daily tickets too, so they needn't wait for the owner. The owner's monthly sitting stays possible (1216).
+    - It changes 1200 and 1216. The reading is the lead's, and the owner was told it.
+    - The builder's signing of the policy isn't built yet (2026-12-24).
+
+1218. **Do the App Store's Mac app, the Flatpak and the AppImage work alone?**
+    - Statement: told that these three can't run `ur` because their sandbox forbids it, and that alone they have no Burner, Bot or Storage, the owner chose “Build the service in now” (2026-12-24).
+    - Answer: The three run the sidecar inside themselves, as the iPhone app does, so each works alone. The release waits for it.
+    - It changes §18.4 and DESIGN-UI.md's D-UI-50, by which they bring no `ur` and attach to one the person installed. 1227 made it the rule for every desktop app.
+    - A correction: an AppImage has no sandbox. Alone it has no Burner, Bot or Storage only because we put no `ur` in it.
+    - Not built yet (2026-12-24).
+
+1219. **May three sentences of the privacy page change?**
+    - Statement: shown three sentences that differ from the version of 1198, because they had been checked against the code, the owner chose “Yes, all three (Recommended)” (2026-12-24).
+    - *Trash:* “Mail in the trash is erased after 30 days by one of your devices: normally within a day if one is connected, otherwise once one connects again. A message to a group stays in your trash until the group's admins erase it.”
+    - *Browsers:* “On ur.io/app your browser asks them itself, so they also see that the question comes from ur.io, and what your browser tells every website it asks, such as its name and your language.”
+    - *What deletion removes:* “If your Burner and Bot storage is on our servers, it is deleted too, as What you keep in Burner and Bot, above, describes.”
+    - Each goes live only once it is true of the released apps and the running servers. If the new mail proof (1214) changes what a browser shows others, the owner sees the new words first.
+
+1220. **Who reads what people send through the apps' feedback form?**
+    - Statement: asked whether somebody reads it, since a person whose set-up fails can now write from there, the owner said (2026-12-24): “the factury/support agent reads it”.
+    - Answer: Our support agent reads it. Nothing changes on the page, which says that it goes to the team and that an answer needs an email address.
+
+1221. **Do the forms of the page Git and sign-ins stand?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: Yes. The eight forms, D-UI-115 to D-UI-122 of DESIGN-UI.md, stand as they were proposed. The owner can change each by itself.
+    - Not built yet (2026-12-24).
+
+1222. **Does the page on `ur` say “36×”?**
+    - Statement: told that the number is calculated and that nobody has measured it, the owner chose “Show it as projected” (2026-12-24).
+    - Answer: ur.io's page on `ur` shows 36×, marked as projected, with the kind of work (files and data), both models (Gemma 4 26B on the person's own computer, reviewed by GPT-6 Luna) and the date of the prices it was worked out from. The owner approves that record as its basis (DESIGN-UI.md's D-UI-105).
+    - They were asked about ur.io's page alone, so README.md and the pitch stay without the number until they are asked.
+
+1223. **Which mail names can only an Owner or an Admin make?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: `administrator@`, `webmaster@` and `hostmaster@` join the reserved names. Certificate authorities send the approval of a domain to these three, to `admin@` and to `postmaster@`, so whoever reads one could get a certificate for the domain. Only an Owner or an Admin may make them.
+    - Being built (2026-12-24).
+
+1224. **Who may make group addresses and `admin@` under the default policies?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: With the default policies an Owner or an Admin may make them, and a Member may not. Until now nobody could, though §15.8 offers groups.
+    - Being built (2026-12-24).
+
+1225. **May the build Mac write to the storage behind apt.ur.io?**
+    - Statement: asked whether the build Mac may have access to that storage, to publish the nightly note on the provider list, the owner chose “Yes, that one storage (Recommended)” (2026-12-24).
+    - Answer: One access key that works for this storage alone, made by the owner and put on the build Mac.
+    - What the owner was told: a thief of it could delete or damage files there, our Linux packages too, but forge none.
+    - The owner's steps: make that access key, and make the builder's pair of keys for the policy, ML-DSA-87 in the chip and Ed25519 in a file. The public halves of both go into the apps before the final build of this release.
+    - Neither exists yet (2026-12-24).
+
+1226. **Does the Windows app start `ur` as a program of its own?**
+    - Statement: the owner said (2026-12-24): “windows should also bundle the ur service liek the other apps”, and then: “i mean the windows app should link ur services like the othe rapops, it should not launch a separate program”.
+    - Answer: The Windows app runs the sidecar inside itself, linked into it as in the phones' apps, and starts no `ur`.
+    - It amends 493 and 1098, §18.4 and DESIGN-UI.md's D-UI-50. When it was said, only the phones' apps had the sidecar linked in. The other desktops followed by 1227.
+    - Not built yet (2026-12-24).
+
+1227. **Do the Linux apps and the Mac app that ur.io gives out work the same way?**
+    - Statement: told that these too start `ur` as a program of its own, the owner chose “Yes, all desktop apps (Recommended)” (2026-12-24).
+    - Answer: Every desktop app runs the sidecar inside itself and starts no `ur`: Windows, the Linux app as deb, rpm, Arch package, AppImage and Flatpak, and both Mac apps.
+    - What the owner was told: mail and the Bot run only while the app runs. “Keep running in the background” keeps the app itself running, in the tray or the menu bar. `ur` stays a separate download. The release waits for this rebuild.
+    - It amends 493 and 1098, §18.4 and DESIGN-UI.md's D-UI-50, and settles how 1218 is done.
+    - Open: what happens where the person's own `ur` runs on the same computer, and whether the engine for local models stays a program of its own on desktops (DESIGN-COMPUTE.md §6.5).
+    - Not built yet (2026-12-24).

@@ -1069,7 +1069,7 @@ Two design questions are open, both the owner's, raised on 2026-11-09 in designi
 | M6 entry | FS-46 and §20.9's escrow benchmark on M4's dark build |
 | M8 | Forwarding's heap on an ios32 surrogate compiling a 5,000-device team's config, within Q-SDK-7's bound, before iOS forwarding (owner decision 197) |
 | BS1 | The owner's acceptance of the SNI loss |
-| M9 | <ul><li>`smtpproof/SPEC.md`</li><li>A soundness argument by two people who did not write it, alongside ([owner decision 1195](DESIGN.md#od-1195))</li><li>An independent relation checker</li></ul> |
+| M9 | <ul><li>`smtpproof/SPEC.md`</li><li>A soundness argument by two people who did not write it, alongside ([owner decision 1195](DESIGN.md#od-1195))</li><li>An independent relation checker</li><li>Since 2026-12-24 the proof is VOLE-in-the-head ([owner decision 1214](DESIGN.md#od-1214)), which is built first. No key set is made, and the owner runs no key ceremony</li></ul> |
 
 **Re-checks that reviewers still owe** (the ledger's §8):
 

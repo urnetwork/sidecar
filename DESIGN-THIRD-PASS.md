@@ -717,7 +717,7 @@ On the model's page, under Settings › Models, in every app:
 
 - **The careful tasks stand in every result,** in those words, whatever the verdict.
 - **Each result says what it covers:** "Measured on file work without commands." It stands under *better*, *no better* and *can't tell yet*, and in what is sent. Otherwise *better* would promise more than was measured.
-- **It runs on a computer:** in the desktop apps' own `ur`, or in `ur` in a terminal. A phone and ur.io show the same page, start it on one of the person's computers, and send the result. With no computer: "Tuning runs on a computer with ur. Add one."
+- **It runs on a computer,** in the desktop apps' own `ur` or in `ur` in a terminal, **or on a phone while its app is open** ([owner decision 1207](DESIGN.md#od-1207), the lead's, 2026-12-24; the entry first had computers alone; not built yet). ur.io shows the settings in use and runs none.
 - **It keeps going** with the window closed, as other `ur` work does. A computer that sleeps pauses it.
 - **One tuning at a time** on a computer.
 
@@ -1084,7 +1084,7 @@ One text serves all of a person's devices, because one acknowledgment covers the
 The text stands before a key is checked, not only before it is saved, since the check already sends the key. A policy's text takes the place of the core's only where its version, or at the same version its revision, is higher.
 
 - **TEE only** and a network floor of AP refuse every key, before anything is asked or sent, and hide its models.
-- **A Team's rule on providers** (`compute.providers`, §16.4) holds by slug. An admin who has a list has left keys out until they add them: `anthropickey`, `openaikey` and the others, and `customkey` for every address a member enters. With no list, any key is allowed, as any plan is. **So yes, an admin can forbid own keys**, with the list there is (Q-OWN-2). An admin never sees a member's keys, or whether they have one.
+- **A Team's rule on providers** (`compute.providers`, §16.4) holds by slug. An admin who has a list has left keys out until they add them: `anthropickey`, `openaikey` and the others, and `customkey` for every address a member enters. With no list, any key is allowed, as any plan is. **So yes, an admin can forbid own keys**, with the list there is (Q-OWN-2). The Team page has one switch for it, "Members' own keys": one extra name in that list, which means "no provider keys", so providers that come later aren't switched off with it ([owner decision 1210](DESIGN.md#od-1210), the lead's; not built yet, 2026-12-24). An admin never sees a member's keys, or whether they have one.
 - **A Team's rule on exits** (`compute.egress`), residency, and `limited_use` marks hold as for a plan. A run that read limited data reaches no key.
 - **Redaction** (§37) is the same: a value redacted is gone from what is sent, and §37.10's list of where a value already went names the provider.
 

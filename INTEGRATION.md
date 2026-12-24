@@ -932,7 +932,8 @@ alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests
 - Counsel reads the broker's refused regions (QD-1439) alongside, holding no exit.
 - `RELEASE-KEY.pub` holds the public Ed25519 key that `install.sh` pins, one of the two that sign `ur`'s releases ([owner
   decision 1149](DESIGN.md#od-1149)). The compute policy takes the same two keys ([owner decision
-  1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4), so there is no key ceremony. M11's exit waits for the first policy to
+  1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4), so there is no key ceremony. The builder may sign it too, with
+  keys of its own ([owner decision 1217](DESIGN.md#od-1217); not built yet). M11's exit waits for the first policy to
   be signed and published (2026-12-24: none is).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
@@ -4818,6 +4819,10 @@ read it.
 
 **Holds**
 
+- The proof is the one of [owner decision 1214](DESIGN.md#od-1214), which isn't built yet (2026-12-24). It is made on a computer, on a
+  phone and in a browser, each alone, with nothing downloaded first.
+- To a server without CHUNKING, a phone and a browser refuse a body above their limit of about 100 KB with the plain
+  sentence of DESIGN.md §14.5, before MAIL.
 - No record leaves the edge before its proof verifies, no server without authentication is used unless Dana allowed
   that domain, and no message goes out without TLS.
 - The composer's prediction matches each outcome, per domain. A message too large for one domain is refused for that
