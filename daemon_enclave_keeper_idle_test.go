@@ -77,8 +77,13 @@ func TestEnclaveKeeperDaemonStaysAwake(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := pass(); err != nil {
-		t.Fatal(err)
+	// while the daemon is not idle yet, since one that keeps nothing exits as soon as it is
+	other := testConfigId("another keeper")
+	for _, named := range []*Id{&other, &self, nil, &self} {
+		nameKeeper(named)
+		if err := pass(); err != nil || keeper.Active() != (named == &self) {
+			t.Fatalf("an enclave that names %v as its keeper: active %v, %v", named, keeper.Active(), err)
+		}
 	}
 	requireAwake("named as the keeper,", true)
 	directory.head++
@@ -87,18 +92,6 @@ func TestEnclaveKeeperDaemonStaysAwake(t *testing.T) {
 	}
 	directory.head--
 	requireAwake("after a read that failed,", true)
-	other := testConfigId("another keeper")
-	nameKeeper(&other)
-	if err := pass(); err != nil {
-		t.Fatal(err)
-	}
-	if keeper.Active() {
-		t.Fatal("another device's enclave keeps this one awake")
-	}
-	nameKeeper(&self)
-	if err := pass(); err != nil || !keeper.Active() {
-		t.Fatalf("named again: %v", err)
-	}
 	nameKeeper(nil)
 	if err := pass(); err != nil {
 		t.Fatal(err)

@@ -199,7 +199,9 @@ func TestKeychainStaysOpenWhileARequestIsAnswered(t *testing.T) {
 		settings.Clock = clock
 	})
 	daemon := started.daemon
-	entered, release := make(chan struct{}), make(chan struct{})
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	// before the daemon closes, which waits for its work, also where the test failed under it
+	t.Cleanup(func() { close(release) })
 	work := func() {
 		entered <- struct{}{}
 		<-release
