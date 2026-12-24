@@ -460,6 +460,7 @@ func TestMailSentWebPicturesOfAPageThatIsLeft(t *testing.T) {
 func TestMailSentWebPicturesTakeNoDirectWayOut(t *testing.T) {
 	sidecar := testComputeSidecar()
 	components := newSidecarComputeComponents(sidecar, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(fetchComponentName, newFetchComponent, closeFetchComponent),
 		newSidecarComputeRegistration(fetchEnclaveComponentName, newFetchEnclaveComponent, nil),
 	})
 	sidecar.compute.Store(components)
