@@ -311,10 +311,12 @@ type storageLeftUnread struct {
 	err error
 }
 
+// The words of what the content failed with.
 func (self *storageLeftUnread) Error() string {
 	return self.err.Error()
 }
 
+// Lets errors.Is and errors.As reach what the content failed with.
 func (self *storageLeftUnread) Unwrap() error {
 	return self.err
 }
@@ -400,6 +402,7 @@ type storageLeftReader struct {
 	reader io.Reader
 }
 
+// Reads on, and marks any failure but the content's end.
 func (self storageLeftReader) Read(p []byte) (int, error) {
 	n, err := self.reader.Read(p)
 	if err != nil && err != io.EOF {
@@ -527,6 +530,7 @@ type storageLeftWriter struct {
 	err    error
 }
 
+// Writes on, and keeps the last failure.
 func (self *storageLeftWriter) Write(p []byte) (int, error) {
 	n, err := self.writer.Write(p)
 	if err != nil {
