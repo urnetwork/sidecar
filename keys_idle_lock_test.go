@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -357,6 +358,20 @@ func TestAPhonesMailEndsWithTheIdleLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitMailListen(t, second)
+	// it says so, and never that something is wrong
+	for {
+		status, err := mail.client.Status(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !status.Enabled || status.Receiver.Problem != "" && !status.Receiver.Starting {
+			t.Fatalf("mail came back with %+v", status)
+		}
+		if status.Receiver.Running {
+			return
+		}
+		runtime.Gosched()
+	}
 }
 
 // A computer that runs ur goes on receiving. The page's Worker keeps its mail's keys too: its profile is a daemon's.
