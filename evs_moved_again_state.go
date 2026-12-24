@@ -20,6 +20,7 @@ type evsMovedAgainKey struct {
 	admins  string
 }
 
+// The key by which one end of a repo's admins is known.
 func evsMovedAgainKeyOf(ended *configEndedAdmins) evsMovedAgainKey {
 	return evsMovedAgainKey{repoId: ended.repoId, endedAt: ended.endedAt, admins: ended.admins}
 }
