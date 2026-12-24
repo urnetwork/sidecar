@@ -13,8 +13,9 @@ func init() {
 
 // The root's methods, over a target that hosts Sidecars.
 func urTeamAccessMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	if _, ok := target.(*urDaemonNetwork); !ok {
+	network, ok := target.(*urDaemonNetwork)
+	if !ok || network.devicesDaemon() == nil {
 		return nil
 	}
-	return sidecar.DaemonTeamAccessMethods()
+	return sidecar.DaemonTeamAccessMethods(network.devicesDaemon().Sidecars)
 }

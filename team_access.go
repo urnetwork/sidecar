@@ -111,6 +111,8 @@ type TeamAccess struct {
 	// §7.9's threshold: how many of the Owners and Admins, Admins, a k of n statement takes.
 	SignaturesNeeded int `json:"signatures_needed"`
 	Admins           int `json:"admins"`
+	// Where the switch for people's own Bot sessions stands (acl_attach_switch.go).
+	OwnSessions string `json:"own_sessions"`
 }
 
 // One role.
@@ -513,6 +515,11 @@ func (self *TeamAccessView) Access() *TeamAccess {
 		HasDocument: self.acl.HasDocument(), Roles: self.roles, Rules: self.rules, Devices: self.devices(plan), Proposals: self.proposals(),
 	}
 	access.SignaturesNeeded, access.Admins = state.Threshold()
+	document := self.compiler.policy
+	if !access.HasDocument {
+		document = nil
+	}
+	access.OwnSessions = aclAttachState(document, state.AuthFeatureOn(AuthFeatureEnclaves))
 	if plan != nil {
 		block := plan.block.netip()
 		access.Addresses = &TeamAccessAddresses{Block: block.String(), Services: netip.PrefixFrom(block.Addr(), 24).String(),

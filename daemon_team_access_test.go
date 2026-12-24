@@ -16,7 +16,7 @@ func TestDaemonTeamAccessAnswersTheCoresOwn(t *testing.T) {
 	world := newTestTeamAccessWorld(t)
 	world.standing(world.running, world.network)
 	call := func(mode string, name string, params string) (string, error) {
-		for _, method := range sidecar.DaemonTeamAccessMethods() {
+		for _, method := range sidecar.DaemonTeamAccessMethods(nil) {
 			if method.Name != name {
 				continue
 			}
