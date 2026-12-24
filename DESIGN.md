@@ -5151,6 +5151,8 @@ type MemberDevice struct { // Devices(): this member's admitted sidecars, this o
 	State      string    // live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9
 	                     // removed its leaf as stale from every group this device is a leaf of that seated it,
 	                     // at least one) or revoked
+	RevokeReason string  // why a revoked one was: lost, removed, compromise, unpaired or reaped; empty for one
+	                     // that stands, and where the log doesn't say
 	AdmittedAt time.Time
 	LastChange time.Time // its newest leaf change in a group this device is a leaf of, its credential's
 	                     // not_after less 90 days in that group's tree (§10.9); zero: none seen
