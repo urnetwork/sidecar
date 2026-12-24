@@ -5575,7 +5575,9 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
                     last read), at most HeadReadRecordCount = 16,384 a network, least recently used out
-                    (owner decision 209)
+                    (owner decision 209); and the two newest config heads this device verified for a base, so
+                    one that starts again while its Community store's holder is away still knows the network's
+                    policy, by which its agents' reads of the cache are judged (D-MCP-36)
     search/<repo_id>/<ref_id>/  file class search: the index files this device keeps, as the sealed evs
                     records it fetched, and their derived data (below); never a query, hit or cursor
     search.state    file class search: the search state that is not derived (below)
