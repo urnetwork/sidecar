@@ -18,7 +18,8 @@
 //
 // A terminal proves nothing about who types, since an agent can have one of its own, so a caller is refused when a run's
 // harness is among its ancestors, by the run files, and also when a program that harnesses run under is, by its name:
-// the check `ur unlock` has. A caller whose ancestry can't be read is refused. Params are read strictly, and the bytes
+// the check `ur unlock` has. A caller whose ancestry can't be read is refused. The dispatch refuses an agent's shell
+// before that, by each method's row in daemon_method_rules.go. Params are read strictly, and the bytes
 // that carried a key are cleared as the call ends. No reply can hold one (ProviderKeyDraft.daemonSecret). Safe for
 // concurrent use.
 
