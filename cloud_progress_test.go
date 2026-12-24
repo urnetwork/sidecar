@@ -151,6 +151,64 @@ func TestCloudDeleteWaitsForTheStacksCreate(t *testing.T) {
 	}
 }
 
+// While one stack's create runs, for as long as its VM takes to boot, the device still answers at once about another: a
+// stack another device began is refused, a new one is recorded and waits for its turn, and a second resume of that one
+// follows it. The turn reads the record again, and one whose owner stops leaves the turn to the next.
+func TestCloudCreateAnswersBesideARunningCreate(t *testing.T) {
+	world := newTestCloudWizardWorld(t)
+	waits := []func(context.Context){}
+	launch := func(run func(context.Context)) bool {
+		waits = append(waits, run)
+		return true
+	}
+	create := func(stackId Id) (*CloudCreateResult, error) {
+		params := testCloudCreateParams()
+		params.NewStackId = &stackId
+		return world.wizard.create(t.Context(), params, launch)
+	}
+	// another device's stack, before the one that runs
+	elsewhere, second, third := NewId(), NewId(), NewId()
+	world.network.selfId = world.store.laptop
+	if _, err := create(elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	waits = nil
+	world.rebuild(t, world.adapter)
+	world.network.selfId = world.store.phone
+
+	world.wizard.createGate <- struct{}{}
+	if _, err := world.wizard.create(t.Context(), &CloudCreateParams{StackId: &elsewhere}, launch); CloudErrorCode(err) != CloudCodeInvalid || len(waits) != 0 {
+		t.Fatalf("a resume of another device's stack beside a running create: %v, %d scheduled", err, len(waits))
+	}
+	for _, stackId := range []Id{second, third} {
+		made, err := create(stackId)
+		if err != nil || !made.Running || made.Record.StackId != stackId || world.record(t, stackId).Step != CloudStepNone {
+			t.Fatalf("a new stack beside a running create: %+v, %v", made, err)
+		}
+	}
+	again, err := world.wizard.create(t.Context(), &CloudCreateParams{StackId: &second}, launch)
+	if err != nil || !again.Running || again.Record.StackId != second || len(waits) != 2 {
+		t.Fatalf("a resume of the waiting stack: %+v, %v, %d scheduled", again, err, len(waits))
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	waits[1](stopped)
+	if status, err := world.wizard.Status(t.Context(), third); err != nil || status.Running || status.Record.Step != CloudStepNone || world.minter.count() != 0 {
+		t.Fatalf("the create whose owner stopped in the queue: %+v, %v", status, err)
+	}
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		waits[0](t.Context())
+	}()
+	<-world.wizard.createGate
+	<-ran
+	status, err := world.wizard.Status(t.Context(), second)
+	if err != nil || status.Running || status.Pending != "admission" || status.Record.Step != CloudStepEvidence || len(world.wizard.createGate) != 0 {
+		t.Fatalf("the create after its turn: %+v, %v", status, err)
+	}
+}
+
 // Neither a malformed request nor a refused launch mints an invite. A transport failure never sends raw text
 // through a status read.
 func TestCloudCreateProgressRefusesBadRequests(t *testing.T) {

@@ -14,7 +14,9 @@
 //	          does not read
 //	again     grantActivationWatch: two approvers who answer at once each see their own approval alone, and a device can
 //	          stop between its filing and its activation. Any device that signed one of a whole set's approvals so files
-//	          the activation once the log has shown the set for a poll interval and still holds no such grant
+//	          the activation once the log has shown the set for a poll interval and still holds no such grant. While it
+//	          holds none, as after a refusal by a state that moves on, the device files it again after
+//	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires
 //	take      ApprovalInbox.pollActivation: the requester's poll, answered undeliverable by the record, reads those
 //	          approvals back out of the activation its verified log holds, and each is kept by the inbox's own intake,
 //	          verified as one from the vault is. The approval then spends as any other: the grant component finds its
@@ -34,6 +36,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -124,16 +127,27 @@ type grantActivationWatch struct {
 	// the approvals that ask a grant, and those that this device signed one of
 	asksGrant map[Id]bool
 	signed    map[Id]bool
-	// the rounds an activation has waited, and how many approvals it held as this device last filed it
+	// the rounds an activation has waited, and how this device last filed it
 	waited map[Id]int
-	filed  map[Id]int
+	filed  map[Id]*grantActivationFiling
+	// ends the wait for the next time one is filed again, nil while none waits
+	stopWake func() bool
+}
+
+// One activation as this device last filed it, or left it to its pending statement.
+type grantActivationFiling struct {
+	// how many approvals it held: one more has it filed at once
+	approvalCount int
+	// when it is filed again where the log holds no such grant by then, and how long after this filing that is
+	againAt time.Time
+	wait    time.Duration
 }
 
 // A watch over what reader reads, which files through approver.
 func newGrantActivationWatch(sidecar *Sidecar, reader *RecordReader, approver func() (*ApprovalApprover, error)) *grantActivationWatch {
 	return &grantActivationWatch{
 		sidecar: sidecar, reader: reader, approver: approver, logIdRead: map[Id]int{}, asksGrant: map[Id]bool{}, signed: map[Id]bool{},
-		waited: map[Id]int{}, filed: map[Id]int{},
+		waited: map[Id]int{}, filed: map[Id]*grantActivationFiling{},
 	}
 }
 
@@ -159,7 +173,30 @@ func (self *SidecarRecord) watchGrantActivations(sidecar *Sidecar) {
 func (self *grantActivationWatch) read(logId Id) {
 	identity := self.sidecar.currentIdentity()
 	if identity != nil && self.gained(logId, identity.SidecarId) {
-		self.retry.start(self.sidecar, self.sidecar.settings.Mcp.ApprovalPollInterval, self.round)
+		self.start()
+	}
+}
+
+// Has the rounds run, the first a poll interval from now.
+func (self *grantActivationWatch) start() {
+	self.retry.start(self.sidecar, self.sidecar.settings.Mcp.ApprovalPollInterval, self.round)
+}
+
+// Has the rounds run again once the clock reaches at, in place of the time set before; a zero at sets none.
+func (self *grantActivationWatch) wakeAt(at time.Time) {
+	var stopWake func() bool
+	if !at.IsZero() {
+		stopWake = ClockAfterFuncAt(self.sidecar.clock, at, self.start)
+	}
+	stopBefore := func() func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		stopBefore := self.stopWake
+		self.stopWake = stopWake
+		return stopBefore
+	}()
+	if stopBefore != nil {
+		stopBefore()
 	}
 }
 
@@ -201,7 +238,8 @@ func (self *grantActivationWatch) gained(logId Id, sidecarId Id) bool {
 }
 
 // One round: files each activation that is still owed, the approvers' devices taking turns, a round each, so that the
-// network is not asked twice. Whether one is left for another round.
+// network is not asked twice. Whether one is left for another round. The rounds run again by themselves when one filed
+// is to be filed again (wakeAt).
 func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
 	approver, err := self.approver()
 	if err != nil {
@@ -222,6 +260,7 @@ func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
 	}
 	state := approver.countingState()
 	left := false
+	wakeAt := time.Time{}
 	for _, waiting := range approved {
 		if waiting.Request == nil || approver.activatedAsk(authority, waiting.LogId, waiting.Request) == nil {
 			continue
@@ -240,8 +279,8 @@ func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
 		if grants, ok := state.(approvalGrants); ok && grants.holdsGrant(grantId[:]) {
 			continue
 		}
-		if pending, err := self.sidecar.activationPending(grantId[:]); err != nil || pending {
-			// signed already, and it goes again by itself
+		pending, err := self.sidecar.activationPending(grantId[:])
+		if err != nil {
 			continue
 		}
 		turn := 0
@@ -250,28 +289,47 @@ func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
 				turn += 1
 			}
 		}
-		due := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.filed[approvalId] == len(tally.counted) {
-				return false
-			}
-			if self.waited[approvalId] < turn {
-				self.waited[approvalId] += 1
-				left = true
-				return false
-			}
-			self.filed[approvalId] = len(tally.counted)
-			return true
-		}()
-		if !due {
+		due, againAt := self.due(approvalId, len(tally.counted), turn)
+		if againAt.IsZero() {
+			left = true
+			continue
+		}
+		if wakeAt.IsZero() || againAt.Before(wakeAt) {
+			wakeAt = againAt
+		}
+		if !due || pending {
+			// one signed already goes again by itself, and is looked after here in case the network refuses it then
 			continue
 		}
 		if err := approver.activateGrant(ctx, authority, waiting.LogId, waiting.Request, tally.counted); err != nil {
 			self.sidecar.log.Warningf("[approval]the grant of approval %s: %s", approvalId, err)
 		}
 	}
+	self.wakeAt(wakeAt)
 	return left, nil
+}
+
+// Whether this device files an activation of approvalCount approvals now, which it notes, and when it files it again: at
+// first, with one approval more, and once the wait since the last filing is over. A zero time while the devices of the
+// turn approvers before this one have their rounds.
+func (self *grantActivationWatch) due(approvalId Id, approvalCount int, turn int) (bool, time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.sidecar.clock.Now()
+	settings := self.sidecar.settings.Mcp
+	wait := settings.ApprovalActivateRetryWait
+	if filing := self.filed[approvalId]; filing != nil && filing.approvalCount == approvalCount {
+		if now.Before(filing.againAt) {
+			return false, filing.againAt
+		}
+		wait = min(2*filing.wait, settings.ApprovalActivateRetryLimit)
+	}
+	if self.waited[approvalId] < turn {
+		self.waited[approvalId] += 1
+		return false, time.Time{}
+	}
+	self.filed[approvalId] = &grantActivationFiling{approvalCount: approvalCount, againAt: now.Add(wait), wait: wait}
+	return true, now.Add(wait)
 }
 
 // What a SpendState may also answer: whether the authorization log holds a grant.

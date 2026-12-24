@@ -15,6 +15,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -92,6 +93,10 @@ func (self *evsMirrorCache) putListingWithLock(repoId Id, refId Id, listing *evs
 	if held != nil && listing.HeadVersion < held.HeadVersion {
 		return nil
 	}
+	if held != nil && held.saysAbsentAs(listing) {
+		// a file read for each call, which is not there, is written to the cache once a head
+		return nil
+	}
 	data, err := json.Marshal(listing)
 	if err != nil {
 		return err
@@ -140,4 +145,11 @@ func (self *evsMirrorCache) listingWithLock(repoId Id, refId Id, path string) (*
 		return nil, "", fmt.Errorf("%w: a cached listing under another's name", ErrSidecarStoreFailed)
 	}
 	return listing, name, nil
+}
+
+// Whether both listings say of one head of one store that the path was never written.
+func (self *evsCachedListing) saysAbsentAs(other *evsCachedListing) bool {
+	return self.Absent && other.Absent && self.Store == other.Store && self.HeadVersion == other.HeadVersion && self.HeadChain == other.HeadChain &&
+		bytes.Equal(self.ReseedId, other.ReseedId) && self.ErasureVersion == other.ErasureVersion &&
+		(self.ErasureChain == nil) == (other.ErasureChain == nil) && (self.ErasureChain == nil || *self.ErasureChain == *other.ErasureChain)
 }

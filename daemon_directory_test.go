@@ -370,7 +370,7 @@ func TestAccessRequestEndorsementNamesItsDecision(t *testing.T) {
 	digest := sha256.Sum256(decision)
 	gate := &testEndorsingGate{decision: decision}
 	sidecar.InstallGate(gate)
-	outcome, err := sidecar.endorseAccessRequest(t.Context(), action, SidecarRiskNormal, SidecarRiskNormal, nil, nil, nil)
+	outcome, err := sidecar.endorseAccessRequest(t.Context(), action, SidecarRiskNormal, SidecarRiskNormal, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestAccessRequestEndorsementNamesItsDecision(t *testing.T) {
 	}
 
 	gate.decision = nil
-	if _, err := sidecar.endorseAccessRequest(t.Context(), action, SidecarRiskNormal, SidecarRiskNormal, nil, nil, nil); !errors.Is(err, ErrSidecarEffectNotDone) {
+	if _, err := sidecar.endorseAccessRequest(t.Context(), action, SidecarRiskNormal, SidecarRiskNormal, nil, nil, nil, nil); !errors.Is(err, ErrSidecarEffectNotDone) {
 		t.Fatalf("an endorsement with no decision answered %v", err)
 	}
 }

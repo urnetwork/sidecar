@@ -244,13 +244,13 @@ func TestKeychainStaysOpenWhileARequestIsAnswered(t *testing.T) {
 		name  string
 		begin func() func()
 	}{
-		{"a cloud create", func() func() {
+		{name: "a cloud create", begin: func() func() {
 			if !daemon.launchCloudCreate(func(context.Context) { work() }) {
 				t.Fatal("the daemon took no create")
 			}
 			return daemon.cloudCreates.Wait
 		}},
-		{"a long method", func() func() {
+		{name: "a long method", begin: func() func() {
 			answered := make(chan error, 1)
 			go func() { answered <- control.Call(t.Context(), "synthetic.long", nil, false, nil) }()
 			return func() {
@@ -259,10 +259,10 @@ func TestKeychainStaysOpenWhileARequestIsAnswered(t *testing.T) {
 				}
 			}
 		}},
-		{"a git transfer", func() func() {
+		{name: "a git transfer", begin: func() func() {
 			return session(&DaemonHello{Mode: DaemonModeGit, Repo: "k7q2m9/repo", Service: daemonGitUploadPack})
 		}},
-		{"a git hook", func() func() {
+		{name: "a git hook", begin: func() func() {
 			return session(&DaemonHello{Mode: DaemonModeGitHook, Service: daemonGitHookPreReceive})
 		}},
 	} {

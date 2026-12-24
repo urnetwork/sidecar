@@ -49,8 +49,8 @@ func TestStoreRemovalNoticeNamesEachDevice(t *testing.T) {
 		migration *SidecarMigration
 		first     string
 	}{
-		{away, "moves from laptop to nas"},
-		{here, "nothing moves"},
+		{migration: away, first: "moves from laptop to nas"},
+		{migration: here, first: "nothing moves"},
 	} {
 		lines := StoreRemovalNotice(each.migration)
 		if len(lines) != 4 || !strings.Contains(lines[0], each.first) || !strings.HasPrefix(lines[1], "phone keeps its own storage again") ||

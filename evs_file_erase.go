@@ -269,6 +269,15 @@ func (self *evsFileEraseTarget) at(version uint64) *evsFileEraseTarget {
 	return nil
 }
 
+// The greatest padded size of the versions with content.
+func (self *evsFileEraseTarget) paddedSize() uint64 {
+	size := uint64(0)
+	for _, version := range self.versions {
+		size = max(size, version.paddedSize)
+	}
+	return size
+}
+
 // The file at refName and path, judged for who may erase it and how: see the file header.
 func (self *EvsRepo) fileEraseTarget(ctx context.Context, refName []byte, path string) (*evsFileEraseTarget, error) {
 	if refName == nil {
@@ -691,11 +700,7 @@ func (self *EvsRepo) fileEraseHistory(ctx context.Context, target *evsFileEraseT
 // The most search documents any version of the file has: one a chunk of its text, bounded by its largest version as
 // mail's are (mailIndexChunkBound).
 func (self *EvsRepo) fileEraseChunkCount(target *evsFileEraseTarget) (uint32, error) {
-	byteCount := uint64(0)
-	for _, version := range target.versions {
-		byteCount = max(byteCount, version.paddedSize)
-	}
-	count := mailIndexChunkBound(byteCount, self.client.settings.FileEraseTextGrowthFactor, DefaultIndexFormatSettings())
+	count := mailIndexChunkBound(target.paddedSize(), self.client.settings.FileEraseTextGrowthFactor, DefaultIndexFormatSettings())
 	if uint64(max(0, self.client.settings.FileEraseDocumentMaxCount)) < uint64(count) {
 		return 0, ErrEvsFileEraseTooLarge
 	}

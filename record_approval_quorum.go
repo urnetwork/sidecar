@@ -49,9 +49,10 @@ func (self *RecordApprovals) approved() ([]*RecordPendingApproval, error) {
 	}
 	undecided := []*RecordPendingApproval{}
 	unsent := self.writer.unsentAnswers()
+	answers := self.answersIn(logIds...)
 	held := map[string]bool{}
 	for _, logId := range logIds {
-		undecided = append(undecided, self.undecidedIn(logId, held, unsent)...)
+		undecided = append(undecided, self.undecidedIn(logId, held, unsent, answers)...)
 	}
 	return slices.DeleteFunc(undecided, func(waiting *RecordPendingApproval) bool { return !waiting.Approved }), nil
 }

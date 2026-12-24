@@ -309,16 +309,17 @@ type memberHarnessConfigKept struct {
 	writeCount int
 	// the version last read whole, nil before one was
 	content *memberHarnessConfigContent
-	// this device's cache was given that the file is not there, so a start with the store away knows it too
-	absenceCached bool
 }
 
 // One version's content. A version never changes, so a read that finds the same one newest again takes its content from
 // here: which version is newest, and whether the store takes it, evs and the config answer anew at each read.
 type memberHarnessConfigContent struct {
 	version EvsHistoryVersion
-	data    []byte
-	object  *harnessJsonObject
+	// The store it was read from, zero for this device's own. Another store's is read again, so that the device's cache
+	// holds the file as the store now answering gave it.
+	store  evsCacheStoreRef
+	data   []byte
+	object *harnessJsonObject
 }
 
 // One read of a file under way for ReadKept.
@@ -549,11 +550,11 @@ func (self *MemberHarnessConfig) endReading(file memberHarnessConfigFile, call *
 }
 
 // The content held of version, nil where another is held or this one stands otherwise by now, as once it is dropped.
-func (self *MemberHarnessConfig) contentOf(file memberHarnessConfigFile, version *EvsHistoryVersion) *memberHarnessConfigContent {
+func (self *MemberHarnessConfig) contentOf(file memberHarnessConfigFile, store evsCacheStoreRef, version *EvsHistoryVersion) *memberHarnessConfigContent {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	kept := self.keptFiles[file]
-	if kept == nil || kept.content == nil {
+	if kept == nil || kept.content == nil || kept.content.store != store {
 		return nil
 	}
 	held := &kept.content.version
@@ -597,14 +598,8 @@ type memberHarnessConfigLister interface {
 // absence the answer, as it does a removal and a version passed over, which take the versions below to judge.
 func (self *MemberHarnessConfig) readFileOrCached(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
 	read, err := self.readFileAt(ctx, place, path)
-	if err == nil {
-		if read.Source == MemberHarnessConfigSourceMissing && read.base == 0 {
-			self.cacheAbsence(ctx, place, path)
-		}
-		return read, nil
-	}
-	if !harnessStoreAway(err) {
-		return nil, err
+	if err == nil || !harnessStoreAway(err) {
+		return read, err
 	}
 	buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
 	info, cachedErr := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, NoWait: true}, buffer)
@@ -629,33 +624,15 @@ func (self *MemberHarnessConfig) readFileOrCached(ctx context.Context, place *me
 	return nil, err
 }
 
-// Has this device's cache keep that the file is not there, once a file: a history keeps nothing of a path never written,
-// and a list of it does. A list that fails is asked for again at the next first read.
-func (self *MemberHarnessConfig) cacheAbsence(ctx context.Context, place *memberHarnessConfigPlace, path string) {
-	lister, ok := place.vault.(memberHarnessConfigLister)
-	if !ok {
-		return
-	}
-	file := memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}
-	self.stateLock.Lock()
-	cached := self.keptOf(file).absenceCached
-	self.stateLock.Unlock()
-	if cached {
-		return
-	}
-	if _, err := lister.List(ctx, &EvsReadArgs{Path: path}); !errors.Is(err, ErrEvsPathAbsent) {
-		return
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.keptOf(file).absenceCached = true
-}
-
 // The same authenticated version selection and size limit serve the
 // separate memory file. Neither path is supplied by a tool or a caller.
 func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
 	vault := evsLooked(ctx, place.vault)
+	store := evsCacheStoreRef{}
+	if repo, ok := place.vault.(*EvsRepo); ok {
+		store, _ = repo.client.cacheReadStore()
+	}
 	takes := func(version *EvsHistoryVersion) bool {
 		return !version.Ignored && place.authority.ConfigWriter(version.SignerSidecarId, place.memberId)
 	}
@@ -664,7 +641,7 @@ func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHa
 	var history *EvsHistory
 	for _, versionCount := range []int{1, 0} {
 		var err error
-		history, err = vault.History(ctx, &EvsReadArgs{Path: path, VersionCount: versionCount})
+		history, err = vault.History(ctx, &EvsReadArgs{Path: path, VersionCount: versionCount, KeepAbsence: true})
 		if errors.Is(err, ErrEvsPathAbsent) {
 			return read, nil
 		}
@@ -697,7 +674,7 @@ func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHa
 			return read, nil
 		}
 		file := memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}
-		if content := self.contentOf(file, version); content != nil {
+		if content := self.contentOf(file, store, version); content != nil {
 			read.Source, read.data, read.object = MemberHarnessConfigSourceFile, bytes.Clone(content.data), content.object
 			return read, nil
 		}
@@ -713,7 +690,7 @@ func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHa
 			return readUnreadable(read, fmt.Sprintf("version %d: %v", version.Version, err)), nil
 		}
 		read.Source, read.data, read.object = MemberHarnessConfigSourceFile, buffer.data, object
-		self.holdContent(file, &memberHarnessConfigContent{version: *version, data: bytes.Clone(buffer.data), object: object})
+		self.holdContent(file, &memberHarnessConfigContent{version: *version, store: store, data: bytes.Clone(buffer.data), object: object})
 		return read, nil
 	}
 	if !history.Whole {

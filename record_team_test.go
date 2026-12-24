@@ -980,3 +980,72 @@ func TestRecordTeamOwnersAnswerToTheTeamRecordsCopyGoesByHerVault(t *testing.T) 
 		}
 	}
 }
+
+// A request that asks its requester's own member and an admin goes to the member's vault and to the team record, since
+// neither reads the other's log: each finds it where they read. The requester reads the member's decision, and an
+// owner's, whose device reads both logs, reads both.
+func TestRecordTeamRequestOfTheMemberAndAnAdminReachesBoth(t *testing.T) {
+	for _, owner := range []bool{false, true} {
+		world := newTestTeamWorld(t)
+		device, phone, admin := world.memberDevice(true), world.memberDevice(true), world.adminDevice()
+		if owner {
+			repo := world.fixture.Repos[world.teamRecordId]
+			repo.Readers = append(repo.Readers, device.sidecarId)
+			if err := world.streams.Grant(world.teamRecordId, device.sidecarId, sidecartest.RecordStreamsScope{Read: true, Deposit: true}); err != nil {
+				t.Fatal(err)
+			}
+			world.publish()
+		}
+		adminMemberId := world.fixture.Members[admin.sidecarId]
+		record, phoneRecord, adminRecord := device.open(), phone.open(), admin.open()
+		request := testRecordParsedRequest(t, world.approvalRequest(device, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", [][]byte{world.memberId.Bytes(), adminMemberId.Bytes()}))
+		if ref, err := record.Approvals().FileRequest(request); err != nil || ref.LogId != world.vaultId {
+			t.Fatalf("filing: %+v, %v", ref, err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := adminRecord.Ingester().Ingest(t.Context(), world.teamRecordId); err != nil {
+				t.Fatal(err)
+			}
+			if err := adminRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, approver := range []struct {
+			name   string
+			device *testRecordDevice
+			record *sidecar.SidecarRecord
+			logId  sidecar.Id
+		}{{"the member's phone", phone, phoneRecord, world.vaultId}, {"the admin", admin, adminRecord, world.teamRecordId}} {
+			if i == 1 {
+				// an approval in the other log ends no wait of this one's
+				if decisions, err := record.Approvals().Decisions(t.Context(), request.ApprovalId()); err != nil || len(decisions) != 1 {
+					t.Fatalf("owner %t: the requester reads %d decisions after its member's, %v", owner, len(decisions), err)
+				}
+			} else {
+				pending, err := approver.record.Approvals().Pending(t.Context())
+				if err != nil || len(pending) != 1 || pending[0].LogId != approver.logId || pending[0].Request == nil {
+					t.Fatalf("%s lists %d requests, %v", approver.name, len(pending), err)
+				}
+				if pending, err := adminRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 1 || pending[0].LogId != world.teamRecordId {
+					t.Fatalf("the admin lists %d requests, %v", len(pending), err)
+				}
+			}
+			if _, err := approver.record.Approvals().FileDecision(t.Context(), approver.logId, approver.device.decide(request), nil); err != nil {
+				t.Fatalf("%s: %v", approver.name, err)
+			}
+			if err := approver.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := 1
+		if owner {
+			want = 2
+		}
+		if decisions, err := record.Approvals().Decisions(t.Context(), request.ApprovalId()); err != nil || len(decisions) != want {
+			t.Errorf("owner %t: the requester reads %d decisions, want %d: %v", owner, len(decisions), want, err)
+		}
+	}
+}

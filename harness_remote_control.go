@@ -517,18 +517,19 @@ func (self *harnessRemoteControlView) current(ctx context.Context) bool {
 
 // Whether the view may act on its host now. Where only its link is down, an
 // act of its person dials the host again first. Nothing was sent, so nothing
-// is replayed.
+// is replayed. Opening an attached agent again, which attaches and watches, is
+// such an act, and takes up the view's session again too.
 func (self *harnessRemoteControlView) acts(ctx context.Context, operation string) bool {
 	if self.current(ctx) {
 		return true
 	}
 	switch operation {
-	case "manage", "command", "launch", "models", HarnessRpcDeadline:
+	case "manage", "command", "launch", "models", "attach", "watch", HarnessRpcDeadline:
 	default:
 		return false
 	}
 	self.lock.Lock()
-	live := !self.closed && !self.overflow && self.session == nil
+	live := !self.closed && !self.overflow && (self.session == nil || operation == "attach" || operation == "watch")
 	self.lock.Unlock()
 	if !live {
 		return false
@@ -652,6 +653,13 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		row, e := session.SessionAgent(ctx)
+		if e != nil && session.down() && self.acts(ctx, p.Operation) {
+			// the link ended after the view found it up, and this only asks which agent has the run
+			row, e = self.heldSession().SessionAgent(ctx)
+		}
+		if e != nil && self.reconnecting(ctx) {
+			return nil, ErrHarnessRemoteReconnecting
+		}
 		if e != nil || row.Id != self.attached || row.Run.String() != args.Session {
 			return nil, ErrHarnessRpcRefused
 		}
