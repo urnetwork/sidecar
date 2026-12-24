@@ -33,7 +33,7 @@ func (self *Sidecar) AgentsAncestorRun(ctx context.Context, pid int) (*AgentsAnc
 	if err != nil {
 		return nil, err
 	}
-	ancestors, err := ProcessAncestors(SystemProcessTable(), pid, self.settings.Ingest.AncestorDepthCount)
+	ancestors, err := toldProcessAncestors(ctx, SystemProcessTable(), pid, self.settings.Ingest.AncestorDepthCount)
 	if err != nil {
 		return &AgentsAncestorRun{Tainted: true}, nil
 	}

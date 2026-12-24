@@ -129,7 +129,8 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 
 // Recovery can use a signed journal header despite an incomplete read. A known
 // contradiction is different. Exclude the conflicting link and the journal suffix
-// that depends on it, even when the first conflicting entry is of another kind.
+// that depends on it, even when the first conflicting entry is of another kind
+// or lies below the journal's first link.
 func programScheduleDisputed(log *recordReadLog, writer Id, journal *programJournal) map[[sha256.Size]byte]bool {
 	disputed := map[[sha256.Size]byte]bool{}
 	chain := log.writerChains[writer]
@@ -144,7 +145,7 @@ func programScheduleDisputed(log *recordReadLog, writer Id, journal *programJour
 			at, seen := chain.seqLeafs[seq]
 			before, held := chain.seqLeafs[seq-1]
 			conflict = conflict || seen && at != leaf || held && before != link.previous ||
-				chain.forkedLeafs[leaf] || chain.forkedLeafs[link.previous]
+				chain.forkedLeafs[leaf] || chain.forkedLeafs[link.previous] || chain.forksUpTo(seq)
 		}
 		if conflict || len(disputed) != 0 {
 			disputed[leaf] = true

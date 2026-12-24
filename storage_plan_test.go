@@ -37,6 +37,15 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 		if local != c.local || known != c.known {
 			t.Errorf("%s: local %t known %t", c.name, local, known)
 		}
+		mode := StorageMode("")
+		if c.known && c.local {
+			mode = StorageModeIsland
+		} else if c.known {
+			mode = StorageModeHosted
+		}
+		if answer := StorageModeOfLimits(c.limits); answer != mode {
+			t.Errorf("%s: an app reads the mode %q, not %q", c.name, answer, mode)
+		}
 		if tier := storageLimitsStoreTier(c.limits); tier != c.tier {
 			t.Errorf("%s: the store reads tier %q", c.name, tier)
 		}

@@ -70,7 +70,12 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 			}
 			continue
 		}
-		view.open(row.Id, seq)
+		if opts.Level == "status" {
+			view.open(row.Id, seq)
+		} else {
+			// asked after seq was read: what is raised since comes as an event
+			seq = view.beginNow(row.Id, seq, self.harness.ui.waitingRelayed(row.Run))
+		}
 		next[row.Id], started.Starts[name] = seq, seq
 	}
 	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
@@ -116,14 +121,47 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		}
 		return err
 	}
+	// events are all that a link has of the plan, and one that changed before any view was there made none
+	for id := range next {
+		if agent, open := self.harness.agentOf(id); open {
+			agent.tellWork()
+		}
+	}
 	go self.tail(life, view, next, backlogs, attached)
 	return nil
+}
+
+// The dialogs of the run that wait on the person and may cross to another device. One that was answered waits no more, also
+// before its asker has said so.
+func (self *HarnessUiBroker) waitingRelayed(runId Id) []*HarnessUiRequest {
+	if self == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	requests := []*HarnessUiRequest{}
+	for _, pending := range self.idPendings {
+		if pending.runId != runId {
+			continue
+		}
+		select {
+		case <-pending.done:
+			continue
+		default:
+		}
+		if request := harnessRelayedDialog(pending.request); request != nil {
+			requests = append(requests, request)
+		}
+	}
+	return requests
 }
 
 // A gap is a failed subscription, never silently resumed at newer data.
 // The journal wake is sampled before enumerating agents to include a
 // newly launched root even when the initial roster was empty.
-// What was kept as the watch began goes first, whatever the journal has dropped since.
+// What was kept as the watch began goes first, whatever the journal has dropped since. A slow link holds that until it is
+// sent, beside what the view log counts: for all the agents asked from 0 together at most DaemonViewTotalByteCount, less
+// with each event sent, and one reply's worth of it encoded at a time.
 func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, next map[Id]uint64, backlogs map[Id][]harnessEventJournalRead, attached map[Id]func()) {
 	defer self.codec.Close()
 	defer func() {
@@ -131,6 +169,7 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 			detach()
 		}
 	}()
+	eventCount, byteCount := max(1, self.codec.settings.DaemonViewReplyEventCount), self.codec.settings.DaemonViewReplyByteCount
 	for self.allowed(ctx) {
 		view.stateLock.Lock()
 		changed := view.changedWithLock()
@@ -160,12 +199,14 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 		}
 		for id, after := range next {
 			var read *harnessViewRead
-			if backlog, ok := backlogs[id]; ok {
-				delete(backlogs, id)
-				read = &harnessViewRead{events: harnessEventJournalEncode(backlog), next: after}
+			if backlog := backlogs[id]; 0 < len(backlog) {
+				taken, rest := harnessEventJournalTake(backlog, eventCount, byteCount)
+				backlogs[id] = rest
+				read = &harnessViewRead{events: harnessEventJournalEncode(taken), next: after}
 				after = 0
 			} else {
-				read = view.read(id, after, max(1, self.codec.settings.DaemonViewReplyEventCount), self.codec.settings.DaemonViewReplyByteCount)
+				delete(backlogs, id)
+				read = view.read(id, after, eventCount, byteCount)
 			}
 			if read.gap {
 				return

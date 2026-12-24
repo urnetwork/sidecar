@@ -20,8 +20,9 @@
 //	          TlsFrontTarget.Routes, since shares come and go while the front runs
 //	page      each request reads the vault's active shares and programs.share again, so a revoked share, and every
 //	          share under off, answers 404 at its next request: /<id> public, the name, description, agent count, when
-//	          it was shared, the network's name and Sign in; /<id>/graph, the graph and the declared steps
-//	          (program_share_page.go's renderer); /<id>/program.agentx, the frozen bytes, inline for Import or with
+//	          it was shared, the network's name, whether members alone may sign in, and Sign in; /<id>/graph, the graph
+//	          and the declared steps (program_share_page.go's renderer), or a shared import's source and commit; both
+//	          say what URnetwork sees; /<id>/program.agentx, the frozen bytes, inline for Import or with
 //	          ?download=1 as an attachment; /<id>/<asset>, the page's own style and script, which its CSP's 'self'
 //	          needs; "/" and every other path 404, as an unknown share does, so the host lists nothing
 //	frozen    a share's .agentx is read from the vault's session_blob pieces its body names (QD-1516), each checked
@@ -389,10 +390,10 @@ func programShareServedOf(mode protocol.ProgramsShareMode, share *protocol.Progr
 }
 
 // The audience share's graph and file serve under mode (program_team.go's ProgramShareAudience). Kind 60 names no
-// audience of its own yet, so every share reads as one that asked the team: members, never wider than a share asked
-// (the file header's audience row).
+// audience of its own yet, so every share reads as one that asked the team, which is what its card said: members, never
+// wider than a share asked (the file header's audience row).
 func programShareServedAudience(mode protocol.ProgramsShareMode, share *protocol.ProgramShareBody) (protocol.AclAudience, error) {
-	return ProgramShareAudience(mode, ProgramShareAudienceTeam)
+	return ProgramShareAudience(mode, programShareAudience)
 }
 
 // One host's view of served, the newest ProgramSettings.ShareServeMaxCount by creation, ties by id.
@@ -775,6 +776,14 @@ func (self *programShareHandler) frozen(w http.ResponseWriter, r *http.Request, 
 	return frozen
 }
 
+// Whom the front signs in for share: the host's audience, which one share for members holds to members.
+func (self *programShareHandler) audience(share *programShareServed) protocol.AclAudience {
+	if view := self.server.view(self.host); view != nil && view.audience != protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS {
+		return view.audience
+	}
+	return share.audience
+}
+
 // /<id>: the page anyone with the link sees.
 func (self *programShareHandler) servePublic(w http.ResponseWriter, r *http.Request, share *programShareServed) {
 	frozen := self.frozen(w, r, share)
@@ -787,7 +796,7 @@ func (self *programShareHandler) servePublic(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var page bytes.Buffer
-	view := programSharePublicViewOf(share, preview, self.server.publisher.NetworkName(r.Context()))
+	view := programSharePublicViewOf(share, self.audience(share), preview, self.server.publisher.NetworkName(r.Context()))
 	if err := programSharePageTemplate.ExecuteTemplate(&page, "public", view); err != nil {
 		programShareNotFound(w)
 		return
@@ -807,7 +816,7 @@ func (self *programShareHandler) serveGraph(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var page bytes.Buffer
-	view, err := programShareGraphViewOf(share, preview, self.server.publisher.NetworkName(r.Context()), self.server.settings)
+	view, err := programShareGraphViewOf(share, self.audience(share), preview, self.server.publisher.NetworkName(r.Context()), self.server.settings)
 	if err == nil {
 		err = programSharePageTemplate.ExecuteTemplate(&page, "graph", view)
 	}

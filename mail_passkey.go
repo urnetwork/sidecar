@@ -28,9 +28,13 @@
 //	secret   the private key never leaves the core: no read or write of the vault answers it (mailVaultAnswerOf),
 //	         each use hands it to testHookSecret, and no log line or error names a key, a challenge, a user, an
 //	         origin or a site (I-7, I-13)
+//	prompt   PasskeyCreationLogin and PasskeyAssertionLogin answer what a prompt names of the entry, refusing first what
+//	         the ceremony would, and the ceremony they come before takes that login with it and refuses an entry that is
+//	         another by then
 //
-// MailClient.CreatePasskey and MailClient.PasskeyAssertion are MailVault's on this device's member's vault, for the
-// sdk's Book and ur daemon's mail.vault.passkey methods, each a person's act. On every leg but the extension's.
+// MailClient's calls are MailVault's on this device's member's vault, for the sdk's Book, whose app unlocks the device
+// itself, and ur daemon's mail.vault.passkey methods, where ur does (mail_passkey_daemon.go), each a person's act. On
+// every leg but the extension's.
 
 package sidecar
 
@@ -142,6 +146,9 @@ type MailPasskeyCreateArgs struct {
 	Client     MailPasskeyClient
 	// The person said to replace the passkey the entry holds.
 	Replace bool
+	// The login as a prompt named it to the person (PasskeyCreationLogin), which the entry must still be when it is
+	// written; nil where no prompt named one.
+	Login *MailSecretLogin
 }
 
 // What PasskeyAssertion signs for.
@@ -153,6 +160,9 @@ type MailPasskeyAssertionArgs struct {
 	Client MailPasskeyClient
 	// The credential ids the relying party allows; none allows the entry's (a discoverable credential's request).
 	AllowCredentialIds [][]byte
+	// The login as a prompt named it to the person (PasskeyAssertionLogin), which the entry must still be when it
+	// signs; nil where no prompt named one.
+	Login *MailSecretLogin
 }
 
 // A new passkey's registration (WebAuthn §5.2.1's AuthenticatorAttestationResponse), with nothing secret in it.
@@ -189,30 +199,10 @@ type MailPasskeyAssertion struct {
 // Makes the entry's passkey and answers its registration (the file header's create row). ErrMailVaultNotConsented on
 // any device but the owner's consented ones, ErrMailVaultEntryAbsent or ErrMailVaultEntryDeleted for an entry that
 // does not stand, ErrMailPasskeyRpMismatch for an rp id its site does not hold, ErrMailPasskeyStands where a passkey
-// stands and args.Replace is false, ErrMailPasskeyInvalid for a request out of shape.
+// stands and args.Replace is false, ErrMailPasskeyInvalid for a request out of shape, ErrMailSecretChanged for an entry
+// that is not args.Login any more.
 func (self *MailVault) CreatePasskey(ctx context.Context, args *MailPasskeyCreateArgs) (*MailPasskeyRegistration, error) {
-	if err := self.consented(); err != nil {
-		return nil, err
-	}
-	settings := self.settings.Passkey
-	if settings == nil {
-		return nil, fmt.Errorf("%w: no passkey settings", ErrMailPasskeyInvalid)
-	}
-	if args == nil || args.EntryId == (Id{}) {
-		return nil, fmt.Errorf("%w: no entry", ErrMailPasskeyInvalid)
-	}
-	if err := mailPasskeyCheckRpId(args.RpId); err != nil {
-		return nil, err
-	}
-	if len(args.UserHandle) == 0 || settings.UserHandleMaxByteCount < len(args.UserHandle) {
-		return nil, fmt.Errorf("%w: a user handle of %d bytes", ErrMailPasskeyInvalid, len(args.UserHandle))
-	}
-	if settings.UserNameMaxByteCount < len(args.UserName) || !utf8.ValidString(args.UserName) {
-		return nil, fmt.Errorf("%w: a user name out of shape", ErrMailPasskeyInvalid)
-	}
-	// a registration with fmt none signs nothing over the client data's hash, which is checked all the same, so a hash
-	// out of shape refuses alike in both ceremonies
-	clientDataJson, _, err := mailPasskeyClientData(&args.Client, mailPasskeyCreateType, args.RpId, settings)
+	clientDataJson, err := self.checkPasskeyCreation(args)
 	if err != nil {
 		return nil, err
 	}
@@ -252,15 +242,9 @@ func (self *MailVault) CreatePasskey(ctx context.Context, args *MailPasskeyCreat
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		current, version, err := self.openEntry(ctx, args.EntryId)
+		current, version, err := self.entryForPasskey(ctx, args)
 		if err != nil {
 			return nil, err
-		}
-		if !mailPasskeySiteHolds(current, args.RpId) {
-			return nil, ErrMailPasskeyRpMismatch
-		}
-		if current.GetPasskey() != nil && !args.Replace {
-			return nil, ErrMailPasskeyStands
 		}
 		next := proto.Clone(current).(*protocol.VaultEntry)
 		next.Passkey = proto.Clone(passkey).(*protocol.VaultPasskey)
@@ -294,11 +278,106 @@ func (self *MailVault) CreatePasskey(ctx context.Context, args *MailPasskeyCreat
 	}, nil
 }
 
+// Refuses a creation's request out of shape, and answers the client data the vault builds for it, nil where the
+// platform gave its hash.
+func (self *MailVault) checkPasskeyCreation(args *MailPasskeyCreateArgs) ([]byte, error) {
+	if err := self.consented(); err != nil {
+		return nil, err
+	}
+	settings := self.settings.Passkey
+	if settings == nil {
+		return nil, fmt.Errorf("%w: no passkey settings", ErrMailPasskeyInvalid)
+	}
+	if args == nil || args.EntryId == (Id{}) {
+		return nil, fmt.Errorf("%w: no entry", ErrMailPasskeyInvalid)
+	}
+	if err := mailPasskeyCheckRpId(args.RpId); err != nil {
+		return nil, err
+	}
+	if len(args.UserHandle) == 0 || settings.UserHandleMaxByteCount < len(args.UserHandle) {
+		return nil, fmt.Errorf("%w: a user handle of %d bytes", ErrMailPasskeyInvalid, len(args.UserHandle))
+	}
+	if settings.UserNameMaxByteCount < len(args.UserName) || !utf8.ValidString(args.UserName) {
+		return nil, fmt.Errorf("%w: a user name out of shape", ErrMailPasskeyInvalid)
+	}
+	// a registration with fmt none signs nothing over the client data's hash, which is checked all the same, so a hash
+	// out of shape refuses alike in both ceremonies
+	clientDataJson, _, err := mailPasskeyClientData(&args.Client, mailPasskeyCreateType, args.RpId, settings)
+	return clientDataJson, err
+}
+
+// The entry a new passkey goes into, and its version.
+func (self *MailVault) entryForPasskey(ctx context.Context, args *MailPasskeyCreateArgs) (*protocol.VaultEntry, uint64, error) {
+	entry, version, err := self.openEntry(ctx, args.EntryId)
+	if err != nil {
+		return nil, 0, mailPasskeyGone(args.Login, err)
+	}
+	switch {
+	case !args.Login.is(entry):
+		return nil, 0, ErrMailSecretChanged
+	case !mailPasskeySiteHolds(entry, args.RpId):
+		return nil, 0, ErrMailPasskeyRpMismatch
+	case entry.GetPasskey() != nil && !args.Replace:
+		return nil, 0, ErrMailPasskeyStands
+	}
+	return entry, version, nil
+}
+
+// err of an entry that a prompt named and that is gone: the login changed while the prompt was open.
+func mailPasskeyGone(login *MailSecretLogin, err error) error {
+	if login != nil && (errors.Is(err, ErrMailVaultEntryAbsent) || errors.Is(err, ErrMailVaultEntryDeleted)) {
+		return ErrMailSecretChanged
+	}
+	return err
+}
+
 // Signs for the entry's passkey (the file header's assert row). ErrMailVaultNotConsented on any device but the owner's
 // consented ones, ErrMailVaultEntryAbsent or ErrMailVaultEntryDeleted for an entry that does not stand,
 // ErrMailPasskeyAbsent where it holds no passkey or none the request allows, ErrMailPasskeyRpMismatch for another rp
-// id or one the entry's site no longer holds, ErrMailPasskeyInvalid for a request out of shape.
+// id or one the entry's site no longer holds, ErrMailPasskeyInvalid for a request out of shape, ErrMailSecretChanged
+// for an entry that is not args.Login any more.
 func (self *MailVault) PasskeyAssertion(ctx context.Context, args *MailPasskeyAssertionArgs) (*MailPasskeyAssertion, error) {
+	signing, err := self.passkeyToSign(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	passkey := signing.entry.GetPasskey()
+	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), passkey.GetPrivateKey())
+	if err != nil {
+		return nil, fmt.Errorf("%w: a passkey out of shape", ErrMailVaultEntryInvalid)
+	}
+	testHookSecret("vault_passkey_key", passkey.GetPrivateKey())
+
+	flags := presenceAuthFlagUserPresent | mailPasskeyAuthFlagBackupEligible | mailPasskeyAuthFlagBackupState
+	if args.Client.UserVerified {
+		flags |= presenceAuthFlagUserVerified
+	}
+	authenticatorData := mailPasskeyAuthenticatorData(args.RpId, flags, nil)
+	digest := sha256.Sum256(append(bytes.Clone(authenticatorData), signing.clientDataHash...))
+	testHookBarrier("mail.passkey.assert.sign", "")
+	signature, err := ecdsa.SignASN1(cryptorand.Reader, key, digest[:])
+	if err != nil {
+		return nil, fmt.Errorf("%w: the signature failed", ErrMailPasskeyInvalid)
+	}
+	return &MailPasskeyAssertion{
+		CredentialId:      signing.credentialId,
+		AuthenticatorData: authenticatorData,
+		ClientDataJson:    signing.clientDataJson,
+		Signature:         signature,
+		UserHandle:        bytes.Clone(passkey.GetUserHandle()),
+	}, nil
+}
+
+// An assertion whose request was found right and whose passkey the entry holds.
+type mailPasskeySigning struct {
+	entry          *protocol.VaultEntry
+	credentialId   Id
+	clientDataJson []byte
+	clientDataHash []byte
+}
+
+// Refuses an assertion the vault would not sign, and answers what it signs with.
+func (self *MailVault) passkeyToSign(ctx context.Context, args *MailPasskeyAssertionArgs) (*mailPasskeySigning, error) {
 	if err := self.consented(); err != nil {
 		return nil, err
 	}
@@ -321,7 +400,10 @@ func (self *MailVault) PasskeyAssertion(ctx context.Context, args *MailPasskeyAs
 	}
 	entry, _, err := self.openEntry(ctx, args.EntryId)
 	if err != nil {
-		return nil, err
+		return nil, mailPasskeyGone(args.Login, err)
+	}
+	if !args.Login.is(entry) {
+		return nil, ErrMailSecretChanged
 	}
 	passkey := entry.GetPasskey()
 	if passkey == nil {
@@ -337,30 +419,29 @@ func (self *MailVault) PasskeyAssertion(ctx context.Context, args *MailPasskeyAs
 	if 0 < len(args.AllowCredentialIds) && !mailPasskeyAllows(args.AllowCredentialIds, credentialId) {
 		return nil, ErrMailPasskeyAbsent
 	}
-	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), passkey.GetPrivateKey())
-	if err != nil {
-		return nil, fmt.Errorf("%w: a passkey out of shape", ErrMailVaultEntryInvalid)
-	}
-	testHookSecret("vault_passkey_key", passkey.GetPrivateKey())
+	return &mailPasskeySigning{entry: entry, credentialId: credentialId, clientDataJson: clientDataJson, clientDataHash: clientDataHash}, nil
+}
 
-	flags := presenceAuthFlagUserPresent | mailPasskeyAuthFlagBackupEligible | mailPasskeyAuthFlagBackupState
-	if args.Client.UserVerified {
-		flags |= presenceAuthFlagUserVerified
+// What a prompt names before CreatePasskey with args, having refused what CreatePasskey would: nothing is asked of a
+// person that would then fail. Nothing is made.
+func (self *MailVault) PasskeyCreationLogin(ctx context.Context, args *MailPasskeyCreateArgs) (*MailSecretLogin, error) {
+	if _, err := self.checkPasskeyCreation(args); err != nil {
+		return nil, err
 	}
-	authenticatorData := mailPasskeyAuthenticatorData(args.RpId, flags, nil)
-	digest := sha256.Sum256(append(bytes.Clone(authenticatorData), clientDataHash...))
-	testHookBarrier("mail.passkey.assert.sign", "")
-	signature, err := ecdsa.SignASN1(cryptorand.Reader, key, digest[:])
+	entry, _, err := self.entryForPasskey(ctx, args)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the signature failed", ErrMailPasskeyInvalid)
+		return nil, err
 	}
-	return &MailPasskeyAssertion{
-		CredentialId:      credentialId,
-		AuthenticatorData: authenticatorData,
-		ClientDataJson:    clientDataJson,
-		Signature:         signature,
-		UserHandle:        bytes.Clone(passkey.GetUserHandle()),
-	}, nil
+	return mailSecretLoginOf(args.EntryId, entry), nil
+}
+
+// What a prompt names before PasskeyAssertion with args, as PasskeyCreationLogin does. Nothing is signed.
+func (self *MailVault) PasskeyAssertionLogin(ctx context.Context, args *MailPasskeyAssertionArgs) (*MailSecretLogin, error) {
+	signing, err := self.passkeyToSign(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	return mailSecretLoginOf(args.EntryId, signing.entry), nil
 }
 
 // The entry's passkey made (MailVault.CreatePasskey) on this device's member's vault.
@@ -379,6 +460,24 @@ func (self *MailClient) PasskeyAssertion(ctx context.Context, args *MailPasskeyA
 		return nil, err
 	}
 	return vault.PasskeyAssertion(ctx, args)
+}
+
+// MailVault.PasskeyCreationLogin on this device's member's vault.
+func (self *MailClient) PasskeyCreationLogin(ctx context.Context, args *MailPasskeyCreateArgs) (*MailSecretLogin, error) {
+	vault, err := self.Vault()
+	if err != nil {
+		return nil, err
+	}
+	return vault.PasskeyCreationLogin(ctx, args)
+}
+
+// MailVault.PasskeyAssertionLogin on this device's member's vault.
+func (self *MailClient) PasskeyAssertionLogin(ctx context.Context, args *MailPasskeyAssertionArgs) (*MailSecretLogin, error) {
+	vault, err := self.Vault()
+	if err != nil {
+		return nil, err
+	}
+	return vault.PasskeyAssertionLogin(ctx, args)
 }
 
 // entry as a vault read or write answers it: its passkey without the private key, which never leaves the core (the

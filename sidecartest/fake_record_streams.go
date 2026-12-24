@@ -921,9 +921,9 @@ func (self *fakeRecordStreamsClient) DepositRefs(ctx context.Context, repoId sid
 	return heads, nil
 }
 
-// Each standing deposit given to visit in version order, a copy each, visited with no lock held, as a visit may call
-// the world again.
-func (self *fakeRecordStreamsClient) ReadDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id, visit func(deposit *sidecar.RecordStreamDepositVersion) error) error {
+// Each standing deposit opens takes, given to visit in version order, a copy each, both asked with no lock held, as
+// either may call the world again.
+func (self *fakeRecordStreamsClient) ReadDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id, opens func(deposit *sidecar.RecordStreamDepositVersion) bool, visit func(deposit *sidecar.RecordStreamDepositVersion) error) error {
 	deposits := []*sidecar.RecordStreamDepositVersion{}
 	err := self.read("read_deposits", repoId, func(repo *fakeRecordRepo, scope RecordStreamsScope) error {
 		if !scope.Read && !scope.Write {
@@ -945,6 +945,13 @@ func (self *fakeRecordStreamsClient) ReadDeposits(ctx context.Context, repoId si
 		return err
 	}
 	for _, deposit := range deposits {
+		if opens != nil {
+			stated := *deposit
+			stated.Batch, stated.SlotId = nil, sidecar.Id{}
+			if !opens(&stated) {
+				continue
+			}
+		}
 		if err := visit(deposit); err != nil {
 			return err
 		}
@@ -956,7 +963,7 @@ func (self *fakeRecordStreamsClient) ReadDeposits(ctx context.Context, repoId si
 // reader of the seam takes one deposit at a time.
 func ReadRecordDeposits(ctx context.Context, streams sidecar.RecordStreams, repoId sidecar.Id, depositorSidecarId sidecar.Id) ([]*sidecar.RecordStreamDepositVersion, error) {
 	deposits := []*sidecar.RecordStreamDepositVersion{}
-	err := streams.ReadDeposits(ctx, repoId, depositorSidecarId, func(deposit *sidecar.RecordStreamDepositVersion) error {
+	err := streams.ReadDeposits(ctx, repoId, depositorSidecarId, nil, func(deposit *sidecar.RecordStreamDepositVersion) error {
 		// the batch is lent for the visit alone: kept as a copy of its bytes
 		batch, err := sidecar.RecordStreamBytes(deposit.Batch)
 		if err != nil {

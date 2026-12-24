@@ -887,7 +887,7 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 		holding := map[Id][]*RecordStreamDepositVersion{}
 		for _, ref := range refs {
 			// one deposit's batch at a time, a holding deposit kept without it (owner decision 815)
-			err := streams.ReadDeposits(ctx, logId, ref.SidecarId, func(deposit *RecordStreamDepositVersion) error {
+			err := streams.ReadDeposits(ctx, logId, ref.SidecarId, nil, func(deposit *RecordStreamDepositVersion) error {
 				entries, err := RecordDepositBatchParse(deposit.Batch, writer.settings.DepositByteCount)
 				if err != nil && !errors.Is(err, ErrRecordDepositInvalid) {
 					// the batch did not read: the scan is no answer

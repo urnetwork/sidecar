@@ -37,6 +37,6 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, sou
 }
 
 // HTTP members only read the record. The bound receipt and erasure readers share the follower’s authority.
-func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord) (func(), error) {
+func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func(), error) {
 	return nil, nil
 }

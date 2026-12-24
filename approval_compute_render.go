@@ -6,7 +6,7 @@
 // action here, so versions 1 to 4 render as before, byte for byte.
 //
 //	fields     each field the action sets, a nested message field by field under its record.proto names
-//	           (enclave.shape, send.target_agent, calendar_events[0].title), never through the scalar path, which would
+//	           (enclave.shape, send.target_agent, calendar_events[1].title), never through the scalar path, which would
 //	           misread a message; every string escaped by ApprovalUntrustedText, bytes in lowercase hex, numbers in
 //	           decimal, an amount in nano-USD also in dollars, and a numbered value by its name beside its number
 //	sections   kind 24's whole send (its text and stdin), kind 26's whole body and kind 27's whole message each in a
@@ -328,8 +328,13 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 			self.field(name, strings.Join(values, ", "))
 			return
 		}
+		first := 0
+		if key == "CanonicalAction.calendar_events" {
+			// a person types an event's number, which counts from 1 (calendarEventNumber)
+			first = 1
+		}
 		for i := 0; i < list.Len(); i += 1 {
-			self.message(fmt.Sprintf("%s[%d]", name, i), list.Get(i).Message())
+			self.message(fmt.Sprintf("%s[%d]", name, first+i), list.Get(i).Message())
 		}
 		return
 	}

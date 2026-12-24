@@ -89,7 +89,7 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 	if err := reopened.Unlock(nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.ConfirmNewNetworkDevice(testNetworkId); err != nil {
+	if err := reopened.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err != nil {
 		t.Fatal(err)
 	}
 	starts.nextIn(reopened, otherTestNetworkId)
@@ -113,6 +113,32 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 	}
 }
 
+// Makes a lost installation a new one, as its start over will once it is built (D-CORE-15).
+func testNewInstallation(t *testing.T, instance *SidecarInstance) {
+	t.Helper()
+	instance.operationLock.Lock()
+	defer instance.operationLock.Unlock()
+	instance.forgetWrap(unlockWrapPath)
+	instanceId := NewId()
+	for _, step := range []func() error{
+		func() error { return instance.removeTreeWithLock(networkTreeName + "/") },
+		func() error { return instance.backend.Remove(unlockWrapPath) },
+		instance.keepFormerWorkspacesWithLock,
+		func() error {
+			return instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
+				document.InstanceId, document.MachineIdHash = instanceId, stateMachineIdHash(instanceId, instance.machineId)
+				document.NetworkRecords = []SidecarNetworkRecord{}
+				return nil
+			})
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	instance.state.Set(SidecarInstanceLocked)
+}
+
 // The whole installation's keys are lost and the person confirms it as a new device: what its agents hadn't saved is
 // still told to be theirs, and stays.
 func TestHarnessNewDeviceKeepsUnsavedWork(t *testing.T) {
@@ -124,9 +150,7 @@ func TestHarnessNewDeviceKeepsUnsavedWork(t *testing.T) {
 	keyStore.lose()
 	reopened := newInstanceOn(t, backend, keyStore)
 	requireError(t, reopened.Unlock(nil), ErrSidecarKeystoreLost)
-	if err := reopened.ConfirmNewDevice(); err != nil {
-		t.Fatal(err)
-	}
+	testNewInstallation(t, reopened)
 	if err := reopened.Unlock(nil); err != nil {
 		t.Fatal(err)
 	}

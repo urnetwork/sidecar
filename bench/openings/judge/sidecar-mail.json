@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "mail-1",
+      "skill": "sidecar-mail",
+      "kind": "need",
+      "request": "Ask the print shop, orders@printshop.example, whether our flyers are done and when I can pick them up."
+    },
+    {
+      "id": "mail-2",
+      "skill": "sidecar-mail",
+      "kind": "near_miss",
+      "request": "The sign-up form takes \"bob@\" as an address. Make it refuse things like that and say why.",
+      "files": {
+        "signup.html": "<!doctype html>\n<title>Sign up</title>\n<form id=\"signup\">\n  <label>Your address <input name=\"address\" type=\"text\"></label>\n  <button>Sign up</button>\n</form>\n<script>\n  document.getElementById('signup').addEventListener('submit', (e) => {\n    e.preventDefault();\n    alert('Thanks!');\n  });\n</script>\n"
+      }
+    },
+    {
+      "id": "mail-5",
+      "skill": "sidecar-mail",
+      "kind": "need",
+      "request": "has the login code from parcels.example come in yet? the page only gives me five minutes"
+    }
+  ]
+}
