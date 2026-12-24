@@ -923,7 +923,7 @@ func (self *Harness) readChildActs(ctx context.Context, run *HarnessRun, child *
 	nodes, err := self.runReader.Nodes(ctx, child.id)
 	if err == nil {
 		known.acts, known.isRead = harnessActsOf(child, nodes)
-	} else if !harnessRunGone(err) {
+	} else if !harnessRecordGone(err) {
 		known.isUnread = true
 	}
 	run.openActs.takeChild(child.id, known)
@@ -931,7 +931,7 @@ func (self *Harness) readChildActs(ctx context.Context, run *HarnessRun, child *
 
 // Whether err says that a run's record will never be read whole: it was erased or has expired, all of it or some, or the vault has nothing of
 // the run, which counts only once nobody has anything of it to send.
-func harnessRunGone(err error) bool {
+func harnessRecordGone(err error) bool {
 	return errors.Is(err, errHarnessRunErased) || errors.Is(err, errHarnessRunPartGone) || errors.Is(err, ErrSessionRunUnknown)
 }
 

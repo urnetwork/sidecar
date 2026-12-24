@@ -655,7 +655,7 @@ func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAc
 	known.isUnread = self.harness != nil && !self.harness.isSent(ctx, child.id)
 	view, err := open(child.id)
 	if err != nil {
-		known.isUnread = known.isUnread || !harnessRunGone(err)
+		known.isUnread = known.isUnread || !harnessRecordGone(err)
 		return known
 	}
 	openActs, left, isHeld := sessionOpenActs(view, child)
