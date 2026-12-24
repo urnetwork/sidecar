@@ -383,6 +383,10 @@ const (
 	HarnessStopConnectionUnsafe   = "connection_unsafe"
 	HarnessStopSessionUnconfirmed = "session_unconfirmed"
 	HarnessStopSessionNotAsked    = "session_not_asked"
+	// Another device has the session, and the event's device names it: it went on there for good, or somebody takes it there just now. The
+	// prompt wasn't taken where the session was at rest here, and nothing of it is in the record.
+	HarnessStopSessionMoved = "session_moved"
+	HarnessStopSessionHeld  = "session_held"
 )
 
 // agent_settled: no automatic work remains. aborted is Pi's; stopReason is the Harness's (§7.4), appended where

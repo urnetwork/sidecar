@@ -1133,6 +1133,7 @@ func (self *harnessAgent) endRun() {
 		}
 		self.run.schedule.leave(outcome)
 	}
+	self.lease.touch()
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 }
@@ -1387,7 +1388,7 @@ func (self *harnessAgent) closeAgent() bool {
 	// a closed run is not reopened (harness_reopen.go), and neither is one whose session went on on another device
 	takerId, isMoved := self.lease.loser()
 	if self.lease.open() {
-		if !self.lease.live() {
+		if !self.lease.live() && !self.lease.isResting() {
 			// the claim can't be given up, so the record says that this device is done with the run
 			if err := self.journalEnd(&harnessActMark{State: harnessActEnded}); err != nil {
 				self.harness.log.Warningf("[harness]a closed run got no last entry: %v", err)

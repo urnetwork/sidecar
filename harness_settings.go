@@ -86,8 +86,10 @@ type HarnessSettings struct {
 	SessionClaimMaxDuration time.Duration
 	SessionClaimTimeout     time.Duration
 	// How long a turn waits for an answer before it goes on as offline, and how often the claim is asked for while it isn't proved.
-	SessionClaimOfflineAfter     time.Duration
-	SessionClaimAskAgainAfter    time.Duration
+	SessionClaimOfflineAfter  time.Duration
+	SessionClaimAskAgainAfter time.Duration
+	// How long a session that nothing works in keeps its claim, after which another of the person's devices may go on with it at once.
+	SessionClaimRestAfter        time.Duration
 	SessionClaimByteCount        int
 	SessionClaimObservationCount int
 	// Maximum sealed payload for one enclave run's card and tool ceiling.
@@ -475,6 +477,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SessionClaimTimeout:          10 * time.Second,
 		SessionClaimOfflineAfter:     3 * time.Second,
 		SessionClaimAskAgainAfter:    10 * time.Second,
+		SessionClaimRestAfter:        time.Minute,
 		SessionClaimByteCount:        1024,
 		SessionClaimObservationCount: 256,
 		SessionEnclaveRunByteCount:   16 * 1024,

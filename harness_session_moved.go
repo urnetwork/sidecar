@@ -221,31 +221,31 @@ func (self *Harness) journalMoved(ctx context.Context, open *harnessOpenRun, dev
 // Follows a session that another device took from an agent of this Harness: once it went on there the run ends here, and once that device
 // let it lapse the run is open again. Ends with the Harness.
 func (self *Harness) followLost(runId Id) {
-	isOpen := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.closed || self.openRuns == nil || self.runReader == nil {
-			return false
-		}
-		self.followers.Add(1)
-		return true
-	}()
-	if !isOpen {
+	if self.openRuns == nil || self.runReader == nil {
 		return
 	}
-	go func() {
-		defer self.followers.Done()
+	self.beside(func(ctx context.Context) {
 		for {
 			select {
-			case <-self.followCtx.Done():
+			case <-ctx.Done():
 				return
 			case <-ClockAfterAt(self.clock, self.clock.Now().Add(self.settings.SessionClaimAskAgainAfter)):
 			}
-			if self.reopenLost(self.followCtx, runId) {
+			if self.reopenLost(ctx, runId) {
 				return
 			}
 		}
-	}()
+	})
+}
+
+// Runs work beside the agents until it returns or the Harness closes, whose Close waits for it.
+func (self *Harness) beside(work func(ctx context.Context)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return
+	}
+	self.followers.Go(func() { work(self.followCtx) })
 }
 
 // Whether there is nothing more to follow.
@@ -296,6 +296,9 @@ func (self *Harness) settleSleeping(ctx context.Context, run *harnessOpenRun) er
 	if _, open := self.agentOf(run.AgentId); open {
 		return nil
 	}
+	if isFree, err := self.sessionClaims.isGivenUp(ctx, run.RunId); err != nil || isFree {
+		return err
+	}
 	lease, err := self.sessionClaims.resume(ctx, run.RunId, false)
 	var moved *SessionMovedError
 	if errors.As(err, &moved) {
@@ -307,6 +310,23 @@ func (self *Harness) settleSleeping(ctx context.Context, run *harnessOpenRun) er
 	self.askSent(lease)
 	lease.release()
 	return nil
+}
+
+// Whether nobody has the run's session, and this device had it last: one read, and nothing to do for a run that isn't opened.
+func (self *harnessSessionClaims) isGivenUp(ctx context.Context, runId Id) (bool, error) {
+	if self == nil {
+		return true, nil
+	}
+	vault, err := self.openCurrent()
+	if err != nil {
+		return false, err
+	}
+	operation, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopWait := self.clock.AfterFunc(self.settings.SessionClaimTimeout, cancel)
+	defer stopWait()
+	claim, _, err := vault.read(operation, runId, self.settings)
+	return err == nil && (claim == nil || claim.Released && claim.Holder == vault.device), err
 }
 
 // Delivers the messages that a reopened agent's runs have not taken.

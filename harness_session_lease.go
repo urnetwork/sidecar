@@ -29,12 +29,16 @@ type harnessSessionLease struct {
 	taking chan struct{}
 	// something was heard of the claim
 	asked chan struct{}
-	// Whether the vault has all of the run: nil answers yes. Set before the agent is published, nil where there is no run in the vault.
-	sent func(ctx context.Context) error
 	// The run was open on this device before the app was started again, or before another device took it (harness_session_moved.go).
 	resumes bool
 
 	stateLock sync.Mutex
+	// Whether the vault has all of the run: nil answers yes. Set before the agent is published, nil where there is no run in the vault.
+	sent func(ctx context.Context) error
+	// whether nothing works in the session, nil for a claim that is kept until the end; its last step; and what keeps it all the same
+	isIdle    func() bool
+	usedAt    time.Time
+	holdCount int
 	// ends with the claim's proof, and is another one once the claim is proved again
 	proof    context.Context
 	endProof context.CancelFunc
@@ -291,10 +295,10 @@ func (self *harnessSessionLease) release() {
 	if self.stopExpiry != nil {
 		self.stopExpiry()
 	}
-	version, standing := self.version, self.standing
+	version, standing, sent := self.version, self.standing, self.sent
 	self.stateLock.Unlock()
 	if version == 0 || standing != sessionHeld {
-		// never taken, or nobody to give it back to now: it lapses by itself
+		// never taken, given up already, or nobody to give it back to now: it lapses by itself
 		return
 	}
 	owner := self.claims.owner
@@ -305,7 +309,7 @@ func (self *harnessSessionLease) release() {
 	defer cancel()
 	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
 	defer stopWait()
-	if self.sent != nil && self.sent(ctx) != nil {
+	if sent != nil && sent(ctx) != nil {
 		return
 	}
 	prior, current, err := self.vault.read(ctx, self.claim.RunId, self.claims.settings)
@@ -337,6 +341,7 @@ func (self *Harness) publishSessionAgent(agent *harnessAgent) error {
 		return ErrSessionClaimUnavailable
 	}
 	self.agents[agent.id] = agent
+	agent.lease.restWhen(agent.atRest)
 	return nil
 }
 

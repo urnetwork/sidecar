@@ -535,6 +535,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	expired := "its approval expired before the call could run"
 	refused := "it was approved, and refused at its check: "
 	succeeded := "it was approved and ran: "
+	if entry.isJudged {
+		// what another device did before is known by now, and nobody may have decided
+		refused, succeeded = "it was refused at its check: ", "it needs no answer any more and ran: "
+	}
 	if entry.view.Row == "K-102" {
 		expired = "in_use: the edit wait expired before the call could run"
 		refused = "the editor released the file, but the write was refused: "

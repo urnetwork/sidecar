@@ -108,6 +108,8 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 	}
 	joining := sshJoinedRun(args.Link) != (Id{})
 	if joining {
+		// a joined session stays here though nothing works in it
+		defer agent.lease.hold()()
 		if !sshJoinHolder(args.Link, agent, sessionId) || !agent.sessionHeld(ctx) {
 			return ErrHarnessRpcRefused
 		}

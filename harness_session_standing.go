@@ -12,6 +12,8 @@
 //	          the reason. The agent stays open, and its next prompt asks again
 //	lost      another device took the claim, or this device may no longer hold it. The agent closes
 //
+// Beside these a session is at rest once this device gave the claim up, since nothing works in it (harness_session_rest.go).
+//
 // So nobody who answers can keep a device going: only silence does, and that can't be told from no network.
 //
 // The claim's proof is something else than the session: it ends with its term, and at once at any answer but held. What needs the
@@ -38,6 +40,7 @@ const (
 	sessionOffline
 	sessionUnproved
 	sessionLost
+	sessionResting
 )
 
 var (
@@ -101,6 +104,8 @@ func (self *harnessSessionLease) look(ctx context.Context, limit time.Duration) 
 		return self.judge(operation, answers, err)
 	case !self.vault.current(true):
 		return sessionLost, ErrSessionClaimUnavailable
+	case claim != nil && *claim == self.released():
+		return sessionResting, nil
 	case claim != nil && *claim != self.claim:
 		return sessionLost, self.lostTo(claim)
 	case claim == nil || current < version:
@@ -110,7 +115,8 @@ func (self *harnessSessionLease) look(ctx context.Context, limit time.Duration) 
 }
 
 // Asks for the claim against the version that this lease last had, and writes it anew: after its term, after an absence, for a run
-// that began offline, and to renew it. It reads first, since a write whose answer was lost may stand. One at a time.
+// that began offline, and to renew it. It reads first, since a write whose answer was lost may stand, but for a claim that it gave up
+// itself: one write takes that again, unless another device has it by then. One at a time.
 func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, renew bool) (sessionStanding, error) {
 	operation, answers, end := self.operation(ctx, limit)
 	defer end()
@@ -128,8 +134,26 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 	}
 	self.stateLock.Lock()
 	self.takingAnswers = answers
+	isResting, restVersion := self.standing == sessionResting, self.version
 	self.stateLock.Unlock()
 	settings := self.claims.settings
+	if isResting {
+		if !self.vault.current(true) {
+			return sessionLost, ErrSessionClaimUnavailable
+		}
+		start := self.claims.clock.Now()
+		written, err := self.vault.write(operation, self.claim, restVersion, settings)
+		if err == nil {
+			if !self.install(start, written) {
+				return sessionUnproved, ErrSessionClaimUnavailable
+			}
+			return sessionHeld, nil
+		}
+		if standing, cause := self.judge(operation, answers, err); standing != sessionUnproved || !evsCreationConflict(err) {
+			return standing, cause
+		}
+		answers.forget()
+	}
 	for isFirst := true; ; isFirst = false {
 		claim, version, err := self.vault.read(operation, self.claim.RunId, settings)
 		if err != nil {
@@ -146,6 +170,8 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 			if !renew && self.live() {
 				return sessionHeld, nil
 			}
+		case last != 0 && claim != nil && *claim == self.released():
+			// given up while nothing worked here, and nobody took it
 		case last != 0 && (claim == nil || version < last):
 			return sessionUnproved, ErrSessionClaimUnavailable
 		case last != 0:
@@ -212,6 +238,9 @@ func (self *harnessSessionLease) first(ctx context.Context, claim sessionClaim) 
 // Why a turn stops, in words for the person.
 func sessionStopped(standing sessionStanding, cause error) error {
 	switch {
+	case standing == sessionLost && (errors.Is(cause, ErrSessionMoved) || errors.Is(cause, ErrSessionClaimHeld)):
+		// with who has it, for harnessSessionEnd
+		return &sessionClaimError{cause: cause}
 	case standing == sessionLost || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded):
 		return ErrSessionClaimUnavailable
 	case storeConnectionUnsafe(cause):
@@ -223,6 +252,10 @@ func sessionStopped(standing sessionStanding, cause error) error {
 // The stop reason of a run that a fatal error ended.
 func harnessSessionStop(err error) string {
 	switch {
+	case errors.Is(err, ErrSessionMoved):
+		return HarnessStopSessionMoved
+	case errors.Is(err, ErrSessionClaimHeld):
+		return HarnessStopSessionHeld
 	case errors.Is(err, ErrSessionConnectionUnsafe):
 		return HarnessStopConnectionUnsafe
 	case errors.Is(err, ErrSessionUnconfirmed):
@@ -293,10 +326,12 @@ func (self *harnessSessionLease) check(ctx context.Context, limit time.Duration)
 	if isOffline {
 		return sessionOffline, nil
 	}
-	standing, cause := sessionHeld, error(nil)
+	self.touch()
+	standing, cause := sessionResting, error(nil)
 	if self.live() {
 		standing, cause = self.look(ctx, limit)
-	} else {
+	}
+	if standing == sessionResting {
 		standing, cause = self.take(ctx, limit, false)
 	}
 	return self.noted(ctx, standing, cause)
@@ -365,7 +400,8 @@ func (self *harnessSessionLease) awaitHeld(ctx context.Context, until time.Time)
 	}
 }
 
-// Renews the claim of an own session, and asks for it while it isn't proved, until the session is lost or closed.
+// Renews the claim of an own session, asks for it while it isn't proved, and gives it up where nothing works in the session, until the
+// session is lost or closed.
 func (self *harnessSessionLease) keep() {
 	defer close(self.done)
 	defer self.cancel()
@@ -380,7 +416,16 @@ func (self *harnessSessionLease) keep() {
 				next = self.askedAt
 			}
 		}
+		restAt, mayRest := self.restAtWithLock()
+		if mayRest = mayRest && restAt.Before(next); mayRest {
+			next = restAt
+		}
+		isResting := self.standing == sessionResting
 		self.stateLock.Unlock()
+		var due <-chan time.Time
+		if !isResting {
+			due = ClockAfterAt(self.claims.clock, next)
+		}
 		select {
 		case <-self.ctx.Done():
 			return
@@ -388,7 +433,13 @@ func (self *harnessSessionLease) keep() {
 			return
 		case <-self.asked:
 			continue
-		case <-ClockAfterAt(self.claims.clock, next):
+		case <-due:
+		}
+		if mayRest {
+			if self.isUnusedSince(restAt) {
+				self.rest(self.ctx)
+			}
+			continue
 		}
 		standing, cause := self.take(self.ctx, settings.SessionClaimTimeout, true)
 		if self.ctx.Err() != nil {
