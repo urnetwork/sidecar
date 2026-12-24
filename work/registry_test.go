@@ -1,19 +1,12 @@
 package work
 
 // The registry and §14.5's compute jobs (CSRV-M12-05): every design job registered or listed unbuilt, each cadence
-// from its settings, §14.8's settlement rate covered by the defaults, a job's name registered once, and
-// compute_model_mirror once a file.
+// from its settings, §14.8's settlement rate covered by the defaults, and a job's name
+// registered once.
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -22,18 +15,16 @@ import (
 
 	operator "github.com/urnetwork/operator-core"
 
-	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
-	"github.com/urnetwork/sidecar/model"
 )
 
-// §14.5's fifteen jobs after CA-152, entry 23's compute_storage (DESIGN-SECOND-PASS.md §48.11) and
+// §14.5's fourteen jobs after CA-152 and the model files' move to config (owner, 1278), entry 23's compute_storage (DESIGN-SECOND-PASS.md §48.11) and
 // compute_credit_expiry (§48.7), and three queued retirement names. Each is registered or listed unbuilt, never
 // both and never neither, with a known area, a group of §14.4's or none, and a cadence its settings give.
 func TestComputeJobDesignIsRegisteredOrUnbuilt(t *testing.T) {
 	design := ComputeJobDesign(nil)
-	if len(design) != 22 {
-		t.Fatalf("the table holds %d jobs, want nineteen and three retirements", len(design))
+	if len(design) != 21 {
+		t.Fatalf("the table holds %d jobs, want eighteen and three retirements", len(design))
 	}
 	names := map[string]bool{}
 	taskNames := map[string]bool{}
@@ -128,9 +119,6 @@ func TestComputeJobDesignTakesItsSettings(t *testing.T) {
 			t.Errorf("CA-152 retired %s", retired)
 		}
 	}
-	if job := jobs[ComputeJobModelMirror]; job.Cadence != ComputeJobCadenceQueued || job.Group != "" || job.MaxTime != model.DefaultComputeModelMirrorSettings().CopyTimeout {
-		t.Errorf("compute_model_mirror: %+v", job)
-	}
 	settings := DefaultComputeJobSettings()
 	settings.Ledger.SettleShardCount = 4
 	settings.SearchTicketsInterval = 2 * time.Minute
@@ -206,160 +194,6 @@ func TestComputeSettleJobArgsNameItsShard(t *testing.T) {
 		if _, err := RegisteredJob(ComputeJobSettle).Run(context.Background(), []byte(args)); !errors.Is(err, ErrComputeJobArgs) {
 			t.Errorf("a run of %q: %v", args, err)
 		}
-	}
-}
-
-// A store of the mirror's objects in memory, as server's rules have it for what these runs touch.
-type testComputeJobMirrorStore struct {
-	stateLock     sync.Mutex
-	records       map[string]*model.ComputeModelFileRecord
-	chunks        map[string][]byte
-	chunkPutCount int
-}
-
-func (self *testComputeJobMirrorStore) FileRecord(ctx context.Context, sha256Text string) (*model.ComputeModelFileRecord, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	record, ok := self.records[sha256Text]
-	if !ok {
-		return nil, model.ErrComputeModelObjectAbsent
-	}
-	copied := *record
-	return &copied, nil
-}
-
-func (self *testComputeJobMirrorStore) OpenIndex(ctx context.Context, sha256Text string) (io.ReadCloser, error) {
-	return nil, model.ErrComputeModelObjectAbsent
-}
-
-func (self *testComputeJobMirrorStore) OpenChunk(ctx context.Context, sha256Text string, n int) (io.ReadCloser, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	data, ok := self.chunks[fmt.Sprintf("%s/%d", sha256Text, n)]
-	if !ok {
-		return nil, model.ErrComputeModelObjectAbsent
-	}
-	return io.NopCloser(bytes.NewReader(data)), nil
-}
-
-func (self *testComputeJobMirrorStore) PutIndex(ctx context.Context, sha256Text string, localPath string) error {
-	return errors.New("no index is put by a copy")
-}
-
-func (self *testComputeJobMirrorStore) PutChunk(ctx context.Context, sha256Text string, n int, localPath string) error {
-	data, err := os.ReadFile(localPath)
-	if err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.chunks[fmt.Sprintf("%s/%d", sha256Text, n)] = data
-	self.chunkPutCount += 1
-	return nil
-}
-
-func (self *testComputeJobMirrorStore) PutFileRecord(ctx context.Context, sha256Text string, record *model.ComputeModelFileRecord) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	copied := *record
-	self.records[sha256Text] = &copied
-	return nil
-}
-
-// A hub serving one file's bytes at its url, counting requests.
-type testComputeJobHub struct {
-	stateLock    sync.Mutex
-	url          string
-	data         []byte
-	requestCount int
-}
-
-func (self *testComputeJobHub) Open(ctx context.Context, fileUrl string, offset int64) (io.ReadCloser, int64, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.requestCount += 1
-	if fileUrl != self.url {
-		return nil, 0, fmt.Errorf("%w: the hub answered 404", model.ErrComputeModelFetchRefused)
-	}
-	return io.NopCloser(bytes.NewReader(self.data[min(offset, int64(len(self.data))):])), int64(len(self.data)), nil
-}
-
-// compute_model_mirror's run copies a manifest's file once: its args name the file and coalesce under its SHA-256,
-// the same file's run again leaves the copy as it is and asks the hub nothing, another file has its own key, and a
-// process that installed no store runs nothing.
-func TestComputeModelMirrorJobRunsOnceAFile(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "testdata", "compute", "models", "draft.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	inferSettings := sidecar.DefaultInferSettings()
-	manifest, err := model.ParseComputeModelDraftManifest(data, inferSettings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := model.ComputeModelManifestFiles(manifest)
-	if len(files) < 2 {
-		t.Fatalf("the draft names %d files", len(files))
-	}
-	file := files[0]
-	// the vectors' files' bytes, by the testdata README's rule: byte i is (i + seed) mod 251
-	fileBytes := []byte(nil)
-	for _, seedByteCount := range []struct{ byteCount, seed int }{{byteCount: 2621440, seed: 0}, {byteCount: 1048577, seed: 7}} {
-		candidate := make([]byte, seedByteCount.byteCount)
-		for i := range candidate {
-			candidate[i] = byte((i + seedByteCount.seed) % 251)
-		}
-		digest := sha256.Sum256(candidate)
-		if hex.EncodeToString(digest[:]) == file.Sha256 {
-			fileBytes = candidate
-		}
-	}
-	if fileBytes == nil {
-		t.Fatalf("the README's rule makes no file of %s", file.Sha256)
-	}
-
-	args, onceKey, err := ComputeModelMirrorJobArgs(file)
-	if err != nil || onceKey != ComputeJobModelMirror+"."+file.Sha256 {
-		t.Fatalf("args %q key %q %v", args, onceKey, err)
-	}
-	if _, otherKey, err := ComputeModelMirrorJobArgs(files[1]); err != nil || otherKey == onceKey {
-		t.Fatalf("another file's key %q %v", otherKey, err)
-	}
-	if again, againKey, _ := ComputeModelMirrorJobArgs(file); !bytes.Equal(again, args) || againKey != onceKey {
-		t.Fatal("one file's args are not one")
-	}
-
-	job := RegisteredJob(ComputeJobModelMirror)
-	// no store installed: nothing runs
-	if _, err := job.Run(context.Background(), args); !errors.Is(err, ErrComputeJobDepsNotInstalled) {
-		t.Fatalf("a run with no store: %v", err)
-	}
-
-	settings := DefaultComputeJobSettings()
-	settings.ModelMirror.HubHost = "hub.example"
-	settings.ModelMirror.HubRedirectHostSuffixes = []string{"cdn.example"}
-	settings.ModelMirror.HubRetryInterval = 0
-	settings.ModelMirror.StagingDirectory = t.TempDir()
-	store := &testComputeJobMirrorStore{records: map[string]*model.ComputeModelFileRecord{}, chunks: map[string][]byte{}}
-	hub := &testComputeJobHub{url: file.Url, data: fileBytes}
-	t.Cleanup(InstallComputeJobDeps(&ComputeJobDeps{Settings: settings, ModelMirrorStore: store, ModelMirrorFetcher: hub}))
-
-	if _, err := job.Run(context.Background(), args); err != nil {
-		t.Fatalf("the copy: %v", err)
-	}
-	record, err := store.FileRecord(context.Background(), file.Sha256)
-	if err != nil || record.State != model.ComputeModelFileStateCopied || store.chunkPutCount == 0 {
-		t.Fatalf("after the copy: %+v %v, %d chunks put", record, err, store.chunkPutCount)
-	}
-	requestCount, chunkPutCount := hub.requestCount, store.chunkPutCount
-	if _, err := job.Run(context.Background(), args); err != nil {
-		t.Fatalf("the copy again: %v", err)
-	}
-	if hub.requestCount != requestCount || store.chunkPutCount != chunkPutCount {
-		t.Errorf("a second run asked the hub %d more times and put %d more chunks", hub.requestCount-requestCount, store.chunkPutCount-chunkPutCount)
-	}
-	if _, err := job.Run(context.Background(), []byte(`{"name":"no sha"}`)); !errors.Is(err, ErrComputeJobArgs) {
-		t.Errorf("args naming no file: %v", err)
 	}
 }
 

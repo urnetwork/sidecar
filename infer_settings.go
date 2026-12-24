@@ -129,7 +129,7 @@ type InferSettings struct {
 	BackgroundAndroidGrant time.Duration
 
 	// §6.5's model downloads (CO-49): the chunk index's format (compute-plan-model-index-format, QD-1408), whose bounds
-	// are format limits both ends read, the release tooling and the api's mirror (CSRV-M11-01, CSRV-M11-02) as every
+	// are format limits both ends read, the api (server's ComputeModelConfigStore) as every
 	// device and the browser's engine Worker (INFER-M13-02) does. The chunk size InferModelIndexBuild writes an index
 	// with, in bytes: 16 MiB, §6.5's, the last chunk shorter. Non-positive builds no index.
 	ModelChunkByteCount int64

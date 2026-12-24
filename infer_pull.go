@@ -40,6 +40,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -497,10 +498,51 @@ func (self *InferPull) openEngineFile(ctx context.Context, fetchCtx context.Cont
 	if deflated == nil {
 		return response.Body, nil
 	}
-	if !inferDownloadContentRangeIs(response.Header.Get("Content-Range"), deflated.Offset, deflated.Offset+deflated.ByteCount-1, deflated.ArchiveByteCount) {
+	if !inferPullContentRangeIs(response.Header.Get("Content-Range"), deflated.Offset, deflated.Offset+deflated.ByteCount-1, deflated.ArchiveByteCount) {
 		return refuse(InferDownloadErrorCorrupt, "the engine's release offered another part of its archive")
 	}
 	return &inferDeflatedBody{Reader: flate.NewReader(io.LimitReader(response.Body, deflated.ByteCount)), body: response.Body}, nil
+}
+
+// Whether a Content-Range is exactly bytes start-end of a file of byteCount bytes, or of a size it does not give.
+func inferPullContentRangeIs(value string, start int64, end int64, byteCount int64) bool {
+	rest, ok := strings.CutPrefix(value, "bytes ")
+	if !ok {
+		return false
+	}
+	span, total, ok := strings.Cut(rest, "/")
+	if !ok {
+		return false
+	}
+	first, last, ok := strings.Cut(span, "-")
+	if !ok {
+		return false
+	}
+	number := func(text string) (int64, bool) {
+		if text == "" || (text[0] == '0' && 1 < len(text)) {
+			return 0, false
+		}
+		for i := 0; i < len(text); i += 1 {
+			if text[i] < '0' || '9' < text[i] {
+				return 0, false
+			}
+		}
+		n, err := strconv.ParseInt(text, 10, 64)
+		return n, err == nil
+	}
+	firstN, ok := number(first)
+	if !ok || firstN != start {
+		return false
+	}
+	lastN, ok := number(last)
+	if !ok || lastN != end {
+		return false
+	}
+	if total == "*" {
+		return true
+	}
+	totalN, ok := number(total)
+	return ok && totalN == byteCount
 }
 
 // The inflated bytes of an answer's body, which closes the body.
