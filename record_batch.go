@@ -178,8 +178,12 @@ func (self *recordLogQueue) answerWaitingWithLock() bool {
 }
 
 // The approvals a person answered here whose answer evs does not hold yet, in any log this writer pushes to. Read off the
-// entries that wait, so a restart, which reads them back from the journal, forgets none.
+// entries that wait, which the first call after a start reads back from the journal: the loop may not have run yet. A
+// journal that cannot be read, as on a host that writes no record, names none.
 func (self *recordWriter) unsentAnswers() map[Id]bool {
+	if err := self.load(); err != nil {
+		return map[Id]bool{}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	approvalIds := map[Id]bool{}
