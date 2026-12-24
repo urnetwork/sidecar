@@ -23841,6 +23841,7 @@ An SSH client asks for a signature over the session, the user and the key. It na
 ```text
 source      a folder of an EVS repo: Go files, a go.mod and what a //go:embed names; plain text, always open to
             the person. Anything else there, such as what the Go app keeps, is no source and in no build
+            A vendor folder isn't used: modules come by go.mod and are checked against go.sum
 file        one .wasm, GOOS=wasip1 GOARCH=wasm, kept beside its source with the toolchain's version
 identity    the SHA-256 of the file; permissions belong to it (58.6)
 starts      by the person's tap, `ur go run`, or "Keep running on" a device (58.7)
@@ -23934,6 +23935,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **Held by the file.** A permission names the file's hash. A rebuilt file asks again, on one card that shows what changed in the source, and keeps what the person ticks.
 - **Kept in the person's vault,** so their other devices know them. A publish is each device's own grant (DESIGN §13.9), so "Keep running on" asks for that device's on the same card.
 - **Its acts are recorded** with the Go app's name and hash, beside the device's.
+- **Never twice unasked.** Where a mail began and nobody knows how it ended, since the app closed or the answer was lost, the next mail waits for the person, whatever permission stands. They are told of the earlier one as with an agent's act (§7.10): when it began, and whether it is this same mail. Their yes settles the one that they were told of. The marks are each device's own, as a Go app's runs are: one that is kept running on a second device begins anew there.
 - **Serving strangers.** While it publishes to anyone outside the network, it counts as a tainted run (§7.8): it reads and writes its own folder and answers its visitors, and each outward act or spend waits for the person.
 - **Built by an agent,** a Go app the agent runs has no more than that run's own permissions, taint included, until the person approves the file for themselves.
 - **Spending.** Models, search and enclaves draw on the person's balance only under a daily budget the person sets, zero until then.
