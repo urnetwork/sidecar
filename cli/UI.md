@@ -342,6 +342,22 @@ ur admin scopes add <label> (--member=<member_id> | --tag=<tag>) [--network=<nam
   owner, a brand-confusable one, a client name, a host the policy publishes, a member the network does not hold and a
   tag the policy declares no owners of.
 
+## ur admin mail disable (§15.15)
+
+Mail off for the whole network, where `ur mail disable` turns it off on this device alone (owner decision 1166).
+
+```text
+ur admin mail disable [--network=<name>] [--device]
+                                        POST /mail/disable, after a yes on /dev/tty and in the browser
+```
+
+- The question says what stops: mail to every address is refused, codes with it, while the addresses and the saved mail
+  stay. It names the custom domains, whose MX records only their owner can take out of their DNS.
+- The daemon refuses a caller with a harness process among its ancestors before anything is asked. The server takes the
+  command only from a person: a personal network's owner, or a Team's Owner or Admin.
+- Afterwards the daemon reads the network's status again, so this device stops receiving at once. Where that status
+  still says on, the browser approved the command for another network, and `ur` says so.
+
 ## ur admin members --after (§7.5, §7.8)
 
 ```text
