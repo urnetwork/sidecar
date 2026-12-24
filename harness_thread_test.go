@@ -106,6 +106,55 @@ func harnessThreadTestRequestHolds(request *InferRequest, text string) bool {
 	return err == nil && strings.Contains(string(encoded), text)
 }
 
+// Hands a test each turn's start, on the turn's own goroutine.
+type testTurnStartHook func(agent *harnessAgent)
+
+func (self testTurnStartHook) TurnStart(agent HarnessAgent) {
+	self(agent.(*harnessAgent))
+}
+
+func (self testTurnStartHook) TurnEnd(HarnessAgent) {}
+
+func (self testTurnStartHook) ToolCallSlow(HarnessAgent, string, string) {}
+
+// §49.6. The end check's follow-up is answered after the run's delivery passed, and that answer has a review of its own:
+// until then a later item leaves it one of the two checks.
+func TestThreadEndCheckAnswerKeepsItsReview(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	native := world.agent.(*harnessAgent)
+	selection, err := native.harness.modelEntry(t.Context(), native.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	judged := []bool{}
+	hook := testTurnStartHook(func(agent *harnessAgent) {
+		if agent.reviewer != nil {
+			return
+		}
+		agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+			judged = append(judged, agent.reviewer.judged)
+			receive(&InferEvent{Kind: InferEventText, Text: `{"pass":true,"severity":"none","criteria":["Fixed?"],"reasons":[]}`})
+			receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+			receive(&InferEvent{Kind: InferEventEnd})
+			return nil
+		}}
+	})
+	native.harness.turnHooks = append(native.harness.turnHooks, hook)
+	world.router.script(harnessTextCall("I fixed the cache on branch fix-cache."), harnessTextCall("I leave the push to you."))
+	log := harnessCollect(t, world.agent)
+	if err := world.agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if err := world.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := len(world.router.made()); calls != 2 || !slices.Equal(judged, []bool{false, false}) {
+		t.Fatalf("%d model calls, and the reviews came with the delivery behind them: %v", calls, judged)
+	}
+}
+
 // A strong run gets one reminder before the harness files any remaining work.
 func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, false)

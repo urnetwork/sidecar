@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -218,17 +219,19 @@ func TestHarnessDeadlineLaterItemSettlesOnce(t *testing.T) {
 
 // §49.6. The end of an item's child wakes a run that delivered before. Its item changes that delivery, so the reviewer
 // sees it before it is kept, against what the person asked and not the wake's words. One of the hold's two checks stays
-// for the wake's own answer, whatever the item came to, so a second item waits on its own branch.
+// for the wake's own answer, whatever the item came to, so a second item waits on its own branch. An answer that fails
+// that last check ends the run, since nothing could judge another.
 func TestHarnessDeadlineLaterItemOfAWakeIsReviewed(t *testing.T) {
 	const pass = `{"pass":true,"severity":"none","criteria":["Sorted?"],"reasons":[]}`
 	const fail = `{"pass":false,"severity":"major","criteria":["Sorted?"],"reasons":[{"criterion":"Sorted?","finding":"It lost a row.","evidence":"out.json"}]}`
 	for _, each := range []struct {
-		name, detail string
-		replies      []string
+		name, detail, end string
+		replies           []string
 	}{
 		{name: "passed", replies: []string{pass, pass}},
 		{name: "failed", detail: harnessLaterReviewFailed, replies: []string{fail, pass}},
 		{name: "malformed twice", detail: harnessLaterReviewNone, replies: []string{"yes", "yes", pass}},
+		{name: "passed, and the answer failed", end: "Didn't pass review", replies: []string{pass, fail}},
 	} {
 		device := newTestLaterDevice(t, "Sort it", "Trim it")
 		ctx, agent := t.Context(), device.agent
@@ -252,10 +255,8 @@ func TestHarnessDeadlineLaterItemOfAWakeIsReviewed(t *testing.T) {
 			return nil
 		}}
 		agent.reviewer.task.Task.Request = "The item ended."
-		// the wake before this one kept the person's words as this one does
-		before := &harnessDeliveryReviewer{agent: agent, judged: true, request: "Prepare the output"}
-		before.task.Task.Request = "Another item ended."
-		agent.followDelivery(before)
+		agent.delivery.asked = "Prepare the output"
+		agent.followDelivery()
 
 		want := map[bool]string{true: "[]", false: "{}"}[each.detail == ""]
 		for i, item := range []struct{ name, text, detail string }{{"Sort it", "[]", each.detail}, {"Trim it", "[1]", harnessLaterReviewSpent}} {
@@ -277,9 +278,89 @@ func TestHarnessDeadlineLaterItemOfAWakeIsReviewed(t *testing.T) {
 			t.Fatalf("%s: the reviewer was shown %q", each.name, asked)
 		}
 		messages := []*HarnessPiMessage{}
-		if retry, end := agent.reviewer.delivery(ctx, "It is noted.", nil, &messages); retry || end != nil || !strings.Contains(asked[len(asked)-1], `"request":"The item ended."`) {
+		if retry, end := agent.reviewer.delivery(ctx, "It is noted.", nil, &messages); retry || (end != nil) != (each.end != "") || end != nil && end.errorMessage != each.end || !strings.Contains(asked[len(asked)-1], `"request":"The item ended."`) {
 			t.Fatalf("%s: the wake's own answer came to %t, %+v", each.name, retry, end)
 		}
+	}
+}
+
+// §49.6. A first pass made over a prompt, a step's child and a wake is held whole, so an item that changes any of it is
+// reviewed as it is kept. A follow-up queued while the run worked adds to what the person asked, and its own answer shows
+// nothing of the item.
+func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
+	const plan = `{"goal":"Prepare the report","done":"Every part parses","first_pass":["a","b","c"],"estimate":9,"deadline":"40 minutes","steps":[{"id":"a","title":"Totals","state":"doing","makes":["a.json"],"estimate":3},{"id":"b","title":"Charts","state":"todo","makes":["b.json"],"estimate":3},{"id":"c","title":"Summary","state":"todo","makes":["c.json"],"estimate":3}]}`
+	const asked = "Prepare the report in 40 minutes"
+	const pass = `{"pass":true,"severity":"none","criteria":["Right?"],"reasons":[]}`
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+	}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent, ctx := world.agent(t, nil).(*harnessAgent), t.Context()
+	settled := func() {
+		t.Helper()
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}),
+		harnessToolsCall([3]string{"a", "write", `{"path":"a.json","content":"{}"}`}), harnessTextCall("The rest is under way."))
+	harnessPromptIdle(t, agent, asked)
+	settled()
+
+	// a step's child wrote with its own tools, and the last step's file comes with the wake
+	if _, err := agent.workspace.WriteFile("b.json", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	work := &agent.run.work
+	work.stateLock.Lock()
+	for i := range work.current.steps {
+		work.current.steps[i].step.State = AgentWorkDone
+	}
+	work.stateLock.Unlock()
+	log, release := harnessCollect(t, agent), make(chan struct{})
+	answer := harnessTextCall("The report is ready.")
+	answer.release = release
+	world.router.script(harnessToolsCall([3]string{"c", "write", `{"path":"c.json","content":"{}"}`}), answer, harnessTextCall("They are rounded."))
+	if err := agent.deliverLater(ctx, "The charts are done.", true); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventFirstPass)
+	agent.FollowUp("Round the totals")
+	close(release)
+	log.until(t, HarnessEventAgentSettled)
+	settled()
+	for _, name := range []string{"a.json", "b.json", "c.json"} {
+		if !agent.delivery.first[name] {
+			t.Errorf("the first pass lacks %s: %v", name, agent.delivery.first)
+		}
+	}
+
+	selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := []string{}
+	agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+		shown = append(shown, request.Messages[1].Text())
+		receive(&InferEvent{Kind: InferEventText, Text: pass})
+		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+		receive(&InferEvent{Kind: InferEventEnd})
+		return nil
+	}}
+	agent.followDelivery()
+	device := &testLaterDevice{world: world, agent: agent}
+	later := device.item(t, "Sort it", "b.json", "[]")
+	later.done = true
+	agent.delivery.ended = append(agent.delivery.ended, later)
+	if err := agent.settleLaterItems(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if results := agent.delivery.results; results[len(results)-1].Stage != "kept" {
+		t.Fatalf("the item came to %+v", results[len(results)-1])
+	}
+	if len(shown) != 1 || !strings.Contains(shown[0], `"request":"`+asked+`\n\nRound the totals"`) || !strings.Contains(shown[0], `"name":"b.json","content":"[]"`) ||
+		!strings.Contains(shown[0], `"name":"a.json"`) {
+		t.Fatalf("the reviewer was shown %q", shown)
 	}
 }
 

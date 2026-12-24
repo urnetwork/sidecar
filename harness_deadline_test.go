@@ -467,7 +467,7 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 		agent.reviewer.task.Task.Request = "Sort it"
 		// the first pass took one of the run's two checks, and an item before this one maybe the other
 		before := &harnessDeliveryReviewer{agent: agent, budget: &harnessReviewBudget{checks: 1, cost: 40}, earlierChecks: each.spent}
-		before.task.Task.Request = "Prepare the output"
+		agent.delivery.asked = "Prepare the output"
 		agent.pinReviewCheckout(t.Context(), before)
 		if each.ahead {
 			agent.reviewer.judged = false

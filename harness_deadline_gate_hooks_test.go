@@ -634,6 +634,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 	checkout := agent.delivery.checkout
 	prompt := &harnessDeliveryReviewer{agent: agent, checkout: &harnessReviewCheckout{directory: harnessAttemptSource, tree: checkout.original}}
 	prompt.task.Task.Request = "Make the login tests pass"
+	agent.delivery.asked = prompt.task.Task.Request
 	before := prompt
 	for _, item := range []string{"Note the rule", "Tidy the handler"} {
 		if err := agent.openCheckout(ctx); err != nil {
