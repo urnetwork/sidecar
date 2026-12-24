@@ -85,6 +85,8 @@ const harnessReleaseNodeCount = 32
 
 // A run's text on its way out of memory, under the journal's lock.
 type harnessTextRelease struct {
+	// the nodes journaled since the run's last call
+	added   []*harnessSessionNode
 	waiting []*harnessSessionNode
 	// nodes this device's copy did not answer, tried again with the next
 	refused []*harnessSessionNode

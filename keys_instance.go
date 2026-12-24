@@ -302,6 +302,13 @@ func (self *SidecarInstance) Networks() []SidecarNetworkRecord {
 	return slices.Clone(document.NetworkRecords)
 }
 
+// Who asks for an act on this device, as a host's own sign-in names it: the member (SidecarTokenMemberId) and the client
+// the sign-in holds. The client proves the person of a sidecar enrolled under it that names nobody.
+type SidecarSignIn struct {
+	MemberId Id
+	ClientId Id
+}
+
 // What the person can use to find the old device in the network's device list.
 type SidecarStartOverResult struct {
 	NetworkId    Id
@@ -314,7 +321,7 @@ func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult
 	var pending []SidecarStartOverResult
 	if document := self.currentDocument(); document != nil {
 		for _, retained := range document.RetainedNetworks {
-			if !retained.ReplacementCommitted {
+			if document.awaitsNewDevice(retained.NetworkId) {
 				pending = append(pending, SidecarStartOverResult{NetworkId: retained.NetworkId, OldSidecarId: retained.OldSidecarId})
 			}
 		}
@@ -334,8 +341,8 @@ func (self *SidecarInstance) retainedStartOverNetwork(networkId Id) (sidecarReta
 
 // Whether the live tree holds at most an interrupted enrollment.
 func (self *SidecarInstance) startOverPending(networkId Id) bool {
-	retained, ok := self.retainedStartOverNetwork(networkId)
-	return ok && !retained.ReplacementCommitted
+	document := self.currentDocument()
+	return document != nil && document.awaitsNewDevice(networkId)
 }
 
 // Records a network, the last step of an enrollment (CORE-M1-09). From here a lost key for this network
@@ -669,45 +676,10 @@ func (self *SidecarInstance) createKeychainWithLock(networkId Id) (*keychain, er
 	return opened, nil
 }
 
-// The person confirmed re-enrollment as a new device after a loss of U (D-CORE-15). Only Lost allows
-// this: a Locked or Failed store deletes nothing. Everything under the lost U goes, and so does the
-// old instance id, so no item of the old key store can be read as this one's. Identity is recorded until
-// the last step, so a kill here is still a loss, and the person confirms again.
-func (self *SidecarInstance) ConfirmNewDevice() error {
-	self.operationLock.Lock()
-	defer self.operationLock.Unlock()
-	if self.state.Value() != SidecarInstanceLost {
-		return errNothingLost
-	}
-	if err := self.removeTreeWithLock(networkTreeName + "/"); err != nil {
-		return err
-	}
-	self.forgetWrap(unlockWrapPath)
-	if err := self.backend.Remove(unlockWrapPath); err != nil {
-		return err
-	}
-	if err := self.backend.SyncDirectory(unlockWrapPath); err != nil {
-		return err
-	}
-	instanceId := NewId()
-	err := self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		document.InstanceId = instanceId
-		document.MachineIdHash = stateMachineIdHash(instanceId, self.machineId)
-		document.NetworkRecords = []SidecarNetworkRecord{}
-		document.PassAttemptMillis = nil
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	self.state.Set(SidecarInstanceLocked)
-	return nil
-}
-
-// Retains a lost network after the trusted host checked the person's confirmation. Use the Sidecar's
-// StartOverAsNewDevice entry for its lifecycle and confirmation checks.
-func (self *SidecarInstance) ConfirmNewNetworkDevice(networkId Id) error {
-	_, err := self.confirmNewNetworkDevice(networkId, self.ctx.Err)
+// Retains a lost network after the trusted host checked the person's confirmation, for the person whose it is. Use the
+// Sidecar's StartOverAsNewDevice entry for its lifecycle and confirmation checks.
+func (self *SidecarInstance) ConfirmNewNetworkDevice(networkId Id, signIn SidecarSignIn) error {
+	_, err := self.confirmNewNetworkDevice(networkId, signIn, self.ctx.Err)
 	return err
 }
 

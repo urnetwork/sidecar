@@ -436,11 +436,11 @@ func TestAgentWorkItemCellsCoverTheMatchingItems(t *testing.T) {
 		cells []cell
 	}{
 		{name: "none asked for", query: agentWorkItemQuery{}, cells: []cell{}},
-		{name: "groups", query: agentWorkItemQuery{Cells: 3}, cells: []cell{{AgentWorkDone, "abc"}, {AgentWorkBlocked, "def"}, {AgentWorkFailed, "ghi"}}},
-		{name: "uneven groups", query: agentWorkItemQuery{Cells: 4}, cells: []cell{{AgentWorkDone, "ab"}, {AgentWorkDone, "cd"}, {AgentWorkBlocked, "ef"}, {AgentWorkFailed, "ghi"}}},
-		{name: "no more than a page has items", query: agentWorkItemQuery{Cells: 1000}, cells: []cell{{AgentWorkDone, "ab"}, {AgentWorkDone, "cd"}, {AgentWorkBlocked, "ef"}, {AgentWorkFailed, "ghi"}}},
-		{name: "one for each item", query: agentWorkItemQuery{Cells: 4, State: AgentWorkBlocked}, cells: []cell{{AgentWorkBlocked, "f"}, {AgentWorkBlocked, "i"}}},
-		{name: "a search", query: agentWorkItemQuery{Cells: 4, Search: "bill 8"}, cells: []cell{{AgentWorkFailed, "h"}}},
+		{name: "groups", query: agentWorkItemQuery{Cells: 3}, cells: []cell{{state: AgentWorkDone, ids: "abc"}, {state: AgentWorkBlocked, ids: "def"}, {state: AgentWorkFailed, ids: "ghi"}}},
+		{name: "uneven groups", query: agentWorkItemQuery{Cells: 4}, cells: []cell{{state: AgentWorkDone, ids: "ab"}, {state: AgentWorkDone, ids: "cd"}, {state: AgentWorkBlocked, ids: "ef"}, {state: AgentWorkFailed, ids: "ghi"}}},
+		{name: "no more than a page has items", query: agentWorkItemQuery{Cells: 1000}, cells: []cell{{state: AgentWorkDone, ids: "ab"}, {state: AgentWorkDone, ids: "cd"}, {state: AgentWorkBlocked, ids: "ef"}, {state: AgentWorkFailed, ids: "ghi"}}},
+		{name: "one for each item", query: agentWorkItemQuery{Cells: 4, State: AgentWorkBlocked}, cells: []cell{{state: AgentWorkBlocked, ids: "f"}, {state: AgentWorkBlocked, ids: "i"}}},
+		{name: "a search", query: agentWorkItemQuery{Cells: 4, Search: "bill 8"}, cells: []cell{{state: AgentWorkFailed, ids: "h"}}},
 		{name: "nothing matches", query: agentWorkItemQuery{Cells: 4, Search: "receipt"}, cells: []cell{}},
 	} {
 		test.query.Step = "review"

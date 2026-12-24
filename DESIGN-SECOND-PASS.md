@@ -4,7 +4,7 @@ The owner, 2026-12-06: "this design change will be implemented after the current
 
 Then, asked whether fixes the current build needs go here too: "yes all fixes in design should go into the second pass design".
 
-**The owner lifted the freeze on 15 December (QD-1838).** All 30 entries are folded. No entry remains to fold. Read each decision in [DESIGN.md](DESIGN.md), [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md), [DESIGN-UI.md](DESIGN-UI.md) or [RECORD.md](RECORD.md), and its tests in [INTEGRATION.md](INTEGRATION.md). The decisions about which tests gate version 0 still apply. The 6 December instructions above record the earlier schedule.
+**The owner lifted the freeze on 15 December (QD-1838).** All 30 entries are folded. No entry remains to fold. Read each decision in [DESIGN.md](DESIGN.md), [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md), [DESIGN-UI.md](DESIGN-UI.md) or [RECORD.md](RECORD.md), and its tests in [INTEGRATION.md](INTEGRATION.md). The decisions about which tests gate version 0 still apply. The 6 December instructions above record the earlier schedule. What was decided on 23 December about ur.io's pages stands in [DESIGN-UI.md](DESIGN-UI.md#decided-while-the-site-was-built), and the entries it changes point there.
 
 Earlier on 2026-12-15 the owner authorized the compute amendments fold (QD-1834): DESIGN-COMPUTE-AMENDMENTS.md's answers were folded into DESIGN-COMPUTE.md where each governs, and that file keeps only what the fold could not place, with an index of where each answer now stands. The original entries identified changes to their quotations and pointers as “Updated for the compute amendments fold”.
 
@@ -74,7 +74,7 @@ Folded on 2026-12-15 (QD-1838) in commit dec003cab: DESIGN-COMPUTE.md §34 and A
 
 ## 2. ur.io/cli: "Zero waits" (UI-44)
 
-Folded on 2026-12-15 (QD-1838) in commit 272d05a37: UI-44 among DESIGN-UI.md's owner statements and the CLI page's seventh point, "Zero waits", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`) and FOCUS-SITE-HANDOFF.md, and [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-44's row in INTEGRATION.md section 10.5's map; no new test.
+Folded on 2026-12-15 (QD-1838) in commit 272d05a37: UI-44 among DESIGN-UI.md's owner statements and the CLI page's seventh point, "Zero waits", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`) and FOCUS-SITE-HANDOFF.md, and [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-44's row in INTEGRATION.md section 10.5's map; no new test. Since 2026-12-23 the point shows only once tests on the joined code prove it (DESIGN-UI.md D-UI-105, taken under UI-115).
 
 ## 3. Deadlines, the critical first pass, and every host's resources (CO-69, CO-70)
 
@@ -86,7 +86,7 @@ Folded on 2026-12-15 (QD-1838) in commit 22b6defa5: DESIGN-COMPUTE.md §36 with 
 
 ## 5. ur.io/cli: "No work left behind" (UI-46)
 
-Folded on 2026-12-15 (QD-1838) in commit b2401bd0d: UI-46 among DESIGN-UI.md's owner statements and the CLI page's eighth point, "No work left behind", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`) and FOCUS-SITE-HANDOFF.md; [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-46's row in INTEGRATION.md section 10.5's map, were changed at entry 4's fold (22b6defa5); no new test.
+Folded on 2026-12-15 (QD-1838) in commit b2401bd0d: UI-46 among DESIGN-UI.md's owner statements and the CLI page's eighth point, "No work left behind", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`) and FOCUS-SITE-HANDOFF.md; [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-46's row in INTEGRATION.md section 10.5's map, were changed at entry 4's fold (22b6defa5); no new test. Since 2026-12-23 the point shows only once tests on the joined code prove it (DESIGN-UI.md D-UI-105, taken under UI-115).
 
 ## 6. Redaction and human-only input (CO-74, CO-76)
 
@@ -94,7 +94,7 @@ Folded on 2026-12-15 (QD-1838) in commit c4f0e75e2: DESIGN-COMPUTE.md §37 with 
 
 ## 7. ur.io/cli: "Secrets stay secret" (UI-47)
 
-Folded on 2026-12-15 (QD-1838) in commit e765611d9: UI-47 among DESIGN-UI.md's owner statements and the CLI page's ninth point, "Secrets stay secret", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`, its grid now three by three) and FOCUS-SITE-HANDOFF.md; [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-47's row in INTEGRATION.md section 10.5's map, were changed at entry 6's fold (c4f0e75e2); no new test.
+Folded on 2026-12-15 (QD-1838) in commit e765611d9: UI-47 among DESIGN-UI.md's owner statements and the CLI page's ninth point, "Secrets stay secret", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`, its grid now three by three) and FOCUS-SITE-HANDOFF.md; [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-47's row in INTEGRATION.md section 10.5's map, were changed at entry 6's fold (c4f0e75e2); no new test. Since 2026-12-23 the point shows only once tests on the joined code prove it (DESIGN-UI.md D-UI-105, taken under UI-115).
 
 ## 8. Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor` (CO-77, CO-81)
 
@@ -158,7 +158,7 @@ Folded on 2026-12-17 (QD-1838) in commit 07676b2aa. See DESIGN-COMPUTE.md §31.1
 
 ## 23. Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved (CO-118)
 
-Folded on 2026-12-17 (QD-1838) in commit 02b972d2d. See DESIGN-COMPUTE.md §48 and DESIGN-UI.md and [the TIER tests](INTEGRATION.md#tier-1) in INTEGRATION.md §10.10. <a id="tier-1"></a><a id="tier-2"></a><a id="tier-3"></a><a id="tier-4"></a><a id="tier-5"></a><a id="tier-6"></a><a id="tier-7"></a><a id="tier-8"></a><a id="tier-9"></a><a id="tier-10"></a><a id="tier-11"></a><a id="tier-12"></a><a id="tier-13"></a><a id="tier-14"></a><a id="tier-15"></a><a id="tier-16"></a><a id="tier-17"></a><a id="tier-18"></a><a id="tier-19"></a><a id="tier-20"></a><a id="tier-21"></a><a id="tier-22"></a><a id="tier-23"></a><a id="tier-24"></a><a id="tier-25"></a><a id="tier-26"></a><a id="tier-27"></a><a id="tier-28"></a><a id="tier-29"></a><a id="tier-30"></a>
+Folded on 2026-12-17 (QD-1838) in commit 02b972d2d. See DESIGN-COMPUTE.md §48 and DESIGN-UI.md and [the TIER tests](INTEGRATION.md#tier-1) in INTEGRATION.md §10.10. Since 2026-12-23 ur.io/products shows the plans and prices without a "Get Compute" button until compute goes on sale (DESIGN-UI.md D-UI-104, taken under UI-115). <a id="tier-1"></a><a id="tier-2"></a><a id="tier-3"></a><a id="tier-4"></a><a id="tier-5"></a><a id="tier-6"></a><a id="tier-7"></a><a id="tier-8"></a><a id="tier-9"></a><a id="tier-10"></a><a id="tier-11"></a><a id="tier-12"></a><a id="tier-13"></a><a id="tier-14"></a><a id="tier-15"></a><a id="tier-16"></a><a id="tier-17"></a><a id="tier-18"></a><a id="tier-19"></a><a id="tier-20"></a><a id="tier-21"></a><a id="tier-22"></a><a id="tier-23"></a><a id="tier-24"></a><a id="tier-25"></a><a id="tier-26"></a><a id="tier-27"></a><a id="tier-28"></a><a id="tier-29"></a><a id="tier-30"></a>
 
 ## 24. An independent reviewer at delivery, apart from the mentor (CO-133)
 
@@ -174,7 +174,7 @@ Folded on 2026-12-17 (QD-1838) in commit 9e93d3600. See DESIGN.md, DESIGN-COMPUT
 
 ## 27. Peer identity, TLS sign-in and sharing programs
 
-Folded on 2026-12-17 (QD-1838) in commit 3c61757a5. See DESIGN.md, DESIGN-COMPUTE.md, CONNECT-HANDOFF.md and RECORD.md and [the MERGE tests](INTEGRATION.md#merge-1) in INTEGRATION.md §10.10. <a id="merge-1"></a><a id="merge-2"></a><a id="merge-3"></a><a id="merge-4"></a><a id="merge-5"></a><a id="merge-6"></a><a id="merge-7"></a><a id="merge-8"></a><a id="merge-9"></a><a id="merge-10"></a><a id="merge-11"></a><a id="merge-12"></a><a id="merge-13"></a><a id="merge-14"></a><a id="merge-15"></a><a id="merge-16"></a><a id="merge-17"></a>
+Folded on 2026-12-17 (QD-1838) in commit 3c61757a5. See DESIGN.md, DESIGN-COMPUTE.md, CONNECT-HANDOFF.md and RECORD.md and [the MERGE tests](INTEGRATION.md#merge-1) in INTEGRATION.md §10.10. Since 2026-12-23 the consent page says who pays, how much, to whom and how long, and waits for Connected apps in every app (DESIGN-UI.md D-UI-108, taken under UI-115). <a id="merge-1"></a><a id="merge-2"></a><a id="merge-3"></a><a id="merge-4"></a><a id="merge-5"></a><a id="merge-6"></a><a id="merge-7"></a><a id="merge-8"></a><a id="merge-9"></a><a id="merge-10"></a><a id="merge-11"></a><a id="merge-12"></a><a id="merge-13"></a><a id="merge-14"></a><a id="merge-15"></a><a id="merge-16"></a><a id="merge-17"></a>
 
 ## 28. First-release choices for compute, mail and support
 

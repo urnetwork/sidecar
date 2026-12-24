@@ -7,17 +7,18 @@ package sidecar
 
 import "context"
 
-// Starts over only for this Sidecar's lost network. The host must supply the person's app or
+// Starts over only for this Sidecar's lost network, and only for the person whose sidecar it is: signIn
+// is the host's own (ErrSidecarOtherMember). The host must supply the person's app or
 // terminal confirmation and refuse a caller with a harness ancestor. The answer names the old
 // device for revocation elsewhere. Enroll can then enroll a new device for the same network.
-func (self *Sidecar) StartOverAsNewDevice(ctx context.Context, origin SidecarActOrigin, harnessAncestor bool) (*SidecarStartOverResult, error) {
+func (self *Sidecar) StartOverAsNewDevice(ctx context.Context, signIn SidecarSignIn, origin SidecarActOrigin, harnessAncestor bool) (*SidecarStartOverResult, error) {
 	if origin != SidecarActConfirmed || harnessAncestor {
 		return nil, ErrSidecarActMode
 	}
 	if self.instance == nil || self.sidecarApi == nil {
 		return nil, ErrSidecarClosed
 	}
-	result, err := self.startOverConfirmed(ctx)
+	result, err := self.startOverConfirmed(ctx, signIn)
 	if err != nil {
 		return nil, err
 	}
@@ -27,7 +28,7 @@ func (self *Sidecar) StartOverAsNewDevice(ctx context.Context, origin SidecarAct
 }
 
 // Serializes the person's confirmation and local reset with this Sidecar's enrollments.
-func (self *Sidecar) startOverConfirmed(ctx context.Context) (*SidecarStartOverResult, error) {
+func (self *Sidecar) startOverConfirmed(ctx context.Context, signIn SidecarSignIn) (*SidecarStartOverResult, error) {
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	networkId := self.enrolledNetworkId()
@@ -56,7 +57,7 @@ func (self *Sidecar) startOverConfirmed(ctx context.Context) (*SidecarStartOverR
 	if err := check(); err != nil {
 		return nil, err
 	}
-	oldSidecarId, err := self.instance.confirmNewNetworkDevice(*networkId, check)
+	oldSidecarId, err := self.instance.confirmNewNetworkDevice(*networkId, signIn, check)
 	if err != nil {
 		return nil, err
 	}
@@ -111,8 +112,9 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 	instance.firstEnrollmentLock.Lock()
 	defer instance.firstEnrollmentLock.Unlock()
 	record := enrollment.record
-	retained, hasReceipt := instance.retainedStartOverNetwork(record.NetworkId)
-	startingOver := hasReceipt && !retained.ReplacementCommitted
+	record.MemberId, _ = sidecarClientMemberId(enrollment.byJwt, record.NetworkId)
+	retained, _ := instance.retainedStartOverNetwork(record.NetworkId)
+	startingOver := instance.startOverPending(record.NetworkId)
 	if enrollment.startingOver && !startingOver {
 		return ErrSidecarEnrolled
 	}

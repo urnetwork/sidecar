@@ -635,6 +635,13 @@ func (self *harnessSessionJournal) render(ctx context.Context, args *HarnessRend
 		if err != nil {
 			return nil, 0, nil, nil, err
 		}
+		for _, node := range sessionRun.release.added {
+			if at := node.depth - 1; at < 0 || len(path) <= at || path[at] != node {
+				// no call carried it, as the last results before a compaction, and this one doesn't
+				left = append(left, node)
+			}
+		}
+		sessionRun.release.added = nil
 		system, ok := self.nodeWithLock(args.RunId, args.SystemNodeId)
 		if !ok {
 			return nil, 0, nil, nil, fmt.Errorf("%w: the call's system node is not journaled here", ErrSessionRenderRefused)

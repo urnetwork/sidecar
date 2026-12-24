@@ -66,10 +66,8 @@ type ComputeClientSettings struct {
 	PromoCodeMinCharacterCount int
 	PromoCodeMaxCharacterCount int
 
-	// The omitted-width spend view's recent window (§9.13), 7 UTC days by default.
-	SpendDayCount int
-	// The successful explicit member spend reply's byte limit, up to the protocol's 16 MiB ceiling. Zero takes
-	// that ceiling. Other breakdowns, refusals and omitted-width requests use the ordinary API limit.
+	// The successful member spend reply's byte limit, up to the protocol's 16 MiB ceiling. Zero takes that ceiling.
+	// Other breakdowns, refusals and an older server's answers use the ordinary API limit.
 	SpendRecentAnswerMaxByteCount int64
 	// A label is shown only within this many characters, else as unknown: 96, the bound §9.13 and §6.3 set for a
 	// label no signed source vouches for, which holds a signed one too, so no answer reaches a model unbounded.
@@ -118,7 +116,6 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		CheckoutUrlMaxByteCount:       2 * 1024,
 		PromoCodeMinCharacterCount:    8,
 		PromoCodeMaxCharacterCount:    32,
-		SpendDayCount:                 spend.LegacyDayCount,
 		SpendRecentAnswerMaxByteCount: spend.MemberAnswerMaxByteCount,
 		LabelMaxCharacterCount:        96,
 		AgentNameMaxByteCount:         48,

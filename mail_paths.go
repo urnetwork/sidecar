@@ -34,11 +34,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The families' top-level names (§15.7).
+// The families' top-level names (§15.7), beside vault/, which mail_vault_gate.go names.
 const (
 	mailAddressFamily      = "addr"
 	mailBurnerFamily       = "burner"
-	mailVaultFamily        = "vault"
 	mailMessageFamily      = "m"
 	mailGroupRefFamily     = "r"
 	mailIndexFamily        = "i"

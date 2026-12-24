@@ -101,8 +101,8 @@ func (self *urDaemonNetwork) harnessExport(ctx context.Context, params *sidecar.
 	if err != nil {
 		return nil, err
 	}
-	if err := running.TaintAncestorRuns(ctx, pid); err != nil {
-		return nil, fmt.Errorf("the runs of the harness this command runs under could not be tainted: %w", err)
+	if err := urHarnessTaintError(running.TaintAncestorRuns(ctx, pid)); err != nil {
+		return nil, err
 	}
 	record, err := running.Record()
 	if err != nil {
