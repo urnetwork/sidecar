@@ -86,13 +86,15 @@ func (self *SidecarInstance) eraseWorkspaces(networkId Id) error {
 	return self.eraseWorkspacesWithLock(networkId)
 }
 
-// See eraseWorkspaces. The old devices that a start over keeps go with the network, and so do their folders.
+// See eraseWorkspaces. The old devices that a start over keeps go with the network, and so do their folders, and those of
+// each earlier device that no record names any more. A later enrollment in the network is another device, so its folders
+// stay.
 func (self *SidecarInstance) eraseWorkspacesWithLock(networkId Id) error {
 	document := self.currentDocument()
 	if document == nil {
 		return ErrSidecarStoreFailed
 	}
-	for _, device := range document.workspaceDevices(networkId) {
+	for _, device := range slices.Concat(self.workspaceDevicesStanding(document, networkId), document.workspaceDevices(networkId)) {
 		if err := self.nameWorkspacesWithLock(device, func(document *sidecarWorkspacesDocument) *[]string { return &document.Erased }); err != nil {
 			return err
 		}

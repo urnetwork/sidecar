@@ -10,6 +10,12 @@ import (
 	"testing"
 )
 
+// Leaves the folders where harness keeps its own: in the device's state where that is on a disk.
+func (self *testHarnessStarts) under(harness *Harness) {
+	harness.workspaceParent = self.parent
+	self.parent = harness.workspaceArgs().parent()
+}
+
 // The account is gone at the server, and the person confirms the erase on this device. The folder of its network goes
 // with the commit nobody pushed; the one of a second network on the same device keeps its own.
 func TestErasingANetworkTakesItsSessionsFoldersAndNoOthers(t *testing.T) {
@@ -19,7 +25,7 @@ func TestErasingANetworkTakesItsSessionsFoldersAndNoOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	component.harness.workspaceParent = starts.parent
+	starts.under(component.harness)
 	otherNetworkId := NewId()
 	enrollTestNetwork(t, world.instance, otherNetworkId)
 	other := (&Sidecar{instance: world.instance, networkId: &otherNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
@@ -173,7 +179,7 @@ func TestASignOutTakesTheFoldersWhileTheHarnessRunsOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	component.harness.workspaceParent = starts.parent
+	starts.under(component.harness)
 	otherNetworkId := NewId()
 	enrollTestNetwork(t, world.instance, otherNetworkId)
 	kept := starts.unsaved(world.sidecar.workspaceOwners().owner)
