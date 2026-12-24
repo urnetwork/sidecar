@@ -102,6 +102,9 @@ type AgentsClient struct {
 	settings *SkillSettings
 	clock    Clock
 
+	// how far the versions of its repos' paths were read (agents_walk.go)
+	walks *agentsWalks
+
 	stateLock      sync.Mutex
 	alarmedPushIds map[Id]bool
 	// One ephemeral, session-bound proof slot per active receiving management connection.
@@ -128,7 +131,7 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{}, teamInboxToken: make(chan struct{}, 1)}, nil
+	return &AgentsClient{args: args, settings: settings, clock: clock, walks: newAgentsWalks(), alarmedPushIds: map[Id]bool{}, teamInboxToken: make(chan struct{}, 1)}, nil
 }
 
 // Registers the client on every Sidecar of a compute leg.
@@ -337,11 +340,21 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 	self.args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmPathRule, LogId: repoId, SidecarId: &signerId})
 }
 
-// A card as a reader takes it, at place.
+// A card as a reader takes it, at place, read on until it is judged (readWholeCard).
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	return agentsReaderCheck(ctx, place.agentsRepo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+	return self.walks.readWholeCard(ctx, place.agentsRepo, place.agentsRepoId, self.cardJudge(place), name)
+}
+
+// readCard for a caller that reads many: one read of each, ErrAgentCardUnfinished where a card needs another.
+func (self *AgentsClient) readListedCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
+	return self.walks.readCard(ctx, place.agentsRepo, place.agentsRepoId, self.cardJudge(place), name)
+}
+
+// How this client judges place's cards.
+func (self *AgentsClient) cardJudge(place *agentsPlace) *agentCardJudge {
+	return &agentCardJudge{authority: place.authority, memberId: place.memberId, settings: self.settings, alarm: func(version *EvsHistoryVersion) {
 		self.alarm(place.agentsRepoId, version)
-	})
+	}}
 }
 
 // One card as a person's views and the agent_* tools show it.
@@ -395,7 +408,7 @@ func (self *AgentsClient) cardsAt(ctx context.Context, place *agentsPlace, inclu
 	}
 	views := []*AgentCardView{}
 	for _, name := range names {
-		read, err := self.readCard(ctx, place, name)
+		read, err := self.readListedCard(ctx, place, name)
 		if errors.Is(err, ErrAgentCardWithheld) {
 			continue
 		}
