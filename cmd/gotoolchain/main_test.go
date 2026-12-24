@@ -1,7 +1,12 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -152,5 +157,79 @@ var All = []Info{
 `)}})
 	if err != nil || !slices.Equal(godebugs, []manifestGodebug{{Name: "since25", Changed: 25, Old: "1"}}) {
 		t.Errorf("%v, %v", godebugs, err)
+	}
+}
+
+// What build leaves, with stand-ins for the programs and archives.
+func testToolchainFiles(t *testing.T) fstest.MapFS {
+	t.Helper()
+	files := fstest.MapFS{
+		"LICENSE": {Data: []byte("license")}, "go-tool.wasm": {Data: []byte("wasm")},
+		"native/linux-amd64/go-tool": {Data: []byte("linux tool")}, "native/windows-arm64/go-tool.exe": {Data: []byte("windows tool")},
+		"lib/fmt.a": {Data: []byte("fmt archive")}, "lib/net/http.a": {Data: []byte("http archive")},
+	}
+	file := func(name string) manifestFile {
+		return manifestFile{File: name, Sha256: hashBytes(files[name].Data), Size: int64(len(files[name].Data))}
+	}
+	content, err := json.Marshal(toolchainManifest{
+		FormatVersion: 1, WasmTool: file("go-tool.wasm"),
+		NativeTools: []manifestNativeTool{
+			{Goos: "linux", Goarch: "amd64", manifestFile: file("native/linux-amd64/go-tool")},
+			{Goos: "windows", Goarch: "arm64", manifestFile: file("native/windows-arm64/go-tool.exe")},
+		},
+		Packages: []manifestPackage{{ImportPath: "net/http", manifestFile: file("lib/net/http.a")}, {ImportPath: "fmt", manifestFile: file("lib/fmt.a")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["manifest.json"] = &fstest.MapFile{Data: content}
+	return files
+}
+
+func TestPackPutsTheFilesBesideUr(t *testing.T) {
+	toolchain := testToolchainFiles(t)
+	outputDirectory, againDirectory := t.TempDir(), t.TempDir()
+	for _, directory := range []string{outputDirectory, againDirectory} {
+		if err := pack(toolchain, directory); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release := os.DirFS(outputDirectory)
+	for name, want := range map[string]string{"linux/amd64/ur-go-tool": "linux tool", "windows/arm64/ur-go-tool.exe": "windows tool"} {
+		if content, err := fs.ReadFile(release, name); err != nil || string(content) != want {
+			t.Errorf("%s holds %q, %v", name, content, err)
+		}
+	}
+	library, err := fs.ReadFile(release, releaseLibraryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := os.ReadFile(filepath.Join(againDirectory, releaseLibraryName)); err != nil || !bytes.Equal(library, again) {
+		t.Errorf("a second pack gave another library, %v", err)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(library), int64(len(library)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, file := range reader.File {
+		names = append(names, file.Name)
+		content, err := fs.ReadFile(reader, file.Name)
+		if err != nil || !bytes.Equal(content, toolchain[file.Name].Data) {
+			t.Errorf("%s holds %q, %v", file.Name, content, err)
+		}
+	}
+	if !slices.Equal(names, []string{"LICENSE", "manifest.json", "lib/fmt.a", "lib/net/http.a"}) {
+		t.Errorf("the library holds %q", names)
+	}
+}
+
+func TestPackRefusesAFileThatIsNotTheManifests(t *testing.T) {
+	for _, name := range []string{"native/linux-amd64/go-tool", "lib/fmt.a"} {
+		toolchain := testToolchainFiles(t)
+		toolchain[name] = &fstest.MapFile{Data: []byte("another")}
+		if err := pack(toolchain, t.TempDir()); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

@@ -4,6 +4,8 @@
 //	go run ./cmd/gotoolchain copy -out <folder>    the source of go-tool: Go's compiler and linker, the wasm backend alone
 //	go run ./cmd/gotoolchain build -out <folder>   that source built natively and as wasm, the standard library with the
 //	                                               ur package, manifest.json and Go's license
+//	go run ./cmd/gotoolchain pack -toolchain <folder> -out <folder>
+//	                                               what build made, as the files beside ur in a release (pack.go)
 //	go run ./cmd/gotoolchain sum -out <file>       writes toolchain.sum anew, for a new Go release or a changed patch
 //
 // The copied source is a module of its own in a temporary folder, so no build of this repository sees it. The output is
@@ -85,15 +87,19 @@ func main() {
 
 func run(arguments []string) error {
 	if len(arguments) == 0 {
-		return errors.New("usage: go run ./cmd/gotoolchain copy|build|sum -out <path>")
+		return errors.New("usage: go run ./cmd/gotoolchain copy|build|pack|sum -out <path>")
 	}
 	flags := flag.NewFlagSet(arguments[0], flag.ContinueOnError)
 	outputPath := flags.String("out", "", "an empty or absent folder for the output, or sum's file")
 	nativeTargets := flags.String("native", defaultNativeTargets, "the desktops to build go-tool for, as goos/goarch, separated by commas; empty for none")
 	bridgeDirectory := flags.String("bridge", "", "the folder of the ur package, which Go apps call sidecar with; empty leaves it out")
+	toolchainPath := flags.String("toolchain", "", "the folder that build made, for pack")
 	goRoot := flags.String("goroot", "", "the pinned Go release, by default the one that go.mod selects")
 	if err := flags.Parse(arguments[1:]); err != nil {
 		return err
+	}
+	if arguments[0] == "pack" && *outputPath != "" {
+		return packDirectories(*toolchainPath, *outputPath)
 	}
 	if *goRoot == "" {
 		selected, err := selectedGoRoot()
