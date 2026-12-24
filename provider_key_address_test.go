@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
@@ -191,6 +192,38 @@ func TestProviderKeyAddressMustBePublic(t *testing.T) {
 	overlay := &EgressAddressCheck{NetworkPrefixes: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}}
 	if _, err := checkProviderKeyAddrs([]netip.Addr{netip.MustParseAddr("203.0.113.10")}, overlay); !errors.Is(err, ErrProviderKeyAddress) {
 		t.Errorf("an address the network routes was taken: %v", err)
+	}
+}
+
+// A key's model is <slug>-<model>-<effort>, and who pays is read up to the first hyphen. So no slug holds one: not a
+// listed provider's, not an address's by its label, typed or read from a file, and not the one that stands for all.
+func TestProviderKeySlugHasNoHyphen(t *testing.T) {
+	settings := DefaultProviderKeySettings()
+	slugs := []string{computeRuleProvider("workkey"), (&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work2"}).Slug()}
+	for _, definition := range ProviderKeyDefinitions() {
+		slugs = append(slugs, definition.RuleSlug(), definition.Slug("work"))
+	}
+	for _, slug := range slugs {
+		if before, _, _ := strings.Cut(slug+"-claude-opus-5-5-high", "-"); before != slug || !ProviderKeySlug(before) {
+			t.Errorf("%q is read as %q", slug, before)
+		}
+	}
+	_, _, desktop, _ := newTestProviderKeyWorld(t, nil)
+	digest := strings.Repeat("a", 64)
+	for _, label := range []string{"-", "work-", "-work", "my-work", "anthropickey-claude", "anthropic-key", "work\u2010", "work\u2011a", "work\u2212"} {
+		if ProviderKeyLabelValid(label, settings) {
+			t.Errorf("an address may be named %q", label)
+		}
+		if _, err := desktop.keys.Save(t.Context(), testProviderKeySaveAddress(label, "https://models.acme-hosting.com/v1", testProviderKeyCanary)); !errors.Is(err, ErrProviderKeyInvalid) {
+			t.Errorf("an address was saved as %q: %v", label, err)
+		}
+		content, err := json.Marshal(&ProviderKeySource{Format: providerKeyFormat, Provider: ProviderKeyCustom, Generation: 1, Label: label, Address: "https://models.acme-hosting.com/v1", KeySha256: digest, SavedMs: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseProviderKeySource(content, settings); !errors.Is(err, ErrProviderKeyInvalid) {
+			t.Errorf("a file with the name %q is read: %v", label, err)
+		}
 	}
 }
 

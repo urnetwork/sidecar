@@ -247,6 +247,51 @@ func TestPlanCallChecksInOrder(t *testing.T) {
 	path.refused("provider")
 }
 
+// Every rule of a plan's call broken at once, then mended one after another: each refusal is the next rule's, in the order
+// they have always had, and nothing is sent before the last. The rules in the middle are shared with a person's own keys
+// (checkPersonal), whose needs may not change this order.
+func TestPlanRefusalsRuleByRule(t *testing.T) {
+	path := newTestPlanPath(t)
+	router, key, network := path.router, path.router.Key, path.router.Network
+	sources := []string{"policy", "key", "network", "marks", "disclosure"}
+	for _, source := range sources {
+		router.Broken(source, true)
+	}
+	path.request.Binding = &sidecar.InferBinding{Handle: "h"}
+	key.Allow, key.TeeOnly = []string{}, true
+	network.Floor, network.Providers = sidecar.ComputeLabelAp, []string{}
+	network.DirectStopped, network.DirectPaused = []string{sidecar.PlanIdGrok}, []string{sidecar.PlanIdGrok}
+	network.Egress = sidecar.AclComputeModelEgressExits
+	for _, step := range []struct {
+		code   sidecar.InferErrorCode
+		reason string
+		words  string
+		mend   func()
+	}{
+		{sidecar.InferErrorModelRefused, "source", "this gateway has no permission", func() { path.request.Binding = nil }},
+		{sidecar.InferErrorModelRefused, "policy", "policy is no longer current", func() { router.Broken("policy", false) }},
+		{sidecar.InferErrorModelRefused, "allow", "the models key does not read", func() { router.Broken("key", false) }},
+		{sidecar.InferErrorModelRefused, "allow", "no glob of allow matches it", func() { key.Allow = nil }},
+		{sidecar.InferErrorModelRefused, "source", "the network's compute block does not read", func() { router.Broken("network", false) }},
+		{sidecar.InferErrorModelRefused, "floor", "", func() { network.Floor = sidecar.ComputeLabelNone }},
+		{sidecar.InferErrorModelRefused, "provider", "", func() { network.Providers = []string{"*"} }},
+		{sidecar.InferErrorModelRefused, string(sidecar.ComputeModelRuleProviderStopped), "", func() { network.DirectStopped = nil }},
+		{sidecar.InferErrorModelRefused, string(sidecar.ComputeModelRuleProviderPaused), "", func() { network.DirectPaused = nil }},
+		{sidecar.InferErrorModelRefused, "tee_only", "", func() { key.TeeOnly = false }},
+		{sidecar.InferErrorModelRefused, "egress", "the selected exit is no longer allowed", func() { network.Egress = "" }},
+		{sidecar.InferErrorModelRefused, "marks", "", func() { router.Broken("marks", false) }},
+		{sidecar.InferErrorDisclosureRequired, "", "", func() { router.Broken("disclosure", false) }},
+	} {
+		_, err := router.Infer(t.Context(), path.request)
+		var refused *sidecar.InferError
+		if !errors.As(err, &refused) || refused.Code != step.code || step.reason != "" && refused.Reason != step.reason || !strings.Contains(refused.Message, step.words) || len(path.api.Requests()) != 1 {
+			t.Fatalf("wanted %s %s %q, got %v", step.code, step.reason, step.words, err)
+		}
+		step.mend()
+	}
+	path.answer()
+}
+
 // No plan can meet a TEE assurance floor.
 func TestPlanFloorAndTeeOnlyRefuse(t *testing.T) {
 	path := newTestPlanPath(t)

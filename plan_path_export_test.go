@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -28,6 +29,34 @@ func (self *PlanRouterForTest) Entries(ctx context.Context) ([]*InferCatalogEntr
 func (self *PlanRouterForTest) Limit(run Id) {
 	self.world.marks.runs[run] = []string{inferMarkLimitedUse}
 	self.world.policy.policy.Direct.LimitedUse = append(self.world.policy.policy.Direct.LimitedUse, "grok-plain")
+}
+
+// Breaks a source the checks read, or the yes to the plans' texts, until it is called with false.
+func (self *PlanRouterForTest) Broken(source string, broken bool) {
+	failure := error(nil)
+	if broken {
+		failure = errors.New("broken")
+	}
+	switch source {
+	case "policy":
+		if broken {
+			self.world.policy.policy.Version++
+		} else {
+			self.world.policy.policy.Version--
+		}
+	case "key":
+		self.world.key.err = failure
+	case "network":
+		self.world.block.err = failure
+	case "marks":
+		self.world.marks.err = failure
+	case "disclosure":
+		version := uint32(1)
+		if broken {
+			version = 0
+		}
+		self.world.acks.acknowledge(PlanDisclosureId(PlanIdGrok), version)
+	}
 }
 
 // Any ticket request, budget ask or dispatch to a priced model.
