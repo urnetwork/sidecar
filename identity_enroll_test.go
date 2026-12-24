@@ -831,6 +831,41 @@ func TestGenerationStartGoesOnBesideAReplacedClientsRemoval(t *testing.T) {
 	}
 }
 
+// Waits until the generation number runs, 0 for none.
+func awaitTestRunningGeneration(sidecar *Sidecar, number int64) {
+	for {
+		running, changed := sidecar.runningGenerationNumber.Get()
+		if running == number {
+			return
+		}
+		<-changed
+	}
+}
+
+// A replaced client's removal that an earlier build kept under the statements' prefix goes once api answers, and the
+// queued writes that waited for it go on.
+func TestReplacedRemoveKeptUnderTheStatementsPrefixEnds(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestRunningGeneration(world.sidecar, 1)
+	<-world.sidecar.runningGeneration().pendingDone
+	replacedId := NewId()
+	remove := &sidecarPendingRemove{
+		id: replacedId.String(), replacedByJwt: testMemberTokenOf(world.sidecar.currentIdentity().NetworkId, replacedId, nil),
+	}
+	if err := world.sidecar.currentCoreSecrets().Put(sidecarPendingRemovePrefix+remove.id, remove.encode()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.postQueuedRevocations(t.Context()); err != nil {
+		t.Fatalf("a queued write still waits once api answered: %v", err)
+	}
+	if removes, err := world.sidecar.pendingRemoves(); err != nil || len(removes) != 0 {
+		t.Fatalf("%d removals kept: %v", len(removes), err)
+	}
+}
+
 // An ephemeral enrollment needs a keychain in memory: refused before anything is sent where a disk would hold it,
 // and on a memory backend nothing reaches a file.
 func TestEphemeralWritesNoFile(t *testing.T) {

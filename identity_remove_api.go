@@ -77,6 +77,8 @@ type sidecarPendingRemove struct {
 	replacedByJwt string
 	// set for §7.10's stale revocation, which each post re-checks
 	stale *sidecarStaleRevocation
+	// the name the record was read by, empty for one not kept yet
+	name string
 }
 
 // Whether a statement of signedType with body removes a client at api on Community: a SidecarRevoke but `unpaired`, a
@@ -111,8 +113,12 @@ func (self *Sidecar) removesAtApi() bool {
 	return mode != StorageModeHosted && mode != ""
 }
 
-// The record's name in the core namespace.
+// The record's name in the core namespace: the one it was read by, since a build of 2026-12-24 kept a replaced client's
+// under the statements' prefix, where a removal by today's name would leave it, and every queued write behind it.
 func (self *sidecarPendingRemove) recordName() string {
+	if self.name != "" {
+		return self.name
+	}
 	if self.replacedByJwt != "" {
 		return sidecarPendingReplacedPrefix + self.id
 	}
@@ -229,6 +235,7 @@ func (self *Sidecar) readPendingRemoves(prefix string) ([]*sidecarPendingRemove,
 		if err != nil {
 			return nil, err
 		}
+		remove.name = name
 		removes = append(removes, remove)
 	}
 	return removes, nil

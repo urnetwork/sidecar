@@ -34,17 +34,6 @@ func TestLogoutEndsUnenrolledWhateverItReadOfItsRevocation(t *testing.T) {
 	}
 }
 
-// Waits until the generation number runs, 0 for none.
-func awaitTestRunningGeneration(sidecar *Sidecar, number int64) {
-	for {
-		running, changed := sidecar.runningGenerationNumber.Get()
-		if running == number {
-			return
-		}
-		<-changed
-	}
-}
-
 // api ends a removed device's client on the log's entry and refuses its token from then on. A device that another device
 // removed, or whose own sign-out landed while its answer was lost, is wiped by its logout all the same: the refusal
 // says the client is gone, and a kept sign-out has nothing left to say. A device the log never removed keeps everything.
