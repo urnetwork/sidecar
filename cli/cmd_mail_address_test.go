@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +62,20 @@ func TestUrMailAddressAddTurnsMailOnFirst(t *testing.T) {
 	}
 	if !slices.Equal(client.created, []string{"bo", "cy", "di", "ed"}) {
 		t.Errorf("made %v", client.created)
+	}
+}
+
+// Where another device began to turn mail on and never finished, the person reads what to do, and no address is made.
+func TestUrMailAddressAddNamesTheDeviceThatBeganMail(t *testing.T) {
+	client := newTestUrMailTerminalClient()
+	client.enableErr = fmt.Errorf("%w: a synthetic cause", sidecar.ErrMailConfigUnseated)
+	cli, terminal := startTestUrMailTerminal(t, client, nil)
+	for _, args := range [][]string{{"ur", "mail", "enable"}, {"ur", "mail", "address", "add", "bo"}} {
+		code := cli.main(t.Context(), args)
+		if stdout, stderr := terminal.output(); code != urExitFailed || stdout != "" || len(client.created) != 0 ||
+			!strings.Contains(stderr, "turn mail on again on that device") || strings.Contains(stderr, "holds no key") {
+			t.Errorf("%v: exit %d, made %v: %q %q", args, code, client.created, stdout, stderr)
+		}
 	}
 }
 

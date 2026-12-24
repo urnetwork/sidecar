@@ -60,6 +60,9 @@ func init() {
 	urStatusSections = append(urStatusSections, printUrStatusMail)
 }
 
+// Another device filed the repo of the network's mail settings and never gave it a key, which that device alone can do.
+var errUrMailBegunElsewhere = errors.New("another of the network's devices began to turn mail on and didn't finish: turn mail on again on that device")
+
 // ur mail --help's examples. <id> is what ls and search show first on each line.
 const urMailExamples = "  ur mail address add bo                          make the address bo, and turn mail on\n" +
 	"  ur mail ls                                      the newest messages, each with its id\n" +
@@ -258,6 +261,9 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				enabled, err := client.Enable(ctx)
+				if errors.Is(err, sidecar.ErrMailConfigUnseated) {
+					return nil, errUrMailBegunElsewhere
+				}
 				if err != nil {
 					return nil, err
 				}
