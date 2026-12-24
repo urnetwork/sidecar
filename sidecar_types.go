@@ -386,6 +386,25 @@ type SidecarReaskedEffect interface {
 	AsksAgain() bool
 }
 
+// An effect whose yes rests on more than its action's bytes name. What that was when the card was made is kept beside
+// the request, and each use of the yes is held to it, also one by a later call of the same action or after a restart,
+// whose own effect has read what holds by then (DESIGN-COMPUTE §7.8).
+type SidecarRestingEffect interface {
+	SidecarEffect
+	// What a card made now would rest on.
+	RestsOn() []byte
+	// Holds the effect, before it runs, to what the card of the yes it spends rested on. Nil is a card that kept nothing.
+	HeldTo(rests []byte)
+}
+
+// What a card for effect made now rests on, nil for an effect that names nothing.
+func approvalRests(effect SidecarEffect) []byte {
+	if resting, ok := effect.(SidecarRestingEffect); ok {
+		return resting.RestsOn()
+	}
+	return nil
+}
+
 // The signed fields a run needs for the note on an immediate device
 // decision. A receipt grants no authority and never crosses a transport.
 type approvalAutoReceipt struct {

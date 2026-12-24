@@ -91,7 +91,7 @@ type SshExecTool struct {
 	run        *RunFile
 	disclosure uint32
 	request    *StoredCanonicalAction
-	// The facts of the card the call parked on, nil for this tool's own. Set before the gate runs it.
+	// The facts of the card whose yes the command goes by, nil for this tool's own. Set before the gate runs it.
 	asked []harnessYesFact
 	tool  string
 	// The name the Harness's call gave, for its failures. Empty at the other entry points.
@@ -231,6 +231,34 @@ func (self *EnclaveTools) PrepareSshExec(ctx context.Context, tool string, args 
 	return self.prepareSshExec(ctx, tool, args, progress, nil)
 }
 
+// RunSshExec prepares one command, has ask put it to its person where it needs one, and runs it. Where their yes no
+// longer held, since what it rested on changed, nothing was sent, and a new card says what changed, at most
+// HarnessSettings.ChangedAskCount cards. A refusal of ask's is answered as it is.
+func (self *EnclaveTools) RunSshExec(ctx context.Context, tool string, args SshExecInput, progress func(),
+	ask func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)) (*SshExecResult, error) {
+	told := []string(nil)
+	for asked := 1; ; asked += 1 {
+		cmd, err := self.PrepareSshExec(ctx, tool, args, progress)
+		if err != nil {
+			return nil, err
+		}
+		request := cmd.Approval()
+		if request == nil {
+			return cmd.Finish(ctx, nil)
+		}
+		request.Summary = harnessYesAskedAgain(told)
+		outcome, err := ask(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		changed := harnessYesChangedOf(outcome)
+		if changed == nil || ctx.Err() != nil || self.core.settings.Harness.ChangedAskCount <= asked {
+			return cmd.Finish(ctx, outcome)
+		}
+		told = changed.what
+	}
+}
+
 // Keep the native witness private to the authenticated before-hook.
 func (self *EnclaveTools) prepareSshExec(ctx context.Context, tool string, args SshExecInput, progress func(), native *HarnessRun) (*SshExecTool, error) {
 	switch tool {
@@ -347,7 +375,7 @@ func (self *SshExecTool) yesChanged(view *harnessCrossingView) []string {
 	return harnessYesChanged(self.yesFacts(), view.facts())
 }
 
-// The facts of the card this command waits on, its own unless its call parked on an earlier one (harnessYesEffect).
+// The facts of the card this command waits on, its own unless an earlier one asked (harnessYesEffect).
 func (self *SshExecTool) yesFacts() []harnessYesFact {
 	if self.asked != nil {
 		return self.asked
@@ -357,6 +385,13 @@ func (self *SshExecTool) yesFacts() []harnessYesFact {
 
 // See harnessYesEffect.
 func (self *SshExecTool) askedWith(facts []harnessYesFact) { self.asked = facts }
+
+// A command's bytes name no call, so the yes to one may be spent by a later call of the same: an agent outside the
+// Harness asks again once its person has decided (SidecarRestingEffect).
+func (self *SshExecTool) RestsOn() []byte { return harnessYesRests(self.reach.facts()) }
+
+// See RestsOn.
+func (self *SshExecTool) HeldTo(rests []byte) { self.asked = harnessYesRestsOf(rests) }
 
 // The same command may be asked for again once its person's yes no longer held (SidecarReaskedEffect).
 func (self *SshExecTool) AsksAgain() bool { return true }
@@ -383,7 +418,7 @@ func sshRunApproval(ctx context.Context, core *Sidecar, req *HarnessAuthorizeReq
 	if err != nil {
 		return nil, err
 	}
-	action.Uses, action.Effect = req.Uses, req.Effect
+	action.Uses, action.Effect, action.Summary = req.Uses, req.Effect, req.Summary
 	if err := core.Authorize(ctx, action, nil); err != nil {
 		return nil, err
 	}
@@ -533,6 +568,8 @@ func (self *SshExecTool) Finish(ctx context.Context, outcome *SidecarOutcome) (*
 		if err := self.invoke(ctx, self.op.key); err != nil {
 			return nil, err
 		}
+	} else if changed := harnessYesChangedOf(outcome); changed != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSshCommandRefused, changed)
 	} else if outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !bytes.Equal(outcome.EffectRef, self.reach.guest.Bytes()) {
 		return nil, ErrSshCommandRefused
 	}

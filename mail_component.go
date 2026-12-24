@@ -467,6 +467,17 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	var beforeWork sidecarWorkWait
 	if self.sidecar != nil {
 		beforeWork = self.sidecar.awaitWorkItem
+		// a mailbox its member granted to the network's indexer enclave is opened to each new incarnation of it (§11.10)
+		reseatCtx, endReseat := context.WithCancel(run.ctx)
+		reseated := make(chan struct{})
+		go func() {
+			defer close(reseated)
+			self.sidecar.runEnclaveIndexerReseat(reseatCtx)
+		}()
+		defer func() {
+			endReseat()
+			<-reseated
+		}()
 	}
 	// select takes any of its ready cases at random: a change or a timer taken as the generation ended reads as the end
 	for run.ctx.Err() == nil {
