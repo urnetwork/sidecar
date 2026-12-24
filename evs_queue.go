@@ -246,6 +246,12 @@ type evsQueueAside struct {
 	CommitVersion uint64 `json:"commit_version,omitempty"`
 }
 
+// Whether the record is a version that committed once and an import took: no delivery picks it, whatever store is in use,
+// and no write of its path waits behind it.
+func (self *evsQueueRecord) setAside() bool {
+	return self.Kept != nil && self.Kept.CommitVersion != 0
+}
+
 // One path's write of a file change, and its base.
 type evsQueueWrite struct {
 	Path            string           `json:"path"`
@@ -626,7 +632,7 @@ func (self *evsQueue) loadWithLock() error {
 			reindex = true
 			continue
 		}
-		if record.Source != nil {
+		if record.Source != nil && !record.setAside() {
 			pendingBySource[record.Source.GenesisSha256] += 1
 		}
 		if record.Kind == EvsQueueKindRecord {
@@ -884,6 +890,9 @@ func (self *evsQueue) writePathNote(store SidecarStore, name string, note *evsQu
 
 // Names a waiting record in its paths' and effect key's indexes, where it is the newest of each.
 func (self *evsQueue) indexWithLock(store SidecarStore, record *evsQueueRecord) error {
+	if record.setAside() {
+		return nil
+	}
 	for _, write := range record.Writes {
 		name := self.pathName(record.Source, record.RepoId, record.RefName, write.Path)
 		note, err := self.pathNote(store, name)
@@ -1125,7 +1134,7 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 		self.loaded = false
 		self.client.log.Warningf("[evs]the write queue's index of change %s: %v", record.QueueId, err)
 	}
-	if record.Source != nil {
+	if record.Source != nil && !record.setAside() {
 		self.pendingBySource[record.Source.GenesisSha256] += 1
 	}
 	if record.Kept != nil {
@@ -1458,7 +1467,7 @@ func (self *evsQueue) pickRemoval(source *evsCacheStoreRef) (*evsQueueRecord, er
 		if err != nil {
 			return nil, err
 		}
-		if record.Source == nil || !record.Source.sameStore(*source) {
+		if record.setAside() || record.Source == nil || !record.Source.sameStore(*source) {
 			continue
 		}
 		free := record.Kind == EvsQueueKindFile && !record.Filling && !self.foreground[record.QueueId] && !repos[record.RepoId]
@@ -1526,7 +1535,7 @@ func (self *evsQueue) oldestWithLock(source *evsCacheStoreRef) (*evsQueueRecord,
 		if err != nil {
 			return nil, err
 		}
-		if source != nil && (record.Source == nil || !record.Source.sameStore(*source)) {
+		if record.setAside() || source != nil && (record.Source == nil || !record.Source.sameStore(*source)) {
 			continue
 		}
 		if self.foreground[record.QueueId] {
@@ -1580,7 +1589,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 				self.keptCount.Add(-1)
 			}
 		}
-		if record.Source != nil {
+		if record.Source != nil && !record.setAside() {
 			self.pendingBySource[record.Source.GenesisSha256] -= 1
 			if self.pendingBySource[record.Source.GenesisSha256] == 0 {
 				delete(self.pendingBySource, record.Source.GenesisSha256)

@@ -188,11 +188,6 @@ func (self *evsQueue) deliver(ctx context.Context, record *evsQueueRecord) error
 	if err := self.killed("deliver"); err != nil {
 		return err
 	}
-	if record.Kept != nil && record.Kept.CommitVersion != 0 {
-		// its store is in use again, whose history holds it
-		record.State, record.CommitVersion = EvsQueueCommitted, record.Kept.CommitVersion
-		return self.end(record)
-	}
 	switch record.Kind {
 	case EvsQueueKindGit:
 		self.client.stateLock.Lock()
