@@ -158,11 +158,7 @@ func (self *Sidecar) StartOverStored(ctx context.Context) (bool, error) {
 // StartOverStored of the device of record.
 func (self *Sidecar) replacementStored(ctx context.Context, record SidecarNetworkRecord) (bool, error) {
 	if sidecarStartOverStored == nil {
-		// a device that is in no log has no storage. Of any other nobody here can tell
-		if authority := self.authority(); authority != nil && authority.Pin() != nil && authority.Admission(record.SidecarId) == nil {
-			return false, nil
-		}
-		return false, ErrSidecarStartOverUnchecked
+		return self.unreadReplacementStored(record)
 	}
 	stored, err := sidecarStartOverStored(ctx, self, record)
 	if err != nil {
@@ -173,6 +169,14 @@ func (self *Sidecar) replacementStored(ctx context.Context, record SidecarNetwor
 		return false, ErrSidecarStartOverUnchecked
 	}
 	return stored, nil
+}
+
+// StartOverStored where no storage can be asked: a device that is in no log has none. Of any other nobody here can tell.
+func (self *Sidecar) unreadReplacementStored(record SidecarNetworkRecord) (bool, error) {
+	if authority := self.authority(); authority != nil && authority.Pin() != nil && authority.Admission(record.SidecarId) == nil {
+		return false, nil
+	}
+	return false, ErrSidecarStartOverUnchecked
 }
 
 func (self *Sidecar) requireNothingStored(ctx context.Context, record SidecarNetworkRecord) error {
