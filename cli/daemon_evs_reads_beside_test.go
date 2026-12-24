@@ -317,7 +317,8 @@ func (self *testUrEvsReadsWorld) await(what string, done func() bool) {
 		select {
 		case <-deadline:
 			self.t.Fatalf("never came: %s", what)
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 }
