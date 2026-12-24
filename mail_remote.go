@@ -24,7 +24,8 @@
 //	cache     reads are kept sealed in this device's mail directory within the cache cap, least recently used out
 //	          first (mail_remote_cache.go); while the receiver is away a read answers from it and Place says
 //	          offline, a read the cache lacks answers EVS_HOLDER_OFFLINE, and a search covers what the cache holds
-//	          (mail_search_messages.go)
+//	          (mail_search_messages.go). A kept message goes once the receiver erased it or its flags changed there, as
+//	          each ask for changes finds
 //	unpair    the place is looked at each call: once this island no longer lists the receiver among its paired peers,
 //	          the cache is purged and every call answers MAIL_ON_RECEIVER, so remote mail ends at once
 //	sends     an internet send, or a tainted run's, passes this device's own gate as one mail_send action and goes by
@@ -37,6 +38,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync"
@@ -65,7 +67,9 @@ const (
 	MailRemoteCallStatus       = "status"
 	MailRemoteCallCoverage     = "coverage"
 	MailRemoteCallChanges      = "changes"
-	MailRemoteCallLookup       = "lookup"
+	// Which of the message reads this device keeps no longer stand as it read them (mailRemoteCall.settleMessages)
+	MailRemoteCallKept   = "kept"
+	MailRemoteCallLookup = "lookup"
 	// The record an alias_delete names, read fresh before this device's gate holds the act (mailRemoteCall.deleteAlias):
 	// never cached, since an approval of a removal names the record's head as it stands
 	MailRemoteCallAliasRecord = "alias_record"
@@ -88,7 +92,7 @@ func mailRemoteCallIsRead(call string) bool {
 func mailRemoteCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallFlags, MailRemoteCallAliasCreate, MailRemoteCallAliasDelete, MailRemoteCallSend, MailRemoteCallChanges,
-		MailRemoteCallLookup, MailRemoteCallAliasRecord, MailRemoteCallSearch:
+		MailRemoteCallKept, MailRemoteCallLookup, MailRemoteCallAliasRecord, MailRemoteCallSearch:
 		return true
 	}
 	return mailRemoteCallIsRead(call) || mailRemoteAppCallKnown(call) || mailRemoteSendCallKnown(call)
@@ -194,8 +198,10 @@ type MailRemoteSettings struct {
 	CacheByteCount int64
 	// The most entries the cache keeps, so its index stays one small file.
 	CacheEntryMaxCount int
-	// The most bytes of the cache's index file read back: CacheEntryMaxCount entries of about 200 bytes each.
+	// The most bytes of the cache's index file read back: CacheEntryMaxCount entries of about 300 bytes each.
 	CacheIndexMaxByteCount int64
+	// The kept message reads one call has the receiver compare: a receiver reads their months within CallTimeout.
+	KeptCheckMessageCount int
 	// The most bytes of an act's effect key: the gate's keys are 32 bytes.
 	EffectKeyMaxByteCount int
 	// The most bytes of a refusal's JSON, and of the last receiver's record, read back.
@@ -219,8 +225,9 @@ func DefaultMailRemoteSettings() *MailRemoteSettings {
 		ReplyBodyMaxByteCount: 64 * 1024 * 1024,
 		CacheByteCount:        256 * 1024 * 1024,
 		CacheEntryMaxCount:    4096,
-		// 4096 entries of about 200 bytes
-		CacheIndexMaxByteCount: 1024 * 1024,
+		// 4096 entries of about 300 bytes
+		CacheIndexMaxByteCount: 2 * 1024 * 1024,
+		KeptCheckMessageCount:  128,
 		EffectKeyMaxByteCount:  64,
 		SmallJsonMaxByteCount:  4096,
 		ProverRetryInterval:    5 * time.Minute,
@@ -233,6 +240,7 @@ func (self *MailRemoteSettings) valid() bool {
 	return self != nil && 0 < self.PollInterval && 0 < self.ListingInterval && 0 < self.CallTimeout &&
 		0 < self.RequestMaxByteCount && 0 < self.ReplyJsonMaxByteCount && 0 < self.ReplyBodyMaxByteCount &&
 		0 < self.CacheByteCount && 0 < self.CacheEntryMaxCount && 0 < self.CacheIndexMaxByteCount &&
+		0 < self.KeptCheckMessageCount && self.KeptCheckMessageCount <= self.CacheEntryMaxCount &&
 		0 < self.EffectKeyMaxByteCount && 0 < self.SmallJsonMaxByteCount && 0 < self.ProverRetryInterval &&
 		0 < self.ProverAttemptMaxCount
 }
@@ -276,7 +284,8 @@ type mailRemoteState struct {
 	// the receiver's revision at the last poll, which a poll compares
 	revision     uint64
 	revisionSeen bool
-	// the receiver's side: the acts it served to paired devices, which its changes revision counts
+	// the receiver's side: the acts it served to paired devices, which its changes revision counts, over the number
+	// this client began at
 	served uint64
 	// the Sidecar's binding, made once per client (mail_remote_dial.go)
 	sidecarBinding MailRemoteBinding
@@ -443,7 +452,10 @@ func (self *MailClient) remoteState() *mailRemoteState {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.remote == nil {
-		self.remote = &mailRemoteState{}
+		// from a number of this client's own, so a receiver that restarted never answers the revision another life of
+		// it did
+		id := NewId()
+		self.remote = &mailRemoteState{served: binary.BigEndian.Uint64(id[8:])>>2 + 1}
 	}
 	return self.remote
 }

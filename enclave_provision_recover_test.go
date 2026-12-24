@@ -35,6 +35,11 @@ type testEnclaveCutOff struct {
 	reads   int
 	revoked []Id
 	records []*protocol.EnclaveEntryBody
+	// What the record's append answers, and what its reader does: nothing, until recording gives it entries.
+	appendErr error
+	entries   []*RecordReadEntry
+	entryErr  error
+	looks     int
 }
 
 // The device's authority with the log as it is at each read.
@@ -79,6 +84,9 @@ func newTestEnclaveCutOff(t *testing.T, step int) *testEnclaveCutOff {
 			return testEnclaveClientReply(http.StatusOK, computeServiceProtobufContentType, body), err
 		}),
 		recorder: &EnclaveRecorder{Store: store, Append: func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+			if test.appendErr != nil {
+				return nil, test.appendErr
+			}
 			test.records = append(test.records, draft.Body.(*protocol.EnclaveEntryBody))
 			return nil, nil
 		}},
@@ -140,6 +148,133 @@ func TestEnclaveCutOffAfterItsReportIsFinished(t *testing.T) {
 	}
 	if len(test.records) != 1 || test.records[0].GetEvent() != enclaveRecordRunning || test.records[0].GetIncarnation() != 1 {
 		t.Errorf("recorded %v", test.records)
+	}
+}
+
+// What the record's reader answers of a running entry by writer, made now.
+func (self *testEnclaveCutOff) runningEntry(t *testing.T, writer Id) *RecordReadEntry {
+	t.Helper()
+	read, err := self.store.Read(t.Context(), self.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, bootstrap, err := enclaveKeeperTarget(read.File, self.store.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := proto.Marshal(&protocol.EnclaveEntryBody{
+		EnclaveId: target.EnclaveId.Bytes(), Incarnation: target.Incarnation, SidecarId: target.SidecarId.Bytes(),
+		Role: uint32(bootstrap.GetRole()), Provider: read.File.Provider, Event: enclaveRecordRunning,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := &protocol.RecordHeader{WriterSidecarId: writer.Bytes(), Kind: uint32(RecordKindEnclave), TimeMillis: self.device.clock.Now().UnixMilli()}
+	return &RecordReadEntry{EntryId: NewId(), Header: &StoredRecordHeader{Header: header}, Body: body, State: RecordEntryLive}
+}
+
+// The daemon's pass over the enclave, by this device's provisioner or, where again, by one that just started.
+func (self *testEnclaveCutOff) pass(t *testing.T, again bool) error {
+	t.Helper()
+	if again {
+		self.runningRecords = nil
+	}
+	return self.finish(context.WithValue(t.Context(), enclaveHousekeepKey{}, &enclaveHousekeepProof{live: func() bool { return true }}), self.enclaveId)
+}
+
+// §11.12: a device that ended, or whose append failed, between saving that an enclave runs and recording it left no
+// entry that it started. A later pass makes that entry once: not before the wait, in which the device's own may still
+// come, nor where one stands, by a device that left since too, one doesn't read or the room ended.
+func TestEnclaveRunningRecordAnAppendLostIsMadeOnce(t *testing.T) {
+	lost := errors.New("the synthetic append failed")
+	left := func(t *testing.T) (*testEnclaveCutOff, *identityTestClock) {
+		t.Helper()
+		test := newTestEnclaveCutOff(t, EnclaveStepJoined)
+		clock := test.device.clock.(*identityTestClock)
+		test.stops = &EnclaveStopReader{Entries: func(ctx context.Context) ([]*RecordReadEntry, func(writer Id) bool, error) {
+			test.looks++
+			return test.entries, func(writer Id) bool { return writer == test.device.sidecarId }, test.entryErr
+		}}
+		test.appendErr = lost
+		if err := test.pass(t, false); !errors.Is(err, lost) || test.step(t) != EnclaveStepRunning {
+			t.Fatalf("the pass whose append fails: %v at step %d", err, test.step(t))
+		}
+		test.appendErr = nil
+		return test, clock
+	}
+	wait := DefaultEnclaveSettings().RunningRecordWait
+
+	test, clock := left(t)
+	if err := test.pass(t, true); err != nil || test.looks != 0 || len(test.records) != 0 {
+		t.Fatalf("within the wait: %v, %d looks, recorded %v", err, test.looks, test.records)
+	}
+	clock.advance(wait)
+	for range 2 {
+		if err := test.pass(t, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(test.records) != 1 || test.records[0].GetEvent() != enclaveRecordRunning || test.records[0].GetIncarnation() != 1 || test.looks != 1 {
+		t.Fatalf("recorded %v after %d looks, want one running entry after one", test.records, test.looks)
+	}
+	// another device's pass finds the step saved again, and later the entry
+	if err := test.pass(t, true); err != nil || test.looks != 1 {
+		t.Fatalf("another device within the wait: %v, %d looks", err, test.looks)
+	}
+	test.entries = append(test.entries, test.runningEntry(t, test.device.sidecarId))
+	clock.advance(wait)
+	reads := test.reads
+	for range 2 {
+		if err := test.pass(t, true); err != nil || len(test.records) != 1 || test.reads != reads {
+			t.Fatalf("where the entry stands: %v, recorded %v, %d reads of the broker", err, test.records, test.reads-reads)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		change func(t *testing.T, test *testEnclaveCutOff)
+		want   int
+		fails  bool
+	}{
+		"an entry of another event": {want: 1, change: func(t *testing.T, test *testEnclaveCutOff) {
+			entry := test.runningEntry(t, test.device.sidecarId)
+			body := enclaveEntryBodyOf(entry)
+			body.Event = enclaveRecordLost
+			body.Cause = enclaveRecordLoss
+			data, err := proto.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry.Body = data
+			test.entries = append(test.entries, entry)
+		}},
+		"an entry of a device that left since": {change: func(t *testing.T, test *testEnclaveCutOff) {
+			test.entries = append(test.entries, test.runningEntry(t, NewId()))
+		}},
+		"an entry that doesn't read yet": {change: func(t *testing.T, test *testEnclaveCutOff) {
+			entry := test.runningEntry(t, test.device.sidecarId)
+			entry.State, entry.Body = RecordEntryWithheld, nil
+			test.entries = append(test.entries, entry)
+		}},
+		"a room that ended": {change: func(t *testing.T, test *testEnclaveCutOff) {
+			test.view.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+		}},
+		"a broker that's away": {fails: true, change: func(t *testing.T, test *testEnclaveCutOff) {
+			test.away = errors.New("the synthetic broker is away")
+		}},
+		"a record that doesn't read": {fails: true, change: func(t *testing.T, test *testEnclaveCutOff) {
+			test.entryErr = errors.New("the synthetic record is away")
+		}},
+	} {
+		test, clock := left(t)
+		c.change(t, test)
+		clock.advance(wait)
+		if err := test.pass(t, false); (err != nil) != c.fails || len(test.records) != c.want {
+			t.Errorf("%s: recorded %v, %v", name, test.records, err)
+		}
+		// a person's stop waits on none of it
+		if err := test.finish(t.Context(), test.enclaveId); err != nil || len(test.records) != c.want {
+			t.Errorf("%s, before a person's stop: recorded %v, %v", name, test.records, err)
+		}
 	}
 }
 
