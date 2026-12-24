@@ -369,16 +369,20 @@ func (self *evsMirrorRun) cacheDropExact(
 			if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 				return false, err
 			}
+			pathVersion := entry.GetVersion()
+			if change.Elided() {
+				pathVersion = change.elidedVersion(statement.Push)
+			}
 			for _, index := range entryPaths {
-				if entry.GetVersion() >= paths[index].GetThroughVersion() {
+				if pathVersion >= paths[index].GetThroughVersion() {
 					continue
 				}
 				sorter := sorters[index]
 				if uint64(sorter.count()) == uint64(paths[index].GetCount()) {
 					return false, nil
 				}
-				digest := sha256.Sum256(change.EntryVersion)
-				if err := sorter.add(digest[:]); err != nil {
+				// the signed hash, which an entry held was checked against
+				if err := sorter.add(change.Change.GetEntrySha256()); err != nil {
 					return false, err
 				}
 			}

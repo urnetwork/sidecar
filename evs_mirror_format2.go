@@ -52,6 +52,8 @@
 //	         else named missing, the ref left below its version. Where one is still unjudged and kind 5 alone names
 //	         it, the ref's head is read again once a sync, the replacement having perhaps committed past the head the
 //	         sync listed, and the walk runs on to it: nothing alarms for a purge that lands during a sync
+//	         A slot evs does not serve, as a drop's job deletes its versions', is judged by the held DROP alone
+//	withheld an entry version evs zeroed for a drop, whose content it held, is judged there too: evs_mirror_elided.go
 //
 // Coverage counts what the mirror's state names (evs_mirror_coverage.go), so a replaced version counts complete with
 // no content, and a drop's listed content stays required until the drop's window passes; a pending drop's listed
@@ -132,6 +134,10 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 	for _, change := range checked.Changes {
 		if !change.WritesEntry() {
 			continue
+		}
+		if change.Elided() {
+			// what it names is not known, so nothing the push replaced goes
+			return nil
 		}
 		entry := &protocol.EvsEntryVersion{}
 		if proto.Unmarshal(change.EntryVersion, entry) != nil {
@@ -360,6 +366,7 @@ func (self *evsMirrorRun) dropInvalid(refId Id, dropId Id, statement *EvsStateme
 func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, refStates []*EvsMirrorRefState, report evsDropReport) error {
 	client := self.mirror.client
 	held := []*EvsDropHeldVersion{}
+	elided := []*evsMirrorElided{}
 	var walked *EvsVerifiedStatement
 	var checkedDrop *EvsCheckedDrop
 	for _, refState := range refStates {
@@ -401,10 +408,11 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 			if !whole {
 				return fmt.Errorf("%w: version %d of ref %s has no record here", ErrEvsDropUnproved, version, refState.RefId)
 			}
+			verified := &EvsVerifiedStatement{Version: version, Chain: chain, Statement: statement}
 			if refState.RefId == drop.RefId && version == drop.Version && checked.Drop != nil {
-				walked = &EvsVerifiedStatement{Version: version, Chain: chain, Statement: statement}
-				checkedDrop = checked.Drop
+				walked, checkedDrop = verified, checked.Drop
 			}
+			elided = append(elided, evsMirrorElidedOf(refState.RefId, verified, checked)...)
 			for _, change := range checked.Changes {
 				if !change.WritesEntry() {
 					continue
@@ -413,9 +421,14 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 				if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 					return fmt.Errorf("%w: an entry that does not parse", ErrEvsMirrorRecordInvalid)
 				}
+				pathVersion := entry.GetVersion()
+				if change.Elided() {
+					// it names nothing here, so what it names is neither taken nor kept by it
+					pathVersion = change.elidedVersion(statement.Push)
+				}
 				held = append(held, &EvsDropHeldVersion{
 					RefId: refState.RefId, Epoch: max(1, statement.Push.GetPathEpoch()), TokenPath: change.TokenPath,
-					Version: entry.GetVersion(), Entry: entry,
+					Version: pathVersion, Entry: entry,
 				})
 			}
 		}
@@ -432,6 +445,10 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 		}
 		return err
 	}
+	lists, err := NewEvsDropLists(walked.Statement.Push, checkedDrop.Body)
+	if err != nil {
+		return err
+	}
 	executed, err := EvsExecutedDropOf(self.mirror.repoId, drop.RefId, walked.Statement, checkedDrop.Body, held, self.mirror.store)
 	if err != nil {
 		return err
@@ -445,71 +462,82 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 			return fmt.Errorf("%w: evs lists it no more and still serves what it lists", ErrEvsDropUnproved)
 		}
 	}
+	if !evsMirrorElidedListed(drop, lists, elided) {
+		if err := self.keepServed(ctx, executed); err != nil {
+			return err
+		}
+	}
 	return client.ApplyExecutedDrop(ctx, executed)
 }
 
 // Whether evs answers that what the drop would take here is gone there, asked in one read of at most as much as one may
 // name. Nothing to ask of is gone too: such a drop takes nothing. What a hold keeps reads as gone, as its drop reads done.
 func (self *evsMirrorRun) goneAtEvs(ctx context.Context, drop *SidecarExecutedDrop) (bool, error) {
+	served, err := self.servedAtEvs(ctx, drop, 1)
+	return len(served) == 0, err
+}
+
+// Which of the segments and slots the drop would take here evs does not answer missing, by id: asked of all of them
+// where roundLimit is 0, else of as many as that many reads may name.
+func (self *evsMirrorRun) servedAtEvs(ctx context.Context, drop *SidecarExecutedDrop, roundLimit int) (map[string]bool, error) {
 	ref, _, err := self.mirror.store.Ref(drop.RefId)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	settings := self.mirror.settings
-	request := &protocol.EvsReadRequest{RefId: drop.RefId.Bytes(), PinVersion: ref.Version}
+	segmentIds, slotIds := [][]byte{}, [][]byte{}
 	asked := map[string]bool{}
-	// whether to ask of an object: one listed versions alone name, once
-	ask := func(kind SidecarDropObjectKind, id []byte) (bool, error) {
-		if asked[hex.EncodeToString(id)] {
-			return false, nil
+	// adds an object listed versions alone name, once
+	add := func(ids *[][]byte, kind SidecarDropObjectKind, id []byte) error {
+		if asked[string(id)] {
+			return nil
 		}
 		live, err := drop.Live(ctx, SidecarDropObject{Kind: kind, Id: id})
 		if err != nil || live {
-			return false, err
+			return err
 		}
-		asked[hex.EncodeToString(id)] = true
-		return true, nil
+		asked[string(id)] = true
+		*ids = append(*ids, id)
+		return nil
 	}
 	for _, version := range drop.Versions {
 		for _, segmentId := range version.SegmentIds {
-			if settings.ReadRangeCount <= len(request.Ranges) {
-				break
-			}
-			ok, err := ask(SidecarDropSegment, segmentId)
-			if err != nil {
-				return false, err
-			}
-			if ok {
-				request.Ranges = append(request.Ranges, &protocol.EvsReadRange{SegmentId: segmentId, Length: EvsSegmentHeaderByteCount})
+			if err := add(&segmentIds, SidecarDropSegment, segmentId); err != nil {
+				return nil, err
 			}
 		}
 		for _, slotId := range version.SlotIds {
-			if settings.ReadObjectCount <= len(request.SlotIds) {
-				break
+			if err := add(&slotIds, SidecarDropSlot, slotId.Bytes()); err != nil {
+				return nil, err
 			}
-			ok, err := ask(SidecarDropSlot, slotId.Bytes())
+		}
+	}
+	settings := self.mirror.settings
+	served := map[string]bool{}
+	for round := 0; 0 < len(segmentIds)+len(slotIds) && (roundLimit == 0 || round < roundLimit); round += 1 {
+		roundSegmentIds := segmentIds[:min(len(segmentIds), settings.ReadRangeCount)]
+		roundSlotIds := slotIds[:min(len(slotIds), settings.ReadObjectCount)]
+		segmentIds, slotIds = segmentIds[len(roundSegmentIds):], slotIds[len(roundSlotIds):]
+		request := &protocol.EvsReadRequest{RefId: drop.RefId.Bytes(), PinVersion: ref.Version, SlotIds: roundSlotIds}
+		for _, segmentId := range roundSegmentIds {
+			request.Ranges = append(request.Ranges, &protocol.EvsReadRange{SegmentId: segmentId, Length: EvsSegmentHeaderByteCount})
+		}
+		if err := func() error {
+			_, objects, err := self.mirror.client.postRead(ctx, self.mirror.repoId, request)
 			if err != nil {
-				return false, err
+				return err
 			}
-			if ok {
-				request.SlotIds = append(request.SlotIds, slotId.Bytes())
+			defer objects.close()
+			for _, id := range slices.Concat(roundSegmentIds, roundSlotIds) {
+				if !objects.missing[hex.EncodeToString(id)] {
+					served[string(id)] = true
+				}
 			}
+			return nil
+		}(); err != nil {
+			return nil, err
 		}
 	}
-	if len(asked) == 0 {
-		return true, nil
-	}
-	_, objects, err := self.mirror.client.postRead(ctx, self.mirror.repoId, request)
-	if err != nil {
-		return false, err
-	}
-	defer objects.close()
-	for id := range asked {
-		if !objects.missing[id] {
-			return false, nil
-		}
-	}
-	return true, nil
+	return served, nil
 }
 
 // Whether the held DROP may take anything: its signature, its signer at its own pin, and its lists against the history
@@ -552,6 +580,7 @@ func (self *evsMirrorRun) checkHeldRecords(statement *EvsStatement, pushId Id) (
 // false when it lacks one. A record that does not read is the error.
 func (self *evsMirrorRun) heldRecordCheck(statement *EvsStatement, pushId Id) (*evsMirrorRecordCheck, bool, error) {
 	check := newEvsMirrorRecordCheck(statement, int(statement.Push.GetPartCount())+1, self.mirror.client.format2Reader() != nil)
+	check.elides = true
 	for part := uint32(0); part <= statement.Push.GetPartCount(); part += 1 {
 		record, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
 		if err != nil {
@@ -565,8 +594,8 @@ func (self *evsMirrorRun) heldRecordCheck(statement *EvsStatement, pushId Id) (*
 	return check, true, nil
 }
 
-// A segment of a version the walk holds the records of: the paths whose versions name it, and whether kind-5 locators
-// alone do.
+// A segment or slot of a version the walk holds the records of: the paths whose versions name it, and whether kind-5
+// locators alone do, as none does a slot.
 type evsMirrorNamed struct {
 	kind5Only bool
 	paths     []*evsMirrorNamedPath
@@ -579,7 +608,7 @@ type evsMirrorNamedPath struct {
 	version   uint64
 }
 
-// A segment evs did not serve, judged at the walk's end.
+// A segment or slot evs did not serve, judged at the walk's end.
 type evsMirrorPending struct {
 	version uint64
 	named   *evsMirrorNamed
@@ -641,12 +670,40 @@ func evsMirrorSegmentNames(statement *EvsVerifiedStatement, checked *EvsCheckedP
 			named.paths = append(named.paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: entry.GetVersion()})
 		}
 	}
+	nameElided(names, statement, checked, protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT)
 	return names
 }
 
-// Whether a segment evs did not serve waits for the walk's end: for a format-2 reader, one a version of the push names.
-func (self *evsMirrorRun) deferMissing(refId Id, version uint64, segmentId []byte, names map[string]*evsMirrorNamed, missing *EvsMirrorMissing) bool {
-	named := names[string(segmentId)]
+// For a format-2 reader, by slot id: the versions of the push naming each slot, which no replacement explains the
+// absence of. nil for format 1 alone.
+func (self *evsMirrorRun) slotNames(statement *EvsVerifiedStatement, checked *EvsCheckedPayload) map[string]*evsMirrorNamed {
+	if self.mirror.client.format2Reader() == nil || checked == nil {
+		return nil
+	}
+	epoch := max(1, statement.Statement.Push.GetPathEpoch())
+	names := map[string]*evsMirrorNamed{}
+	for _, change := range checked.Changes {
+		entry := &protocol.EvsEntryVersion{}
+		if !change.WritesEntry() || proto.Unmarshal(change.EntryVersion, entry) != nil {
+			continue
+		}
+		for _, slotId := range entry.GetSlotIds() {
+			named := names[string(slotId)]
+			if named == nil {
+				named = &evsMirrorNamed{}
+				names[string(slotId)] = named
+			}
+			named.paths = append(named.paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: entry.GetVersion()})
+		}
+	}
+	nameElided(names, statement, checked, protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT)
+	return names
+}
+
+// Whether a segment or slot evs did not serve waits for the walk's end: for a format-2 reader, one a version of the
+// push names.
+func (self *evsMirrorRun) deferMissing(refId Id, version uint64, objectId []byte, names map[string]*evsMirrorNamed, missing *EvsMirrorMissing) bool {
+	named := names[string(objectId)]
 	if named == nil || len(named.paths) == 0 {
 		return false
 	}
@@ -657,16 +714,22 @@ func (self *evsMirrorRun) deferMissing(refId Id, version uint64, segmentId []byt
 	return true
 }
 
-// At the walk's end: each segment evs did not serve judged by what the mirror holds (see the file header), the rest
-// named missing and their versions not whole. A head to walk on to instead, read again once a sync, when one judged
-// missing is named by kind 5 alone and evs's head moved past the walk's.
+// At the walk's end: each segment and slot evs did not serve, and each entry version it withheld, judged by what the mirror holds
+// (see the file header), the rest named missing and their versions not whole, a withheld one's records not held. A head
+// to walk on to instead, read again once a sync, when evs's head moved past the walk's and one judged missing is an entry
+// version, whose drop may stand there, or named by kind 5 alone.
 func (self *evsMirrorRun) resolvePending(
-	ctx context.Context, head *EvsVerifiedHead, walked []*EvsVerifiedStatement, wholes []bool,
+	ctx context.Context, head *EvsVerifiedHead, walked []*EvsVerifiedStatement, wholes []bool, records []bool,
 ) (*protocol.EvsHeadSummary, *evsHttpEndpoint, error) {
-	pending := self.pending[head.RefId]
+	pending, elided := self.pending[head.RefId], self.elided[head.RefId]
 	delete(self.pending, head.RefId)
-	if len(pending) == 0 {
+	delete(self.elided, head.RefId)
+	if len(pending) == 0 && len(elided) == 0 {
 		return nil, nil, nil
+	}
+	unexplained, err := self.unexplainedElided(ctx, elided, walked)
+	if err != nil {
+		return nil, nil, err
 	}
 	executed, err := self.executedDropLists(head.RefId)
 	if err != nil {
@@ -685,10 +748,10 @@ func (self *evsMirrorRun) resolvePending(
 			unjudged = append(unjudged, item)
 		}
 	}
-	if len(unjudged) == 0 {
+	if len(unjudged) == 0 && len(unexplained) == 0 {
 		return nil, nil, nil
 	}
-	rereads := slices.ContainsFunc(unjudged, func(item *evsMirrorPending) bool { return item.named.kind5Only })
+	rereads := 0 < len(unexplained) || slices.ContainsFunc(unjudged, func(item *evsMirrorPending) bool { return item.named.kind5Only })
 	if rereads && !self.reread[head.RefId] {
 		if self.reread == nil {
 			self.reread = map[Id]bool{}
@@ -701,6 +764,16 @@ func (self *evsMirrorRun) resolvePending(
 		for _, summary := range heads {
 			if bytes.Equal(summary.GetRefId(), head.RefId.Bytes()) && head.Version < summary.GetVersion() {
 				return summary, endpoint, nil
+			}
+		}
+	}
+	for _, item := range unexplained {
+		if err := self.missElided(item); err != nil {
+			return nil, nil, err
+		}
+		for i, statement := range walked {
+			if statement.Version == item.statement.Version {
+				wholes[i], records[i] = false, false
 			}
 		}
 	}
@@ -805,10 +878,12 @@ type evsMirrorCheckLack struct {
 	drops     map[string]*evsMirrorHeldDrop
 	cancelled map[string]bool
 	lacking   []*evsMirrorLacking
+	elided    []*evsMirrorElided
 }
 
 // A DROP the check walked.
 type evsMirrorHeldDrop struct {
+	version   uint64
 	lists     *EvsDropLists
 	notBefore time.Time
 }
@@ -826,11 +901,12 @@ func (self *EvsMirror) newCheckLack() *evsMirrorCheckLack {
 }
 
 // Notes a walked version's changes and DROP.
-func (self *evsMirrorCheckLack) note(statement *EvsVerifiedStatement, checked *EvsCheckedPayload) {
+func (self *evsMirrorCheckLack) note(refId Id, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) {
 	for _, change := range checked.Changes {
 		key := change.TokenPath.KeyString()
 		self.changes[key] = max(self.changes[key], statement.Version)
 	}
+	self.elided = append(self.elided, evsMirrorElidedOf(refId, statement, checked)...)
 	push := statement.Statement.Push
 	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) == 0 || checked.Drop == nil {
 		return
@@ -840,7 +916,7 @@ func (self *evsMirrorCheckLack) note(statement *EvsVerifiedStatement, checked *E
 	case evsDropActionDrop:
 		lists, err := NewEvsDropLists(push, checked.Drop.Body)
 		if err == nil {
-			self.drops[hex.EncodeToString(history.GetDropId())] = &evsMirrorHeldDrop{lists: lists, notBefore: evsTime(history.GetNotBeforeMs())}
+			self.drops[hex.EncodeToString(history.GetDropId())] = &evsMirrorHeldDrop{version: statement.Version, lists: lists, notBefore: evsTime(history.GetNotBeforeMs())}
 		}
 	case evsDropActionCancel:
 		self.cancelled[hex.EncodeToString(history.GetCancelsDropId())] = true
@@ -860,16 +936,24 @@ func (self *evsMirrorCheckLack) hold(refId Id, statement *EvsVerifiedStatement, 
 }
 
 // At the ref's end: each lacking segment that a version names which neither a replacement nor an executed drop explains,
-// failed once by its name and answered.
+// failed once by its name and answered, and each push record with an entry version withheld that no such drop lists.
 func (self *evsMirrorCheckLack) failures(fail func(name string, detail string)) []*EvsMirrorCited {
 	executed := []*EvsDropLists{}
+	executedDrops := []*evsMirrorHeldDrop{}
 	for dropId, drop := range self.drops {
 		if !self.cancelled[dropId] && !self.now.Before(drop.notBefore) {
 			executed = append(executed, drop.lists)
+			executedDrops = append(executedDrops, drop)
 		}
 	}
 	failed := []*EvsMirrorCited{}
 	names := map[string]bool{}
+	for _, item := range self.elided {
+		if name := item.name(); !names[name] && !slices.ContainsFunc(executedDrops, func(drop *evsMirrorHeldDrop) bool { return item.listedBy(drop.lists, drop.version) }) {
+			names[name] = true
+			fail(name, "an entry version evs withheld, and no executed drop lists it")
+		}
+	}
 	for _, lacking := range self.lacking {
 		item := &evsMirrorPending{version: lacking.cited.Version, named: lacking.named}
 		if names[lacking.name] || (lacking.named.kind5Only && evsMirrorReplacedAll(item, self.changes)) || evsMirrorDroppedAll(item, executed) {

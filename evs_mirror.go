@@ -275,7 +275,8 @@ type EvsMirrorSyncResult struct {
 	CollectedCount int
 	DropCount      int
 	// Format 2: segments evs no longer serves that the mirror holds complete with no content, of a replaced
-	// versionless version and of a version an executed drop lists (evs_mirror_format2.go).
+	// versionless version and of a version an executed drop lists, and with the latter its slots and the entry versions
+	// evs withholds for one (evs_mirror_format2.go).
 	ReplacedMissingCount int
 	DroppedMissingCount  int
 }
@@ -493,6 +494,8 @@ type evsMirrorRun struct {
 	pending map[Id][]*evsMirrorPending
 	changes map[Id]map[string]uint64
 	reread  map[Id]bool
+	// per ref, the changes whose entry versions evs withheld, which the walk's end judges too (evs_mirror_elided.go)
+	elided map[Id][]*evsMirrorElided
 }
 
 // syncRef, again from a fresh listing's head where this device's pin of the ref moved in a way nothing places while
@@ -598,26 +601,27 @@ func (self *evsMirrorRun) syncRef(
 		return nil, fmt.Errorf("%w: the log does not chain to the head", ErrEvsChainBroken)
 	}
 	head.Statements = walked
-	wholes := make([]bool, len(walked))
-	recordsThrough := fromVersion
+	wholes, records := make([]bool, len(walked)), make([]bool, len(walked))
 	for i, statement := range walked {
-		whole, records, err := self.mirrorVersion(ctx, head, statement)
-		if err != nil {
+		if wholes[i], records[i], err = self.mirrorVersion(ctx, head, statement); err != nil {
 			return nil, err
-		}
-		wholes[i] = whole
-		if records && recordsThrough+1 == statement.Version {
-			recordsThrough = statement.Version
 		}
 	}
 	// format 2: what evs no longer serves of a replaced or dropped version, judged once the walk holds what follows it,
 	// the head read again once when a replacement may have landed past it (evs_mirror_format2.go)
-	reread, source, err := self.resolvePending(ctx, head, walked, wholes)
+	reread, source, err := self.resolvePending(ctx, head, walked, wholes, records)
 	if err != nil {
 		return nil, err
 	}
 	if reread != nil {
 		return self.syncRef(ctx, reread, ask, source)
+	}
+	recordsThrough := fromVersion
+	for i, statement := range walked {
+		if !records[i] {
+			break
+		}
+		recordsThrough = statement.Version
 	}
 	complete := len(walked)
 	if missing := slices.Index(wholes, false); missing >= 0 {
@@ -706,6 +710,7 @@ func (self *evsMirrorRun) judgeRef(ctx context.Context, summary *protocol.EvsHea
 		}
 		// a record at a time (owner decision 815)
 		check := newEvsMirrorRecordCheck(statement, int(statement.Push.GetPartCount())+1, false)
+		check.elides = true
 		whole := true
 		for part := uint32(0); part <= statement.Push.GetPartCount(); part += 1 {
 			recordBytes, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
@@ -793,8 +798,10 @@ func (self *evsMirrorRun) mirrorVersion(
 			return false, records, fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
 		}
 	}
-	// format 2: what judges a segment evs does not serve at the walk's end (evs_mirror_format2.go)
+	// format 2: what judges a segment evs does not serve at the walk's end (evs_mirror_format2.go), and an entry version
+	// it withheld
 	self.noteChanges(head.RefId, statement.Version, checked)
+	self.noteElided(head.RefId, statement, checked)
 	names := self.segmentNames(statement, checked)
 	if err := self.noteCited(head.RefId, statement, checked); err != nil {
 		return false, records, err
@@ -803,7 +810,7 @@ func (self *evsMirrorRun) mirrorVersion(
 	if err != nil {
 		return false, records, err
 	}
-	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds)
+	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds, self.slotNames(statement, checked))
 	if err != nil {
 		return false, records, err
 	}
@@ -841,11 +848,12 @@ func (self *evsMirrorRun) noteGeneration(ctx context.Context, generation uint64)
 // whole, so no more than a round's reply and one record is held (owner decision 815). A record evs serves that holds
 // another statement fails the sync; one it does not serve is named missing, and its push checked no further.
 func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, bool, error) {
-	return self.mirrorRecordsWithin(ctx, head, statement, nil, self.mirror.client.newBlobBudget())
+	return self.mirrorRecordsWithin(ctx, head, statement, nil, self.mirror.client.newBlobBudget(), true)
 }
 
-// Checks one version's records with the caller's shared budget and optional multipart spool.
-func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget) (*EvsCheckedPayload, bool, error) {
+// Checks one version's records with the caller's shared budget and optional multipart spool. elides takes an entry
+// version evs withheld, which the walk's end judges; a copy that goes to another store has no use for one.
+func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget, elides bool) (*EvsCheckedPayload, bool, error) {
 	mirror := self.mirror
 	push := statement.Statement.Push
 	pushId, err := IdFromBytes(push.GetPushId())
@@ -855,6 +863,7 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 	partCount := push.GetPartCount()
 	check := newEvsMirrorRecordCheck(statement.Statement, int(partCount)+1, mirror.client.format2Reader() != nil)
 	check.spool = spool
+	check.elides = elides
 	check.scanPathTail = mirror.store.migrationReplay
 	// The replies, staged records and spooled changes share the budget.
 	staging := NewBlobWriter(mirror.client.args.Store, budget)
@@ -1005,6 +1014,8 @@ type evsMirrorRecordCheck struct {
 	spool     *evsChangeSpool
 	// Migration replays the original payload and needs no list of its checked tail moves.
 	scanPathTail bool
+	// Takes an entry version evs zeroed for a drop (EvsCheckedChange.Elided), which the reader then judges.
+	elides bool
 }
 
 // The checks over a push's recordCount records, part 0 first.
@@ -1048,7 +1059,9 @@ func (self *evsMirrorRecordCheck) add(recordBytes []byte) {
 			self.recordErr = ErrEvsMirrorRecordInvalid
 			return
 		}
-		self.seal, self.sealErr = newEvsSealChecker(self.statement, self.recordCount-1, nil, true, false, true, false, self.spool)
+		if self.seal, self.sealErr = newEvsSealChecker(self.statement, self.recordCount-1, nil, true, false, true, false, self.spool); self.sealErr == nil {
+			self.seal.elides = self.elides
+		}
 		return
 	}
 	if err != nil {
@@ -1084,6 +1097,14 @@ func (self *evsMirrorRecordCheck) finish() (*EvsCheckedPayload, error) {
 	return checked, nil
 }
 
+// Whether a record that checked holds an entry version evs withheld.
+func (self *evsMirrorRecordCheck) holdsElided() bool {
+	if self.seal != nil {
+		return self.seal.elided
+	}
+	return self.checked != nil && slices.ContainsFunc(self.checked.Changes, (*EvsCheckedChange).Elided)
+}
+
 // A one-part push's record held to its statement: a push or reseed record holding the statement and its payload, the
 // payload checked as evs keeps it, and with format2 as stored, its staged tail matched to the push's staged segments.
 func (self *evsMirrorRecordCheck) checkOnePart(first *EvsBatchRecord, tail *EvsBatchRecordTail) (*EvsCheckedPayload, error) {
@@ -1099,10 +1120,10 @@ func (self *evsMirrorRecordCheck) checkOnePart(first *EvsBatchRecord, tail *EvsB
 	if self.scanPathTail && statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
 		checked, _, err = EvsCheckMappedRecordPayload(statement, payload, self.format2)
 	} else if self.format2 {
-		checked, err = EvsCheckStoredPayload(statement, payload)
+		checked, err = evsCheckPayloadOf(statement, payload, true, true, self.elides, nil)
 	} else {
 		// as evs keeps it, with no slot body: the mirror takes slots from slot reads (QD-806)
-		return EvsCheckRecordPayload(statement, payload)
+		return evsCheckPayloadOf(statement, payload, false, true, self.elides, nil)
 	}
 	if err != nil {
 		return nil, err
@@ -1222,8 +1243,9 @@ func (self *evsMirrorRun) mirrorSegments(ctx context.Context, head *EvsVerifiedH
 }
 
 // The slots a push introduced that the mirror lacks, read in rounds and put as evs holds them. A slot an applied
-// ERASE emptied that evs no longer holds is erased, not missing.
-func (self *evsMirrorRun) mirrorSlots(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, slotIds [][]byte) (bool, error) {
+// ERASE emptied that evs no longer holds is erased, not missing, and one evs does not serve that a version names is
+// judged at the walk's end, as a drop's job deletes its versions' slots.
+func (self *evsMirrorRun) mirrorSlots(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, slotIds [][]byte, names map[string]*evsMirrorNamed) (bool, error) {
 	mirror := self.mirror
 	needed := [][]byte{}
 	for _, slotId := range slotIds {
@@ -1247,7 +1269,11 @@ func (self *evsMirrorRun) mirrorSlots(ctx context.Context, head *EvsVerifiedHead
 	for _, slotId := range needed {
 		if !served[hex.EncodeToString(slotId)] {
 			name, _ := EvsMirrorSlotKey(slotId).Name()
-			self.missing.add(&EvsMirrorMissing{Family: EvsMirrorSlots, Name: name, RefId: head.RefId, Version: statement.Version})
+			missing := &EvsMirrorMissing{Family: EvsMirrorSlots, Name: name, RefId: head.RefId, Version: statement.Version}
+			if self.deferMissing(head.RefId, statement.Version, slotId, names, missing) {
+				continue
+			}
+			self.missing.add(missing)
 			whole = false
 		}
 	}
@@ -1572,6 +1598,7 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 			pushId, _ := IdFromBytes(push.GetPushId())
 			// a record at a time (owner decision 815)
 			check := newEvsMirrorRecordCheck(statement.Statement, int(push.GetPartCount())+1, self.client.format2Reader() != nil)
+			check.elides = true
 			readable := true
 			for part := uint32(0); part <= push.GetPartCount(); part += 1 {
 				key := EvsMirrorRecordKey(pushId, part)
@@ -1594,7 +1621,7 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				fail(name, err.Error())
 				continue
 			}
-			lack.note(statement, checked)
+			lack.note(ref.RefId, statement, checked)
 			names := evsMirrorHeldNames(statement, checked)
 			for _, object := range checked.NewObjects {
 				if object.Kind != protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT || checkedSegments[hex.EncodeToString(object.Id)] {
