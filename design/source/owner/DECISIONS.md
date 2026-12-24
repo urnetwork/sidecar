@@ -8287,7 +8287,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: No. What a hold keeps moves aside into a folder of its own, `held/`, which no route serves and which doesn’t count toward the person’s storage. So the repo comes back to its usual place and waits no longer than for any removal.
     - It takes the place of the waiting in 1279, and moving storage home isn’t switched on before it is built. Whoever hands out held data has to look in that folder too, and no older server process may run beside the new ones.
     - Open: counsel hasn’t yet confirmed that a copy is as good as the original in its place. That too comes before moving home is switched on.
-    - Not built yet (2026-12-24).
+    - One part takes effect with the release and doesn’t wait for moving home: the last batch records of a held repo that was deleted for good go into `held/` too. Until now they kept a whole batch, with other repos’ records in it, until the hold’s end.
+    - Written, not joined yet (2026-12-24).
 
 1285. **May more of our own sign-out and delete tests run on the computer where this work is done?**
     - Statement: the owner’s own, 2026-12-24: “Yes, both (Recommended)”.
