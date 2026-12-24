@@ -1911,6 +1911,11 @@ func (self *evsSubscriber) owedChanges(ctx context.Context, key evsRefKey, mark 
 // head read's are (EvsVerifier's walk): what a delivery raises where no pin raise carried them. gap where their bytes
 // pass §11.9's catch-up budget first, CatchUpByteCount, past which nothing more is read.
 func (self *evsSubscriber) walkLog(ctx context.Context, key evsRefKey, version uint64, chain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, bool, error) {
+	return self.walkLogAs(ctx, key, version, chain, throughVersion, false)
+}
+
+// walkLog, or where asks, for a caller that only asks whether the ref's history goes on from chain (evsWalkInput.asks).
+func (self *evsSubscriber) walkLogAs(ctx context.Context, key evsRefKey, version uint64, chain [sha256.Size]byte, throughVersion uint64, asks bool) ([]*EvsVerifiedStatement, bool, error) {
 	remaining := self.client.settings.CatchUpByteCount
 	limits := evsLogPageLimits{through: throughVersion, remaining: &remaining}
 	blob, gap, err := self.client.spoolLog(ctx, key.repoId, key.refId, version+1, limits, evsLogRange)
@@ -1920,7 +1925,7 @@ func (self *evsSubscriber) walkLog(ctx context.Context, key evsRefKey, version u
 	defer self.client.closeLogTranscript(blob)
 	cursor := newEvsLogCursor(blob)
 	defer cursor.reader.Close()
-	input := &evsWalkInput{cursor: cursor, ctx: ctx, retain: evsKeepChanges}
+	input := &evsWalkInput{cursor: cursor, ctx: ctx, retain: evsKeepChanges, asks: asks}
 	walked, err := self.client.verifier.walkInput(ctx, key.repoId, key.refId, version, chain, input, throughVersion)
 	return walked, false, err
 }
