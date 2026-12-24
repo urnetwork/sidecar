@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sidecar_http && !ios_extension
+//go:build !js
 
 // ur.io's page Worker's own tests, in a Worker (§18.10's sidecar_page leg; owner decision 794). TestLegs builds that leg
 // and no test of it, and the tests that only it compiles ran nowhere, so for weeks its test files did not compile.
