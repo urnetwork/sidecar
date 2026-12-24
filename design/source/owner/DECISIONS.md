@@ -7642,3 +7642,15 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. A schedule keeps the approval it has.
     - It extends owner decision 1179.
     - Not in the code yet (2026-12-24): until it is, the page shows the mentor and the reviewer read-only.
+
+1184. **What does the plans or credits sheet show after a card payment page was opened in the browser?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: That payment alone, in every app, until the server knows of it, the page has expired, or the person presses “Choose another plan”.
+    - “Choose another plan” reads the plans again first, and says that the page still open counts.
+    - Why: somebody could pay, come back and buy a second plan before the server had heard of the first.
+    - Not in the code yet (2026-12-24).
+
+1185. **Does ur.io also ask before it saves which models the person's agents use?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, with the person's passkey, once for each save, under owner decision 1183's rule. A save that changes nothing takes none.
+    - Not in the code yet (2026-12-24).

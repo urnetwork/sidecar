@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1183 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1185 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1205,6 +1205,8 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1181"></a>1181 | 2026-12-24 | When an Owner deletes a Team, what happens to the Team's data on the members' devices? | The device where it was confirmed erases them, once the server has confirmed. Every other member's device only offers it. Taken as recommended; not in the code yet. | §11 |
 | <a id="od-1182"></a>1182 | 2026-12-24 | What does ur.io/app show in a narrow window? | Below 760 px the side menu becomes a rail of icons, 56 px wide, and no page scrolls sideways at 320 px. Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1183"></a>1183 | 2026-12-24 | Does ur.io also ask before it saves a mentor, a reviewer or a program? | Yes, with the passkey, once for each save. Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. Taken as recommended; not in the code yet. | §18 |
+| <a id="od-1184"></a>1184 | 2026-12-24 | What does the plans or credits sheet show after a card payment page was opened in the browser? | That payment alone, until the server knows of it, the page has expired, or the person presses “Choose another plan”. Taken as recommended; not in the code yet. | §18 |
+| <a id="od-1185"></a>1185 | 2026-12-24 | Does ur.io also ask before it saves which models the person's agents use? | Yes, with the passkey, once for each save, as for a mentor or a program ([owner decision 1183](#od-1183)). Taken as recommended; not in the code yet. | §18 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -25788,12 +25790,14 @@ Some limits stay. A phone or a browser holds storage and receives mail only whil
 - *Without a passkey in that browser* a save that needs one is refused.
 - *The limit, accepted by the lead for this release.* The passkey check binds the person's approval to the vault, the kind of save and the exact content that is saved; it doesn't prove what ur.io's page showed beside the browser's passkey window. The same holds for removing a device from the page, whose approval is bound to the revocation itself.
 
-**Mentors, reviewers and programs, on ur.io ([owner decision 1183](#od-1183); not in the code yet, 2026-12-24).** These saves take the passkey in the same way, once for each save.
-- *Takes it:* choosing or changing a mentor or a reviewer, taking a reviewer away, and saving any version of a program: its text, agents, models, limits, reviewer, or an import.
+**Mentors, reviewers, programs and models, on ur.io (owner decisions [1183](#od-1183), [1185](#od-1185); not in the code yet, 2026-12-24).** These saves take the passkey in the same way, once for each save.
+- *Takes it:* choosing or changing a mentor or a reviewer, taking a reviewer away, and saving any version of a program: its text, agents, models, limits, reviewer, or an import. Also saving which models the person's agents use, the `models` key of their config (DESIGN-COMPUTE.md §16.4).
 - *Takes none:* taking a mentor away, marking a favorite, erasing a program, and a save that changes nothing.
 - *A schedule* keeps the approval it has (DESIGN-COMPUTE.md §29.10).
 - *A save nobody declared.* In a browser the core refuses every save of these files that wasn't declared as one of these.
 - *Until it is built* the page shows the mentor and the reviewer read-only.
+
+**After a card payment page was opened in the browser ([owner decision 1184](#od-1184); not in the code yet, 2026-12-24),** every app's plans or credits sheet shows that payment alone. DESIGN-COMPUTE.md §48.18 holds the rule.
 
 **ur.io/app in a narrow window ([owner decision 1182](#od-1182); not in the code yet, 2026-12-24).** Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with an accessible name. What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px. People without Sidecar keep today's menu.
 

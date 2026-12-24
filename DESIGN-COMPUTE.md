@@ -21270,6 +21270,7 @@ A charge’s kinds gain 7, `storage` (48.11), and 8, `x402_topup` (§9.6, QD-190
 
 - **The sdk.** `Compute()` gains `Tiers() json`, `Subscribe(tier) url`, `BuyCredits(usd, method) json`, `Paygo() json`, `Reserve(enclave, on) json`, `Request(action) error` and `Upsell(action) json`, and `Packs` and `AutoRenew` go.
 - **The apps.** The sheets T63 to T66, the start sheet T67, the first suggestions T68, and T3, T7, B10's and ST3's changes (DESIGN-UI.md).
+- **After a card payment page was opened in the browser** ([owner decision 1184](DESIGN.md#od-1184), taken under CO-188; not in the code yet, 2026-12-24). In every app the plans or credits sheet then shows that payment alone, until the server knows of it, the page has expired, or the person presses "Choose another plan". That reads the plans again first, and says that the page still open counts. Otherwise somebody could pay, come back and buy a second plan before the server had heard of the first.
 - **Storage's reserve** (amended 2026-12-16). `ur compute status` and `Compute().Balance()` list it beside each enclave's reserve; before a push, copy or upload that would raise it by more than 1 credit, `ur` and the apps show the estimate once, and refuse the write at once where the balance can't fund it (48.11). Each store build sells the tiers through its store and reports them through `Compute().StorePurchase` as now.
 - **MCP and the bot.** Nothing new: `compute_balance` shows the balance and a run's cost, and no tool buys, but x402 (48.8).
 
