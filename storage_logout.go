@@ -27,7 +27,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -56,7 +55,7 @@ func init() {
 			return stores.RemoveStorageRoot(storePlaceName(networkId, placeId))
 		}
 	}
-	sidecarStoresElsewhere = func(sidecar *Sidecar) func(networkId Id) error {
+	sidecarStoresElsewhere = func(sidecar *Sidecar) func(networkId Id, inUse []Id) error {
 		storage := sidecar.storageComponent()
 		if storage == nil {
 			return nil
@@ -93,8 +92,9 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		self.sidecar.log.Warningf("[storage]a sign-out can't list the stores here: %s", err)
 		return unknown, nil
 	}
-	placeIds := []Id{{}}
+	placeIds, left := []Id{{}}, false
 	if document := self.sidecar.instance.currentDocument(); document != nil {
+		left = 0 <= document.leftStoresIndex(networkId)
 		if known := document.storePlaceIds(networkId); 0 < len(known) {
 			placeIds = known
 		}
@@ -126,8 +126,8 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		held = held.with(one)
 	}
 	if 0 < len(names) {
-		// a second store of no device here: a move's
-		unknown.Moving = true
+		// a second store of no device here: what an earlier sign-out left, or a move's
+		unknown.Moving = !left
 		return unknown, nil
 	}
 	return held, nil
@@ -172,25 +172,22 @@ func (self *storageComponent) heldStoreNames(networkId Id) ([]string, error) {
 			names = append(names, entry.Name())
 		}
 	}
-	current := StorageStoreDirectoryName(networkId, nil)
-	return slices.DeleteFunc(names, func(name string) bool {
-		return name != current && !strings.HasPrefix(name, current+"-")
-	}), nil
+	return networkStoreNamesOf(names, networkId, nil), nil
 }
 
 // Removes every store of a network from the host's own file system, nil where they are under the instance's directory, or
 // on an enclave's volume.
-func (self *storageComponent) storesElsewhere() func(networkId Id) error {
+func (self *storageComponent) storesElsewhere() func(networkId Id, inUse []Id) error {
 	stores, ok := self.fs.(StorageFsStores)
 	if _, confined := self.fs.(storageIndexerVolume); !ok || confined {
 		return nil
 	}
-	return func(networkId Id) error {
+	return func(networkId Id, inUse []Id) error {
 		names, err := self.heldStoreNames(networkId)
 		if err != nil {
 			return err
 		}
-		for _, name := range names {
+		for _, name := range networkStoreNamesOf(names, networkId, inUse) {
 			if err := stores.RemoveStorageRoot(name); err != nil {
 				return err
 			}

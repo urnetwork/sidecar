@@ -41,7 +41,7 @@ func TestAStoreAtAPlaceGoesAlone(t *testing.T) {
 		}
 	}
 	if first, second, all := osBackend.networkStoreByteCountAt(networkId, Id{}), osBackend.networkStoreByteCountAt(networkId, placeId),
-		osBackend.networkStoresByteCount(networkId); first != 3 || second != 5 || all != 15 {
+		osBackend.networkStoresByteCount(networkId, nil); first != 3 || second != 5 || all != 15 {
 		t.Fatalf("the sizes %d, %d and %d", first, second, all)
 	}
 	for range 2 {
@@ -56,10 +56,10 @@ func TestAStoreAtAPlaceGoesAlone(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := osBackend.eraseNetworkStores(networkId); err != nil {
+	if err := osBackend.eraseNetworkStores(networkId, nil); err != nil {
 		t.Fatal(err)
 	}
-	if left := osBackend.networkStoresByteCount(networkId); left != 0 || osBackend.networkStoresByteCount(otherNetworkId) != 11 {
+	if left := osBackend.networkStoresByteCount(networkId, nil); left != 0 || osBackend.networkStoresByteCount(otherNetworkId, nil) != 11 {
 		t.Fatalf("%d bytes left after the erase, or another network's went", left)
 	}
 
@@ -109,14 +109,22 @@ type testStorePlaceWorld struct {
 
 func newTestStorePlaceWorld(t *testing.T) *testStorePlaceWorld {
 	t.Helper()
+	return newTestStorePlaceWorldAfter(t, func(document *sidecarStateDocument) {
+		document.RetainedNetworks = append(document.RetainedNetworks,
+			sidecarRetainedNetwork{NetworkId: testNetworkId, OldSidecarId: NewId(), ReplacementCommitted: true})
+	})
+}
+
+// The same, with what came before in sidecar.json.
+func newTestStorePlaceWorldAfter(t *testing.T, before func(document *sidecarStateDocument)) *testStorePlaceWorld {
+	t.Helper()
 	instance, _, _ := enrolledInstance(t)
 	record := instance.Networks()[0]
 	func() {
 		instance.operationLock.Lock()
 		defer instance.operationLock.Unlock()
 		if err := instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
-			document.RetainedNetworks = append(document.RetainedNetworks,
-				sidecarRetainedNetwork{NetworkId: record.NetworkId, OldSidecarId: NewId(), ReplacementCommitted: true})
+			before(document)
 			return nil
 		}); err != nil {
 			t.Fatal(err)
@@ -135,6 +143,7 @@ func newTestStorePlaceWorld(t *testing.T) *testStorePlaceWorld {
 		t.Fatal(err)
 	}
 	component.fs = disk
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
 	return &testStorePlaceWorld{instance: instance, component: component, directory: directory, record: record}
 }
 
@@ -191,6 +200,72 @@ func TestANewDeviceStartsAStorageBesideAnOldOneItCantJoin(t *testing.T) {
 	if held, err := world.component.logoutStorage(t.Context(), world.record.NetworkId); err != nil || held.State != SidecarLogoutStorageUnknown || !held.Moving {
 		t.Fatalf("with a store of no device here a sign-out reads %+v, %v", held, err)
 	}
+}
+
+// A sign-out left a storage that couldn't be read. The next sign-in there, a new device, isn't held up by it: it starts its
+// own, the old one stays listed with its key, and only the person's delete takes it, and it alone. One that never began is
+// the new device's again, and its note goes.
+func TestASignInStartsAStorageBesideOneThatASignOutLeft(t *testing.T) {
+	left := func(document *sidecarStateDocument) {
+		document.LeftStores = append(document.LeftStores,
+			sidecarLeftStores{NetworkId: testNetworkId, Kept: true, Elsewhere: true, LeftAtMillis: 7, SidecarIds: []Id{NewId()}})
+	}
+	world := newTestStorePlaceWorldAfter(t, left)
+	old := filepath.Join(world.directory, storePlaceName(testNetworkId, Id{}))
+	if err := os.MkdirAll(filepath.Join(old, "seg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "seg", "object"), []byte("no store"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if kept := world.instance.KeptStorage(); len(kept) != 0 {
+		t.Fatalf("before the store opened: %+v", kept)
+	}
+	requireError(t, world.component.sidecar.DeleteKeptStorage(t.Context(), testNetworkId, SidecarActConfirmed, false), ErrSidecarNoKeptStorage)
+	service := world.open()
+	world.requirePlace(t, service, world.record.SidecarId)
+	want := SidecarKeptStorage{Key: testNetworkId.String(), NetworkId: testNetworkId, Reason: SidecarKeptStorageSignOut, KeptAtMs: 7}
+	if kept := world.instance.KeptStorage(); len(kept) != 1 || kept[0] != want {
+		t.Fatalf("beside the new storage: %+v", kept)
+	}
+	if held, err := world.component.logoutStorage(t.Context(), testNetworkId); err != nil || held.State != SidecarLogoutStorageUnknown || held.Moving {
+		t.Fatalf("a sign-out reads %+v, %v", held, err)
+	}
+	if err := world.component.sidecar.DeleteKeptStorage(t.Context(), testNetworkId, SidecarActConfirmed, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the old storage stands: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(world.directory, service.Directory())); err != nil || len(world.instance.currentDocument().LeftStores) != 0 {
+		t.Errorf("the new storage: %v, the notes: %+v", err, world.instance.currentDocument().LeftStores)
+	}
+
+	world = newTestStorePlaceWorldAfter(t, left)
+	world.requirePlace(t, world.open(), Id{})
+	if kept := world.instance.KeptStorage(); len(kept) != 0 || len(world.instance.currentDocument().LeftStores) != 0 {
+		t.Fatalf("back in the first place: %+v", kept)
+	}
+}
+
+// An old device's storage is listed once the device in place has another one, by a key of its own.
+func TestKeptStorageListsAnOldDevicesOnceTheNewOneHasItsOwn(t *testing.T) {
+	oldSidecarId := NewId()
+	world := newTestStorePlaceWorldAfter(t, func(document *sidecarStateDocument) {
+		document.RetainedNetworks = append(document.RetainedNetworks,
+			sidecarRetainedNetwork{NetworkId: testNetworkId, OldSidecarId: oldSidecarId, RetainedAtMillis: 9, ReplacementCommitted: true})
+	})
+	if kept := world.instance.KeptStorage(); len(kept) != 0 {
+		t.Fatalf("while both have one place: %+v", kept)
+	}
+	if err := world.instance.setStorePlace(testNetworkId, world.record.SidecarId, world.record.SidecarId); err != nil {
+		t.Fatal(err)
+	}
+	kept := world.instance.KeptStorage()
+	if len(kept) != 1 || kept[0].Reason != SidecarKeptStorageStartOver || kept[0].OldSidecarId != oldSidecarId || !kept[0].CanUse || kept[0].KeptAtMs != 9 || kept[0].Key == "" {
+		t.Fatalf("beside the new one: %+v", kept)
+	}
+	requireError(t, world.component.sidecar.DeleteKeptStorage(t.Context(), testNetworkId, SidecarActConfirmed, false), ErrSidecarNoKeptStorage)
 }
 
 // Nothing to join and nothing to leave alone: with no old storage, or one that never began, the first place is this

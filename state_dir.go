@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 // The name of an instance when neither --instance nor UR_INSTANCE gives one (§5.9).
@@ -38,6 +40,14 @@ func storePlaceName(networkId Id, placeId Id) string {
 		return networkId.String()
 	}
 	return networkId.String() + "-" + placeId.String()
+}
+
+// Which of names, directories under store/, are networkId's and not at inUse's places.
+func networkStoreNamesOf(names []string, networkId Id, inUse []Id) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return name != networkId.String() && !strings.HasPrefix(name, networkId.String()+"-") ||
+			slices.ContainsFunc(inUse, func(placeId Id) bool { return name == storePlaceName(networkId, placeId) })
+	})
 }
 
 // Inside net/<network_id>: the scratch directory, files no restart reads, a blob's chunks and a

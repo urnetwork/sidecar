@@ -1,12 +1,13 @@
 //go:build !sidecar_http && !ios_extension
 
-// Which place under store/ this device's storage has after a start over (owner decision 1245). The old device's storage
-// stays there with its log, which names nobody whose keys are still here:
+// Which place under store/ this device's storage has after a start over (owner decision 1245), or after a sign-out that left
+// a storage here (1187). The old device's storage stays there with its log:
 //
 //	stays      another device stands in that log: it still uses the storage, and it can let the new device in, so this
 //	           one goes on there. So does a storage whose log knows this device already, and one that never began
-//	own place  nobody but devices that a start over keeps here stands in it, or it doesn't read: no one could ever let
-//	           the new device in. It starts a storage of its own beside the old one, which it neither opens nor writes
+//	own place  nobody stands in it but devices that a start over keeps here, or whose keys the sign-out took, or it
+//	           doesn't read: no one could ever let the new device in. It starts a storage of its own beside the old
+//	           one, which it neither serves nor writes, and which KeptStorage lists until the person deletes it
 //
 // The choice is made as the store opens and written to the network's record before that, so a kill between the two asks
 // again and answers the same. A process that holds no store, as a login beside a daemon, chooses nothing.
@@ -39,20 +40,28 @@ func (self *storageComponent) openingPlace(ctx context.Context, networkId Id, ne
 	if document == nil || !recorded || network || record.StorePlaceId != (Id{}) {
 		return record.StorePlaceId, nil
 	}
-	keptIds := document.retainedDeviceIds(networkId)
-	if len(keptIds) == 0 || slices.Contains(keptIds, record.SidecarId) {
+	oldIds := document.retainedDeviceIds(networkId)
+	left := document.leftStoresIndex(networkId)
+	placeId := Id{}
+	switch {
+	case slices.Contains(oldIds, record.SidecarId):
+		return record.StorePlaceId, nil
+	case 0 < len(oldIds):
+		// what the newest old device used last
+		placeId = document.RetainedNetworks[document.retainedDeviceIndex(networkId, oldIds[len(oldIds)-1])].Record.StorePlaceId
+	case 0 <= left:
+		placeId, oldIds = document.LeftStores[left].StorePlaceId, document.LeftStores[left].SidecarIds
+	default:
 		return record.StorePlaceId, nil
 	}
-	// what the newest old device used last
-	placeId := document.RetainedNetworks[document.retainedDeviceIndex(networkId, keptIds[len(keptIds)-1])].Record.StorePlaceId
-	joins, err := self.canJoinStoreAt(ctx, networkId, placeId, record.SidecarId, keptIds)
+	joins, err := self.canJoinStoreAt(ctx, networkId, placeId, record.SidecarId, oldIds)
 	if err != nil {
 		return Id{}, err
 	}
 	if !joins {
 		placeId = record.SidecarId
 	}
-	if placeId == record.StorePlaceId {
+	if placeId == record.StorePlaceId && left < 0 {
 		return placeId, nil
 	}
 	if err := self.sidecar.instance.setStorePlace(networkId, record.SidecarId, placeId); err != nil {
@@ -63,7 +72,7 @@ func (self *storageComponent) openingPlace(ctx context.Context, networkId Id, ne
 
 // Whether the store at placeId's place is one that sidecarId is in or can be let into, or that never began. An error only
 // where another opening may answer otherwise.
-func (self *storageComponent) canJoinStoreAt(ctx context.Context, networkId Id, placeId Id, sidecarId Id, keptIds []Id) (bool, error) {
+func (self *storageComponent) canJoinStoreAt(ctx context.Context, networkId Id, placeId Id, sidecarId Id, oldIds []Id) (bool, error) {
 	names, err := self.heldStoreNames(networkId)
 	if err != nil {
 		return false, err
@@ -87,16 +96,16 @@ func (self *storageComponent) canJoinStoreAt(ctx context.Context, networkId Id, 
 		self.sidecar.log.Warningf("[storage]the old device's store doesn't read, so this device starts its own: %s", err)
 		return false, nil
 	}
-	return storeTakesDevice(state, sidecarId, keptIds), nil
+	return storeTakesDevice(state, sidecarId, oldIds), nil
 }
 
 // Whether sidecarId can go on in the store whose log stands at state, nil for one that never began: it is in it, or a
-// person's device other than keptIds' is and can let it in. A cloud computer or a server lets nobody in.
-func storeTakesDevice(state *ConfigState, sidecarId Id, keptIds []Id) bool {
+// person's device other than oldIds' is and can let it in. A cloud computer or a server lets nobody in.
+func storeTakesDevice(state *ConfigState, sidecarId Id, oldIds []Id) bool {
 	if state == nil || slices.Contains(state.SidecarIds(), sidecarId) {
 		return true
 	}
-	return slices.ContainsFunc(storageLogoutOthers(state, keptIds), func(other SidecarLogoutOther) bool {
+	return slices.ContainsFunc(storageLogoutOthers(state, oldIds), func(other SidecarLogoutOther) bool {
 		return other.SidecarId != (Id{}) && other.MemberId != (Id{})
 	})
 }
@@ -113,6 +122,10 @@ func (self *SidecarInstance) setStorePlace(networkId Id, sidecarId Id, placeId I
 			return ErrSidecarNoIdentity
 		}
 		document.NetworkRecords[i].StorePlaceId = placeId
+		if left := document.leftStoresIndex(networkId); 0 <= left && document.LeftStores[left].StorePlaceId == placeId {
+			// what a sign-out left is this device's again
+			document.dropLeftStores(networkId)
+		}
 		return nil
 	})
 }

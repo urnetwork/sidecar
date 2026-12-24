@@ -263,11 +263,11 @@ func (self *testLogoutCutBackend) eraseNetworkDirectories(networkId Id, keepStor
 	return nil
 }
 
-func (self *testLogoutCutBackend) eraseNetworkStores(networkId Id) error {
+func (self *testLogoutCutBackend) eraseNetworkStores(networkId Id, inUse []Id) error {
 	if self.at == "at the kept store" {
 		return ErrSidecarStoreFailed
 	}
-	return self.osStoreBackend.eraseNetworkStores(networkId)
+	return self.osStoreBackend.eraseNetworkStores(networkId, inUse)
 }
 
 // The person's yes takes the store with the network, its certificates and the bridge's settings. Cut short between the
