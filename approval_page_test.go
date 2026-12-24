@@ -136,6 +136,9 @@ func testApprovalPageForms(t *testing.T) map[string]*StoredCanonicalAction {
 		}
 		forms[name] = stored
 	}
+	for name, stored := range testGitHostActions(t) {
+		forms[name] = stored
+	}
 	return forms
 }
 

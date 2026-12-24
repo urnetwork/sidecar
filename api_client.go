@@ -72,6 +72,9 @@ const (
 	SidecarApiCodeRestoreRequired = "restore_required"
 	// A 401's code for a session the server ended, which §18.5 maps to session_ended.
 	SidecarApiCodeSessionRevoked = "session_revoked"
+	// A 401's code for a token api itself signed whose network was deleted with its account, which §18.5 maps to
+	// network_deleted. api says it to nobody else.
+	SidecarApiCodeNetworkDeleted = "network_deleted"
 	// POST /sidecar/bind's 403 for a revoked sidecar.
 	SidecarApiCodeSidecarRevoked = "sidecar_revoked"
 	// POST /sidecar/bind's 400 for a bad signature, a malformed body, or a binding that names

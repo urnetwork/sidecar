@@ -115,6 +115,9 @@ func urEvsIndexStatusLines(status *sidecar.EvsIndexStatus) []string {
 		case sidecar.EvsIndexStateNone:
 			lines = append(lines, fmt.Sprintf("%s: on, %s, not built", name, urEvsIndexWindow(root.WindowDays)))
 			continue
+		case sidecar.EvsIndexStateSettingsUnread:
+			lines = append(lines, fmt.Sprintf("%s: off until an admin's settings are reached under other writers' versions; run it again to go on", name))
+			continue
 		case sidecar.EvsIndexStateOff:
 			lines = append(lines, fmt.Sprintf("%s: off, %d file(s), %d B", name, root.FileCount, root.ByteCount))
 			continue

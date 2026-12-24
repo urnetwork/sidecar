@@ -66,6 +66,21 @@ const (
 	ApprovalNoteDoesShareProgram = "does_share_program"
 	ApprovalNoteDoesSchedule     = "does_schedule"
 	ApprovalNoteDoesFinishWork   = "does_finish_work"
+	// A repository on an outside git host: that an agent asks for it, and what a yes opens, by why it is asked for
+	// (GitHostAskReason).
+	ApprovalNoteDoesGitUse     = "does_git_use"
+	ApprovalNoteDoesGitList    = "does_git_list"
+	ApprovalNoteDoesGitCloud   = "does_git_cloud"
+	ApprovalNoteDoesGitSession = "does_git_session"
+	ApprovalNoteDoesGitRun     = "does_git_run"
+	// A push to one: that it only adds, or what it takes away there; that it changes what the host runs; and that the
+	// session asked for it before.
+	ApprovalNoteDoesPush           = "does_push"
+	ApprovalNoteDoesReplaceCommits = "does_replace_commits"
+	ApprovalNoteDoesDeleteRef      = "does_delete_ref"
+	ApprovalNoteDoesMoveTag        = "does_move_tag"
+	ApprovalNoteDoesHostRuns       = "does_host_runs"
+	ApprovalNoteDoesPushAgain      = "does_push_again"
 )
 
 // The English sentences by id.
@@ -106,6 +121,17 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesShareProgram:   "People who have the link see the program as it is now, not what you change later.",
 	ApprovalNoteDoesSchedule:       "The program runs at these times without asking you, within the limits named here, until it changes.",
 	ApprovalNoteDoesFinishWork:     "Approving merges and pushes this work as the plan here says.",
+	ApprovalNoteDoesGitUse:         "An agent asks to use the git repository named here.",
+	ApprovalNoteDoesGitList:        "Your agents can read this repository from now on, until you remove it from your list. Each push still asks you.",
+	ApprovalNoteDoesGitCloud:       "Agents on your cloud computers can read this repository from now on. What they read there can reach the internet.",
+	ApprovalNoteDoesGitSession:     "This repository is on your list, but the session has read text from outside, which can mislead an agent. Approving allows it for this session.",
+	ApprovalNoteDoesGitRun:         "This repository is on your list, but you didn't choose it for this scheduled program. Approving allows it for this run. To allow it for every run, change the program's schedule.",
+	ApprovalNoteDoesPush:           "Approving sends this push to the git host, once.",
+	ApprovalNoteDoesReplaceCommits: "This push replaces commits that the git host has now.",
+	ApprovalNoteDoesDeleteRef:      "This push deletes a branch or a tag on the git host.",
+	ApprovalNoteDoesMoveTag:        "This push moves a tag that the git host has now.",
+	ApprovalNoteDoesHostRuns:       "It changes files that tell the git host what to run.",
+	ApprovalNoteDoesPushAgain:      "This session has asked for this same push before.",
 }
 
 // The note of an id of what approving does.
@@ -201,6 +227,31 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		add(ApprovalNoteDoesSchedule, true)
 	case SidecarActionThreadsFinish:
 		add(ApprovalNoteDoesFinishWork, true)
+	case SidecarActionGitRepositoryUse:
+		use, err := parseGitRepositoryUse(action.GetDeviceAction())
+		if err != nil {
+			add(ApprovalNoteDoesGitUse, true)
+			break
+		}
+		add(map[GitHostAskReason]string{GitHostAskFirst: ApprovalNoteDoesGitList, GitHostAskCloud: ApprovalNoteDoesGitCloud,
+			GitHostAskAgain: ApprovalNoteDoesGitSession, GitHostAskScheduled: ApprovalNoteDoesGitRun}[use.Reason], true)
+	case SidecarActionGitPush:
+		push, err := parseGitPush(action.GetDeviceAction())
+		if err != nil {
+			add(ApprovalNoteDoesPush, true)
+			break
+		}
+		does := map[string]bool{}
+		for _, update := range push.Updates {
+			does[update.change()] = true
+		}
+		// what is taken away there is said first
+		add(ApprovalNoteDoesDeleteRef, does[ApprovalWordRefDeletes])
+		add(ApprovalNoteDoesReplaceCommits, does[ApprovalWordRefReplaces])
+		add(ApprovalNoteDoesMoveTag, does[ApprovalWordRefMoves])
+		add(ApprovalNoteDoesPush, len(ids) == 0)
+		add(ApprovalNoteDoesHostRuns, 0 < len(push.Runs))
+		add(ApprovalNoteDoesPushAgain, 0 < push.Attempt)
 	}
 	notes := make([]*ApprovalNote, 0, len(ids))
 	for _, id := range ids {

@@ -375,13 +375,13 @@ func TestRenderOversizeTakesNoApproval(t *testing.T) {
 	if !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Errorf("decisions %v", item.Decisions)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUnshown) {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUnshown) {
 		t.Errorf("an approval: %v", err)
 	}
 	if world.decisionCount() != 0 {
 		t.Error("an approval was filed")
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Errorf("a denial: %v", err)
 	}
 	// a list past its bound alike
@@ -415,7 +415,7 @@ func TestRenderUnopenedDetailTakesNoApproval(t *testing.T) {
 	if item := world.item(waiting.ApprovalId()); !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || item.Render.Opened {
 		t.Errorf("the item: %v", item.Decisions)
 	}
-	if err := world.approver.Decide(t.Context(), waiting.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalDetailSealed) {
+	if err := world.approver.Decide(t.Context(), waiting.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: waiting.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalDetailSealed) {
 		t.Errorf("an approval: %v", err)
 	}
 
@@ -425,7 +425,7 @@ func TestRenderUnopenedDetailTakesNoApproval(t *testing.T) {
 	if !slices.Contains(item.Decisions, SidecarDecisionApprove) || !item.Render.Opened || !strings.Contains(item.Render.Text(), "sealed_detail.name: builder") {
 		t.Fatalf("the item %v:\n%s", item.Decisions, item.Render.Text())
 	}
-	if err := world.approver.Decide(t.Context(), waiting.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), waiting.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: waiting.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Errorf("an approval: %v", err)
 	}
 	if world.decisionCount() != 1 {
@@ -476,7 +476,7 @@ func TestRenderVersion5TakesApprovalOnceShownWhole(t *testing.T) {
 	if !strings.Contains(item.Render.Text(), `    | {"text":"buy milk"}`) || !strings.Contains(item.Render.Meaning, "it changes the person's own data") {
 		t.Errorf("the text:\n%s", item.Render.Text())
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if world.decisionCount() != 1 {

@@ -55,6 +55,13 @@ func (self *approvalBodyLines) word(id string, name string, word string, text st
 	self.add(id, name, &ApprovalNoteValue{Id: word, Kind: ApprovalValueWord, Text: text})
 }
 
+// Adds a line of a count; none for zero.
+func (self *approvalBodyLines) count(id string, name string, count int) {
+	if 0 < count {
+		self.add(id, name, &ApprovalNoteValue{Id: id, Kind: ApprovalValueCount, Number: int64(count)})
+	}
+}
+
 // Adds a line that support alone reads: an id or a hash.
 func (self *approvalBodyLines) support(name string, text string) {
 	self.add("", name, &ApprovalNoteValue{Kind: ApprovalValueCode, Text: text}).Support = true
