@@ -205,7 +205,8 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 }
 
 // The removal recorded here that still stands, nil for none (the file header's give up row): one no one started goes
-// with the designation it was proposed under, and one started whose store came here goes on as the move it became.
+// with the designation it was proposed under, and one that named this device goes on as an ordinary move once a person
+// names the device again, whether it moves by then or waits to be started once more.
 func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, state *ConfigState) (*SidecarMigration, error) {
 	recorded, err := engine.List()
 	if err != nil {
@@ -223,13 +224,13 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 		}
 		indexer, named := state.StoreIndexer()
 		here := named && indexer.SidecarId == identity.SidecarId
-		if migration.Destination != nil {
-			if here && migration.StoreNamedAt != 0 && indexer.At != migration.StoreNamedAt {
-				if err := engine.giveUpRemoval(migration.MigrationId); err != nil {
-					return nil, err
-				}
-				continue
+		if here && migration.namedAgain(indexer.At) {
+			if err := engine.giveUpRemoval(migration.MigrationId); err != nil {
+				return nil, err
 			}
+			continue
+		}
+		if migration.Destination != nil {
 			standing = migration
 			continue
 		}

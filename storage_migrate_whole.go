@@ -374,11 +374,11 @@ func (self *storageMigrationRun) switchStores(ctx context.Context) error {
 	return self.save()
 }
 
-// The migration as it was before its start, its destination having refused the log.
+// The migration as it was before its start, its destination having refused the log. A removal still knows where it named
+// this device, for that stands in the log: a person who names the device again gives up this removal too.
 func (self *storageMigrationRun) returnToPending(cause error) error {
 	migration := self.migration
 	migration.State, migration.Destination, migration.Error = SidecarMigrationPending, nil, cause.Error()
-	migration.StoreNamedAt = 0
 	migration.NeedsReview, migration.Reviewed, migration.Detected = false, false, false
 	migration.RoomByteCount = -1
 	for _, repo := range migration.Repos {

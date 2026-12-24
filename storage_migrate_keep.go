@@ -113,6 +113,12 @@ func (self *storageMigrationRun) keepRemoval(ctx context.Context) error {
 	return err
 }
 
+// Whether a person named the device this removal keeps the store at again, at that place in the log, since the removal
+// named it itself.
+func (self *SidecarMigration) namedAgain(at uint64) bool {
+	return self.removesStore() && self.StoreNamedAt != 0 && self.StoreNamedAt != at
+}
+
 // The removal given up: the network's store stays the network's at the device it came to.
 func (self *SidecarMigration) becomeMove() {
 	self.Reason = SidecarMigrationStoreMoved

@@ -137,6 +137,37 @@ func TestStoreRemovalNamedAgainGoesOnAsAMove(t *testing.T) {
 	}
 }
 
+// A removal whose start did not take is as it was, but for where it named this device: a person who names the device again
+// gives it up all the same, and what waits then is an ordinary move that lets no device go.
+func TestStoreRemovalReturnedToPendingIsGivenUp(t *testing.T) {
+	nas := testConfigId("nas")
+	migration := newStorageRemovalTest(testConfigId("laptop"), nas)
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore(), Client: storageMergeTestNoClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	migration.State = SidecarMigrationRunning
+	run := &storageMigrationRun{engine: engine, migration: migration}
+	if err := run.returnToPending(errStorageMigrateWholeIncomplete); err != nil {
+		t.Fatal(err)
+	}
+	waits, err := engine.Get(migration.MigrationId)
+	if err != nil || waits.State != SidecarMigrationPending || waits.Destination != nil || !waits.removesStore() {
+		t.Fatalf("a removal whose start did not take is %+v, %v", waits, err)
+	}
+	if waits.namedAgain(7) || !waits.namedAgain(8) {
+		t.Fatalf("a removal that named its device at 7 keeps %d", waits.StoreNamedAt)
+	}
+	if err := engine.giveUpRemoval(migration.MigrationId); err != nil {
+		t.Fatal(err)
+	}
+	moves, err := engine.Get(migration.MigrationId)
+	if err != nil || moves.State != SidecarMigrationPending || moves.removesStore() || moves.Reason != SidecarMigrationStoreMoved ||
+		moves.Destinations[0].Mode != StorageModeNetwork || 0 < len(moves.Leaves) || moves.namedAgain(9) {
+		t.Errorf("given up it waits as %+v, %v", moves, err)
+	}
+}
+
 // A daemon that starts again counts the devices a removal leaves before it can read their names: each keeps the name the
 // review had, a new name replaces it, and a device that joined since is named once its name is read.
 func TestStoreRemovalKeepsTheNamesItsReviewHad(t *testing.T) {
