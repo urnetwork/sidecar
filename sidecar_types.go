@@ -241,7 +241,10 @@ type SidecarAction struct {
 	// An act of the run that may already have been done, and that this one may repeat; set by the run, nil for none. Only a person who
 	// is told of it decides (approval_earlier_act.go).
 	earlier *ApprovalEarlierAct
-	Kind    SidecarActionKind
+	// Only a person decides, though nothing may already have been done (harness_act_mark.go): no standing grant, schedule or automatic
+	// decision counts.
+	asksPerson bool
+	Kind       SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.

@@ -69,7 +69,7 @@ func (self *HarnessRecordForTest) ActMark(run *SessionRun, key string, parentKey
 // The hashes of the acts that a run's record leaves open.
 func OpenActHashesForTest(view *SessionRunView) [][]byte {
 	hashes := [][]byte{}
-	for _, act := range sessionOpenActs(view).all() {
+	for _, act := range sessionTreeOpenActs(view, func(runId Id) (*SessionRunView, error) { return nil, ErrSessionContinueUnheld }).all() {
 		hashes = append(hashes, act.sha256)
 	}
 	return hashes

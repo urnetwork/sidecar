@@ -158,7 +158,7 @@ func (self *memberHarnessConfigHeld) load(ctx context.Context, place *memberHarn
 		if err != nil {
 			return nil, false
 		}
-		read.data, read.object = file.Data, object
+		read.setFile(file.Data, object)
 	default:
 		return nil, false
 	}

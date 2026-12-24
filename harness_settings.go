@@ -45,6 +45,9 @@ type HarnessSettings struct {
 	MemoryRecallCount int
 	// Retained entries in the member's vault. Non-positive disables recording.
 	MemoryRecordCount int
+	// How long a run reads on through versions of the memory that weren't read yet before its own notes wait for the end
+	// of the next prompt. Non-positive lets them wait at once.
+	MemoryReadTime time.Duration
 	// Bytes per preference and reminder. Non-positive admits none.
 	MemoryPreferenceByteCount int
 	// Bytes for all standing preferences. Non-positive omits them.
@@ -290,6 +293,9 @@ type HarnessSettings struct {
 	// How long a command bash stopped, at its limit or at a cancel, has to end with everything it started before the
 	// call fails with none of its output: 30 seconds. Non-positive refuses every call before it runs.
 	BashStopTimeout time.Duration
+	// How long a turn that was stopped may take to write what its outward calls did: 10 seconds. What isn't written by then is asked about
+	// (harness_act_mark.go).
+	ActResultTimeout time.Duration
 
 	// §7.6's delivery: the most message_update events a second the batcher passes for one agent, text, thinking and
 	// tool call deltas folded between them: 30. message_end carries the whole message, so a folded update loses
@@ -444,6 +450,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RepositoryGuidanceByteCount: 8192,
 		MemoryRecallCount:           3,
 		MemoryRecordCount:           128,
+		MemoryReadTime:              5 * time.Second,
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,
@@ -549,6 +556,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		BashMaxTimeout:      24 * time.Hour,
 		BashStreamByteCount: 256 * 1024,
 		BashStopTimeout:     30 * time.Second,
+		ActResultTimeout:    10 * time.Second,
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,

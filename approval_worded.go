@@ -1,0 +1,165 @@
+//go:build !ios_extension
+
+// Whether an app says all of a request in its own words (owner decision 1161), so that it draws no English block beside
+// them. An app asks its own build: a newer `ur` may send an id, a named choice or a kind of value this build has no words
+// for, and an older one no page at all. Every doubt answers no, which shows the person the block too: a page never asks
+// for an approval of less than the request holds. The lists below name every id of this build, which a test holds, and
+// localizations has the words of each.
+//
+// Values nothing changes. Safe for concurrent use. On every leg but the ios_extension legs, as the render is.
+
+package sidecar
+
+import (
+	"slices"
+)
+
+// Whether the render's page can say all its text does: every field of its kind has a form, the render holds their lines,
+// and the text holds neither a disclosure's line nor the card of the device's own check, whose sentences have no ids.
+func (self *ApprovalRender) finished() bool {
+	return slices.Contains(approvalLineKinds, self.Kind) && len(self.Lines) != 0 &&
+		(self.Compute == nil || self.Compute.Auto == nil && self.Compute.DisclosureId == "")
+}
+
+// Whether this build has words for all the page says: a finished kind, each note, each line, each named choice. cards
+// are a calendar write's, without which its page holds no event. A line for support may have no id, since its field's
+// name stands there in every language.
+func (self *ApprovalPage) Worded(cards *CalendarActionCards) bool {
+	if self == nil || !self.Finished || self.Cards && !cards.worded() ||
+		!approvalNotesWorded(slices.Concat(self.Reasons, self.Warnings, self.Meanings), nil) {
+		return false
+	}
+	for _, line := range self.Lines {
+		if line == nil || len(line.Values) == 0 || !approvalWordedLines[line.Id] && (line.Id != "" || !line.Support || line.Name == "") ||
+			!approvalValuesWorded(line.Values) {
+			return false
+		}
+	}
+	return true
+}
+
+// The same for a calendar write's cards, beside its page: no sentence without a note, as a core from before the notes
+// sends one.
+func (self *CalendarActionCards) worded() bool {
+	if self == nil || len(self.Events) == 0 || self.AudienceWord != "" && !approvalWordedChoices[self.AudienceWord] ||
+		(self.Changed != "") != (self.Reason != nil) || !approvalNotesWorded(self.Warnings, self.Flags) {
+		return false
+	}
+	if self.Reason != nil && !approvalNotesWorded([]*ApprovalNote{self.Reason}, nil) {
+		return false
+	}
+	return !slices.ContainsFunc(self.Events, func(card *CalendarActionCard) bool {
+		return card == nil || !approvalNotesWorded(card.Warnings, card.Flags)
+	})
+}
+
+// Whether each note has words, with its field and its values, and each of the sentences is one of the notes.
+func approvalNotesWorded(notes []*ApprovalNote, sentences []string) bool {
+	said := []string{}
+	for _, note := range notes {
+		if note == nil || !approvalWordedNotes[note.Id] || note.Field != "" && !approvalWordedLines[note.Field] || !approvalValuesWorded(note.Values) {
+			return false
+		}
+		said = append(said, note.Text)
+	}
+	return !slices.ContainsFunc(sentences, func(sentence string) bool { return !slices.Contains(said, sentence) })
+}
+
+// Whether an app knows how to draw each value.
+func approvalValuesWorded(values []*ApprovalNoteValue) bool {
+	return !slices.ContainsFunc(values, func(value *ApprovalNoteValue) bool {
+		return value == nil || !approvalWordedValues[value.Kind] || value.Kind == ApprovalValueWord && !approvalWordedChoices[value.Id]
+	})
+}
+
+// The notes an app of this build has words for.
+var approvalWordedNotes = map[string]bool{
+	ApprovalNoteCalendarHost: true, ApprovalNoteEventHidden: true, ApprovalNoteEventHiddenBefore: true,
+	ApprovalNoteEventAddress: true, ApprovalNoteEventAddressBefore: true, ApprovalNoteEventLink: true,
+	ApprovalNoteEventLinkHost: true, ApprovalNoteEventLinkUnknown: true, ApprovalNoteEventSourceUnread: true,
+	ApprovalNoteEventSourceTitle: true, ApprovalNoteEventSourceLocation: true, ApprovalNoteRequestHidden: true,
+	ApprovalNoteRequestHighRisk: true, ApprovalNoteRequestReadOutside: true, ApprovalNoteHostInternational: true,
+	ApprovalNoteHolderReads: true, ApprovalNoteHolderReadsMail: true, ApprovalNoteCathedralCommands: true,
+	ApprovalNoteCathedralReadsMail: true, ApprovalNoteIndexerReadsMail: true, ApprovalNoteRunsUnwatched: true,
+	ApprovalNoteSupportReaders: true, ApprovalNoteSupportReadersPerson: true, ApprovalNoteSupportReadersTriage: true,
+	ApprovalNoteImportOffline: true, ApprovalNoteImportOnline: true, ApprovalNoteImportReadsAll: true,
+	ApprovalNoteImportReadsRepos: true, ApprovalNoteRequestLong: true, ApprovalNoteRequestNewer: true,
+	ApprovalNoteRequestSealed: true, ApprovalNoteRequestUnread: true, ApprovalNoteRequestMismatch: true,
+	ApprovalNoteRequestName: true, ApprovalNoteDisclosureMissing: true, ApprovalNoteLinkHost: true,
+	ApprovalNoteLinkUnknown: true, ApprovalNoteSupportFiles: true, ApprovalNoteCalendarLinkUnread: true,
+	ApprovalNoteCalendarLinkGone: true, ApprovalNoteCalendarLinkChanged: true, ApprovalNoteDoesAdmitDevice: true,
+	ApprovalNoteDoesScheduled: true, ApprovalNoteDoesSendMail: true, ApprovalNoteDoesCreateAddress: true,
+	ApprovalNoteDoesUnsubscribe: true, ApprovalNoteDoesMailUnverified: true, ApprovalNoteDoesOpenAddress: true,
+	ApprovalNoteDoesSendEnclave: true, ApprovalNoteDoesSendMember: true, ApprovalNoteDoesSendDevice: true,
+	ApprovalNoteDoesAttachedTask: true, ApprovalNoteDoesCallService: true, ApprovalNoteDoesSendReviewed: true,
+	ApprovalNoteDoesSetRecord: true, ApprovalNoteDoesDeleteRecord: true, ApprovalNoteDoesRaiseBudget: true,
+	ApprovalNoteDoesWriteEvents: true, ApprovalNoteDoesInternetOpen: true, ApprovalNoteDoesInternetExits: true,
+	ApprovalNoteDoesInternetKept: true, ApprovalNoteDoesInternetNone: true, ApprovalNoteDoesInternetChange: true,
+	ApprovalNoteDoesInternetAfter: true, ApprovalNoteDoesShareOut: true, ApprovalNoteDoesShareIn: true,
+	ApprovalNoteDoesManageAgents: true, ApprovalNoteDoesCreateEnclave: true, ApprovalNoteDoesOwnCloud: true,
+	ApprovalNoteDoesPriceUnknown: true, ApprovalNoteDoesImport: true, ApprovalNoteDoesStraight: true,
+	ApprovalNoteDoesDeleteEnclave: true, ApprovalNoteDoesSupport: true, ApprovalNoteDoesShareProgram: true,
+	ApprovalNoteDoesSchedule: true, ApprovalNoteDoesFinishWork: true, ApprovalNoteDoesGitUse: true,
+	ApprovalNoteDoesGitList: true, ApprovalNoteDoesGitCloud: true, ApprovalNoteDoesGitSession: true,
+	ApprovalNoteDoesGitRun: true, ApprovalNoteDoesPush: true, ApprovalNoteDoesReplaceCommits: true,
+	ApprovalNoteDoesDeleteRef: true, ApprovalNoteDoesMoveTag: true, ApprovalNoteDoesHostRuns: true,
+	ApprovalNoteDoesPushAgain: true, ApprovalNoteActUnconfirmed: true, ApprovalNoteActUnconfirmedSimilar: true,
+	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,
+	ApprovalNoteActDoneSimilar: true, ApprovalNoteActOffline: true,
+}
+
+// The labels, a note's field among them.
+var approvalWordedLines = map[string]bool{
+	ApprovalFieldHost: true, ApprovalFieldEventId: true, ApprovalFieldOccurrence: true, ApprovalFieldRevision: true,
+	ApprovalFieldTitle: true, ApprovalFieldStart: true, ApprovalFieldEnd: true, ApprovalFieldZone: true,
+	ApprovalFieldRecurrence: true, ApprovalFieldLocation: true, ApprovalFieldReminders: true,
+	ApprovalFieldAttendees: true, ApprovalFieldDescription: true, ApprovalFieldMails: true, ApprovalFieldSource: true,
+	ApprovalFieldAddress: true, ApprovalFieldUrl: true, ApprovalLineAgentReason: true, ApprovalLinePreview: true,
+	ApprovalLineAnswerBy: true, ApprovalLineRunId: true, ApprovalLineAgentId: true, ApprovalLineTo: true,
+	ApprovalLineFrom: true, ApprovalLineGroup: true, ApprovalLineMailDomain: true, ApprovalLineUntil: true,
+	ApprovalLineContentHash: true, ApprovalLineRepositoryId: true, ApprovalLinePath: true, ApprovalLineVersion: true,
+	ApprovalLineWhy: true, ApprovalLineContent: true, ApprovalLineInput: true, ApprovalLineTool: true,
+	ApprovalLineMember: true, ApprovalLineDevice: true, ApprovalLineMode: true, ApprovalLineWhenBusy: true,
+	ApprovalLineFolder: true, ApprovalLineFile: true, ApprovalLineFileText: true, ApprovalLineTainted: true,
+	ApprovalLineModel: true, ApprovalLineEffort: true, ApprovalLineTools: true, ApprovalLineHarness: true,
+	ApprovalLineAgent: true, ApprovalLineSession: true, ApprovalLineProject: true, ApprovalLinePermissions: true,
+	ApprovalLineReadOnly: true, ApprovalLineBudget: true, ApprovalLineBudgetNow: true, ApprovalLineBudgetPeriod: true,
+	ApprovalLineEnclave: true, ApprovalLineSize: true, ApprovalLineProvider: true, ApprovalLineProtection: true,
+	ApprovalLineRegion: true, ApprovalLinePricePerHour: true, ApprovalLineMonthKept: true,
+	ApprovalLineAmountKept: true, ApprovalLineInternet: true, ApprovalLineTakes: true, ApprovalLineTakesSteps: true,
+	ApprovalLineTakesFlagged: true, ApprovalLineTakesOutside: true, ApprovalLineTakesMails: true,
+	ApprovalLineTakesEvents: true, ApprovalLineTakesPages: true, ApprovalLineTakesResults: true,
+	ApprovalLineConnection: true, ApprovalLineService: true, ApprovalLineAccount: true, ApprovalLineMethod: true,
+	ApprovalLineQuery: true, ApprovalLineEffect: true, ApprovalLineResult: true, ApprovalLineReviewer: true,
+	ApprovalLineSeverity: true, ApprovalLineCriterion: true, ApprovalLineCriterionMet: true,
+	ApprovalLineFinding: true, ApprovalLineEvidence: true, ApprovalLineReviewCost: true, ApprovalLineDetails: true,
+	ApprovalLineGatewayAccess: true, ApprovalLineKeepsVersions: true, ApprovalLineRestoredRun: true,
+	ApprovalLineRestored: true, ApprovalLineRecordName: true, ApprovalLineRecordType: true,
+	ApprovalLineRecordValue: true, ApprovalLineRecordKept: true, ApprovalLineRepository: true,
+	ApprovalLineAlsoRead: true, ApprovalLineBranch: true, ApprovalLineTag: true, ApprovalLinePlainLetters: true,
+	ApprovalLineRefChange: true, ApprovalLineReplacedCommits: true, ApprovalLineReplacedCommitsAtLeast: true,
+	ApprovalLineNewCommits: true, ApprovalLineCommits: true, ApprovalLineOlderCommits: true,
+	ApprovalLineHostRuns: true, ApprovalLineHostRunsMore: true,
+}
+
+// The named choices.
+var approvalWordedChoices = map[string]bool{
+	ApprovalWordYes: true, ApprovalWordNo: true, ApprovalWordNoEnd: true, ApprovalWordReadOutside: true,
+	ApprovalWordWebTool: true, ApprovalWordUnwatched: true, ApprovalWordSettingsChanged: true,
+	ApprovalWordSameProgram: true, ApprovalWordRecordUnread: true, ApprovalWordProgramNew: true,
+	ApprovalWordFromContainer: true, ApprovalWordFromEnclave: true, ApprovalWordReadsUnseen: true,
+	ApprovalWordScheduled: true, ApprovalWordNewTask: true, ApprovalWordIntoRunning: true,
+	ApprovalWordAfterwards: true, ApprovalWordItDecides: true, ApprovalWordWaits: true, ApprovalWordNewSession: true,
+	ApprovalWordSessionFolder: true, ApprovalWordInternetExits: true, ApprovalWordInternetChosen: true,
+	ApprovalWordInternetNone: true, ApprovalWordInternetStraight: true, ApprovalWordPerDay: true,
+	ApprovalWordPerMonth: true, ApprovalWordPerRun: true, ApprovalWordGoesOn: true, ApprovalWordCrosses: true,
+	ApprovalWordOwnData: true, ApprovalWordReaches: true, ApprovalWordMajor: true, ApprovalWordBlocker: true,
+	ApprovalWordCalendarViewers: true, ApprovalWordNobody: true, ApprovalWordNotRead: true, ApprovalWordRefNew: true,
+	ApprovalWordRefAdds: true, ApprovalWordRefReplaces: true, ApprovalWordRefMoves: true, ApprovalWordRefDeletes: true,
+}
+
+// The kinds of value.
+var approvalWordedValues = map[string]bool{
+	ApprovalValueContent: true, ApprovalValueCount: true, ApprovalValueTime: true, ApprovalValueAmount: true,
+	ApprovalValueDevice: true, ApprovalValueMember: true, ApprovalValueWord: true, ApprovalValueCode: true,
+}

@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -558,6 +559,12 @@ func (self *StoredApprovalRequest) Uses() (uint32, bool) {
 // request_sha256 over the stored bytes.
 func (self *StoredApprovalRequest) Sha256() [sha256.Size]byte {
 	return ApprovalRequestSha256(self.Bytes)
+}
+
+// Sha256 in hex, as a host names the request it showed a person (SidecarRequestDecision.RequestSha256).
+func (self *StoredApprovalRequest) Sha256Hex() string {
+	requestSha256 := self.Sha256()
+	return hex.EncodeToString(requestSha256[:])
 }
 
 // The request's approval_id.

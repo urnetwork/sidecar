@@ -10,6 +10,9 @@
 //	may be done     as every open act: the person decides
 //	nothing         standing grants, schedules and automatic decisions count again
 //
+// The children that the device had in the session may have acted meanwhile too. Their runs are read the same way, each from the point where
+// this session left the old one, once that one is over: a run ends after its children.
+//
 // A request that waits for the person meanwhile is judged again at once.
 
 package sidecar
@@ -17,6 +20,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -128,7 +132,7 @@ func (self *harnessAgent) oldRunOf(away *harnessOpenAct) *harnessOldRun {
 			old.taken[own.id] = true
 		}
 	}
-	old.open.ended = func(act *harnessOpenAct, message *HarnessPiMessage) {
+	old.open.heard = func(act *harnessOpenAct, message *HarnessPiMessage) {
 		ended := *act
 		ended.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE
 		if message.IsError() {
@@ -159,6 +163,46 @@ func (self *harnessOldRun) left(deviceId Id, open *harnessOpenActs) []*harnessOp
 		}
 	}
 	return acts
+}
+
+// The children that a run's device had, as the run's record names them.
+func harnessChildrenOf(ctx context.Context, reader harnessRunFollower, runId Id) ([]Id, error) {
+	runIds := []Id{}
+	_, err := reader.readAfter(ctx, runId, 0, func(node *HarnessJournalNode) {
+		if node.Entry == nil || !harnessIsActEntry(node.Entry) {
+			return
+		}
+		mark := &harnessActMark{}
+		if json.Unmarshal(node.Entry.Field("data"), mark) == nil && mark.Run == runId && mark.State == harnessActChild && !slices.Contains(runIds, mark.Act) {
+			runIds = append(runIds, mark.Act)
+		}
+	})
+	return runIds, err
+}
+
+// What the children of an old run that is over leave to this session. An act that ended after this session went on gets a mark of its own.
+// One that is open is known by its child, which this session's record names.
+func (self *harnessAgent) childrenLeft(ctx context.Context, reader harnessRunFollower, away *harnessOpenAct, childRunIds []Id) ([]*harnessOpenAct, error) {
+	acts := []*harnessOpenAct{}
+	for _, childRunId := range childRunIds {
+		child := self.oldRunOf(&harnessOpenAct{runId: childRunId, after: away.after})
+		if _, err := child.readOn(ctx, reader); err != nil {
+			return nil, err
+		}
+		isNamed := false
+		for _, act := range child.left(away.deviceId, &self.run.openActs) {
+			if !slices.ContainsFunc(child.done, func(done *harnessOpenAct) bool { return done.id == act.id }) {
+				act.childRunId = childRunId
+				if !isNamed {
+					isNamed = true
+					acts = append(acts, &harnessOpenAct{id: childRunId, isChild: true, runId: away.runId, deviceId: away.deviceId, began: act.began,
+						evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT})
+				}
+			}
+			acts = append(acts, act)
+		}
+	}
+	return acts, nil
 }
 
 // Follows the runs whose devices were away when this session went on here, until nothing about them is unknown or the agent closes.
@@ -215,13 +259,22 @@ func (self *harnessAgent) lookAtAway(ctx context.Context, reader harnessRunFollo
 	if err != nil || !isOver {
 		return err
 	}
-	acts := old.left(away.deviceId, &self.run.openActs)
+	childRunIds, err := harnessChildrenOf(ctx, reader, away.runId)
+	if err != nil {
+		return err
+	}
+	acts, err := self.childrenLeft(ctx, reader, away, childRunIds)
+	if err != nil {
+		return err
+	}
+	// a child is among them where it left something
+	acts = append(acts, slices.DeleteFunc(old.left(away.deviceId, &self.run.openActs), func(act *harnessOpenAct) bool { return act.isChild })...)
 	if err := self.carryActs(ctx, acts); err != nil {
 		return err
 	}
 	ended := []Id{}
 	for _, act := range self.run.openActs.all() {
-		if act.runId == away.runId && !act.isAway() && !slices.ContainsFunc(acts, func(left *harnessOpenAct) bool { return left.id == act.id }) {
+		if (act.runId == away.runId || slices.Contains(childRunIds, act.runId)) && !act.isAway() && !slices.ContainsFunc(acts, func(left *harnessOpenAct) bool { return left.id == act.id }) {
 			ended = append(ended, act.id)
 		}
 	}
@@ -229,15 +282,29 @@ func (self *harnessAgent) lookAtAway(ctx context.Context, reader harnessRunFollo
 	return self.settleActs(ctx, append(ended, away.id)...)
 }
 
-// Settles the acts, and lets every request that waits be judged again.
+// Settles the acts in whichever runs of the session tree have them, and lets every request of it that waits be judged again.
 func (self *harnessAgent) settleActs(ctx context.Context, ids ...Id) error {
-	step := &harnessActStep{run: self.run, agent: self}
-	defer self.run.openActs.judged()
-	for _, id := range ids {
-		if _, err := step.write(ctx, &harnessActMark{Act: id, State: harnessActSettled}); err != nil {
-			return err
+	agents := self.sessionAgents()
+	defer func() {
+		for _, agent := range agents {
+			agent.run.openActs.judged()
 		}
-		self.run.openActs.settle(id)
+	}()
+	for _, id := range ids {
+		for _, agent := range agents {
+			if !agent.run.openActs.has(id) {
+				continue
+			}
+			step := &harnessActStep{run: agent.run, agent: agent}
+			if _, err := step.write(ctx, &harnessActMark{Act: id, State: harnessActSettled}); err != nil {
+				return err
+			}
+			for _, recordId := range agent.run.openActs.settle(id) {
+				if recordId != id {
+					step.close(ctx, &harnessActMark{Act: recordId, State: harnessActSettled})
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -246,8 +313,7 @@ func (self *harnessAgent) settleActs(ctx context.Context, ids ...Id) error {
 // one. The approvals that the call had asked for are closed with it.
 func (self *harnessActStep) alreadyDone(ctx context.Context, approvalIds []Id) error {
 	done := self.open
-	self.close(ctx, &harnessActMark{Act: done.id, State: harnessActSettled})
-	self.run.openActs.settle(done.id)
+	self.settleOpen(ctx, done.id)
 	if self.run.emit != nil {
 		for _, approvalId := range approvalIds {
 			self.run.emit(self.run.agentId, NewHarnessApprovalResolvedEvent(&HarnessApprovalResolved{ApprovalId: approvalId,

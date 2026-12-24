@@ -509,6 +509,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 					}
 					return nil, ctx.Err()
 				}
+				if err != nil {
+					self.persistActs(ctx, []*harnessCallResult{result})
+				}
 			}
 			if err != nil {
 				return nil, err
@@ -571,10 +574,15 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	for i, result := range results {
 		if result == nil {
 			message.earlyReads = nil
-			return nil, self.pause(ctx, message, toolCalls[i:], done, turnCount, nil, results[i:])
+			err := self.pause(ctx, message, toolCalls[i:], done, turnCount, nil, results[i:])
+			if err != errHarnessBackgrounded {
+				self.persistActs(ctx, results[i:])
+			}
+			return nil, err
 		}
 		resultMessage, err := self.persistResult(ctx, result, meterFor(i))
 		if err != nil {
+			self.persistActs(ctx, results[i:])
 			return nil, err
 		}
 		done = append(done, resultMessage)
@@ -594,6 +602,24 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 		self.emitCalendarProposals(result.calendarProposals, seq)
 	}
 	return shown, nil
+}
+
+// The turn has ended before these results were written. Those of calls that did something outward are written all the same, so that the
+// model knows of it when the session goes on. One that can't be written stays open (harness_act_mark.go).
+func (self *harnessAgent) persistActs(ctx context.Context, results []*harnessCallResult) {
+	if ctx.Err() == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.harness.settings.ActResultTimeout)
+	defer cancel()
+	for _, result := range results {
+		if result == nil || result.isReceipt || !self.run.openActs.isUnrecorded(result.toolCall.Id) {
+			continue
+		}
+		if _, err := self.persistResult(ctx, result, nil); err != nil {
+			self.harness.log.Warningf("[harness]what a stopped turn did could not be written: %v", err)
+		}
+	}
 }
 
 // Writes the ordinary result entry before work state or result messages become visible.

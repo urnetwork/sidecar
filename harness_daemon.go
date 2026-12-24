@@ -58,6 +58,7 @@ const (
 	HarnessDaemonMethodClose           = "harness.close"
 	HarnessDaemonMethodDeadline        = "harness.deadline"
 	HarnessDaemonMethodModelSwitch     = "harness.model_switch"
+	HarnessDaemonMethodStopAskingAway  = "harness.stop_asking_away"
 )
 
 // harness.prompt's modes.
@@ -103,6 +104,9 @@ type HarnessAgentParams struct {
 	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
 	// another is refused, its budget raised only by kind 21.
 	RunBudgetUsd string `json:"run_budget_usd,omitempty"`
+	// The outside git repositories the person chooses for a new session, by name (harness_git_host.go). From the person
+	// alone, as the mentor is.
+	GitRepositories []string `json:"git_repositories,omitempty"`
 }
 
 // harness.agent's reply.
@@ -207,6 +211,12 @@ type HarnessRespondQuestionParams struct {
 
 // harness.close's params.
 type HarnessCloseParams struct {
+	Network string `json:"network,omitempty"`
+	Agent   string `json:"agent"`
+}
+
+// harness.stop_asking_away's params.
+type HarnessStopAskingAwayParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
 }
@@ -456,6 +466,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err := harnessDaemonParams(call, params); err != nil {
 					return nil, err
 				}
+				if params.Below != 0 {
+					if params.Edit != nil {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessMemoryBelow(ctx, params.Below)
+				}
 				if params.Edit == nil {
 					return call.Sidecar.HarnessMemory(ctx)
 				}
@@ -537,7 +553,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" || 0 < len(params.GitRepositories) {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
@@ -576,7 +592,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					}
 				}
 				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
+					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback,
+					GitHostRepositories: params.GitRepositories})
 				if err != nil {
 					return nil, err
 				}
@@ -915,6 +932,30 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					agent.Close()
 				}
 				return nil, nil
+			},
+		},
+		{
+			// the person's "stop asking in this session" (harness_act_mark.go)
+			Name:    HarnessDaemonMethodStopAskingAway,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessStopAskingAwayParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
+					return nil, err
+				}
+				return nil, harness.StopAskingAwayActs(ctx, agent.Id())
 			},
 		},
 	}

@@ -7654,3 +7654,11 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes, with the person's passkey, once for each save, under owner decision 1183's rule. A save that changes nothing takes none.
     - Not in the code yet (2026-12-24).
+
+1186. **Does ur.io also ask before it accepts what a provider sees, for the person's later runs?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. Accepting a provider's disclosure on ur.io takes the person's passkey, once for each acceptance. The disclosure says what that provider sees, and later runs go to it without asking.
+    - Withdrawing it takes none.
+    - One press that accepts and saves takes one passkey, whose sentence names both.
+    - “Always use this other provider” in a run counts as saving the models (owner decision 1185). Going on with a paused check of a template counts as saving a program (owner decision 1183).
+    - Not in the code yet (2026-12-24).

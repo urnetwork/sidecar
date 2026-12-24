@@ -247,6 +247,45 @@ func TestSessionOldRunDidTheActThatWaits(t *testing.T) {
 	world.wantRequests(1)
 }
 
+// The old run had a child that this session knew nothing open of. It acted while its device was away, and its acts are known once the old run
+// is over: one with a result isn't done again, and one without is the person's to decide, also after a restart.
+func TestSessionOldRunsChildActedMeanwhile(t *testing.T) {
+	const hasNoResult = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	for _, c := range []struct {
+		name                 string
+		hasResult, isRestart bool
+	}{{name: "with a result", hasResult: true}, {name: "without one"}, {name: "without one, and a restart", isRestart: true}} {
+		func() {
+			t.Log(c.name)
+			world := newTestOldRunWorld(t)
+			child := *world
+			child.oldId = NewId()
+			world.mark(&harnessActMark{Act: child.oldId, State: harnessActChild})
+			world.takeOver()
+			sha256 := world.approval.mailAction(testActTo).PayloadSha256()
+			child.began(sha256[:], "child-1")
+			if c.hasResult {
+				child.result("child-1", false)
+			}
+			world.end()
+			world.follow()
+			evsTestAwait(t, "the old run's end", func() bool { return len(world.keeper.Run().openActs.awayActs()) == 0 })
+			if c.isRestart {
+				world.restart()
+			}
+			world.ask(testActTo)
+			world.wantSent(0, "the child has done it, or may have")
+			if c.hasResult {
+				world.awaitHeard(ErrSessionActDone.Error())
+				world.wantRequests(0)
+				return
+			}
+			world.wantRequests(1)
+			world.wantNames(hasNoResult, true)
+		}()
+	}
+}
+
 // The app was closed as the old run's end arrived. It reads the run from where it had left it, and the act is refused without a request.
 func TestSessionOldRunEndsBeforeARestart(t *testing.T) {
 	world := newTestOldRunWorld(t)

@@ -282,8 +282,8 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 	defer old.release()
 	old.cancel()
 	<-old.done
-	if free, isAway, err := second.available(ctx, runId, old.claim.Holder); err != nil || free || isAway {
-		t.Fatal("did not observe first claim")
+	if free, isAway, err := second.available(ctx, runId, old.claim.Holder); err != nil || free || !isAway {
+		t.Fatalf("a session that another device holds: %t, %t, %v", free, isAway, err)
 	}
 	clock := second.clock.(*harnessTestClock)
 	clock.Advance(89 * time.Second)
