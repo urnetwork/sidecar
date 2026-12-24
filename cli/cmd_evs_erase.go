@@ -341,7 +341,7 @@ func runUrEvsErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	erased := &urEvsErasure{}
 	erase := &urEvsEraseParams{RepoId: params.RepoId, PreviewId: preview.PreviewId, ConfirmPath: typed, ConfirmWord: word}
-	if err := cli.callDaemon(ctx, urMethodEvsErase, erase, true, erased); err != nil {
+	if err := cli.awaitDaemon(ctx, urMethodEvsErase, erase, true, erased); err != nil {
 		return err
 	}
 	cli.printf("%s is erased, erasure %s: %s\n", preview.Path, erased.ErasureId, urEvsErasureState(erased))
