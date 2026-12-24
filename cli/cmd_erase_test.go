@@ -165,7 +165,7 @@ func TestEraseEndsTheDaemonsNetwork(t *testing.T) {
 	unmarked()
 	call := func(method string, networkId sidecar.Id, params any) error {
 		t.Helper()
-		methods := urEraseMethods(network)
+		methods := append(urEraseMethods(network), urStorageKeptMethods(network)...)
 		index := slices.IndexFunc(methods, func(candidate *sidecar.DaemonMethod) bool { return candidate.Name == method })
 		encoded, err := json.Marshal(params)
 		if index < 0 || err != nil {
@@ -202,11 +202,20 @@ func TestEraseEndsTheDaemonsNetwork(t *testing.T) {
 	if err := call(urMethodEraseUnenrolled, sidecar.Id{}, &urEraseUnenrolledParams{DeletedNetworkId: sidecar.NewId()}); !errors.Is(err, sidecar.ErrSidecarActMode) {
 		t.Fatalf("a call from under an agent: %v", err)
 	}
+	keptDelete := func() error {
+		return call(urMethodStorageKeptDelete, sidecar.Id{}, &urStorageKeptDeleteParams{NetworkId: sidecar.NewId()})
+	}
+	if err := keptDelete(); !errors.Is(err, sidecar.ErrSidecarActMode) {
+		t.Fatalf("an agent deletes kept storage: %v", err)
+	}
 	if err := runs.SetProcess(world.ctx, run.RunId, sidecar.ProcessIdentity{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := call(urMethodEraseUnenrolled, sidecar.Id{}, &urEraseUnenrolledParams{DeletedNetworkId: sidecar.NewId()}); err != nil {
 		t.Fatalf("a network with nothing here: %v", err)
+	}
+	if err := keptDelete(); !errors.Is(err, sidecar.ErrSidecarNoKeptStorage) {
+		t.Fatalf("a person deletes storage that isn't kept here: %v", err)
 	}
 	unmarked()
 	if err := running.EraseDeletedNetwork(world.ctx, networkId, sidecar.SidecarActMcp, false); !errors.Is(err, sidecar.ErrSidecarActMode) {
