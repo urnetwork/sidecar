@@ -21,6 +21,8 @@ type testIsland struct {
 	ctx       context.Context
 	net       *sidecartest.Net
 	networkId sidecar.Id
+	// its storage's
+	directory string
 	instance  *sidecartest.TestInstance
 	running   *sidecar.Sidecar
 	replica   *sidecar.MemberReplica
@@ -28,8 +30,7 @@ type testIsland struct {
 
 func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, networkId sidecar.Id, name string) *testIsland {
 	t.Helper()
-	island := &testIsland{t: t, ctx: ctx, net: net, networkId: networkId}
-	directory := t.TempDir()
+	island := &testIsland{t: t, ctx: ctx, net: net, networkId: networkId, directory: t.TempDir()}
 	// a device that starts a network keeps its state on a disk
 	state, err := sidecar.NewSidecarOsBackend(t.TempDir())
 	if err != nil {
@@ -40,7 +41,7 @@ func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, netw
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
 			sidecar.ApplyAppHostStorageSettings(settings.Storage)
-			disk, err := sidecar.NewStorageOsFs(directory)
+			disk, err := sidecar.NewStorageOsFs(island.directory)
 			if err != nil {
 				t.Error(err)
 			}
