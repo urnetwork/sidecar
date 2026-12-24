@@ -322,6 +322,8 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			Email    *string `json:"email"`
 			Role     string  `json:"role"`
 			Pending  bool    `json:"pending"`
+			// pending for want of a paid seat, so that no admin can let them in
+			WaitingForSeat bool `json:"waiting_for_seat"`
 		} `json:"members"`
 		More bool `json:"more"`
 	}{}
@@ -334,7 +336,10 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			email = *member.Email
 		}
 		line := fmt.Sprintf("%s %s %s", member.MemberId, member.Role, email)
-		if member.Pending {
+		switch {
+		case member.WaitingForSeat:
+			line += " (waits for a seat)"
+		case member.Pending:
 			line += " (pending)"
 		}
 		cli.printf("%s\n", strings.TrimSpace(line))
