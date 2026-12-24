@@ -639,12 +639,22 @@ func TestDropWaitsForARefTheDeviceKnowsAndEvsDoesNotList(t *testing.T) {
 			delete(world.others, branch.refId)
 		}
 	}
+	says := func(what string, unlisted bool) {
+		t.Helper()
+		coverage, _ := device.covers(t, world)
+		line := strings.Join(coverage.dropLines(), "\n")
+		if slices.Contains(coverage.UnlistedRefIds, branch.refId) != unlisted || strings.Contains(line, "for good unless evs lists ref "+branch.refId.String()) != unlisted {
+			t.Errorf("%s: %v, %q", what, coverage.UnlistedRefIds, line)
+		}
+	}
 	list(false)
 	device.sync(t, "a pinned branch evs does not list", 0)
 	device.holds(t, "a pinned branch evs does not list", 4)
+	says("a pinned branch evs does not list", true)
 	list(true)
 	device.sync(t, "the branch listed", 1)
 	device.keeps(t, "the branch listed", named)
+	says("the branch listed", false)
 }
 
 // Every state and phase evs may report of a drop but done takes nothing: until then its job may still refuse or cancel

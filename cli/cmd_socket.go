@@ -164,7 +164,7 @@ func runUrSocketListen(ctx context.Context, cli *urCli, address string, target s
 	}
 	reply := &sidecar.DaemonSocketListenReply{}
 	params := &sidecar.DaemonSocketListenParams{Network: network, Address: address, Target: target, ExpiresMs: expires.Milliseconds()}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketListen, params, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketListen, params, true, reply); err != nil {
 		return err
 	}
 	if reply.ApprovalId != nil {
@@ -189,7 +189,7 @@ func runUrSocketDialForward(ctx context.Context, cli *urCli, address string, loc
 	}
 	status := &sidecar.DaemonSocketStatus{}
 	params := &sidecar.DaemonSocketDialParams{Network: network, Address: address, Listen: local}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketDial, params, false, status); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketDial, params, true, status); err != nil {
 		return err
 	}
 	cli.printf("%s\n", formatUrSocketStatus(status))

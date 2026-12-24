@@ -496,7 +496,7 @@ func (self *GatewayServer) DaemonMethods() []*DaemonMethod {
 				if err := decodeGatewayParams(call, params); err != nil {
 					return nil, fmt.Errorf("%w: gateway.token's params do not read", ErrGatewayGrantInvalid)
 				}
-				return self.mintToken(ctx, call.Hello, params, call.underHarness(ctx))
+				return self.mintToken(ctx, call.Hello, params, call.UnderHarness(ctx))
 			},
 		},
 		{

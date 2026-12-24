@@ -52,3 +52,8 @@ func (self *ConfigState) CathedralLaunchRule(device Id, shape string, start bool
 	}
 	return id, nil
 }
+
+// Whether the network is a Team, whose limits are the Team's (DESIGN-COMPUTE §11.13).
+func (self *ConfigState) TeamNetwork() bool {
+	return self != nil && self.teamNetwork()
+}

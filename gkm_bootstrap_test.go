@@ -9,6 +9,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/hpke"
 	"errors"
 	"net/http"
@@ -178,6 +179,42 @@ func TestAClientWithRecordsOfItsOwnOpensTheKeyItsDeviceMade(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		case c.opens && (err != nil || !bytes.Equal(key.TestCommitmentOfKey(), formed.TestCommitmentOfKey())):
 			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// A key's reader or writer behind a flow that waits on gkm ends with its own context, as a record's loop must when its
+// device closes while the lease of the same repo still asks for the first key.
+func TestAKeyWaitsForAnotherFlowOnlyWhileItsContextLasts(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	client := world.flows[world.a].client
+	defer client.TestHoldFlow(world.repoId)()
+	for _, c := range []struct {
+		name string
+		take func(ctx context.Context) (*sidecar.EvsRepoKey, error)
+	}{
+		{name: "the newest key", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) {
+			return client.CurrentRepoKey(ctx, world.repoId)
+		}},
+		{name: "a generation's key", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) { return client.RepoKey(ctx, world.repoId, 1) }},
+		{name: "a key to seal to", take: func(ctx context.Context) (*sidecar.EvsRepoKey, error) {
+			return client.EnsureWritable(ctx, world.repoId)
+		}},
+	} {
+		ctx, cancel := context.WithCancel(world.ctx)
+		ended := make(chan error, 1)
+		go func() {
+			_, err := c.take(ctx)
+			ended <- err
+		}()
+		cancel()
+		select {
+		case err := <-ended:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: %v", c.name, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: still waiting after its context ended", c.name)
 		}
 	}
 }

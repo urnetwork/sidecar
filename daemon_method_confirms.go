@@ -1,0 +1,126 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// Which daemon methods need the person's own yes, and why the others don't (§5.8; owner decision 1171). A method whose
+// row in daemon_method_rules.go is methodConfirm needs one: the button a person pressed in an app or the command they
+// typed is the yes, so nothing asks a second time, and a caller below an agent's harness has none to give. Every other
+// method stands below, under the reason why it needs none. TestEveryDaemonMethodHasAnAnswer holds the two together, so
+// a method added later fails there until somebody has decided it.
+//
+// What needs a yes: an act that signs a device or a client in or out, makes, takes or locks keys, stops a person's mail,
+// spends the person's money or storage without a limit, opens something of this computer to others with nobody asked, or
+// changes where the person's traffic goes.
+
+package sidecar
+
+// The reasons, each true of every method below it.
+const (
+	// The larger part. Several note on the way what they gave, or taint the caller's runs.
+	daemonNeedsNoYesReads = "it gives a state, a list, a plan or a preview, or content its row guards, and changes nothing"
+	// An agent has the same act among its own tools, or it is how a harness and ur work together.
+	daemonNeedsNoYesAgents = "it is an agent's own work, which the method, the repo or the caller's guard bounds"
+	// Its row is methodPersonOnly. The acts that open or publish something, take an address or raise a budget are among
+	// them: the gate would take an agent's for the person's own, whose request carries no agent and no taint. A person's
+	// still waits for its approval (§5.4).
+	daemonNeedsNoYesPersonAlone = "its row refuses it to an agent's shell already"
+	// What the caller has to know or hold, which an agent's shell can't get from ur.
+	daemonNeedsNoYesProof = "it goes on only with what the person alone has: the pass, a cloud account's own sign-in, or a card on the payment page"
+	// The person does it again with one command or button, and nobody else gets anything.
+	daemonNeedsNoYesEnds = "it only ends, hides or takes back something of this device's, which can be started again"
+	// Settings and work of this device alone.
+	daemonNeedsNoYesHere = "it touches this device alone, loses nothing and opens nothing"
+)
+
+// Why method needs no confirmation, or "" for one that needs it or that nobody decided.
+func DaemonMethodNeedsNoYes(method string) string {
+	for why, names := range daemonMethodsWithoutConfirm {
+		for _, name := range names {
+			if name == method {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+// The methods without a confirmation, by the reason. Never changes.
+var daemonMethodsWithoutConfirm = map[string][]string{
+	daemonNeedsNoYesReads: {
+		"acl.log", "acl.push.plan", "acl.test", "admin.agents.plan", "admin.delegations.list",
+		"admin.directory.show", "admin.members.plan", "admin.scopes.show", "admin.settings.show",
+		"admin.versioning.get", "agents.graph", "agents.inbox", "agents.list", "agents.watch",
+		"approvals.app.requests", "approvals.browser_preview", "approvals.cleanup_list", "approvals.history",
+		"approvals.list", "approvals.requests", "approvals.revoke_plan", "approvals.settings", "areas",
+		"bridge.devices", "bridge.forwarding.witness", "bridge.status", "burner.ls", "calendar.link.check",
+		"calendar.link.ls", "calendar.link.member", "calendar.link.replace", "calendar.list", "cloud.clouds",
+		"cloud.plan", "cloud.projects", "cloud.stacks", "cloud.status", "compute.balance", "compute.charges",
+		"compute.disclosure.list", "compute.disclosure.policy_version", "compute.invoice", "compute.low",
+		"compute.overruns", "compute.paygo", "compute.spend", "compute.statement", "compute.terms", "compute.tiers",
+		"connections.connect.check", "connections.disconnect.plan", "connections.ls", "connections.services",
+		"connections.services.shown", "connections.show", "connections.statuses", "daemon.background",
+		"devices.list", "devices.preview", "devices.proposal", "directory.claims", "directory.list",
+		"directory.requests", "directory.runs.show", "enclave.change_plan", "enclave.egress_plan", "enclave.held",
+		"enclave.indexer_shape", "enclave.keeper_plan", "enclave.launch_plan", "enclave.list", "enclave.machines",
+		"enclave.provider",
+		"enclave.resolve", "events", "evs.holds", "evs.index.status", "evs.log", "evs.ls", "evs.rekey.status",
+		"evs.rules.show", "evs.rules.subjects", "evs.status", "gateway.fronts", "gateway.grants", "gateway.status",
+		"git.status", "git_hosts.show", "git_repositories.list", "harness.agents", "harness.continue_plan",
+		"harness.events", "harness.instructions.show", "harness.list", "harness.runs", "harness.show",
+		"harness.work.earlier", "harness.work.items", "harness.work.state", "history.drops", "history.preview",
+		"id.groups", "id.ls", "import.changes", "import.control", "import.detect", "import.featured", "import.get",
+		"import.list", "import.warning", "indexer.designations", "indexer.list", "keychain.recovery_anchor",
+		"keys.list", "listeners.list", "listeners.plan_rule", "listeners.status", "listeners.view",
+		"listeners.watch", "mail.check_send", "mail.coverage", "mail.indexer_plan", "mail.on_approval.wait",
+		"mail.people", "mail.place", "mail.records", "mail.send_result", "mail.status", "mail.store.allowed",
+		"mail.store.receiver", "mail.unread", "member.review.auto_approvals", "member.review.current",
+		"member.review.devices", "member.review.devices.list", "member.review.devices.preview",
+		"member.review.network_disclosures", "member.review.pending", "member.review.personal_disclosures",
+		"models.egresses", "models.list", "models.settings", "plan.ls", "program.finishes", "program.items",
+		"program.list", "program.show", "program.status", "program.template.checks", "program.template.finding",
+		"program.template.preview", "program.template.report", "record.cost", "record.disclose.plan",
+		"record.erase.plan", "record.log.status", "record.model.show", "record.retention.plan",
+		"record.retention.show", "redactions.list", "redactions.preview", "runs.list", "runs.offers", "search",
+		"search.agents", "search.status", "secrets.choices", "secrets.list", "share.list", "sidecar.enrollment",
+		"sidecar.paused", "socket.list", "socket.listeners", "socket.local", "status", "status.context",
+		"status.coverage", "status.directory", "status.disclosures", "status.discovery", "status.hooks",
+		"status.infer", "status.listeners", "status.prefix", "status.settings", "status.shared_blocks",
+		"status.telemetry", "status.versionless", "storage.migrations", "storage.pairings", "storage.status",
+		"support.caller", "support.erase_progress", "support.logs", "support.ls", "support.page",
+		"support.reading_scope", "support.settings", "support.show", "support.state", "support.state_watch",
+		"support.watch", "team.read.roles", "team.read.scope", "team.read.wait", "threads.folderCoverage",
+		"threads.folders", "threads.list", "threads.policies", "threads.preview", "threads.watch",
+		"tls.account.status", "tls.sign_in_state", "tls.status", "tun.ip", "tune.estimate", "tune.file",
+		"tune.models", "tune.status", "update.caller",
+	},
+	daemonNeedsNoYesAgents: {
+		"agents.send", "evs.export", "evs.git.credential", "evs.import", "evs.jj.identity", "evs.lfs.download",
+		"evs.lfs.upload", "evs.lfs.window", "evs.mount.add", "evs.versioning", "fetch", "files.find", "files.rg",
+		"gateway.key", "gateway.run_token", "gateway.token", "git.run", "harness.agent", "harness.command",
+		"harness.device_read", "harness.model_switch", "harness.prompt", "hook.event", "human.bash", "import.keep",
+		"import.removal", "import.remove", "import.update", "infer.run", "program.export", "program.export.decide",
+		"program.export.editor", "program.export.propose", "program.export.review", "program.favorite",
+		"program.import", "program.import.review", "program.notify", "program.pick", "program.refine", "program.run",
+		"program.schedule", "program.schedule.review", "program.share", "program.share.review",
+		"program.single_attempt", "program.stop", "program.template.install", "program.template.resume",
+		"program.trust", "program.trust.review", "program.unschedule", "program.unshare", "runs.start", "runs.steer",
+		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
+	},
+	daemonNeedsNoYesPersonAlone: {
+		"bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "compute.budget.raise",
+		"git_hosts.host.check", "id.create", "mail.attach_file", "mail.detach_file", "mail.drafts",
+		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
+		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "tls.publish",
+	},
+	daemonNeedsNoYesProof: {
+		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",
+	},
+	daemonNeedsNoYesEnds: {
+		"bridge.close", "directory.cancel", "directory.withdraw", "listeners.hide", "listeners.hide_device", "lock",
+		"mail.on_approval.withdraw", "share.rm", "socket.drain", "tls.unpublish",
+	},
+	daemonNeedsNoYesHere: {
+		"compute.needed", "compute.not_now", "directory.runs.keep", "directory.worker", "evs.repair", "evs.retry",
+		"listeners.prompt", "listeners.refresh", "models.pull", "models.remove", "record.export",
+		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "support.export",
+		"support.wake", "telemetry.reload",
+	},
+}

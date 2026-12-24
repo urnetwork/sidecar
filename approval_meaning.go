@@ -73,6 +73,8 @@ const (
 	ApprovalNoteDoesGitCloud   = "does_git_cloud"
 	ApprovalNoteDoesGitSession = "does_git_session"
 	ApprovalNoteDoesGitRun     = "does_git_run"
+	// What helps where this device takes no yes to one (ApprovalPage.Instead).
+	ApprovalNoteInsteadGitList = "instead_git_list"
 	// A push to one: that it only adds, or what it takes away there; that it changes what the host runs; and that the
 	// session asked for it before.
 	ApprovalNoteDoesPush           = "does_push"

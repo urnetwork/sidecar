@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -212,7 +213,29 @@ func NewComputePolicyStore(args *ComputePolicyStoreArgs) (*ComputePolicyStore, e
 		}
 	}
 	self.tryLoad()
+	self.logIgnoredLines(self.snapshot().newest)
 	return self, nil
+}
+
+// The optional lines of the newest policy that this build ignores (attest_policy_optional.go), without reading the file:
+// what ur doctor shows, since a line written there by mistake would pass unseen otherwise.
+func (self *ComputePolicyStore) IgnoredOptionalLines() []string {
+	policy := self.snapshot().newest
+	if policy == nil {
+		return nil
+	}
+	return policy.IgnoredOptionalLines()
+}
+
+// Logs the optional lines this build ignores in a policy it now uses. The names are the signer's, as the format bounds
+// them.
+func (self *ComputePolicyStore) logIgnoredLines(policy *ComputePolicy) {
+	if policy == nil {
+		return
+	}
+	if names := policy.IgnoredOptionalLines(); 0 < len(names) {
+		self.log.Warningf("[attest]compute policy %d: this build ignores the optional lines %s", policy.Version, strings.Join(names, ", "))
+	}
 }
 
 // The newest verified policy, or nil where the device holds none: no release's copy and nothing fetched. It may be
@@ -401,6 +424,7 @@ func (self *ComputePolicyStore) offerWith(verifier *ComputePolicyVerifier, docum
 	self.setState(next)
 	self.observeAcceptedDisclosure(access, policy, next.acceptedMs)
 	accepted = true
+	self.logIgnoredLines(policy)
 	testHookBarrier("attest_policy_store.commit.after", versionKey)
 	return policy, nil
 }

@@ -114,8 +114,9 @@ func (self *MailApprovedRecipients) ApprovedAll(ctx context.Context, alias strin
 
 // Records each recipient of a done use as approved for alias, under the first of decisions, each a decision's stored
 // Signed, on channel device or presence, and action, the use's stored CanonicalAction: what a gated send's effect does
-// once its delivery is done (the file header's record row). A use with no such decision, a harness one's, writes
-// nothing. A record that cannot be written is logged, naming no address, and the next send takes the gate.
+// once its delivery is done (the file header's record row). A use with no such decision, a harness one's or a computer's
+// own unlock (approval_unlock.go), writes nothing. A record that cannot be written is logged, naming no address, and
+// the next send takes the gate.
 func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, recipients []string, decisions [][]byte, action []byte) {
 	stored, err := ParseStoredCanonicalAction(action)
 	if err != nil || stored.Action.GetKind() != uint32(SidecarActionMail) || stored.Action.GetScope() || stored.Action.GetAlias() != alias || len(recipients) == 0 {

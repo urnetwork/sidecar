@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The device's compute client (DESIGN-COMPUTE §3.2, §9; BAL-M12-17): one per Sidecar, a compute component on every leg
 // but the VPN component and the page Worker (§15.4), which `ur compute` (through DaemonComputeMethods), the sdk's

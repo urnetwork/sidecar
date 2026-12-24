@@ -54,7 +54,8 @@ import (
 	"time"
 )
 
-// The control methods ur socket calls (§5.8), each a reading: §9.9 names the commands and not the methods.
+// The control methods ur socket calls (§5.8), each a reading: §9.9 names the commands and not the methods. Listen and
+// dial open a port, so they need the person's own yes (owner decision 1171).
 const (
 	// ur socket listen
 	DaemonMethodSocketListen = "socket.listen"
@@ -1024,6 +1025,7 @@ func (self *DaemonSockets) Methods() []*DaemonMethod {
 		{
 			Name:    DaemonMethodSocketListen,
 			Network: true,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonSocketListenParams{}
 				if err := decodeDaemonSocketParams(call, params); err != nil {
@@ -1040,6 +1042,7 @@ func (self *DaemonSockets) Methods() []*DaemonMethod {
 		{
 			Name:    DaemonMethodSocketDial,
 			Network: true,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonSocketDialParams{}
 				if err := decodeDaemonSocketParams(call, params); err != nil {

@@ -688,6 +688,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	if !workspace.shared {
 		agent.workspaceRef.finish = agent.closeThreadWorkspace
+		agent.nameWorkspace()
 	}
 	// the head's tools past the set, which a change in strength never declares again
 	for _, name := range allDeclared.names {

@@ -193,12 +193,12 @@ func (self *StorageQuota) Limits(ctx context.Context, networkId connect.Id) (*Qu
 	}
 	limits, known := self.knownLimits()
 	if known && limits.Enforced {
-		return &QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: true, StorageHosted: limits.StorageHosted}, nil
+		return &QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: true, StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule}, nil
 	}
 	answer := &QuotaLimits{Limits: map[string]int64{}}
 	if known {
 		answer.Tier = limits.Tier
-		answer.StorageHosted = limits.StorageHosted
+		answer.StorageHosted, answer.StorageRule = limits.StorageHosted, limits.StorageRule
 		for key := range limits.Limits {
 			answer.Limits[key] = quotaLimitNone
 		}

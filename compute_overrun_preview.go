@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The device previews the direct policy edit against its own verified policy,
 // named routes and current catalog. Neither the broker nor the caller supplies

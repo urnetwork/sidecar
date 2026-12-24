@@ -27,6 +27,8 @@ type testUrMailClient struct {
 	displayNames []string
 	members      []string
 	enables      int
+	// what turning mail on answers, while set
+	enableErr error
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
 	status  *sidecar.MailClientStatus
@@ -35,6 +37,9 @@ type testUrMailClient struct {
 func (self *testUrMailClient) Enable(ctx context.Context) (*sidecar.MailEnabled, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.enableErr != nil {
+		return nil, self.enableErr
+	}
 	self.enables += 1
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
 }
