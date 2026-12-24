@@ -165,6 +165,26 @@ func ParseComputeResidencyProjection(value string) (ComputeResidency, error) {
 	return parsed, nil
 }
 
+// The countries of today, by code and in order, for an app that lets a person
+// choose a rule's places. A rule accepts more codes, which are read but not
+// offered: retired ones ("YU"), and ones reserved for a part of a country, a
+// group or another code ("IC", "EZ", "UK"). EU/EEA is no country.
+func ComputeResidencyCountries() []string {
+	others := []string{
+		"AC", "AN", "BU", "CP", "CQ", "CS", "CT", "DD", "DG", "DY", "EA", "EZ",
+		"FQ", "FX", "HV", "IC", "JT", "MI", "NH", "NQ", "NT", "PC", "PU", "PZ",
+		"RH", "SU", "TA", "TP", "UK", "UN", "VD", "WK", "YD", "YU", "ZR",
+	}
+	countries := []string{}
+	for i := range 26 * 26 {
+		code := string([]byte{'A' + byte(i/26), 'A' + byte(i%26)})
+		if computeResidencyCountry(code) && !slices.Contains(others, code) {
+			countries = append(countries, code)
+		}
+	}
+	return countries
+}
+
 // Check a proved custodian's country and verified EU/EEA membership.
 // A caller without current custody evidence cannot satisfy a restriction.
 // Compare in the codes of today, whichever side has an old one: a deny
