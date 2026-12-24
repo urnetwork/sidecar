@@ -522,6 +522,23 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 	}
 }
 
+// "Stop asking in this session" is a person's word alone, over ur's connection too.
+func TestHarnessStopAskingAwayIsThePersons(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	openActs := &agent.(*harnessAgent).run.openActs
+	openActs.add(&harnessOpenAct{id: NewId(), deviceId: NewId(), evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY})
+	method := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})[HarnessDaemonMethodStopAskingAway]
+	params := &HarnessStopAskingAwayParams{Agent: agent.Id().String()}
+	for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
+		if err := caller.call(method, params, nil); !errors.Is(err, ErrHarnessPersonOnly) || len(openActs.awayActs()) != 1 {
+			t.Fatalf("somebody other than the person stopped the question: %v", err)
+		}
+	}
+	if err := (&testHarnessCaller{pid: 100, confirmed: true}).call(method, params, nil); err != nil || len(openActs.awayActs()) != 0 {
+		t.Fatalf("the person's own word: %v, %d acts are still asked about", err, len(openActs.awayActs()))
+	}
+}
+
 // What a receipt, a later message, a second use of a call's id and a mark that doesn't read say of an act.
 func TestHarnessOpenActsReadFromTheRecord(t *testing.T) {
 	runId, agentId, clock := NewId(), NewId(), newHarnessTestClock()
