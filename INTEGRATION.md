@@ -2451,6 +2451,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-124 | ur.io/app receives a person's mail while its page is open | [SITE-6](#site-6), [START-1](#start-1) |
 | UI-125 | An address made, a mail sent and a mail received with `ur` alone | [START-1](#start-1), [MAIL-1](#mail-1) |
 | UI-126 | An agent's request approved on the same computer with its own unlock, one request at a time | [NOTICE-12](#notice-12) |
+| UI-127 | Mail to outside addresses from a phone or a browser alone, which makes the proof itself | [START-1](#start-1) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3452,7 +3453,7 @@ A new person installs the app, names a network, and their phone becomes its firs
 
 **Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
 one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
-yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
+yet). The mail goes to an outside address, and the phone or the browser proves it itself (UI-127; not built yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
 
 *Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
