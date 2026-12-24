@@ -1679,7 +1679,7 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			}
 			repo.Error = clash.Error()
 			migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{
-				RepoId: repo.RepoId, Reason: clash.reason, Required: migration.requires(repo),
+				RepoId: repo.RepoId, Reason: clash.reason, Name: repo.Name, Kind: repo.Kind, Required: migration.requires(repo),
 			})
 		}
 		return nil
