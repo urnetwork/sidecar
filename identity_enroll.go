@@ -331,7 +331,8 @@ func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error 
 	case SidecarStateOnline, SidecarStateOffline:
 		// a paired sidecar re-enrolls while it runs: ur login unpairs it, a top-level client as the next generation,
 		// and a host re-pairs it (§5.8's unpair row, CORE-M8-02)
-		if !self.Paired() {
+		// one that started its network goes back to its host's child the same way (identity_network_start.go)
+		if !self.Paired() && (credential.MintChild == nil || self.NetworkStart() != SidecarNetworkStartReturn) {
 			return ErrSidecarEnrolled
 		}
 	case SidecarStateLocked:

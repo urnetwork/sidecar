@@ -985,12 +985,14 @@ func (self *ConfigWriter) PendingHead() (uint64, time.Time) {
 	return self.pendingVersion, self.pendingSince
 }
 
+const configProjectionPublishRoute = "POST /network/config/projection"
+
 // POST /network/config/projection (§7.9's base row): a config writer's base with its rows, base 1's genesis and the
 // pushes that walk to its head. Answers the entry's (n, A_n): a new entry, or for a retry of a base api holds, that
 // entry. An ordinary 409 is ErrConfigTipMoved and a 403 is ErrConfigRefused. A moved Store's 409
 // remains a *SidecarApiError, so the writer does not retry it as a moved tip.
 func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
-	route := "POST /network/config/projection"
+	route := configProjectionPublishRoute
 	if base == nil || len(base.SignedHeader) == 0 || len(base.Rows) == 0 {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}
