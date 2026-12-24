@@ -22,8 +22,10 @@ import (
 const (
 	computeChutesNetuid        = 64
 	computeChutesGammaServices = "https://api.chutes.ai/gamma/services.json"
-	computeChutesGammaBalance  = "https://api.chutes.ai/gamma/balance"
-	ComputeChutesGammaUnit     = "nano-gamma"
+	computeChutesGammaBalance  = "https://api.chutes.ai" + computeChutesGammaBalancePath
+	// the target its balance read is signed over, which K_P's signer holds it to
+	computeChutesGammaBalancePath = "/gamma/balance"
+	ComputeChutesGammaUnit        = "nano-gamma"
 )
 
 // Only an explicit deployment selection enters the K-112 path. An absent or bad triple never does.
