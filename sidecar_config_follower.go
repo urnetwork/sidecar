@@ -861,11 +861,14 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	}
 	if bootstrap {
 		readErr := err
-		err := self.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, readErr)
+		err := self.trustFirstOwnerGenesis(ctx, source, projection, readErr)
 		var refusal *SidecarApiError
+		read := 0 < len(projection.SignedGenesis)
+		// an earlier try's base 1 landed after the read said that there is none: the next one names its push (takeNamed)
+		late := !read && errors.Is(err, errConfigOwnGenesisStands)
 		// after a read that failed, an earlier try's base 1 may stand: the next one tells
-		if readErr == nil && errors.Is(err, ErrConfigRefused) && errors.As(err, &refusal) && refusal.Route == configProjectionPublishRoute {
-			self.sidecar.refuseNetworkStart(0 < len(projection.SignedGenesis))
+		if readErr == nil && !late && errors.Is(err, ErrConfigRefused) && errors.As(err, &refusal) && refusal.Route == configProjectionPublishRoute {
+			self.sidecar.refuseNetworkStart(read)
 		}
 		return err
 	}
