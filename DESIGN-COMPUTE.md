@@ -9058,7 +9058,12 @@ caps      two: 90% of the store's size, and each member's share of it, the `comp
           its run at the drop), each pushing to its s/<n> once there is room, while every header leaves in
           order as any entry's does, so readers see a body withheld or dropped, never a gap (24.5); a call over
           an input part kept so still lands its model_call, whose context says that it is not exact, once the
-          part's hash and size are those of the text sent, while an output kept so leaves the call a gap; a run made
+          part's hash and size are those of the text sent, while an output kept so leaves the call a gap; bodies
+          wait the same way while no check has read the store in use, as in the second after a start or a change
+          of store, or while its holder has not answered: the check comes one second after either and then
+          twice as long after each that read nothing, up to five minutes, and what an earlier start or tab held
+          back leaves with the first push the hold lets it into; until then a page's storage line counts it as
+          waiting; a run made
           past a cap continues only on its own device until then; the person is told, with the warning's
           offer. Mail, repos and the record's other kinds
           keep writing where DESIGN §20.7 would refuse every payload at the limit, or on Community the

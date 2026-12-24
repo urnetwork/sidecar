@@ -41,6 +41,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1285,6 +1286,9 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 			queue.planSeqEntries = map[uint64]*RecordSealedEntry{}
 			queue.plan = nil
 		}
+		// a check that found room while this push was out saw none of the bodies it held back, and nothing asks for
+		// them again before the next check: the next plan asks the hold once more
+		queue.bodiesReleased = queue.bodiesReleased || plan.holdsBodies()
 		queue.clearBackoffWithLock()
 		return slices.Clone(self.commitHooks)
 	}()
@@ -1422,6 +1426,56 @@ func (self *recordWriter) bodiesCommitted(plan *recordPushPlan) (bool, error) {
 		clear(content)
 	}
 	return false, nil
+}
+
+// Whether plan left a body of its own behind, held back while its header went.
+func (self *recordPushPlan) holdsBodies() bool {
+	return slices.ContainsFunc(self.Entries, func(entry *recordPlanEntry) bool { return entry.BodyHeld })
+}
+
+// The logs whose bodies this device holds back, by the names of their documents alone.
+func (self *recordWriter) heldBodyLogIds() ([]Id, error) {
+	documents, err := self.store.List(recordHeldBodyDirectory + "/")
+	if err != nil {
+		return nil, err
+	}
+	logIds := []Id{}
+	for _, document := range documents {
+		parts := strings.Split(document.Name, "/")
+		if len(parts) != 3 {
+			return nil, fmt.Errorf("%w: a held body named %q", ErrRecordChainCorrupt, document.Name)
+		}
+		logIdBytes, err := hex.DecodeString(parts[1])
+		if err != nil || len(logIdBytes) != len(Id{}) {
+			return nil, fmt.Errorf("%w: a held body named %q", ErrRecordChainCorrupt, document.Name)
+		}
+		if logId := Id(logIdBytes); !slices.Contains(logIds, logId) {
+			logIds = append(logIds, logId)
+		}
+	}
+	return logIds, nil
+}
+
+// How many bodies kept apart from their headers, a chat's words among them, this device has not sent: held back, in a
+// plan or waiting for one (DESIGN-COMPUTE §24.10).
+func (self *recordWriter) unsentBodyCount() (int, error) {
+	documents, err := self.store.List(recordHeldBodyDirectory + "/")
+	if err != nil {
+		return 0, err
+	}
+	count := len(documents)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, queue := range self.logQueues {
+		for _, entries := range []map[uint64]*RecordSealedEntry{queue.waitingSeqEntries, queue.planSeqEntries} {
+			for _, entry := range entries {
+				if entry.BodyApart {
+					count += 1
+				}
+			}
+		}
+	}
+	return count, nil
 }
 
 // Every body of logId the writer holds, by counter.

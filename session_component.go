@@ -37,7 +37,13 @@ type sidecarSession struct {
 	storage   *SessionStorage
 	// stops the caps' tick; nil while none runs
 	stopTick func() bool
-	closed   bool
+	// a tick runs now, which arms the next one itself
+	ticking bool
+	// the checks in a row that left history with no reading of the store in use
+	unreadCount int
+	// ends the store's listener; nil before the first build
+	removeStore func()
+	closed      bool
 }
 
 // Registers the component, which every Sidecar on a compute leg then constructs.
@@ -57,12 +63,18 @@ func init() {
 	registerComputeComponent(sessionComponentName, func(sidecar *Sidecar) (*sidecarSession, error) {
 		return &sidecarSession{sidecar: sidecar}, nil
 	}, func(component *sidecarSession) {
-		component.stateLock.Lock()
-		defer component.stateLock.Unlock()
-		component.closed = true
-		if component.stopTick != nil {
-			component.stopTick()
-			component.stopTick = nil
+		removeStore := func() func() {
+			component.stateLock.Lock()
+			defer component.stateLock.Unlock()
+			component.closed = true
+			if component.stopTick != nil {
+				component.stopTick()
+				component.stopTick = nil
+			}
+			return component.removeStore
+		}()
+		if removeStore != nil {
+			removeStore()
 		}
 	})
 }
@@ -198,28 +210,38 @@ func (self *sidecarSession) buildWithLock() error {
 	}
 	record.Retention().SetHold(storage.LiveHold)
 	self.journal, self.caps, self.storage = journal, caps, storage
-	mode, _ := sidecar.sessionStoreSelection()
-	self.armTickWithLock(args.Clock, settings, mode != StorageModeHosted)
+	self.removeStore = sidecar.AddStoreListener(func(*StorageStoreHandle) { self.storeChanged(args.Clock, settings) })
+	self.armTickWithLock(args.Clock, settings)
 	return nil
 }
 
 // The storage limit's key in QuotaLimits (§20.4's storage).
 const sessionStorageLimitKey = "storage"
 
-// Check Community capacity shortly after startup, then at CapCheckInterval.
-func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettings, initial bool) {
+// The next check of the caps: at CapCheckInterval, but shortly while no check has read the store in use, whose history
+// waits until one does: HolderCheckDelay after startup and after a change of store, then twice as long after each check
+// that did not read it. A person may keep a tab open for less than one CapCheckInterval.
+func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettings) {
 	if self.closed || settings.CapCheckInterval <= 0 {
 		return
 	}
 	delay := settings.CapCheckInterval
 	// A nonpositive delay may invoke the callback inline, while this lock is held.
-	if initial && settings.HolderCheckDelay > 0 {
-		delay = min(delay, settings.HolderCheckDelay)
+	if settings.HolderCheckDelay > 0 && !self.caps.read() {
+		early := settings.HolderCheckDelay
+		for range self.unreadCount {
+			if delay <= early {
+				break
+			}
+			early *= 2
+		}
+		delay = min(delay, early)
 	}
 	self.stopTick = clock.AfterFunc(delay, func() {
 		storage := func() *SessionStorage {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			self.ticking = true
 			return self.storage
 		}()
 		if _, err := storage.Tick(context.Background()); err != nil {
@@ -227,6 +249,28 @@ func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettin
 		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.armTickWithLock(clock, settings, false)
+		self.ticking = false
+		if self.caps.read() {
+			self.unreadCount = 0
+		} else {
+			self.unreadCount += 1
+		}
+		self.armTickWithLock(clock, settings)
 	})
+}
+
+// The store in use changed: what the last check read is of the store before it, so history waits, and the check that
+// lets it go again comes HolderCheckDelay from now.
+func (self *sidecarSession) storeChanged(clock Clock, settings *SessionSettings) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.stopTick == nil || self.caps.read() {
+		return
+	}
+	self.unreadCount = 0
+	if self.ticking || !self.stopTick() {
+		// a tick under way arms the next one as it ends, and reads then that none has read this store
+		return
+	}
+	self.armTickWithLock(clock, settings)
 }

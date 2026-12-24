@@ -460,6 +460,16 @@ func (self *SidecarRecord) Run(ctx context.Context) {
 	})
 }
 
+// How many bodies kept apart from their headers, a chat's words among them, are on this device alone: held back at a
+// cap or until the holder's room is known, or not pushed yet (DESIGN-COMPUTE §24.10). They stay in its store until
+// they are out.
+func (self *SidecarRecord) UnsentBodyCount() (int, error) {
+	if err := self.writer.load(); err != nil {
+		return 0, err
+	}
+	return self.writer.unsentBodyCount()
+}
+
 // Pushes and deposits everything queued now, retrying nothing that fails, and answers the first failure: what sleep
 // and exit call, and what a test steps the loop with.
 func (self *SidecarRecord) Flush(ctx context.Context) error {
@@ -1761,6 +1771,10 @@ func (self *recordWriter) load() error {
 	if err := self.removeUnheldBodyFiles(); err != nil {
 		self.log.Warningf("[record]kept a leftover held body's file: %s", err)
 	}
+	heldLogIds, err := self.heldBodyLogIds()
+	if err != nil {
+		return err
+	}
 	logIds, err := self.chain.PendingLogIds()
 	if err != nil {
 		return err
@@ -1852,6 +1866,11 @@ func (self *recordWriter) load() error {
 				// a plan naming a seq no longer journaled, or a held body no longer held, committed before the kill
 				committedPlans = append(committedPlans, plan)
 			}
+		}
+		for _, logId := range heldLogIds {
+			// what an earlier process held back leaves with the first plan the hold lets it into: on a hosted store no
+			// check runs for CapCheckInterval, longer than a person keeps a tab open
+			self.queueWithLock(logId).bodiesReleased = true
 		}
 		self.captureMark = mark
 	}()
