@@ -35,9 +35,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// This file's channel.
-const ApprovalChannelUnlock = protocol.ApprovalChannel_APPROVAL_CHANNEL_UNLOCK
-
 // An action that a computer's own unlock never approves, since it lasts or lets somebody else in.
 var ErrApprovalUnlockLasting = errors.New("the computer's own unlock approves one act and nothing that lasts: approve it on another device or with a presence key")
 
@@ -154,15 +151,6 @@ func spendUnlockRules(decision *StoredApprovalDecision, signerId Id, action *Sto
 // or a reader's of another device's grant, answers none, and the rows' list decides.
 type SpendUnlockState interface {
 	EvidenceAdmitsUnlock(action *StoredCanonicalAction) bool
-}
-
-// Whether a governing list of evidence, as rows carry it, takes an unlock: it names it, or it is the format's own three,
-// which a document that names no list compiles to (the file header's evidence row).
-func approvalUnlockListed(evidence []protocol.ApprovalChannel) bool {
-	if slices.Contains(evidence, ApprovalChannelUnlock) {
-		return true
-	}
-	return !slices.ContainsFunc(spendAllChannels, func(channel protocol.ApprovalChannel) bool { return !slices.Contains(evidence, channel) })
 }
 
 // The evidence step for channel unlock under rule.

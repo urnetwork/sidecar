@@ -108,6 +108,8 @@ type EvsDropPushResult struct {
 // What a committed drop did: one push per batch of its dry run.
 type EvsDropHistoryResult struct {
 	Pushes []*EvsDropPushResult
+	// The listed content held inline, which stays in the store (EvsDropSmallFilesStay), as the dry run counted it.
+	InlineBytes uint64
 }
 
 // The text a drop's confirmation must equal: the paths the dry run was asked for, as the person named them, joined
@@ -248,7 +250,7 @@ func (self *EvsRepo) DropHistory(ctx context.Context, args *EvsDropHistoryArgs) 
 	if err := self.dropSigner(false); err != nil {
 		return nil, err
 	}
-	result := &EvsDropHistoryResult{}
+	result := &EvsDropHistoryResult{InlineBytes: preview.InlineBytes}
 	for _, batch := range preview.Batches {
 		if batch.committed != nil {
 			// a batch an earlier try of this command committed
