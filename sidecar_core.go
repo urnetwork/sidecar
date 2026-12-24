@@ -372,12 +372,14 @@ func (self *Sidecar) Use(ctx context.Context) error {
 }
 
 // Keeps the keychain open over something the person started and watches, until release: an export, a restore, a move of
-// storage, a file sent or saved. The idle time runs from its end. Not for what retries by itself, or no lock would last.
-func (self *Sidecar) holdOpen() (release func()) {
+// storage, a file sent or saved. The idle time runs from its end. It needs progress: the work runs under the answered
+// context and tells it each time it gets on (workProgressed), as every answer of a store does by itself, and one that
+// doesn't for HoldProgressTimeout lets go. Not for what retries or resumes by itself, or no lock would last.
+func (self *Sidecar) holdOpen(ctx context.Context) (held context.Context, release func()) {
 	if self.instance == nil {
-		return func() {}
+		return ctx, func() {}
 	}
-	return self.instance.Hold()
+	return self.instance.HoldProgress(ctx)
 }
 
 // Counts as a use of an open keychain, and says whether it is one.

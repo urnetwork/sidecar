@@ -7,11 +7,18 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"io"
+	"net/http"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func idleLockSettings() *SidecarSettings {
@@ -263,6 +270,146 @@ func TestARestoreGoesOnThroughAPhonesIdleTime(t *testing.T) {
 	clock.advance(time.Minute)
 	fireTimer(clock)
 	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked && status.IdleLocked })
+}
+
+// Answers the first request once the test lets it, and no later one before its caller gives up.
+type testSilentStore struct {
+	evs    http.Handler
+	asked  chan struct{}
+	answer chan struct{}
+}
+
+func (self *testSilentStore) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	self.asked <- struct{}{}
+	select {
+	case <-self.answer:
+		self.evs.ServeHTTP(writer, request)
+	case <-request.Context().Done():
+	}
+}
+
+// A move whose other device went silent keeps the keys for the ten minutes a hold lasts without progress and for the
+// idle time after them, not until somebody ends the move. An answer of the store's starts the ten minutes again.
+func TestAMoveWhosePeerNeverAnswersLetsTheIdleLockCome(t *testing.T) {
+	settings := idleLockSettings()
+	settings.KeychainSettings.AutoLockIgnoresReads = true
+	sidecar, clock, _, _ := newIdleLockSidecarWith(t, settings)
+	move := newStorageClashTest(t)
+	move.sourceRepo("answered", protocol.RepoKind_REPO_KIND_GENERAL, "answered", 1)
+	move.sourceRepo("silent", protocol.RepoKind_REPO_KIND_GENERAL, "silent", 1)
+	store := &testSilentStore{evs: move.source, asked: make(chan struct{}, 8), answer: make(chan struct{})}
+	move.sourceClient = newEvsTestClient(t, store, newEvsTestStore(t)).client
+	engine := move.engine()
+	engine.args.Hold = sidecar.holdOpen
+	move.propose(engine)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := engine.Start(ctx, move.migrationId, Id{}, SidecarActConfirmed)
+		ended <- err
+	}()
+	awaitAsked := func() {
+		t.Helper()
+		select {
+		case <-store.asked:
+		case err := <-ended:
+			t.Fatalf("the move ended: %v", err)
+		}
+	}
+	idle := func(by time.Duration, want time.Duration) {
+		t.Helper()
+		clock.advance(by)
+		fireTimer(clock)
+		if remaining := awaitTimer(t, clock); remaining != want {
+			t.Fatalf("the keys stay for %v, want %v", remaining, want)
+		}
+		requireState(t, sidecar.instance, SidecarInstanceOpen)
+	}
+
+	awaitAsked()
+	idle(9*time.Minute, 10*time.Minute)
+	store.answer <- struct{}{}
+	awaitAsked()
+	// ten without an answer since, and the idle time
+	idle(10*time.Minute, 10*time.Minute)
+	idle(9*time.Minute, time.Minute)
+	clock.advance(time.Minute)
+	fireTimer(clock)
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked && status.IdleLocked })
+	select {
+	case err := <-ended:
+		t.Fatalf("the lock ended the move: %v", err)
+	default:
+	}
+	cancel()
+	if err := <-ended; err == nil {
+		t.Fatal("a move whose store never answered succeeded")
+	}
+}
+
+// A store of one object, whose bytes come once the test lets them.
+type testHeldExport struct {
+	StorageExportSource
+	opened chan struct{}
+	answer chan struct{}
+}
+
+func (self *testHeldExport) NetworkId() Id { return testNetworkId }
+
+func (self *testHeldExport) GenesisSha256() []byte { return make([]byte, sha256.Size) }
+
+func (self *testHeldExport) Tip() *bridge.AuthPin { return &bridge.AuthPin{} }
+
+func (self *testHeldExport) Time() time.Time { return time.UnixMilli(1) }
+
+func (self *testHeldExport) List(ctx context.Context, keyPrefix string, after string, limit int) ([]*StorageObject, string, bool, error) {
+	content := sha256.Sum256([]byte("content"))
+	return []*StorageObject{{Key: ConfigEntryKey(testNetworkId, 0), ByteCount: int64(len("content")), Sha256: content[:]}}, "", false, nil
+}
+
+func (self *testHeldExport) Open(ctx context.Context, object *StorageObject) (io.ReadCloser, error) {
+	close(self.opened)
+	<-self.answer
+	return io.NopCloser(strings.NewReader("content")), nil
+}
+
+// The person's own lock closes the keys at once while an export runs, and neither the export's bytes nor its end open
+// them again.
+func TestThePersonsLockWinsOverAnExport(t *testing.T) {
+	sidecar, _, _, _ := newIdleLockSidecar(t)
+	folder, err := NewStorageDirFolder(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &testHeldExport{opened: make(chan struct{}), answer: make(chan struct{})}
+	ended := make(chan error, 1)
+	go func() {
+		// as StorageExport runs it
+		ctx, release := sidecar.holdOpen(t.Context())
+		defer release()
+		_, err := ExportStorage(ctx, &StorageExportArgs{Source: source, Folder: folder, Sign: func(body []byte) (*bridge.Signed, error) {
+			return sidecar.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
+		}})
+		ended <- err
+	}()
+	select {
+	case <-source.opened:
+	case err := <-ended:
+		t.Fatalf("the export ended before it copied: %v", err)
+	}
+	requireState(t, sidecar.instance, SidecarInstanceOpen)
+	sidecar.instance.Lock()
+	requireState(t, sidecar.instance, SidecarInstanceLocked)
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked })
+	close(source.answer)
+	if err := <-ended; !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("an export past the person's lock: %v", err)
+	}
+	requireState(t, sidecar.instance, SidecarInstanceLocked)
+	if err := sidecar.Use(t.Context()); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("a use undid the person's lock: %v", err)
+	}
 }
 
 func TestThePersonsLockIsNoIdleLock(t *testing.T) {

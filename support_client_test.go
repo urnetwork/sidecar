@@ -298,8 +298,8 @@ func (self *testSupportHost) RegisterEffectLookup(kind SidecarActionKind, lookup
 	return func() {}
 }
 
-func (self *testSupportHost) holdOpen() func() {
-	return func() {}
+func (self *testSupportHost) holdOpen(ctx context.Context) (context.Context, func()) {
+	return ctx, func() {}
 }
 
 func (self *testSupportHost) supportWithdraw(ctx context.Context, approvalId Id) error {
