@@ -716,7 +716,7 @@ func (self *evsSubscriber) subscribe(ctx context.Context, repo *EvsRepo, args *E
 			self.unsubscribe(state.id)
 			return nil, err
 		}
-		if self.client.settings.SubscribeRetryCount <= attempt {
+		if self.client.settings.SubscribeRetryCount <= attempt || self.client.http.repoToCome(err) {
 			// owed: the rounds keep trying until 200
 			self.wakeRounds()
 			return subscription, nil
@@ -1042,6 +1042,7 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 		role:   evsScopeRead,
 		body:   evsSubscriptionRequestOf(attempted.repoId, attempted.refId, attempted.pathEpoch, attempted.prefixes),
 	}, nil)
+	toCome := self.client.http.repoToCome(err)
 	now := self.client.clock.Now()
 	settings := self.client.settings
 	var retired []*evsSubscriptionView
@@ -1077,6 +1078,9 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			wait := min(settings.SubscribeRetryMinWait<<min(16, state.leaseFailureCount-1), settings.SubscribeRetryMaxWait)
 			var scopeRefused bool
 			final, scopeRefused = evsLeaseRefusalOf(err)
+			// a repo whose store still moves up is asked for again as one that did not answer, so its lease stands soon
+			// after it came
+			final = final && !toCome
 			if scopeRefused {
 				if state.scopeRefusedAt.IsZero() {
 					state.scopeRefusedAt = now

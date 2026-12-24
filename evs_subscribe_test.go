@@ -1063,6 +1063,74 @@ func TestEvsSubscriberLeasesAgainWhereItsStoreMovedUp(t *testing.T) {
 	}
 }
 
+// A hosted store whose device follows a move up there: the repos that did not move yet are not there.
+type evsTestFollowingTransport struct {
+	http.RoundTripper
+	follows bool
+	// what the store refuses a lease with, 0 for nothing
+	refuses protocol.EvsRefusalCode
+}
+
+func (self *evsTestFollowingTransport) followsStore() bool { return self.follows }
+
+func (self *evsTestFollowingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if self.refuses == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED || request.URL.Path != "/evs/v1/subscriptions" {
+		return self.RoundTripper.RoundTrip(request)
+	}
+	recorder, body := httptest.NewRecorder(), []byte(nil)
+	body, _ = proto.Marshal(&protocol.EvsRefusalReply{Code: self.refuses})
+	recorder.WriteHeader(evsRefusalStatuses[self.refuses])
+	recorder.Write(body)
+	return recorder.Result(), nil
+}
+
+// A repo that has not moved up yet has no lease at the hosted store, which is no end of its subscription: the lease stays
+// owed, is asked for at a retry's pace and stands soon after the repo came. Once the move is over the refusal is final.
+func TestEvsSubscriptionOutwaitsItsReposMoveUp(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
+	endpoint := evsTestStoreEndpoint(test, leases, false)
+	transport := &evsTestFollowingTransport{RoundTripper: endpoint.Transport, follows: true}
+	endpoint.Transport = transport
+	if err := test.client.SetStoreEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	subscriber, repo := test.client.subscriber, test.client.Repo(world.repoId)
+	subscriber.random = func(limit time.Duration) time.Duration { return limit }
+	args := &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}
+	for _, code := range []protocol.EvsRefusalCode{
+		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED,
+	} {
+		transport.refuses = code
+		subscription, err := repo.Subscribe(ctx, args)
+		if err != nil {
+			t.Fatalf("a subscription in a repo to come, refused %v: %v", code, err)
+		}
+		for range 12 {
+			test.clock.advance(test.client.settings.SubscribeRetryMaxWait)
+			subscriber.runDue(ctx)
+		}
+		if fields := leases.fields(); len(fields) != 0 {
+			t.Fatalf("a repo that is not there is leased: %q", fields)
+		}
+		transport.refuses = 0
+		test.clock.advance(test.client.settings.SubscribeRetryMaxWait)
+		subscriber.runDue(ctx)
+		if fields := leases.fields(); len(fields) == 0 {
+			t.Fatalf("no lease %s after the repo came, refused %v before", test.client.settings.SubscribeRetryMaxWait, code)
+		}
+		subscription.Close()
+		subscriber.runDue(ctx)
+	}
+	transport.follows, transport.refuses = false, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND
+	if _, err := repo.Subscribe(ctx, args); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		t.Fatalf("a subscription in a repo that is not there, no store followed: %v", err)
+	}
+}
+
 // §11.10's renew row: a lease over 24 h old is renewed at a random time within the next hour, and a reconnect renews
 // nothing.
 func TestEvsLeaseRenewsOnceOverADayAtARandomTime(t *testing.T) {
