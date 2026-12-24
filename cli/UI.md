@@ -208,6 +208,30 @@ ur login --device [--network=<name>] [--replace]
   key alone, and nothing ur prints holds the token or the device code.
 - An issuer that offers no device sign-in is refused, naming it.
 
+## ur keychain recover and start-over (§5.9)
+
+```text
+ur keychain recover [--network=<name>]      opens a network whose keys this computer lost, with its recovery code
+ur keychain start-over [--network=<name>]   gives the lost device up, so ur login can add this computer as a new one
+ur keychain start-over --undo [--network=<name>]   brings the lost device back, while no other device has let the new one in
+```
+
+- Both act on one network: --network's, or the only one whose keys are lost. With several lost, they ask for a name.
+- The code is typed on /dev/tty with echo off, as `ur login --recover` takes it, and never shown or logged.
+- `start-over` asks twice on /dev/tty. First it names the ways that lose nothing: the pass set back then, where that still
+  opens the network (`ur unlock`), and the recovery code. Then it asks whether another device of the person or an admin of
+  their Team can let the new device in: `ur` can't tell, since the log is sealed with the lost keys. A no gives nothing up,
+  whatever the reason for it: `ur` names the pass where that opens the network, then the recovery code, then what stays
+  closed without them and what still works. The second question says that what only the old device held can't
+  be read again, and until when `--undo` takes this back. It revokes nothing itself and prints the command that does. With
+  several networks on the computer, the `ur login` it prints names this one.
+- `--undo` (owner decision 1175) says first that what this computer stored in the network since then is deleted, with the
+  mail that arrived. It takes the old device's recovery code, or the pass it had, whichever opens it; where both do, `ur`
+  asks which one the person has. It is refused once another device has let the new one in, while that can't be checked, and
+  while the new device has cloud computers or servers that nothing could stop afterwards.
+- `ur status` and `ur doctor` name the ways back where a network's keys are lost, the pass first where it still opens it.
+- `ur login --recover` is another thing: it adds a new device with the recovery code. These bring this one back.
+
 ## ur id (§15.8)
 
 A network's mail addresses, thin over the daemon's mail component. §15.8 gives `ur id create <name>`, `ur id
