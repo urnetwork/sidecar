@@ -1,5 +1,7 @@
-// Real Groth16 under whole connections, for the tests that ask whether a proof of a forged message can pass:
-// everywhere else a part's proof is a handle on its witness, held to the relation or to gnark's solver.
+// Real proofs under whole connections, for the tests that ask whether a proof of a forged message can pass:
+// everywhere else a part's proof is a handle on its witness, held to the relation or to gnark's solver. The proof
+// system is testRealProofs': the new method's where real_proof_vole_test.go is built in, else Groth16's, which the
+// rest of this comment is about.
 //
 // The keys come from gnark's single-party setup, run by the test itself, so whoever ran it could forge under
 // them. They are a test's alone.
@@ -57,6 +59,43 @@ var testProofs = sync.OnceValue(func() *testProofSystem {
 
 func (self *testProofSystem) production() bool {
 	return self.directory != ""
+}
+
+// The proof system the real-proof tests run under. The new method's (decision 1214) where its binding is built in
+// (real_proof_vole_test.go), else Groth16's while its code is in the tree; SMTPPROOF_PROOF_SYSTEM=groth16 asks
+// for Groth16's.
+type testRealProofSystem interface {
+	// Makes ready what proving and verifying statement needs: Groth16's keys of its shape; nothing for vole.
+	prepare(statement *partStatement) error
+	provePart(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error)
+	verifyPart(ctx context.Context, statement *partStatement, proof []byte) error
+	// What the verifier holds a proof to: Groth16's public inputs, vole's canonical statement.
+	publicInputs(statement *partStatement) ([]byte, error)
+	// What a sender without a proof of statement can try: each honest proof it holds, and pieces of them.
+	attempts(t *testing.T, honest []*testProvenPart, statement *partStatement) [][]byte
+	// Holds each honest part's proof to every unit of what it is checked against, and returns how many units
+	// there are.
+	expectPublicInputsCount(t *testing.T, name string, honest []*testProvenPart) int
+}
+
+// The new method's binding, where real_proof_vole_test.go is built in.
+var testVoleRealProofs func() testRealProofSystem
+
+func testRealProofs(t testing.TB) testRealProofSystem {
+	if os.Getenv("SMTPPROOF_PROOF_SYSTEM") != "groth16" && testVoleRealProofs != nil {
+		return testVoleRealProofs()
+	}
+	return testProofs()
+}
+
+// prepare of testRealProofSystem.
+func (self *testProofSystem) prepare(statement *partStatement) error {
+	shape, err := self.shapeFor(statement)
+	if err != nil {
+		return err
+	}
+	_, err = self.keysFor(shape)
+	return err
 }
 
 // The shape a part is proven on: the edge's own pick in production, else a small one of the part's kind and
@@ -256,16 +295,12 @@ func (self testVerifierFunc) verifyPart(ctx context.Context, statement *partStat
 func ExportProveHonest(t *testing.T, name string, capture *ExportedCapture) *ExportedHonestProofs {
 	t.Helper()
 	testNeedCircuits(t)
-	proofs := testProofs()
+	proofs := testRealProofs(t)
 	honest := &ExportedHonestProofs{capture: capture, parts: map[int]*testProvenPart{}}
 	at := 0
 	err := testReplayThrough(capture, testVerifierFunc(func(ctx context.Context, statement *partStatement, _ []byte) error {
-		shape, err := proofs.shapeFor(statement)
-		if err != nil {
+		if err := proofs.prepare(statement); err != nil {
 			return fmt.Errorf("part %d: %w", statement.index, err)
-		}
-		if _, err := proofs.keysFor(shape); err != nil {
-			return err
 		}
 		started := time.Now()
 		encoded, err := proofs.provePart(ctx, statement, importedWitness(capture.Witnesses[at]))
@@ -324,7 +359,7 @@ func testSameWitness(a *ExportedWitness, b *ExportedWitness) bool {
 // of two of them put together.
 func (self *ExportedHonestProofs) Forge(t *testing.T, name string, forged *ExportedCapture) *ExportedForgery {
 	t.Helper()
-	proofs := testProofs()
+	proofs := testRealProofs(t)
 	forgery := &ExportedForgery{}
 	at := 0
 	err := testReplayThrough(forged, testVerifierFunc(func(ctx context.Context, statement *partStatement, _ []byte) error {
@@ -347,7 +382,7 @@ func (self *ExportedHonestProofs) Forge(t *testing.T, name string, forged *Expor
 			return proofs.verifyPart(ctx, statement, encoded)
 		}
 		if !forgery.PrivateAlone {
-			for _, attempt := range self.attempts(t) {
+			for _, attempt := range proofs.attempts(t, self.ordered(), statement) {
 				forgery.Proofs += 1
 				if err := proofs.verifyPart(ctx, statement, attempt); err == nil {
 					t.Errorf("%s: a proof made for something else passes for part %d's forged statement", name, statement.index)
@@ -364,20 +399,29 @@ func (self *ExportedHonestProofs) Forge(t *testing.T, name string, forged *Expor
 	return forgery
 }
 
-// What a sender can try without a proof of its own: each honest proof it holds, and each with its three
-// points taken from two proofs.
-func (self *ExportedHonestProofs) attempts(t *testing.T) [][]byte {
-	t.Helper()
+// The honest parts in the order of their events.
+func (self *ExportedHonestProofs) ordered() []*testProvenPart {
 	events := []int{}
 	for event := range self.parts {
 		events = append(events, event)
 	}
 	slices.Sort(events)
+	parts := []*testProvenPart{}
+	for _, event := range events {
+		parts = append(parts, self.parts[event])
+	}
+	return parts
+}
+
+// attempts of testRealProofSystem: each honest proof the sender holds, and each with its three points taken from
+// two proofs.
+func (self *testProofSystem) attempts(t *testing.T, honest []*testProvenPart, _ *partStatement) [][]byte {
+	t.Helper()
 	attempts := [][]byte{}
-	for i, event := range events {
-		encoded := self.parts[event].encoded
+	for i, part := range honest {
+		encoded := part.encoded
 		attempts = append(attempts, encoded)
-		other := self.parts[events[(i+1)%len(events)]].encoded
+		other := honest[(i+1)%len(honest)].encoded
 		// A and C are compressed points of G1 at the proof's start and after B's 64 octets of G2
 		if len(other) != len(encoded) || len(encoded) < testProofPointsBytes {
 			t.Fatalf("proofs of %d and %d octets", len(encoded), len(other))
@@ -389,20 +433,27 @@ func (self *ExportedHonestProofs) attempts(t *testing.T) [][]byte {
 		}
 	}
 	// the points at infinity, which every pairing takes to one
-	none := bytes.Clone(self.parts[events[0]].encoded)
+	none := bytes.Clone(honest[0].encoded)
 	clear(none[:testProofPointsBytes])
 	none[0], none[32], none[96] = 0x40, 0x40, 0x40
 	return append(attempts, none)
 }
 
-// Holds every part's proof to each of its public inputs. A proof is checked against the sum of the inputs times the
-// key's points K, so an input whose point is not the zero one cannot be changed alone, nor two traded for one another
-// unless their points are one; both are looked up for all of them, and at most 32 of each part, spread over it, are changed by a bit and refused in earnest. Returns the inputs.
+// Holds every part's proof to each unit of what it is checked against, under the real-proof system, and returns how
+// many units there are.
 func (self *ExportedHonestProofs) ExpectPublicInputsCount(t *testing.T, name string) int {
 	t.Helper()
-	proofs := testProofs()
+	return testRealProofs(t).expectPublicInputsCount(t, name, self.ordered())
+}
+
+// expectPublicInputsCount of testRealProofSystem, for Groth16. A proof is checked against the sum of the inputs times
+// the key's points K, so an input whose point is not the zero one cannot be changed alone, nor two traded for one
+// another unless their points are one; both are looked up for all of them, and at most 32 of each part, spread over
+// it, are changed by a bit and refused in earnest. Returns the inputs.
+func (proofs *testProofSystem) expectPublicInputsCount(t *testing.T, name string, honest []*testProvenPart) int {
+	t.Helper()
 	inputs := 0
-	for _, proven := range self.parts {
+	for _, proven := range honest {
 		shape, err := proofs.shapeFor(proven.statement)
 		if err != nil {
 			t.Fatal(err)
