@@ -83,6 +83,9 @@ type SidecarApprovalItem struct {
 	MemberId *Id
 	// A window's or a proposal's 32-byte id.
 	ProposalId []byte
+	// recovery_unseen: this device refuses the recovery, holding a veto, and its log goes no further until the recovered
+	// device is revoked for compromise. False where the recovery stands on this device.
+	Refused bool
 	// The entry that opened it, where a compromise revocation's since_n starts.
 	Position uint64
 	RaisedAt time.Time
@@ -92,9 +95,6 @@ type SidecarApprovalItem struct {
 	// The role an approval also signs the device's person in at, as POST /network/member-invite names it, by this
 	// device's invite (§7.5): member, billing_admin or auditor. Empty for a device of one who is a member already.
 	JoinsAs string
-	// recovery_unseen: this device refuses the recovery, holding a veto, and its log goes no further until the recovered
-	// device is revoked for compromise. False where the recovery stands on this device.
-	Refused bool
 	// What this device may answer it: approve, deny, revoke.
 	Decisions []string
 }
@@ -511,10 +511,10 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 			SidecarId:    item.SidecarId,
 			MemberId:     item.MemberId,
 			Position:     item.Position,
+			Refused:      item.Refused,
 			RaisedAt:     time.UnixMilli(item.RaisedAtMs),
 			SafetyNumber: self.itemSafetyNumber(authority, item),
 			JoinsAs:      memberInviteRoleWord(item.JoinsAs),
-			Refused:      item.Refused,
 			Decisions:    kind.eligible(self, authority, item),
 		}
 		if item.ProposalId != "" {
