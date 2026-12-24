@@ -327,15 +327,27 @@ func TestMemberRemovalOfOneThisLogLacksReadsItsEndFirst(t *testing.T) {
 		t.Errorf("one the log does not hold, signed: %v", err)
 	}
 
-	func() {
-		world.projection.stateLock.Lock()
-		defer world.projection.stateLock.Unlock()
-		world.projection.entries[len(world.projection.entries)-1] = []byte{0xff}
-	}()
-	for _, loses := range []bool{false, true} {
-		_, err := admin.RemoveMember(ctx, &MemberRemoveArgs{MemberId: testConfigId("nobody"), Origin: SidecarActConfirmed, LoseInboxes: loses})
-		if !errors.Is(err, ErrMemberPlanBehind) || errors.Is(err, ErrMemberPlanNoMember) {
-			t.Errorf("a log that can't be read, inboxes lost %v: %v", loses, err)
+	held := func(why string) {
+		for _, loses := range []bool{false, true} {
+			_, err := admin.RemoveMember(ctx, &MemberRemoveArgs{MemberId: testConfigId("nobody"), Origin: SidecarActConfirmed, LoseInboxes: loses})
+			if !errors.Is(err, ErrMemberPlanBehind) || errors.Is(err, ErrMemberPlanNoMember) {
+				t.Errorf("%s, inboxes lost %v: %v", why, loses, err)
+			}
 		}
 	}
+	swapLast := func(entry []byte) []byte {
+		world.projection.stateLock.Lock()
+		defer world.projection.stateLock.Unlock()
+		last := &world.projection.entries[len(world.projection.entries)-1]
+		entry, *last = *last, entry
+		return entry
+	}
+	last := swapLast([]byte{0xff})
+	held("a log that can't be read")
+	swapLast(last)
+	if _, err := admin.PlanMemberRemoval(ctx, testConfigId("nobody")); !errors.Is(err, ErrMemberPlanNoMember) {
+		t.Errorf("the log read again: %v", err)
+	}
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: client.State().Pin().GetVersion() + 1})
+	held("a log that ends before what a hint named")
 }
