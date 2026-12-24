@@ -510,17 +510,11 @@ func (self *agentsMergeRun) threads(ctx context.Context, count func(landed bool)
 	slices.SortFunc(threads, func(a *thread, b *thread) int { return strings.Compare(a.directory, b.directory) })
 	for _, next := range threads {
 		err := self.walk(ctx, next.directory, nil, func(filePath string) error {
-			history, err := self.source.History(ctx, &EvsReadArgs{Path: filePath})
-			if errors.Is(err, ErrEvsPathAbsent) {
-				return nil
-			}
-			if err != nil {
+			first, err := self.first(ctx, filePath)
+			if err != nil || first == nil {
 				return err
 			}
-			if !history.Whole || len(history.Versions) == 0 || self.settings.MessageHistoryMaxCount < len(history.Versions) {
-				return nil
-			}
-			if first := history.Versions[len(history.Versions)-1]; !first.Removed && !first.Ignored && next.newest.Before(first.Time) {
+			if !first.Removed && !first.Ignored && next.newest.Before(first.Time) {
 				next.newest = first.Time
 			}
 			return nil
@@ -855,6 +849,23 @@ func (self *agentsMergeRun) ownClean(signerId Id, provenance *EvsPushProvenance)
 	return signerId == self.driverId && self.textTrusted(signerId, provenance) && provenance.AgentId == nil
 }
 
+// The first version of the source's message at filePath, nil where its readers have none: refused past agentsWalkReadMaxCount
+// times MessageHistoryMaxCount versions written over it, since the copy would leave the message behind.
+func (self *agentsMergeRun) first(ctx context.Context, filePath string) (*EvsHistoryVersion, error) {
+	walks := newAgentsWalks()
+	for range agentsWalkReadMaxCount {
+		first, _, err := walks.readMessage(ctx, self.source, Id{}, filePath, self.settings.MessageHistoryMaxCount)
+		switch {
+		case errors.Is(err, errAgentMessageUnfinished):
+		case errors.Is(err, errAgentMessageWithheld), errors.Is(err, ErrEvsPathAbsent):
+			return nil, nil
+		default:
+			return first, err
+		}
+	}
+	return nil, fmt.Errorf("%w: a message has more versions than the merge reads: %s", ErrStorageMergeRefused, filePath)
+}
+
 // The copy of the message at filePath as its readers take it (readMessageFirst, agents_trust.go's support row): nil
 // for a file under inbox/ that no reader takes, which stays behind.
 func (self *agentsMergeRun) message(ctx context.Context, filePath string) (*agentsMergeCopy, error) {
@@ -863,19 +874,12 @@ func (self *agentsMergeRun) message(ctx context.Context, filePath string) (*agen
 	if !ok {
 		return nil, nil
 	}
-	history, err := self.source.History(ctx, &EvsReadArgs{Path: filePath})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return nil, nil
-	}
+	first, err := self.first(ctx, filePath)
 	if err != nil {
 		return nil, err
 	}
-	if !history.Whole || len(history.Versions) == 0 || settings.MessageHistoryMaxCount < len(history.Versions) {
+	if first == nil || first.Removed || first.Ignored {
 		// withheld from its readers
-		return nil, nil
-	}
-	first := history.Versions[len(history.Versions)-1]
-	if first.Removed || first.Ignored {
 		return nil, nil
 	}
 	buffer := &agentCardBuffer{maxByteCount: settings.MessageMaxByteCount}
@@ -910,32 +914,35 @@ func (self *agentsMergeRun) message(ctx context.Context, filePath string) (*agen
 // Carries the newest permitted version of a listed file outside §20.4's layout, through a Blob. A removal ends the
 // search only when its signer is allowed to write the path. Nil where none stands to carry.
 func (self *agentsMergeRun) other(ctx context.Context, filePath string) (*bool, error) {
-	history, err := self.source.History(ctx, &EvsReadArgs{Path: filePath})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
+	walk := &agentPathWalk{path: filePath}
 	var version *EvsHistoryVersion
-	for _, candidate := range history.Versions {
+	for count := 0; version == nil; count += 1 {
+		if agentsWalkReadMaxCount*self.settings.MessageHistoryMaxCount <= count {
+			return nil, fmt.Errorf("%w: a file has more versions of devices that don't count than the merge reads: %s", ErrStorageMigrationIncomplete, filePath)
+		}
+		candidate, err := walk.next(ctx, self.source)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return nil, nil
+		}
+		if errors.Is(err, ErrAgentCardWithheld) {
+			return nil, fmt.Errorf("%w: the ordinary path's authorized history is incomplete", ErrStorageMigrationIncomplete)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if candidate == nil {
+			return nil, nil
+		}
 		if candidate.Ignored {
 			continue
 		}
 		if !self.sourceAuthority.UntaggedConsented(candidate.SignerSidecarId, self.memberId) {
-			if self.alarmSourcePath != nil {
+			if self.alarmSourcePath != nil && count < self.settings.MessageHistoryMaxCount {
 				self.alarmSourcePath(candidate)
 			}
 			continue
 		}
 		version = candidate
-		break
-	}
-	if version == nil {
-		if !history.Whole {
-			return nil, fmt.Errorf("%w: the ordinary path's authorized history is incomplete", ErrStorageMigrationIncomplete)
-		}
-		return nil, nil
 	}
 	if version.Removed {
 		return nil, nil

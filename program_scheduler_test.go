@@ -40,13 +40,13 @@ func TestRunnerRefuses25thRunInADay(t *testing.T) {
 		t.Fatal(err)
 	}
 	limit := DefaultProgramSettings().ScheduleRunDayMaxCount
-	if got, err := history.permitted(program, day.Add(23*time.Hour).In(time.FixedZone("east", 8*60*60)), limit); err != nil || got != ProgramScheduleSkippedLimit {
+	if got, err := history.permitted(program, day.Add(23*time.Hour).In(time.FixedZone("east", 8*60*60)), limit, nil); err != nil || got != ProgramScheduleSkippedLimit {
 		t.Fatal(got, err)
 	}
-	if got, err := history.permitted(program, day.Add(24*time.Hour), limit); err != nil || got != ProgramScheduleRunning {
+	if got, err := history.permitted(program, day.Add(24*time.Hour), limit, nil); err != nil || got != ProgramScheduleRunning {
 		t.Fatal(got, err)
 	}
-	if got, err := history.permitted(NewId(), day, limit); err != nil || got != ProgramScheduleRunning {
+	if got, err := history.permitted(NewId(), day, limit, nil); err != nil || got != ProgramScheduleRunning {
 		t.Fatal(got, err)
 	}
 }

@@ -19,9 +19,11 @@
 //	bound       a read passes over at most ConfigReadVersionMaxCount versions and the next goes on from there
 //	            (vault_file_walk.go), since a removed device may have written any number. Until one reaches the end the
 //	            read is not_read_to_end: it holds nothing of the file and stops no write. A write then starts the file
-//	            again and names in "older_below" how far the versions before it were read. While a file holds that key, a
-//	            setting that limits what runs, models leave or decisions pass is unanswered where the file does not hold
-//	            it, never at its default, since an older version may be stricter
+//	            again; of the notes it names in "older_below" how far the versions before it were read
+//	limits      a setting that limits something counts at its strictest over the versions passed over that a device of
+//	            the member's own wrote, until the person answers (models_member_unconfirmed.go); of any other file, and
+//	            of the member's notes, such versions give the devices' names alone ("passed_over"), so that a page says
+//	            whose notes aren't used and never shows an empty one as if nothing had been there
 //	write       only the person's act: origin SidecarActConfirmed, no harness process among the caller's ancestors,
 //	            on an approval-capable device; MCP, a hook and an unconfirmed control call are refused before anything
 //	            is read, as MCP's guard refuses the vault's harness/ path (DESIGN §16.6). One base-versioned write of
@@ -58,6 +60,8 @@ const (
 	memberHarnessConfigVersion    = 1
 	// a file started again over a history that was not read to its end: no version at or past this one counted then
 	memberHarnessConfigOlderBelowKey = "older_below"
+	// the devices named by a write over versions of theirs that count no longer
+	memberHarnessConfigPassedOverKey = "passed_over"
 )
 
 // The coverage gap a file that does not read names (DESIGN §16.7).
@@ -128,6 +132,12 @@ type memberHarnessConfigAdmissions interface {
 	ConfigWritersSince(memberId Id) uint64
 }
 
+// An authority that can tell the member's own devices, removed, parked and no longer consented ones too; with one that
+// can't, a version passed over says nothing.
+type memberHarnessConfigOwnDevices interface {
+	OwnDevice(sidecarId Id, memberId Id) bool
+}
+
 // The store's judgments at one verified state: its rows, its acl and its record logs.
 type memberHarnessConfigStateAuthority struct {
 	state *ConfigState
@@ -195,6 +205,13 @@ func (self *memberHarnessConfigStateAuthority) ConfigWritersSince(memberId Id) u
 	return since
 }
 
+// An untagged device whose admission names the member, no enclave, whether or not it stands today.
+func (self *memberHarnessConfigStateAuthority) OwnDevice(sidecarId Id, memberId Id) bool {
+	row := self.state.SidecarRow(sidecarId)
+	rowMemberId, untagged := configRowMember(row)
+	return untagged && rowMemberId == memberId && !configRowEnclave(row)
+}
+
 // AclState.ApprovalCapable, refusing an enclave's row as well.
 func (self *memberHarnessConfigStateAuthority) ApprovalCapable(sidecarId Id) bool {
 	row := self.state.SidecarRow(sidecarId)
@@ -217,6 +234,8 @@ type MemberHarnessConfigArgs struct {
 	Alarm func(alarm *RecordAlarm)
 	// Nil is DefaultModelsKeySettings.
 	Settings *ModelsKeySettings
+	// The copy that this device keeps (models_member_held.go), nil for none.
+	held *memberHarnessConfigHeld
 	// The Sidecar whose person confirms a save of what agents follow. Nil has none, so a browser saves nothing here.
 	Saver *Sidecar
 }
@@ -227,6 +246,8 @@ type MemberHarnessConfigUpdateArgs struct {
 	Origin SidecarActOrigin
 	// A harness process is among the caller's ancestors (Sidecar.HarnessAncestor), which refuses the write.
 	HarnessAncestor bool
+	// The unconfirmed settings the act says a value for: one that the change leaves as it is, is answered with that.
+	Answers []string
 	// What the write saves (harness_save.go). A browser refuses one without it.
 	saving *harnessSaving
 }
@@ -273,20 +294,35 @@ type MemberHarnessConfigRead struct {
 	// The version below which the file's history was not read when this one, or this read, started from nothing; 0 where
 	// it was read to its end.
 	OlderBelow uint64
+	// When the version taken was pushed, 0 for none.
+	TimeMillis int64
+	// The store didn't answer, and this is the copy that this device keeps (ReadOnDevice).
+	OnDevice bool
+	// The member's own devices whose versions were passed over, here or before a write that named them, newest first.
+	PassedOverDevices []*MemberHarnessConfigPassedOver
+	// The settings the person has yet to say. Key gives what counts of each until then.
+	Unconfirmed []*MemberHarnessConfigUnconfirmed
+	// The choices of those devices that limit nothing and aren't used any more.
+	NotUsed []*MemberSettingNotUsed
 	// The path's newest version, which a write is made on: 0 where evs shows nothing of the path.
 	base uint64
-	// the file's bytes and its object, nil for the defaults
-	data   []byte
-	object *harnessJsonObject
+	// whether a version by this device would be taken now
+	writer func(Id) bool
+	// the file's bytes and its object, nil for the defaults; with the unconfirmed settings at what counts of them where
+	// isShown, the file's own bytes then in stored
+	data    []byte
+	object  *harnessJsonObject
+	stored  []byte
+	isShown bool
 }
 
 // The file's bytes as read, nil for the defaults.
 func (self *MemberHarnessConfigRead) Bytes() []byte {
-	return bytes.Clone(self.data)
+	return bytes.Clone(self.fileBytes())
 }
 
-// The value at the key's path, verbatim, false where the file reads as the defaults, the key is absent, or a name on
-// its path holds no object.
+// The value that counts at the key's path, the file's own verbatim unless the setting is unconfirmed; false where the
+// file reads as the defaults, the key is absent, or a name on its path holds no object.
 func (self *MemberHarnessConfigRead) Key(path ...string) (json.RawMessage, bool) {
 	if self.object == nil || len(path) == 0 {
 		return nil, false
@@ -347,6 +383,13 @@ type memberHarnessConfigPlace struct {
 	memberId  Id
 	vaultId   Id
 	vault     MemberHarnessConfigVault
+	// a read of how the file would stand after a removal, which raises no alarm and keeps no walk
+	isDraft bool
+}
+
+// Whether the store takes what this device writes.
+func (self *memberHarnessConfigPlace) writer(sidecarId Id) bool {
+	return self.authority.ConfigWriter(sidecarId, self.memberId)
 }
 
 // The place, or the defaults' read where there is none to read.
@@ -435,14 +478,32 @@ func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnes
 // The same authenticated version selection and size limit serve the
 // separate memory file. Neither path is supplied by a tool or a caller.
 func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
-	return self.readFileBelow(ctx, place, path, 0)
+	read, err := self.readFileBelow(ctx, place, path, 0)
+	if err == nil {
+		self.keepHeld(place, path, read)
+	}
+	return read, err
+}
+
+// Keeps the config as this device just read or wrote it, for ReadOnDevice.
+func (self *MemberHarnessConfig) keepHeld(place *memberHarnessConfigPlace, path string, read *MemberHarnessConfigRead) {
+	if self.args.held == nil || path != MemberHarnessConfigPath || place.isDraft {
+		return
+	}
+	if err := self.args.held.keep(place, read); err != nil && self.args.held.failed != nil {
+		self.args.held.failed(err)
+	}
 }
 
 // The file as it stood below a version, for what a person asks to see again: 0 reads it as it is now.
 func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
-	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
+	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId, writer: place.writer}
 	key := vaultFileKey{vaultId: place.vaultId, path: path, below: below}
-	walk, err := self.walks.read(ctx, place.vault, key, newVaultFileJudge(place.authority, place.memberId), &EvsReadArgs{}, self.settings.ConfigReadVersionMaxCount)
+	walks := self.walks
+	if place.isDraft {
+		walks = newVaultFileWalks()
+	}
+	walk, err := walks.read(ctx, place.vault, key, self.judge(place, path), &EvsReadArgs{}, self.settings.ConfigReadVersionMaxCount)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
@@ -450,22 +511,84 @@ func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *membe
 		return nil, err
 	}
 	read.base, read.PassedOver = walk.newest.Version, walk.passedOver
-	for _, version := range walk.writers {
-		self.alarm(place.vaultId, version)
+	if !place.isDraft {
+		for _, version := range walk.writers {
+			self.alarm(place.vaultId, version)
+		}
 	}
-	version := walk.taken
-	if version == nil {
+	if version := walk.taken; version == nil {
 		if walk.isUnfinished() {
 			read.Source, read.OlderBelow = MemberHarnessConfigSourceNotReadToEnd, read.PassedOver[len(read.PassedOver)-1]
 			read.Reason = fmt.Sprintf("no version from %d on is one a member's device wrote, and the older ones are not read yet", read.OlderBelow)
 		}
-		return read, nil
+	} else {
+		read.Version, read.WriterSidecarId, read.TimeMillis = version.Version, version.SignerSidecarId, version.Time.UnixMilli()
+		if !version.Removed {
+			if read, err = self.readVersionAt(ctx, place, path, read); err != nil {
+				return nil, err
+			}
+		}
 	}
-	read.Version, read.WriterSidecarId = version.Version, version.SignerSidecarId
-	if version.Removed {
-		return read, nil
+	fold, _ := walk.folded.(*memberSettingsFold)
+	if path == MemberHarnessConfigPath {
+		if read.Source != MemberHarnessConfigSourceUnreadable {
+			read.limit(fold, walk.isUnfinished() || fold != nil && fold.isUnread)
+		}
+	} else if fold != nil {
+		for _, passedOver := range fold.passedOver {
+			read.namePassedOver(passedOver)
+		}
 	}
-	return self.readVersionAt(ctx, place, path, read)
+	return read, nil
+}
+
+// Whose versions of path count, and what the ones of the member's own other devices still say.
+func (self *MemberHarnessConfig) judge(place *memberHarnessConfigPlace, path string) *vaultFileJudge {
+	judge := newVaultFileJudge(place.authority, place.memberId)
+	own, ok := place.authority.(memberHarnessConfigOwnDevices)
+	if !ok {
+		return judge
+	}
+	judge.folds = func(sidecarId Id) bool { return own.OwnDevice(sidecarId, place.memberId) }
+	judge.fold = func(ctx context.Context, held any, versions []*EvsHistoryVersion) (any, error) {
+		fold, _ := held.(*memberSettingsFold)
+		settings := make([]*MemberHarnessConfigRead, len(versions))
+		if path == MemberHarnessConfigPath {
+			errs, isGone := make([]error, len(versions)), make([]bool, len(versions))
+			var group sync.WaitGroup
+			for i, version := range versions {
+				settings[i] = &MemberHarnessConfigRead{Version: version.Version}
+				if version.Removed {
+					continue
+				}
+				group.Go(func() {
+					settings[i], errs[i] = self.readVersionAt(ctx, place, path, settings[i])
+					if err := errs[i]; errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsKeyMissing) {
+						// nothing brings its bytes back, or none may ever come, and neither locks the settings
+						errs[i], isGone[i] = nil, true
+					}
+				})
+			}
+			group.Wait()
+			fold = fold.unread(slices.Contains(isGone, true))
+			if err := errors.Join(errs...); err != nil {
+				return nil, err
+			}
+		}
+		for i, version := range versions {
+			if settings[i] != nil && settings[i].Source == MemberHarnessConfigSourceUnreadable {
+				settings[i] = nil
+			}
+			fold = fold.with(version, settings[i])
+		}
+		return fold, nil
+	}
+	judge.join = func(newer any, older any) any {
+		newerFold, _ := newer.(*memberSettingsFold)
+		olderFold, _ := older.(*memberSettingsFold)
+		return newerFold.join(olderFold)
+	}
+	return judge
 }
 
 // Fills read with the bytes of the version it names.
@@ -481,29 +604,24 @@ func (self *MemberHarnessConfig) readVersionAt(ctx context.Context, place *membe
 	if err != nil {
 		return readUnreadable(read, fmt.Sprintf("version %d: %v", read.Version, err)), nil
 	}
-	read.Source, read.data, read.object = MemberHarnessConfigSourceFile, buffer.data, object
-	if raw, held := read.Key(memberHarnessConfigOlderBelowKey); held && json.Unmarshal(raw, &read.OlderBelow) != nil {
-		// a mark that doesn't read is one all the same
-		read.OlderBelow = read.Version
-	}
+	read.setFile(buffer.data, object)
+	read.loadUnconfirmed()
 	return read, nil
 }
 
-// Whether nobody knows the value at the key's path: the file does not read, or holds no such key over versions that were
-// not read, which may hold a stricter one. A setting that limits something asks this before it takes its default, and
-// the person's own version of it ends the question for good.
-func (self *MemberHarnessConfigRead) isUnanswered(path ...string) bool {
-	if self.Source == MemberHarnessConfigSourceUnreadable {
-		return true
+// The file's bytes and object, and what its writer left unread (OlderBelow).
+func (self *MemberHarnessConfigRead) setFile(data []byte, object *harnessJsonObject) {
+	self.Source, self.data, self.object = MemberHarnessConfigSourceFile, data, object
+	if raw, held := self.Key(memberHarnessConfigOlderBelowKey); held && json.Unmarshal(raw, &self.OlderBelow) != nil {
+		// a mark that doesn't read is one all the same
+		self.OlderBelow = self.Version
 	}
-	_, held := self.Key(path...)
-	return self.OlderBelow != 0 && !held
 }
 
 // read as the defaults with the gap and why.
 func readUnreadable(read *MemberHarnessConfigRead, reason string) *MemberHarnessConfigRead {
 	read.Source, read.Gap, read.Reason = MemberHarnessConfigSourceUnreadable, MemberHarnessConfigGapUnreadable, reason
-	read.data, read.object = nil, nil
+	read.data, read.object, read.stored, read.isShown, read.Unconfirmed = nil, nil, nil, false, nil
 	return read
 }
 
@@ -572,6 +690,9 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	if defaults != nil {
 		return nil, self.noVault()
 	}
+	if len(args.Answers) != 0 {
+		change = change.withAnswers(args.Answers)
+	}
 	return self.updateAt(ctx, place, args.saving, change, nil)
 }
 
@@ -609,10 +730,13 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		if len(edits) == 0 {
 			return read, nil
 		}
-		data := read.data
+		if edits, err = read.editsWithAnswers(path, edits, self.settings.ConfigPassedOverMaxCount); err != nil {
+			return nil, err
+		}
+		data := read.fileBytes()
 		if data == nil {
-			data = []byte(fmt.Sprintf(`{"%s":%d}`, memberHarnessConfigVersionKey, memberHarnessConfigVersion))
-			if read.OlderBelow != 0 {
+			data = memberHarnessConfigEmpty()
+			if read.OlderBelow != 0 && path != MemberHarnessConfigPath {
 				edits = append(slices.Clip(edits), &MemberHarnessConfigEdit{
 					Path: []string{memberHarnessConfigOlderBelowKey}, Value: json.RawMessage(strconv.FormatUint(read.OlderBelow, 10)),
 				})
@@ -630,7 +754,8 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrHarnessConfigEdit, err)
 		}
-		if read.data != nil && bytes.Equal(data, read.data) {
+		if len(read.PassedOver) == 0 && bytes.Equal(data, read.fileBytes()) {
+			// the same bytes are still written over a version that doesn't count, so this device's is the newest again
 			return read, nil
 		}
 		written := &MemberHarnessConfigRead{
@@ -638,9 +763,11 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 			VaultId:         place.vaultId,
 			WriterSidecarId: place.sidecarId,
 			OlderBelow:      read.OlderBelow,
+			writer:          place.writer,
 			data:            data,
 			object:          object,
 		}
+		written.loadUnconfirmed()
 		if path == MemberHarnessConfigPath && !self.turnsApprovalsOn && safetyApprovalTurnedOn(read, written) {
 			return nil, errSafetyApprovalTurnsOnElsewhere
 		}
@@ -668,10 +795,16 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		}
 		if result != nil && 0 < len(result.PathVersions) {
 			written.Version, written.base = result.PathVersions[0], result.PathVersions[0]
+			self.keepHeld(place, path, written)
 		}
 		return written, nil
 	}
 	return nil, fmt.Errorf("%w: %d tries", ErrHarnessConfigConflict, max(self.settings.ConfigWriteAttemptCount, 1))
+}
+
+// The file of a member who has none yet.
+func memberHarnessConfigEmpty() []byte {
+	return []byte(fmt.Sprintf(`{"%s":%d}`, memberHarnessConfigVersionKey, memberHarnessConfigVersion))
 }
 
 // A version's content past the cap.

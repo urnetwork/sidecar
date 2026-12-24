@@ -5,7 +5,10 @@
 // when the member, device or host goes away.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Arm just this device's approved schedule. A notification invalidates
 // the previous timer and triggers a fresh read. A closed subscription
@@ -15,6 +18,9 @@ func (self *ProgramScheduler) WatchSchedule(ctx context.Context, scheduleId Id, 
 	if self == nil || changes == nil || report == nil {
 		return ErrProgramScheduleRefused
 	}
+	clock := clockOrReal(self.Clock)
+	// when a due time this waited for came, zero for a read before it
+	var woke time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -25,7 +31,7 @@ func (self *ProgramScheduler) WatchSchedule(ctx context.Context, scheduleId Id, 
 			}
 		default:
 		}
-		result, err := self.RunDue(ctx, scheduleId)
+		result, err := self.runDue(ctx, scheduleId, woke)
 		if result != nil && result.Outcome != "" {
 			report(*result)
 		}
@@ -36,7 +42,7 @@ func (self *ProgramScheduler) WatchSchedule(ctx context.Context, scheduleId Id, 
 			return nil
 		}
 		due := make(chan struct{})
-		stop := ClockAfterFuncAt(clockOrReal(self.Clock), result.Next, func() { close(due) })
+		stop := ClockAfterFuncAt(clock, result.Next, func() { close(due) })
 		select {
 		case <-ctx.Done():
 			stop()
@@ -47,6 +53,11 @@ func (self *ProgramScheduler) WatchSchedule(ctx context.Context, scheduleId Id, 
 				return nil
 			}
 		case <-due:
+		}
+		// a change that comes with the due time doesn't take the wake from it
+		woke = time.Time{}
+		if now := clock.Now(); !now.Before(result.Next) {
+			woke = now
 		}
 	}
 }

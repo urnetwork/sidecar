@@ -11,6 +11,13 @@
       "allow": ["dial", "route"] },
     // R-ACL-3's default: a tag:sidecar agent reaches its owner's or sponsor's devices on 443
     { "src": ["tag:sidecar"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+    // +mail_rules
+    // a member makes addresses that lead to their own mailbox, gets the mail to them and sends as them, and none that
+    // leads to a colleague's; an Owner or Admin does so for the groups' addresses and admin's (§15.8); a Team that hands
+    // out its addresses itself removes the rules and names each
+    { "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
+    { "src": ["autogroup:admin"], "dst": ["mail:autogroup:groups"], "allow": ["send", "listen"] },
+    // -mail_rules
     // +agent_repos
     // DESIGN-COMPUTE §16.5's deposit into agent repos (§20.4): members' devices and the agents on them deposit into
     // every agent repo, an agent's inbox, and read nothing there; a Team narrows it per agent, naming the agent repos
@@ -39,6 +46,12 @@
     { "src": ["autogroup:member", "autogroup:tagged"],
       "dst": ["autogroup:member", "autogroup:tagged", "sock:*"], "allow": ["dial"],
       "approver": ["autogroup:dst-owner"], "evidence": ["device", "presence"], "maxExpiry": "30d" },
+    // +mail_rules
+    // a device asks to receive the network's mail, or a Team scope's (§15.5): an admin approves it on a device or with
+    // a presence key, until it is taken back, as mail_rules' implicit request gives
+    { "src": ["autogroup:member", "autogroup:tagged"], "dst": ["sock:smtp/*"], "allow": ["listen"],
+      "approver": ["autogroup:admin"], "evidence": ["device", "presence"], "maxExpiry": "none" },
+    // -mail_rules
   ],
   "tests": [
     // a member dials its own devices and routes through them, and dials no other member's device or tagged one

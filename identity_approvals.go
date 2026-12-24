@@ -479,7 +479,7 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 // act runs. The item closes once its decision's statement is signed and kept, or at once for a dismissal; a post whose
 // answer was lost answers ErrSidecarActPending, its statement going again with the same bytes (identity_pending.go).
 func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
-	if origin != SidecarActConfirmed {
+	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return ErrSidecarActMode
 	}
 	authority := self.authority()

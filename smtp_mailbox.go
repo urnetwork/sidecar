@@ -96,7 +96,8 @@ type SmtpMailbox interface {
 	RemoveOutbox(ctx context.Context, effectKey []byte) error
 
 	// Replaces or/<h>/<effect_key> with one outcome per recipient domain. The record is kept 30 days
-	// (§15.7), and each outcome's tls_level is the sent copy's I-11 label for that domain.
+	// (§15.7), and each outcome's tls_level is the sent copy's I-11 label for that domain. ErrSmtpMailboxNotTaken,
+	// nothing written, over the record of a send a person took back (SmtpOutcomeCancelled).
 	WriteOutcomes(ctx context.Context, effectKey []byte, outcomes []*SmtpDomainOutcome) error
 	// The effect keys of every or/ record still kept, in no promised order.
 	ListOutcomes(ctx context.Context) ([][]byte, error)

@@ -450,6 +450,8 @@ barrier evs.entry.read.after evsservice/entry.go
 barrier evs.entry.read.before evsservice/entry.go
 barrier evs.entry.state.after evsservice/sources.go
 barrier evs.entry.state.before evsservice/sources.go
+barrier evs.erase.portion.after evs_erase_versions.go
+barrier evs.erase.portion.before evs_erase_versions.go
 barrier evs.evacuate.batch_delete.after evsservice/evacuate.go
 barrier evs.evacuate.batch_delete.before evsservice/evacuate.go
 barrier evs.evacuate.container_put.after evsservice/evacuate_move.go
@@ -799,8 +801,8 @@ barrier mail.erase.completion.after mail_erase.go
 barrier mail.erase.completion.before mail_erase.go
 barrier mail.erase.cut.after mail_erase_index.go
 barrier mail.erase.cut.before mail_erase_index.go
-barrier mail.erase.deposit.after mail_erase.go
-barrier mail.erase.deposit.before mail_erase.go
+barrier mail.erase.deposit.after mail_erase_late.go
+barrier mail.erase.deposit.before mail_erase_late.go
 barrier mail.erase.index.after mail_erase_index.go
 barrier mail.erase.index.before mail_erase_index.go
 barrier mail.erase.keys.after mail_erase_closure.go
@@ -809,6 +811,8 @@ barrier mail.erase.late.after mail_erase_late.go
 barrier mail.erase.late.before mail_erase_late.go
 barrier mail.erase.message.after mail_erase.go
 barrier mail.erase.message.before mail_erase.go
+barrier mail.erase.older.after mail_erase_closure.go
+barrier mail.erase.older.before mail_erase_closure.go
 barrier mail.erase.orphan.after mail_erase.go
 barrier mail.erase.orphan.before mail_erase.go
 barrier mail.flags.write.after mail_flags.go

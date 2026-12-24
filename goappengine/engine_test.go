@@ -1,0 +1,601 @@
+//go:build ((darwin && (!ios || macos)) || (linux && !android) || windows) && !ios_extension && !sidecar_http && !sidecar_page
+
+package goappengine
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tetratelabs/wazero/experimental/sys"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The tests' file, built once by the installed Go: the engine doesn't care which Go it came from.
+var testFile = sync.OnceValues(func() ([]byte, error) {
+	source, err := os.ReadFile("testdata/program.go.txt")
+	if err != nil {
+		return nil, err
+	}
+	directory, err := os.MkdirTemp("", "goappengine")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(directory)
+	urPackage := reflect.TypeFor[sidecar.GoAppEnd]().PkgPath() + "/ur"
+	written := filepath.Join(directory, "main.go")
+	if err := os.WriteFile(written, bytes.ReplaceAll(source, []byte("UR_PACKAGE"), []byte(urPackage)), 0o600); err != nil {
+		return nil, err
+	}
+	here, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	// the program is a package of this module for this build alone
+	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {filepath.Join(here, "testprogram", "main.go"): written}})
+	if err != nil {
+		return nil, err
+	}
+	overlayPath := filepath.Join(directory, "overlay.json")
+	if err := os.WriteFile(overlayPath, overlay, 0o600); err != nil {
+		return nil, err
+	}
+	built := filepath.Join(directory, "program.wasm")
+	command := exec.Command("go", "build", "-overlay", overlayPath, "-tags", "ur_standin", "-buildmode", "c-shared", "-ldflags", "-s -w", "-o", built, "./testprogram")
+	command.Dir = here
+	command.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
+	if output, err := command.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("building the program: %w\n%s", err, output)
+	}
+	return os.ReadFile(built)
+})
+
+// One run of the file in the way that is named, and what it printed.
+type testRun struct {
+	*sidecar.GoAppEngineRun
+
+	stateLock    sync.Mutex
+	stdout       strings.Builder
+	stderr       strings.Builder
+	droppedCount int64
+	modules      []string
+	printed      chan struct{}
+}
+
+func newTestRun(t *testing.T, way string) *testRun {
+	t.Helper()
+	file, err := testFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &testRun{printed: make(chan struct{}, 1)}
+	run.GoAppEngineRun = &sidecar.GoAppEngineRun{File: file, Args: []string{"notes", way}, MaxMemoryByteCount: 128 * 1024 * 1024, MaxFileByteCount: 8 * 1024 * 1024,
+		Modules: map[string][]string{"ur.echo": {"echo"}, "ur.app": {"info", "cancel"}, "ur.evs": {"read", "write", "list", "remove"},
+			"ur.tls": {"listen", "accept", "read", "write", "close"}, "ur.mail": {"send"}},
+		Started: func(modules []string) { run.modules = modules },
+		Output: func(isErr bool, content []byte, droppedByteCount int64) {
+			run.stateLock.Lock()
+			defer run.stateLock.Unlock()
+			if isErr {
+				run.stderr.Write(content)
+			} else {
+				run.stdout.Write(content)
+			}
+			run.droppedCount += droppedByteCount
+			select {
+			case run.printed <- struct{}{}:
+			default:
+			}
+		},
+		Call: func(module string, name string, request []byte, answer func(code int32, response []byte)) {
+			answer(0, request)
+		},
+	}
+	return run
+}
+
+var testEngine = sync.OnceValues(func() (*Engine, error) {
+	directory, err := os.MkdirTemp("", "goappengine-compiled")
+	if err != nil {
+		return nil, err
+	}
+	return New(directory, nil)
+})
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if engine, err := testEngine(); err == nil {
+		_ = engine.Close(context.Background())
+		_ = os.RemoveAll(engine.directory)
+	}
+	os.Exit(code)
+}
+
+func (self *testRun) run(t *testing.T, ctx context.Context) *sidecar.GoAppEnd {
+	t.Helper()
+	engine, err := testEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err := engine.RunGoApp(ctx, self.GoAppEngineRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return end
+}
+
+// Each way a file ends reaches the core as itself: by its own code, by a rule that it broke, or by nothing left to wait
+// for.
+func TestFilesEnd(t *testing.T) {
+	for _, test := range []struct {
+		way     string
+		reason  string
+		code    int
+		message string
+		stderr  string
+	}{
+		{"return", sidecar.GoAppEndExited, 0, "", ""},
+		{"exit", sidecar.GoAppEndExited, 3, "", ""},
+		// the installed Go's runtime stops at an instruction that isn't one here; ours exits with 2
+		{"panic", sidecar.GoAppEndFailed, 0, "unreachable", "panic: on purpose"},
+		{"memory", sidecar.GoAppEndFailed, 0, "unreachable", "fatal error: out of memory"},
+		{"deadlock", sidecar.GoAppEndDeadlock, 0, "", ""},
+		{"zero id", sidecar.GoAppEndFailed, 0, "call 0 is not a new one", ""},
+		{"same id", sidecar.GoAppEndFailed, 0, "call 7000 is not a new one", ""},
+		{"outside", sidecar.GoAppEndFailed, 0, "a request lies outside of its memory", ""},
+		{"unwaiting", sidecar.GoAppEndFailed, 0, "it went on calling and never waited for an answer", ""},
+	} {
+		run := newTestRun(t, test.way)
+		if test.way == "unwaiting" || test.way == "same id" {
+			run.Call = func(module string, name string, request []byte, answer func(code int32, response []byte)) {}
+		}
+		end := run.run(t, t.Context())
+		if end.Reason != test.reason || end.ExitCode != test.code || !strings.Contains(end.Message, test.message) || !strings.Contains(run.stderr.String(), test.stderr) {
+			t.Errorf("%s: %+v, %s", test.way, end, run.stderr.String())
+		}
+	}
+}
+
+// Ending the context ends a file within a second, whether it waits or never yields (WASM-11).
+func TestAContextEndsAFile(t *testing.T) {
+	for _, way := range []string{"endless", "wait"} {
+		run := newTestRun(t, way)
+		ctx, cancel := context.WithCancel(t.Context())
+		canceled := make(chan time.Time, 1)
+		go func() {
+			<-run.printed
+			canceled <- time.Now()
+			cancel()
+		}()
+		end := run.run(t, ctx)
+		if took := time.Since(<-canceled); end.Reason != sidecar.GoAppEndStopped || 5*time.Second < took {
+			t.Errorf("%s: %+v after %s", way, end, took)
+		}
+		cancel()
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if end := newTestRun(t, "return").run(t, ctx); end.Reason != sidecar.GoAppEndStopped {
+		t.Errorf("a run whose context is over: %+v", end)
+	}
+}
+
+// A file has its arguments, a clock and files in memory up to its limit, and nothing of the computer's.
+func TestAFileFindsOnlyItsOwnPlace(t *testing.T) {
+	run := newTestRun(t, "place")
+	end := run.run(t, t.Context())
+	want := `[notes place] []
+the computer's files: true
+the computer's network: true
+one and two <nil>
+[. a a/b a/two.txt]
+false <nil>
+files end at 7 MB
+slept: true
+`
+	if end.Reason != sidecar.GoAppEndExited || end.ExitCode != 0 || run.stdout.String() != want {
+		t.Errorf("%+v\n%s%s", end, run.stdout.String(), run.stderr.String())
+	}
+}
+
+// What a file prints past its limit is counted and not passed on.
+func TestAFilePrintsWithinItsLimit(t *testing.T) {
+	settings := DefaultSettings()
+	settings.OutputByteCount, settings.OutputSecondByteCount = 1024*1024, 0
+	engine, err := New(t.TempDir(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close(context.Background())
+	run := newTestRun(t, "print")
+	end, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun)
+	if err != nil || end.ExitCode != 0 || run.stdout.Len() != 1024*1024 || run.droppedCount != 7*1024*1024 {
+		t.Errorf("%+v, %v: %d bytes printed, %d dropped", end, err, run.stdout.Len(), run.droppedCount)
+	}
+}
+
+// A file that names what the host doesn't offer isn't started, and neither is one that is no file (§58.5).
+func TestAnUnknownImportRefusesTheFile(t *testing.T) {
+	run := newTestRun(t, "return")
+	delete(run.Modules, "ur.echo")
+	run.Started = func(modules []string) { t.Error("it was started") }
+	if end := run.run(t, t.Context()); end.Reason != sidecar.GoAppEndRefused || end.Code != sidecar.GoAppEndUnknownImport || end.Message != "ur.echo echo" {
+		t.Errorf("a module that isn't offered: %+v", end)
+	}
+	run.File = []byte("not a file")
+	if end := run.run(t, t.Context()); end.Reason != sidecar.GoAppEndRefused || end.Code != refusedInvalid {
+		t.Errorf("bytes that are no module: %+v", end)
+	}
+}
+
+// What an app answers in these tests, over the bridge's message form: a u32 with the length of a JSON head, the head, and
+// bytes.
+func testMessage(t *testing.T, head any, content []byte) []byte {
+	encoded, err := json.Marshal(head)
+	if err != nil {
+		t.Error(err)
+	}
+	return append(append(binary.LittleEndian.AppendUint32(nil, uint32(len(encoded))), encoded...), content...)
+}
+
+// The ur package on this engine: calls at once and one by one, one given up, one that is too large, and http.Serve for a
+// visitor (WASM-10).
+func TestTheBridgeCarriesAServer(t *testing.T) {
+	run := newTestRun(t, "bridge")
+	stateLock := sync.Mutex{}
+	pathFiles := map[string][]byte{}
+	visitors := make(chan net.Conn, 1)
+	theirs, ours := net.Pipe()
+	visitors <- theirs
+	visited := make(chan string, 1)
+	go func() {
+		defer ours.Close()
+		if _, err := io.WriteString(ours, "GET /all HTTP/1.1\r\nHost: notes.net.example\r\nConnection: close\r\n\r\n"); err != nil {
+			t.Error(err)
+		}
+		response, err := http.ReadResponse(bufio.NewReader(ours), nil)
+		if err != nil {
+			visited <- err.Error()
+			return
+		}
+		body, err := io.ReadAll(response.Body)
+		visited <- fmt.Sprint(response.StatusCode, " ", string(body), " ", err)
+	}()
+	closed := make(chan struct{})
+	never := func(code int32, response []byte) {}
+	canceled := map[uint32]func(code int32, response []byte){}
+	run.Call = func(module string, name string, request []byte, answer func(code int32, response []byte)) {
+		headByteCount := binary.LittleEndian.Uint32(request)
+		head := struct {
+			Call uint32
+			Args struct {
+				Path         string
+				Id           uint32
+				Canceled     uint32
+				MaxByteCount int
+			}
+		}{}
+		if err := json.Unmarshal(request[4:4+headByteCount], &head); err != nil {
+			t.Error(err)
+		}
+		content := request[4+headByteCount:]
+		done := func(head any, content []byte) { answer(0, testMessage(t, head, content)) }
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		switch module + " " + name {
+		case "ur.app info":
+			done(map[string]any{"name": "notes", "canListen": true, "bridgeVersion": 1}, nil)
+		case "ur.app cancel":
+			if waiting := canceled[head.Args.Canceled]; waiting != nil {
+				waiting(8, testMessage(t, map[string]any{"message": "given up"}, nil))
+			}
+			done(map[string]any{}, nil)
+		case "ur.evs read":
+			held, ok := pathFiles[head.Args.Path]
+			switch {
+			case strings.HasSuffix(head.Args.Path, "never.txt"):
+				canceled[head.Call] = answer
+			case !ok:
+				go answer(2, testMessage(t, map[string]any{"message": "no such file"}, nil))
+			default:
+				go done(map[string]any{"version": "1"}, held)
+			}
+		case "ur.evs write":
+			pathFiles[head.Args.Path] = content
+			go func() {
+				done(map[string]any{"version": "1"}, nil)
+				// a second answer is none
+				done(map[string]any{"version": "2"}, nil)
+			}()
+		case "ur.tls listen":
+			done(map[string]any{"listener": 1, "name": "tls/443/notes", "url": "https://notes.net.example", "audience": "members"}, nil)
+		case "ur.tls accept":
+			go func() {
+				select {
+				case <-visitors:
+					done(map[string]any{"id": 2}, nil)
+				case <-closed:
+					answer(8, testMessage(t, map[string]any{"message": "closed"}, nil))
+				}
+			}()
+		case "ur.tls read":
+			go func() {
+				content := make([]byte, 1024)
+				n, err := theirs.Read(content)
+				if err != nil {
+					done(map[string]any{"end": true}, nil)
+					return
+				}
+				done(map[string]any{}, content[:n])
+			}()
+		case "ur.tls write":
+			go func() {
+				if _, err := theirs.Write(content); err != nil {
+					answer(8, testMessage(t, map[string]any{"message": "closed"}, nil))
+					return
+				}
+				done(map[string]any{}, nil)
+			}()
+		case "ur.tls close":
+			if head.Args.Id == 1 {
+				close(closed)
+			} else {
+				theirs.Close()
+			}
+			done(map[string]any{}, nil)
+		default:
+			t.Errorf("it called %s %s", module, name)
+			never(0, nil)
+		}
+	}
+	end := run.run(t, t.Context())
+	want := `notes true
+no file: true true
+given up: true
+too large: true
+at once: 200
+stopped: true
+`
+	if end.Reason != sidecar.GoAppEndExited || end.ExitCode != 0 || run.stdout.String() != want {
+		t.Fatalf("%+v\n%s%s", end, run.stdout.String(), run.stderr.String())
+	}
+	if answer := <-visited; answer != "200 GET /all: one <nil>" {
+		t.Errorf("the visitor got %s", answer)
+	}
+	if !slices.Equal(run.modules, []string{"ur.app", "ur.echo", "ur.evs", "ur.tls"}) {
+		t.Errorf("it was started with %v", run.modules)
+	}
+}
+
+// What was compiled is kept for the next start of the app, in a folder of its owner's alone, and goes after a while.
+func TestCompiledFilesAreKeptForAWhile(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "compiled")
+	keptCount := func() int {
+		count := 0
+		if err := filepath.WalkDir(directory, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() {
+				count += 1
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	open := func(settings *Settings) *Engine {
+		engine, err := New(directory, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return engine
+	}
+	engine := open(nil)
+	run := newTestRun(t, "return")
+	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(directory); err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Errorf("the folder is %v, %v", info.Mode(), err)
+	}
+	if err := open(nil).Close(t.Context()); err != nil || keptCount() == 0 {
+		t.Errorf("%d compiled files are left for the next start, %v", keptCount(), err)
+	}
+	settings := DefaultSettings()
+	settings.CompiledKeepTimeout = -time.Hour
+	if err := open(settings).Close(t.Context()); err != nil || keptCount() != 0 {
+		t.Errorf("%d old compiled files are left, %v", keptCount(), err)
+	}
+}
+
+// A file that was removed while it is open counts until it is closed, one cut short and grown again reads as zeros, and
+// a folder can't go into itself.
+func TestMemoryFilesCountWhatTheyHold(t *testing.T) {
+	files := newMemoryFiles(1024 * 1024)
+	empty := files.byteCount
+	open, errno := files.OpenFile("tmp/a", sys.O_RDWR|sys.O_CREAT, 0)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if n, errno := open.Write(bytes.Repeat([]byte("x"), 1000)); n != 1000 || errno != 0 {
+		t.Fatal(n, errno)
+	}
+	if errno := open.Truncate(10); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno := open.Truncate(20); errno != 0 {
+		t.Fatal(errno)
+	}
+	content := make([]byte, 30)
+	if n, errno := open.Pread(content, 0); n != 20 || errno != 0 || string(content[:20]) != strings.Repeat("x", 10)+strings.Repeat("\x00", 10) {
+		t.Errorf("%q, %v", content[:n], errno)
+	}
+	if errno := files.Unlink("tmp/a"); errno != 0 || files.byteCount != empty+20 {
+		t.Errorf("a removed file that is open counts %d, %v", files.byteCount-empty, errno)
+	}
+	if errno := open.Truncate(2 * 1024 * 1024); errno != sys.EIO {
+		t.Errorf("growing past the limit: %v", errno)
+	}
+	if errno := open.Close(); errno != 0 || files.byteCount != empty {
+		t.Errorf("after its last use %d bytes are left, %v", files.byteCount-empty, errno)
+	}
+	for _, name := range []string{"tmp/b", "tmp/b/c"} {
+		if errno := files.Mkdir(name, 0); errno != 0 {
+			t.Fatal(errno)
+		}
+	}
+	if errno := files.Rename("tmp/b", "tmp/b/c/d"); errno != sys.EINVAL {
+		t.Errorf("a folder went into itself: %v", errno)
+	}
+	if errno := files.Rmdir("tmp/b"); errno != sys.ENOTEMPTY {
+		t.Errorf("removing a folder with one in it: %v", errno)
+	}
+	count := 0
+	for {
+		if _, errno := files.OpenFile(fmt.Sprintf("tmp/%d", count), sys.O_RDWR|sys.O_CREAT, 0); errno != 0 {
+			break
+		}
+		count += 1
+	}
+	if 1024*1024/memoryNodeByteCount < count {
+		t.Errorf("it holds %d empty files", count)
+	}
+}
+
+// A desktop's engine keeps each network's compiled files in that network's folder, runs nothing before there is a network
+// or after the sidecar ended, and closes an engine only once nothing runs or compiles in it.
+func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var networkId *sidecar.Id
+	stateDirectory := t.TempDir()
+	keptCount := func(id sidecar.Id) int {
+		count := 0
+		if err := filepath.WalkDir(filepath.Join(stateDirectory, "goapps", id.String(), "engine"), func(path string, entry os.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() {
+				count += 1
+			}
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+		return count
+	}
+	engine := NewDesktopEngine(ctx, &DesktopArgs{NetworkId: func() *sidecar.Id { return networkId }, StateDirectory: stateDirectory})
+	run := newTestRun(t, "return")
+	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); !errors.Is(err, sidecar.ErrGoAppUnavailable) {
+		t.Errorf("a run before there is a network: %v", err)
+	}
+	for _, id := range []sidecar.Id{{1}, {2}} {
+		networkId = &id
+		if end, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); err != nil || end.Reason == sidecar.GoAppEndRefused {
+			t.Fatalf("in network %s: %+v, %v", id, end, err)
+		}
+		if keptCount(id) != 1 {
+			t.Errorf("network %s keeps %d compiled files", id, keptCount(id))
+		}
+	}
+
+	// a third network's file, whose run is stopped at once: its compile goes on while the engine ends
+	networkId = &sidecar.Id{3}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if end, err := engine.RunGoApp(stopped, run.GoAppEngineRun); err != nil || end.Reason != sidecar.GoAppEndStopped {
+		t.Errorf("a run that is stopped as it begins: %+v, %v", end, err)
+	}
+	last := engine.engine
+	cancel()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		engine.stateLock.Lock()
+		isEnded := engine.isEnded && engine.engine == nil && len(engine.ended) == 0
+		engine.stateLock.Unlock()
+		if isEnded {
+			break
+		}
+		if deadline.Before(time.Now()) {
+			t.Fatal("the engine is still open after the sidecar ended")
+		}
+	}
+	if err := last.Close(t.Context()); err != nil {
+		t.Error(err)
+	}
+	// wazero writes into the closed cache where the compile is still out, which ends the process
+	if keptCount(*networkId) != 1 {
+		t.Fatal("the engine closed while a file was being compiled")
+	}
+	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); !errors.Is(err, sidecar.ErrGoAppUnavailable) {
+		t.Errorf("a run after the sidecar ended: %v", err)
+	}
+}
+
+// Where nothing may be compiled, as in ur on a Mac, a file is interpreted: it ends as it does compiled, a loop without an
+// end too, and the core hears once that it computes for long. Compiled, it never hears that.
+func TestAFileIsInterpreted(t *testing.T) {
+	for _, interpret := range []bool{true, false} {
+		settings := DefaultSettings()
+		settings.Interpret, settings.SlowTurnTimeout = interpret, 100*time.Millisecond
+		directory := t.TempDir()
+		engine, err := New(directory, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slowCount := atomic.Int64{}
+		exits := newTestRun(t, "exit")
+		exits.Slow = func() {}
+		if end, err := engine.RunGoApp(t.Context(), exits.GoAppEngineRun); err != nil || end.Reason != sidecar.GoAppEndExited || end.ExitCode != 3 {
+			t.Errorf("interpreted %v: %+v, %v", interpret, end, err)
+		}
+		loops := newTestRun(t, "endless")
+		loops.Slow = func() { slowCount.Add(1) }
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			<-loops.printed
+			time.Sleep(5 * settings.SlowTurnTimeout)
+			cancel()
+		}()
+		end, err := engine.RunGoApp(ctx, loops.GoAppEngineRun)
+		if err != nil || end.Reason != sidecar.GoAppEndStopped {
+			t.Errorf("a loop without an end, interpreted %v: %+v, %v", interpret, end, err)
+		}
+		if got := slowCount.Load(); interpret && got != 1 || !interpret && got != 0 {
+			t.Errorf("interpreted %v: %d times slow", interpret, got)
+		}
+		cancel()
+		if err := engine.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// The package has no file for a phone, a page or a network extension, so a build of theirs that names it fails.
+func TestNoPhoneBuildsThis(t *testing.T) {
+	for _, target := range []struct{ system, processor, tags string }{
+		{"android", "arm64", ""}, {"ios", "arm64", ""}, {"js", "wasm", ""}, {"js", "wasm", "sidecar_page"}, {"darwin", "arm64", "ios_extension"},
+	} {
+		build := exec.Command("go", "build", "-o", os.DevNull, "-tags", target.tags, ".")
+		build.Env = append(os.Environ(), "GOOS="+target.system, "GOARCH="+target.processor, "CGO_ENABLED=0")
+		if output, err := build.CombinedOutput(); err == nil || !strings.Contains(string(output), "build constraints exclude all Go files") {
+			t.Errorf("%+v: %v\n%s", target, err, output)
+		}
+	}
+}

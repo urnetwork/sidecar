@@ -89,11 +89,12 @@ type HarnessLinkRefusal struct {
 // Before the reason of the computer's unlock (person_unlock.go) in a HarnessLinkRefusal.
 const HarnessLinkUnlockPrefix = "unlock_"
 
-// The reasons of an unlock that a link itself finds: this computer has none to ask with, and what the person was asked
-// for changed while they were asked.
+// The reasons of an unlock that a link itself finds: this computer has none to ask with, what the person was asked for
+// changed while they were asked, and a network on this computer has lost its keys, for which a listing is refused too.
 const (
 	HarnessLinkUnlockUnsupported = HarnessLinkUnlockPrefix + "unsupported"
 	HarnessLinkUnlockChanged     = HarnessLinkUnlockPrefix + "changed"
+	HarnessLinkUnlockKeysLost    = HarnessLinkUnlockPrefix + "keys_lost"
 )
 
 // Before the reason in a refusal's text, which is all of it that ur daemon answers.

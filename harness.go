@@ -492,8 +492,13 @@ type Harness struct {
 	firstPassWake func()
 	deadlineZone  *time.Location
 	durations     harnessDurationHistory
+	// A tuning's own Harness alone: the fields on trial, laid over the release's as a person's row would be
+	// (harness_trial.go). Set before its first run.
+	trialSettings *HarnessTunedSettings
 	// Shared claims are installed on every Sidecar before activation.
-	sessionClaims   *harnessSessionClaims
+	sessionClaims *harnessSessionClaims
+	// what a Harness without them is told of a session, nil for nothing (sessionAvailable)
+	available       harnessSessionAvailable
 	cacheBursts     harnessCacheBursts
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
@@ -834,6 +839,20 @@ func (self *Harness) Active() bool {
 		}
 	}
 	return false
+}
+
+// Whether an agent works on a turn now. An open run that waits for its person doesn't.
+func (self *Harness) Working() bool {
+	agents := func() []HarnessAgent {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		agents := make([]HarnessAgent, 0, len(self.agents))
+		for _, agent := range self.agents {
+			agents = append(agents, agent)
+		}
+		return agents
+	}()
+	return slices.ContainsFunc(agents, func(agent HarnessAgent) bool { return agent.Running() })
 }
 
 // The agent of id, or false.

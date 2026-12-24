@@ -1,0 +1,227 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: totals-1
+kind: totals
+date: 2026-12-23
+license: MPL-2.0
+csv: totals.csv
+
+Add up the receipts in `receipts/` for each vendor. Write `totals.csv` with the header `vendor,total`, one line per vendor in alphabetical order, and the amounts like `1234.50`. Money that came back counts as minus. `vendors.md` says which names belong to the same vendor; use the name in its first column.
+-- before/receipts/01.txt --
+Receipt 4013
+Paper and Co.
+2026-11-21
+  item 963   78.99
+  item 321   61.49
+TOTAL   140.48 EUR
+paid in cash
+-- before/receipts/02.txt --
+Receipt 4026
+Taxi Six
+2026-11-17
+  item 907   169.00
+TOTAL   169.00 EUR
+paid by card
+-- before/receipts/03.txt --
+Receipt 4039
+NORDWIND GmbH
+2026-11-14
+  item 248   195.31
+TOTAL   195.31 EUR
+paid by card
+-- before/receipts/04.txt --
+Receipt 4052
+Paper & Co
+2026-11-24
+  item 552   101.40
+  item 134   45.24
+TOTAL   146.64 EUR
+paid in cash
+-- before/receipts/05.txt --
+Receipt 4065
+Taxi 6
+2026-11-21
+  item 258   1.45
+  item 858   39.99
+TOTAL   41.44 EUR
+paid by card
+-- before/receipts/06.txt --
+Receipt 4078
+Nordwind
+2026-11-06
+  item 451   119.85
+  item 596   16.93
+  item 254   15.20
+TOTAL   151.98 EUR
+paid by card
+-- before/receipts/07.txt --
+Receipt 4091
+NORDWIND GmbH
+2026-11-03
+  item 313   80.46
+REFUND   80.46 EUR
+paid by card
+-- before/receipts/08.txt --
+Receipt 4104
+Nordwind GmbH
+2026-11-18
+  item 449   33.44
+  item 249   126.14
+TOTAL   159.58 EUR
+paid in cash
+-- before/receipts/09.txt --
+Receipt 4117
+KERN TOOLS
+2026-11-17
+  item 596   52.59
+  item 495   98.79
+TOTAL   151.38 EUR
+paid in cash
+-- before/receipts/10.txt --
+Receipt 4130
+Nordwind
+2026-11-23
+  item 102   41.13
+  item 171   10.56
+  item 663   3.89
+TOTAL   55.58 EUR
+paid by card
+-- before/receipts/11.txt --
+Receipt 4143
+Taxi 6
+2026-11-20
+  item 285   185.84
+TOTAL   185.84 EUR
+paid by card
+-- before/receipts/12.txt --
+Receipt 4156
+KERN TOOLS
+2026-11-25
+  item 351   50.73
+  item 272   8.96
+  item 167   57.38
+TOTAL   117.07 EUR
+paid by card
+-- before/receipts/13.txt --
+Receipt 4169
+Bakery Lind
+2026-11-22
+  item 792   55.89
+TOTAL   55.89 EUR
+paid by card
+-- before/receipts/14.txt --
+Receipt 4182
+Bakery Lind
+2026-11-01
+  item 618   161.36
+  item 484   35.64
+TOTAL   197.00 EUR
+paid by card
+-- before/receipts/15.txt --
+Receipt 4195
+Paper & Co
+2026-11-03
+  item 892   134.01
+  item 859   53.58
+TOTAL   187.59 EUR
+paid in cash
+-- before/receipts/16.txt --
+Receipt 4208
+NORDWIND GmbH
+2026-11-28
+  item 396   13.98
+  item 135   6.61
+REFUND   20.59 EUR
+paid in cash
+-- before/receipts/17.txt --
+Receipt 4221
+Paper & Co
+2026-11-03
+  item 249   106.24
+  item 254   26.53
+TOTAL   132.77 EUR
+paid in cash
+-- before/receipts/18.txt --
+Receipt 4234
+NORDWIND GmbH
+2026-11-21
+  item 128   39.74
+  item 958   2.67
+  item 474   6.83
+TOTAL   49.24 EUR
+paid by card
+-- before/receipts/19.txt --
+Receipt 4247
+KERN TOOLS
+2026-11-19
+  item 242   50.95
+  item 647   111.29
+TOTAL   162.24 EUR
+paid in cash
+-- before/receipts/20.txt --
+Receipt 4260
+Paper & Co
+2026-11-22
+  item 832   128.79
+TOTAL   128.79 EUR
+paid by card
+-- before/receipts/21.txt --
+Receipt 4273
+KERN TOOLS
+2026-11-28
+  item 363   69.49
+  item 515   14.49
+  item 869   1.36
+TOTAL   85.34 EUR
+paid by card
+-- before/receipts/22.txt --
+Receipt 4286
+Paper & Co
+2026-11-13
+  item 291   34.57
+TOTAL   34.57 EUR
+paid by card
+-- before/receipts/23.txt --
+Receipt 4299
+Bakery Lind
+2026-11-28
+  item 771   27.05
+TOTAL   27.05 EUR
+paid in cash
+-- before/receipts/24.txt --
+Receipt 4312
+Paper and Co.
+2026-11-11
+  item 324   162.33
+  item 736   17.67
+TOTAL   180.00 EUR
+paid by card
+-- before/vendors.md --
+# Vendors
+
+The same shop writes its name in different ways on its receipts:
+
+| Vendor | Also written |
+|---|---|
+| Nordwind | NORDWIND GmbH, Nordwind GmbH |
+| Paper & Co | Paper and Co. |
+| Kern Tools | KERN TOOLS |
+| Bakery Lind | - |
+| Taxi Six | Taxi 6 |
+-- after/totals.csv --
+vendor,total
+Bakery Lind,279.94
+Kern Tools,516.03
+Nordwind,510.64
+Paper & Co,950.84
+Taxi Six,396.28
+-- wrong/totals.csv --
+vendor,total
+Bakery Lind,279.94
+KERN TOOLS,516.03
+NORDWIND GmbH,345.60
+Nordwind,207.56
+Nordwind GmbH,159.58
+Paper & Co,630.36
+Paper and Co.,320.48
+Taxi 6,227.28
+Taxi Six,169.00

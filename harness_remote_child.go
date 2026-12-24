@@ -360,6 +360,16 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	if err := parent.journalWith(life, entry, nil, false, ""); err != nil {
 		return nil, err
 	}
+	// the child acts from the first subscription on
+	ended, err := parent.nameRemoteChild(life, registered.Run, target.writer)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if !keep {
+			ended(true)
+		}
+	}()
 	if !stop() || life.Err() != nil {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -385,6 +395,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 		}
 		remote.Close()
 		cancel()
+		ended(text != "")
 		reason := HarnessStopError
 		if text != "" {
 			reason = HarnessStopEnded

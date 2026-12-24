@@ -1,4 +1,4 @@
-# metadata_list.yml v93; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v97; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -417,6 +417,18 @@
 # ext-18 is new: a git host outside URnetwork that a person listed (owner decision 1146). In the core, in no app yet.
 # v93, updated 2026-12-24 for who holds a network's log (owner decision 1188). api-7 gains when our servers took it, when
 # its person moved it home, and since when new networks keep their own. In the server, not joined yet.
+# v94, updated 2026-12-24 for releases of `ur` on GitHub (owner decision 1149). ext-17, GitHub, also sees `ur update`'s
+# daily read, and ext-11, Cloudflare in front of ur.io, no longer does.
+# v95, updated 2026-12-24 for the compute policy's address (owner decision 1199). ext-19 is new: the storage at apt.ur.io,
+# which serves the policy and its tickets in ur.io's place. Nothing is published there yet.
+# v96, updated 2026-12-24 for joining a team. api-3 gains the proof that an invited person's device sends to the device
+# that invited them, which our server carries and can't check. In the server, not joined yet. ext-19 also says that a
+# device asks again when its ticket or its policy has run out. smtp-2 and smtp-7 change once the mail proof of owner
+# decision 1214 is built: the key set's id becomes the proof's version, the commitments become SHA-256's, and smtp-7 goes,
+# since there is nothing to fetch.
+# v97, updated 2026-12-24 for a Team's invites. api-3 names who made an invitation and, once it is accepted, the person,
+# the membership and the number of keys it gave, so the same person can ask again after a lost answer. In the server, not
+# joined yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -507,10 +519,10 @@ api-2:
   owner: §12.5
 api-3:
   service: api
-  store: network_member, network_invite, network_idp, network_domain, network_scim_change; Redis {address_<hash>} attempt histories (existing; the ones every Public route's limit uses, under POST /auth/sso-discover's own key prefix)
-  sees: members (member_id, user, email, role, reauth_deadline, pending JIT state); invitations (hashed token, email, role, expiry); IdP configuration (issuer, client, vault-encrypted secret); verified domains (domain, TXT challenge, verification and daily check times), with each domain's acme_token, public in the customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1); SCIM changes awaiting an admin (Team v1); discovery attempts per caller address hash, for 10 minutes (POST /auth/sso-discover's per-address limit, 30 in 10 minutes, keyed by the address's peppered hash; no domain or address held); IdP sign-in flows in progress (state, nonce, PKCE verifier, IdP, network, the signed-in user that began one; 10 min, taken once)
+  store: network_member, network_invite, network_invite_join, network_idp, network_domain, network_scim_change; Redis {address_<hash>} attempt histories (existing; the ones every Public route's limit uses, under POST /auth/sso-discover's own key prefix)
+  sees: members (member_id, user, email, role, reauth_deadline, pending JIT state); invitations (hashed token, email until accepted, role, expiry, the member who made it; once accepted, the person, the membership and the time, and how many enrollment keys it gave, at most 5); the proof an invited person's device sends to be let in (its sidecar, member and invite, a 32-byte MAC that api can't check, and the time), shown to the team's Owners and Admins, and to a device for its own member's invites, as unverified (§7.5; owner decision 1144); IdP configuration (issuer, client, vault-encrypted secret); verified domains (domain, TXT challenge, verification and daily check times), with each domain's acme_token, public in the customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1); SCIM changes awaiting an admin (Team v1); discovery attempts per caller address hash, for 10 minutes (POST /auth/sso-discover's per-address limit, 30 in 10 minutes, keyed by the address's peppered hash; no domain or address held); IdP sign-in flows in progress (state, nonce, PKCE verifier, IdP, network, the signed-in user that began one; 10 min, taken once)
   why: sign-in, roles and SSO (§7.5, §7.6); groups, tags, device names and admissions live only in the config repo (owner decision 46); discovery's limit bounds the IdP fetches a Public route makes api do
-  ttl: members until removed; invitations until accepted or expired, at most 30 d; IdP rows until removed; domains, with their acme_token, while verified, dropped after 7 failed days; SCIM changes at most 7 d; discovery attempt histories 10 min, a family that exists today and so also sits in ops-3's bundles
+  ttl: members until removed; invitations until their end, at most 30 d, their email gone once accepted, and an accepted one gone sooner with its member; a device's proof until the device is admitted, refused or removed, or its member or network goes, at most 30 d; IdP rows until removed; domains, with their acme_token, while verified, dropped after 7 failed days; SCIM changes at most 7 d; discovery attempt histories 10 min, a family that exists today and so also sits in ops-3's bundles
   owner: §7.6
 api-4:
   service: api; connect (contract gate); taskworker (the ephemeral reaper)
@@ -1127,7 +1139,7 @@ ext-10:
 ext-11:
   service: Cloudflare, which terminates https://ur.io
   store: external
-  sees: every request to https://ur.io, page requests, smtp-7's fetches and `ur update`'s daily reads of `latest.json` among them, with the client's address and time; it can alter page script, and through it request views while that script runs; never the key origin's code, key or token, since sidecar.ur.io is served direct (EX7; §19.5's W10)
+  sees: every request to https://ur.io, page requests and smtp-7's fetches among them, with the client's address and time; it can alter page script, and through it request views while that script runs; never the key origin's code, key or token, since sidecar.ur.io is served direct (EX7; §19.5's W10)
   why: ur.io is served through it; the key origin is not (owner decision 211)
   ttl: Cloudflare's
   owner: §18.8
@@ -1169,8 +1181,8 @@ ext-16:
 ext-17:
   service: GitHub, which serves the release artifacts
   store: external
-  sees: per download, by install.sh or `ur update`, the client's address and time and the file's name, which names the release, the system and the architecture; no account, token, cookie or sidecar id
-  why: a release's artifacts are assets of its GitHub release, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45)
+  sees: per daily check of `ur`, the client's address and time, which say that the address runs `ur`; per download, by install.sh or `ur update`, those and the file's name, which names the release, the system and the architecture; no account, token, cookie or sidecar id
+  why: a release of `ur` is one of urnetwork/sidecar on GitHub, statement, sums, signatures and artifacts, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45; owner decision 1149)
   ttl: GitHub's
   owner: §4.10
 ext-18:
@@ -1180,6 +1192,13 @@ ext-18:
   why: the person listed that host and repository, and their agents clone and push there (owner decision 1146; DESIGN-COMPUTE.md §57)
   ttl: the host's own; a key or repository removed here ends nothing there
   owner: DESIGN-COMPUTE.md §57
+ext-19:
+  service: the storage and CDN at https://apt.ur.io, which serve URnetwork's public files, the compute policy and its daily tickets among them
+  store: external
+  sees: from a device whose person or agent has asked for remote models or a cloud computer, about every 6 hours and when a call finds its ticket or its policy has run out, the address and time of the fetch and which policy version and which day's ticket it asks for; the monitoring's own reads; no account, token, cookie or sidecar id
+  why: a device needs the newest signed policy and a current ticket before any remote work, and trusts their signature and not the host (owner decision 1199; DESIGN-COMPUTE.md §5.4)
+  ttl: the provider's
+  owner: DESIGN-COMPUTE.md §5.4
 compute-1:
   service: compute (the broker, computeservice on server/cli/compute) and taskworker (compute_settle, compute_op_recover, compute_direct_settle, compute_rollup_day)
   store: compute_op, compute_charge (daily partitions), compute_charge_day and compute_direct_mismatch (MG-C1); compute_direct_usd_request and compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>} (the holds and unsettled charges, each under its operation key), {cmpd_<k_p>} (direct calls in flight, nonce to hash and hold, and the nonces used in the last 15 seconds) and {cmpp_<k_p>} (direct calls pending while their provider's lookup fails, nonce to hold, no hash; and each UTC day's counts of the provider's settled calls and failed receipts, the failures by network)

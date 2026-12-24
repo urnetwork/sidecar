@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // A schedule's plan arm (§30.11). The host checks the signed agent
 // selection separately. A successful preflight never reserves money,
@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,9 @@ import (
 func (self *Sidecar) checkProgramScheduledPlan(ctx context.Context, model ProgramScheduledModel) error {
 	if !ProgramPlanModel(model.Model) || self == nil || ctx.Err() != nil {
 		return ErrScheduledPlanEnded
+	}
+	if programKeyModel(model.Model) {
+		return self.checkProgramScheduledKey(ctx, model)
 	}
 	provider, _, _ := strings.Cut(model.Model, "-")
 	if !planLoginIdKnown(provider) {
@@ -45,6 +49,51 @@ func checkScheduledPlanCopy(ctx context.Context, model ProgramScheduledModel, pr
 	opened, err := store.Open(ctx, provider)
 	if err != nil {
 		return ErrScheduledPlanEnded
+	}
+	opened.Clear()
+	return nil
+}
+
+// The same for a model on one of the person's provider keys.
+func (self *Sidecar) checkProgramScheduledKey(ctx context.Context, model ProgramScheduledModel) error {
+	router, err := self.InferRouter()
+	if err != nil {
+		return ErrScheduledKeyEnded
+	}
+	store, err := self.ProviderKeyStore()
+	if err != nil {
+		return ErrScheduledKeyEnded
+	}
+	return checkScheduledKeyCopy(ctx, model, router.Check, store)
+}
+
+// A person set both a limit and a price before nobody watches (DESIGN-THIRD-PASS §56.10), then the router's own check,
+// then this device's ability to open the key.
+func checkScheduledKeyCopy(ctx context.Context, model ProgramScheduledModel, check func(context.Context, *InferRequest) error, store *ProviderKeyStore) error {
+	name, err := InferParseModelName(model.Model, DefaultInferSettings())
+	if err != nil {
+		return ErrScheduledKeyEnded
+	}
+	entry, err := store.Get(ctx, name.Provider)
+	if err != nil || entry.Usable() != nil {
+		return ErrScheduledKeyEnded
+	}
+	picked := slices.IndexFunc(entry.Choices.Models, func(picked *ProviderKeyModel) bool { return picked.Name == name.Model })
+	if picked < 0 {
+		return ErrScheduledKeyEnded
+	}
+	if entry.Choices.NoLimit || entry.Choices.Models[picked].Price == nil {
+		return ErrScheduledKeyUnbounded
+	}
+	if err := check(ctx, &InferRequest{Model: model.Model}); err != nil {
+		if stop := scheduledKeyError(err); stop != nil {
+			return stop
+		}
+		return ErrScheduledKeyEnded
+	}
+	opened, err := store.Open(ctx, entry.RepoId, false)
+	if err != nil {
+		return ErrScheduledKeyEnded
 	}
 	opened.Clear()
 	return nil

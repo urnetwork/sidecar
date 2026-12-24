@@ -360,7 +360,7 @@ func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error 
 	if self.instance.networkRestored(self.enrolledNetworkId()) && !credential.Replace {
 		return ErrSidecarRestored
 	}
-	if stores := self.hostCredentialStores(); 0 < len(stores) {
+	if stores := self.hostCredentialStores(); 0 < len(stores) && !credential.paired {
 		// D-TRUST-3: ur refuses to enroll beside a readable network credential
 		return ErrSidecarHostCredentialStore
 	}

@@ -49,11 +49,11 @@ type harnessFolderSweep struct {
 func (self *harnessFolderSweep) fate(mark *harnessFolderMark) harnessFolderFate {
 	owner := &self.owners.owner
 	switch {
-	case mark.Instance == "" || mark.Instance != owner.Instance && !self.owners.former[mark.Instance]:
+	case mark.Instance == "" || mark.Instance != owner.Instance:
 		return harnessFolderNotOurs
 	case mark.Going || self.owners.erased[mark.Device]:
 		return harnessFolderErased
-	case mark.Network == "" || self.erasedOnly:
+	case mark.Network == "" || self.erasedOnly || self.owners.kept[mark.Device]:
 		return harnessFolderNotOurs
 	case mark.Network == owner.Network && !self.left:
 		return harnessFolderMayBeOpen
@@ -107,7 +107,7 @@ func (self *harnessFolderSweep) run(ctx context.Context) (int, error) {
 func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name string) (bool, error) {
 	lock, err := lockHarnessFolder(parent, name)
 	if err != nil {
-		return false, nil
+		return false, self.missed(parent, name, err)
 	}
 	if lock.read() != nil {
 		return false, lock.release()
@@ -143,6 +143,25 @@ func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name 
 	return removeHarnessFolder(parent, name, lock)
 }
 
+// What it means for the sweep that the lock of the folder of that name wasn't to be had: err where the folder was to go
+// whatever is in it, so that nobody is told it went; nil where it is gone or stays for somebody else.
+func (self *harnessFolderSweep) missed(parent *os.Root, name string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	mark, readErr := readHarnessFolderMark(parent, name)
+	switch {
+	case errors.Is(readErr, fs.ErrNotExist):
+		return nil
+	case readErr == nil && self.fate(mark) == harnessFolderErased:
+		return err
+	case readErr != nil && self.erasedOnly && !errors.Is(err, errHarnessFolderHeld):
+		// whose it is can't be told. One that is held and doesn't read is a session's at work, on Windows
+		return err
+	}
+	return nil
+}
+
 // Removes a folder whose lock file says that it goes, and that file, its lock held: whether the folder went.
 func removeHarnessFolder(parent *os.Root, name string, lock *harnessFolderLock) (bool, error) {
 	if err := parent.RemoveAll(name); err != nil {
@@ -173,11 +192,12 @@ func (self *Harness) sweepWorkspaces(ctx context.Context) {
 	self.sweepWorkspacesOf(ctx, false)
 }
 
-// See sweepWorkspaces; with erasedOnly it finishes with what the person had erased here, and looks at nothing else.
-func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
+// See sweepWorkspaces; with erasedOnly it finishes with what the person had erased here, and looks at nothing else. False
+// where something it was to take still stands.
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) bool {
 	sweep := self.folderSweep(erasedOnly)
 	if sweep == nil {
-		return
+		return true
 	}
 	if erasedOnly {
 		// a folder that something works in is passed over
@@ -192,6 +212,7 @@ func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
 		self.foldersRemoved(ctx)
 	}
 	self.kept.wake(self)
+	return err == nil
 }
 
 // The outside repositories' stores that stood for removed folders alone go too.

@@ -111,7 +111,7 @@ func (self *harnessAgent) selectReviewer(ctx context.Context, choice *harnessRev
 // The device's recommended local worker can also qualify. Its display
 // preference supplies no evidence for the task, signature or live route.
 func harnessReviewCandidate(row *InferPickerRow, task PickerTask) bool {
-	return row != nil && row.Worker != nil && row.Worker.Kind != InferCatalogKindPlan && row.Worker.pickerBenchMember() && row.Worker.Unavailable == "" &&
+	return row != nil && row.Worker != nil && !row.Worker.Kind.personal() && row.Worker.pickerBenchMember() && row.Worker.Unavailable == "" &&
 		row.Mentor == nil && row.Disabled == "" && !row.WholeTask && !row.Tag.Disabled && row.Tag.Task == task
 }
 

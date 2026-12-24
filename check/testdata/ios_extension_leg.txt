@@ -281,12 +281,15 @@ identity_recover.go
 identity_remove_api.go
 identity_revoke_cloud.go
 identity_revoke_device.go
+identity_revoke_keep_other.go
 identity_revoke_plan.go
+identity_revoke_read.go
 identity_revoke_self.go
 identity_sign.go
 keys_instance.go
 keys_keychain.go
 keys_keychain_stream.go
+keys_lost.go
 keys_recovery.go
 keys_recovery_seal.go
 keys_recovery_words.go
@@ -348,7 +351,9 @@ record_export_ocsf.go
 record_export_otel.go
 record_file_opening.go
 record_hash.go
+record_hidden.go
 record_ingest.go
+record_judged_word.go
 record_kind.go
 record_ledger.go
 record_log.go
@@ -367,6 +372,7 @@ record_receipt.go
 record_redact.go
 record_redact_entropy.go
 record_redact_rules.go
+record_refused.go
 record_route.go
 record_run.go
 record_run_index.go
@@ -376,6 +382,7 @@ record_slot.go
 record_spool.go
 record_spool_locked.go
 record_team.go
+record_unchecked.go
 record_verify.go
 record_verify_ahead.go
 record_verify_packet.go
