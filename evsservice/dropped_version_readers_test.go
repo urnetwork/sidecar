@@ -56,9 +56,9 @@ func (self *dropIndexClientWorld) storedByteCount() uint64 {
 }
 
 // What each reader of whole records answers once a drop took the first count versions of a.txt, each of whose content
-// rode inline in its push's record and took a count-th of stored bytes, the DROP writing newest again as the version
-// that stays. early is a mirror that held the ref before the drop.
-func (self *dropIndexClientWorld) checkDroppedVersionReaders(early *sidecar.EvsMirror, count int, stored uint64, newest string) {
+// rode inline in its push's record, the DROP writing newest again as the version that stays. early is a mirror that
+// held the ref before the drop.
+func (self *dropIndexClientWorld) checkDroppedVersionReaders(early *sidecar.EvsMirror, count int, newest string) {
 	t := self.t
 	t.Helper()
 	history, err := self.repo.History(self.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Provenance: true})
@@ -75,8 +75,8 @@ func (self *dropIndexClientWorld) checkDroppedVersionReaders(early *sidecar.EvsM
 		t.Errorf("history reads %d of a.txt's %d dropped versions as dropped", dropped, count)
 	}
 
-	if left := self.storedByteCount(); left == 0 || left*uint64(count) != stored {
-		t.Errorf("storage status counts %d bytes of a.txt's one version, and %d of the %d before the drop", left, stored, count)
+	if left := self.storedByteCount(); left != uint64(len(newest)) {
+		t.Errorf("storage status counts %d bytes of a.txt, whose one version left is %q", left, newest)
 	}
 
 	dir := t.TempDir() + "/export"
@@ -141,9 +141,11 @@ func TestDroppedVersionReadersOfWholeRecords(t *testing.T) {
 	if _, err := early.Sync(world.ctx); err != nil {
 		t.Fatalf("a mirror before the drop: %v", err)
 	}
-	stored := world.storedByteCount()
+	if stored := world.storedByteCount(); stored != uint64(len("alpha"+"beta"+"gamma")) {
+		t.Fatalf("storage status counts %d bytes of a.txt's three versions", stored)
+	}
 	world.dropAndWriteOn(preview)
-	world.checkDroppedVersionReaders(early, 3, stored, "gamma")
+	world.checkDroppedVersionReaders(early, 3, "gamma")
 }
 
 // The same where a push in parts wrote a dropped version: the part that held it comes with zeros in it, so the parts no
@@ -182,9 +184,8 @@ func TestDroppedVersionReadersOfAPushInParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored := world.storedByteCount()
 	world.dropAndWriteOn(preview)
-	world.checkDroppedVersionReaders(early, 2, stored, "beta")
+	world.checkDroppedVersionReaders(early, 2, "beta")
 }
 
 // Zeros evs sends for a version no DROP took refuse the record, whatever else the ref dropped.
