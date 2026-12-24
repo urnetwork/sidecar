@@ -152,10 +152,11 @@ func sidecarJwtNetwork(byJwt string) Id {
 }
 
 // Whether this instance keeps anything of a network it isn't in: what a start over or a login that was cut off left, a
-// store that a sign-out left, or what an erase still has to take.
+// store that a sign-out left, a session's folder of an earlier device, or what an erase still has to take.
 func (self *SidecarInstance) keepsNetwork(networkId Id) (bool, error) {
 	if document := self.currentDocument(); document != nil &&
-		(document.erasesNetwork(networkId) || 0 <= document.retainedNetworkIndex(networkId) || 0 <= document.leftStoresIndex(networkId)) {
+		(document.erasesNetwork(networkId) || 0 <= document.retainedNetworkIndex(networkId) || 0 <= document.leftStoresIndex(networkId) ||
+			0 < len(self.workspaceDevicesStanding(document, networkId))) {
 		return true, nil
 	}
 	entries, err := self.backend.List(networkDirectoryPath(networkId) + "/")
