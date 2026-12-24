@@ -76,18 +76,8 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 	if err := self.instance.stateError(); err != nil {
 		return Id{}, err
 	}
-	if retained, ok := self.instance.retainedStartOverNetwork(*networkId); ok {
-		if !retained.ReplacementCommitted {
-			return Id{}, ErrSidecarStartOverPending
-		}
-		// The current keychain is the proof that authorizes deleting the archive. Finish that
-		// cleanup before signing this client out or wiping its local proof.
-		if err := self.instance.finishRetainedStartOver(*networkId); err != nil {
-			return Id{}, err
-		}
-		if _, ok := self.instance.retainedStartOverNetwork(*networkId); ok {
-			return Id{}, ErrSidecarStartOverCleanupPending
-		}
+	if self.instance.startOverPending(*networkId) {
+		return Id{}, ErrSidecarStartOverPending
 	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	record, err := loadSidecarIdentity(secrets)
@@ -140,6 +130,21 @@ func sidecarClientGone(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized && apiErr.Code != SidecarApiCodeRestoreRequired
 }
 
+// Waits until no generation runs, which the run loop sees to.
+func (self *Sidecar) awaitGenerationStopped(ctx context.Context) error {
+	for {
+		running, changed := self.runningGenerationNumber.Get()
+		if running == 0 {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // Whether this sidecar's client may still be live at api: anything but a generation a confirmed rejection ended.
 func (self *Sidecar) clientLive() bool {
 	self.stateLock.Lock()
@@ -161,9 +166,10 @@ type sidecarLogoutDirectoryBackend interface {
 	removeLogoutNetworkDirectory(networkId Id) error
 }
 
-// Wipes network networkId from this instance: its open keychain closed, net/<network_id>/ removed (the whole directory
-// where the backend can, else every file in it), and its sidecar.json record dropped, so a later enrollment there is a
-// first one (§5.9). The folders its agents worked in go too (state_workspaces.go), which only an act the person confirmed
+// Wipes network networkId from this instance: its open keychain closed, what its start overs kept removed, then
+// net/<network_id>/ (the whole directory where the backend can, else every file in it), and its sidecar.json record and
+// receipts dropped, so a later enrollment there is a first one (§5.9). What was kept of a lost U goes with the last file
+// that names it. The folders its agents worked in go too (state_workspaces.go), which only an act the person confirmed
 // here may do. The erase of a network that ended here (identity_erase.go) does this part by forgetNetworkWithLock.
 func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	self.operationLock.Lock()
@@ -189,6 +195,10 @@ func (self *SidecarInstance) forgetNetworkWithLock(networkId Id) error {
 	if opened != nil {
 		opened.close()
 	}
+	// first, so a wipe that stops here still has the live keychain to go on from
+	if err := self.removeRetainedTreesWithLock(networkId); err != nil {
+		return err
+	}
 	if backend, ok := self.backend.(sidecarLogoutDirectoryBackend); ok {
 		self.forgetWrap(keychainWrapPath(networkId))
 		if err := backend.removeLogoutNetworkDirectory(networkId); err != nil {
@@ -199,10 +209,18 @@ func (self *SidecarInstance) forgetNetworkWithLock(networkId Id) error {
 			return err
 		}
 	}
-	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
+	if err := self.editDocumentWithLock(func(document *sidecarStateDocument) error {
 		document.NetworkRecords = slices.DeleteFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
 			return record.NetworkId == networkId
 		})
+		document.dropRetained(networkId)
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	if self.state.Value() == SidecarInstanceOpen {
+		// at a start the unlock does it, for only then is the U in use known
+		self.forgetLostUnlocksWithLock()
+	}
+	return nil
 }

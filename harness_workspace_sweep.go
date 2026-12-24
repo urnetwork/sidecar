@@ -49,11 +49,11 @@ type harnessFolderSweep struct {
 func (self *harnessFolderSweep) fate(mark *harnessFolderMark) harnessFolderFate {
 	owner := &self.owners.owner
 	switch {
-	case mark.Instance == "" || mark.Instance != owner.Instance && !self.owners.former[mark.Instance]:
+	case mark.Instance == "" || mark.Instance != owner.Instance:
 		return harnessFolderNotOurs
 	case mark.Going || self.owners.erased[mark.Device]:
 		return harnessFolderErased
-	case mark.Network == "" || self.erasedOnly:
+	case mark.Network == "" || self.erasedOnly || self.owners.kept[mark.Device]:
 		return harnessFolderNotOurs
 	case mark.Network == owner.Network && !self.left:
 		return harnessFolderMayBeOpen

@@ -144,6 +144,9 @@ type ApprovalRender struct {
 	Risk               SidecarRisk
 	// Filed in a tainted run (TS1).
 	Tainted bool
+	// An act that may already have been done, which this one may repeat (approval_earlier_act.go); nil for none. A device that asks for
+	// the approval must show it.
+	Earlier *ApprovalEarlierAct
 	// The entry carrying it is flagged.
 	Flagged   bool
 	NotAfter  time.Time
@@ -330,6 +333,7 @@ func approvalRenderHead(request *StoredApprovalRequest) *ApprovalRender {
 		Risk:               SidecarRisk(request.Request.GetRisk()),
 		Tainted:            request.Request.GetTainted(),
 		NotAfter:           time.UnixMilli(request.Request.GetNotAfterMillis()),
+		Earlier:            approvalEarlierActOf(request.Request),
 	}
 	if render.Kind == SidecarActionMail {
 		render.mailPreview = action.GetPreview()
@@ -454,6 +458,9 @@ func (self *ApprovalRender) Text() string {
 	// the reasons a version-5 render did not print above
 	for _, reason := range self.reasons()[withheldCount:] {
 		lines = append(lines, "  "+reason.Text+", so it takes no approval here")
+	}
+	if self.Earlier != nil {
+		lines = append(lines, "it may already have been done: "+self.Earlier.text(self.KindName))
 	}
 	asked := fmt.Sprintf("asked by sidecar %s", self.RequesterSidecarId)
 	if self.RunId != (Id{}) {

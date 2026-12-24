@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -218,8 +219,9 @@ func TestComputePolicyProductionDenyListFoldsReleaseText(t *testing.T) {
 }
 
 // A production policy names only approved display identities: its TEE and direct providers, its custody lines and the
-// providers its inference, enclave and search disclosures name. Nil takes this build's list, which approves none yet
-// (K-109), so the signer refuses every policy naming a provider.
+// providers its inference, enclave and search disclosures name. Nil takes this build's list: exactly the providers whose
+// terms the owner decided, so the signer refuses Partner P under any name, a provider without such a decision and an
+// unknown one.
 func TestPolicyBuilderProductionReleaseRefusesUnapprovedIdentity(t *testing.T) {
 	clock := newTestAttestClock(testAttestNow)
 	legacy := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: clock})
@@ -240,8 +242,28 @@ func TestPolicyBuilderProductionReleaseRefusesUnapprovedIdentity(t *testing.T) {
 	if _, err := production([]string{"teetest", "directtest"}).CheckSignable(document); err != nil {
 		t.Fatalf("approved identities were refused: %v", err)
 	}
-	if len(ComputePolicyProductionApprovedIdentities()) != 0 {
-		t.Fatal("this build approves a display identity, which waits for a recorded agreement (K-109)")
+	if approved := ComputePolicyProductionApprovedIdentities(); !slices.Equal(approved, []string{"chutes", "cathedral", "gcp", "aws"}) {
+		t.Fatalf("this build approves %q; each name waits for the owner's decision on its terms", approved)
+	}
+	// this build's own list, by an enclave's disclosure, which every one of these names can have
+	enclaveNamed := func(slug string) []byte {
+		disclosure := testAttestBuildDisclosure("enclave:"+slug, 1, 0, 14, "enclave one")
+		disclosure.Locales[0].Exposed = append(disclosure.Locales[0].Exposed, ComputePolicyEnclaveAuditLine)
+		changes := testAttestFirstChanges()
+		changes.Providers, changes.Direct = nil, nil
+		changes.Disclosures = []*ComputePolicyDisclosureChange{{Change: ComputePolicyDisclosureFact, Disclosure: disclosure}}
+		return build(changes)
+	}
+	for _, slug := range ComputePolicyProductionApprovedIdentities() {
+		if _, err := production(nil).CheckSignable(enclaveNamed(slug)); err != nil {
+			t.Errorf("%s was refused: %v", slug, err)
+		}
+	}
+	for _, slug := range []string{"partner-p", "partnerp", "engy", "saygm", "hippius", "lium", "chutes2", "unknown"} {
+		_, err := production(nil).CheckSignable(enclaveNamed(slug))
+		if !errors.Is(err, errComputePolicyProductionIdentity) || !strings.Contains(err.Error(), slug) {
+			t.Errorf("%s: %v; want an unapproved identity refusal", slug, err)
+		}
 	}
 	refusals := []struct {
 		name     string

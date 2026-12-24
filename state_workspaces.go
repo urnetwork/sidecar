@@ -4,8 +4,6 @@
 // in that network as, which a later enrollment there is not.
 //
 //	workspaces.json  in the state directory beside sidecar.json, which an older build refuses with a field it doesn't know
-//	former           the installations it was before its keys were lost for good (ConfirmNewDevice): their folders are
-//	                 still this person's to look at
 //	erased           the devices a person signed out of or erased here. It is written before anything of the network is
 //	                 removed, so a start after a kill finishes with the folders, and it stays, since a folder may stand
 //	                 where only a later start looks
@@ -35,7 +33,6 @@ const (
 // workspaces.json.
 type sidecarWorkspacesDocument struct {
 	Format int      `json:"format"`
-	Former []string `json:"former,omitempty"`
 	Erased []string `json:"erased,omitempty"`
 }
 
@@ -80,17 +77,6 @@ func (self *SidecarInstance) nameWorkspacesWithLock(name string, list func(docum
 		return storeFault(err)
 	}
 	return writeBackendFile(self.backend, stateWorkspacesPath, encoded)
-}
-
-// Keeps the installation's name for the folders its agents left. The start over of a whole installation calls it before
-// the installation takes another id: what isn't saved in those folders is still the person's.
-func (self *SidecarInstance) keepFormerWorkspacesWithLock() error {
-	document := self.currentDocument()
-	if document == nil {
-		return nil
-	}
-	former := workspaceOwnerName(document.InstanceId, Id{})
-	return self.nameWorkspacesWithLock(former, func(document *sidecarWorkspacesDocument) *[]string { return &document.Former })
 }
 
 // Says that every folder of this device in networkId goes, by an act the person confirmed here.

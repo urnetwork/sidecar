@@ -1345,6 +1345,21 @@ func (self *CloudGcpAdapter) openSignInOf(start *CloudSignInStart) (*cloudGcpOpe
 	return open, Id(key), nil
 }
 
+// See CloudSignInNamed.
+func (self *CloudGcpAdapter) SignsIn() bool {
+	return self.api.settings.OauthClientId != ""
+}
+
+// See CloudSignInLeaver.
+func (self *CloudGcpAdapter) LeaveSignIn(start *CloudSignInStart) {
+	if start == nil {
+		return
+	}
+	if key, ok := start.AdapterState().(cloudGcpSignInKey); ok {
+		self.endOpenSignIn(Id(key), nil)
+	}
+}
+
 // Takes the open sign-in of key away and closes it, erasing its setup token unless it is kept, the token a setup holds
 // from here.
 func (self *CloudGcpAdapter) endOpenSignIn(key Id, kept *cloudGcpSetupToken) {
@@ -1387,17 +1402,27 @@ func (self *cloudGcpOpenSignIn) setupToken(ctx context.Context, clock Clock, red
 		if taken == nil {
 			return nil, fmt.Errorf("%w: no redirect came back", errCloudGcpSignIn)
 		}
-		select {
-		case redirect := <-taken:
-			if redirect == nil {
-				return nil, fmt.Errorf("%w: no redirect came back", errCloudGcpSignIn)
+		redirect, err := func() (*url.URL, error) {
+			waitCtx, waited := cloudSignInWait(ctx)
+			defer waited()
+			select {
+			case redirect := <-taken:
+				if redirect == nil {
+					return nil, fmt.Errorf("%w: no redirect came back", errCloudGcpSignIn)
+				}
+				return redirect, nil
+			case <-clock.After(lapse.Sub(clock.Now())):
+				return nil, fmt.Errorf("%w: the sign-in lapsed", errCloudGcpSignIn)
+			case <-waitCtx.Done():
+				return nil, waitCtx.Err()
 			}
-			redirectUrl = redirect.String()
-		case <-clock.After(lapse.Sub(clock.Now())):
-			return nil, fmt.Errorf("%w: the sign-in lapsed", errCloudGcpSignIn)
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		}()
+		if err != nil {
+			// nobody waits for the redirect any more: its port closes now
+			self.signIn.close()
+			return nil, err
 		}
+		redirectUrl = redirect.String()
 	}
 	token, err := self.signIn.complete(ctx, redirectUrl)
 	self.signIn.close()

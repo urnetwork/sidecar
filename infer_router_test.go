@@ -129,6 +129,8 @@ type testInferRouterWorld struct {
 	engine   *testInferEngine
 	tee      *testInferPath
 	direct   *testInferPath
+	// the path of the person's own provider keys, nil for a router without one
+	ownKey InferRemotePath
 	// the remote catalog's entries
 	remote []*InferCatalogEntry
 	// the checks
@@ -160,6 +162,9 @@ func newTestInferRouterWorld(t *testing.T, change func(world *testInferRouterWor
 	}
 	if world.direct != nil {
 		paths.paths[InferCatalogKindDirect] = world.direct
+	}
+	if world.ownKey != nil {
+		paths.paths[InferCatalogKindKey] = world.ownKey
 	}
 	router, err := newInferRouter(&inferRouterArgs{
 		Settings:      world.settings,

@@ -11,6 +11,8 @@ import (
 	"math/big"
 	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/bench/paired"
 )
 
 // A pinned request. The runner must send Effort as a provider parameter, never as prompt text.
@@ -80,50 +82,35 @@ func defaultModelCalibrationSettings() modelCalibrationSettings {
 
 // Token and time totals are aggregated across all tasks. A failed run contributes only to spend and time.
 type settingTotals struct {
-	passed, runs, capped int
-	cost, useful         uint64
-	wall, reference      time.Duration
+	paired.Totals
 }
 
-// Refuse invented usefulness, contradictory caps, and totals that cannot be represented.
+// Refuse a metered run whose spend is not its charge, and what the comparison itself refuses.
 func (self *settingTotals) add(observation CalibrationObservation) error {
 	run := observation.Run
-	passed := run.Record == RecordClean && run.Checker == CheckerPass
-	if observation.UsefulTime < 0 || run.Elapsed == nil || *run.Elapsed <= 0 ||
-		!passed && (observation.UsefulNanoUsd != 0 || observation.UsefulTime != 0) ||
-		passed && observation.Capped || observation.Request.Provenance.Billing == BillingMetered &&
+	if run.Elapsed == nil || observation.Request.Provenance.Billing == BillingMetered &&
 		(run.ChargeNanoUsd == nil || observation.SpentNanoUsd != *run.ChargeNanoUsd) {
-		return errors.New("invalid cost, time or useful work in calibration evidence")
+		return paired.ErrEvidence
 	}
-	if math.MaxUint64-self.cost < observation.SpentNanoUsd || math.MaxUint64-self.useful < observation.UsefulNanoUsd ||
-		time.Duration(math.MaxInt64)-self.wall < *run.Elapsed || time.Duration(math.MaxInt64)-self.reference < observation.UsefulTime {
-		return errors.New("calibration totals overflow")
-	}
-	if passed {
-		self.passed++
-	}
-	if observation.Capped {
-		self.capped++
-	}
-	self.runs++
-	self.cost += observation.SpentNanoUsd
-	self.useful += observation.UsefulNanoUsd
-	self.wall += *run.Elapsed
-	self.reference += observation.UsefulTime
-	return nil
+	return self.Add(observation.paired())
+}
+
+// The observation as the comparison counts it. Elapsed must be known.
+func (self *CalibrationObservation) paired() paired.Run {
+	return paired.Run{Passed: self.Run.Record == RecordClean && self.Run.Checker == CheckerPass, Capped: self.Capped,
+		SpentNanoUsd: self.SpentNanoUsd, UsefulNanoUsd: self.UsefulNanoUsd, UsefulTime: self.UsefulTime, Elapsed: *self.Run.Elapsed}
 }
 
 // Exact time-token goodput for comparing settings. Cap reference time at wall time (§40.5).
 func (self settingTotals) report(value string) (SettingReport, *big.Rat, error) {
-	if self.runs == 0 || self.wall <= 0 || self.cost == 0 {
-		return SettingReport{}, nil, errors.New("missing calibration denominator")
+	goodput, err := self.Goodput()
+	if err != nil {
+		return SettingReport{}, nil, err
 	}
-	tokens := new(big.Rat).SetFrac(new(big.Int).SetUint64(self.useful), new(big.Int).SetUint64(self.cost))
-	goodput := new(big.Rat).Mul(tokens, big.NewRat(int64(min(self.wall, self.reference)), int64(self.wall)))
-	report := SettingReport{Value: value, Passed: self.passed, Runs: self.runs, Capped: self.capped, Success: float64(self.passed) / float64(self.runs), Minutes: self.wall.Minutes()}
+	report := SettingReport{Value: value, Passed: self.Passed, Runs: self.Runs, Capped: self.Capped, Success: float64(self.Passed) / float64(self.Runs), Minutes: self.Elapsed.Minutes()}
 	report.Goodput, _ = goodput.Float64()
-	if self.passed > 0 {
-		cost := float64(self.cost) / float64(self.passed)
+	if self.Passed > 0 {
+		cost := float64(self.SpentNanoUsd) / float64(self.Passed)
 		report.CostPerSolveNanoUsd = &cost
 	}
 	return report, goodput, nil
