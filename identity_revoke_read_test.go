@@ -26,10 +26,19 @@ func (self *testRevokeReadStreams) Streams(ctx context.Context, repoId Id) ([]*R
 	return self.testRecordBodySink.Streams(ctx, repoId)
 }
 
+// Names the world's network, as an enrolled device does, so that its stores open.
+func (self *revokeTestWorld) openStores() {
+	networkId := self.sidecar.currentIdentity().NetworkId
+	self.sidecar.stateLock.Lock()
+	defer self.sidecar.stateLock.Unlock()
+	self.sidecar.networkId = &networkId
+}
+
 // Removes the world's other device over streams that read answers, told how many statements were posted by then.
 func testRevokeRead(t *testing.T, timeout time.Duration, read func(ctx context.Context, posted int) error) *DeviceRevocation {
 	t.Helper()
 	world := newRevokeTestWorld(t)
+	world.openStores()
 	record, err := world.sidecar.Record()
 	if err != nil {
 		t.Fatal(err)

@@ -28,6 +28,7 @@ type testRevokeAnswerWorld struct {
 func newTestRevokeAnswerWorld(t *testing.T, before string, shown string) *testRevokeAnswerWorld {
 	t.Helper()
 	world := &testRevokeAnswerWorld{revokeTestWorld: newRevokeTestWorld(t), member: newTestMemberConfigWorld(t)}
+	world.openStores()
 	world.member.vault.put(world.member.phone, []byte(before))
 	world.member.vault.put(world.member.laptop, []byte(shown))
 	var err error
@@ -131,6 +132,45 @@ func TestRevokeKeepsWhatWasShownOverACrash(t *testing.T) {
 	}
 	if kept, isOpen, err := answers.settle(t.Context(), world.member.laptop); kept != nil || isOpen || err != nil {
 		t.Errorf("a second time: %+v, %t, %v", kept, isOpen, err)
+	}
+}
+
+// The phone was away while the network's log folded, twice, so the entry of the removal is kept no more. The person's
+// "Keep" is still carried out: the log knows the statement's position.
+func TestRevokeKeepsWhatWasShownOverAFoldedLog(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	shown := world.sidecar.shownRevokeFiles(world.sidecar.revokePreview(world.planId))
+	net := newTestConfigNet(t)
+	laptop := testConfigDevice{sidecarId: world.member.laptop, memberId: net.ownerMemberId, key: testConfigDeviceKey("owner laptop")}
+	net.admitDevice(net.owner, laptop, 0)
+	after := net.n
+	removal := net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	world.member.authority.consented[world.member.laptop] = false
+	answers := world.restarted()
+	if err := answers.keep(&deviceRevokeAnswer{SidecarId: world.member.laptop, After: after, UntilMillis: world.clock.Now().Add(time.Hour).UnixMilli(),
+		StatementId: removal.StatementId[:], Config: newDeviceRevokeAnswerFile(shown.config)}); err != nil {
+		t.Fatal(err)
+	}
+	net.fold(net.owner, net.n, 2)
+	net.fold(net.owner, net.n, 3)
+	if net.log.keptEntry(removal.Pin.GetVersion()) != nil {
+		t.Fatal("the entry of the removal is still kept")
+	}
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	answers.authority = func() SidecarAuthority { return &ConfigAuthority{client: client} }
+	if kept, isOpen, err := answers.settle(t.Context(), world.member.laptop); err != nil || isOpen || kept == nil || !kept.Config || kept.Saving {
+		t.Fatalf("after the log folded: %+v, %t, %v", kept, isOpen, err)
+	}
+	read, err := world.member.store.readFileAt(t.Context(), world.place, MemberHarnessConfigPath)
+	if err != nil || read.WriterSidecarId != world.member.phone {
+		t.Fatalf("written by %s, %v", read.WriterSidecarId, err)
+	}
+	if value, _ := read.Key("models", "tee_only"); string(value) != "true" {
+		t.Errorf("tee_only is %s", value)
+	}
+	if saving := world.saving(t); len(saving) != 0 {
+		t.Errorf("still being saved: %v", saving)
 	}
 }
 

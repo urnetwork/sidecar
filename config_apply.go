@@ -554,8 +554,9 @@ func (self *ConfigLog) keptEntry(n uint64) *configKeptEntry {
 func (self *ConfigLog) entryCarries(n uint64, statementId [sha256.Size]byte) bool {
 	kept := self.keptEntry(n)
 	if kept == nil {
-		pin, found := self.FindStatement(statementId)
-		return found && pin.GetVersion() == n
+		state := self.state.Load()
+		at, found := state.ringFind(state.n+1, statementId)
+		return found && at == n
 	}
 	if slices.ContainsFunc(kept.activations, func(activation configActivation) bool { return activation.proposalId == statementId }) {
 		return true

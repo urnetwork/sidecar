@@ -134,6 +134,7 @@ func TestMemberCarryKeepsTheNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
+		project: func(text []byte) ([]byte, int, error) { return text, 0, nil },
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
 			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
 		},

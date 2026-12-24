@@ -70,7 +70,8 @@ func TestHarnessKeepsAnUnattendedRunForTheSettings(t *testing.T) {
 	agent.Prompt(t.Context(), "go", nil)
 	look := func() {
 		t.Helper()
-		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
+		// the poll's own timer, among those of the run
+		if err := world.clock.AwaitTimerAt(t.Context(), world.clock.Now().Add(world.harness.settings.SettingsPollInterval)); err != nil {
 			t.Fatal(err)
 		}
 		world.clock.Advance(world.harness.settings.SettingsPollInterval)

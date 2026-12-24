@@ -112,9 +112,9 @@ func TestAgentsStateRefusesWithheldCardHistory(t *testing.T) {
 	if state, err := reader.State(world.ctx); state != nil || !errors.Is(err, errAgentsStateIncomplete) {
 		t.Fatalf("the withheld card gave %+v, %v", state, err)
 	}
-	// the next counts read on, and then hold its status
+	// the next counts read on, a version each, down to the card's first and up again, and then hold its status
 	var state *AgentsState
-	for range 4 {
+	for range 6 {
 		if state, err = reader.State(world.ctx); err == nil {
 			break
 		}

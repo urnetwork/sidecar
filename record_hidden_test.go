@@ -264,7 +264,7 @@ func TestRecordErasureEntryOfACompromisedWriterHides(t *testing.T) {
 		ErasureId: erasureId.Bytes(), EntryIds: [][]byte{kept.Bytes()}, Reason: uint32(sidecar.RecordErasureReasonPerson),
 	})}, nil)
 	world.publish()
-	world.fixture.CompromisedSince[world.phone.sidecarId] = world.auth.Tip().Pin().GetVersion() + 1
+	world.fixture.CompromisedSince = map[sidecar.Id]uint64{world.phone.sidecarId: world.auth.Tip().Pin().GetVersion() + 1}
 	world.publish()
 	record = world.laptop.open()
 	if state, _ := world.state(record, kept); state != sidecar.RecordEntryHidden {

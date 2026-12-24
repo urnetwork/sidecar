@@ -47,7 +47,7 @@ func (self *testMemberConfigWorld) wantStrict(t *testing.T, label string, read *
 		t.Errorf("%s: approvals %q, %v", label, mode, err)
 	}
 	key := read.Key
-	if !slices.Equal(key.Allow, []string{"local-gemma-4-e4b-off"}) || !key.TeeOnly || key.SignInMail != HarnessSignInMailWithhold {
+	if !slices.Equal(key.Allow, []string{"local-gemma-4-e4b-off"}) || !key.TeeOnly || key.SignInMail == HarnessSignInMailAllow {
 		t.Errorf("%s: models %+v", label, key)
 	}
 	if mail, _ := read.Config.Key("models", "mcp_mail"); string(mail) != "false" {

@@ -45,7 +45,8 @@ func (self *testAgentCardsWorld) takeReadCounts() (int, int) {
 	return versionCount, byteCount
 }
 
-// The laptop's agent fix, and a card of it as the phone rewrote it.
+// The laptop's agent fix, whose card stands at version 2 (the claim of its name, then its repo), and a card of it as the
+// phone rewrote it.
 func testAgentFloodedCard(t *testing.T, world *testAgentCardsWorld) (*AgentsClient, []byte) {
 	t.Helper()
 	laptop := world.client(world.laptop)
@@ -72,13 +73,13 @@ func TestCardReadsPastARemovedDevicesVersions(t *testing.T) {
 	reader := world.client(world.laptop)
 	world.takeReadCounts()
 	view, err := reader.Card(world.ctx, "fix")
-	if err != nil || view.Card.Model != "local-gemma" || view.Version != 1 || view.Newest != 301 {
+	if err != nil || view.Card.Model != "local-gemma" || view.Version != 2 || view.Newest != 302 {
 		t.Fatalf("the card under the phone's versions: %+v, %v", view, err)
 	}
-	if _, byteCount := world.takeReadCounts(); byteCount != 1 {
-		t.Errorf("%d contents read, not the card's own alone", byteCount)
+	if _, byteCount := world.takeReadCounts(); byteCount != 2 {
+		t.Errorf("%d contents read, not the card's own two alone", byteCount)
 	}
-	if view, err = reader.Card(world.ctx, "fix"); err != nil || view.Version != 1 {
+	if view, err = reader.Card(world.ctx, "fix"); err != nil || view.Version != 2 {
 		t.Fatalf("read again: %+v, %v", view, err)
 	}
 	if versionCount, byteCount := world.takeReadCounts(); versionCount != 1 || byteCount != 1 {
@@ -92,7 +93,7 @@ func TestCardReadsPastARemovedDevicesVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.takeReadCounts()
-	if view, err = reader.Card(world.ctx, "fix"); err != nil || !view.Card.IsRetired() || view.Version != 302 {
+	if view, err = reader.Card(world.ctx, "fix"); err != nil || !view.Card.IsRetired() || view.Version != 303 {
 		t.Fatalf("after its retirement: %+v, %v", view, err)
 	}
 	if versionCount, byteCount := world.takeReadCounts(); versionCount != 2 || byteCount != 1 {
@@ -390,7 +391,7 @@ func TestCardWalkEndsBeforeTheFirstAdmission(t *testing.T) {
 		t.Errorf("the walk read %d versions of before the first admission", versionCount)
 	}
 	world.members[world.laptop], world.consented[world.laptop] = world.member, true
-	if read, err := walks.readCard(world.ctx, repo, repoId, judge, "fix"); err != nil || read.Card == nil || read.Version != 1 {
+	if read, err := walks.readCard(world.ctx, repo, repoId, judge, "fix"); err != nil || read.Card == nil || read.Version != 2 {
 		t.Fatalf("with the laptop back: %+v, %v", read, err)
 	}
 }
@@ -409,21 +410,22 @@ func TestCardWritersStandFromTheirAdmission(t *testing.T) {
 	}
 	laptop := net.device("owner laptop", net.ownerMemberId)
 	net.admitDevice(net.owner, laptop, 0)
-	ownerSince := net.log.State().SidecarRow(net.owner.sidecarId).GetAdmittedAt()
-	if got := since(); got != ownerSince || got == 0 {
-		t.Fatalf("since %d with the owner's device from %d", got, ownerSince)
+	if got := since(); got != 0 {
+		t.Fatalf("since %d with the device that stands from the network's first entry", got)
 	}
-	phone := net.admitPaired("owner phone")
+	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	laptopSince := net.log.State().SidecarRow(laptop.sidecarId).GetAdmittedAt()
+	if got := since(); got != laptopSince || got == 0 {
+		t.Fatalf("since %d with the owner's first device removed, the laptop from %d", got, laptopSince)
+	}
+	phone := net.device("owner phone", net.ownerMemberId)
+	net.admitDevice(laptop, phone, configCapabilityPaired)
 	if got := since(); got != 0 {
 		t.Errorf("since %d beside a paired device", got)
 	}
-	net.admitDevice(net.owner, phone, 0)
-	if got := since(); got != ownerSince {
-		t.Errorf("since %d after the second admission, not %d", got, ownerSince)
-	}
-	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
-	if got := since(); got != net.log.State().SidecarRow(laptop.sidecarId).GetAdmittedAt() {
-		t.Errorf("since %d with the owner's first device removed", got)
+	net.admitDevice(laptop, phone, 0)
+	if got := since(); got != laptopSince {
+		t.Errorf("since %d after the second admission, not %d", got, laptopSince)
 	}
 }
 

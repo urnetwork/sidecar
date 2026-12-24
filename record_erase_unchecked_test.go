@@ -238,6 +238,16 @@ func TestRecordBaseOfARemovedDeviceTakesNothingFromAReader(t *testing.T) {
 		}
 		if live != c.reads {
 			t.Errorf("%s BASE leaves %d of %d entries to read, not %d", c.name, live, len(entries), c.reads)
+			for _, entry := range fresh.Reader().EntriesApart(world.repoId) {
+				t.Logf("apart: seq %d %s, right %v", entry.Seq, entry.State, entry.Right)
+			}
+			for _, count := range fresh.Reader().UnshownCounts(world.repoId) {
+				t.Logf("not shown: %+v", *count)
+			}
+			streams, isKnown := fresh.Reader().Streams(world.repoId)
+			for _, stream := range streams {
+				t.Logf("stream: %+v, %t", *stream, isKnown)
+			}
 		}
 	}
 }

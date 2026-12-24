@@ -126,27 +126,41 @@ func TestRecordIngestKeepsAnotherDevicesRefusedEntriesThroughAFlood(t *testing.T
 	testRecordRefusedAre(t, "after the flood", record, world.vaultId, "an honest one", "flood 3", "flood 4")
 }
 
-// A device that can't keep what it refuses leaves the deposit standing, and takes it at a later pass.
+// Wherever the device's store fails while it takes deposits in, a refused one is kept or its deposit stands, and the next
+// pass keeps it. No alarm is raised for one that isn't kept.
 func TestRecordIngestLeavesADepositItCannotKeep(t *testing.T) {
-	world := newTestRecordWorld(t)
-	ingester, depositor := world.device(true), world.device(false)
-	record := ingester.open()
-	testRecordIngest(t, record, world)
-	world.depositRefused(depositor, "not to be lost")
-	ingester.files.FailWritesAfter(0)
-	if err := record.Ingester().Ingest(t.Context(), world.vaultId); err != nil {
-		t.Fatal(err)
+	standCount := 0
+	for writeCount := 0; ; writeCount += 1 {
+		world := newTestRecordWorld(t)
+		ingester, depositor := world.device(true), world.device(false)
+		record := ingester.open()
+		testRecordIngest(t, record, world)
+		world.depositRefused(depositor, "not to be lost")
+		ingester.files.FailWritesAfter(writeCount)
+		err := record.Ingester().Ingest(t.Context(), world.vaultId)
+		ingester.files.FailWritesAfter(-1)
+		if len(world.waitingIds(ingester, depositor)) == 0 {
+			testRecordRefusedAre(t, "consumed", record, world.vaultId, "not to be lost")
+			if err == nil {
+				if standCount == 0 {
+					t.Fatal("no write failed with the deposit still standing")
+				}
+				return
+			}
+			continue
+		}
+		standCount += 1
+		kept, err := record.Ingester().Refused(world.vaultId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(kept) == 0 && len(ingester.alarmReasons()) != 0 {
+			t.Errorf("after %d writes a deposit that stands raised %v", writeCount, ingester.alarmReasons())
+		}
+		testRecordIngestThrough(t, record, world)
+		if waiting := world.waitingIds(ingester, depositor); len(waiting) != 0 {
+			t.Fatalf("after %d writes %d deposits stand once it could be kept", writeCount, len(waiting))
+		}
+		testRecordRefusedAre(t, "once it could be kept", record, world.vaultId, "not to be lost")
 	}
-	if waiting := world.waitingIds(ingester, depositor); len(waiting) != 1 {
-		t.Fatalf("%d deposits stand, not the one that couldn't be kept", len(waiting))
-	}
-	if len(ingester.alarmReasons()) != 0 {
-		t.Errorf("a deposit that stands raised %v", ingester.alarmReasons())
-	}
-	ingester.files.FailWritesAfter(-1)
-	testRecordIngestThrough(t, record, world)
-	if waiting := world.waitingIds(ingester, depositor); len(waiting) != 0 {
-		t.Fatalf("%d deposits stand once it could be kept", len(waiting))
-	}
-	testRecordRefusedAre(t, "once it could be kept", record, world.vaultId, "not to be lost")
 }

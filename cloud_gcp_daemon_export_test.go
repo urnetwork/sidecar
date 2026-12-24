@@ -138,5 +138,17 @@ func (self *CloudGcpDaemonWorldForTest) RemoveRecordWriter(t *testing.T, stackId
 	if err := NewCloudCredentialStore(world.sidecar.currentCoreSecrets()).Delete(stackId); err != nil {
 		t.Fatal(err)
 	}
+	// whether a claimed server holds the network's store is asked of the verified state, which designates none here
+	t.Cleanup(world.sidecar.InstallAuthority(&testCloudStateAuthority{revokeTestAuthority: world.revokeTestWorld.authority, state: newTestConfigNet(t).log.State()}))
 	return removed
+}
+
+// The world's authority with a verified state of its own.
+type testCloudStateAuthority struct {
+	*revokeTestAuthority
+	state *ConfigState
+}
+
+func (self *testCloudStateAuthority) configVerifiedState() *ConfigState {
+	return self.state
 }
