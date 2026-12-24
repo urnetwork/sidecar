@@ -58,7 +58,7 @@ func TestUrMailStatusPrintsTheSender(t *testing.T) {
 // The daemon's reply carries the sender's part as Status gave it, and a reply with none, a daemon's from before the
 // part, prints no sender line rather than a sender that does not run.
 func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
-	reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Sender: sidecar.MailClientSenderStatus{Problem: "this host composes no sender"}})
+	reply := sidecar.NewDaemonMailStatus(&sidecar.MailClientStatus{Sender: sidecar.MailClientSenderStatus{Problem: "this host composes no sender"}})
 	if reply.Sender == nil || reply.Sender.Running || reply.Sender.Problem != "this host composes no sender" {
 		t.Fatalf("the reply's sender %+v", reply.Sender)
 	}
@@ -77,7 +77,7 @@ func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
 func TestUrMailStatusTellsOfTheIndexerEnclave(t *testing.T) {
 	notice := &sidecar.MailIndexerNotice{EnclaveId: sidecar.NewId(), SetUpBy: sidecar.NewId(), SetUpByName: "ana@studio.example", Provider: "cathedral",
 		Disclosure: "A synthetic line.", MailAccess: "It reads each member's new mail."}
-	reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, IndexerNotice: notice})
+	reply := sidecar.NewDaemonMailStatus(&sidecar.MailClientStatus{Enabled: true, IndexerNotice: notice})
 	if lines := formatUrMailStatus(reply); reply.IndexerNotice != notice || !slices.ContainsFunc(lines, func(line string) bool {
 		return strings.HasPrefix(line, "note:") && strings.Contains(line, notice.MailAccess) && strings.Contains(line, notice.Disclosure) && strings.Contains(line, notice.SetUpByName)
 	}) {

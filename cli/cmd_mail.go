@@ -151,57 +151,8 @@ type urMailDisableReply struct {
 	Enabled bool `json:"enabled"`
 }
 
-// mail.status's reply: the status, ids and flags only. Receiving to Problem are this device's receiver; Sender is its
-// sender, nil from a daemon that says nothing of one, whose status then prints no sender line.
-type urMailStatusReply struct {
-	Enabled          bool               `json:"enabled"`
-	NetworkKnown     bool               `json:"network_known"`
-	StorageFull      bool               `json:"storage_full,omitempty"`
-	Spent            bool               `json:"spent,omitempty"`
-	DirectMx         bool               `json:"direct_mx,omitempty"`
-	Receiving        bool               `json:"receiving"`
-	Listening        bool               `json:"listening"`
-	Serving          bool               `json:"serving"`
-	ApprovalId       *sidecar.Id        `json:"approval_id,omitempty"`
-	Problem          string             `json:"problem,omitempty"`
-	Sender           *urMailSenderReply `json:"sender,omitempty"`
-	MailIndexer      bool               `json:"mail_indexer"`
-	MailIndexerKnown bool               `json:"mail_indexer_known"`
-	Prompt           string             `json:"prompt,omitempty"`
-	// What the member is told of an indexer enclave that reads their incoming mail (DESIGN-COMPUTE §11.10).
-	IndexerNotice *sidecar.MailIndexerNotice `json:"indexer_notice,omitempty"`
-}
-
-// mail.status's sender part (sidecar.MailClientSenderStatus): whether this device's sender runs, and why not where it
-// does not.
-type urMailSenderReply struct {
-	Running bool   `json:"running"`
-	Problem string `json:"problem,omitempty"`
-}
-
-// The reply of status.
-func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
-	reply := &urMailStatusReply{
-		Enabled:          status.Enabled,
-		Receiving:        status.Receiver.Running,
-		Listening:        status.Receiver.Listening,
-		Serving:          status.Receiver.Serving,
-		ApprovalId:       status.Receiver.ApprovalId,
-		Problem:          status.Receiver.Problem,
-		Sender:           &urMailSenderReply{Running: status.Sender.Running, Problem: status.Sender.Problem},
-		MailIndexer:      status.MailIndexer,
-		MailIndexerKnown: status.MailIndexerKnown,
-		Prompt:           status.Prompt,
-		IndexerNotice:    status.IndexerNotice,
-	}
-	if status.Network != nil {
-		reply.NetworkKnown = true
-		reply.StorageFull = status.Network.StorageFull
-		reply.Spent = status.Network.Spent
-		reply.DirectMx = status.Network.DirectMx
-	}
-	return reply
-}
+// mail.status's reply.
+type urMailStatusReply = sidecar.DaemonMailStatus
 
 // Starts each hosted network's mail component, so a network with mail on keeps the daemon up from its start (§5.8).
 func (self *urDaemonNetwork) startMail() {
@@ -292,7 +243,7 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return urMailStatusReplyOf(status), nil
+				return sidecar.NewDaemonMailStatus(status), nil
 			},
 		},
 	}
