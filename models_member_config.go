@@ -168,6 +168,9 @@ type MemberHarnessConfigArgs struct {
 	Self func() (Id, error)
 	// The judgments at the newest verified state; an error reads and writes nothing.
 	Authority func() (MemberHarnessConfigAuthority, error)
+	// The judgments at a state that covers the network's whole log, following the log once where this device holds none;
+	// an error where it can't. Nil knows of no such state.
+	Covered func(ctx context.Context) (MemberHarnessConfigAuthority, error)
 	// The vault's calls by its repo id: EvsClient.Repo's. Nil, or nil for a vault, reads and writes nothing.
 	Vault func(repoId Id) MemberHarnessConfigVault
 	// record_alarm's one sink (RecordAlarm): a version passed over. Nil drops it.
@@ -182,6 +185,9 @@ type MemberHarnessConfigUpdateArgs struct {
 	Origin SidecarActOrigin
 	// A harness process is among the caller's ancestors (Sidecar.HarnessAncestor), which refuses the write.
 	HarnessAncestor bool
+	// The step that has the person's presence checked for a save every agent follows (HarnessSave), which ends with ctx;
+	// nil where there is none. A browser saves none of them without it, and any other host is asked where it is set.
+	Presence func(ctx context.Context, save HarnessSave) SidecarPresenceCheck
 }
 
 // One change to the file: the value at a key's path set, or the key removed.
@@ -309,6 +315,28 @@ func (self *MemberHarnessConfig) place() (*memberHarnessConfigPlace, *MemberHarn
 	return &memberHarnessConfigPlace{authority: authority, sidecarId: sidecarId, memberId: memberId, vaultId: vaultId, vault: vault}, nil, nil
 }
 
+// Whether no device of the member ever made their vault. The config log holds its making, so only a state that covers
+// the whole log can say so: an error where this device holds none, which leaves it unknown.
+func (self *MemberHarnessConfig) neverHeldVault(ctx context.Context) (bool, error) {
+	if self.args.Covered == nil {
+		return false, fmt.Errorf("%w: nothing covers the network's log", ErrHarnessConfigUnavailable)
+	}
+	sidecarId, err := self.args.Self()
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, err)
+	}
+	authority, err := self.args.Covered(ctx)
+	if err != nil {
+		return false, err
+	}
+	memberId, member := authority.Member(sidecarId)
+	if !member {
+		return false, ErrHarnessConfigNoVault
+	}
+	_, held := authority.Vault(memberId)
+	return !held, nil
+}
+
 // The file as this sidecar reads it now: see the file header. An error reads nothing: no state, no evs client, or a
 // read of the vault that failed.
 func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfigRead, error) {
@@ -403,6 +431,15 @@ func (self *MemberHarnessConfig) alarm(vaultId Id, version *EvsHistoryVersion) {
 	self.args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmPathRule, LogId: vaultId, SidecarId: &writerId})
 }
 
+// The one rule for the device that saves, whichever way it writes: a read-only or a tagged one, and any other that may
+// not approve for its member, saves nothing.
+func checkHarnessConfigWriter(authority MemberHarnessConfigAuthority, sidecarId Id) error {
+	if !authority.ApprovalCapable(sidecarId) {
+		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	}
+	return nil
+}
+
 // Checks the person's confirmation before resolving the member's vault.
 func checkHarnessConfigConfirmation(args *MemberHarnessConfigUpdateArgs) error {
 	if args == nil || args.Origin != SidecarActConfirmed {
@@ -431,8 +468,8 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	if err != nil {
 		return nil, err
 	}
-	if !authority.ApprovalCapable(sidecarId) {
-		return nil, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	if err := checkHarnessConfigWriter(authority, sidecarId); err != nil {
+		return nil, err
 	}
 	place, defaults, err := self.place()
 	if err != nil {

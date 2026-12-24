@@ -287,6 +287,8 @@ type ConfigClientArgs struct {
 	// Keeps the verified store join floor before authlog/ can discard the older proof. The preceding
 	// state, if present, is the same log's state before a contiguous, verified apply.
 	keepJoinFloor func(before, state *ConfigState, sourceSelection uint64) error
+	// Hears each time a joining device read the log to its end (UnconfirmedState).
+	joinRead func()
 	// A standing follower can bind an ordinary store to the state it
 	// published from that selection. Joined stores bind through their floor.
 	noteStoreState func(client *ConfigClient, state *ConfigState, sourceSelection uint64)
@@ -319,6 +321,8 @@ type ConfigClient struct {
 	starting atomic.Pointer[ConfigLog]
 	// a joining device's rows-only log (the file header's rows-only pass), nil outside one and once a base is confirmed
 	unconfirmed atomic.Pointer[ConfigLog]
+	// the state of that log at the tip its last whole read ended at, nil while no read reached one (UnconfirmedState)
+	unconfirmedTip atomic.Pointer[ConfigState]
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -536,6 +540,28 @@ func (self *ConfigClient) UnconfirmedPin() *bridge.AuthPin {
 		return nil
 	}
 	return log.Pin()
+}
+
+// The state a joining device's rows-only pass reached at the end of the log: every entry's signature and rule judged up to
+// the tip api named, no config head read, and nothing this device holds proof of withheld. What a device that isn't in yet
+// may show its person, and never what it acts on. Nil until a read ended there, and once the full pass confirms a base.
+func (self *ConfigClient) UnconfirmedState() *ConfigState {
+	return self.unconfirmedTip.Load()
+}
+
+// Notes the end of a rows-only follow, whose last page was last.
+func (self *ConfigClient) noteUnconfirmedTip(last *ConfigProjection) {
+	log := self.unconfirmed.Load()
+	var state *ConfigState
+	if log != nil && !last.More && self.WithheldSince().IsZero() && self.Fork() == nil {
+		if reached := log.State(); proto.Equal(last.Tip, reached.Pin()) {
+			state = reached
+		}
+	}
+	self.unconfirmedTip.Store(state)
+	if self.args.joinRead != nil {
+		self.args.joinRead()
+	}
 }
 
 // The fork that stopped the log, nil while it follows: a joining device's rows-only log forks it as the confirmed log
@@ -838,6 +864,23 @@ func (self *ConfigClient) coveredWithLock(log *ConfigLog, state *ConfigState) bo
 	return log != nil && state != nil && self.coverage.log == log && self.coverage.state == state
 }
 
+// The state this client holds where the newest follow covered it, so that what it does not hold does not stand in the
+// network's log either: nil while no follow covers it, while api withholds or names a newer position, and past a fork.
+// Safe for concurrent use.
+func (self *ConfigClient) CoveredState() *ConfigState {
+	log := self.configLog.Load()
+	if log == nil || log.rowsOnly || self.Fork() != nil {
+		return nil
+	}
+	state := log.State()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.withheldSince.IsZero() || !self.coveredWithLock(log, state) || state.n < max(self.hinted, self.floor.GetVersion()) {
+		return nil
+	}
+	return state
+}
+
 // Records, before a page applies, what it says lies past this device: a failed read, a page that says More and a tip
 // past the covered state each end the coverage, and the newest position named is what the next coverage must reach.
 // For every read the follower makes, a start's and a joining device's passes included.
@@ -1009,12 +1052,14 @@ func (self *ConfigClient) followUnconfirmed(ctx context.Context, configRepoId Id
 			saveErr := self.publishUnconfirmed(started, configRepoId)
 			if !last.More {
 				self.checkWithheld(last)
+				self.noteUnconfirmedTip(last)
 				return saveErr
 			}
 			continue
 		}
 		if projection.entryCount() == 0 {
 			self.checkWithheld(projection)
+			self.noteUnconfirmedTip(projection)
 			return projection.finish(nil)
 		}
 		_, err = log.applyRun(projection, self.pageRowsSource(ctx, projection))
@@ -1026,6 +1071,7 @@ func (self *ConfigClient) followUnconfirmed(ctx context.Context, configRepoId Id
 		}
 		if !projection.More {
 			self.checkWithheld(projection)
+			self.noteUnconfirmedTip(projection)
 			return saveErr
 		}
 	}
@@ -1441,6 +1487,7 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	}
 	if confirming {
 		self.unconfirmed.Store(nil)
+		self.unconfirmedTip.Store(nil)
 		testHookBarrier("config_client.confirm.after", self.args.NetworkId.String())
 	}
 	func() {

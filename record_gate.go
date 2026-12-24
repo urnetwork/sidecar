@@ -410,7 +410,8 @@ func (self *ApprovalGate) candidate(action *StoredCanonicalAction, sidecarAction
 		if state.FindReserve(actionId[:]) != nil {
 			return approvalId, true, nil
 		}
-		if !candidate.decided {
+		if !candidate.decided || candidate.withdrawn {
+			// one its requester took back says nothing of what is asked now
 			continue
 		}
 		logCancelled := self.inbox.logCancelled(approvalId)
@@ -498,6 +499,8 @@ func (self *Sidecar) ApprovalArgs(states func() (ApprovalStates, error)) (*Appro
 		Settings:  self.settings.Mcp,
 		Spend:     DefaultSpendSettings(),
 		Log:       self.log,
+
+		SignCancel: self.signApprovalCancel,
 	}, nil
 }
 

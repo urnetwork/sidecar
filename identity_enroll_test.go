@@ -101,6 +101,8 @@ type testEnrollApi struct {
 	// POST /network/config/delta's next answers, "ok", "lost" or "refused", ok when they run out; and its posts
 	deltaAnswers []string
 	deltaPosts   [][]byte
+	// GET /network/config/projection's answer; nil refuses it
+	projection *sidecarConfigProjectionReply
 	// the token POST /network/enroll answers for a new client; nil for testClientTokenOf's
 	mint func(clientId Id) string
 	// what it saw
@@ -201,6 +203,10 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			return nil, errors.New("the committed bind reply was lost")
 		}
 		return testApiAnswer(http.StatusOK, map[string]int64{"generation": binding.Generation})
+	case "/network/config/projection":
+		if request.Method == http.MethodGet && self.projection != nil {
+			return testApiAnswer(http.StatusOK, self.projection)
+		}
 	case "/network/config/delta":
 		wire := &sidecarConfigDeltaWire{}
 		if err := json.Unmarshal(body, wire); err != nil {

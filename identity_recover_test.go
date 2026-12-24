@@ -122,6 +122,8 @@ var (
 	_ SidecarStatementJudge     = (*recoverTestAuthority)(nil)
 	_ SidecarRecoveryLogView    = (*recoverTestAuthority)(nil)
 	_ SidecarAuthorityProposals = (*recoverTestAuthority)(nil)
+	_ SidecarRecoveryEndView    = (*recoverTestAuthority)(nil)
+	_ SidecarRecoveryEndView    = (*codeRecoveryAuthority)(nil)
 )
 
 func (self *recoverTestAuthority) state() *ConfigState {
@@ -198,6 +200,10 @@ func (self *recoverTestAuthority) Settings() *bridge.ProjectionSettings {
 
 func (self *recoverTestAuthority) JudgeStatement(signedBytes []byte) error {
 	return configJudgeStatement(self.world.net.log, signedBytes, self.world.clock.Now())
+}
+
+func (self *recoverTestAuthority) RecoveryEnd(statementId []byte, landedAt uint64, notAfter time.Time) SidecarRecoveryEnd {
+	return configRecoveryEnd(self.state(), statementId, landedAt, notAfter, self.world.clock.Now())
 }
 
 func (self *recoverTestAuthority) RecoveryLog() (*SidecarRecoveryLog, error) {
@@ -869,6 +875,148 @@ func TestARecoveryProposesInTheAdminSetAndWaitsOutTheWindow(t *testing.T) {
 			t.Errorf("team %v: %d posts", team, len(posts))
 		}
 	}
+}
+
+func (self *recoverTestWorld) veto(proposalId []byte) {
+	self.t.Helper()
+	self.net.mustPost(self.laptop, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: self.net.header(), ProposalId: proposalId})
+}
+
+// Holds the kept recovery to end, over a restart too.
+func (self *recoverTestWorld) mustHaveEnded(end SidecarRecoveryEnd) {
+	self.t.Helper()
+	for range 2 {
+		result, err := self.sidecar.Recovery()
+		if err != nil || result == nil || result.Phase != SidecarRecoveryPending || result.Ended != end || !result.ActivatesAfter.IsZero() {
+			self.t.Fatalf("ended %q: %+v %v", end, result, err)
+		}
+		self.restart()
+	}
+}
+
+// A request another device stopped gives the next one nothing: that has its own id and its own 72 hours, in which the
+// other devices can stop it again, and the stopped one never takes effect.
+func TestAStoppedRecoveryStartsOverAndCanBeStoppedAgain(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	window := DefaultConfigRecoverySettings().Window
+	refused := func(name string, proposalId []byte) {
+		t.Helper()
+		if verdict := world.net.activate(proposalId); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Fatalf("%s: %v", name, verdict.Refusal)
+		}
+	}
+	filed := [][]byte{}
+	for round := range 3 {
+		filedAt := world.clock.Now()
+		result := world.mustRecover(SidecarRecoveryPending)
+		if result.Ended != SidecarRecoveryEndNone || slices.ContainsFunc(filed, func(id []byte) bool { return bytes.Equal(id, result.StatementId) }) {
+			t.Fatalf("request %d: %+v", round+1, result)
+		}
+		if waits := result.ActivatesAfter.Sub(filedAt); waits < window || window+time.Minute < waits {
+			t.Fatalf("request %d waits %s", round+1, waits)
+		}
+		filed = append(filed, result.StatementId)
+		// by now the first request's 72 hours are long over
+		world.wait(71 * testConfigHourMs)
+		refused(fmt.Sprintf("request %d after 71 hours", round+1), result.StatementId)
+		if round < 2 {
+			world.veto(result.StatementId)
+			world.mustHaveEnded(SidecarRecoveryVetoed)
+		}
+	}
+	world.wait(testConfigHourMs)
+	refused("the first request", filed[0])
+	refused("the second request", filed[1])
+	if activated := world.net.activate(filed[2]); !activated.Accepted() {
+		t.Fatalf("the third request after 72 hours: %v", activated.Refusal)
+	}
+	world.mustRecover(SidecarRecoveryAnchored)
+}
+
+// The log's newest base carries open requests alone, so a device that was off meanwhile finds no word of its own.
+func TestARecoveryThatABaseDroppedHasEnded(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	first := world.mustRecover(SidecarRecoveryPending)
+	world.foldTo(2)
+	if result, err := world.sidecar.Recovery(); err != nil || result.Ended != SidecarRecoveryEndNone || !result.ActivatesAfter.Equal(first.ActivatesAfter) {
+		t.Fatalf("an open request over a base: %+v %v", result, err)
+	}
+	world.veto(first.StatementId)
+	world.foldTo(3)
+	world.mustHaveEnded(SidecarRecoveryGone)
+	if again := world.mustRecover(SidecarRecoveryPending); again.Ended != SidecarRecoveryEndNone || bytes.Equal(again.StatementId, first.StatementId) {
+		t.Fatalf("the next request: %+v", again)
+	}
+}
+
+// A request whose post never reached api and that api refuses when it goes again is over, whatever code is entered next.
+func TestARecoveryRefusedWhenItsPostGoesAgainHasEnded(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	world.api.answers = []string{"down"}
+	first := world.mustRecover(SidecarRecoveryPending)
+	if first.Entry != nil || first.Ended != SidecarRecoveryEndNone {
+		t.Fatalf("a post without an answer: %+v", first)
+	}
+	oldWords := world.words
+	genesisSha256 := sha256.Sum256(world.net.signedGenesis)
+	world.words = recoverTestWords(t, 0x22)
+	world.bind(world.words, genesisSha256[:])
+	if err := world.sidecar.PostPendingStatements(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.mustHaveEnded(SidecarRecoveryVoided)
+	newWords := world.words
+	world.words = oldWords
+	if _, err := world.recover(); !errors.Is(err, ErrSidecarRecoveryUnbound) {
+		t.Fatalf("the old code: %v", err)
+	}
+	world.words = newWords
+	if again := world.mustRecover(SidecarRecoveryPending); again.Ended != SidecarRecoveryEndNone || bytes.Equal(again.StatementId, first.StatementId) {
+		t.Fatalf("the new code's request: %+v", again)
+	}
+}
+
+// A recovery that another device stopped, that a new code replaced or that ran out says so, over a restart too, and the
+// code can be entered again.
+func TestARecoveryThatEndedCanBeAskedForAgain(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	filed := [][]byte{}
+	file := func() {
+		t.Helper()
+		result := world.mustRecover(SidecarRecoveryPending)
+		if result.Ended != SidecarRecoveryEndNone || result.ActivatesAfter.IsZero() ||
+			slices.ContainsFunc(filed, func(id []byte) bool { return bytes.Equal(id, result.StatementId) }) {
+			t.Fatalf("filing %d: %+v", len(filed)+1, result)
+		}
+		filed = append(filed, result.StatementId)
+		if again := world.mustRecover(SidecarRecoveryPending); !bytes.Equal(again.StatementId, result.StatementId) {
+			t.Fatalf("filing %d went twice", len(filed))
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != len(filed) {
+			t.Fatalf("%d posts for %d filings", len(posts), len(filed))
+		}
+	}
+
+	file()
+	world.veto(filed[0])
+	world.mustHaveEnded(SidecarRecoveryVetoed)
+
+	file()
+	genesisSha256 := sha256.Sum256(world.net.signedGenesis)
+	world.words = recoverTestWords(t, 0x22)
+	world.bind(world.words, genesisSha256[:])
+	world.mustHaveEnded(SidecarRecoveryVoided)
+
+	file()
+	world.wait(8 * 24 * testConfigHourMs)
+	world.mustHaveEnded(SidecarRecoveryExpired)
+
+	file()
+	world.wait(72 * testConfigHourMs)
+	if activated := world.net.activate(filed[3]); !activated.Accepted() {
+		t.Fatalf("the activation: %v", activated.Refusal)
+	}
+	world.mustRecover(SidecarRecoveryAnchored)
 }
 
 // FS-16's forged genesis: a server serves the device a log of its own, on another genesis for the same network id,
