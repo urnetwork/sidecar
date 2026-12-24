@@ -186,6 +186,8 @@ func TestMailReposADeviceRemovedAsAdminStaysOut(t *testing.T) {
 	filing := world.fixture.device(ownerId, phone.Bytes())
 	// filed by a version that kept nothing
 	older := world.fixture.device(ownerId, phone.Bytes())
+	// enrolled on the first one's computer after it, over what it left there
+	again := world.fixture.device(ownerId, phone.Bytes())
 	world.rebuild()
 	ctx := context.Background()
 	stores := map[Id]SidecarStore{filing: newEvsTestStore(t), older: newEvsTestStore(t)}
@@ -249,10 +251,50 @@ func TestMailReposADeviceRemovedAsAdminStaysOut(t *testing.T) {
 		staysOut("without its row", started(sidecarId), sidecarId)
 	}
 
+	stores[again] = stores[filing]
+	world.setKeyed(again, mailboxId, true)
+	if filed, err := started(again).EnsureRepoAdmin(ctx, mailboxId); err != nil || !filed || !world.state().RepoAdminAt(mailboxId, again, world.fixture.position) {
+		t.Fatalf("a new device over the removed one's files: %t, %v", filed, err)
+	}
+	if filed, err := started(again).EnsureRepoAdmin(ctx, mailboxId); err != nil || filed {
+		t.Fatalf("the new device's second start: %t, %v", filed, err)
+	}
+
 	change(filing, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
 	if !world.state().RepoAdminAt(mailboxId, filing, world.fixture.position) {
 		t.Fatal("another admin's RepoAdmin does not add the device again")
 	}
+}
+
+// The file counts for the repo and the device it names together. One that names the repo alone, as an earlier version
+// wrote it, counts for none, and the next keep names both.
+func TestRepoAdminFiledNamesItsDevice(t *testing.T) {
+	store, repoId, sidecarId := newEvsTestStore(t), NewId(), NewId()
+	filed := &repoAdminFiled{store: store, name: "admin", sidecarId: sidecarId}
+	reads := func(when string, filed *repoAdminFiled, want Id) {
+		t.Helper()
+		if kept, err := filed.read(); err != nil || kept != want {
+			t.Fatalf("%s: %s, %v", when, kept, err)
+		}
+	}
+	reads("before any", filed, Id{})
+	writer, err := store.Create("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte(repoId.String())); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	reads("a file that names the repo alone", filed, Id{})
+	if err := filed.keep(repoId); err != nil {
+		t.Fatal(err)
+	}
+	reads("the device's own", filed, repoId)
+	reads("another device's", &repoAdminFiled{store: store, name: "admin", sidecarId: NewId()}, Id{})
 }
 
 // A member's mailbox is created once, by a consented device of that member that may write; every other device is

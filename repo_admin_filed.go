@@ -3,7 +3,8 @@
 // The repo a device filed itself as an admin of, by its RepoAdmin{add} for its member's own vault or mailbox (§11.12,
 // §15.7), kept in the component's sealed directory. The access log's rows can't tell for good that this device was an
 // admin once: a removed row leaves at the first base past the retention point (QD-743). With this a device files itself
-// once in the repo's life, so one whose RepoAdmin was removed stays out until another admin adds it.
+// once in the repo's life, so one whose RepoAdmin was removed stays out until another admin adds it. The file names the
+// device too: one that enrolls again over what an earlier device left here is another admin, which files itself.
 
 package sidecar
 
@@ -11,17 +12,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One file of a component's directory.
+// One file of a component's directory: the repo's id and the device's, a space between.
 type repoAdminFiled struct {
-	store SidecarStore
-	name  string
+	store     SidecarStore
+	name      string
+	sidecarId Id
 }
 
-// The repo the file names, as the id's text, zero for none.
+// The repo the file names for this device, zero for none: also where it names another device, or none, as an earlier
+// version wrote it, whose rows the caller goes by.
 func (self *repoAdminFiled) read() (Id, error) {
 	reader, err := self.store.Open(self.name)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -35,9 +39,13 @@ func (self *repoAdminFiled) read() (Id, error) {
 	if err != nil {
 		return Id{}, err
 	}
-	repoId, err := ParseId(string(content))
+	repoText, sidecarText, _ := strings.Cut(string(content), " ")
+	repoId, err := ParseId(repoText)
 	if err != nil {
 		return Id{}, fmt.Errorf("%w: %s", ErrSidecarStoreFailed, self.name)
+	}
+	if sidecarText != self.sidecarId.String() {
+		return Id{}, nil
 	}
 	return repoId, nil
 }
@@ -49,7 +57,7 @@ func (self *repoAdminFiled) keep(repoId Id) error {
 		return err
 	}
 	defer writer.Close()
-	if _, err := writer.Write([]byte(repoId.String())); err != nil {
+	if _, err := writer.Write([]byte(repoId.String() + " " + self.sidecarId.String())); err != nil {
 		return err
 	}
 	return writer.Commit()
