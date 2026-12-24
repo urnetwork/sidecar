@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-111 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+112 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -85,6 +85,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [A pass that collects orphaned slot objects](#evs-slot-orphan-pass) | Later | §11.22 |
 |  | [§11's v1 set](#evs-v1) | v1 (M6, M10) | §11.22 |
 |  | [Scheduled backups of local stores](#evs-scheduled-local-backups) | Later | §1.16, §3.14, §11.13, §11.16, §11.21, §23.4 |
+|  | [A mailbox's export past deleted logins](#evs-export-withheld-logins) | Later | §11.12 |
 | [§12 DNS: the ur.network zone and per-network zones](#s12) | [The Public Suffix List listing and the mail cut-over](#dns-psl-listing) | Later, once eligible | §12.16, §13.17, §14.16, §15.17, §23.4 |
 |  | [Bring-your-own nameservers](#dns-bring-your-own-ns) | Later | §12.16 |
 |  | [HTTPS and SVCB records](#dns-https-svcb-records) | Later | §12.16 |
@@ -799,6 +800,19 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Dark in code.** Nothing is built. The export's sealed copy and manifest are what a schedule would write.
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** An owner decision, then a schedule and a retention for exports, incremental by the store's objects, and a setting on the storage screen.
+
+<a id="evs-export-withheld-logins"></a>
+### A mailbox's export past deleted logins
+
+*Later. DESIGN.md: §11.12.*
+
+- **Deferred.** An export of a mailbox that goes on where evs withholds a version that may have been a saved login, leaving out only what can't be told from one and counting it (§11.12, §15.8).
+- **Why.** A login that was moved out of `vault/` or copied is found by the file id and git oid in the version's sealed fields. evs withholds them with a dropped version that stood in its entry, so neither way below finds a copy, and a password written to a plain file can't be taken back.
+- **Launch instead.** The export stops before it writes anything, says why, and names what still works: Burner, the exports of other repos, and `ur storage export`, which copies sealed objects.
+- **Lost.** A mailbox with saved logins, and with the dropped history of a small file written since the first of them, has no plain export.
+- **Dark in code.** Nothing: `checkExportLogins` (evs_export_logins.go) is the stop.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** A way to tell copies. Leaving the withheld version out and counting it alone writes a moved login and every copy as mail. Reading the DROP's own signed list of paths as well finds the names one file went through once a drop follows renames, which it does not yet; it finds no copy, and no move made as a removal and a new file, which is how `ur` writes one today. A copy could be told if each signed change carried a digest of the content under a key of the repo, which evs would go on serving once it withholds the entry: a change of the format, and none for versions already written. Until then an export could count, for the person to look at, every file it can't clear.
 
 <a id="s12"></a>
 ## §12 DNS: the ur.network zone and per-network zones
