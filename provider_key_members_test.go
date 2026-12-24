@@ -190,3 +190,66 @@ func TestSetMemberProviderKeysAtWriter(t *testing.T) {
 		}
 	}
 }
+
+// What the rules say is read from the installed policy, and a network that takes no rules for compute says so.
+func TestMemberProviderKeysRead(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	acl, err := world.net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := func(source string) {
+		t.Helper()
+		engine := NewAclEngine(world.core.Identity().SidecarId, nil, nil, nil)
+		if err := engine.Install(acl, &AclLocalPolicy{Compute: testComputeBlockParsed(t, source)}); err != nil {
+			t.Fatal(err)
+		}
+		world.core.ConfigFollower().aclEngine = engine
+	}
+	for source, want := range map[string]string{
+		`{}`: MemberProviderKeysAll,
+		`{"compute": {"providers": ["*", "no-provider-keys"]}}`:                   MemberProviderKeysNone,
+		`{"compute": {"providers": ["chutes"]}}`:                                  MemberProviderKeysNone,
+		`{"compute": {"providers": ["chutes", "openaikey"]}}`:                     MemberProviderKeysSome,
+		`{"compute": {"providers": ["chutes", "openaikey", "no-provider-keys"]}}`: MemberProviderKeysNone,
+	} {
+		install(source)
+		if members, err := world.core.MemberProviderKeys(); err != nil || members.Allowed != want || members.Reason != "" {
+			t.Errorf("%s: %+v, %v", source, members, err)
+		}
+	}
+
+	net := newTestConfigNet(t)
+	core, _, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{running: true}, net, net.ownerMemberId, net.owner)
+	if acl, err = net.log.State().Acl(); err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
+	if err := engine.Install(acl, &AclLocalPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	core.ConfigFollower().aclEngine = engine
+	if members, err := core.MemberProviderKeys(); !errors.Is(err, ErrAuthFeatureOff) {
+		t.Errorf("without the feature: %+v, %v", members, err)
+	}
+}
+
+// The same act on the Owner's device gets past the role, and on a plain member's doesn't.
+func TestSetMemberProviderKeysIsAnAdministrators(t *testing.T) {
+	net := newTestConfigNet(t)
+	memberId, device := net.consentedMember("a plain member")
+	for _, each := range []struct {
+		memberId Id
+		device   testConfigDevice
+		may      bool
+	}{{memberId: net.ownerMemberId, device: net.owner, may: true}, {memberId: memberId, device: device}} {
+		core, _, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{running: true}, net, each.memberId, each.device)
+		if core.mayAnswerOverrun() != each.may {
+			t.Fatalf("may change it: %t", !each.may)
+		}
+		// no writer runs here, so the Owner's act ends there
+		if err := core.SetMemberProviderKeys(t.Context(), false, SidecarActConfirmed); !errors.Is(err, ErrMemberProviderKeysRefused) {
+			t.Errorf("an act where nothing can be written: %v", err)
+		}
+	}
+}
