@@ -92,6 +92,8 @@ var harnessWaitExceptions = map[string]string{
 	"harness_record_queue.go:addExpected:<-full":                               "The run's own full queue to the record: its disk is behind, and a write that fails still ends (§53.3).",
 	"harness_record_queue.go:wait:<-ctx.Done()":                                "A canceled call stops waiting for its run's record.",
 	"harness_record_queue.go:wait:<-changed":                                   "The run's own writes to the disk, which each step waited for before they had a queue (IC-19, §53.3).",
+	"harness_record_sent.go:recordUntil:<-ctx.Done()":                          "The device giving a session's claim up sets how long it asks the record for.",
+	"harness_record_sent.go:recordUntil:<-done":                                "The record's own push, asked for before a session's claim is given up. It is no agent's call (§7.10).",
 	"harness_tool_early.go:keepAside:self.finished.Wait()":                     "Join the read worker before preserving its output.",
 	"harness_tools_run.go:runTools:group.Wait()":                               "Join all dispatched workers before recording results.",
 	"harness_tools_run.go:runTools:read.finished.Wait()":                       "Join reads started during streaming.",
