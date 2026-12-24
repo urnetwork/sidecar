@@ -251,7 +251,9 @@ type evsSubscriber struct {
 	// the run loop's lifetime, and its end
 	runCancel context.CancelFunc
 	runDone   chan struct{}
-	wake      chan struct{}
+	// the client closed, after which no rounds begin: nothing would end them
+	closed bool
+	wake   chan struct{}
 	// rounds done, for a test to wait on
 	roundCount *MonitorValue[int]
 	// each followed ref held for a pin above this device's config state, its rounds deferred
@@ -374,7 +376,9 @@ func (self *EvsClient) AddRepoChangeListener(repoId *Id, listener EvsRepoChangeF
 }
 
 // Begins the subscriber's rounds: the stored subscriptions load, every one owed a lease is leased, and the hourly
-// resync starts at a random offset. Rounds run until Close. Calling it again does nothing.
+// resync starts at a random offset. Rounds run until Close. Calling it again does nothing, and calling it after Close
+// is errEvsClientClosed: a part that follows the network on a lifetime of its own, such as the app's approval notices,
+// may still be at its next lease as the network's client closes.
 func (self *EvsClient) StartSubscriptions() error {
 	return self.subscriber.start()
 }
@@ -391,7 +395,7 @@ func (self *EvsClient) Close() {
 	}
 	self.subscriber.stateLock.Lock()
 	cancel, done := self.subscriber.runCancel, self.subscriber.runDone
-	self.subscriber.runCancel, self.subscriber.runDone = nil, nil
+	self.subscriber.runCancel, self.subscriber.runDone, self.subscriber.closed = nil, nil, true
 	self.subscriber.stateLock.Unlock()
 	if cancel != nil {
 		cancel()
@@ -400,6 +404,8 @@ func (self *EvsClient) Close() {
 	self.subscriber.endPinWaits()
 }
 
+var errEvsClientClosed = errors.New("evs: the client is closed")
+
 // See StartSubscriptions.
 func (self *evsSubscriber) start() error {
 	if err := self.load(); err != nil {
@@ -407,18 +413,21 @@ func (self *evsSubscriber) start() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	started := func() bool {
+	started, err := func() (bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.closed {
+			return false, errEvsClientClosed
+		}
 		if self.runCancel != nil {
-			return false
+			return false, nil
 		}
 		self.runCancel, self.runDone = cancel, done
-		return true
+		return true, nil
 	}()
 	if !started {
 		cancel()
-		return nil
+		return err
 	}
 	go self.run(ctx, done)
 	return nil

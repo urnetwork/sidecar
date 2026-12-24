@@ -810,7 +810,13 @@ func TestCaseCloseMoneyBoundsWhatACauseMayDraw(t *testing.T) {
 				}
 				return state, nil
 			})
+			if ledger.Says("relay dana") {
+				t.Errorf("%s: the ledger says what a cause moves before the case does", check.name)
+			}
 			ledger.DrawsAtMost("relay dana", "dana", check.most)
+			if !ledger.Says("relay dana") {
+				t.Errorf("%s: the ledger does not say what the case said", check.name)
+			}
 			caseClose.TurnOn(CaseCheckMoney)
 		})
 		requireCaseErrors(t, check.name, recorder, check.wants...)

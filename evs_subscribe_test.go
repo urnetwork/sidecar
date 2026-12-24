@@ -1621,6 +1621,29 @@ func TestEvsSubscriberRoundsRunOnTheirOwnGoroutine(t *testing.T) {
 	test.client.Close()
 }
 
+// A part on a lifetime of its own that asks for the rounds as the client closes, or after, begins none: they would run
+// for as long as the process does, and renew the leases of a network the device has left.
+func TestEvsSubscriberBeginsNoRoundsOnceItsClientClosed(t *testing.T) {
+	world := newEvsTestWorld(t)
+	test := newEvsSubscribeTest(t, world, newEvsTestLeases(world), newEvsTestStore(t))
+	for _, before := range []string{"no rounds", "its rounds"} {
+		if before == "its rounds" {
+			test = newEvsSubscribeTest(t, world, newEvsTestLeases(world), newEvsTestStore(t))
+			if err := test.client.StartSubscriptions(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		test.client.Close()
+		if err := test.client.StartSubscriptions(); !errors.Is(err, errEvsClientClosed) {
+			t.Errorf("a client closed with %s began again: %v", before, err)
+		}
+		if test.client.subscriber.runDone != nil {
+			t.Errorf("a client closed with %s has rounds nothing ends", before)
+		}
+		test.client.Close()
+	}
+}
+
 // A client of the world that subscribes, reads and writes as a writer of its own, through a lease stand-in of its own
 // in front of the push stand-in: what the blogger case's writers are. Its listener of the world's repo hears every
 // change, and its subscription's callback its own.
