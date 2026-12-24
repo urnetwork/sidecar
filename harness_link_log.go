@@ -50,8 +50,11 @@ type HarnessLinkStart struct {
 	// Events before After are lost and nothing says up to where the record holds them. The first text is without its
 	// beginning. The thread is told of a gap once it can start better.
 	IsBroken bool
-	Running  bool
-	Standing []json.RawMessage
+	// How often the log had its thread start again, by now. A thread goes on after the last event that it has only where
+	// this is as it was when it started: else that event may be of a link before, whose dialogs can't be answered any more.
+	RestartCount int
+	Running      bool
+	Standing     []json.RawMessage
 }
 
 // The plan of the agent, by the events of its links.
@@ -86,8 +89,10 @@ type HarnessLinkLog struct {
 	work HarnessLinkWork
 	// the thread that started last did so in the middle of something
 	isBroken bool
-	// the thread is to start again
-	restarts bool
+	// how often the thread was to start again, and how often that was as it last started
+	restartCount, startedCount int
+	// how many links in a row began past the event that the log had last
+	missedCount int
 }
 
 // The log of agentId, which was running or not as the link was opened. settings nil for the defaults.
@@ -106,8 +111,11 @@ func NewHarnessLinkLog(agentId Id, running bool, settings *HarnessSettings) *Har
 func (self *HarnessLinkLog) Begin(start uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.begun && self.view.seqOf(self.agentId) == start {
+	if seq := self.view.seqOf(self.agentId); self.begun && seq == start {
+		self.missedCount = 0
 		return
+	} else if self.begun && seq < start {
+		self.missedCount += 1
 	}
 	self.view.beginAt(self.agentId, start)
 	if self.begun {
@@ -115,6 +123,15 @@ func (self *HarnessLinkLog) Begin(start uint64) {
 		self.restartWithLock()
 	}
 	self.begun = true
+}
+
+// How many links in a row could not go on from the log's last event. Where the agent says more than its link carries, each
+// ends once the other device has let go of what comes next, and one that begins at the oldest event kept only falls behind
+// again. The caller begins at the newest then, and the record has the rest.
+func (self *HarnessLinkLog) MissedCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.missedCount
 }
 
 // Keeps an event of the agent. One that it has already, or that has no number, is ignored.
@@ -171,8 +188,10 @@ func (self *HarnessLinkLog) meetWithLock(after uint64) {
 	}
 }
 
+// Has the thread start again, and wakes who waits for it. With stateLock held.
 func (self *HarnessLinkLog) restartWithLock() {
-	self.restarts, self.isBroken = true, false
+	self.isBroken = false
+	self.restartCount += 1
 	self.view.wake(self.agentId)
 }
 
@@ -187,8 +206,8 @@ func (self *HarnessLinkLog) Restart() {
 func (self *HarnessLinkLog) Start() *HarnessLinkStart {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.restarts, self.isBroken = false, false
-	start := &HarnessLinkStart{After: self.view.oldestAfter(self.agentId), Running: self.running}
+	self.startedCount, self.isBroken = self.restartCount, false
+	start := &HarnessLinkStart{After: self.view.oldestAfter(self.agentId), RestartCount: self.restartCount, Running: self.running}
 	switch {
 	case self.begun && start.After == 0:
 		start.IsWhole = true
@@ -235,7 +254,7 @@ func (self *HarnessLinkLog) ViewEvents(ctx context.Context, after uint64, wait t
 	restarts := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.restarts
+		return self.startedCount != self.restartCount
 	}
 	if restarts() {
 		return &HarnessViewEvents{Events: []json.RawMessage{}, Next: after, Gap: true}, nil

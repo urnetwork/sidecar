@@ -20,6 +20,9 @@ type SshSettings struct {
 	CommandRecheckInterval time.Duration
 	// QD-1416 bounds the origin-only handshake on a roster read.
 	RemoteHarnessProbeInterval time.Duration
+	// The limit on another device's or an enclave's answer to a launch or a continuation, which reads the session and starts
+	// an agent. EvidenceTimeout is the one of every other call.
+	RemoteHarnessStartTimeout time.Duration
 	// The bytes retained per stream and the default deadline for ssh_exec.
 	ExecStreamMaxByteCount int
 	// Maximum command, working directory and standard input lengths in bytes.
@@ -44,6 +47,7 @@ func DefaultSshSettings() *SshSettings {
 		CommandRecheckInterval:     time.Second,
 		SessionIdleTimeout:         12 * time.Hour,
 		RemoteHarnessProbeInterval: time.Minute,
+		RemoteHarnessStartTimeout:  5 * time.Minute,
 		ExecStreamMaxByteCount:     256 * 1024,
 		ExecCommandMaxByteCount:    32 * 1024,
 		ExecPathMaxByteCount:       4096,

@@ -498,7 +498,7 @@ D['D-BRIDGE-29'] = ("Community addresses derive from ids within the network's bl
 D['D-BRIDGE-30'] = ("SHA-256 derives the block and addresses; claims checked; meets settled by the greater id moving; no "
                     "block cycling; downgrades re-derive.")
 D['D-SDK-40'] = ("`Storage().Pairings()`: candidates, start, confirm, unpair, list; apps pair while open, browsers never; "
-                 "Pro, Team and network stores refuse.")
+                 "hosted and network stores refuse.")
 D['D-SDK-41'] = ("`SidecarMail` on Community: remote mail when paired, `MAIL_ON_RECEIVER` when not; `GetMailPlace` says "
                  "which; acts never queue offline.")
 D['D-PHASE-15'] = ("Pairing bits reserved at M2; listeners list and pairing at M5; remote mail M7; app pairing M8; paired "

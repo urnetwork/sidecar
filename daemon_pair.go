@@ -45,6 +45,13 @@ type DaemonPairReply struct {
 	Generation int64 `json:"generation"`
 }
 
+// pair's reply where the network's sidecar here is another member's (ErrSidecarOtherMember): the app says so in its own
+// words, and offers no other try.
+type DaemonPairRefusal struct {
+	// other_member.
+	Refused string `json:"refused"`
+}
+
 // What a pairing reaches: a host's choice of the Sidecar that takes the child, which pairs it and answers.
 type DaemonPairTarget interface {
 	PairChild(ctx context.Context, childJwt string) (*DaemonPairReply, error)
@@ -78,6 +85,9 @@ func DaemonPairMethod(target DaemonPairTarget) *DaemonMethod {
 			}
 			reply, err := target.PairChild(ctx, params.ChildJwt)
 			params.ChildJwt = ""
+			if errors.Is(err, ErrSidecarOtherMember) {
+				return &DaemonPairRefusal{Refused: SidecarApiCodeOtherMember}, nil
+			}
 			return reply, err
 		},
 	}

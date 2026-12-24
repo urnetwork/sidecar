@@ -2,7 +2,7 @@
 
 ### 10.1 Purpose and scope
 
-This section owns X12: the in-house MLS subset, ciphersuite, credentials and groups; GKM, stateless over metadata-cluster objects (owner decisions 2, 145); the key hierarchy, generations, key holders and their wraps, the write-gate predicate, membership flows and committers, revocation, erasure, recovery, re-seeding, key domains and sizes. §5 owns the identity key and recovery code, §6 push and `HeadCheck`, §7.9 the config repo, the authorization log and the `leaves` rule of the config and team directory groups, §16.11 the directory, §8 readers and consent, §11 the object format, placement and the gate's enforcement, and §19 the file cluster. On Community a network's gkm objects live in its local stores, whose holders' storage services serve them as gkm, and each island keys its own groups (10.5's Local stores; owner decision 816); Pro and Team are as written.
+This section owns X12: the in-house MLS subset, ciphersuite, credentials and groups; GKM, stateless over metadata-cluster objects (owner decisions 2, 145); the key hierarchy, generations, key holders and their wraps, the write-gate predicate, membership flows and committers, revocation, erasure, recovery, re-seeding, key domains and sizes. §5 owns the identity key and recovery code, §6 push and `HeadCheck`, §7.9 the config repo, the authorization log and the `leaves` rule of the config and team directory groups, §16.11 the directory, §8 readers and consent, §11 the object format, placement and the gate's enforcement, and §19 the file cluster. On Community a network's gkm objects live in its local stores, whose holders' storage services serve them as gkm, and each island keys its own groups (10.5's Local stores; owner decision 816); compute plans and Team are as written.
 
 ### 10.2 Requirements
 
@@ -53,8 +53,8 @@ This section owns X12: the in-house MLS subset, ciphersuite, credentials and gro
 ```text
 specified  the MLS wire (credential 0xF552, GkmCommitHeader, GenRotate, ur_group), the delivery wire
            (ReaderKey, KeyDelivery under its ReaderWrap and DelegationWrap types, 10.6's wrap and recovery
-           paths) and suite 0x0010, at M2's entry review; no field is removed after it
-frozen     at M2's exit review (D-PHASE-7), on §22.10's 0x0010 interop artifact:
+           paths) and suite 0x0010, at M2's entry; no field is removed after it
+frozen     at M2's exit (D-PHASE-7), on §22.10's 0x0010 interop artifact:
   kem      X-Wing KATs from the draft's vectors pass for Go's crypto/hpke MLKEM768X25519(), DeriveKeyPair
            included, the only independent X-Wing evidence; tmc/mls's encapsulation and decapsulation equal
            Go's on fixed seeds, a check of wiring, not of X-Wing, since tmc/mls runs that same code

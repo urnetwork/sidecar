@@ -14,7 +14,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 
@@ -333,19 +332,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 		t.Fatalf("the tight run has %d left, want %d", got, left)
 	}
 
-	// the writer restarts as after a crash, the tight run's open-run marker kept, and its Harness reopens the run
-	store, markerName, err := sidecar.HarnessVaultTestOpenRunFile(writer, tight.Run().Id())
-	if err != nil {
-		t.Fatal(err)
-	}
-	marker, err := store.Open(markerName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved, err := io.ReadAll(marker)
-	if err := errors.Join(err, marker.Close()); err != nil {
-		t.Fatal(err)
-	}
+	// the writer stops and starts as a daemon does, which closes no run, and its Harness reopens the tight one
 	settle(harness)
 	harness = nil
 	writerId := writer.Identity().SidecarId
@@ -359,27 +346,6 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 	writer = restarted
 	world.standing(writer, world.networks[0])
 	prepare(writer)
-	store, markerName, err = sidecar.HarnessVaultTestOpenRunFile(writer, tight.Run().Id())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current, err := store.Open(markerName); err == nil {
-		current.Close()
-	} else if errors.Is(err, sidecar.ErrSidecarStoreAbsent) {
-		output, err := store.Create(markerName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := output.Write(saved); err != nil {
-			output.Close()
-			t.Fatal(err)
-		}
-		if err := errors.Join(output.Commit(), output.Close()); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		t.Fatal(err)
-	}
 	harness, err = writer.Harness()
 	if err != nil {
 		t.Fatal(err)

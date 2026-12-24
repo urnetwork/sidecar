@@ -494,7 +494,7 @@ const (
 	ComputeSpendByEnclave ComputeSpendBy = "enclave"
 	// Whom each charge counts to, the network's own line among them.
 	ComputeSpendByMember ComputeSpendBy = "member"
-	// The last 7 days only: no total is kept by agent (Q-BAL-10).
+	// The recent days only: no total is kept by agent (Q-BAL-10).
 	ComputeSpendByAgent ComputeSpendBy = "agent"
 )
 
@@ -1313,14 +1313,15 @@ func (self *computeSpendRowAnswer) read(by ComputeSpendBy, dayCount int, setting
 	return row, true
 }
 
-// GET /compute/spend (§9.13, §14.3): the spend view as the caller's role sees it, broken down by by. The window is
-// SpendDayCount consecutive UTC days, oldest first; each line a charge kind at most once, with a total, a figure for
-// each day, and rows by by.
+// GET /compute/spend (§9.13, §14.3): the spend view as the caller's role sees it, broken down by by. The window is the
+// last 30 consecutive UTC days (ComputeSpendSettings.DayCount, Q-UI-13), oldest first; each line a charge kind at most
+// once, with a total, a figure for each day, and rows by by.
 func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*ComputeSpend, error) {
 	return self.computeSpend(ctx, by, "", nil)
 }
 
-// A bound app request selects the 30-day window and can resend once against an older server.
+// Asks for the window by its day count, and once more without it from a server that is older than the count. An app's
+// request is also bound to the bearer and the scope it was admitted with.
 func (self *SidecarApi) computeSpend(ctx context.Context, by ComputeSpendBy, bearer string, checkScope func() error) (*ComputeSpend, error) {
 	settings := self.computeSettings()
 	if _, err := ParseComputeSpendBy(string(by)); err != nil {
@@ -1338,25 +1339,22 @@ func (self *SidecarApi) computeSpend(ctx context.Context, by ComputeSpendBy, bea
 		bearerOverride: bearer,
 		beforeSend:     checkScope,
 	}
-	explicit := checkScope != nil
+	explicit := true
 	defaults := protocol.DefaultComputeSpendSettings()
-	dayCount := settings.SpendDayCount
+	dayCount := defaults.DayCount
 	legacyRefusal := false
-	if explicit {
-		dayCount = defaults.DayCount
-		query.Set("days", strconv.Itoa(dayCount))
-		if by == ComputeSpendByMember {
-			request.responseMaxByteCount = defaults.MemberAnswerMaxByteCount
-			if limit := settings.SpendRecentAnswerMaxByteCount; 0 < limit {
-				request.responseMaxByteCount = min(limit, request.responseMaxByteCount)
-			}
+	query.Set("days", strconv.Itoa(dayCount))
+	if by == ComputeSpendByMember {
+		request.responseMaxByteCount = defaults.MemberAnswerMaxByteCount
+		if limit := settings.SpendRecentAnswerMaxByteCount; 0 < limit {
+			request.responseMaxByteCount = min(limit, request.responseMaxByteCount)
 		}
-		// The pre-window route writes this frame after authorizing the caller. Its mount writes the
-		// original JSON bytes and no Retry-After for a zero hint.
-		request.observeRefusal = func(status int, header http.Header, body []byte) {
-			legacyRefusal = status == http.StatusBadRequest && len(header.Values("Retry-After")) == 0 &&
-				bytes.Equal(bytes.TrimSpace(body), []byte(`{"code":"bad_request","retry_after_ms":0}`))
-		}
+	}
+	// The pre-window route writes this frame after authorizing the caller. Its mount writes the
+	// original JSON bytes and no Retry-After for a zero hint.
+	request.observeRefusal = func(status int, header http.Header, body []byte) {
+		legacyRefusal = status == http.StatusBadRequest && len(header.Values("Retry-After")) == 0 &&
+			bytes.Equal(bytes.TrimSpace(body), []byte(`{"code":"bad_request","retry_after_ms":0}`))
 	}
 	request.url = self.computeUrl("/compute/spend", query)
 	answer := struct {

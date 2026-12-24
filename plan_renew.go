@@ -151,8 +151,10 @@ type planRenewerArgs struct {
 	// A watch of a repo's writes, as a Sidecar's repo change listener; nil polls alone.
 	Watch func(repoId Id, notify func()) func()
 	Http  PlanHttpSource
-	// The person's current choice, nil when a fixture always uses the saved route.
+	// The person's current choice as they made it, nil when a fixture always uses the saved route.
 	Choice func(context.Context, string) (ModelEgress, error)
+	// Whether this device is a page, which takes auto for device and leaves the login's own choice as it is.
+	Page bool
 	// Nil reads real time.
 	Clock Clock
 }
@@ -165,6 +167,7 @@ type PlanRenewer struct {
 	watch  func(repoId Id, notify func()) func()
 	http   PlanHttpSource
 	choice func(context.Context, string) (ModelEgress, error)
+	page   bool
 	clock  Clock
 
 	slotsLock sync.Mutex
@@ -177,7 +180,7 @@ func newPlanRenewer(args *planRenewerArgs) (*PlanRenewer, error) {
 	if args == nil || args.Store == nil || args.Notes == nil || args.Http == nil {
 		return nil, errors.New("plans: a renewal needs its store, notes and exit")
 	}
-	return &PlanRenewer{store: args.Store, notes: args.Notes, watch: args.Watch, http: args.Http, choice: args.Choice,
+	return &PlanRenewer{store: args.Store, notes: args.Notes, watch: args.Watch, http: args.Http, choice: args.Choice, page: args.Page,
 		clock: clockOrReal(args.Clock), slots: map[string]chan struct{}{}}, nil
 }
 
@@ -337,7 +340,7 @@ func (self *PlanRenewer) accessOf(opened *PlanOpened, fresh bool) *PlanAccess {
 	return &PlanAccess{
 		PlanId: connection.Plan.Id, RepoId: opened.RepoId, ClientId: opened.ClientId(),
 		Generation: connection.Plan.AccessGeneration, ExpiresAt: time.UnixMilli(connection.Plan.AccessExpiresMs),
-		Fresh: fresh, Egress: connection.Plan.Egress, opened: opened,
+		Fresh: fresh, Egress: connection.Plan.Egress.onLeg(self.page), opened: opened,
 	}
 }
 
@@ -401,7 +404,7 @@ func (self *PlanRenewer) present(ctx context.Context, attempt *ConnectionRefresh
 			// a token goes to no host the plans line does not list (§30.4): not presented
 			return nil, planRefusal(PlanCodeUnreachable, definition.Id, nil, "the login's token endpoint is off the plan's signed hosts")
 		}
-		client, err := self.http(ctx, definition.Id, connection.Plan.Egress)
+		client, err := self.http(ctx, definition.Id, connection.Plan.Egress.onLeg(self.page))
 		if err != nil {
 			return nil, planRefusal(PlanCodeUnreachable, definition.Id, err, "the plan's exit is not available")
 		}
@@ -680,7 +683,7 @@ func (self *Sidecar) PlanTokenSource() (PlanTokenSource, error) {
 		return plans.renewer, nil
 	}
 	plans.renewer, err = newPlanRenewer(&planRenewerArgs{
-		Store: store, Watch: client.watch, Http: self.modelPlanHttpClient, Clock: self.clock, Choice: self.modelPlanChoice,
+		Store: store, Watch: client.watch, Http: self.modelPlanHttpClient, Clock: self.clock, Choice: self.modelPlanChoice, Page: modelEgressInPage,
 		Notes: func() (SidecarStore, error) {
 			return self.LocalStore().Directory(connectionNotesDirectory, connectionNotesClass)
 		},

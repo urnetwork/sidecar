@@ -15,7 +15,7 @@ Compute's verification, its tiers, gates, fuzz targets, scenarios and conformanc
 | R-TEST-3 | Servers never receive plaintext or keys, except §2.8 mx-4's report intake (D-TRUST-4); §2.8's list stays true | CONVENTIONS §0; I-2, I-18 |
 | R-TEST-4 | A removed member reads nothing new | PLAN.md:149, :167; I-15 |
 | R-TEST-5 | §10.4's MLS subset passes vectors, differential tests and fuzzing | owner decision 43; D-KEYS-10 |
-| R-TEST-6 | No audit gates a freeze or the "end-to-end encrypted" claim | owner decisions 99, 119 |
+| R-TEST-6 | No audit or review gates a freeze, the release or the "end-to-end encrypted" claim | owner decisions 99, 119, 1196 |
 | R-TEST-7 | Verify §8.9, §10.6, §11.13 with its drive-write budget on the PM9A3 set, §11.15, §13.5, §17.5 and D-SMTP-16; publish the twenty-agent test | sidecar/design/market2.md:513-531; owner decisions 137-140 |
 | R-TEST-8 | Gate platform budgets; census before burners | §18.4, §18.10; D-MAIL-9 |
 | R-TEST-9 | A failed attempt fails the run despite a passing retry | tests/RUN-ALL.md:956 |
@@ -398,7 +398,7 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       adapter, and the migration bar, sync status and wizard: FS-141; the ios_extension leg links no storage_ file
       (owner decision 816); CloudSetup() through each adapter: FS-143 (owner decision 817); a phone's island in its OS
       backup, and the switch: FS-147 (owner decision 816's answer 16); Storage().Pairings()' candidates, the pairing
-      number shown and confirmed, the paired list and unpairing, STORAGE_REFUSED on Pro, Team or a network store and
+      number shown and confirmed, the paired list and unpairing, STORAGE_REFUSED on a hosted or a network store and
       on a browser island, and GetMailPlace with a paired device's remote mail and MAIL_ON_RECEIVER, through each
       adapter: FS-148 (answers 19 and 25)
 §20   (Spend atomic, no I/O) all-or-none debits per debit_id; 402 and 429; §20.6's payers; relayed contracts reserve at
@@ -632,7 +632,7 @@ a recovery-admitted device self-joins the config group and M's written groups by
   devices; ranked past the config group's first 1,000, it reads the config by its
   RecoveryWrap instead; after recovery-rotate the old code admits nothing
   (owner decisions 128, 144; §10.8)
-on Pro and Team two first devices racing proj/<network_id>/1/_ leave one genesis, the loser
+on a hosted store two first devices racing proj/<network_id>/1/_ leave one genesis, the loser
   admitted like any device, and a tagged or ephemeral enrollment before it gets no_genesis
   (§7.9); on Community each device's first use makes its island's own genesis, writing no
   proj/ object (FS-128)
@@ -1271,7 +1271,7 @@ cadence     each FS runs on the tiers its row names: T2 rows on each merge, T3 r
             catalog flagging each; a +T4 row's T4 part is T4's once the SDK cell exists, its T2 and T3 parts gating
             until M8 while the gate report shows T4 open; model and history checks run at each Gn-out of a milestone
             that changes a modelled object
-tier        a row's network is a Pro personal network on the hosted store, or a Team where the row says so; a
+tier        a row's network is a personal network on the hosted store, or a Team where the row says so; a
             Community network, which keeps every EVS object in its holders' local stores outside a downgrade's or
             a lapse's grace (owner decision 816), is
             named where a row means one; from M2 the clauses of FS-14, FS-16 to FS-19, FS-98, FS-102 and FS-124
@@ -1501,7 +1501,7 @@ FI-33  store migration: a source object is freed only after the destination has 
        moved repo keeps its id and keys and opens at the destination for exactly the sidecars the destination's config
        grants it, by deliveries each judged at its own state (FI-28); each clash ends as the choice made for it;
        content changes stores only through a migration (§11.12, §10.5)
-FI-34  log custody: each authorization log has one sequencer at a time, api for a Pro or Team network and a holder's
+FI-34  log custody: each authorization log has one sequencer at a time, api for a hosted network and a holder's
        service for a Community store, each island its own; a handoff, an upgrade's adoption, a downgrade's
        continuation or a renewal's return to api inside a grace (owner decision 816's answer 20), takes the chain on
        from the previous sequencer's tip, the adopter verifying it from its Genesis, so no entry is sequenced twice,
@@ -1790,7 +1790,7 @@ FS-19  §8     an untagged ephemeral admitted with no policy under a personal ne
               api and every reader refuse its config head or base though its member is in the                     and M8-out
               AdminSet, and the exchange issues it no evs rw on the config;
               Delegation-admitted, after a DelegationRevoke it reads the config's next
-              generation by its own ReaderWrap; again in a Pro network and tagged, only its
+              generation by its own ReaderWrap; again in a personal one and tagged, only its
               tags' grants adding, a read grant naming it or a vault EvsShare to it opening
               exactly that repo at once, and the grant's removal or the share's revocation a
               shrink (M4); under a Member and an Admin in a Team network, reading the team
@@ -1976,10 +1976,10 @@ FS-41  §19    drives lost past parity first (readers alarm on heads naming miss
               the stated residual; a shredded repo is not resurrected; a vault is re-formed by
               its owner's devices, its group's owner marker written again by the re-seed's
               form and a form for another repo naming that group refused at it (D-KEYS-27); a
-              recovery-code-only member keeps access; a Pro network fallen to Community, once
-              in a lapse's grace and once in a chosen downgrade's, keeps its grace, its kind
-              and its end through the loss: its hosted copies and its log through api's tip
-              are re-seeded from its devices' mirrors, caches and retained runs as any
+              recovery-code-only member keeps access; a hosted network fallen to Community,
+              once in a lapse's grace and once in a chosen downgrade's, keeps its grace, its
+              kind and its end through the loss: its hosted copies and its log through api's
+              tip are re-seeded from its devices' mirrors, caches and retained runs as any
               network's, after which a lapse's mail lands within its room and a payment or an
               upgrade restores everything, while a Community network outside a grace re-seeds
               nothing, its stores untouched on its devices (owner decision 816's answer 21;
@@ -2478,10 +2478,10 @@ FS-77  §11,18 an ios32 and an Android surrogate cell and a page Worker, each ho
               an ERASE: the deleted message is in no search until all is fetched again
               (DESIGN-DETAILS.md section 7); the search stays within §18.4's budgets, all
               encrypted on disk and one 64 KiB frame decrypted at a time; the page Worker
-              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web Lock's
-              holder, and the quick burner keeps its buckets in memory only; an erasure hint
-              drops the erased document from every cached block before the next search; the
-              page Worker's conditions come from the key-origin frame, so a
+              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web
+              Lock's holder, and the quick burner keeps its buckets in memory only; an erasure
+              hint drops the erased document from every cached block before the next search;
+              the page Worker's conditions come from the key-origin frame, so a
               Chromium-on-Android tab on Wi-Fi while charging keeps all while open, while
               Safari and Firefox, which hide them, count as metered and not charging: all
               waits for "search more", and one over 25 MiB for AllowMetered; an app that has
@@ -3371,7 +3371,7 @@ FS-128 §7,11  islands (owner decision 816): a Community network with no store i
               23; QD-1565), and no quota counts its
               stored bytes; ur storage status and Status report mode island with this device
               as holder on each; a device enrolled later starts an island of its own; twin:
-              the same devices on Pro share one hosted store and one log
+              the same devices on a hosted plan share one hosted store and one log
 FS-129 §9,11  the network store (owner decision 816): Owner device D designates indexer I with FI-1,2,3,   T2+T3  M5-out;
               store (§7.9's IndexerSet{store: true}): D's island seeds the network store, its  31                 search at
               config gaining the designation and the island moving to I as the store's first                      M10-out
@@ -3609,8 +3609,8 @@ FS-139 §8     gates on Community (owner decision 816): a network whose signed p
               any non-client, connect closing its clients within 90 s, and the holder and
               every member sidecar refuse it at their next config apply; a non-client is
               refused at the gate as before; 22.7's revocation suite passes with every server
-              gate so; twins: the same policy on Pro refuses X's flow at the gates too, and at
-              an upgrade's adoption the gates start refusing it (FS-135)
+              gate so; twins: the same policy on a hosted plan refuses X's flow at the gates
+              too, and at an upgrade's adoption the gates start refusing it (FS-135)
 FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified storage        FI-10,34    T2     M5-out
               service, T2 alone): holder H sequences statement S to desktop D and S' to phone
               P at one position n+1: at their next HeadCheck, direct and again through a third
@@ -3749,7 +3749,7 @@ FS-146 §17,8  a phone's forwarding on Community (owner decision 816's answer 15
               next run, whose compile applies it, as the trust page says; a revocation of the
               peer's device, or of the phone, removes the revoked client at api at once, so
               connect closes its clients within 90 s and the flow is cut off with no app run;
-              twin: on Pro and Team the same narrowing is refused at the gates within §8.9's
+              twin: on a hosted plan the same narrowing is refused at the gates within §8.9's
               targets with the app stopped, as owner decision 197 has it
 FS-147 §11,18 a phone's island in its OS backup (owner decision 816's answer 16), on T2's fake FI-31       T2     M8-out
               backup service and T4's surrogates: with the switch on, its default, and on                  +T4
@@ -3781,7 +3781,7 @@ FS-148 §7,8   pairing of islands (owner decision 816's answer 19; D-TEAM-41, D-
               mismatch refused on either device cancels the pairing on both, nothing admitted
               (T2); a confirmation killed before its admission files leaves none, and the
               pairing runs again; a client api lists as tagged is refused, a browser island
-              pairs with none, and on Pro, Team or a network store pairing answers
+              pairs with none, and on a hosted or a network store pairing answers
               STORAGE_REFUSED; paired, each device answers the other's reach form with its
               derived address and i, the subnet routes it serves the other and the token paths
               of the blinded names its policy lets the other dial, and nothing else; D reaches
@@ -3826,7 +3826,7 @@ FS-148 §7,8   pairing of islands (owner decision 816's answer 19; D-TEAM-41, D-
               app, making a burner through D, written into D's island's mailcfg, every act's
               approval decided on the device it starts on; U answers MAIL_ON_RECEIVER naming D
               and offering pairing or a store indexer (D-MAIL-19); an unpairing ends remote
-              mail at once; twin: on Pro the same devices share one hosted store and reach
+              mail at once; twin: on a hosted plan the same devices share one hosted store and reach
               each other under its policy with no pairing
 FS-149 §9     sockets' listeners list (owner decision 816's answer 23; D-SOCK-21, D-SOCK-22),  I-4,13      T2+T3  M5-out
               POST /socket/listeners {name or name_token, cursor}, through ListSocketListeners
@@ -3930,7 +3930,7 @@ Beyond the schedules:
 
 ### 22.10 Internal review gates
 
-Gates (§23.8), with no external review (owner decision 99). The build runs each gate's local checks and reports them, listing open what needs hardware, production or people, and no freeze moves (owner decision 194). Each format freezes twice (D-PHASE-7), its specification at Gn-in and its bytes at Gn-out:
+Gates (§23.8), with no external review (owner decision 99). **The reviews named here run alongside and hold nothing (owner decision 1196):** where the table or a line below names a review or somebody's written argument, who does it and what it reads stay, and the freeze waits for the tests, models and vectors alone. The build runs each gate's local checks and reports them, listing open what needs hardware, production or people, and no freeze moves (owner decision 194). Each format freezes twice (D-PHASE-7), its specification at Gn-in and its bytes at Gn-out:
 
 ```text
 format                        spec freeze (Gn-in)                      final freeze (Gn-out)
@@ -3995,7 +3995,7 @@ data rule                     before a final freeze, only local, T3, canary and 
 - **`record.proto` (M3):** RECORD.md's review and the hashed bytes named (Gn-in); vectors over the stored bytes, fuzzing, FS-25 to FS-29 (Gn-out).
 - **Escrow order, owner decision 92 (M6):** by M6's entry, on M4's dark build, 20.9's draw order (D-QUOTA-9), FS-46 and 22.8's escrow run (Q-QUOTA-3's residual), the one Gn-in that runs code (D-PHASE-7); the benchmark again at M6's exit.
 - **`directory.proto` (M6):** at Gn-in, §16.11's announcement, request, decision, notice and erasure request messages reviewed and specified; at Gn-out, their bytes freeze on FS-84, FS-85, FS-87, FS-88, FS-100 and FS-101's M6 cases (§23.8); its cards and repo files freeze with format 2 at M10.
-- **`smtpproof/SPEC.md` (M9):** two non-authors' written soundness argument; a checker of the public relation written apart from the prover tree, deriving the public inputs from the ciphertext transcript and the edge's own values; for each of E1-E3 and Z1-Z9, a mutated witness that only that check refuses; FS-31's scripted MXs; 22.9's ZK row.
+- **`smtpproof/SPEC.md` (M9):** two non-authors' written soundness argument, which runs alongside and holds nothing (owner decision 1195). What gates it: a checker of the public relation written apart from the prover tree, deriving the public inputs from the ciphertext transcript and the edge's own values; for each of E1-E3 and Z1-Z9, a mutated witness that only that check refuses; FS-31's scripted MXs; 22.9's ZK row.
 - **Format 2 (M10, owner decision 169):** at Gn-in, peer review of its schemas, both models passing TLC, its FS rows written and the vector schemas fixed; at Gn-out, the table's evidence with the vectors and D-TEST-13's projection; production only after, dark first, where D-TEST-13 confirms the projection (D-PHASE-10; owner decision 174).
 - **0x0010 interop (when MLS returns; Later, owner decision 610):**
 

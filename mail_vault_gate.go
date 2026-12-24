@@ -57,6 +57,7 @@ const (
 	mailVaultReaderRewrite mailVaultReader = "rewrite"
 )
 
+// The key of a read's reader in its ctx.
 type mailVaultReaderKey struct{}
 
 // ctx of a read by reader.

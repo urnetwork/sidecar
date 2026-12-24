@@ -475,8 +475,9 @@ func (self *searchTestEraseStore) List(ctx context.Context, refVersion uint64) (
 }
 
 // See indexRefStore.
-func (self *searchTestEraseStore) History(ctx context.Context, path string, refVersion uint64) ([]*indexFileVersion, error) {
-	return self.handle.History(ctx, path, refVersion)
+func (self *searchTestEraseStore) Settings(ctx context.Context, path string, refVersion uint64, isAdmin func(file *indexFileVersion) bool,
+	take func(file *indexFileVersion) (bool, error)) (*indexSettingsFound, error) {
+	return self.handle.Settings(ctx, path, refVersion, isAdmin, take)
 }
 
 // See indexRefStore.
