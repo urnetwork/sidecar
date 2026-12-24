@@ -51,8 +51,10 @@ func evsTestJoinedCount[V any](join *WorkJoin[evsSharedKey, V]) int {
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
 	count := 0
-	for _, work := range join.keyWorks {
-		count += work.callerCount
+	for _, works := range join.keyWorks {
+		for _, work := range works {
+			count += work.callerCount
+		}
 	}
 	return count
 }
