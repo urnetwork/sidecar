@@ -286,7 +286,7 @@ func (self *mailConfigRotateBurnerEffect) Run(ctx context.Context, effectKey []b
 	epochWaitCount := 0
 	for index := 0; index < len(names); {
 		name := names[index]
-		if !config.honors(config.sidecarId, name.alias, held.mailboxRepoId, config.clock.Now()) {
+		if !config.mayCreate(name.alias, held.mailboxRepoId) {
 			refusal = ErrMailConfigNoGrant
 			index += 1
 			continue

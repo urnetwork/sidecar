@@ -361,6 +361,10 @@ func (self *mailConfigTestAuthority) HonorsRecord(creatorSidecarId Id, address A
 	return slices.Contains(aliases, "*") || slices.Contains(aliases, address.Alias)
 }
 
+func (self *mailConfigTestAuthority) MayCreateRecord(sidecarId Id, address AclMailAddress, now time.Time) bool {
+	return self.HonorsRecord(sidecarId, address, now)
+}
+
 func (self *mailConfigTestAuthority) MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1887,6 +1891,9 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 	if !authority.HonorsRecord(creator, AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
 		t.Error("a creator holding the listen grant is not honored")
 	}
+	if !authority.MayCreateRecord(creator, AclMailAddress{Alias: "ops-pager"}, aclTestNow) || authority.MayCreateRecord(creator, AclMailAddress{Alias: "sales"}, aclTestNow) {
+		t.Error("a device makes another record than its grant's")
+	}
 	if authority.HonorsRecord(creator, AclMailAddress{Alias: "sales"}, aclTestNow) || authority.HonorsRecord(agent, AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
 		t.Error("a record outside its creator's grant is honored")
 	}
@@ -2044,6 +2051,110 @@ func TestMailConfigAMembersForgedAdminRecordIsHonoredByNobody(t *testing.T) {
 		if lookup := reader(scoped, memberPhone, "sales").resolve(t, "postmaster@sales.acme.root.example"); !lookup.Known || lookup.MailboxRepoId != memberMailbox {
 			t.Errorf("a scope's member doesn't have admin@ of the scope: %+v", lookup)
 		}
+	}
+}
+
+// Under the policies a network starts with, unchanged, the implicit one and a Team's own, each member's device makes an
+// address of their own mailbox, which another device then finds; an Owner makes admin@ of theirs
+// and a member doesn't; and nobody makes one that leads to a colleague's mailbox or to nowhere (§15.8).
+func TestMailConfigMembersMakeTheirAddressesUnderTheStartingPolicies(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		policy string
+	}{
+		{name: "the implicit document"},
+		{name: "Team's starting document", policy: string(AclTeamStartDocument())},
+	} {
+		world := newAclCompileWorld("starting policies")
+		world.tag("sidecar")
+		olga, dana := world.member("olga@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		olgaPhone, danaPhone := world.device("olga phone", olga), world.device("dana phone", dana)
+		olgaMailbox := world.repo("olga mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, olga)
+		danaMailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, dana)
+		if c.policy != "" {
+			world.setPolicy(t, c.policy)
+		}
+		repo := newMailConfigTestRepo()
+		device := func(sidecarId Id) *mailConfigTestDevice {
+			return newMailConfigTestDevice(t, repo, nil, sidecarId, func(args *MailConfigArgs) {
+				args.Authority = &MailConfigAclAuthority{Engine: testAclMailEngine(t, world, sidecarId)}
+				args.Clock = fixedClock{at: aclTestNow}
+			})
+		}
+		olgas, danas := device(olgaPhone), device(danaPhone)
+		id, admin := protocol.MailAddressKind_MAIL_ADDRESS_ID, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN
+		for _, one := range []struct {
+			name    string
+			device  *mailConfigTestDevice
+			args    MailCreateAddressArgs
+			refused bool
+		}{
+			{name: "dana's", device: danas, args: MailCreateAddressArgs{LocalPart: "dana", Kind: id, MailboxRepoId: danaMailbox}},
+			{name: "olga's", device: olgas, args: MailCreateAddressArgs{LocalPart: "olga", Kind: id, MailboxRepoId: olgaMailbox}},
+			{name: "dana's to olga's mailbox", device: danas, args: MailCreateAddressArgs{LocalPart: "boss", Kind: id, MailboxRepoId: olgaMailbox}, refused: true},
+			{name: "olga's to dana's mailbox", device: olgas, args: MailCreateAddressArgs{LocalPart: "boss", Kind: id, MailboxRepoId: danaMailbox}, refused: true},
+			{name: "dana's to nowhere", device: danas, args: MailCreateAddressArgs{LocalPart: "boss", Kind: id, MailboxRepoId: NewId()}, refused: true},
+			{name: "dana's admin@", device: danas, args: MailCreateAddressArgs{Kind: admin, MailboxRepoId: danaMailbox}, refused: true},
+			{name: "olga's admin@", device: olgas, args: MailCreateAddressArgs{Kind: admin, MailboxRepoId: olgaMailbox}},
+		} {
+			lookup, err := one.device.config.CreateAddress(t.Context(), &one.args)
+			if one.refused {
+				if !errors.Is(err, ErrMailConfigNoGrant) {
+					t.Errorf("%s: %s: %+v, %v", c.name, one.name, lookup, err)
+				}
+				continue
+			}
+			if err != nil || !lookup.Known || lookup.MailboxRepoId != one.args.MailboxRepoId {
+				t.Errorf("%s: %s: %+v, %v", c.name, one.name, lookup, err)
+			}
+		}
+		reader := device(olgaPhone)
+		reader.sync(t)
+		for address, mailbox := range map[string]Id{
+			"dana@acme.root.example": danaMailbox, "olga@acme.root.example": olgaMailbox, "webmaster@acme.root.example": olgaMailbox, "boss@acme.root.example": {},
+		} {
+			if lookup := reader.resolve(t, address); lookup.Known != (mailbox != Id{}) || lookup.MailboxRepoId != mailbox {
+				t.Errorf("%s: %s leads to %+v", c.name, address, lookup)
+			}
+		}
+	}
+}
+
+// An address and a burner go on taking mail after the laptop that made them was removed (§15.8): the phone, and a
+// colleague's device that starts later, find them, and the phone still changes them. The removed laptop makes no more.
+func TestMailConfigAnAddressOutlivesTheDeviceThatMadeIt(t *testing.T) {
+	world := newAclCompileWorld("a removed laptop")
+	member, colleague := world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("amir@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	laptop, phone, other := world.device("dana laptop", member), world.device("dana phone", member), world.device("amir laptop", colleague)
+	mailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, member)
+	repo := newMailConfigTestRepo()
+	repo.commit(testMailConfigAddressPath(t, "dana@acme.root.example"), laptop, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ID, mailbox, laptop))
+	repo.commit(testMailConfigBurnerPath(t, "otter-4821"), laptop, testMailConfigBurnerBytes(t, mailbox, protocol.MailBurnerState_MAIL_BURNER_LIVE))
+	for _, row := range world.sidecars {
+		if Id(row.SidecarId) == laptop {
+			row.RevokedAt = world.position + 1
+		}
+	}
+	device := func(sidecarId Id) *mailConfigTestDevice {
+		device := newMailConfigTestDevice(t, repo, nil, sidecarId, func(args *MailConfigArgs) {
+			args.Authority = &MailConfigAclAuthority{Engine: testAclMailEngine(t, world, sidecarId)}
+			args.Clock = fixedClock{at: aclTestNow}
+		})
+		device.sync(t)
+		return device
+	}
+	for _, sidecarId := range []Id{phone, other} {
+		reader := device(sidecarId)
+		for _, address := range []string{"dana@acme.root.example", "shop@otter-4821.acme.root.example"} {
+			if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != mailbox || lookup.CreatorSidecarId != laptop {
+				t.Errorf("%s after the laptop was removed: %+v", address, lookup)
+			}
+		}
+	}
+	if _, err := device(laptop).config.CreateAddress(t.Context(), &MailCreateAddressArgs{
+		LocalPart: "later", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ID, MailboxRepoId: mailbox,
+	}); !errors.Is(err, ErrMailConfigNoGrant) {
+		t.Errorf("the removed laptop makes an address: %v", err)
 	}
 }
 

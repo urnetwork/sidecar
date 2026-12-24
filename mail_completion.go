@@ -266,7 +266,7 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 			return err
 		}
 		if effect.name.key != self.localPart+"@"+zone.Domain() ||
-			!config.honors(self.sidecarId, effect.name.alias, self.mailboxId, config.clock.Now()) {
+			!config.mayCreate(effect.name.alias, self.mailboxId) {
 			return ErrMailConfigNoGrant
 		}
 		return config.store.Writable(ctx)

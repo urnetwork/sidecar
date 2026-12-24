@@ -296,6 +296,106 @@ func TestAclMailAdminNamesAreAnOwnersOrAdmins(t *testing.T) {
 	}
 }
 
+// Removing a device leaves the addresses it made standing (§15.8), and so does its end, a cascade's park and a suspend:
+// each reader still honors its records, by its member's grant or its tags', while the device itself sends as none of them
+// and makes no more. Once its member left the network, nothing it made is honored. The names §15.8 reserves stay as they
+// were: an Owner's removed laptop leaves admin@, a member's never had it.
+func TestAclMailAnAddressOutlivesTheDeviceThatMadeIt(t *testing.T) {
+	const policy = `{ "tagOwners": { "tag:worker": ["autogroup:admin"] }, "grants": [
+		{ "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
+		{ "src": ["tag:worker"], "dst": ["mail:ops-*"], "allow": ["send", "listen"] },
+	] }`
+	for _, c := range []struct {
+		name string
+		// what the device's own checks answer; zero while it stands
+		reason AclReason
+		// takes sidecarId, a sidecar of memberId, out of the world
+		change func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id)
+		ends   bool
+	}{
+		{name: "one that stands", change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {}},
+		{name: "a removed one", reason: AclReasonRevoked, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
+			view.sidecars[sidecarId].Row.RevokedAt = world.position + 1
+		}},
+		{name: "an ended one", reason: AclReasonExpired, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
+			view.sidecars[sidecarId].Row.NotAfter = aclTestNow.UnixMilli() - 1
+		}},
+		{name: "a parked one", reason: AclReasonParked, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
+			view.parked[sidecarId] = true
+		}},
+		{name: "a suspended one", reason: AclReasonSuspended, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
+			rows.Suspensions = append(rows.Suspensions, &protocol.AclSuspension{
+				Subject: sidecarId.Bytes(), SuspendId: world.id("suspend").Bytes(), SignerClass: AclSuspendClassAdmin, Signer: world.id("sidecar olga phone").Bytes(), At: world.position + 1,
+			})
+		}},
+		{name: "one whose member left", reason: AclReasonUnadmitted, ends: true, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
+			delete(view.members, memberId)
+		}},
+	} {
+		world := newAclCompileWorld("an address outlives its device")
+		olga, dana := world.member("olga@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		olgaPhone := world.device("olga phone", olga)
+		olgaLaptop, danaLaptop, danaPhone := world.device("olga laptop", olga), world.device("dana laptop", dana), world.device("dana phone", dana)
+		worker := world.agent("worker", olga, "worker")
+		olgaMailbox := world.repo("olga mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, olga)
+		danaMailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, dana)
+		world.setPolicy(t, policy)
+		local, err := CompileAclLocal(world.input())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the engine of a phone that stands, after maker, of memberId, went
+		engineAfter := func(self Id, maker Id, memberId Id) *AclEngine {
+			t.Helper()
+			rows, view := world.compile(t), world.view()
+			c.change(world, view, rows, maker, memberId)
+			state, err := NewAclState(rows, view)
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			engine := NewAclEngine(self, nil, nil, nil)
+			if err := engine.Install(state, local); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			return engine
+		}
+		for _, one := range []struct {
+			name    string
+			reader  Id
+			maker   Id
+			member  Id
+			address AclMailAddress
+			never   bool
+			// a tagged maker's rule names its tags, whatever became of its sponsor
+			tagged bool
+		}{
+			{name: "dana's address", reader: danaPhone, maker: danaLaptop, member: dana, address: AclMailAddress{Alias: "dana", MailboxRepoId: danaMailbox}},
+			{name: "dana's burner", reader: olgaPhone, maker: danaLaptop, member: dana, address: AclMailAddress{Alias: "otter-4821", MailboxRepoId: danaMailbox}},
+			{name: "admin@, the owner's", reader: danaPhone, maker: olgaLaptop, member: olga, address: AclMailAddress{Alias: "admin", MailboxRepoId: olgaMailbox}},
+			{name: "admin@, a member's", reader: olgaPhone, maker: danaLaptop, member: dana, address: AclMailAddress{Alias: "admin", MailboxRepoId: danaMailbox}, never: true},
+			{name: "a colleague's mailbox", reader: olgaPhone, maker: danaLaptop, member: dana, address: AclMailAddress{Alias: "dana", MailboxRepoId: olgaMailbox}, never: true},
+			{name: "an agent's address", reader: danaPhone, maker: worker, member: olga, address: AclMailAddress{Alias: "ops-pager", MailboxRepoId: olgaMailbox}, tagged: true},
+			{name: "an agent's address outside its rule", reader: danaPhone, maker: worker, member: olga, address: AclMailAddress{Alias: "sales", MailboxRepoId: olgaMailbox}, never: true, tagged: true},
+		} {
+			engine := engineAfter(one.reader, one.maker, one.member)
+			gone := c.ends && !one.tagged
+			if honored := engine.HonorsMailcfgRecord(one.maker, one.address, aclTestNow); honored != (!one.never && !gone) {
+				t.Errorf("%s, made by %s: honored %t", one.name, c.name, honored)
+			}
+			for _, action := range []protocol.AclAction{protocol.AclAction_ACL_ACTION_SEND, protocol.AclAction_ACL_ACTION_LISTEN} {
+				decision := engine.AllowAlias(AclSidecarSubject(one.maker), action, one.address, aclTestNow)
+				stands := c.reason == 0 || (one.tagged && c.ends)
+				if decision.Allowed != (stands && !one.never) || (!stands && decision.Reason != c.reason) {
+					t.Errorf("%s: %s, %s itself: %+v", one.name, c.name, action, decision)
+				}
+			}
+		}
+		if engine := engineAfter(olgaPhone, danaLaptop, dana); engine.HonorsMailcfgRecord(NewId(), AclMailAddress{Alias: "dana", MailboxRepoId: danaMailbox}, aclTestNow) {
+			t.Errorf("%s: a record by a device the network never had is honored", c.name)
+		}
+	}
+}
+
 // self's engine over world as it stands, the device's own alias detail installed.
 func testAclMailEngine(t *testing.T, world *aclCompileWorld, self Id) *AclEngine {
 	t.Helper()

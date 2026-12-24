@@ -220,7 +220,7 @@ func (self *MailConfig) createBounceRecord(ctx context.Context, mailboxRepoId Id
 	if err := self.store.Writable(ctx); err != nil {
 		return nil, err
 	}
-	if !self.honors(self.sidecarId, name.alias, mailboxRepoId, self.clock.Now()) {
+	if !self.mayCreate(name.alias, mailboxRepoId) {
 		return nil, ErrMailConfigNoGrant
 	}
 	address := &protocol.MailAddress{

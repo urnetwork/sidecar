@@ -140,6 +140,8 @@ type MailConfigAuthority interface {
 	// sidecar's member or a tagged one's tags, which outlives the device (reading 15). address.MailboxRepoId is the
 	// mailbox the record names, which a grant of a member's own addresses is held to (mail:autogroup:self).
 	HonorsRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool
+	// Whether sidecarId may make that record now: the same grant, held by a device that still stands.
+	MayCreateRecord(sidecarId Id, address AclMailAddress, now time.Time) bool
 	// Whether a version signerSidecarId signed may change a record whose mailbox is mailboxRepoId: a consented
 	// device (§8.5) of the member who owns that mailbox, or for a group one of the group repo's admins (reading 15).
 	MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool
@@ -155,12 +157,20 @@ type MailConfigAclAuthority struct {
 	Engine *AclEngine
 }
 
-// AclEngine.AllowAlias for the creator's listen.
+// AclEngine.AllowAlias for the maker's listen.
+func (self *MailConfigAclAuthority) MayCreateRecord(sidecarId Id, address AclMailAddress, now time.Time) bool {
+	if self == nil || self.Engine == nil {
+		return false
+	}
+	return self.Engine.AllowAlias(AclSidecarSubject(sidecarId), protocol.AclAction_ACL_ACTION_LISTEN, address, now).Allowed
+}
+
+// AclEngine.HonorsMailcfgRecord.
 func (self *MailConfigAclAuthority) HonorsRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool {
 	if self == nil || self.Engine == nil {
 		return false
 	}
-	return self.Engine.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, address, now).Allowed
+	return self.Engine.HonorsMailcfgRecord(creatorSidecarId, address, now)
 }
 
 // The owner's consented devices for a mailbox, the repo's admins for a group's general repo, nobody for any other
@@ -607,9 +617,14 @@ func (self *MailConfig) zone() (MailZone, NetworkLabelRow, error) {
 	return MailZone{Root: row.Root, Net: row.Label, Scope: self.scope}, row, nil
 }
 
-// Whether policy grants creatorSidecarId the listen on a record of this mailcfg now: alias leading to mailboxRepoId.
+// Whether a reader honors a record of this mailcfg that creatorSidecarId made now: alias leading to mailboxRepoId.
 func (self *MailConfig) honors(creatorSidecarId Id, alias string, mailboxRepoId Id, now time.Time) bool {
 	return self.authority != nil && self.authority.HonorsRecord(creatorSidecarId, AclMailAddress{Alias: alias, MailboxRepoId: mailboxRepoId, InScope: self.scope != ""}, now)
+}
+
+// Whether this device may make such a record now.
+func (self *MailConfig) mayCreate(alias string, mailboxRepoId Id) bool {
+	return self.authority != nil && self.authority.MayCreateRecord(self.sidecarId, AclMailAddress{Alias: alias, MailboxRepoId: mailboxRepoId, InScope: self.scope != ""}, self.clock.Now())
 }
 
 // Raises alarm once for its path, version and reason: to the handler, else to the log as a count of one, with ids
