@@ -75,7 +75,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"mail.records", "mail.send_result", "mail.status", "mail.store.allowed",
 		"mail.store.receiver", "mail.unread", "member.review.auto_approvals", "member.review.current",
 		"member.review.devices", "member.review.devices.list", "member.review.devices.preview",
-		"member.review.network_disclosures", "member.review.pending", "member.review.personal_disclosures",
+		"member.review.network_disclosures", "members.join.state", "member.review.pending", "member.review.personal_disclosures",
 		"models.egresses", "models.list", "models.settings", "network.unsaved_work", "plan.ls", "program.finishes", "program.items",
 		"program.list", "program.show", "program.status", "program.template.checks", "program.template.finding",
 		"program.template.preview", "program.template.report", "record.cost", "record.disclose.plan",
@@ -111,7 +111,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"git_hosts.host.check", "id.create", "kept.list", "kept.push", "mail.attach_file", "mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
-		"provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text", "provider_key.usage", "tls.publish",
+		"provider_key.list", "provider_key.members", "members.invite.inviter", "members.invite.list", "members.joins.take", "provider_key.recheck", "provider_key.text",
+		"provider_key.usage", "team.access", "team.access.check", "team.access.sessions.plan", "tls.publish",
 	},
 	daemonNeedsNoYesProof: {
 		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",
