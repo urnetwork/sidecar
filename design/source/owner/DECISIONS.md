@@ -7628,3 +7628,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The device where the Owner confirmed it erases that Team's data and keys, once the server has confirmed the deletion. It extends owner decision 1170.
     - Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
     - Not in the code yet (2026-12-24).
+
+1182. **What does ur.io/app show in a narrow window?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with a name that screen readers say.
+    - What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px.
+    - People without Sidecar keep today's menu.
+    - Not in the code yet (2026-12-24).
