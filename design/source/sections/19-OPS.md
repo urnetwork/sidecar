@@ -1111,6 +1111,9 @@ sidecar:
   downgrade_grace: observe   # 19.4's grace pass (owner decision 816): observe logs each warning and deletion it would
                              # make and makes none; warn sends the warnings and deletes nothing; on does both, set by an
                              # operator once observe's log names only networks that truly downgraded
+  own_storage: {enabled: false}  # §20.7 (owner decision 1188): a new Community or Pro network keeps its own storage. One way:
+                             # the first process that reads it on writes the time into network_log_rule, and turning it
+                             # off again changes nothing; never listed to a client. In the server, not joined yet
   reseed: false              # 19.10, site loss only
   restore_hold: false        # 19.10's restore: while true, api answers every public route but its status route,
                              # the token exchange among them, 503 with Retry-After 60, and connect's CreateContract
@@ -1276,7 +1279,7 @@ None: owner decisions 18, 94 and 145 keep MinIO, in new clusters (PLAN.md:61). P
 ### 19.18 Phasing
 
 - **v0 (M0-M5, M7-M9):** 19.11's order, dark first; D-OPS-20's MinIO build on both clusters; one PM9A3 set of 8 drives and 2-4 spares, with 19.6's settings, counters, write budget and HDD capacity; the sidecar dump from MG0's Gn-out, with a restore drill and a re-seed drill before M3's pilot; infrastructure paging from M3 (owner decision 143); business-hours abuse review, plus M5's notice pager (owner decision 134); the downgrade grace pass at M2, observe first, beside §20.7's graces and §11.12's migrations (owner decision 816's answer 17); at M8, the cloud images, their measurements and the CloudFormation template with each promoted release, and Google's verification before the GCP path's public release (owner decision 817).
-- **v1 (M6):** MG6, then `escrow_draw_order` on (§20.9); the team directory (§16.11), whose pushes enter 19.6's load and 19.9's projection; a lapsed Team's 90-day grace through the same pass (§20.7; owner decision 816's answer 18); 24/7 review.
+- **v1 (M6):** MG6, then `escrow_draw_order` on (§20.9); the team directory (§16.11), whose pushes enter 19.6's load and 19.9's projection; a lapsed Team's hosted storage, which its credits pay for (§20.7; CO-139); 24/7 review.
 - **v1 at M10 (owner decision 169):** 19.11's `format2` gate with its purge and drop modes, each observe then on, with their metrics (19.8), the sweep (§11.13) and D-OPS-21's bounds; storage format 2's search index (§11.14), whose load enters 19.9's projection from D-TEST-13's computed cost, confirmed on production after the freeze (owner decision 174).
 - **Later:** [Q-OPS-2 (a)](DESIGN-DEFER.md#ops-small-object-packing) at its triggers; §10.16's [gen packs](DESIGN-DEFER.md#keys-gen-packs) at 19.9's gen trigger; [the next metadata cluster](DESIGN-DEFER.md#ops-next-metadata-cluster) at 19.9's triggers, a tracked year-one item (D-OPS-17; owner decision 145), and later ones on new hosts; [a tool that moves placed repos between clusters](DESIGN-DEFER.md#evs-repo-move-tool), keeping one commit point, built by 19.9's cohorts row before the earliest projected cohort exhaustion; [a segment placement](DESIGN-DEFER.md#ops-segment-placement) before any HDD set, ordered by 19.9's hdd trigger, a tracked item whose lead time and page §23.7 gives and whose design is Q-OPS-11's residual (owner decision 550); [a second site or an off-site copy](DESIGN-DEFER.md#ops-second-site), from operating data (owner decisions 89, 94).
 - **Deferred:** DESIGN-DEFER.md holds an entry for each Later item, linked above, and for [this section's v1 set](DESIGN-DEFER.md#ops-v1) (owner decision 587).
