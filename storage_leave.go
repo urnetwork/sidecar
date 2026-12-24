@@ -251,13 +251,22 @@ func (self *Sidecar) selectNewIsland(sidecarId Id, left *ConfigState) error {
 		return err
 	}
 	// the store this device gave to another answers here no more: the network's log is that one's island now
-	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreLeft = false }); err != nil {
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.StoreLeft = false
+		record.noteOwnIsland(sidecarId)
+	}); err != nil {
 		return err
 	}
 	if component := self.storageComponent(); component != nil {
 		component.reconcile()
 	}
 	return nil
+}
+
+// The mode last read is the island's of sidecarId, this device: a start before api answers again would else look for the
+// store it used until now.
+func (self *StorageStateRecord) noteOwnIsland(sidecarId Id) {
+	self.LastMode, self.LastHolderId, self.LastHolder = string(StorageModeIsland), &sidecarId, ""
 }
 
 // Whether ref is the island this device begins, whose Genesis is still to be made.

@@ -436,6 +436,9 @@ func (self *Sidecar) takeOwnIsland(destination StorageStoreRef) error {
 	}(); err != nil {
 		return err
 	}
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.noteOwnIsland(*island.HolderId) }); err != nil {
+		return err
+	}
 	if err := self.forgetStorageJoin(); err != nil {
 		return err
 	}
