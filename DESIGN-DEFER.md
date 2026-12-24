@@ -139,7 +139,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Invoicing above 25 seats](#quota-invoicing-above-25-seats) | Later | §20.16 |
 |  | [Retuning taskworker's financial claim shares](#quota-financial-claim-shares) | Later, once service debits carry production volume | §20.16 |
 |  | [§20's v1 set](#quota-v1) | v1 (M6, M10) | §20.16 |
-| [§21 Abuse, safety, and legal process](#s21) | [Preservation holds, turned on](#abuse-preservation-holds) | Built at M5, off until counsel confirms | §21.18 |
+| [§21 Abuse, safety, and legal process](#s21) | [Preservation holds, turned on](#abuse-preservation-holds) | Built at M5, off by default | §21.18 |
 |  | [§21's v1 set](#abuse-v1) | v1 (M6, M10) | §21.18 |
 | [§22 Testing and verification](#s22) | [The synthetic main network](#test-synthetic-main-network) | Later | §22.17 |
 |  | [The drop extension's liveness on two instances](#test-drop-liveness-two-instances) | Review phase | §22.8 |
@@ -172,8 +172,8 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** A release log, named in §2.19's Later row and nowhere else in DESIGN.md. It has no requirement, D- item, task or FS row.
 - **Why.** DESIGN.md gives no reason beyond the Later row.
-- **Launch instead.** A release is promoted, its `SHA256SUMS` signed, and `install.sh` checks the signature before it installs (§4.10; owner decision 264). The two keys that sign the apps' releases will sign it, and a person confirms each release (owner decision 1149; not built).
-- **Lost.** A public record of every promoted release. A signed release offered to one host and to no one else leaves no trace that others can find.
+- **Launch instead.** Each release's `SHA256SUMS` is signed by the two keys that sign the apps' releases, a person confirming it, and `install.sh` checks the first signature before it installs (§4.10; owner decision 1149).
+- **Lost.** A public record of every signed release that nobody can change afterwards. A signed release offered to one host and to no one else leaves no trace that others can find.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** A design for the log and for who checks it, then a step in the promotion that §4.10 describes.
@@ -244,7 +244,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Lost.** `apt upgrade` and `dnf upgrade` never reach `ur`; `ur update` does instead.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** The owner's decision. Q-REPO-6's option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
+- **To bring back.** The owner's decision. Q-REPO-6's option (b) needs a GPG key of its own, signing at each release, and repository trees under ur.io/app.
 
 <a id="repo-v1"></a>
 ### §4's v1 set
@@ -989,7 +989,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Lost.** A member with only phones sends no internet mail; an MX without a covered TLS version or suite gets none; and DATA-mode mail to an MX without CHUNKING is slow and capped (§14.15's risk rows).
 - **Dark in code.** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`.
+- **To bring back.** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`. Owner decision 1197 (2026-12-24) has phones and browsers make the proof themselves in this release. Whether they use this scheme isn't decided yet, so the entry stands as written until it is.
 
 <a id="smtp-dkim2"></a>
 ### DKIM2
@@ -1535,15 +1535,15 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 <a id="abuse-preservation-holds"></a>
 ### Preservation holds, turned on
 
-*Built at M5, off until counsel confirms. DESIGN.md: §21.18.*
+*Built at M5, off by default. DESIGN.md: §21.18.*
 
 - **Deferred.** Placing a preservation hold (§21.9; owner decisions 133, 525, 526, 528, 529; §23.7).
-- **Why.** Owner decision 133's condition: counsel confirms it, and each hold kind's applicability (`preserve_2703f`, `report_2258a`), before any hold is placed.
+- **Why.** The switch is off by default. Counsel's reading of owner decision 133's condition, and of each hold kind's applicability (`preserve_2703f`, `report_2258a`), runs alongside and holds nothing (owner decision 1196).
 - **Launch instead.** Holds are built and tested, and `holds_enabled` is false, so placement is refused.
-- **Lost.** Until counsel confirms, a preservation request cannot be met by placing a hold.
+- **Lost.** While the switch is off, a preservation request cannot be met by placing a hold.
 - **Dark in code.** abuse.yml's `holds_enabled`, false (server/abuse_config.go; server/controller/abuse_hold_controller.go refuses placement).
-- **Held.** Nothing in the build. §23.7 tracks counsel's confirmation.
-- **To bring back.** Counsel's confirmation of owner decision 133's condition and of each hold kind; then `holds_enabled` is set true in each environment's abuse.yml.
+- **Held.** Nothing in the build. §23.7 tracks counsel's reading.
+- **To bring back.** `holds_enabled` is set true in each environment's abuse.yml.
 
 <a id="abuse-v1"></a>
 ### §21's v1 set

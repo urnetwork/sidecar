@@ -15,7 +15,7 @@ Compute's verification, its tiers, gates, fuzz targets, scenarios and conformanc
 | R-TEST-3 | Servers never receive plaintext or keys, except §2.8 mx-4's report intake (D-TRUST-4); §2.8's list stays true | CONVENTIONS §0; I-2, I-18 |
 | R-TEST-4 | A removed member reads nothing new | PLAN.md:149, :167; I-15 |
 | R-TEST-5 | §10.4's MLS subset passes vectors, differential tests and fuzzing | owner decision 43; D-KEYS-10 |
-| R-TEST-6 | No audit gates a freeze or the "end-to-end encrypted" claim | owner decisions 99, 119 |
+| R-TEST-6 | No audit or review gates a freeze, the release or the "end-to-end encrypted" claim | owner decisions 99, 119, 1196 |
 | R-TEST-7 | Verify §8.9, §10.6, §11.13 with its drive-write budget on the PM9A3 set, §11.15, §13.5, §17.5 and D-SMTP-16; publish the twenty-agent test | sidecar/design/market2.md:513-531; owner decisions 137-140 |
 | R-TEST-8 | Gate platform budgets; census before burners | §18.4, §18.10; D-MAIL-9 |
 | R-TEST-9 | A failed attempt fails the run despite a passing retry | tests/RUN-ALL.md:956 |
@@ -3731,7 +3731,7 @@ FS-145 §7,11  cloud enclaves' evidence and lifecycle (owner decision 817): reco
               reports from GCP's and AWS's confidential VMs and TDX quotes from GCP's, beside  35
               DESIGN-COMPUTE.md §18's attestation vectors: the approving member device
               verifies each report or quote itself against a measurement that the release's
-              signed SHA256SUMS (§4.10's two-person signing, §19.11) and the signed policy
+              signed SHA256SUMS (§4.10, §19.11) and the signed policy
               (DESIGN-COMPUTE.md §5.4) both hold, and admits the incarnation, while a
               measurement outside either, a debug policy, a stale TCB, a forged or unchained
               signature, a report bound to another key or nonce, and a plain VM offering no
@@ -3930,7 +3930,7 @@ Beyond the schedules:
 
 ### 22.10 Internal review gates
 
-Gates (§23.8), with no external review (owner decision 99). The build runs each gate's local checks and reports them, listing open what needs hardware, production or people, and no freeze moves (owner decision 194). Each format freezes twice (D-PHASE-7), its specification at Gn-in and its bytes at Gn-out:
+Gates (§23.8), with no external review (owner decision 99). **The reviews named here run alongside and hold nothing (owner decision 1196):** where the table or a line below names a review or somebody's written argument, who does it and what it reads stay, and the freeze waits for the tests, models and vectors alone. The build runs each gate's local checks and reports them, listing open what needs hardware, production or people, and no freeze moves (owner decision 194). Each format freezes twice (D-PHASE-7), its specification at Gn-in and its bytes at Gn-out:
 
 ```text
 format                        spec freeze (Gn-in)                      final freeze (Gn-out)
@@ -3995,7 +3995,7 @@ data rule                     before a final freeze, only local, T3, canary and 
 - **`record.proto` (M3):** RECORD.md's review and the hashed bytes named (Gn-in); vectors over the stored bytes, fuzzing, FS-25 to FS-29 (Gn-out).
 - **Escrow order, owner decision 92 (M6):** by M6's entry, on M4's dark build, 20.9's draw order (D-QUOTA-9), FS-46 and 22.8's escrow run (Q-QUOTA-3's residual), the one Gn-in that runs code (D-PHASE-7); the benchmark again at M6's exit.
 - **`directory.proto` (M6):** at Gn-in, §16.11's announcement, request, decision, notice and erasure request messages reviewed and specified; at Gn-out, their bytes freeze on FS-84, FS-85, FS-87, FS-88, FS-100 and FS-101's M6 cases (§23.8); its cards and repo files freeze with format 2 at M10.
-- **`smtpproof/SPEC.md` (M9):** two non-authors' written soundness argument; a checker of the public relation written apart from the prover tree, deriving the public inputs from the ciphertext transcript and the edge's own values; for each of E1-E3 and Z1-Z9, a mutated witness that only that check refuses; FS-31's scripted MXs; 22.9's ZK row.
+- **`smtpproof/SPEC.md` (M9):** two non-authors' written soundness argument, which runs alongside and holds nothing (owner decision 1195). What gates it: a checker of the public relation written apart from the prover tree, deriving the public inputs from the ciphertext transcript and the edge's own values; for each of E1-E3 and Z1-Z9, a mutated witness that only that check refuses; FS-31's scripted MXs; 22.9's ZK row.
 - **Format 2 (M10, owner decision 169):** at Gn-in, peer review of its schemas, both models passing TLC, its FS rows written and the vector schemas fixed; at Gn-out, the table's evidence with the vectors and D-TEST-13's projection; production only after, dark first, where D-TEST-13 confirms the projection (D-PHASE-10; owner decision 174).
 - **0x0010 interop (when MLS returns; Later, owner decision 610):**
 
