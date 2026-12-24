@@ -612,7 +612,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # holds, and for how long, is unchanged.
 # v91, updated 2026-12-23 for mail in the browser (owner decision 1150). ext-3's resolvers also learn that ur.io's page
 # asks. Not built yet. ext-3 also says what a receiver's questions about a message carry, which is as before. mx-1: the mail
-# edge is to ask no resolver about a sender. Not built yet.
+# edge is to ask no resolver about a sender. Built, not joined yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1214,7 +1214,7 @@ smtp-7:
 mx-1:
   service: mxedge (router)
   store: memory; Redis {mxc_<HMAC_k(prefix)>} and {vhk}mx:<yyyymmdd>, the fleet's daily key k
-  sees: sender IP and port (PROXY v1), the destination interface, pre-TLS EHLO or HELO name, forward-confirmed PTR (which goes away, since the mail edge is to ask no resolver about a sender; not built, 2026-12-24), STARTTLS, SNI (the network's mail host, an alias's or scope's, or a custom MX host, which names the network), the ClientHello (held up to 30 s for a wake), IP-listing categories from the local feed mirror, timing, size, result; cap state per sender /64 or /32, its /48 and /24 aggregates and network; any plaintext MAIL, RCPT, DATA or BDAT before STARTTLS, refused; MailIngress and its format version, which carries sender IP, EHLO, PTR and listings to the receiver sealed; the sidecar subprotocol's framing of each stream with the receiver, its Envelope, Chunk, Error and Stream* fields (ids, codes, offsets, windows, retry times and versions), in which StreamOpen.target holds only the <net>:<name> socket or service target the edge already routes by and early_data only bytes of the connection it already carries
+  sees: sender IP and port (PROXY v1), the destination interface, pre-TLS EHLO or HELO name, forward-confirmed PTR (which goes away, since the mail edge on URnetwork's hosts is to ask no resolver about a sender; built, not joined yet, 2026-12-24), STARTTLS, SNI (the network's mail host, an alias's or scope's, or a custom MX host, which names the network), the ClientHello (held up to 30 s for a wake), IP-listing categories from the local feed mirror, timing, size, result; cap state per sender /64 or /32, its /48 and /24 aggregates and network; any plaintext MAIL, RCPT, DATA or BDAT before STARTTLS, refused; MailIngress and its format version, which carries sender IP, EHLO, PTR and listings to the receiver sealed; the sidecar subprotocol's framing of each stream with the receiver, its Envelope, Chunk, Error and Stream* fields (ids, codes, offsets, windows, retry times and versions), in which StreamOpen.target holds only the <net>:<name> socket or service target the edge already routes by and early_data only bytes of the connection it already carries
   why: route by SNI without terminating TLS (X6); banner rejects, caps and the 451 rule (owner decisions 33, 111)
   ttl: connection memory, caps in memory; after a closed handshake a keyed hash of the sender's /24 or /48 for 1 h under k, the fleet-shared daily key {vhk}mx:<yyyymmdd>, lookups trying yesterday's too, storing no address; k 25 h, outside the rdb bundles (D-OPS-16), under a key of mxedge's own so tls-3's rows and {mxc_} keys never join
   owner: §15.4
