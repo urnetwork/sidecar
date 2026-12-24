@@ -611,6 +611,76 @@ func TestMailShredTrashFormat2GoesOnBesideAnErasureThatIsNotProven(t *testing.T)
 	}
 }
 
+// A full erasure set may stay full, where erasures that never end fill it. It holds up no other erasure: each batch's
+// bodies go, a resume takes their rows too, none says complete, and once the set has room each commits its CUT from its
+// first ERASE's note and ends.
+func TestMailShredTrashFormat2GoesOnBesideAFullErasureSet(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("One", "Two", "Kept")
+	world.trash(true, ids[:2]...)
+	world.holdIndexFile()
+	world.setFull = true
+	world.clock.now = world.clock.now.Add(31 * 24 * time.Hour)
+	settings := DefaultMailEraseSettings()
+	settings.ShredBatchMessageCount = 1
+	eraser, _ := world.format2Eraser(NewId(), world.journal, settings)
+	waits := func(erasures []*MailErasure) bool {
+		want := world.clock.Now().Add(settings.CutRetryInterval)
+		return len(erasures) == 2 && !slices.ContainsFunc(erasures, func(erasure *MailErasure) bool {
+			return erasure.State != MailErasureWaiting || erasure.Fenced || !erasure.NextTry.Equal(want)
+		})
+	}
+	shred, err := eraser.ShredTrash(ctx)
+	if err != nil || !waits(shred.Erasures) || len(world.rowIds()) != 3 {
+		t.Fatalf("shred: %+v, %v, %d rows", shred, err, len(world.rowIds()))
+	}
+	for _, id := range ids[:2] {
+		if len(world.eraseStore.openableVersions(MailMessagePath(world.month, id))) != 0 {
+			t.Fatal("a body kept its key while the set was full")
+		}
+	}
+	resumed, err := eraser.Resume(ctx)
+	if err != nil || !waits(resumed) || !slices.Equal(world.rowIds(), ids[2:]) || world.completeCount() != 0 || len(world.listed) != 0 {
+		t.Fatalf("the resume at a full set: %+v, %v, %d rows, %d complete", resumed, err, len(world.rowIds()), world.completeCount())
+	}
+	// with no row left the next one waits as well, and still says nothing complete
+	if resumed, err := eraser.Resume(ctx); err != nil || !waits(resumed) || world.completeCount() != 0 {
+		t.Fatalf("the second resume at a full set: %+v, %v, %d complete", resumed, err, world.completeCount())
+	}
+	world.setFull = false
+	resumed, err = eraser.Resume(ctx)
+	if err != nil || len(resumed) != 2 || resumed[0].State != MailErasureDone || resumed[1].State != MailErasureDone || world.completeCount() != 2 {
+		t.Fatalf("the resume once the set has room: %+v, %v, %d complete", resumed, err, world.completeCount())
+	}
+	if len(world.listed) != 2 || world.eraseStore.slotHeld(world.indexSlotId) {
+		t.Errorf("%d erasures listed, the index file's old key stands: %t", len(world.listed), world.eraseStore.slotHeld(world.indexSlotId))
+	}
+}
+
+// Rows that evs's allowance makes wait, in a resume at a full erasure set, hold up the next erasure as in any other.
+func TestMailEraseFormat2AtAFullSetWaitsForTheRowsAllowance(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("One", "Two", "Kept")
+	world.holdIndexFile()
+	world.setFull = true
+	eraser, _ := world.format2Eraser(NewId(), world.journal, nil)
+	for _, id := range ids[:2] {
+		if erasure, err := eraser.Erase(ctx, world.month, []Id{id}); err != nil || erasure.State != MailErasureWaiting {
+			t.Fatalf("erase: %+v, %v", erasure, err)
+		}
+	}
+	world.eraseFailure = &EvsError{Status: 429, RetryAfter: time.Hour}
+	resumed, err := eraser.Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].State != MailErasureWaiting || !resumed[0].NextTry.Equal(world.clock.Now().Add(time.Hour)) {
+		t.Fatalf("the resume at the allowance: %+v, %v", resumed, err)
+	}
+	if resumed, err := eraser.Resume(ctx); err != nil || len(resumed) != 2 || !slices.Equal(world.rowIds(), ids[2:]) {
+		t.Fatalf("the resume after it: %+v, %v, %d rows", resumed, err, len(world.rowIds()))
+	}
+}
+
 // An erasure that a kill left in the journal, whose month does not read since, holds up no other month's: the shred
 // erases what is due there, and the journaled one keeps its entry until its month reads.
 func TestMailShredTrashFormat2GoesOnBesideAJournaledMonthThatDoesNotRead(t *testing.T) {

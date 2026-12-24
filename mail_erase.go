@@ -220,6 +220,9 @@ type MailErasure struct {
 	IndexObjectsLeft int64
 	IndexBytesLeft   int64
 	Unproven         bool
+	// A format-2 mailbox's: whether it waits for room in the index's erasure set, which other erasures fill. NextTry is
+	// then this device's own next try, no allowance's.
+	SetFull bool
 	// The last try that couldn't read the oldest versions of a message, a segment or an index file: a part is left that
 	// evs doesn't show, and no ERASE says complete. Zero where this call read all of them.
 	Unreached time.Time
@@ -232,9 +235,10 @@ type MailErasure struct {
 // Whether the erasure, not done, holds up those after it: one that evs's allowance or another device's turn makes wait,
 // since the next would meet the same. One left rewriting with no time to try again doesn't. A part that evs doesn't show
 // (Unreached), an index file that doesn't read (Unproven) or a completion that evs doesn't take may never end, and each
-// Resume tries it again.
+// Resume tries it again. Nor does one that waits for room in the index's erasure set (SetFull): erasures that never end
+// may fill the set for good, and the next one's bodies go without that room.
 func (self *MailErasure) holdsUp() bool {
-	return self.State == MailErasureWaiting || self.State != MailErasureDone && !self.NextTry.IsZero()
+	return !self.SetFull && (self.State == MailErasureWaiting || self.State != MailErasureDone && !self.NextTry.IsZero())
 }
 
 // The erasure as §5.4's erasure event carries it.
@@ -718,7 +722,8 @@ func (self *MailEraser) orphansOf(ctx context.Context, erasureId Id, erasedKeys 
 // to carry complete, the index's rewrite ends the erasure, by its last ERASE or a completion ERASE, or the last
 // orphan's ERASE does; one evs's state still shows incomplete then takes a completion ERASE here (QD-1132), so no
 // format-2 erasure reads done on this device alone. A format-1 one that evs's state shows incomplete once every part
-// ran reads done on this device where nothing is left (settleFormat1). Fills erasure with where it stands.
+// ran reads done on this device where nothing is left (settleFormat1). erasedKeys are the keys that evs's state shows
+// destroyed as a resume runs it, nil in the call that began it. Fills erasure with where it stands.
 func (self *MailEraser) parts(ctx context.Context, erasure *MailErasure, messages []mailErasedMessage, index *mailEraseIndex, role IndexResumeRole, erasedKeys map[EvsErasedKey]bool) error {
 	segments, err := self.segmentsListing(ctx, messages)
 	if err != nil {
@@ -737,11 +742,11 @@ func (self *MailEraser) parts(ctx context.Context, erasure *MailErasure, message
 	indexEnds := false
 	if index != nil && mailErasureDocumented(messages) {
 		indexEnds = mayComplete && len(segments) == 0 && len(orphans) == 0
-		ended, err := self.indexParts(ctx, index, erasure, messages, segments, role, indexEnds)
+		ended, err := self.indexParts(ctx, index, erasure, messages, segments, role, indexEnds, erasedKeys != nil)
 		if err != nil || ended {
 			return err
 		}
-		mayComplete = mayComplete && !erasure.Unproven && erasure.Unreached.IsZero()
+		mayComplete = mayComplete && !erasure.Unproven && !erasure.SetFull && erasure.Unreached.IsZero()
 	}
 	// a CLOSURE no ERASE followed: its replaced chain's keys still stand
 	for index, closure := range orphans {
@@ -755,7 +760,18 @@ func (self *MailEraser) parts(ctx context.Context, erasure *MailErasure, message
 			return err
 		}
 	}
-	if err := self.rewrite(ctx, erasure, segments, messages, mayComplete); err != nil || erasure.State != MailErasureDone {
+	setRetryTime := erasure.NextTry
+	err = self.rewrite(ctx, erasure, segments, messages, mayComplete)
+	if erasure.SetFull && err == nil {
+		if erasure.State == MailErasureWaiting {
+			// the rows wait for evs's allowance, as the next erasure would
+			erasure.SetFull = false
+		} else {
+			// its CUT is left
+			erasure.State, erasure.NextTry = MailErasureWaiting, setRetryTime
+		}
+	}
+	if err != nil || erasure.State != MailErasureDone {
 		return err
 	}
 	// Even the last segment's ERASE may have found its keys already gone and committed nothing.
