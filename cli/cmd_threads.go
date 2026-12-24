@@ -34,12 +34,11 @@ func urThreadText(text string) string {
 	return strings.Join(strings.Fields(sidecar.HarnessSanitize(text)), " ")
 }
 
-// unsaved is urKeptThreadsLine's: with it, something is left behind.
-func urThreadsLines(review *sidecar.ThreadReview, unsaved string) []string {
+func urThreadsLines(review *sidecar.ThreadReview, kept urKeptCount) []string {
 	lines := []string{}
-	if unsaved != "" {
-		lines = append(lines, unsaved)
-	} else if review.Questions+review.Work+review.Problems == 0 {
+	if line := kept.line(); line != "" {
+		lines = append(lines, line)
+	} else if kept.none() && review.Questions+review.Work+review.Problems == 0 {
 		lines = append(lines, "Nothing left behind")
 	}
 	for _, group := range review.Groups {
@@ -128,7 +127,7 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.ThreadDaemonList, args, false, review); err != nil {
 		return err
 	}
-	for _, line := range urThreadsLines(review, urKeptThreadsLine(urKeptFolders(ctx, cli, network))) {
+	for _, line := range urThreadsLines(review, urKeptCounts(ctx, cli, []string{network})[0]) {
 		cli.printf("%s\n", line)
 	}
 	return nil

@@ -311,8 +311,8 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	// result followed by /quit gets the same transcript on every line-renderer route.
 	threadFeed := self.threadFeed(ctx)
 	if threadFeed != nil {
-		if review, ok := <-threadFeed; ok {
-			self.notice(urHarnessThreadBadge(review, false))
+		if left, ok := <-threadFeed; ok {
+			self.notice(urHarnessThreadBadge(left, false))
 		}
 	}
 	eventsDone := make(chan error, 1)
@@ -357,12 +357,12 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	}
 	for {
 		select {
-		case review, ok := <-threadFeed:
+		case left, ok := <-threadFeed:
 			if !ok {
 				threadFeed = nil
 				continue
 			}
-			self.notice(urHarnessThreadBadge(review, false))
+			self.notice(urHarnessThreadBadge(left, false))
 		case err := <-eventsDone:
 			return ended(err)
 		case <-inputDone:
@@ -636,7 +636,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		if err != nil {
 			return urHarnessContinue, err
 		}
-		for _, text := range urThreadsLines(review) {
+		for _, text := range urThreadsLines(review, self.threadKept(ctx)) {
 			self.notice(text)
 		}
 		return urHarnessContinue, nil

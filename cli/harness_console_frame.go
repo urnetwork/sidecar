@@ -31,7 +31,7 @@ type urHarnessConsoleFrame struct {
 	focusedPill     string
 	needsYouCount   int
 	threadShown     bool
-	threads         *sidecar.ThreadReview
+	threads         urHarnessLeftOpen
 	threadHint      string
 	running         bool
 }
@@ -307,7 +307,7 @@ func (self urHarnessConsoleFrame) layoutRegions(size urHarnessConsoleSize) urHar
 		result.rows[pageRows+promptHeight] = urHarnessConsoleClip(hint, size.columns)
 	}
 	copy(result.rows[size.rows-footerHeight:], footer)
-	if self.threadShown && self.threads != nil && self.threads.Amber {
+	if self.threadShown && self.threads.review != nil && self.threads.review.Amber {
 		label := urHarnessThreadBadge(self.threads, size.columns-1 < 45)
 		for i := size.rows - footerHeight; i < size.rows; i++ {
 			if strings.Contains(result.rows[i], label) {

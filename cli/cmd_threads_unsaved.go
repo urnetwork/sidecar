@@ -23,6 +23,8 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+var errUrKeptUnread = errors.New("couldn't check for unsaved work: the folders of your agents' sessions on this computer can't be read")
+
 // One kept call. A refusal is an error of its own sentence.
 func callUrKept(ctx context.Context, cli *urCli, method string, params *sidecar.DaemonKeptParams, confirmed bool) (*sidecar.DaemonKeptReply, error) {
 	timeout := cli.settings.CallTimeout
@@ -32,6 +34,9 @@ func callUrKept(ctx context.Context, cli *urCli, method string, params *sidecar.
 	}
 	reply := &sidecar.DaemonKeptReply{}
 	if err := cli.callDaemonWithin(ctx, timeout, method, params, confirmed, reply); err != nil {
+		if rpcErr := (*sidecar.DaemonRpcError)(nil); errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrHarnessKeptUnread.Error() {
+			err = errUrKeptUnread
+		}
 		return nil, err
 	}
 	if reply.Refusal == nil {
@@ -45,7 +50,15 @@ func callUrKept(ctx context.Context, cli *urCli, method string, params *sidecar.
 }
 
 func urKeptFolders(ctx context.Context, cli *urCli, network string) (*sidecar.HarnessKept, error) {
-	reply, err := callUrKept(ctx, cli, sidecar.DaemonMethodKeptList, &sidecar.DaemonKeptParams{Network: network}, false)
+	params := &sidecar.DaemonKeptParams{Network: network}
+	reply, err := callUrKept(ctx, cli, sidecar.DaemonMethodKeptList, params, false)
+	if errors.Is(err, errUrKeptUnread) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(cli.settings.KeptCountRetryWait):
+			reply, err = callUrKept(ctx, cli, sidecar.DaemonMethodKeptList, params, false)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -55,16 +68,78 @@ func urKeptFolders(ctx context.Context, cli *urCli, network string) (*sidecar.Ha
 	return reply.Kept, nil
 }
 
-// What ur threads says of unsaved work, "" for none. Work that couldn't be read is said, since somebody may wipe the
-// computer on its word (owner decision 1273).
-func urKeptThreadsLine(kept *sidecar.HarnessKept, err error) string {
+// How many folders of a network's sessions this computer keeps. The zero value isn't none: somebody may wipe the computer
+// on ur's word, so only a count that was read says that nothing is left (owner decision 1273).
+type urKeptCount struct {
+	read  bool
+	count int
+	// It isn't an agent's to read, so nothing is said of it.
+	refused bool
+}
+
+// Each network's count, in order. One that can't be told is asked for once more, since a daemon that just started has yet
+// to look into its folders.
+func urKeptCounts(ctx context.Context, cli *urCli, networks []string) []urKeptCount {
+	counts := make([]urKeptCount, len(networks))
+	for try := range 2 {
+		unread := false
+		for i, network := range networks {
+			if counts[i].read || counts[i].refused {
+				continue
+			}
+			reply, err := callUrKept(ctx, cli, sidecar.DaemonMethodKeptCount, &sidecar.DaemonKeptParams{Network: network}, false)
+			switch {
+			case err == nil:
+				counts[i] = urKeptCount{read: true, count: reply.Count}
+			case isUrPersonOnly(err):
+				counts[i].refused = true
+			default:
+				unread = true
+			}
+		}
+		if !unread || try != 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return counts
+		case <-time.After(cli.settings.KeptCountRetryWait):
+		}
+	}
+	return counts
+}
+
+// Whether err is the daemon's refusal of a method that is the person's alone.
+func isUrPersonOnly(err error) bool {
+	rpcErr := (*sidecar.DaemonRpcError)(nil)
+	return errors.As(err, &rpcErr) && (rpcErr.Message == sidecar.ErrDaemonMethodPersonOnly.Error() || rpcErr.Message == sidecar.ErrHarnessPersonOnly.Error())
+}
+
+// Whether it is known that nothing is kept.
+func (self urKeptCount) none() bool {
+	return self.read && self.count == 0
+}
+
+// In a few words, "" for none.
+func (self urKeptCount) label() string {
 	switch {
-	case err != nil:
-		return "Couldn't check for unsaved work. ur threads unsaved tries again"
-	case len(kept.Folders) == 0:
+	case self.none() || self.refused:
 		return ""
+	case !self.read:
+		return "Couldn't check for unsaved work"
+	}
+	return "Unsaved work"
+}
+
+// In a sentence with what to run, "" for none.
+func (self urKeptCount) line() string {
+	switch label := self.label(); {
+	case label == "":
+		return ""
+	case !self.read:
+		return label + ". ur threads unsaved tries again"
 	default:
-		return fmt.Sprintf("Unsaved work (%d), on this computer only. ur threads unsaved lists it", len(kept.Folders))
+		return fmt.Sprintf("%s (%d), on this computer only. ur threads unsaved lists it", label, self.count)
 	}
 }
 
@@ -75,7 +150,7 @@ func urKeptName(folder *sidecar.HarnessKeptFolder) string {
 	return "Session without a name"
 }
 
-func urKeptCount(count int, one string, more string) string {
+func urKeptQuantity(count int, one string, more string) string {
 	if count == 1 {
 		return one
 	}
@@ -90,10 +165,10 @@ func urKeptRepositoryLine(repository *sidecar.HarnessKeptRepository) string {
 	}
 	unsaved := []string{}
 	if 0 < repository.CommitCount {
-		unsaved = append(unsaved, urKeptCount(repository.CommitCount, "1 commit", "%d commits"))
+		unsaved = append(unsaved, urKeptQuantity(repository.CommitCount, "1 commit", "%d commits"))
 	}
 	if 0 < repository.FileCount {
-		unsaved = append(unsaved, urKeptCount(repository.FileCount, "1 changed file", "%d changed files"))
+		unsaved = append(unsaved, urKeptQuantity(repository.FileCount, "1 changed file", "%d changed files"))
 	}
 	return fmt.Sprintf("%s  %s: %s", sidecar.HarnessSanitizeLine(repository.Directory), remote, strings.Join(unsaved, ", "))
 }
