@@ -167,6 +167,13 @@ func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	case network.ConfigHeldAt != 0:
 		fmt.Fprintf(cli.stdout, "  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
 			network.ConfigHeldAt, network.ConfigLacks)
+	case network.RecoveryRefusedAt != 0:
+		recovered := "what it changed is undone"
+		if network.RecoveredSidecarId != nil {
+			recovered = fmt.Sprintf("device %s is revoked as compromised; ur approve lists it", *network.RecoveredSidecarId)
+		}
+		fmt.Fprintf(cli.stdout, "  config:   stopped before position %d: a recovery you vetoed, or another admin did, took effect there, and this device follows the network no further until %s\n",
+			network.RecoveryRefusedAt, recovered)
 	case network.Config == string(sidecar.SidecarConfigFollowerStanding):
 		fmt.Fprintf(cli.stdout, "  config:   followed, at position %d\n", network.ConfigPin)
 	case network.ConfigReason != "":

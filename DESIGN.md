@@ -5996,7 +5996,9 @@ vetoes   a receiver verifies each veto and acts on it by §7.9's precedence rule
 FORK     alarm with both pins as evidence; stop sealing in the affected repo, or for auth in every shared group;
            a proof of entries only its prover signed, which api answers with another entry at that position, is
            a FORK naming the prover; if api answers "no such entry", sealing still stops, so an admitted sidecar
-           can stall its peers' shared-group writes until revoked, a denial any compromised device can cause
+           can stall its peers' shared-group writes until revoked, a denial any compromised device can cause;
+           a device's own FORK at an activation it refuses, holding a veto (§7.9's precedence row), ends once
+           its log goes on past it
 round    the first RPC or stream per peer per hour, and at each start and each HeadCheckInterval (1 h) up to
            HeadCheckRoundPeerCount (4) admitted sidecars sharing a repo, at random, else any: up to 2 of other
            members (their devices or the agents they sponsor), the rest own devices and agents; in the
@@ -8645,6 +8647,21 @@ precedence  a device that held a valid veto before it applied a refuses the acti
             log after it once that log reverses a: it revokes the device a admitted for compromise from a
             since_n at or before a (the cascade parking what that device signed), or restores what a changed
             by authority with no recovery-key signature; until then it stalls its shared-group sealing
+own veto    a device holds a veto it signs before it posts it, so one api keeps to itself counts all the same,
+            and keeps each veto it holds in its sealed authlog/ until its log closes the proposal, whichever
+            way, or a base drops it: a restart changes nothing, a peer's vetoes are bounded at 64, and nobody
+            else can make it let go. A device whose log starts at a base that folded a, a's effect standing in
+            its rows, refuses that base
+too late    a veto a device signs 72 h - 10 min or more both after it applied p and after T_p, by its own
+            clock, came too late: it is posted, and closes the window where it lands before a, but refuses
+            nothing at its signer, which applies a, raises recovery_unseen and offers the revocation. The
+            device had the whole window, so an honest recovery nobody vetoed in time stops no one. A veto
+            signed earlier, or by a device that applied p late, refuses a however late its post lands
+going on    a device that refuses a stands before it and reads the log past it rows-only, for three things: its
+            person's recovery_unseen, which says that the device refuses the recovery and offers to revoke the
+            recovered device from a, signed at the position it stands at; ur status's line; and the reversal.
+            At the reversal's entry r it applies a through r, held to the A_r it saw, and nothing (no commit,
+            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4)
 time        entry times are the sequencer's, api's or on Community the store's holder's: a device applying
             the activation under 72 h - 10 min after it applied p
             raises recovery_unseen, and every admin device offers to revoke the recovered device; a server
