@@ -541,6 +541,81 @@ func TestHarnessKeptOfEarlierStarts(t *testing.T) {
 	starts.holdsItsCommit(foreign)
 }
 
+// Runs that can't be told.
+type testHarnessUnreadRuns struct {
+	*harnessStoreOpenRuns
+}
+
+func (self *testHarnessUnreadRuns) workspaceNames() (map[string]bool, error) {
+	return nil, errors.New("a run doesn't read")
+}
+
+// The count is the list's, by the lock files alone. Neither says none while something that may be kept doesn't read, or
+// was left by an earlier process and not looked into yet; and a session at work is nothing left behind (owner decision
+// 1273).
+func TestHarnessKeptCountIsNeverNoneUnread(t *testing.T) {
+	starts, instance := newTestHarnessDeviceStarts(t)
+	own := starts.device.workspaceOwners().owner
+	harness := starts.nextIn(instance, testNetworkId)
+	ctx := t.Context()
+	counts := func(what string, want int, wantErr error) {
+		t.Helper()
+		if count, err := harness.KeptFolderCount(ctx); count != want || !errors.Is(err, wantErr) {
+			t.Errorf("%s: %d, %v", what, count, err)
+		}
+		kept, err := harness.KeptFolders(ctx)
+		harness.kept.interrupt()
+		if !errors.Is(err, wantErr) || wantErr == nil && len(kept.Folders) != want {
+			t.Errorf("%s: %+v, %v", what, kept, err)
+		}
+	}
+	counts("no folder", 0, nil)
+	starts.unsaved(harnessWorkspaceOwner{Instance: "another installation", Network: own.Network, Device: own.Device})
+	counts("another installation's", 0, nil)
+	starts.goes(starts.leftover(own))
+	counts("one whose removal was cut short", 0, nil)
+
+	folder := starts.unsaved(own)
+	counts("before the sweep", 0, ErrHarnessKeptUnread)
+	letGo := starts.hold(folder)
+	counts("a session at work", 0, nil)
+	runs := harness.openRuns
+	unread := &testHarnessUnreadRuns{harnessStoreOpenRuns: runs.(*harnessStoreOpenRuns)}
+	harness.openRuns = unread
+	counts("one that may be an open run's, while the runs don't read", 0, ErrHarnessKeptUnread)
+	harness.openRuns = runs
+	letGo()
+	harness.sweepWorkspaces(ctx)
+	counts("after the sweep", 1, nil)
+
+	harness.openRuns = unread
+	counts("one that is marked, while the runs don't read", 1, nil)
+	harness.openRuns = runs
+	owners := harness.owners
+	harness.owners = func() *harnessWorkspaceOwners { return nil }
+	counts("an installation that isn't read", 0, ErrHarnessKeptUnread)
+	harness.owners = owners
+
+	other := starts.leftover(own)
+	if err := os.WriteFile(filepath.Join(starts.parent, other+harnessWorkspaceLockSuffix), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	counts("one kept beside a lock file that doesn't read", 1, nil)
+	if err := harness.DeleteKeptFolder(ctx, folder, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	counts("a lock file that doesn't read", 0, ErrHarnessKeptUnread)
+	if err := errors.Join(os.Remove(filepath.Join(starts.parent, other)), os.Remove(filepath.Join(starts.parent, other+harnessWorkspaceLockSuffix))); err != nil {
+		t.Fatal(err)
+	}
+	counts("nothing left", 0, nil)
+
+	if err := errors.Join(os.Rename(starts.parent, starts.parent+".away"), os.WriteFile(starts.parent, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	counts("a place that doesn't list", 0, ErrHarnessKeptUnread)
+}
+
 // The person erases the network while the device saves a folder of it: the save ends, and the folder goes with the rest.
 func TestHarnessKeptErasedUnderASave(t *testing.T) {
 	starts, instance := newTestHarnessDeviceStarts(t)

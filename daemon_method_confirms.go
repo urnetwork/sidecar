@@ -114,8 +114,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesPersonAlone: {
 		"bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "compute.budget.raise",
 		"git_hosts.host.check", "goapps.keep", "goapps.kept", "goapps.kept.remove", "goapps.places", "goapps.prepare",
-		"goapps.review", "goapps.withdraw", "id.create", "kept.list", "kept.push", "mail.attach_file", "mail.detach_file",
-		"mail.drafts",
+		"goapps.review", "goapps.withdraw", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
+		"mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
 		"members.invite.inviter", "members.invite.list", "members.joins.read", "members.joins.take",
