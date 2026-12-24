@@ -39,6 +39,8 @@ type InferModelsFilter struct {
 	Tee bool `json:"tee,omitempty"`
 	// One provider's models, and local ones; empty for every provider.
 	Provider string `json:"provider,omitempty"`
+	// With the person's own tuned settings beside the release's, which takes a read of their vault.
+	Tuned bool `json:"tuned,omitempty"`
 }
 
 // A local model's file on this device, for the list.
@@ -77,6 +79,9 @@ type InferModelsEntry struct {
 	// A subscription has no price. The timestamp lets the picker show the age of a kept list.
 	PlanName   string `json:"plan_name,omitempty"`
 	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
+	// What a person's own provider key adds (DESIGN-THIRD-PASS §56.5): whose it is, who reads, and its price, null for
+	// "price unknown".
+	Key *InferKeyModel `json:"key,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
 	Name  string   `json:"name"`
 	Names []string `json:"names"`
@@ -94,6 +99,8 @@ type InferModelsEntry struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// The person's own settings over them (§55.6), and why they don't count where they don't. Only where the filter asks.
+	Tuned *HarnessTunedView `json:"tuned,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
 	Measured   bool   `json:"measured"`
 	MeasuredOn string `json:"measured_on,omitempty"`
@@ -151,12 +158,10 @@ type InferModelsListing struct {
 	Search []InferModelsSearchEntry `json:"search,omitempty"`
 }
 
-// The summary line of the disclosure id in policy, its first locale's, English: empty where there is none.
+// The summary line of the disclosure id in policy, its first locale's, English: empty where there is none. A key's is this
+// build's or the policy's newer one, and needs no policy.
 func inferDisclosureLine(policy *ComputePolicy, id string) string {
-	if policy == nil {
-		return ""
-	}
-	disclosure := policy.Disclosure(id)
+	disclosure := computeDisclosureEntryOf(policy, id)
 	if disclosure == nil || len(disclosure.Locales) == 0 {
 		return ""
 	}
@@ -200,7 +205,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		listed := &InferModelsEntry{
 			HolderLine: InferCatalogHolderLine(entry.Label, entry.Remote),
 			Family:     entry.Family,
-			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
+			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs, Key: entry.Key.clone(),
 			Name:            entry.Name(entry.DefaultEffort),
 			Names:           entry.Names(),
 			Alias:           entry.Alias(),
@@ -339,6 +344,9 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	self.publishInferModelsTEE(catalog, filter, listing)
 	self.appendGooglePlanModels(ctx, filter, listing)
 	self.appendAttachedModels(ctx, filter, listing)
+	if filter != nil && filter.Tuned {
+		self.addHarnessTuned(ctx, catalog, listing)
+	}
 	if filter != nil && filter.Task != "" {
 		table, err := self.pickerTable()
 		if err != nil {
@@ -402,7 +410,7 @@ func (self *Sidecar) publishInferModelsTEE(catalog *InferCatalog, filter *InferM
 	}
 	listing.RemoteUnavailable = "no remote model is currently available"
 	for _, row := range listing.Entries {
-		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind == InferCatalogKindPlan) && row.Unavailable == "" {
+		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind.personal()) && row.Unavailable == "" {
 			listing.RemoteUnavailable = ""
 			return
 		}
@@ -485,6 +493,13 @@ type InferModelsSettings struct {
 	Unreadable bool     `json:"unreadable,omitempty"`
 	Reason     string   `json:"reason,omitempty"`
 	Warnings   []string `json:"warnings,omitempty"`
+	// Every model waits until the person confirms these settings, shown at the strictest of what was read
+	// (HarnessModelsKeyRead.ToConfirm).
+	ToConfirm bool `json:"to_confirm,omitempty"`
+	// The devices whose settings aren't used since they count no longer, and the settings of this page that the person
+	// hasn't confirmed since (models_member_unconfirmed.go).
+	PassedOver  []*MemberHarnessConfigPassedOver  `json:"passed_over,omitempty"`
+	Unconfirmed []*MemberHarnessConfigUnconfirmed `json:"unconfirmed,omitempty"`
 }
 
 // The settings key holds, with read's verdict where it was read.
@@ -506,6 +521,13 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 	if read != nil && read.Config != nil {
 		settings.CacheLonger = harnessCacheLongerMode(read.Config)
 		settings.CacheLongerLine = HarnessCacheLongerLine
+		settings.PassedOver = read.Config.PassedOverDevices
+		for _, entry := range read.Config.Unconfirmed {
+			path := strings.Split(entry.Name, ".")
+			if path[0] == harnessModelsKeyName || path[0] == "harness" {
+				settings.Unconfirmed = append(settings.Unconfirmed, entry)
+			}
+		}
 	}
 	if 0 < len(key.Agents) {
 		settings.Agents = map[string]string{}
@@ -514,7 +536,7 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		}
 	}
 	if read != nil {
-		settings.Unreadable = read.Unreadable
+		settings.Unreadable, settings.ToConfirm = read.Unreadable, read.ToConfirm
 		settings.Reason = read.Reason
 		settings.Warnings = read.Warnings
 	}
@@ -707,6 +729,27 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 	return settings, nil
 }
 
+// The settings the change says a value for, which are answered by it though the value is the one that counts already.
+func (self *InferModelsChange) answers() []string {
+	names := []string{}
+	for _, field := range []struct {
+		name  string
+		isSet bool
+	}{
+		{name: harnessModelsFieldAnySeller, isSet: self.AnySeller != nil},
+		{name: harnessModelsFieldResidency, isSet: self.Residency != nil},
+		{name: harnessModelsFieldTeeOnly, isSet: self.TeeOnly != nil},
+		{name: harnessModelsFieldSignInMail, isSet: self.SignInMail != nil},
+		{name: harnessModelsFieldMcpMail, isSet: self.McpMail != nil},
+		{name: harnessModelsFieldAllow, isSet: self.Allow != nil},
+	} {
+		if field.isSet {
+			names = append(names, harnessModelsKeyName+"."+field.name)
+		}
+	}
+	return names
+}
+
 // Changes the person's models key by change: their own act, confirmed on /dev/tty or in an app's UI, which the
 // callers vouch for (ur daemon's models.set, a Confirm method refused under a harness; an app's SetSettings), written
 // through CACL's writer (Sidecar.SetModelsKey) and never from a run, a tool or MCP. Answers the key as written.
@@ -741,7 +784,7 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 		return nil, err
 	}
 	saving := &harnessSaving{save: HarnessSaveModels, content: content}
-	written, err := self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), apply)
+	written, err := self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Answers: change.answers()}).of(saving), apply)
 	if err != nil {
 		return nil, err
 	}

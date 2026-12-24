@@ -742,7 +742,11 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	}
 	refs = unique
 	// one clock for the act, past every op the view reads of the months it names, and the writer's tails after it
-	hlc := NewMailHlc(self.clock)
+	flagRepoId, err := self.mailboxId()
+	if err != nil {
+		return nil, err
+	}
+	hlc := NewMailHlc(self.flagClock(flagRepoId))
 	view, mailboxId, parts, err := self.inboxView(hlc)
 	if err != nil {
 		return nil, err

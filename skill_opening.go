@@ -22,7 +22,6 @@ package sidecar
 import (
 	"bytes"
 	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -233,7 +232,7 @@ func skillTextBody(text string) string {
 }
 
 // What a file reader puts before each line: its number, then a tab, an arrow or a bar.
-var skillLineNumber = regexp.MustCompile(`^\d+(\t|→|\| ?)`)
+var skillLineNumber = &lazyRegexp{expression: `^\d+(\t|→|\| ?)`}
 
 // How deep a passage's JSON is read: a request holds an answer, which holds what a script printed, which holds a tool's
 // result, whose text is ur's JSON answer.

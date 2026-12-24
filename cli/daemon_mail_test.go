@@ -974,8 +974,8 @@ func TestUrMailFlagsCheckAllHostedRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// AddSidecar supplies the real daemon registry here. There is no listening socket.
-	daemon := &sidecar.Daemon{}
+	// AddSidecar supplies the real daemon registry here. The daemon never runs.
+	daemon := newTestUrHostingDaemon(t)
 	for _, device := range []*sidecartest.TestSidecar{selected, other} {
 		if err := daemon.AddSidecar(device.NetworkId(), device.Sidecar()); err != nil {
 			t.Fatal(err)

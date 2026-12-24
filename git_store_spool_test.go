@@ -376,6 +376,9 @@ func TestStoreSmallFetchesAreNotWrittenAgainAndAgain(t *testing.T) {
 	}
 }
 
+// What a fetch or a clone a full disk stopped says, before `fatal:` takes the place of `git:`.
+const gitStoreTestFullDisk = "git: the disk is full: nothing was added; free some space and run the command again"
+
 // A fetch that meets a full disk, or whose command is cancelled, at any point of its spool, its parts or its pack ends
 // with that error, naming no path, and leaves nothing half written; what the store held stands, and the same fetch
 // again stands whole.
@@ -428,6 +431,11 @@ func TestStoreSpoolGoesWithItsCommand(t *testing.T) {
 			}
 			if !errors.Is(err, wants[name]) || strings.Contains(err.Error(), hostPath) {
 				t.Fatalf("%s: %v", when, err)
+			}
+			// as a fetch or a clone says it
+			worded := gitNothingAdded(err)
+			if full := name == "a full disk"; full != errors.Is(worded, ErrGitDiskFull) || full != (worded.Error() == gitStoreTestFullDisk) || !errors.Is(worded, wants[name]) {
+				t.Fatalf("%s: a person reads %q", when, worded)
 			}
 			stoppedCount += 1
 			// fails where a file is left

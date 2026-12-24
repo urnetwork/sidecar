@@ -1667,7 +1667,8 @@ func TestRecoveryMembershipHintUsesExplicitMemberClaim(t *testing.T) {
 // A wrong code counts, on the disk before it is compared, whether the member's binding or a recovery under way refuses
 // it. Past five the right one is refused too, until the interval has passed, and a right one clears the count.
 func TestRecoveryCodeTriesAreLimited(t *testing.T) {
-	world := newRecoverTestWorld(t, false)
+	// an owner's recovery waits, where another member's lets the device in at once
+	world := newRecoverTestWorld(t, true)
 	attempts := func() int { return len(world.sidecar.instance.currentDocument().PassAttemptMillis) }
 	try := func(words string, want error) {
 		t.Helper()

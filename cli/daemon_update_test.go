@@ -87,7 +87,7 @@ func newTestUpdateJob(t *testing.T, world *testUpdateWorld, clock *sidecartest.F
 func TestUpdateDaemonRestartsAtItsIdleMinute(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	restarts := &testUpdateRestarts{}
 	clock := sidecartest.NewFakeClock(world.clock)
 	job := newTestUpdateJob(t, world, clock, restarts.args(true, false))
@@ -171,7 +171,7 @@ func TestUpdateDaemonRestartsWithin24Hours(t *testing.T) {
 func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
 	clock := sidecartest.NewFakeClock(world.clock)
 	spawned := &testUpdateRestarts{}
 	spawnedJob := newTestUpdateJob(t, world, clock, spawned.args(false, true))
@@ -370,7 +370,7 @@ func startTestUpdateDaemon(t *testing.T, world *testUpdateWorld) *testUpdateRunn
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
 	cli.getenv = func(name string) string { return world.environment[name] }
-	job := startUrDaemonUpdate(context.Background(), cli, daemon, nil, nil, false, true, false, "", sidecar.NewNoopLogger())
+	job := startUrDaemonUpdate(context.Background(), cli, daemon, nil, nil, nil, false, true, false, "", sidecar.NewNoopLogger())
 	t.Cleanup(job.stop)
 	return &testUpdateRunningDaemon{socketPath: filepath.Join(directory, "s"), daemon: daemon, updater: cli.updater(), job: job, ran: ran}
 }

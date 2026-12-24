@@ -28,6 +28,7 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/tuning"
 )
 
 // The path the app is started by, for the state's record: an AppImage's own file, since its program lies in a folder that
@@ -116,6 +117,7 @@ func urPromptWindow() uint64 {
 type urInAppParts struct {
 	daemon         *sidecar.Daemon
 	localInference *urLocalInference
+	tunes          *tuning.Service
 }
 
 // See sidecar.InAppDaemon.
@@ -224,7 +226,7 @@ func (self *urInAppDaemon) startedParts() *urInAppParts {
 // See sidecar.InAppDaemon.
 func (self *urInAppDaemon) Busy() bool {
 	parts := self.startedParts()
-	return parts != nil && !self.ended() && (parts.daemon.Working() || parts.localInference.pulling())
+	return parts != nil && !self.ended() && (parts.daemon.Working() || parts.localInference.pulling() || parts.tunes.Busy())
 }
 
 // See sidecar.InAppDaemon. Each Sidecar closes while its device is still in its network, so its agents' runs are given

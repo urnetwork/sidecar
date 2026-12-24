@@ -241,3 +241,70 @@ func TestThreadRecordRedactsBeforeMatchingAndNotifying(t *testing.T) {
 	}
 	check(held.Thread)
 }
+
+// The device an action waits on hears of its Drop with the sync that brings it: of one that another device wrote for it,
+// and of no other thread, none it wrote itself and none of another device's action.
+func TestThreadStoreHearsADropOfAnotherDevice(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true), world.device(true)
+	firstRecord, secondRecord := first.open(), second.open()
+	firstStore, secondStore := testThreadStore(t, firstRecord), testThreadStore(t, secondRecord)
+	heard := 0
+	stop := firstStore.WatchDrops(func() { heard += 1 })
+	defer stop()
+	secondHeard := 0
+	defer secondStore.WatchDrops(func() { secondHeard += 1 })()
+	if firstStore.Writer() != first.sidecarId || secondStore.Writer() != second.sidecarId {
+		t.Fatal("a store writes as another device")
+	}
+	file := func(record *sidecar.SidecarRecord, store *sidecar.ThreadStore) sidecar.Id {
+		t.Helper()
+		runId, agentId := sidecar.NewId(), sidecar.NewId()
+		filed, err := store.File(t.Context(), &sidecar.ThreadFileArgs{Thread: &sidecar.Thread{
+			Kind: sidecar.ThreadKindWork, What: sidecar.ThreadWhatParkedCall, Title: "Action waiting for your decision",
+			Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceRun, RunId: &runId, AgentId: &agentId},
+			Where:  sidecar.ThreadWhere{Message: sidecar.NewId().String(), ApprovalIds: []sidecar.Id{sidecar.NewId()}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(time.Second)
+		return filed.Version.Thread.Id
+	}
+	drop := func(record *sidecar.SidecarRecord, store *sidecar.ThreadStore, id sidecar.Id, holder sidecar.Id) {
+		t.Helper()
+		if _, err := store.Change(t.Context(), id, sidecar.RecordSourceApprover, func(thread *sidecar.Thread) error {
+			thread.Source.SidecarId = &holder
+			thread.State = sidecar.ThreadStateDropped
+			thread.Close = &sidecar.ThreadClose{By: sidecar.ThreadCloserPerson, AtMillis: world.clock.Now().UnixMilli(), Evidence: sidecar.ThreadEvidenceDropped}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(time.Second)
+		for _, read := range []*sidecar.ThreadStore{firstStore, secondStore} {
+			if _, err := read.List(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	own, others, elsewhere := file(firstRecord, firstStore), file(firstRecord, firstStore), file(secondRecord, secondStore)
+	drop(firstRecord, firstStore, own, first.sidecarId)
+	drop(secondRecord, secondStore, elsewhere, second.sidecarId)
+	if heard != 0 || secondHeard != 0 {
+		t.Fatalf("a device heard %d and %d Drops of its own", heard, secondHeard)
+	}
+	drop(secondRecord, secondStore, others, first.sidecarId)
+	if heard != 1 || secondHeard != 0 {
+		t.Fatalf("the Drop was heard %d times where the action waits and %d times where it was pressed", heard, secondHeard)
+	}
+	if _, err := firstStore.List(t.Context()); err != nil || heard != 1 {
+		t.Fatalf("one Drop was heard %d times, %v", heard, err)
+	}
+}

@@ -57,8 +57,8 @@
 // state alone (evs_mirror_coverage.go).
 //
 // The cap: EvsSettings.CacheByteCount at first, D-CORE-24's 2 GiB on phones and browsers and none on desktops, then
-// the person's choice once the composition sets it from storage.state (SetCacheCap). 0 is none. A lower cap evicts at
-// once.
+// the person's choice, which storage.state keeps: a client starts at it (EvsClientArgs.CacheCap), and its component takes
+// it again at each generation and when the person changes it (followCacheCap). 0 is none. A lower cap evicts at once.
 //
 // Memory: a page at a time, every file streamed to or from a blob (§11.15's working set; owner decision 814). Safe for
 // concurrent use.
@@ -343,6 +343,9 @@ type evsMirrorCache struct {
 	component SidecarStore
 	settings  *EvsSettings
 
+	// held while the cap in force is read and set, so of two changes at once the later stays
+	capLock sync.Mutex
+
 	lock         sync.Mutex
 	loaded       bool
 	legacyDrops  bool
@@ -375,7 +378,7 @@ func (self *EvsClient) mirrorCache() *evsMirrorCache {
 	if cache := evsMirrorCaches.caches[key]; cache != nil {
 		return cache
 	}
-	cache := &evsMirrorCache{component: self.args.Store, settings: self.settings, capByteCount: self.settings.CacheByteCount}
+	cache := &evsMirrorCache{component: self.args.Store, settings: self.settings, capByteCount: self.cacheCapByteCount}
 	evsMirrorCaches.caches[key] = cache
 	runtime.AddCleanup(self, func(key weak.Pointer[EvsClient]) {
 		evsMirrorCaches.lock.Lock()
@@ -488,6 +491,21 @@ func (self *EvsClient) SetCacheCap(byteCount int64) error {
 	}
 	_, err := cache.evictWithLock()
 	return err
+}
+
+// Takes the cache cap in force as it stands now (EvsClientArgs.CacheCap). One that can't be read leaves the cap as it is.
+func (self *EvsClient) followCacheCap() error {
+	if self.args.CacheCap == nil {
+		return nil
+	}
+	cache := self.mirrorCache()
+	cache.capLock.Lock()
+	defer cache.capLock.Unlock()
+	byteCount, err := self.args.CacheCap()
+	if err != nil {
+		return err
+	}
+	return self.SetCacheCap(byteCount)
 }
 
 // Keeps a repo offline on this device, or stops (DESIGN-UI.md's Keep offline; §11.11's evict row): every file of it

@@ -107,6 +107,32 @@ func TestSchedulerSkipsPastWindowAndNotes(t *testing.T) {
 	}
 }
 
+// A program's page says which time its schedule passed over, and why, until a
+// later one has another outcome.
+func TestScheduleListSaysWhichTimeWasSkipped(t *testing.T) {
+	r := newTestProgramRunner(t, 0)
+	sheet := sidecar.NewProgramSchedules(r.world.standing, r.world.records.clock, nil, nil)
+	last := func() (string, time.Time) {
+		t.Helper()
+		rows, err := sheet.List(t.Context())
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%+v, %v", rows, err)
+		}
+		return rows[0].LastOutcome, rows[0].LastTime
+	}
+	if outcome, at := last(); outcome != "" || !at.IsZero() {
+		t.Fatal("before the first time", outcome, at)
+	}
+	r.at(time.Hour + 20*time.Minute)
+	if outcome, at := last(); outcome != sidecar.ProgramScheduleSkippedLate || !at.Equal(r.activated.Add(time.Hour)) {
+		t.Fatal("a time it passed over", outcome, at)
+	}
+	r.at(2 * time.Hour)
+	if outcome, at := last(); outcome != sidecar.ProgramScheduleCompleted || !at.Equal(r.activated.Add(2*time.Hour)) {
+		t.Fatal("the run after it", outcome, at)
+	}
+}
+
 // The pending journal survives restarting even without waiting for a push.
 // Neither a rollback nor the original fire may consume the same time twice.
 func TestSchedulerRestartNeverFiresTwice(t *testing.T) {

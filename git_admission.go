@@ -46,14 +46,20 @@ type gitAdmission struct {
 	admitted map[EvsGitOid]struct{}
 	rooted   bool
 	// commits and tags to walk from still, the newest first, the trees of those walked, and all walked
-	commits []EvsGitOid
-	trees   []EvsGitOid
+	commits *evsGitObjectQueue
+	trees   *evsGitObjectQueue
 	walked  map[EvsGitOid]struct{}
 }
 
 // An admission of nothing yet.
 func newGitAdmission(open gitObjectOpen, roots func(ctx context.Context) ([]EvsGitOid, []EvsGitOid, error)) *gitAdmission {
-	return &gitAdmission{open: open, roots: roots, admitted: map[EvsGitOid]struct{}{}, walked: map[EvsGitOid]struct{}{}}
+	admission := &gitAdmission{open: open, roots: roots, admitted: map[EvsGitOid]struct{}{}, walked: map[EvsGitOid]struct{}{}}
+	done := func(oid EvsGitOid) bool {
+		_, walked := admission.walked[oid]
+		return walked
+	}
+	admission.commits, admission.trees = newEvsGitObjectQueue(done), newEvsGitObjectQueue(done)
+	return admission
 }
 
 // Admits an object a judged push carries, or the worktree wrote.
@@ -89,7 +95,7 @@ func (self *gitAdmission) readRoots(ctx context.Context) error {
 	for _, oid := range blobs {
 		self.add(oid)
 	}
-	self.commits = append(self.commits, walks...)
+	self.commits.push(walks...)
 	self.rooted = true
 	return nil
 }
@@ -106,10 +112,10 @@ func (self *gitAdmission) reaches(ctx context.Context, oid EvsGitOid, kind strin
 	for !self.known(oid) {
 		var next EvsGitOid
 		switch {
-		case 0 < len(self.trees) && kind != evsGitCommitKind && kind != evsGitTagKind:
-			next, self.trees = self.trees[len(self.trees)-1], self.trees[:len(self.trees)-1]
-		case 0 < len(self.commits):
-			next, self.commits = self.commits[0], self.commits[1:]
+		case 0 < self.trees.count() && kind != evsGitCommitKind && kind != evsGitTagKind:
+			next = self.trees.takeLast()
+		case 0 < self.commits.count():
+			next = self.commits.takeFirst()
 		default:
 			return false, nil
 		}
@@ -134,15 +140,16 @@ func (self *gitAdmission) reaches(ctx context.Context, oid EvsGitOid, kind strin
 		switch object.kind {
 		case evsGitCommitKind:
 			if 0 < len(named) {
-				self.trees, self.commits = append(self.trees, named[0]), append(self.commits, named[1:]...)
+				self.trees.push(named[0])
+				self.commits.push(named[1:]...)
 			}
 		case evsGitTagKind:
-			self.commits = append(self.commits, named...)
+			self.commits.push(named...)
 		case evsGitTreeKind:
 			if entries, err := EvsGitTreeRead(object.content); err == nil {
 				for _, entry := range entries {
 					if EvsGitCanonMode(entry.Mode) == EvsGitModeDirectory {
-						self.trees = append(self.trees, entry.Oid)
+						self.trees.push(entry.Oid)
 					}
 				}
 			}

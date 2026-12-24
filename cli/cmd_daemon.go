@@ -47,6 +47,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
 	"github.com/urnetwork/sidecar/storageengines"
+	"github.com/urnetwork/sidecar/tuning"
 )
 
 // The control methods ur's commands call (§5.8). Each name is a reading: §5.8 names the mode, not the methods.
@@ -131,6 +132,12 @@ func (self *urStatusReply) lostPassNetworks() []sidecar.Id {
 	return networkIds
 }
 
+// A new device's check of its network's log: how many of its entries it has been through.
+type urConfigChecking struct {
+	Done  uint64 `json:"done"`
+	Total uint64 `json:"total"`
+}
+
 // One hosted network in status: ids and its state, nothing secret.
 type urNetworkStatus struct {
 	NetworkId sidecar.Id  `json:"network_id"`
@@ -150,6 +157,10 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// How far a new device's check of the network's log is, nil outside one.
+	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
+	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
+	Standing *urNetworkStanding `json:"standing,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -183,6 +194,15 @@ type urEnrollParams struct {
 	Replace        bool   `json:"replace,omitempty"`
 	DeclaresEgress bool   `json:"declares_egress,omitempty"`
 	Network        string `json:"network,omitempty"`
+	// What an invite's link vouches for, which the network's log has to chain to.
+	Anchor *urEnrollAnchor `json:"anchor,omitempty"`
+}
+
+// sidecar.SidecarEnrollAnchor over the control socket.
+type urEnrollAnchor struct {
+	GenesisSha256 []byte `json:"genesis_sha256"`
+	HeadVersion   uint64 `json:"head_version"`
+	HeadChain     []byte `json:"head_chain"`
 }
 
 // A network-scoped call's params: the network argument, empty for .ur's or the only one (§5.8).
@@ -206,8 +226,9 @@ type urDaemonTarget interface {
 	lock()
 	// Enrolls into network, a hosted one by name, or, empty, the one urDaemonNetwork.enroll picks.
 	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error)
-	// Logs the hosted network networkId out, leaving the others running.
-	logout(ctx context.Context, networkId sidecar.Id) error
+	// Logs the hosted network networkId out, leaving the others running. params has what the person who made call said yes
+	// to of the storage here.
+	logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, call *sidecar.DaemonCall) error
 	passSet() (bool, error)
 	changePass(oldPass []byte, newPass []byte) error
 	rotateKeychain(ctx context.Context, pass []byte) error
@@ -245,6 +266,8 @@ type urDaemonNetwork struct {
 	localInference *urLocalInference
 	// each network's zone watch (daemon_dns.go)
 	dnsWatchSettings *sidecar.DnsWatchComponentSettings
+	// the instance's tunings, of which one runs at a time (cmd_tune.go), nil for a target with none
+	tuning *tuning.Service
 	// a running Sidecar on the instance's store of networkId, nil for one not enrolled yet
 	start func(networkId *sidecar.Id) (*sidecar.Sidecar, error)
 	// ends a Sidecar the daemon no longer hosts
@@ -379,7 +402,11 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if checking := followerStatus.Checking; checking != nil {
+				networkStatus.ConfigChecking = &urConfigChecking{Done: checking.Done, Total: checking.Total}
+			}
 		}
+		networkStatus.Standing = newUrNetworkStanding(network.Sidecar)
 		if policies, err := network.Sidecar.ComputePolicyStore(); err == nil {
 			networkStatus.PolicyIgnored = policies.IgnoredOptionalLines()
 		}
@@ -591,18 +618,23 @@ func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*s
 }
 
 // Logs networkId out (CORE-M2-07) and stops hosting it; the other networks run on.
-func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) error {
+func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, call *sidecar.DaemonCall) error {
 	running, ok := self.daemon.SidecarForNetwork(networkId)
 	if !ok {
 		return fmt.Errorf("no sidecar runs for network %s", networkId)
 	}
-	if err := running.Logout(ctx); err != nil {
+	args := &sidecar.SidecarLogoutArgs{DeleteStorage: params.DeleteStorage, KeepUnreadableStorage: params.KeepUnreadableStorage}
+	if args.DeleteStorage || args.KeepUnreadableStorage {
+		args.HarnessAncestor = running.HarnessAncestor(ctx, int(call.Hello.PeerPid))
+		args.Origin = sidecar.SidecarActUnconfirmed
+		if call.Confirmed {
+			args.Origin = sidecar.SidecarActConfirmed
+		}
+	}
+	if _, err := running.BeginLogout(ctx, args); err != nil && !errors.Is(err, sidecar.ErrSidecarErasePending) {
 		return err
 	}
-	if err := self.stopHosting(networkId); err != nil {
-		return fmt.Errorf("logged out, and no sidecar runs: %w", err)
-	}
-	return nil
+	return self.finishErase(ctx, running, networkId, "logged out")
 }
 
 // Stops hosting networkId, which its Sidecar holds no more, and leaves an unenrolled Sidecar where it was the last:
@@ -811,6 +843,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					DeclaresEgress: params.DeclaresEgress,
 					FirstEphemeral: call.UnderHarness(ctx),
 				}
+				if anchor := params.Anchor; anchor != nil {
+					credential.Anchor = &sidecar.SidecarEnrollAnchor{GenesisSha256: anchor.GenesisSha256, HeadVersion: anchor.HeadVersion, HeadChain: anchor.HeadChain}
+				}
 				params.AuthKey = ""
 				reply, err := target.enroll(ctx, credential, params.Network)
 				if err != nil {
@@ -824,7 +859,11 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return nil, target.logout(ctx, call.NetworkId)
+				params := &urLogoutParams{}
+				if err := decodeUrParams(call, params); err != nil || params.DeleteStorage && params.KeepUnreadableStorage {
+					return nil, errors.New("logout takes a network, and one of delete_storage and keep_unreadable_storage")
+				}
+				return nil, target.logout(ctx, call.NetworkId, params, call)
 			},
 		},
 		{
@@ -1067,6 +1106,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
+	tunes := newUrTuning(stateDirectory)
+	// the networks' cores end with ctx too, and a tuning that stops first can say that ur ended it
+	defer context.AfterFunc(ctx, tunes.Cancel)()
 	daemon, err = newUrDaemon(ctx, cli, unit, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
@@ -1079,7 +1121,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// settings name, which each network's label refresh files its label under too (daemon_labels.go)
 		LabelRoot: settings.UserRoot,
 		Busy: func() bool {
-			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
+			return localInference.pulling() || tunes.Busy() || (gatewayBusy != nil && gatewayBusy())
 		},
 		BeforeUnlock: func() { localInference.closePulls() },
 		HoldLock:     true,
@@ -1138,6 +1180,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		runningLock.Lock()
 		delete(runningSidecars, running)
 		runningLock.Unlock()
+		tunes.Release(running)
 		closeCtx, cancel := cli.closeContext()
 		defer cancel()
 		running.CloseAndWait(closeCtx)
@@ -1179,7 +1222,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		defer localInference.close()
 	}
 	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
-		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
+		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
 		if err != nil {
@@ -1459,7 +1502,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
 	update := &urDaemonUpdateRun{}
 	if cli.inApp == nil {
-		update = startUrDaemonUpdate(ctx, cli, daemon, localInference, signIn, unit, autoSpawned, ephemeral, appUr, log)
+		update = startUrDaemonUpdate(ctx, cli, daemon, localInference, tunes, signIn, unit, autoSpawned, ephemeral, appUr, log)
 	}
 	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
@@ -1467,7 +1510,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	defer stopOnSignal()
 	log.Infof("[ur]daemon of instance %s serving", cli.instance)
 	if cli.inApp != nil {
-		cli.inApp.started(&urInAppParts{daemon: daemon, localInference: localInference})
+		cli.inApp.started(&urInAppParts{daemon: daemon, localInference: localInference, tunes: tunes})
 	}
 	err = daemon.Run()
 	if err != nil && !errors.Is(err, os.ErrClosed) {

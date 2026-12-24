@@ -40,11 +40,17 @@ const ConfigPushesMaxCount = 4096
 // base's header, nil before base 1; configRepoId is Genesis's config_repo_id. A refusal is an ErrConfigRule, which api
 // answers 403.
 func CheckConfigPushes(configRepoId Id, previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader, configPushes [][]byte) error {
+	if ConfigPushesMaxCount < len(configPushes) {
+		return fmt.Errorf("%w: config pushes: %d pushes, past %d", ErrConfigRule, len(configPushes), ConfigPushesMaxCount)
+	}
+	return checkConfigPushesWalk(configRepoId, previous, header, configPushes)
+}
+
+// The walk of any length. A device that takes a whole log over reads the pushes itself, a page at a time, and a config
+// repo saved more than ConfigPushesMaxCount times still has one descent.
+func checkConfigPushesWalk(configRepoId Id, previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader, configPushes [][]byte) error {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%w: config pushes: %s", ErrConfigRule, fmt.Sprintf(format, args...))
-	}
-	if ConfigPushesMaxCount < len(configPushes) {
-		return refuse("%d pushes, past %d", len(configPushes), ConfigPushesMaxCount)
 	}
 	headSha256, err := EvsChainFromBytes(header.GetConfigHeadSha256())
 	if err != nil {

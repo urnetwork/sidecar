@@ -15,7 +15,7 @@ func TestUpdateDailyUsesHostedApiClock(t *testing.T) {
 	daemon := testUpdateClockDaemon(t)
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	world.host.random = func(int64) int64 { return 0 }
 	world.host.apiTime = func(context.Context) (time.Time, bool) {
 		t.Fatal("the daily job used the command's clock reader")
@@ -48,7 +48,7 @@ func TestUpdateDailyUsesHostedApiClock(t *testing.T) {
 	world.clock = testUpdateStart.Add(-90 * 24 * time.Hour)
 	elapsed.Advance(time.Minute)
 	job.step(t.Context())
-	requests := world.urio.recorded()
+	requests := world.github.recorded()
 	if reads != 1 || testUpdateStatementReads(requests) != 1 || world.readState().Floor != testUpdateNew {
 		t.Fatalf("%d time reads and %v after a wall clock change", reads, testUpdateRequestLines(requests))
 	}

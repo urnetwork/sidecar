@@ -65,6 +65,8 @@ type configClientDocument struct {
 	AuthFeatures uint32 `json:"auth_features,omitempty"`
 	// the records this device's writer left out of its heads (config_records_in_force.go)
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
+	// what this device's starts took from a base's rows (config_records_evidence.go)
+	Decided []*ConfigBaseDecided `json:"decided,omitempty"`
 
 	// the base this device refused and stopped at (config_client_refused.go)
 	RefusedBase *configRefusedBase `json:"refused_base,omitempty"`
@@ -88,6 +90,8 @@ type configClientHeadRecord struct {
 	// the two hashes were kept, as every head this build verifies keeps them: a record without stands for no anchor,
 	// whose head is read again, since a state it anchored would judge again a record its next base carries
 	RecordsKnown bool `json:"records_known,omitempty"`
+	// the digest of the base the head was checked at: a record without stands for no anchor either
+	BaseChain []byte `json:"base_chain,omitempty"`
 	// SHA-256 of the BridgeBlock record this device held from that base on, empty for none (QD-1205): a record without
 	// it anchors a state holding no block record, as a reader starting there holds where it refuses the head's
 	BridgeBlockRecordSha256 []byte `json:"bridge_block_record_sha256,omitempty"`
@@ -179,11 +183,12 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			record.VersioningRulesRecordSha256 = bytes.Clone(verified.versioningRulesRecordSha256)
 			record.BridgeBlockRecordSha256 = bytes.Clone(verified.bridgeBlockRecordSha256)
 			record.RecordsKnown = true
+			record.BaseChain = bytes.Clone(verified.baseChain[:])
 			record.RecoveryKnown = verified.recoveryKnown
 			record.recoveryBodies = verified.recoveryBodies
 			document.VerifiedHeads = append(document.VerifiedHeads, record)
 		}
-		document.LeftOut = self.leftOut
+		document.LeftOut, document.Decided = self.leftOut, self.decided
 	}()
 	writer, err := store.Create(configClientFileName)
 	if err != nil {
@@ -234,6 +239,7 @@ func (self *ConfigClient) restoreFromStore() error {
 	if 0 < len(document.LeftOut) {
 		self.keepLeftOut(slices.DeleteFunc(document.LeftOut, func(record *ConfigLeftOutRecord) bool { return record == nil }))
 	}
+	self.keepDecided(document.Decided)
 	if document.Pin != nil {
 		if len(document.Pin.Chain) != sha256.Size {
 			return fmt.Errorf("%w: a pin of %d bytes", errConfigClientDocument, len(document.Pin.Chain))
@@ -259,7 +265,7 @@ func (self *ConfigClient) restoreFromStore() error {
 		recordSha256Known := func(recordSha256 []byte) bool {
 			return len(recordSha256) == 0 || len(recordSha256) == sha256.Size
 		}
-		if !record.RecordsKnown || !recordSha256Known(record.SettingsRecordSha256) || !recordSha256Known(record.VersioningRulesRecordSha256) {
+		if !record.RecordsKnown || len(record.BaseChain) != sha256.Size || !recordSha256Known(record.SettingsRecordSha256) || !recordSha256Known(record.VersioningRulesRecordSha256) {
 			continue
 		}
 		// a record of no field set encodes as no bytes, which the document omits: its hash says the head held it
@@ -292,7 +298,7 @@ func (self *ConfigClient) restoreFromStore() error {
 				facts.recoveryBodies[binding.MemberId] = &configRecoveryBody{at: binding.At, kind: binding.Type, body: binding.Body}
 			}
 		}
-		self.rememberHead(record.ConfigHeadSha256, record.ConfigVersion, facts, record.RecoveryKnown)
+		self.rememberHead(record.ConfigHeadSha256, record.ConfigVersion, [sha256.Size]byte(record.BaseChain), facts, record.RecoveryKnown)
 	}
 	count := int(source.entries.size / configProjectionSpanByteCount)
 	if count == 0 {

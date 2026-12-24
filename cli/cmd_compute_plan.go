@@ -156,6 +156,10 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if review == nil {
 			return errors.New("the current tier price or network is unavailable")
 		}
+		sale := &urComputeSale{network: network, plans: plans, args: &sidecar.ComputeCheckoutArgs{Tier: tier}}
+		if may, err := sale.mayOpen(ctx, cli); !may {
+			return err
+		}
 		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? A prorated invoice may be charged immediately.", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd))
 		confirmed, err := confirmOnTty(cli, prompt)
 		if err != nil {
@@ -164,7 +168,7 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if !confirmed {
 			return errors.New("subscription change declined")
 		}
-		return urComputeCheckout(ctx, cli, network, &sidecar.ComputeCheckoutArgs{Tier: tier}, review)
+		return urComputeCheckout(ctx, cli, sale, review)
 	}
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, plans)
@@ -228,8 +232,13 @@ func urComputeTeamDescription(plan *sidecar.ComputePlan) string {
 	if 0 < plan.IncludedSeats {
 		description = fmt.Sprintf("%d seats, roles and a shared balance", plan.IncludedSeats)
 	}
-	if 0 < plan.SeatMonthNanoUsd {
-		description += fmt.Sprintf(", %s a month for each further seat", sidecar.ComputeMoneyText(plan.SeatMonthNanoUsd))
+	switch month, year := sidecar.ComputeMoneyText(plan.SeatMonthNanoUsd), sidecar.ComputeMoneyText(plan.SeatYearNanoUsd); {
+	case 0 < plan.SeatMonthNanoUsd && 0 < plan.SeatYearNanoUsd:
+		description += fmt.Sprintf(", %s a month or %s a year for each further seat", month, year)
+	case 0 < plan.SeatMonthNanoUsd:
+		description += fmt.Sprintf(", %s a month for each further seat", month)
+	case 0 < plan.SeatYearNanoUsd:
+		description += fmt.Sprintf(", %s a year for each further seat", year)
 	}
 	return description
 }
