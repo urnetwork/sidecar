@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // D-SMTP-24's last sentence on a prover host (STORAGE-814 T76; D-MAIL-20, D-MAIL-21; owner decision 816): while a
 // chosen downgrade's or a lapse's grace holds the member's hosted mail repos read-only, the outbox takes no writes, so
