@@ -11,6 +11,9 @@
 //	files     where the host left them out, each file a tree names is noted as one to read later, durable before a ref
 //	          names what stands on it
 //	apart     each outside repository has a store of its own, so nothing one of them sends answers for another
+//	leaves    with the last worktree of it. The network's own repositories stay a while (git_store_gc.go's forget), and
+//	          somebody else's private history stays no longer than the work on it: the client looks as it starts and
+//	          at each upkeep. What is left is an empty store under a name that is a hash of the repository's
 
 package sidecar
 
@@ -102,6 +105,72 @@ func (self *gitHostHistory) see(oid EvsGitOid, kind string, content []byte) erro
 			return refused(err)
 		}
 		return self.name(tag.ObjectOid, named)
+	}
+	return nil
+}
+
+// Takes everything out of an outside repository's store where no worktree of it stands any more, as the file header's
+// leaves row says. Nothing where one stands or can't be read; ErrGitStoreBusy where a command holds the store.
+func (self *GitStore) leaveHost(ctx context.Context) error {
+	if err := self.lock(ctx, true); err != nil {
+		return err
+	}
+	defer self.release()
+	releasePack, locked, err := self.tryPackLock()
+	if err != nil {
+		return err
+	}
+	if !locked {
+		return ErrGitStoreBusy
+	}
+	defer releasePack()
+	worktrees, err := self.worktrees()
+	if err != nil {
+		return err
+	}
+	for id, worktree := range worktrees {
+		if worktree == nil {
+			return fmt.Errorf("%w: a worktree's registration does not read", ErrGitStoreUnproven)
+		}
+		repository, closeRepository, err := self.openWorktree(id, worktree)
+		if err != nil {
+			return fmt.Errorf("%w: a worktree does not read: %w", ErrGitStoreUnproven, err)
+		}
+		if repository != nil {
+			return closeRepository()
+		}
+	}
+	// a stop at any step here leaves a store the next look takes the same way
+	for id := range worktrees {
+		if err := self.forget(id); err != nil {
+			return err
+		}
+	}
+	refs, err := self.refs.List(gitRefsPrefix)
+	if err != nil {
+		return err
+	}
+	if 0 < len(refs) {
+		return fmt.Errorf("%w: a ref no worktree registered", ErrGitStoreUnproven)
+	}
+	// what a command left half made goes with the rest: nothing is written here without the store's lock
+	entries, err := self.fileSystem.ReadDir(gitObjectsDirectory)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := gitObjectsDirectory + "/" + entry.Name()
+		if entry.Name() != "info" && entry.Name() != "pack" {
+			gitRemoveAll(self.fileSystem, name)
+			continue
+		}
+		held, err := self.fileSystem.ReadDir(name)
+		if err != nil {
+			return err
+		}
+		for _, file := range held {
+			gitRemoveAll(self.fileSystem, name+"/"+file.Name())
+		}
 	}
 	return nil
 }

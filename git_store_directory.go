@@ -88,7 +88,8 @@ func (self *EvsClient) runGitStores(ctx context.Context) {
 }
 
 // Takes what commands that died left half written in each of the network's stores, a mount's among them, however new it
-// is (GitStore.sweep). A store with none is not opened. What fails is left to the store's next command or upkeep.
+// is (GitStore.sweep). A store with none is not opened. An outside repository's is emptied where its last worktree is
+// gone. What fails is left to the store's next command or upkeep.
 func (self *EvsClient) sweepGitStores(ctx context.Context) {
 	entries, err := os.ReadDir(self.args.GitDirectory)
 	if err != nil {
@@ -98,6 +99,9 @@ func (self *EvsClient) sweepGitStores(ctx context.Context) {
 		directory := filepath.Join(self.args.GitDirectory, entry.Name())
 		if ctx.Err() != nil {
 			return
+		}
+		if gitHostStoreEntry(entry) {
+			leaveGitHostStore(ctx, directory, self.gitSettings())
 		}
 		packs, err := os.ReadDir(filepath.Join(directory, "objects", "pack"))
 		if err != nil || !slices.ContainsFunc(packs, func(pack fs.DirEntry) bool { return strings.HasPrefix(pack.Name(), gitStoreTempPrefix) }) {
@@ -113,6 +117,27 @@ func (self *EvsClient) sweepGitStores(ctx context.Context) {
 		}
 		store.Close()
 	}
+}
+
+// Whether an entry of the network's stores is an outside repository's.
+func gitHostStoreEntry(entry fs.DirEntry) bool {
+	return entry.IsDir() && strings.HasPrefix(entry.Name(), gitHostStorePrefix) && strings.HasSuffix(entry.Name(), evsLocalBareRepoExtension)
+}
+
+// Empties an outside repository's store where its last worktree is gone (GitStore.leaveHost). One a command holds now
+// waits for the next look.
+func leaveGitHostStore(ctx context.Context, directory string, settings *GitSettings) error {
+	unwaited := *settings
+	unwaited.StoreLockTimeout = 0
+	store, err := openGitStore(directory, &unwaited)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if err := store.leaveHost(ctx); !errors.Is(err, ErrGitStoreBusy) {
+		return err
+	}
+	return nil
 }
 
 // The packs in a bare repository's directory of at least byteCount bytes: 0 where byteCount is not positive.
@@ -154,7 +179,8 @@ func gitStorePackerOf(tier gitStoreTier) GitStorePacker {
 
 // Packs and prunes what is due in each of the network's stores on this device but a mount's, whose sync engine does,
 // with the system git where the device has one and in this process elsewhere. A store a command holds now waits for the
-// next look. One store's failure stops no other's. What they hold then counts against the device's cache cap.
+// next look. An outside repository's is emptied first where its last worktree is gone. One store's failure stops no
+// other's. What they hold then counts against the device's cache cap.
 func (self *EvsClient) UpkeepGitStores(ctx context.Context) error {
 	if self.args.GitDirectory == "" {
 		return nil
@@ -179,6 +205,9 @@ func (self *EvsClient) UpkeepGitStores(ctx context.Context) error {
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if gitHostStoreEntry(entry) {
+			errs = append(errs, leaveGitHostStore(ctx, directory, &settings))
 		}
 		if tier == nil || !tier.mountedAt(directory) {
 			errs = append(errs, func() error {

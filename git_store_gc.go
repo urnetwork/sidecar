@@ -19,7 +19,8 @@
 //	forget    a worktree whose directory is gone, or holds another, stays registered StoreForgetAge from when a
 //	          command or an upkeep last found it, its tips roots as before; an agent's own workspace is forgotten at
 //	          once, but for the last worktree of a store no mount serves, so a repo used again within StoreForgetAge is
-//	          not fetched again (Q-JJ-10). A store nothing registers with is left empty
+//	          not fetched again (Q-JJ-10). A store nothing registers with is left empty. An outside repository's is
+//	          emptied at once with its last worktree (git_host_store.go)
 //	when      a mount's store by its sync engine under the mount's upkeep lock (evs_local_sync.go), any other by the evs
 //	          client while it is connected (git_store_directory.go)
 //	drops     an executed DROP takes nothing here (DESIGN §11.11): it goes to a file-mode ref, whose content never

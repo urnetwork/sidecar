@@ -59,10 +59,13 @@ type GitHostRemoteArgs struct {
 	taint GitFetchTaint
 }
 
+// How the name of an outside repository's store begins, among the network's own.
+const gitHostStorePrefix = "outside-"
+
 // The name of an outside repository's store: of its whole name, so two repositories never share one.
 func gitHostStoreName(name string) string {
 	sum := sha256.Sum256([]byte(name))
-	return "outside-" + hex.EncodeToString(sum[:16])
+	return gitHostStorePrefix + hex.EncodeToString(sum[:16])
 }
 
 // Whether a worktree's remote is a repository on an outside host.

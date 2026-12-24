@@ -326,3 +326,91 @@ func TestGitStoreTakeHostPackRefusals(t *testing.T) {
 		}
 	}
 }
+
+// An outside repository's history leaves the device with its last worktree, whole, and not before: one that stands
+// keeps it, and so does a command that holds the store. A later clone fetches it again.
+func TestGitHostStoreLeavesWithItsLastWorktree(t *testing.T) {
+	ctx := context.Background()
+	for _, look := range []struct {
+		name string
+		run  func(client *EvsClient) error
+	}{
+		{name: "the client's start", run: func(client *EvsClient) error { client.sweepGitStores(ctx); return nil }},
+		{name: "an upkeep", run: func(client *EvsClient) error { return client.UpkeepGitStores(ctx) }},
+	} {
+		device := newTestGitHostDevice(t, false)
+		device.source.write("README.md", "one\n")
+		device.source.commit("First")
+		device.publish("main:main")
+		for _, name := range []string{"work", "beside"} {
+			repository, _, err := device.clone(name, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := repository.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stores := filepath.Join(device.root, "stores")
+		store := filepath.Join(stores, gitHostStoreName("code.example/acme/app")+".git")
+		// a fetch that was cut off left this
+		if err := os.WriteFile(filepath.Join(store, "objects/pack/tmp_pack_stock"), []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		client := &EvsClient{args: &EvsClientArgs{GitDirectory: stores, Git: device.settings}, settings: &EvsSettings{}}
+		held := func() int {
+			t.Helper()
+			count := 0
+			if err := filepath.WalkDir(filepath.Join(store, "objects"), func(_ string, entry fs.DirEntry, err error) error {
+				if err == nil && !entry.IsDir() {
+					count += 1
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+		leave := func() {
+			t.Helper()
+			if err := look.run(client); err != nil {
+				t.Fatalf("%s: %v", look.name, err)
+			}
+		}
+		if err := os.RemoveAll(filepath.Join(device.root, "work")); err != nil {
+			t.Fatal(err)
+		}
+		if leave(); held() < 2 {
+			t.Fatalf("%s: the store went while a worktree stands", look.name)
+		}
+		gitStock(t, filepath.Join(device.root, "beside"), "fsck", "--strict")
+		if err := os.RemoveAll(filepath.Join(device.root, "beside")); err != nil {
+			t.Fatal(err)
+		}
+		command, err := openGitStore(store, device.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := command.lock(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		if leave(); held() < 2 {
+			t.Errorf("%s: the store went under a command", look.name)
+		}
+		if err := command.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if leave(); held() != 0 {
+			t.Errorf("%s: %d files stayed", look.name, held())
+		}
+		if refs := gitStock(t, store, "for-each-ref"); refs != "" {
+			t.Errorf("%s: %q", look.name, refs)
+		}
+		if _, _, err := device.clone("again", ""); err != nil {
+			t.Fatal(err)
+		}
+		if device.read("again", "README.md") != "one\n" {
+			t.Errorf("%s: another checkout", look.name)
+		}
+	}
+}
