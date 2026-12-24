@@ -663,11 +663,36 @@ func programActionJoin(values []string) string {
 	return strings.Join(values, ", ")
 }
 
-// A reserved personal model namespace must be recognized even when the
-// account is disconnected. This check also runs on the HTTP card renderer.
+// A reserved personal model namespace, a plan's or a provider key's (DESIGN-THIRD-PASS §56.10), must be recognized even
+// when the account is disconnected. This check also runs on the HTTP card renderer.
 func ProgramPlanModel(model string) bool {
 	provider, modelId, ok := strings.Cut(model, "-")
-	return ok && modelId != "" && (provider == "chatgpt" || provider == "grok" || provider == "google")
+	return ok && modelId != "" && (provider == "chatgpt" || provider == "grok" || provider == "google" || ProviderKeySlug(provider))
+}
+
+// Whether model is on one of the person's provider keys, which costs them money at its provider.
+func programKeyModel(model string) bool {
+	provider, modelId, ok := strings.Cut(model, "-")
+	return ok && modelId != "" && ProviderKeySlug(provider)
+}
+
+// The companies of the listed providers' keys by their slugs, here because the HTTP card renderer has no definitions
+// (provider_key_definition.go).
+var programKeyCompanies = map[string]string{
+	"anthropickey": "Anthropic", "openaikey": "OpenAI", "geminikey": "Google", "xaikey": "xAI", "openrouterkey": "OpenRouter",
+}
+
+// The additional line on a kind-29 card for the key that model is on; empty for a model on none.
+func ProgramKeyScheduleWarning(model string) string {
+	if !programKeyModel(model) {
+		return ""
+	}
+	slug, _, _ := strings.Cut(model, "-")
+	key := programKeyCompanies[slug]
+	if key == "" {
+		key = `"` + strings.TrimSuffix(slug, providerKeySlugSuffix) + `"`
+	}
+	return "Nobody is watching these runs. They spend from your " + key + " key."
 }
 
 // The exact additional line on a kind-29 card (§30.11).
@@ -716,8 +741,18 @@ func (self *ProgramStandingApproval) Lines() []string {
 			lines = append(lines, "File "+file)
 		}
 	}
-	if slices.ContainsFunc(self.Agents, func(agent *ProgramStandingAgent) bool { return agent != nil && ProgramPlanModel(agent.Model) }) {
+	if slices.ContainsFunc(self.Agents, func(agent *ProgramStandingAgent) bool {
+		return agent != nil && ProgramPlanModel(agent.Model) && !programKeyModel(agent.Model)
+	}) {
 		lines = append(lines, ProgramPlanScheduleWarning)
+	}
+	for _, agent := range self.Agents {
+		if agent == nil {
+			continue
+		}
+		if warning := ProgramKeyScheduleWarning(agent.Model); warning != "" && !slices.Contains(lines, warning) {
+			lines = append(lines, warning)
+		}
 	}
 	for _, agent := range self.Agents {
 		line := fmt.Sprintf("Agent %s: model %s, label %s", agent.Name, agent.Model, agent.Label)
