@@ -223,6 +223,10 @@ func urAdminCommand(method string, path string, value any) (*sidecar.AdminComman
 // A route model's refusal of a Team command, its fixed text, which names no credential.
 type urAdminRefusal struct {
 	message string
+	// what the refusal's code names, for a part that says it in words of its own; empty where the route gives none
+	code string
+	// the fewest seats a Team needs, with the codes that name it
+	minSeats int64
 }
 
 // The refusal's text, as ur prints it.
@@ -250,11 +254,13 @@ func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *s
 	}
 	refusal := &struct {
 		Error *struct {
-			Message string `json:"message"`
+			Message  string `json:"message"`
+			Code     string `json:"code"`
+			MinSeats int64  `json:"min_seats"`
 		} `json:"error"`
 	}{}
 	if json.Unmarshal(body, refusal) == nil && refusal.Error != nil {
-		return &urAdminRefusal{message: refusal.Error.Message}
+		return &urAdminRefusal{message: refusal.Error.Message, code: refusal.Error.Code, minSeats: refusal.Error.MinSeats}
 	}
 	return nil
 }

@@ -450,6 +450,25 @@ ur admin members [list] [--after=<member_id>] [--device]
   and each page takes its own consent in the browser. `ur acl push` reads pages the same way while a member its policy
   names is on none read yet, at most `AclMemberPageCount` (8), and sends no email of the policy's in any of them.
 
+## ur admin team (§20.4)
+
+```text
+ur admin team [--device]                the plan, its seats and how many wait for one, or what a plan costs
+ur admin team create                    says where a team is made: signed in, by the network's Owner
+ur admin team buy [--year] [--seats=<seats>] [--device]
+                                        the price, then the payment page's link
+ur admin team seats <seats> [--device]  what the change costs, a question on /dev/tty, then the change
+```
+
+- Each server command takes its own agreement in the browser, so `seats` asks for two: one to read the price, one to
+  change the seats. `<seats>` is all that the team is to have, not how many to add.
+- `create` runs nothing. The server takes that act from a signed-in Owner alone, never from an admin token, since it is
+  made once and for good.
+- `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
+- `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
+- The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
+  changed: it says to read `ur admin team` first.
+
 ## ur support (DESIGN-COMPUTE §28.4)
 
 URnetwork's support conversation, the one the app's support tab shows, and the support log. The commands take FB's
