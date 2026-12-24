@@ -277,6 +277,7 @@ func (self *storageLeftExporter) run(ctx context.Context, records []*evsQueueRec
 	return errors.Join(ctx.Err(), self.unwritten, err)
 }
 
+// Writes the changes, then the git pushes, then the record entries, until ctx ends.
 func (self *storageLeftExporter) items(ctx context.Context, records []*evsQueueRecord, logs []*storageLeftLog) {
 	pushes := map[Id][]*evsQueueRecord{}
 	for i, record := range records {

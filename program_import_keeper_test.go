@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -63,6 +65,48 @@ func TestProgramImportRoomsIdle(t *testing.T) {
 	}
 	if (&programImportObservation{}).idleFor(reference) || (&programImportObservation{idle: new(time.Duration)}).idleFor(&ProgramImportReference{Fields: &protocol.ImportFields{}}) {
 		t.Fatal("idle with nothing said")
+	}
+}
+
+// An import whose link ended with this device's last process is stopped at its idle stop and at its budget all the same,
+// though neither its month nor its files would give it a new link any more. One that goes on gets that link, also where
+// its month could not be read.
+func TestProgramImportKeeperStopsBeforeItLinks(t *testing.T) {
+	reference := &ProgramImportReference{Fields: &protocol.ImportFields{IdleStop: 30}}
+	refused, unread, unstopped := errors.New("no link"), errors.New("the month could not be read"), errors.New("the stop failed")
+	for name, test := range map[string]struct {
+		idle  time.Duration
+		bound bool
+		spent bool
+		month error
+		link  error
+		did   []string
+		errs  []error
+	}{
+		"idle":                     {idle: 30 * time.Minute, link: refused, did: []string{"stop idle"}},
+		"spent":                    {spent: true, link: refused, did: []string{"stop spent"}},
+		"spent and its stop fails": {spent: true, month: unstopped, link: refused, did: []string{"stop spent"}, errs: []error{unstopped}},
+		"goes on":                  {idle: 29 * time.Minute, did: []string{"stop spent", "link"}},
+		"goes on without a link":   {link: refused, did: []string{"stop spent", "link"}, errs: []error{refused}},
+		"month not read":           {month: unread, link: refused, did: []string{"stop spent", "link"}, errs: []error{unread, refused}},
+		"linked":                   {bound: true, did: []string{"stop spent"}},
+	} {
+		did := []string{}
+		does := func(what string, err error) error {
+			did = append(did, what)
+			return err
+		}
+		observed := &programImportObservation{bound: test.bound, idle: &test.idle}
+		err := observed.keep(reference, func() error { return does("stop idle", nil) },
+			func() (bool, error) { return test.spent, does("stop spent", test.month) }, func() error { return does("link", test.link) })
+		if !slices.Equal(did, test.did) || (err == nil) != (len(test.errs) == 0) {
+			t.Errorf("%s: a pass did %v and answered %v, want %v", name, did, err, test.did)
+		}
+		for _, want := range test.errs {
+			if !errors.Is(err, want) {
+				t.Errorf("%s: a pass answered %v without %q", name, err, want)
+			}
+		}
 	}
 }
 
@@ -371,7 +415,7 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 		look: func() { looks++ },
 	}
 	index := slices.IndexFunc(AgentToolSpecs(), func(spec *AgentToolSpec) bool { return spec.Name == AgentToolSend })
-	tool := &harnessAgentsTool{spec: AgentToolSpecs()[index], tools: tools, wakes: wakes, callSends: map[*HarnessCall]*AgentTaintedSend{},
+	tool := &harnessAgentsTool{spec: AgentToolSpecs()[index], tools: tools, wakes: wakes,
 		skill: NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: client, Tools: tools, Harness: "ur test"})}
 	args := []byte(`{"to":"builder","body":"run the tests"}`)
 	newCall := func(run *HarnessRun) *HarnessCall {
@@ -411,6 +455,23 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 	if tier := tool.RunTier(newCall(newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate})), args); tier != HarnessToolTierWrite {
 		t.Fatalf("a message to a running import runs at %s", tier)
 	}
+	// a start or a send nobody said yes to never executes, and its call goes with its run
+	stopped = "builder"
+	unanswered := func(reasons ...RunTaintReason) weak.Pointer[HarnessCall] {
+		t.Helper()
+		call := newCall(newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate, TaintReasons: reasons}))
+		if _, err := tool.Outward(world.ctx, call, args); err != nil {
+			t.Fatal(err)
+		}
+		return weak.Make(call)
+	}
+	started, sent := unanswered(), unanswered("mail_read")
+	runtime.GC()
+	runtime.GC()
+	if started.Value() != nil || sent.Value() != nil {
+		t.Errorf("a call that never ran is kept: the start's %t, the send's %t", started.Value() != nil, sent.Value() != nil)
+	}
+	runtime.KeepAlive(tool)
 }
 
 // The keeper's bounds are its device's settings.

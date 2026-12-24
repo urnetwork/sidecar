@@ -694,6 +694,8 @@ func TestHarnessStandingInstructionsWaitForTheVaultFirstKey(t *testing.T) {
 	}
 
 	evs.settings = DefaultEvsSettings()
+	// the world's own clock fires every wait at once, and the bound would race the key
+	evs.clock = evsTestStillClock{}
 	for len(keys.asked) != 0 {
 		<-keys.asked
 	}

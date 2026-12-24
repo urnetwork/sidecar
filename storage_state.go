@@ -110,10 +110,12 @@ type storageStatePin struct {
 	Chain   []byte `json:"chain"`
 }
 
+// pin as storage.state keeps it.
 func newStorageStatePin(pin *bridge.AuthPin) *storageStatePin {
 	return &storageStatePin{Version: pin.GetVersion(), Chain: bytes.Clone(pin.GetChain())}
 }
 
+// The entry as the log names it.
 func (self *storageStatePin) pin() *bridge.AuthPin {
 	return &bridge.AuthPin{Version: self.Version, Chain: bytes.Clone(self.Chain)}
 }

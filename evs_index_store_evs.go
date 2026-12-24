@@ -270,7 +270,7 @@ func (self *indexEvsStore) fileVersion(ctx context.Context, result *evsReadResul
 		return nil, fmt.Errorf("%w: a statement's signer", ErrEvsSealInvalid)
 	}
 	file := &indexFileVersion{
-		path: path, version: entry.GetVersion(), commitVersion: verified.CommitVersion, byteCount: int(fields.GetSize()),
+		path: path, version: entry.GetVersion(), commitVersion: verified.CommitVersion, baseVersion: push.GetBaseVersion(), byteCount: int(fields.GetSize()),
 		mode: fields.GetMode(), signerSidecarId: signer, signedTimeMs: push.GetTimeMs(),
 	}
 	if fields.GetOidKind() == protocol.EvsOidKind_EVS_OID_SHA1 && len(fields.GetGitOid()) == len(file.gitOid) {

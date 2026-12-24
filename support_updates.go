@@ -55,6 +55,19 @@ func (self *supportToldUpdates) afterWithLock(revision uint64) []*SupportUpdate 
 // the next call: with none once ctx ends or the client closes. Revision 0 begins at now. A caller that stays away past
 // SupportSettings.WatchUpdateMaxCount updates misses the oldest, which the conversation still holds.
 func (self *SupportClient) WatchUpdates(ctx context.Context, revision uint64, entry string) ([]*SupportUpdate, uint64) {
+	return self.watchUpdates(ctx, revision, func(update *SupportUpdate) bool { return entry == "" || update.Entry == entry })
+}
+
+// WatchUpdates for an agent: the updates of its own items and messages, as List and Read answer it those alone. One of
+// another's or the person's item neither ends the wait nor shows in the answer.
+func (self *SupportClient) WatchAgentUpdates(ctx context.Context, revision uint64, entry string, agentName string) ([]*SupportUpdate, uint64) {
+	return self.watchUpdates(ctx, revision, func(update *SupportUpdate) bool {
+		return (entry == "" || update.Entry == entry) && update.concerns(agentName)
+	})
+}
+
+// WatchUpdates for the updates hears takes.
+func (self *SupportClient) watchUpdates(ctx context.Context, revision uint64, hears func(update *SupportUpdate) bool) ([]*SupportUpdate, uint64) {
 	read := func() ([]*SupportUpdate, uint64, <-chan struct{}) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -63,7 +76,7 @@ func (self *SupportClient) WatchUpdates(ctx context.Context, revision uint64, en
 	for {
 		updates, newest, changed := read()
 		revision = newest
-		updates = slices.DeleteFunc(updates, func(update *SupportUpdate) bool { return entry != "" && update.Entry != entry })
+		updates = slices.DeleteFunc(updates, func(update *SupportUpdate) bool { return !hears(update) })
 		if 0 < len(updates) {
 			return updates, revision
 		}

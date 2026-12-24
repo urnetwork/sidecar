@@ -314,6 +314,9 @@ type testRpcSide struct {
 	// what the dispatcher subscribed to connect's notice that a peer lost its session with this client, which a test
 	// calls as connect would (rpc_peer_session.go)
 	peerSessionLost func(peerId connect.Id)
+	// set by a test: hears each ask for a new contract with a silent peer (stream_keepalive.go), where connect would
+	// ask the platform for one
+	onRenewContract func(peerId connect.Id)
 	// what the dispatcher subscribed to connect's word that a session may have moved to a new epoch, which a test
 	// calls as connect would (stream_session.go)
 	sessionsMoved func()
@@ -516,6 +519,7 @@ func (self *testRpcPair) addClient(clientId connect.Id, identity *testRpcIdentit
 		sessionExporter:   side.sessionExporter,
 		sessionReady:      testRpcSessionReady,
 		send:              side.send,
+		renewContract:     side.renewContract,
 		clientId:          clientId,
 		peerSessionLost:   side.subscribePeerSessionLost,
 		sessionsMoved:     side.subscribeSessionsMoved,
@@ -568,6 +572,19 @@ func (self *testRpcSide) subscribePeerSessionLost(lost func(peerId connect.Id)) 
 		defer self.stateLock.Unlock()
 		self.peerSessionLost = nil
 	}
+}
+
+// The dispatcher's ask for a new contract with a silent peer, which goes out always.
+func (self *testRpcSide) renewContract(peerId connect.Id) bool {
+	renew := func() func(peerId connect.Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.onRenewContract
+	}()
+	if renew != nil {
+		renew(peerId)
+	}
+	return true
 }
 
 // The dispatcher's subscription to connect's word that a session may have moved, kept for a test to call.

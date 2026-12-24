@@ -37,6 +37,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -140,6 +141,9 @@ type mailComponentRun struct {
 	// what the receiver follows to hear that a block set changed (mail_block_watch.go)
 	blockWatches mailBlockWatches
 	smtp         *mailComponentSmtp
+	// how soon the next pass looks again while this device waits for its seat in its member's mailbox, or for the log to
+	// take its RepoAdmin of it: from UnboundCheckInterval, doubling up to CheckInterval; zero while neither is waited for
+	adminWait time.Duration
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -508,6 +512,9 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
 			}
+			if 0 < run.adminWait && run.adminWait < wait {
+				wait = run.adminWait
+			}
 			if self.settings.Profile.MayIndex() && run.ctx.Err() == nil && (nextRecords.IsZero() || self.settings.RecordsCheckInterval > 0 && !self.clock.Now().Before(nextRecords)) {
 				if dkim, receiver := self.mailRecordWorkers(); dkim != nil || receiver != nil {
 					if _, err := self.mailRecordKeys(run.ctx, &mailRecordRepair{}); err == nil {
@@ -604,6 +611,7 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	self.passMtaSts(run, binding)
 	self.passOutcomes(run)
 	self.passGroupInboxes(run, binding)
+	self.passRepoAdmin(run)
 	// a rotated label past its end burns on the owner's first device to pass it (§15.9's Rotation)
 	if _, err := self.EndRotatedBurners(ctx); err != nil {
 		self.log.Warningf("[mail]rotated labels did not all burn at their end yet: %v", err)
@@ -615,6 +623,48 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		}
 	}
 	return true
+}
+
+// Files this device's RepoAdmin of its member's mailbox once it holds the mailbox's key, whichever device turned the
+// network's mail on (§15.7), so that it can erase, and withdraw what it granted, from then on. A device that joined later
+// is seated by another, so each pass looks again until its statement stands, which one read of the verified state tells,
+// and the next pass comes sooner at first (adminWait).
+func (self *MailClient) passRepoAdmin(run *mailComponentRun) {
+	wait := run.adminWait
+	run.adminWait = 0
+	repos, state, err := self.mailRepos()
+	if err != nil {
+		return
+	}
+	memberId, ok := mailMemberOf(state, self.sidecarId)
+	if !ok {
+		return
+	}
+	mailboxId, ok := repos.Mailbox(memberId)
+	if !ok {
+		return
+	}
+	for _, admin := range state.Repo(mailboxId).GetAdmins() {
+		if bytes.Equal(admin.GetSidecarId(), self.sidecarId.Bytes()) && !AclRepoAdminStands(admin) {
+			// taken away by an act of the member's, which only another act of theirs undoes: `ur mail enable`, or the app's
+			return
+		}
+	}
+	if self.sidecar != nil {
+		repos = repos.FiledBy(self.sidecar.fileMailboxAdmin)
+	}
+	filed, waits, err := repos.ensureRepoAdmin(run.ctx, mailboxId)
+	if waits {
+		run.adminWait = min(max(2*wait, self.settings.UnboundCheckInterval), self.settings.CheckInterval)
+	}
+	switch {
+	case err != nil:
+		if run.ctx.Err() == nil && self.log.V(1).Enabled() {
+			self.log.Infof("[mail]this device is no admin of its member's mailbox yet: %v", err)
+		}
+	case filed:
+		self.log.Infof("[mail]this device administers its member's mailbox")
+	}
 }
 
 // Whether this device explicitly enabled mail. Only such a device may fetch proof transcripts.
@@ -959,21 +1009,6 @@ func (self *mailClientPurge) PurgeMail(ctx context.Context, repoId Id, messageId
 	self.client.invalidateSearchJoin()
 	self.client.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
 	return nil
-}
-
-// Drops the view's kept month where the mailbox's ingest wrote, so the next list reads it afresh, and raises IDLE's
-// hint.
-func (self *MailClient) invalidateMonth(repoId Id, month MailYearMonth) {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if view := self.views[repoId]; view != nil {
-			view.InvalidateMonth(month)
-		}
-	}()
-	self.invalidateSearchJoin()
-	// a message written here is IDLE's hint (mail_imap.go)
-	self.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
 }
 
 // Whether policy grants this device the receiver's listen on smtp/25/mx at the installed state.

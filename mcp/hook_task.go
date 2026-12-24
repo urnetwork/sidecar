@@ -271,11 +271,20 @@ func (self *McpServer) endedAtHook(ctx context.Context, hello *sidecar.DaemonHel
 	if err == nil {
 		ctx, cancel := self.toldAfterHook(ctx)
 		defer cancel()
-		err = host.EndTurn(ctx, relay, event.SessionId, task, event.attached.finalAnswer())
+		err = self.endTurn(ctx, host, relay, event, task)
 	}
 	if err != nil {
 		self.log.Warningf("[mcp]a task that ended with its session's turn was not answered: %s", err)
 	}
+}
+
+// Ends task with the turn event ended, which a plan's error may have cut short.
+func (self *McpServer) endTurn(ctx context.Context, host *sidecar.AttachedHarnessHost, relay *sidecar.AttachedHarnessRelay, event *HookEvent, task sidecar.AgentThreadId) error {
+	reason, limit := "done", ""
+	if event.StopError != "" {
+		reason, limit = hookTurnFailure(event.StopError)
+	}
+	return host.EndTurn(ctx, relay, event.SessionId, task, event.attached.finalAnswer(), reason, limit)
 }
 
 // End-of-turn delivery does not append a task to a user's prompt. The
@@ -296,6 +305,14 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 	}
 	route, err := host.Route(ctx, relay, event.SessionId)
 	if err != nil {
+		// no task goes to a session that can't be read now, as while the store is
+		// away, and the turn that ended there still ends its own
+		task := relay.RunningTask(self.attached.taskQueue(), event.SessionId)
+		if task != (sidecar.AgentThreadId{}) && (event.StopError != "" || HookTakesTask(event)) {
+			if err := self.endTurn(ctx, host, relay, event, task); err != nil {
+				self.log.Warningf("[mcp]a task that ended with its session's turn was not answered: %s", err)
+			}
+		}
 		return nil
 	}
 	reply := &HookTaskReply{Session: route.Session, Version: 1}
@@ -359,9 +376,10 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 			return nil
 		}
 		if active {
+			// a control that cannot be read or answered leaves the result as it is
 			action, err := host.Control(ctx, relay, route.Session, route.Path, true)
 			if err != nil {
-				return nil
+				action = nil
 			}
 			if action != nil && action.Op == "steer" {
 				reply.Kind, reply.Text = "task", action.Text

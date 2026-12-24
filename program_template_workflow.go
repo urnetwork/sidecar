@@ -243,6 +243,39 @@ func templateOwnStep(preview *ProgramTemplatePreview) string {
 	return ""
 }
 
+// The JavaScript packages the lockfile in the folder names, frozen and without
+// their install scripts, for the package manager that wrote it.
+const templatePackagesScript = `  if [ ! -e node_modules ]; then
+    if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci --ignore-scripts --no-audit --no-fund
+    elif [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --ignore-scripts
+    elif [ -f yarn.lock ] && [ -f .yarnrc.yml ]; then yarn install --immutable --mode=skip-build
+    elif [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-scripts
+    elif [ -f bun.lock ]; then bun install --frozen-lockfile --ignore-scripts
+    fi || return 1
+  fi
+  PATH="$PWD/node_modules/.bin:$PATH"
+`
+
+// The function that gives the checks their tools, those the lockfiles of the
+// folder it runs in name, and puts them first on the PATH. A checkout brings
+// none, and the gate calls it in the base's copy too, whose lockfiles may name
+// others. uv alone may fetch, and here only: the job keeps it offline.
+func templateToolsScript(preview *ProgramTemplatePreview) string {
+	uses := func(language string) bool {
+		return slices.ContainsFunc(preview.Checks, func(check ProgramTemplateCheck) bool { return check.Language == language })
+	}
+	text := `ur_tools() {
+  if [ -f mise.lock ]; then { mise install --locked && PATH="$(mise bin-paths | tr '\n' ':')$PATH"; } || return 1; fi
+`
+	if uses("TypeScript and JavaScript") {
+		text += templatePackagesScript
+	}
+	if uses("Python") {
+		text += "  if [ -f uv.lock ]; then env -u UV_OFFLINE uv sync --locked || return 1; fi\n"
+	}
+	return text + "}\nur_tools\n"
+}
+
 // One job of every check, with telemetry off and nothing fetched but what the
 // repository locked.
 func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
@@ -271,8 +304,10 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
           fetch-depth: 0
       - run: |
           set -euo pipefail
-          if [ -f mise.lock ]; then mise install --locked; fi
 `)
+	for line := range strings.Lines(templateToolsScript(preview)) {
+		result.WriteString("          " + line)
+	}
 	if step := templateOwnStep(preview); step != "" {
 		for line := range strings.Lines(step) {
 			result.WriteString("          " + line)

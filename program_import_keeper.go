@@ -205,15 +205,28 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 	case state.binding.Phase != "ready" && state.binding.Phase != "running":
 		return false, nil
 	}
-	if !observed.bound {
-		if err := self.linkImport(checkCtx, receipt.Reference); err != nil {
-			return false, err
-		}
+	return false, observed.keep(receipt.Reference, func() error {
+		return self.stopIdleImport(checkCtx, state.binding)
+	}, func() (bool, error) {
+		return self.stopSpentImport(checkCtx, state.binding, receipt)
+	}, func() error {
+		return self.linkImport(checkCtx, receipt.Reference)
+	})
+}
+
+// What a pass does of an import that runs: it stops one that is idle or spent, and links one that goes on and has no
+// link. The stops come first, since a link needs a month that still pays and an install as approved (verifiedOnce): an
+// import that lost either while this device was off has to stop all the same. stopSpent says whether the month is spent.
+func (self *programImportObservation) keep(reference *ProgramImportReference, stopIdle func() error, stopSpent func() (bool, error), link func() error) error {
+	if self.idleFor(reference) {
+		return stopIdle()
 	}
-	if observed.idleFor(receipt.Reference) {
-		return false, self.stopIdleImport(checkCtx, state.binding)
+	spent, err := stopSpent()
+	if spent || self.bound {
+		return err
 	}
-	return false, self.stopSpentImport(checkCtx, state.binding, receipt)
+	// a month that could not be read stops nothing and costs the import no link
+	return errors.Join(err, link())
 }
 
 // Whether its harness ended in an enclave that still runs, the one failure the device itself stops an import for. One
@@ -251,13 +264,14 @@ func (self *programImportOwner) stopIdleImport(ctx context.Context, b programImp
 	})
 }
 
-// Stops an import whose month's spend has reached its budget, unless its person raised that meanwhile.
-func (self *programImportOwner) stopSpentImport(ctx context.Context, b programImportBinding, receipt *ProgramImportProgress) error {
+// Stops an import whose month's spend has reached its budget, unless its person raised that meanwhile. Answers whether
+// it had.
+func (self *programImportOwner) stopSpentImport(ctx context.Context, b programImportBinding, receipt *ProgramImportProgress) (bool, error) {
 	_, budget, err := self.importBudget(ctx, receipt)
 	if err != nil || !budget.reached() {
-		return err
+		return false, err
 	}
-	return self.stopImportWhile(ctx, b, func(receipt *ProgramImportProgress) bool {
+	return true, self.stopImportWhile(ctx, b, func(receipt *ProgramImportProgress) bool {
 		_, budget, err := self.importBudget(ctx, receipt)
 		return err == nil && budget.reached()
 	})

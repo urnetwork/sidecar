@@ -107,6 +107,7 @@ func (self *clockReachedWait) arm(timeout time.Duration) {
 	self.stopTimer = stopTimer
 }
 
+// Calls function where the clock has reached at, once; a timer that ended sooner is set again for what is left.
 func (self *clockReachedWait) timerEnded() {
 	left := self.at.Sub(self.clock.Now())
 	call := func() bool {
@@ -125,6 +126,7 @@ func (self *clockReachedWait) timerEnded() {
 	}
 }
 
+// Whether function was called or the wait was stopped.
 func (self *clockReachedWait) isEnded() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

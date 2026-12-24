@@ -363,7 +363,7 @@ func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.
 	return 1, nil
 }
 
-func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id) error {
+func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, pid int) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.logouts += 1

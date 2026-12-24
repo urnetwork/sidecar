@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
 // A fake of a cloud's APIs for the wizard and its adapters (§22.4, owner decision 817, STORAGE-814 T65): its stacks in
 // memory on the Net's clock, an IAM that grants a credential one account's stack alone, and every call kept with the
 // credential it carried for FS-144's scope and privacy checks. Its VMs write their boot line to the serial console when

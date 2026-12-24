@@ -33,6 +33,7 @@ type evsSharedReads struct {
 	reads map[any]chan struct{}
 }
 
+// No read under way.
 func newEvsSharedReads() *evsSharedReads {
 	return &evsSharedReads{reads: map[any]chan struct{}{}}
 }

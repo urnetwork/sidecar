@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,6 +24,9 @@ type daemonEnclaveKeeper struct {
 	interval time.Duration
 	passLock sync.Mutex
 	attempts map[Id]daemonEnclaveAttempt
+	// Whether the last whole directory a pass read names this device
+	// as an enclave's keeper. A failed read leaves it as it was.
+	keeps atomic.Bool
 }
 
 // The caller holds the registry lock. This only registers a component.
@@ -55,6 +59,15 @@ func (self *Daemon) addEnclaveKeeperLocked(network Id, device *Sidecar) error {
 
 // A generation observer with no storage or exposed operations.
 func (self *daemonEnclaveKeeper) Name() string { return "enclave-keeper" }
+
+// A keeper watches through the night, with nobody at its computer, so
+// the daemon neither locks its keychain nor idles out while an enclave
+// names this device. Every daemon hosts this component, so its mere
+// presence holds nothing. A device that is out of its network keeps
+// nothing, whatever it read last.
+func (self *daemonEnclaveKeeper) Active() bool {
+	return self.keeps.Load() && self.ctx.Err() == nil && !self.device.out()
+}
 
 // The host cannot outlive either its daemon or its component.
 func (self *daemonEnclaveKeeper) Close() { self.cancel() }
@@ -129,7 +142,13 @@ func (self *daemonEnclaveKeeper) current(ctx context.Context, expected *SidecarI
 		return false
 	}
 	state, err := self.device.verifiedConfigState()
-	if err != nil || state == nil || state.NetworkId() != self.network ||
+	return err == nil && self.stands(state, expected) && self.ctx.Err() == nil && ctx.Err() == nil
+}
+
+// Whether the verified state lets this device keep an enclave: enclaves
+// are on, and it is a member's own device, neither suspended nor parked.
+func (self *daemonEnclaveKeeper) stands(state *ConfigState, expected *SidecarIdentity) bool {
+	if state == nil || state.NetworkId() != self.network ||
 		!state.AuthFeatureOn(AuthFeatureEnclaves) || state.Suspended(expected.SidecarId) || state.Parked(expected.SidecarId) {
 		return false
 	}
@@ -139,7 +158,7 @@ func (self *daemonEnclaveKeeper) current(ctx context.Context, expected *SidecarI
 		return false
 	}
 	acl, err := state.Acl()
-	return err == nil && acl != nil && acl.ConfigSigner(expected.SidecarId, member) && self.ctx.Err() == nil && ctx.Err() == nil
+	return err == nil && acl != nil && acl.ConfigSigner(expected.SidecarId, member)
 }
 
 // One outstanding pass even when a previous generation has not drained.
@@ -160,6 +179,11 @@ func (self *daemonEnclaveKeeper) pass(ctx context.Context, identity *SidecarIden
 	})
 	defer unwatch()
 	if !self.current(ctx, identity) {
+		// Being offline says nothing of the settings. A verified state
+		// that refuses this device ends its keeping.
+		if state, err := self.device.verifiedConfigState(); err == nil && !self.stands(state, identity) {
+			self.keeps.Store(false)
+		}
 		return
 	}
 	lifecycle, err := self.device.EnclaveLifecycle()
@@ -178,7 +202,12 @@ func (self *daemonEnclaveKeeper) pass(ctx context.Context, identity *SidecarIden
 		defer client.launchLock.Unlock()
 		return !client.closed && client.launch != nil && client.launch.lifecycle == lifecycle
 	}
-	_ = lifecycle.Housekeep(context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim}))
+	_ = lifecycle.Housekeep(self.housekeeping(ctx, live))
+}
+
+// The witness of one pass, whose claims and answer are this keeper's.
+func (self *daemonEnclaveKeeper) housekeeping(ctx context.Context, live func() bool) context.Context {
+	return context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim, keeps: self.keeps.Store})
 }
 
 // Revoke and start are separate effects on one incarnation. Hold an

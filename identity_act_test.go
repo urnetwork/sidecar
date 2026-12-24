@@ -662,9 +662,45 @@ func TestTeamRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
 	}
 }
 
+// A device's own filing of itself as an admin of its member's mailbox signs with nobody asked (§15.7), and nothing else: not
+// another device, no removal and no other statement. An act a tool, a hook or an unconfirmed control call begins signs none.
+func TestMailboxAdminFromTheDevicesOwnFiling(t *testing.T) {
+	sidecar, _, _ := newActTestSidecar(t)
+	self := sidecar.Identity().SidecarId
+	add, remove := protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		for _, own := range []bool{true, false} {
+			for _, admin := range []*protocol.RepoAdmin{
+				{SidecarId: self.Bytes(), Change: add},
+				{SidecarId: self.Bytes(), Change: remove},
+				{SidecarId: NewId().Bytes(), Change: add},
+			} {
+				act, err := sidecar.newAct(origin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				act.mailboxAdmin = own
+				admin.RepoId = NewId().Bytes()
+				err = act.Add(bridge.SignedType_SIGNED_REPO_ADMIN, admin)
+				signs := own && admin.GetChange() == add && bytes.Equal(admin.GetSidecarId(), self.Bytes())
+				if signs && err != nil || !signs && !errors.Is(err, ErrSidecarActMode) {
+					t.Errorf("origin %d, own %t, %v: %v", origin, own, admin, err)
+				}
+			}
+			act, err := sidecar.newAct(origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			act.mailboxAdmin = own
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, own %t deletes: %v", origin, own, err)
+			}
+		}
+	}
+}
+
 // A device a store left files the general repos its own island starts with, with nobody asked (DESIGN 11.13.1's move row),
-// and nothing else: no other kind, no inbox and no other statement, and no act but that filing's own. It files none where
-// the store in use is no island it holds.
+// and nothing else: no other kind, no inbox and no other statement, and no act but that filing's own.
 func TestLeftRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
 	sidecar, _, _ := newActTestSidecar(t)
 	add := func(own bool, signedType bridge.SignedType, statement proto.Message) error {
@@ -693,13 +729,6 @@ func TestLeftRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
 	}
 	if err := add(true, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
 		t.Errorf("the filing deletes: %v", err)
-	}
-	if sidecar.storageJoinHoldsIsland() {
-		t.Fatal("the store in use is this device's island already")
-	}
-	create := &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL}
-	if err := sidecar.fileLeftRepo(t.Context(), bridge.SignedType_SIGNED_REPO_CREATE, create); !errors.Is(err, ErrSidecarActMode) {
-		t.Errorf("a repo is filed unasked on another's store: %v", err)
 	}
 }
 

@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -162,6 +163,131 @@ func TestKeychainLocksWithNoLocalRequest(t *testing.T) {
 	requireAnswer("once it locked itself again", "synthetic.read", SidecarInstanceOpen)
 	instance.Lock()
 	requireAnswer("once the person locked it", "synthetic.read", SidecarInstanceLocked)
+}
+
+// Waits for the run loop to arm its next timer, and answers it. Fails, naming what should have held the lock off, where the
+// keychain locked instead.
+func awaitHeldOpen(t *testing.T, instance *SidecarInstance, clock *testClock, holder string) time.Duration {
+	t.Helper()
+	for {
+		state, changed := instance.State()
+		if state == SidecarInstanceLocked {
+			t.Fatalf("the keychain locked itself under %s", holder)
+		}
+		select {
+		case timeout := <-clock.timerArmed:
+			return timeout
+		case <-changed:
+		case <-t.Context().Done():
+			t.Fatal("no timer armed")
+		}
+	}
+}
+
+// A request holds the lock off for as long as it is answered, and the idle time runs from its answer: a Long method's, a git
+// transfer's and its hook's, silent while they read or seal a long history, and a confirmed cloud create's steps. An open
+// mcp session that asks nothing holds nothing off.
+func TestKeychainStaysOpenWhileARequestIsAnswered(t *testing.T) {
+	instance, instanceClock, _ := autoLockInstance(t)
+	clock := newTokenTestClock()
+	clock.now = instanceClock.now()
+	advance := func(by time.Duration) {
+		instanceClock.advance(by)
+		clock.Advance(by)
+	}
+	started := startTestDaemon(t, func(settings *DaemonSettings) {
+		settings.Clock = clock
+	})
+	daemon := started.daemon
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	// before the daemon closes, which waits for its work, also where the test failed under it
+	t.Cleanup(func() { close(release) })
+	work := func() {
+		entered <- struct{}{}
+		<-release
+	}
+	if err := daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.long", Long: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		work()
+		return true, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{DaemonModeGit, DaemonModeGitHook} {
+		if err := daemon.RegisterMode(mode, func(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
+			work()
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := daemon.RegisterMode(DaemonModeMcp, func(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
+		_, err := io.Copy(io.Discard, stream)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	daemon.ServeKeychain(instance, "")
+	dialTestDaemon(t, started, DaemonModeMcp)
+	control := dialTestDaemon(t, started, DaemonModeControl)
+	awaitTestDaemonSessionCount(t, daemon, 2)
+	// begins a session's work, and answers how to wait for its end
+	session := func(hello *DaemonHello) func() {
+		hello.Version = testDaemonVersion
+		client, err := DialDaemon(t.Context(), started.socketPath, hello)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { client.Close() })
+		return func() { awaitTestDaemonSessionCount(t, daemon, 2) }
+	}
+	for _, c := range []struct {
+		name  string
+		begin func() func()
+	}{
+		{"a cloud create", func() func() {
+			if !daemon.launchCloudCreate(func(context.Context) { work() }) {
+				t.Fatal("the daemon took no create")
+			}
+			return daemon.cloudCreates.Wait
+		}},
+		{"a long method", func() func() {
+			answered := make(chan error, 1)
+			go func() { answered <- control.Call(t.Context(), "synthetic.long", nil, false, nil) }()
+			return func() {
+				if err := <-answered; err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		{"a git transfer", func() func() {
+			return session(&DaemonHello{Mode: DaemonModeGit, Repo: "k7q2m9/repo", Service: daemonGitUploadPack})
+		}},
+		{"a git hook", func() func() {
+			return session(&DaemonHello{Mode: DaemonModeGitHook, Service: daemonGitHookPreReceive})
+		}},
+	} {
+		ended := c.begin()
+		<-entered
+		advance(11 * time.Minute)
+		fireTimer(instanceClock)
+		if remaining := awaitHeldOpen(t, instance, instanceClock, c.name); remaining != 10*time.Minute {
+			t.Errorf("%s of eleven minutes leaves the lock %v", c.name, remaining)
+		}
+		release <- struct{}{}
+		ended()
+		advance(4 * time.Minute)
+		fireTimer(instanceClock)
+		if remaining := awaitTimer(t, instanceClock); remaining != 6*time.Minute {
+			t.Errorf("four minutes after %s the lock waits %v", c.name, remaining)
+		}
+		advance(6 * time.Minute)
+		fireTimer(instanceClock)
+		awaitState(t, instance, SidecarInstanceLocked)
+		if !instance.Reopen() {
+			t.Fatalf("the keychain stays locked after %s", c.name)
+		}
+		awaitTimer(t, instanceClock)
+	}
 }
 
 // A device the network stands as an indexer keeps its auto-spawned daemon up, and a retired one does not.

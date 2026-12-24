@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,9 +20,11 @@ type testUrStartOverTarget struct {
 	testUrSetupTarget
 	old   sidecar.Id
 	calls []string
+	pids  []int
 }
 
-func (self *testUrStartOverTarget) startOver(ctx context.Context, network string) (*sidecar.SidecarStartOverResult, error) {
+func (self *testUrStartOverTarget) startOver(ctx context.Context, network string, pid int) (*sidecar.SidecarStartOverResult, error) {
+	self.pids = append(self.pids, pid)
 	self.calls = append(self.calls, "start over "+network)
 	return &sidecar.SidecarStartOverResult{OldSidecarId: self.old}, nil
 }
@@ -71,6 +74,9 @@ func TestLoginStartsALostNetworkOverOnceConfirmed(t *testing.T) {
 			strings.Contains(said, "start over as a new device? [y/N] ")
 		if asked != (row.answers != nil) || strings.Contains(said, "ur devices revoke "+sidecarId.String()) != slices.Equal(row.want, started) {
 			t.Errorf("%s: ur said %q", row.name, said)
+		}
+		if slices.ContainsFunc(target.pids, func(pid int) bool { return pid != os.Getpid() }) {
+			t.Errorf("%s: the daemon was given the callers %v of %d", row.name, target.pids, os.Getpid())
 		}
 	}
 }

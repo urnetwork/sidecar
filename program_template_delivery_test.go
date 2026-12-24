@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -26,7 +27,8 @@ type templateTestHost struct {
 	asked    []*templateDeliverArgs
 	readied  []string
 	noReady  bool
-	down     bool
+	// What a read of the repository answers in place of its state, nil for the state.
+	away error
 	// The answer to a push and its draft gets lost, before the draft with undrafted.
 	lost, undrafted bool
 	// Reads of a branch's head fail.
@@ -36,8 +38,8 @@ type templateTestHost struct {
 var _ templatePublishHost = (*templateTestHost)(nil)
 
 func (self *templateTestHost) State(ctx context.Context) (*templateHostState, error) {
-	if self.down {
-		return nil, errors.New("out of reach")
+	if self.away != nil {
+		return nil, self.away
 	}
 	return &templateHostState{Target: "main", TargetHead: self.target, Account: "dana@example.com"}, nil
 }
@@ -478,7 +480,7 @@ func TestTemplateDeliveryStaysSmall(t *testing.T) {
 		t.Fatalf("401 lines: %v", err)
 	}
 	// a host out of reach or no connection leaves the work in EVS
-	world.host.down = true
+	world.host.away = errors.New("out of reach")
 	if result, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, many[0]); err != nil || result.State != ProgramTemplateDeliveryKept || result.Reason != ProgramTemplateDeliveryUncertain || world.repository.kept != 1 {
 		t.Fatalf("a host out of reach: %+v, %v", result, err)
 	}
@@ -537,6 +539,34 @@ func TestTemplateDeliveryFindsWhatItsAnswerDidNotSay(t *testing.T) {
 	world.host.pulls["1"], world.host.branches[pull.Branch], world.host.lost = pull, pull.Head, false
 	if held, err := world.deliver(t, map[string]string{"x.md": "fixed\n"}, templateTestFinding("x.md:1")); err != nil || held.Reason != ProgramTemplateDeliveryTheirs {
 		t.Fatalf("another's commit leaves %+v, %v", held, err)
+	}
+
+	// the host can't be read at all, or no connection reaches it, for as long as that lasts: nothing is built over what it
+	// may hold, and the run that reads it again finds the one pull request
+	world = newTemplateTestDelivery(t)
+	world.host.lost = true
+	if first, err = world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1")); err != nil {
+		t.Fatal(err)
+	}
+	world.host.lost = false
+	for _, away := range []error{errors.New("out of reach"), errTemplateNoHost} {
+		world.host.away = away
+		world.advance(t, map[string]string{"web/page.ts": "newer\n"})
+		if held, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1")); err != nil || !reflect.DeepEqual(held, first) {
+			t.Fatalf("with the host away (%v) the run delivers %+v, %v", away, held, err)
+		}
+	}
+	world.host.away = nil
+	if found, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1")); err != nil || found.Pull != "1" || len(found.Findings) != 2 || len(world.host.pulls) != 1 {
+		t.Fatalf("the run that reads the host again delivers %+v beside %+v, %v", found, world.host.pulls, err)
+	}
+	// a run that never reached the host sent nothing, so the next one goes on with its branch
+	world = newTemplateTestDelivery(t)
+	for i, away := range []error{errors.New("out of reach"), errors.New("out of reach"), errTemplateNoHost} {
+		world.host.away = away
+		if kept, err := world.deliver(t, map[string]string{fmt.Sprintf("api/%d.go", i): "fixed\n"}, templateTestFinding(fmt.Sprintf("api/%d.go:1", i))); err != nil || kept.Request != nil || len(kept.Unpushed) != i+1 {
+			t.Fatalf("run %d without its host keeps %+v, %v", i, kept, err)
+		}
 	}
 
 	// pushed, and no pull request: the next run opens its one under another name
