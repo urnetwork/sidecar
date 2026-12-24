@@ -712,6 +712,100 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 	}
 }
 
+// Only a name a line defines is a flag. A commit that takes a file of flags away takes its comments, its keywords and its
+// code along, and none of those words speaks for code that happens to have it (§41.18).
+func TestProgramTemplateSweepReadsOnlyFlags(t *testing.T) {
+	const source = `package flags
+
+// The old checkout, for a cart of one type.
+const (
+	LegacyCart      = false
+	OldRates   Flag = "old_rates"
+)
+
+type Flags struct {
+	SlowPath bool
+}
+
+/* total was
+set by hand */
+func load(names []string) (total int) {
+	for _, name := range names {
+		switch name {
+		case "a":
+			total = 1
+		default:
+			total += len(names)
+		}
+	}
+	return total
+}
+`
+	for name, row := range map[string]struct{ text, want string }{
+		"internal/flags/flags.go":  {text: source, want: "LegacyCart OldRates SlowPath"},
+		"src/feature_toggles.ts":   {text: "/** The toggles\n * total: all\n */\nexport const toggles = {\n  legacyCart: false, // one\n  'old-rates': { enabled: true },\n};\nexport const load = () => {\n  total = 1;\n};\nif (legacyCart) {\n  other = 2;\n}\n", want: "legacyCart old-rates"},
+		"shop/flags.py":            {text: "\"\"\"The flags.\n\ntotal = all\n\"\"\"\nLEGACY_CART = False\n\nclass Flags(Enum):\n    old_rates = 1\n\n    def load(self):\n        total = 1\n\nelse_ = None\n", want: "LEGACY_CART old_rates else_"},
+		"src/flags.rs":             {text: "// The flags\npub const LEGACY_CART: bool = false;\npub struct Flags {\n    pub old_rates: bool,\n}\nfn load() {\n    let total = 1;\n}\n", want: "LEGACY_CART old_rates"},
+		"config/flags.kt":          {text: "object Flags {\n    const val LEGACY_CART = false\n    fun load() {\n        val total = 1\n    }\n}\n", want: "LEGACY_CART"},
+		"config/flags.json":        {text: "{\"flags\": {\"legacy_cart\": {\"enabled\": false, \"description\": \"The old one\"}, \"old_rates\": true}}\n", want: "legacy_cart old_rates"},
+		"config/flags.yaml":        {text: "# The old: flags\nflags:\n  legacy_cart:\n    enabled: false\n    description: for a cart\n  old-rates: true\n", want: "legacy_cart old-rates"},
+		"config/flags.toml":        {text: "# total = 1\n[features.legacy_cart]\nenabled = false\n[flags]\nold_rates = true\n", want: "legacy_cart old_rates"},
+		"config/flags.properties":  {text: "cart.legacy=false\n", want: "cart.legacy"},
+		"docs/features.md":         {text: "The old checkout: gone\n\nconst total = 1\n"},
+		"docs/flags/unrelated.txt": {text: "total = 1\n"},
+	} {
+		if got := strings.Join(templateFlagNames(name, row.text), " "); got != row.want {
+			t.Errorf("%s defines %q, not %q", name, got, row.want)
+		}
+	}
+	// the sweep asks about the code, and no agent hears of it
+	const cart = "package cart\n\n// The old total, for a cart of one type: const since then.\nfunc unusedTotal() {}\n"
+	base := map[string]string{"go.mod": "module acme.example/api\n", "cart/cart.go": cart}
+	before := maps.Clone(base)
+	before["internal/flags/flags.go"], before["config/flags.json"] = source, "{\"checkout\": true}\n"
+	repository := newTemplateTestRepository()
+	commit := repository.commitOn(t, 10, "remove the flags\n", base, repository.commitOn(t, 0, "start\n", before, ""))
+	sweep := func(text string) (*templateRunResult, *templateTestSteps) {
+		tree := maps.Clone(base)
+		tree["cart/cart.go"] = text
+		run, work := newTemplateTestSteps("dead-code", "Go", tree, "deadcode")
+		withTemplateTestSuite(run)
+		run.commit, run.objects = commit, repository.history().read
+		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
+			if check.Whole {
+				return templateSuiteOutput("TestCart")
+			}
+			if !strings.Contains(tree["cart/cart.go"], "func unusedTotal()") {
+				return "[]"
+			}
+			return `[{"Name":"cart","Path":"acme.example/api/cart","Funcs":[{"Name":"unusedTotal","Position":{"File":"cart/cart.go","Line":4,"Col":6},"Generated":false}]}]`
+		}
+		work.fix = func(request ProgramTemplateFixRequest) map[string]string {
+			fixed := maps.Clone(tree)
+			fixed["cart/cart.go"] = "package cart\n"
+			return fixed
+		}
+		result, err := runTemplateTestSteps(t, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result, work
+	}
+	for _, text := range []string{cart, strings.Replace(cart, "The old total", "The checkout's total", 1)} {
+		if result, work := sweep(text); len(work.requests) != 0 || result.left != 1 || len(result.notes) != 1 || !strings.Contains(result.notes[0].Text, "nothing outside the code says it is gone. Remove it?") {
+			t.Errorf("%q: %d requests and %+v", text, len(work.requests), result)
+		} else if asked, ok := result.notes[0].asked(); !ok || (&ProgramTemplateRunResult{Standing: result.standing}).cleared(asked) {
+			t.Errorf("%q: what stands is %q", text, result.standing)
+		}
+	}
+	// a comment that says which flag it is, by a name of its own or beside the word
+	for _, comment := range []string{"Behind LegacyCart.", "Behind the checkout flag."} {
+		if result, work := sweep(strings.Replace(cart, "The old total, for a cart of one type: const since then.", comment, 1)); len(work.requests) != 1 || result.fixed != 1 {
+			t.Errorf("%q: %d requests and %+v", comment, len(work.requests), result)
+		}
+	}
+}
+
 // A public name goes only where the language's API check read the work, and that check runs against the base commit's own
 // copy of the repository.
 func TestProgramTemplatePublicApi(t *testing.T) {

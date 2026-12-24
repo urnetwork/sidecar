@@ -18499,7 +18499,10 @@ a removed flag   the history of the last 180 days before the base commit, read o
                  `feature_toggles.ts`), and no file of flags of that kind has it any more. It speaks for a name
                  that is the flag's own, that says so at its declaration, or whose use the same commit removed.
                  Configuration and source are kept apart: a switch still declared in code that no
-                 configuration sets is itself the dead code
+                 configuration sets is itself the dead code.
+                 A flag is a name a line of that file defines: a key of the configuration, or a value the source
+                 declares or sets outside of any function; no comment, keyword or document names one. A name that is a
+                 plain word, "checkout", is said at a declaration only beside the word flag, toggle or feature
 a deprecation    the language's own mark at the declaration, with a finder that saw no callers
 the owner's word the answer in the thread the finding was filed in, by a person who may approve the program's
                  work. A comment in the repository is not one
