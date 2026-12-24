@@ -287,17 +287,24 @@ func TestADeviceClaimsItsAddressInItsFirstRolesRange(t *testing.T) {
 // keeps every device that stands in it; a range that would leave one behind is refused.
 func TestAFullRoleRangeWaitsUntilItGrows(t *testing.T) {
 	team := newTestTeamRoleNet(t)
-	cleo := team.person("cleo")
-	team.change(&TeamRoleChange{Name: "contractors", New: true, Range: "100.80.32.0/24", AddPeople: []string{"cleo@acme.example"}})
+	cleo, eli := team.person("cleo"), team.person("eli")
+	team.change(&TeamRoleChange{Name: "contractors", New: true, Range: "100.80.32.0/24", AddPeople: []string{"cleo@acme.example", "eli@acme.example"}})
+	// Eli's device stands in the range, and devices that have gone hold the rest of it
+	stands, err := team.claim(eli.sidecarId, &testBridgeRandom{seed: "eli"})
+	if err != nil || stands>>8 != 0x20 {
+		t.Fatalf("Eli's device claims %d: %v", stands, err)
+	}
 	for last := range uint32(254) {
-		holder := testConfigId("a standing device")
+		holder := testConfigId("a gone device")
 		holder[0], holder[1] = 0xb0, byte(last)
-		team.hold(holder, testBridgeIpv4(100, 80, 32, 0)|(last+1))
+		if last+1 != stands&0xff {
+			team.hold(holder, testBridgeIpv4(100, 80, 32, 0)|(last+1))
+		}
 	}
 	if view := team.role("contractors"); view.HeldCount != 254 || view.HostCount != 254 {
 		t.Fatalf("the range holds %d of %d", view.HeldCount, view.HostCount)
 	}
-	_, err := team.claim(cleo.sidecarId, &testBridgeRandom{seed: "cleo"})
+	_, err = team.claim(cleo.sidecarId, &testBridgeRandom{seed: "cleo"})
 	if !errors.Is(err, ErrTeamRoleRangeFull) || !strings.Contains(err.Error(), "contractors") || !strings.Contains(err.Error(), "100.80.32.0/24") {
 		t.Fatalf("a full range: %v", err)
 	}
