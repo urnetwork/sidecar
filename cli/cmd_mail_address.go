@@ -76,9 +76,15 @@ func addUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := enableUrMail(ctx, cli, network); err != nil {
 		return err
 	}
-	created := &urIdReply{}
 	params := &urIdParams{Network: network, Name: urOptionString(options, "<name>")}
-	if err := cli.callDaemon(ctx, urMethodIdCreate, params, false, created); err != nil {
+	created, err := &urIdReply{}, error(nil)
+	if urOptionBool(options, "--json") {
+		// a program reads the approval's id, and asks nobody
+		err = cli.callDaemon(ctx, urMethodIdCreate, params, false, created)
+	} else {
+		created, err = callUrIdApproved(ctx, cli, urMethodIdCreate, params, false)
+	}
+	if err != nil {
 		return err
 	}
 	reply := &urMailAddressReply{ApprovalId: created.ApprovalId}
@@ -101,24 +107,29 @@ func addUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		return nil
 	}
-	if err := urIdWaiting(cli, created); err != nil {
+	if err := urIdWaiting(ctx, cli, created); err != nil {
 		return err
 	}
 	cli.printf("%s\n", sidecar.HarnessSanitizeLine(reply.Address))
-	for _, line := range urMailReceivingNotes(reply) {
+	where := ""
+	if reply.ReceivingApprovalId != nil {
+		where = urApproveWhere(ctx, cli, *reply.ReceivingApprovalId)
+	}
+	for _, line := range urMailReceivingNotes(reply, where) {
 		fmt.Fprintf(cli.stderr, "%s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	return nil
 }
 
-// What a person who just made an address has to know about mail from outside.
-func urMailReceivingNotes(reply *urMailAddressReply) []string {
+// What a person who just made an address has to know about mail from outside. approveWhere is urApproveWhere's, for the
+// approval that receiving waits for.
+func urMailReceivingNotes(reply *urMailAddressReply, approveWhere string) []string {
 	switch {
 	case reply.Receiving:
 		return []string{urMailAwayWords}
 	case reply.ReceivingApprovalId != nil:
 		return []string{
-			fmt.Sprintf("Mail from outside the network can't arrive yet: receiving it waits for an approval. Run ur approve %s on another approval-capable device.", reply.ReceivingApprovalId),
+			"Mail from outside the network can't arrive yet: receiving it waits for an approval. Run " + approveWhere + ".",
 			urMailAwayWords,
 		}
 	case reply.ReceivingProblem != "":
@@ -180,11 +191,12 @@ func removeUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return nil
 	}
 	localPart, _, _ := strings.Cut(address.Address, "@")
-	reply := &urIdReply{}
-	if err := cli.callDaemon(ctx, urMethodIdRemove, &urIdParams{Network: network, Name: localPart}, true, reply); err != nil {
+	// the person said yes above
+	reply, err := callUrIdApproved(ctx, cli, urMethodIdRemove, &urIdParams{Network: network, Name: localPart}, true)
+	if err != nil {
 		return err
 	}
-	if err := urIdWaiting(cli, reply); err != nil {
+	if err := urIdWaiting(ctx, cli, reply); err != nil {
 		return err
 	}
 	cli.printf("%s is removed\n", sidecar.HarnessSanitizeLine(address.Address))

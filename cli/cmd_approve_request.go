@@ -279,6 +279,18 @@ func urPrintRequests(cli *urCli, items []*urRequestItem) {
 // ur approve <id> on a request: its render on /dev/tty, then the person's yes, then the decision, signed by the
 // daemon. Without a terminal it refuses, never reading stdin.
 func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
+	err := decideUrRequest(ctx, cli, approvalId, options)
+	if errors.Is(err, errUrRequestLeft) {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	return err
+}
+
+// The person answered no, and the request waits on.
+var errUrRequestLeft = errors.New("nothing was approved")
+
+func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
 	items, err := urPendingRequests(ctx, cli)
 	if err != nil {
 		return err
@@ -373,8 +385,7 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		return err
 	}
 	if !confirmed {
-		cli.printf("nothing changed\n")
-		return nil
+		return errUrRequestLeft
 	}
 	params := &urRequestDecideParams{ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
@@ -393,9 +404,28 @@ func urApproveWithUnlock(ctx context.Context, cli *urCli, item *urRequestItem, e
 		return err
 	}
 	if !reply.Approved {
-		return &urExitError{code: urExitFailed, err: errors.New("nothing was approved: " + urApproveRefusalWords(reply))}
+		return &urExitError{code: urExitFailed, err: &urUnlockRefusedError{reason: reply.Refused, words: urApproveRefusalWords(reply)}}
 	}
 	return nil
+}
+
+// approvals.unlock approved nothing, and why.
+type urUnlockRefusedError struct {
+	reason sidecar.PersonUnlockReason
+	// the reason for the person
+	words string
+}
+
+// What the person reads.
+func (self *urUnlockRefusedError) Error() string {
+	return "nothing was approved: " + self.words
+}
+
+// Whether err is the person's own no, to the unlock or to the question before a presence key. Every other failure is
+// this computer's, and the request can still be approved elsewhere.
+func urPersonSaidNo(err error) bool {
+	var refused *urUnlockRefusedError
+	return errors.Is(err, errUrRequestLeft) || errors.As(err, &refused) && refused.reason == sidecar.PersonUnlockDeclined
 }
 
 // Why approvals.unlock approved nothing, for the person, where the words for a login (urUnlockReasonWords) do not fit.
