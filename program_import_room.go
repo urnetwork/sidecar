@@ -278,9 +278,9 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func(ctx context.
 			self.args.Refused(call.Op, err)
 		}
 		if self.args.Log != nil && ctx.Err() == nil {
-			self.args.Log.Infof("[import] %s refused: %s", call.Op, programImportRoomCode(err))
+			self.args.Log.Infof("[import] %s refused: %s", call.Op, programImportRoomCode(err, true))
 		}
-		failure := &programImportRoomFailure{Code: programImportRoomCode(err)}
+		failure := &programImportRoomFailure{Code: programImportRoomCode(err, false)}
 		if refusal := (*programImportRoomRefusal)(nil); errors.As(err, &refusal) {
 			failure.Usage = refusal.usage
 		}

@@ -940,6 +940,17 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if refusal = errors.Join(ErrProgramImportBudget, paid); !errors.Is(check(world.ctx), ErrProgramImportBudget) {
 		t.Fatal("a turn started past the month")
 	}
+	// the enclave says why its owner refused a turn. One of an older release asks for no reason and is told of the budget
+	// in the words it has, as it was before
+	for _, reason := range []error{ErrProgramImportBudget, ErrProgramImportBudgetHeld, ErrProgramImportBudgetOther} {
+		refusal = errors.Join(reason, paid)
+		if err := check(world.ctx); err == nil || err.Error() != reason.Error() {
+			t.Errorf("a turn refused because %q was said to be refused because %v", reason, err)
+		}
+		if err := bound.host.(*programImportRoomHost).ask(world.ctx, programImportAskCheck, struct{}{}, nil); err != ErrProgramImportBudget {
+			t.Errorf("an older enclave whose turn was refused because %q was told %v", reason, err)
+		}
+	}
 	world.rooms.stateLock.Lock()
 	link := world.rooms.links[world.target.EnclaveId]
 	world.rooms.stateLock.Unlock()
