@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -291,13 +292,14 @@ func (self *runMeter) admit(body []byte, request *meteredRequest) bool {
 }
 
 // Notes which skills the first request lists, and which of them with their description. A harness that has more skills
-// than room for them lists some by name alone, and no wording can help those.
+// than room for them lists some by name alone, and no wording can help those. Claude Code writes the angle brackets of a
+// description as &lt; and &gt;, so both sides are compared without such marks.
 func (self *runMeter) readListing(body []byte) {
-	text := requestText(body)
+	text := html.UnescapeString(strings.Join(strings.Fields(requestText(body)), " "))
 	for name, skill := range self.texts {
 		self.listed[name] = strings.Contains(text, name)
-		description := skillDescription(skill)
-		self.described[name] = description != "" && strings.Contains(strings.Join(strings.Fields(text), " "), description)
+		description := html.UnescapeString(skillDescription(skill))
+		self.described[name] = description != "" && strings.Contains(text, description)
 	}
 }
 

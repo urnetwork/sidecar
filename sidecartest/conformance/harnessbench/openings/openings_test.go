@@ -707,6 +707,25 @@ func TestMeterEndsRuns(t *testing.T) {
 	}
 }
 
+// A description is found in the prompt as a harness writes it, with or without marks for its angle brackets, and one that
+// was left out or cut isn't.
+func TestMeterReadsTheListing(t *testing.T) {
+	texts := map[string]string{}
+	for _, name := range []string{"sidecar-git", "sidecar-publish", "sidecar-mail", "sidecar-search"} {
+		texts[name] = "---\nname: " + name + "\ndescription: Read when a host such as app.<net>.example & " + name + " are wanted.\n---\n\nOne line.\n"
+	}
+	meter, send := newTestMeter(t, func(*scriptedRequest) *scriptedTurn { return &scriptedTurn{Text: "Done."} }, nil, texts, usdOf(10))
+	listing := "- sidecar-git: Read when a host such as app.<net>.example & sidecar-git are wanted.\n" +
+		"- sidecar-publish: Read when a host such as app.&lt;net&gt;.example &amp; sidecar-publish are wanted.\n" +
+		"- sidecar-mail\n- sidecar-search: Read when a host such as app.<net>...\n"
+	if code := send(fmt.Sprintf(testMeterRequest, listing)); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if want := map[string]bool{"sidecar-git": true, "sidecar-publish": true, "sidecar-mail": false, "sidecar-search": false}; !maps.Equal(meter.described, want) {
+		t.Errorf("described are %v", meter.described)
+	}
+}
+
 // The ledger holds back what a call may cost until it is settled, never passes its limit, and counts a call in flight
 // at a crash.
 func TestLedgerKeepsTheLimit(t *testing.T) {
