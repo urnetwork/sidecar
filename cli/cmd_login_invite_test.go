@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -106,11 +107,14 @@ func (self *testUrMembers) call(t *testing.T, method string, params any) bool {
 type testUrInvitedTarget struct {
 	testUrDaemonTarget
 	networkId sidecar.Id
+	// what each enrollment vouched for
+	anchors []*sidecar.SidecarEnrollAnchor
 }
 
 func (self *testUrInvitedTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	reply, err := self.testUrDaemonTarget.enroll(ctx, credential, network)
 	if err == nil {
+		self.anchors = append(self.anchors, credential.Anchor)
 		reply.NetworkId, reply.Network = &self.networkId, "team"
 	}
 	return reply, err
@@ -152,6 +156,10 @@ func TestLoginWithAnInviteJoinsTheTeamAndAsksToBeLetIn(t *testing.T) {
 	}
 	if fake.commandCount != 2 || len(target.authKeys) != 1 || target.authKeys[0] != fake.authKey {
 		t.Fatalf("%d commands, %d keys", fake.commandCount, len(target.authKeys))
+	}
+	// the device is held to the link's log before it reads the network's
+	if want := invite.Fragment().EnrollAnchor(); !reflect.DeepEqual(target.anchors, []*sidecar.SidecarEnrollAnchor{want}) {
+		t.Errorf("enrolled under the anchors %+v, not the link's %+v", target.anchors, want)
 	}
 	asked := &sidecar.DaemonMembersJoinAskParams{}
 	if !members.call(t, sidecar.DaemonMethodMembersJoinAsk, asked) || asked.Link != link || asked.MemberId != memberId || asked.Network != networkId.String() {
