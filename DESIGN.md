@@ -13762,7 +13762,8 @@ judged    (owner decisions 706, 707) each statement's authority is judged at its
           taken as a statement pinned before the window is, its pin, which lies in another store's log, never
           judged, its signature checked where this store's rows admit its signer and otherwise vouched for by
           the EvsMoved's signer, a repo admin judged at the EvsMoved's own pin (owner decision 816), or at the
-          reader's newest state once the reader no longer retains that pin
+          reader's newest state once the reader no longer retains that pin, where its device has to stand as one: a
+          revoked device's word ends there, so another repo admin signs it again (11.13.1's vouch row)
 collected from T, the end of the UTC minute in the replacing record's EvsPlace plus 60 s, every read of a replaced
           versionless version answers `collected` by evs's checked clock, whether or not its bytes remain (staged in
           a batch, purge: observe, or kept by a hold), evs serving it before T and never using time_ms, which may
@@ -14551,7 +14552,7 @@ place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): 
           frees are done, and keeps the generation floor it moved with
 take      POST /evs/v1/repos/<id>/migrate (admin, destination) EvsMigrateRequest: one push, part, seal, slot or
           EvsMoved a call, as /reseed takes EvsReseedRequest (11.13's re-seed row), only while repo/ is arriving
-          under that migration; 11.13.1's copy row gives the order and the mode; its body is EvsReseedRequest's
+          under that migration, but for one EvsMoved that another repo admin signs again (11.13.1's vouch row); 11.13.1's copy row gives the order and the mode; its body is EvsReseedRequest's
           seven fields, moved (8) and drops (9, /reseed's 8), a Signed EvsReseed riding alone in statement as
           /reseed takes one, and the migration riding ?migration= as the place row's does (QD-1714)
 list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of up to 1,000 of the repo's objects
@@ -15674,6 +15675,41 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           It accepts the named form slots create-once and verifies the exact inventory at activation.
           Activation seals one registration revision, then fences and rechecks the registered histories before
           publishing their original witnesses and opening the repo.
+vouch     a device that starts at a newer base than an EvsMoved's pin takes it only while its signer stands as a repo
+          admin (11.9's judged row), so what a person moved in with a phone would be lost to them with the phone.
+          Before its signer stops being one, another repo admin's device signs the same boundary again: the same ref,
+          version, C_v, migration and source Genesis, at a pin it retains now. The reader's rule stays as it is, and
+          whoever could not sign a move into the repo now signs none again
+          what      POST .../migrate takes it on an active repo, with no ?migration=, from the repo admin who signed
+                    it, one in evs's newest state too, where it moves no boundary (409 BASE_STALE); If-Match leaves one
+                    of two signed at once, one at an older pin changes nothing while the held one's signer stands, and a
+                    signer's own again is refused. The object's metadata keeps the first one's SHA-256, by which the
+                    activation's receipt goes on answering
+          proof     a device signs only over a history it can itself take: its reader's rule takes the EvsMoved now or
+                    has taken it since it started; or its pin lies before what the device retains, and its signer was a
+                    repo admin in the oldest state it does retain; or the device's own pin of the ref, raised over what
+                    it verified, lies on the chain that goes on from C_v, which it walks in the log. The last needs no
+                    earlier word of this build, so it repairs repos moved before it and devices long asleep
+          who       a repo admin's device that stands; where none does, a device that §8.8 lets add itself, a
+                    consented device of an owner-bound repo's owner or else a config writer that reads the repo, files
+                    its own RepoAdmin{add} first, with nobody asked
+          removal   the device that signs a MemberRevoke first signs for what that member's devices moved in, within
+                    MovedAgainWait, 10 s. The removal is held, nothing signed, where it can't, or where nobody who
+                    stays can: the review in ur and the apps names each such repo and what is lost, as it does a shared
+                    inbox's keys (§10.6), and the person may go on all the same. A device's sign-out names them too
+          lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
+                    signed at once, and the device that signed it signs for them as soon as it has read it, before the
+                    base its bridge block takes
+          keep      every device looks at each move of the log for repos an admin of which stands no more, by any road,
+                    a RepoAdmin{remove} among them, and signs where it may: the devices that may in id order,
+                    MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled to 10 min, until it
+                    stands. A signer who goes in turn is signed for the same way
+          base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
+                    holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
+                    change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again
+                    at each tip it plans at, so a removal that lands while it plans is seen. For a repo it does not
+                    read it holds its loop's alone. Nothing is held where nobody may sign or the store is an older one.
+                    A base that passed all the same costs nothing while a device with the proof above remains
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no
@@ -17492,7 +17528,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-81 (proposed).** A holder lost with its disk is a site loss for its store: a new holder, or for a phone's island the restored phone, takes the newest whole copy, an export or the phone's OS backup, then devices' retained log entries and their mirrors and caches through re-seed mode, and what none holds is lost, as the storage screen says (11.13.1). *Why:* answer 9 chose an export and plain words over URnetwork's own backups, and answer 16 lets a phone's island ride its OS backup, keys excluded; the re-seed path already restores a site from devices.
 
-**D-EVS-82 (proposed).** A merged repo's history keeps its statements, chains and signatures; the driver's EvsMoved per ref marks the boundary, at or below which readers check the chain and the rules no right excuses but judge no pin, a signer this store does not admit vouched for by the EvsMoved's repo admin, and above which every push is judged in the destination's log (11.6, 11.9, 11.13.1). *Why:* islands keep logs of their own (answer 1), so a merged history's pins name another log; re-signing would lose its signers, and carrying the source's log would keep a second log for the repo's life.
+**D-EVS-82 (proposed).** A merged repo's history keeps its statements, chains and signatures; the driver's EvsMoved per ref marks the boundary, at or below which readers check the chain and the rules no right excuses but judge no pin, a signer this store does not admit vouched for by the EvsMoved's repo admin, and above which every push is judged in the destination's log (11.6, 11.9, 11.13.1). Before its signer stops being a repo admin another one's device signs the same boundary again at a pin of its own (11.13.1's vouch row). *Why:* islands keep logs of their own (answer 1), so a merged history's pins name another log; re-signing would lose its signers, and carrying the source's log would keep a second log for the repo's life; and a history must outlive the device that moved it, without a reader taking the word of one that is gone.
 
 ### 11.18 Open questions
 
@@ -17690,6 +17726,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 | A provider or the person's cloud rolls back a store's volume or disk, or loses it after a stop | Low | High | Devices' verified heads and pins refuse a lower head with an alarm, HeadCheck comparing them; write queues deliver again; a provider enclave's grace, countdown and the wizard's move; a cloud VM's stop an outage the storage screen explains; no provider enclave holds a store until its volume qualifies (11.13.1's enclave and cloud rows; [owner decision 817](#od-817)) |
 | A holder serves different logs or heads to different devices | Low | High | Devices compare pins as witnesses (§6.4's HeadCheck), a fork shown once two compare; readers' pins refuse any rollback |
 | A merged repo's EvsMoved lets a repo admin vouch for history no destination rule judged | Low | Medium | Only a repo admin in the destination signs it; every later push is judged; `ur evs log` marks the boundary; that admin could write the same content anew anyway |
+| The device that moved a repo in is lost, and nobody else can vouch for what it moved | Medium | High for that repo | Another repo admin's device signs each EvsMoved again before the removal, or at once after it, and bases wait for it (11.13.1's vouch row); a removal nobody can sign after says what is lost first |
 | An export kept on a disk outlives an erasure made after it | Medium | Medium | An import re-applies every ERASE a device holds; the storage screen says an export is a copy outside erasure's reach |
 | A holder's clock jumps, so GC or the purge deletes early | Low | High | Both delete nothing while the OS reports the clock unsynchronized (§19.6's clock row); evacuation's horizons and receipts read one clock |
 | A migration frees a source that its destination does not fully hold | Low | Critical | A repo goes `moved` and is freed only once every object verifies by SHA-256 against the source's list; skipped repos are never freed; D-TEST-19's suites and their barriers |

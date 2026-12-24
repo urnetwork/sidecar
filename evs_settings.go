@@ -350,6 +350,18 @@ type EvsSettings struct {
 	TeamRepoRetryWait    time.Duration
 	TeamRepoMaxRetryWait time.Duration
 	TeamRepoTierWait     time.Duration
+	// Signing a merged repo's EvsMoved again after the device that signed it (sidecar_moved_again.go). A removal, its
+	// review and a base each give it MovedAgainWait, 10 s. Of several devices that may, each after the first waits its
+	// place times MovedAgainTurnWait, 1 min. One that fails goes again after MovedAgainRetryWait, 10 s, doubled to at
+	// most MovedAgainMaxRetryWait, 10 min, until it stands. A config writer holds a base over one that is owed
+	// still, from when it saw the end: its own loop's for MovedAgainHold, 1 h, and one a person's change or a removal
+	// waits for for MovedAgainSaveHold, 1 min, so a store that takes none ends no network's log.
+	MovedAgainWait         time.Duration
+	MovedAgainTurnWait     time.Duration
+	MovedAgainRetryWait    time.Duration
+	MovedAgainMaxRetryWait time.Duration
+	MovedAgainHold         time.Duration
+	MovedAgainSaveHold     time.Duration
 	// How many times CreateRepo files and places again under another id after evs answers 409 REPO_PLACED, another
 	// creator having placed its id first (§11.8's place row; QD-927): 2. Each files a RepoCreate of its own.
 	RepoPlacedRetryCount int
@@ -675,6 +687,12 @@ func DefaultEvsSettings() *EvsSettings {
 		TeamRepoRetryWait:              10 * time.Second,
 		TeamRepoMaxRetryWait:           10 * time.Minute,
 		TeamRepoTierWait:               time.Minute,
+		MovedAgainWait:                 10 * time.Second,
+		MovedAgainTurnWait:             time.Minute,
+		MovedAgainRetryWait:            10 * time.Second,
+		MovedAgainMaxRetryWait:         10 * time.Minute,
+		MovedAgainHold:                 time.Hour,
+		MovedAgainSaveHold:             time.Minute,
 		RepoPlacedRetryCount:           2,
 		ReseedDeleteWait:               time.Second,
 		ReseedDeleteWaitCount:          30,
