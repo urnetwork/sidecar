@@ -33,8 +33,11 @@
 // Who: refused on a tagged sidecar, another member's device, a device not consented, every enclave and a page
 // (provider_key_seal.go), and for a change on a read_only one. No secret reaches an error, a log line or an event.
 // Barriers: provider_key.write.before and .after around each conditional write, keyed by the repo's id. Safe for
-// concurrent use: writeLock makes one change at a time on this device, held across its I/O; openedLock guards the
-// opened keys, never across I/O. Order: writeLock, then openedLock.
+// concurrent use: writeLock makes one of the person's changes at a time on this device (Save, SetChoices, ConfirmChoices,
+// AcceptFormer, Remove) and is held across its I/O. What a call found out (changeRecord: Refused, Checked, KeepExit) and
+// the keeper's seals don't take it, as another device's can't: each write is held to the version it read, and one that
+// lost reads again and decides again, so a call never waits for a person's change. openedLock guards the opened keys,
+// never across I/O. Order: writeLock, then openedLock.
 
 package sidecar
 
@@ -886,8 +889,8 @@ func (self *ProviderKeyStore) KeepExit(ctx context.Context, repoId Id, generatio
 }
 
 // Writes provider-key.json as change leaves it, where the key is still of generation; a write that lost reads again and
-// decides again. No file the person's own acts are read from is touched, so nothing here can raise a limit or move an
-// address.
+// decides again. It takes no lock: the version read is what holds it beside this device's own changes too (the file
+// header). No file the person's own acts are read from is touched, so nothing here can raise a limit or move an address.
 func (self *ProviderKeyStore) changeRecord(ctx context.Context, repoId Id, generation uint64, change func(record *ProviderKeyRecord, nowMs int64) bool) error {
 	memberId, err := self.member(true)
 	if err != nil {

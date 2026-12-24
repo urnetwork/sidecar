@@ -439,6 +439,43 @@ func TestProviderKeyReplacedAgainstAnotherWrite(t *testing.T) {
 	}
 }
 
+// What a call found out needs no lock beside the person's change on the same device, which here comes between its read and
+// its push: about the key it used it changes nothing any more, and about the one that stands it is kept, with the change.
+func TestProviderKeyFoundOutBesideAChange(t *testing.T) {
+	world, _, desktop, _ := newTestProviderKeyWorld(t, nil)
+	ctx := t.Context()
+	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
+	between := func(change func()) {
+		raced := false
+		world.beforeWrite = func(repoId Id, writer Id) {
+			if raced {
+				return
+			}
+			raced = true
+			change()
+		}
+		if err := desktop.keys.Refused(ctx, entry.RepoId, entry.Generation); err != nil || !raced {
+			t.Fatalf("raced %v: %v", raced, err)
+		}
+		world.beforeWrite = nil
+	}
+	between(func() { desktop.save(t, testProviderKeySave(testProviderKeyCanaryNext)) })
+	replaced, err := desktop.keys.Get(ctx, "anthropickey")
+	if err != nil || replaced.Generation != entry.Generation+1 || replaced.State != ProviderKeyStateActive {
+		t.Fatalf("a refusal of the old key: %+v %v", replaced, err)
+	}
+	entry = replaced
+	between(func() {
+		if err := desktop.keys.Checked(ctx, entry.RepoId, entry.Generation, ProviderKeyCheckOpen); err != nil {
+			t.Fatal(err)
+		}
+	})
+	both, err := desktop.keys.Get(ctx, "anthropickey")
+	if err != nil || both.State != ProviderKeyStateRefused || both.Check != ProviderKeyCheckOpen {
+		t.Errorf("two things found out at once: %+v %v", both, err)
+	}
+}
+
 // What is no save is refused before anything is written, and no refusal repeats a byte of the key.
 func TestProviderKeySaveRefusals(t *testing.T) {
 	world, member, desktop, _ := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{suffixes: []string{"acme.example.net"}})
