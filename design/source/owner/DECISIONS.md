@@ -7589,6 +7589,12 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1175. **Can a person take back a start over after lost keys?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes, until the network's log shows the new device admitted. Up to then the old sealed keys stay on the device, and the recovery code or the old pass brings the old device back.
-    - Never over a device that is already admitted. Deleting the account still erases the old keys.
+    - Once the new device is admitted, the old one can't be brought back. Deleting the account still erases the old keys.
     - It holds in every app and for `ur`'s start over in the terminal.
     - Not in the code yet (2026-12-24). Until it is, a start over is final at once, and `ur` is to say so: “This can't be undone.”
+
+1176. **May a person make a new git repository in URnetwork from the apps and from `ur`?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes: from the Storage page of every app, with “New repository”, and from `ur`. Until now nothing could make one.
+    - It is the person's own act, as owner decision 1171 says of other calls. A program below an agent's is refused, and so is an agent, in the first version.
+    - Not in the code yet (2026-12-24).
