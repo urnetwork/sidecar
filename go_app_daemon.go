@@ -42,6 +42,9 @@ const (
 	DaemonMethodGoAppsBuild       = "goapps.build"
 	DaemonMethodGoAppsBuildShow   = "goapps.build.show"
 	DaemonMethodGoAppsBuildCancel = "goapps.build.cancel"
+	DaemonMethodGoAppsPrepare     = "goapps.prepare"
+	DaemonMethodGoAppsKept        = "goapps.kept"
+	DaemonMethodGoAppsKeptRemove  = "goapps.kept.remove"
 	DaemonMethodGoAppsReview      = "goapps.review"
 	DaemonMethodGoAppsRun         = "goapps.run"
 	DaemonMethodGoAppsAnswer      = "goapps.answer"
@@ -172,14 +175,16 @@ type DaemonGoAppsRunOnParams struct {
 type DaemonGoAppsReply struct {
 	Refusal *GoAppRefusal `json:"refusal,omitempty"`
 
-	Apps   []*GoApp        `json:"apps,omitempty"`
-	Page   *GoAppPage      `json:"page,omitempty"`
-	Lines  []*GoAppLogLine `json:"lines,omitempty"`
-	More   bool            `json:"more,omitempty"`
-	Key    string          `json:"key,omitempty"`
-	Build  *GoAppBuild     `json:"build,omitempty"`
-	Review *GoAppReview    `json:"review,omitempty"`
-	Places *GoAppPlaces    `json:"places,omitempty"`
+	Apps  []*GoApp        `json:"apps,omitempty"`
+	Page  *GoAppPage      `json:"page,omitempty"`
+	Lines []*GoAppLogLine `json:"lines,omitempty"`
+	More  bool            `json:"more,omitempty"`
+	Key   string          `json:"key,omitempty"`
+	Build *GoAppBuild     `json:"build,omitempty"`
+	// goapps.kept's, the same for every network of this daemon
+	KeptByteCount int64        `json:"kept_byte_count,omitempty"`
+	Review        *GoAppReview `json:"review,omitempty"`
+	Places        *GoAppPlaces `json:"places,omitempty"`
 	// a watch's
 	Cursor  string            `json:"cursor,omitempty"`
 	All     bool              `json:"all,omitempty"`
@@ -284,6 +289,16 @@ func DaemonGoAppsMethods(backends *DaemonGoAppsBackends) []*DaemonMethod {
 				return &DaemonGoAppsReply{}, apps.CancelBuild(ctx, params.Key)
 			}
 			return &DaemonGoAppsReply{}, apps.CancelBuildForAgent(ctx, params.Key, agent)
+		}),
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsPrepare, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+			return &DaemonGoAppsReply{}, apps.PrepareBuild(ctx, params.Key)
+		}),
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsKept, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+			byteCount, err := apps.CompilerKeptByteCount(ctx)
+			return &DaemonGoAppsReply{KeptByteCount: byteCount}, err
+		}),
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsKeptRemove, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+			return &DaemonGoAppsReply{}, apps.RemoveCompilerKept(ctx)
 		}),
 		daemonGoAppsMethod(backends, DaemonMethodGoAppsReview, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
 			review, err := apps.Review(ctx, params.Key)
