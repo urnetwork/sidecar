@@ -662,6 +662,43 @@ func TestTeamRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
 	}
 }
 
+// A device's own filing of itself as an admin of its member's mailbox signs with nobody asked (§15.7), and nothing else: not
+// another device, no removal and no other statement. An act a tool, a hook or an unconfirmed control call begins signs none.
+func TestMailboxAdminFromTheDevicesOwnFiling(t *testing.T) {
+	sidecar, _, _ := newActTestSidecar(t)
+	self := sidecar.Identity().SidecarId
+	add, remove := protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		for _, own := range []bool{true, false} {
+			for _, admin := range []*protocol.RepoAdmin{
+				{SidecarId: self.Bytes(), Change: add},
+				{SidecarId: self.Bytes(), Change: remove},
+				{SidecarId: NewId().Bytes(), Change: add},
+			} {
+				act, err := sidecar.newAct(origin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				act.mailboxAdmin = own
+				admin.RepoId = NewId().Bytes()
+				err = act.Add(bridge.SignedType_SIGNED_REPO_ADMIN, admin)
+				signs := own && admin.GetChange() == add && bytes.Equal(admin.GetSidecarId(), self.Bytes())
+				if signs && err != nil || !signs && !errors.Is(err, ErrSidecarActMode) {
+					t.Errorf("origin %d, own %t, %v: %v", origin, own, admin, err)
+				}
+			}
+			act, err := sidecar.newAct(origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			act.mailboxAdmin = own
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, own %t deletes: %v", origin, own, err)
+			}
+		}
+	}
+}
+
 // The RepoCreate of the member's agents repo and of an agent's own sign from any mode, as registering an agent makes them
 // (DESIGN-COMPUTE §20.4, §20.5). A repo of another kind, an inbox and any other statement on a repo do not, whatever
 // type the caller says it is.
