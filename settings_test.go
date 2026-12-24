@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -238,6 +239,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ReadBodyWholeByteCount:     2 * 1024 * 1024,
 				ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
 				ReadAgentFieldByteCount:    64 * 1024,
+				SignatureCheckCount:        max(1, runtime.NumCPU()/2),
 				TimeSkewTimeout:            10 * time.Minute,
 				ChainGapTimeout:            1 * time.Hour,
 				CardInterval:               5 * time.Minute,

@@ -2335,8 +2335,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-181 | `ur git` keeps a repo's history once on a device, for every worktree | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12) |
 | CO-182 | The bundled tools do shared work once, and wait at a limit | [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12) |
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
-| CO-184 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
-| CO-185 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
+| CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -2443,7 +2443,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
-| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-137) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-150) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
 | UI-117 | On a computer ur.io/app suggests the desktop app first and can still be used; "Remember my choice" ends the question | [SITE-1](#site-1) |
 | UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
 | UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
@@ -2461,7 +2461,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | L3 | Work while the store indexer is away | [HOME-3](#home-3), [DAY-4](#day-4) |
 | L4 | Cap a store or a cache | [HOME-5](#home-5) |
 | L5 | Move a store through the wizard | [HOME-4](#home-4) |
-| L6 | Upgrade to Pro or Team | [HOME-7](#home-7) |
+| L6 | Upgrade to a compute plan or Team | [HOME-7](#home-7) |
 | L7 | Downgrade to Community, chosen or by a lapse | [HOME-8](#home-8), [LIFE-5](#life-5) |
 | L8 | Receive mail and deposits with no hosted store | [HOME-9](#home-9) |
 | L9 | Export and restore | [HOME-6](#home-6), [DAY-3](#day-3) |
@@ -13257,6 +13257,10 @@ resolver.
    swap, and the old one is retired.
 4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
    absence as by design.
+5. An agent on her laptop asks to turn mail off for the network and is refused, with or without a standing permission
+   (D-UI-140; not built yet). A message sent while mail is off is refused at once. Dana turns mail on again: the same
+   addresses receive, her saved logins and stored mail are there, and no message accepted before or during the change
+   is lost.
 
 **Holds**
 
@@ -22554,6 +22558,7 @@ model that caches by itself.
 1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
 2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
 3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
+4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; not joined yet). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
 
 <a id="notice-8"></a>
 
@@ -22649,7 +22654,7 @@ model that caches by itself.
 
 *P0 · third pass, on M13a · package tests · from CO-181, R-JJ-1, D-JJ-1*
 
-**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode, the only size run so far.
+**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode. The full size has passed on Linux, without the race detector.
 
 *In* git_store_world_test.go: `TestStoreHoldsManyWorktreesOnce`.
 
@@ -22739,9 +22744,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
 
-**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused.
+**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused. A pack built by four workers passes the same checks, and the search for deltas stays within its budget of memory. The packs a large clone leaves are one after the next upkeep, and a hundred small fetches are not written again and again. A fetch that meets a full disk or is cancelled leaves nothing half written. A killed one's files go at the next command that writes, the next upkeep or the client's start.
 
-*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`.
+*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`; git_store_spool_test.go: `TestStorePacksInParts`, `TestStorePackingHoldsItsBudget`, `TestStoreJoinsAFetchOfManyPacks`, `TestStoreSmallFetchesAreNotWrittenAgainAndAgain`, `TestStoreSpoolGoesWithItsCommand`, `TestStoreSpoolOfAKilledProcess`; git_store_world_test.go: `TestMountJoinsLargePacks`.
 
 <a id="jj-11"></a>
 
@@ -22821,9 +22826,9 @@ model that caches by itself.
 
 *P1 · third pass, on M11 · package tests · from CO-182, R-MANY-2*
 
-**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once.
+**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once. No caller is worse off for sharing: beside a request that gets no answer it asks for itself after 2 s, a caller that gives up ends no other's read, and a write's plan keeps its own tries.
 
-*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`.
+*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`, `TestEvsNoReadIsHeldToAnothersSilentRequest`, `TestEvsACallerThatGivesUpEndsNoOthersRead`, `TestEvsAWritesPlanOutlastsTheReadItJoined`; cli/daemon_evs_reads_beside_test.go: `TestDaemonReadIsServedBesideOneThatGetsNoAnswer`, `TestDaemonWriteRidesOutAnOutageBesideAnotherRead`.
 
 <a id="many-7"></a>
 
@@ -22861,9 +22866,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-182, R-MANY-5, D-MANY-5*
 
-**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's.
+**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's. The commit-graph stock git reads is the one it would write, and walks and merge bases agree with stock git's when it lacks recent commits, is whole or is absent.
 
-*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`.
+*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`; git_commit_graph_test.go: `TestCommitGraphMatchesStockGit`, `TestCommitGraphBehindWalksAlike`.
 
 <a id="many-11"></a>
 
@@ -22901,7 +22906,7 @@ model that caches by itself.
 
 ##### LONG-1. A slow view loses no text
 
-*P0 · third pass, on M11 · package tests · from CO-184; §7.6*
+*P0 · third pass, on M11 · package tests · from CO-187; §7.6*
 
 **It holds when** — A view that stands still while an answer is written finds the whole text, in order, as a few events. Past its bound it is told it fell behind, and goes on from where it stopped.
 
@@ -22911,7 +22916,7 @@ model that caches by itself.
 
 ##### LONG-2. Text costs its own size
 
-*P1 · third pass, on M11 · package tests · from CO-184; §7.6*
+*P1 · third pass, on M11 · package tests · from CO-187; §7.6*
 
 **It holds when** — Adding a piece of text to an answer costs that piece, whatever stands before it, and a page of a session costs the page, whatever the run's length.
 
@@ -22921,7 +22926,7 @@ model that caches by itself.
 
 ##### LONG-3. Older text comes a page at a time
 
-*P0 · third pass, on M11 · package tests · from CO-184; §24.5, §24.6*
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §24.6*
 
 **It holds when** — A device pages back through its own run with no request, fetches another device's run a page alone, and checks each node as a whole read does. A large part is read by range. Only the person's own app may ask.
 
@@ -22931,7 +22936,7 @@ model that caches by itself.
 
 ##### LONG-4. Erased text leaves every copy
 
-*P0 · third pass, on M11 · package tests · from CO-184; §24.5, §37.9*
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §37.9*
 
 **It holds when** — An erased entry keeps its place in the page with no text, and the device's own copy of it goes. The copy stays within its bound, the runs used longest ago going first.
 

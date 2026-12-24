@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // Who may approve a new device, on real Sidecars whose authority is a log every reader verifies (owner decisions 110,
 // 112, 126; §5.6's signers row; DESIGN-UI TM3): an Owner's, Admin's or IT admin's device for any member outside the
 // AdminSet with one signature, never making the device its member's reader; an AdminSet member's by a proposal another

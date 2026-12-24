@@ -44,6 +44,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The directory the store keeps under .git.
@@ -52,6 +53,47 @@ const gitObjectsDirectory = ".git/objects"
 // A loose object that does not read: not deflated, a header that is not git's, a size it does not hold, trailing
 // bytes, or bytes that do not hash to its name.
 var ErrGitObjectCorrupt = errors.New("git: a loose object that does not read as its oid")
+
+// Deflates one object as a loose one is, its bytes gathered before they go to a file: the compressor hands them on 240
+// at a time, and takes over a megabyte that the next object uses again.
+type gitDeflater struct {
+	compressor *zlib.Writer
+	buffered   *bufio.Writer
+}
+
+// The deflaters no object is using.
+var gitDeflaters = sync.Pool{New: func() any {
+	// the level is one zlib has
+	compressor, _ := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
+	return &gitDeflater{compressor: compressor, buffered: bufio.NewWriterSize(io.Discard, 64*1024)}
+}}
+
+// A deflater into out, which holds all of it once Close answers. One not closed is not used again.
+func gitDeflateTo(out io.Writer) *gitDeflater {
+	self := gitDeflaters.Get().(*gitDeflater)
+	self.buffered.Reset(out)
+	self.compressor.Reset(self.buffered)
+	return self
+}
+
+// See io.Writer.
+func (self *gitDeflater) Write(p []byte) (int, error) {
+	return self.compressor.Write(p)
+}
+
+// Writes the rest out and gives the deflater back.
+func (self *gitDeflater) Close() error {
+	if err := self.compressor.Close(); err != nil {
+		return err
+	}
+	if err := self.buffered.Flush(); err != nil {
+		return err
+	}
+	// it keeps no file a caller closed
+	self.buffered.Reset(io.Discard)
+	gitDeflaters.Put(self)
+	return nil
+}
 
 // What a store asks about blobs it does not hold yet: GIT-M13-02's promisor, nil for a store that holds every object.
 type gitPromisor interface {
@@ -208,11 +250,7 @@ func (self *GitObjectStore) WriteGitObjectFrom(kind string, content io.Reader, s
 			self.fileSystem.Remove(temp)
 		}
 	}()
-	compressor, err := zlib.NewWriterLevel(file, zlib.BestSpeed)
-	if err != nil {
-		file.Close()
-		return EvsGitOid{}, err
-	}
+	compressor := gitDeflateTo(file)
 	objectHash := newEvsGitObjectHash(kind, size)
 	header := fmt.Appendf(nil, "%s %d\x00", kind, size)
 	if _, err := compressor.Write(header); err != nil {

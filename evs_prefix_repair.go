@@ -297,7 +297,7 @@ func (self *evsPrefixJudge) repairPath(ctx context.Context, repo *EvsRepo, refId
 		var info *EvsFileInfo
 		content, err := writeBlob(self.client.args.Store, self.client.newBlobBudget(), func(writer *BlobWriter) error {
 			var err error
-			info, err = repo.ReadHead(ctx, &EvsReadArgs{RefId: &refId, Path: path, Fresh: true}, writer)
+			info, err = repo.ReadHead(withMailVaultReader(ctx, mailVaultReaderRewrite), &EvsReadArgs{RefId: &refId, Path: path, Fresh: true}, writer)
 			return err
 		})
 		if err != nil {
