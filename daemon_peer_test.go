@@ -163,6 +163,8 @@ func (self testPersonGuard) taintContent(ctx context.Context) error { return nil
 
 func (self testPersonGuard) contentTainted() bool { return true }
 
+func (self testPersonGuard) runsProvenance(ctx context.Context) (bool, bool) { return false, false }
+
 func (self testPersonGuard) harness(ctx context.Context) bool { return false }
 
 func (self testPersonGuard) markPrivate(ctx context.Context) error { return nil }

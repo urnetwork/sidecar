@@ -137,6 +137,10 @@ func (self daemonNoGuard) contentTainted() bool {
 	return false
 }
 
+func (self daemonNoGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
+	return true, true
+}
+
 func (self daemonNoGuard) harness(ctx context.Context) bool {
 	return true
 }

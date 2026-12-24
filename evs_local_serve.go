@@ -147,7 +147,7 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 		}
 	case daemonGitReceivePack:
 		verb = "receive-pack"
-		receiveSession, closeSession := mounts.OpenReceiveSession(mount, agent)
+		receiveSession, closeSession := mounts.openReceiveSession(mount, agent, func() (bool, bool) { return evsRunsProvenance(sessionCtx) })
 		defer closeSession()
 		env = mounts.ReceiveEnvironment(receiveSession)
 	default:

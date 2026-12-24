@@ -125,6 +125,16 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
 			return nil, err
 		}
+		// before the queue takes it, which delivers for no call
+		tainted, limitedUse, err := self.admitWrites(ctx, args.Path)
+		if err != nil {
+			return nil, err
+		}
+		if tainted || limitedUse {
+			ofRuns := *args
+			ofRuns.Tainted, ofRuns.LimitedUse = args.Tainted || tainted, args.LimitedUse || limitedUse
+			args = &ofRuns
+		}
 	}
 	switch args.Versioning {
 	case EvsVersioningKeepSetting, EvsVersioningOn:
@@ -275,12 +285,18 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 // Writes and removes paths on a file-mode ref in one push: see the file header. What KEYS-M2-26's ur evs rekey
 // writes through, each path's ForceCheckpoint set.
 func (self *EvsRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
-	if evsContentGuardOf(ctx) != nil {
-		for _, write := range args.Writes {
-			if err := self.admitContent(ctx, evsContentWrite, write.Path); err != nil {
-				return nil, err
-			}
-		}
+	paths := make([]string, len(args.Writes))
+	for i, write := range args.Writes {
+		paths[i] = write.Path
+	}
+	tainted, limitedUse, err := self.admitWrites(ctx, paths...)
+	if err != nil {
+		return nil, err
+	}
+	if tainted || limitedUse {
+		ofRuns := *args
+		ofRuns.Tainted, ofRuns.LimitedUse = args.Tainted || tainted, args.LimitedUse || limitedUse
+		args = &ofRuns
 	}
 	return self.writePaths(ctx, args, nil)
 }

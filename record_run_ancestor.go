@@ -12,6 +12,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // Every run file that reads, for the binder's index; a file that does not read is passed over, and reads tainted by
@@ -97,6 +98,25 @@ func (self *Sidecar) markProcessRuns(ctx context.Context, processes []runProcess
 	return processRunsOn(ctx, runs, processes, func(runId Id) error {
 		return runs.Mark(ctx, runId, mark)
 	})
+}
+
+// Whether a run is known whose harness is one of processes, whether one of those is tainted, and whether one carries the
+// limited_use mark: what a push from below it says of itself. All three where the runs do not read.
+func (self *Sidecar) processRunsProvenance(ctx context.Context, processes []runProcess) (known bool, tainted bool, limitedUse bool) {
+	runs, err := self.Runs()
+	if err != nil {
+		return true, true, true
+	}
+	runIds, err := runs.processRuns(ctx, processes)
+	if err != nil {
+		return true, true, true
+	}
+	for _, runId := range runIds {
+		marks, err := runs.Marks(runId)
+		tainted = tainted || runs.Tainted(runId)
+		limitedUse = limitedUse || err != nil || slices.Contains(marks, RunMarkLimitedUse)
+	}
+	return 0 < len(runIds), tainted, limitedUse
 }
 
 // Applies apply to every run of runs whose harness process is an ancestor of pid in table, joining what fails;
