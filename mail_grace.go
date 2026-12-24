@@ -100,6 +100,8 @@ type MailWaiting struct {
 	Entry *protocol.IndexEntry
 	// Its label and what it rests on, nil for a merge's message, whose row carries its source's.
 	Label *MailLabelResult
+	// The flags ingest would set as it files the message: Trash and Blocked for a blocked sender's (D-BW-6), else none.
+	Flags *MailFlags
 	// Outside mail (MailEntryUntrusted).
 	Untrusted bool
 }
@@ -143,6 +145,14 @@ func (self *MailIngestor) readWaiting(ctx context.Context, month MailYearMonth, 
 		return true, nil
 	}
 	return false, err
+}
+
+// See MailWaiting.Flags. No trash time is known yet: Trash's 30 days run from the filing.
+func mailWaitingFlags(prepared *mailPreparedDeposit) *MailFlags {
+	if prepared.blocked {
+		return &MailFlags{Trash: true, Labels: []string{MailLabelBlocked}}
+	}
+	return &MailFlags{}
 }
 
 // Calls visit with each message Waiting shows, and what its m/ file would hold, until visit answers an error. Whether
@@ -193,7 +203,7 @@ func (self *MailIngestor) eachWaiting(ctx context.Context, visit func(waiting *M
 				count += 1
 				return visit(&MailWaiting{
 					RepoId: self.repoId, DepositorId: depositorId, Month: prepared.month, Entry: prepared.entry,
-					Label: prepared.label, Untrusted: MailEntryUntrusted(prepared.entry),
+					Label: prepared.label, Flags: mailWaitingFlags(prepared), Untrusted: MailEntryUntrusted(prepared.entry),
 				}, prepared.content)
 			})
 			if errors.Is(readErr, errFull) {
@@ -215,14 +225,14 @@ func (self *MailIngestor) eachWaiting(ctx context.Context, visit func(waiting *M
 }
 
 // The waiting deposits as a list's entries, each marked Waiting, newest first as a list orders them: shown beside the
-// mailbox's own, never in a folder of its, since nothing of them is written yet.
+// mailbox's own, though nothing of them is written yet.
 func MailWaitingViewEntries(list *MailWaitingList) []*MailViewEntry {
 	entries := []*MailViewEntry{}
 	if list == nil {
 		return entries
 	}
 	for _, waiting := range list.Waiting {
-		entries = append(entries, &MailViewEntry{RepoId: waiting.RepoId, Entry: waiting.Entry, Flags: &MailFlags{}, Waiting: true})
+		entries = append(entries, &MailViewEntry{RepoId: waiting.RepoId, Entry: waiting.Entry, Flags: waiting.Flags, Waiting: true})
 	}
 	slices.SortStableFunc(entries, func(a *MailViewEntry, b *MailViewEntry) int {
 		if a.Entry.GetTime() != b.Entry.GetTime() {
