@@ -29,7 +29,8 @@
 //	        the device could not reach a store another device holds, and the sign-out would never be in the log
 //	retry   a record api has not answered goes again every PendingRemoveRetryInterval while the Sidecar runs, one loop
 //	        at a time, and at each repost of the pending statements, ahead of them: the daemon's at each generation's
-//	        start, which is how a removal outlives a kill, and PostPendingStatements (postPendingStatements)
+//	        start, which is how a removal outlives a kill, and PostPendingStatements (postPendingStatements); a
+//	        replaced client's goes at the start too, beside them
 //
 // Pro and Team (StorageMode hosted) keep no record: their revocation lands at api's own log, as today. Nothing here
 // creates or unwraps a key.
