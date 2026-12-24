@@ -48,6 +48,8 @@ type EnclaveIndexerGrant struct {
 	Receives func(Id) bool
 	Verify   func(ctx context.Context, enclaveId Id, sidecarId Id) (EnclaveIndexerConsent, error)
 	Check    func(ctx context.Context, disclosureId string) (*ComputeDisclosureVerdict, error)
+	// EnclaveSettings.IndexerReviewTryCount. Zero is one try.
+	Tries int
 }
 
 // An absent, stale, unverified or unacknowledged grant permits no seating.
@@ -61,7 +63,18 @@ func (self *EnclaveIndexerGrant) Review(ctx context.Context) (*EnclaveMailboxRev
 
 // Only a read-only preview may show a pending disclosure. A grant and every
 // later mailbox use recheck the exact current version independently.
+// Anybody's statement may move the log while the indexer is asked, so the
+// whole check is made anew at the newest state, at most Tries times.
 func (self *EnclaveIndexerGrant) review(ctx context.Context, preview bool) (*EnclaveMailboxReview, error) {
+	for try := 1; ; try += 1 {
+		review, err := self.reviewOnce(ctx, preview)
+		if !errors.Is(err, ErrEnclaveSettingsConflict) || self.Tries <= try || ctx.Err() != nil {
+			return review, err
+		}
+	}
+}
+
+func (self *EnclaveIndexerGrant) reviewOnce(ctx context.Context, preview bool) (*EnclaveMailboxReview, error) {
 	if self == nil || self.Config == nil || self.Clock == nil || self.State == nil || self.Services == nil ||
 		self.Verify == nil || self.Check == nil {
 		return nil, ErrEnclaveIndexerGrant

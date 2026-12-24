@@ -76,6 +76,15 @@ type EnclaveSettings struct {
 	// §11.10, Appendix D's §3.6 row: in a Team, an IndexerSet naming an enclave takes effect for reception this long
 	// after its signing, readers keeping the receivers before it until then. 24 hours.
 	IndexerTeamReceptionDelay time.Duration
+	// §11.10: how far apart a member's devices look whether the indexer's new incarnation is due a seat in their mailbox,
+	// in the order of their ids, and how long one that could not seat it waits until it looks again, twice as long each
+	// time. 5 seconds, 15 seconds and 10 minutes.
+	IndexerReseatTurn    time.Duration
+	IndexerReseatMinWait time.Duration
+	IndexerReseatMaxWait time.Duration
+	// How often a check of the indexer is made anew because the network's log moved while it ran, before the person is
+	// told to try again. 3.
+	IndexerReviewTryCount int
 	// §11.7, §11.13: new machines the keeper takes alone in a week, the next one paging a person. 2.
 	KeeperNewMachineMaxPerWeek int
 	// §11.6, step 9: how often the device asks a joining incarnation whether its role is ready, and how long each ask
@@ -184,6 +193,10 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		ProfileExpiryNotice:         7 * 24 * time.Hour,
 		IndexerReceiveTimeout:       30 * time.Minute,
 		IndexerTeamReceptionDelay:   24 * time.Hour,
+		IndexerReseatTurn:           5 * time.Second,
+		IndexerReseatMinWait:        15 * time.Second,
+		IndexerReseatMaxWait:        10 * time.Minute,
+		IndexerReviewTryCount:       3,
 		KeeperNewMachineMaxPerWeek:  2,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
