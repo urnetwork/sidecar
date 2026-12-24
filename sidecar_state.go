@@ -42,6 +42,9 @@ const (
 	SidecarReasonParentLost SidecarStateReason = "parent_lost"
 	// Unenrolled: a confirmed 401 whose cause is session_revoked (D-SDK-14).
 	SidecarReasonSessionEnded SidecarStateReason = "session_ended"
+	// Unenrolled: a confirmed 401 whose code is network_deleted: the account, and the network with it, was deleted. The
+	// person may erase what this device still holds of it (identity_erase.go); nothing does by itself.
+	SidecarReasonNetworkDeleted SidecarStateReason = "network_deleted"
 	// Unenrolled: the key store's item or keychain.wrap is lost, and only the pass, a recovery code
 	// or the person's confirmation goes on from here (D-CORE-15).
 	SidecarReasonKeystoreLost SidecarStateReason = "keystore_lost"
@@ -105,7 +108,7 @@ func nextSidecarLifecycle(current sidecarLifecycle, transition sidecarTransition
 		case SidecarStateUnenrolled:
 			switch transition.reason {
 			case "", SidecarReasonExpired, SidecarReasonRefused, SidecarReasonParentLost,
-				SidecarReasonSessionEnded, SidecarReasonKeystoreLost:
+				SidecarReasonSessionEnded, SidecarReasonNetworkDeleted, SidecarReasonKeystoreLost:
 				return true
 			}
 			return false
@@ -185,6 +188,7 @@ func newSidecarBase(host SidecarHost, settings *SidecarSettings) *Sidecar {
 		state:                   NewMonitorValue(SidecarStateLocked),
 		eventCallbacks:          NewCallbackList[func(sidecarQueuedEvent)](),
 		wakes:                   NewMonitorValue[uint64](0),
+		reconciledWakes:         NewMonitorValue[uint64](0),
 		runningGenerationNumber: NewMonitorValue[int64](0),
 		clock:                   settings.ClockOrReal(),
 		hostStores:              hostStores,

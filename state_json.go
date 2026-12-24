@@ -93,6 +93,8 @@ type sidecarStateDocument struct {
 	RetainedNetworks []sidecarRetainedNetwork `json:"retained_networks,omitempty"`
 	// The networks whose files may be behind their logs or their documents' changes (state_document.go).
 	LoggedNetworkIds []Id `json:"logged_network_ids,omitempty"`
+	// The networks of deleted accounts this instance is erasing, none of them in NetworkRecords (identity_erase.go).
+	ErasingNetworkIds []Id `json:"erasing_network_ids,omitempty"`
 }
 
 // Names the networks whose files may be behind, and the version that says so.
@@ -118,6 +120,7 @@ func (self *sidecarStateDocument) clone() *sidecarStateDocument {
 	clone.PassAttemptMillis = slices.Clone(self.PassAttemptMillis)
 	clone.RetainedNetworks = slices.Clone(self.RetainedNetworks)
 	clone.LoggedNetworkIds = slices.Clone(self.LoggedNetworkIds)
+	clone.ErasingNetworkIds = slices.Clone(self.ErasingNetworkIds)
 	return &clone
 }
 
@@ -177,6 +180,13 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 			return nil, errStateJsonFormat
 		}
 		networkIds[record.NetworkId] = true
+	}
+	erasingNetworkIds := map[Id]bool{}
+	for _, networkId := range document.ErasingNetworkIds {
+		if networkId == (Id{}) || erasingNetworkIds[networkId] || networkIds[networkId] {
+			return nil, errStateJsonFormat
+		}
+		erasingNetworkIds[networkId] = true
 	}
 	retainedNetworkIds := map[Id]bool{}
 	for _, retained := range document.RetainedNetworks {

@@ -127,7 +127,8 @@ func (self *Sidecar) clientLive() bool {
 		return true
 	}
 	switch self.lifecycle.reason {
-	case SidecarReasonRefused, SidecarReasonExpired, SidecarReasonSessionEnded, SidecarReasonParentLost:
+	case SidecarReasonRefused, SidecarReasonExpired, SidecarReasonSessionEnded, SidecarReasonParentLost,
+		SidecarReasonNetworkDeleted:
 		return false
 	}
 	return true
@@ -158,15 +159,8 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	if opened != nil {
 		opened.close()
 	}
-	if backend, ok := self.backend.(sidecarLogoutDirectoryBackend); ok {
-		self.forgetWrap(keychainWrapPath(networkId))
-		if err := backend.removeLogoutNetworkDirectory(networkId); err != nil {
-			return err
-		}
-	} else {
-		if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
-			return err
-		}
+	if err := self.removeNetworkDirectoryWithLock(networkId); err != nil {
+		return err
 	}
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
 		document.NetworkRecords = slices.DeleteFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
@@ -174,4 +168,14 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 		})
 		return nil
 	})
+}
+
+// Removes net/<network_id>/, the whole directory where the backend can, else every file in it.
+func (self *SidecarInstance) removeNetworkDirectoryWithLock(networkId Id) error {
+	backend, ok := self.backend.(sidecarLogoutDirectoryBackend)
+	if !ok {
+		return self.removeTreeWithLock(networkDirectoryPath(networkId) + "/")
+	}
+	self.forgetWrap(keychainWrapPath(networkId))
+	return backend.removeLogoutNetworkDirectory(networkId)
 }
