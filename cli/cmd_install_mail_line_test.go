@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur install after the person's mcp_mail switch replaced the per-install mail and calendar question (QD-1658,
 // S-REACH-4; CA-156): nothing is asked of mail, so the diff's question is the one answer an install takes, Cursor's

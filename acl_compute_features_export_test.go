@@ -45,6 +45,16 @@ func WithoutAuthFeatureForTest(feature AuthFeature, run func()) {
 	run()
 }
 
+// Runs run as a release from before every feature.
+func WithoutAuthFeaturesForTest(run func()) {
+	saved := authFeatureRegistrations
+	defer func() {
+		authFeatureRegistrations = saved
+	}()
+	authFeatureRegistrations = []*authFeatureRegistration{}
+	run()
+}
+
 // Runs run as a later release, which implements a feature this build's format doesn't name.
 func WithLaterAuthFeatureForTest(run func()) {
 	saved := authFeatureRegistrations

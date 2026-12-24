@@ -92,9 +92,9 @@ func newTestClaimsWorld(t *testing.T, team bool) *testClaimsWorld {
 	return &testClaimsWorld{t: t, daemon: daemon, net: net, sidecar: sidecar, networkId: networkId, home: home, project: project, configVersion: 2}
 }
 
-// The hello of a caller in the project's src/, in mode.
+// The hello of a caller in the project's src/, in mode: the test's own process, which no run holds.
 func (self *testClaimsWorld) hello(mode string) *DaemonHello {
-	return &DaemonHello{UrLocal: 1, Mode: mode, Version: "synthetic-version", Cwd: filepath.Join(self.project, "src")}
+	return &DaemonHello{UrLocal: 1, Mode: mode, Version: "synthetic-version", Cwd: filepath.Join(self.project, "src"), PeerPid: int64(os.Getpid())}
 }
 
 // Commits a .ur with claims value, or removes it for "".

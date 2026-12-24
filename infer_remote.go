@@ -89,13 +89,14 @@ type inferRemotePathRegistration struct {
 // Every remote path's registration, in the order the files' init functions made them.
 var inferRemotePathRegistrations = []*inferRemotePathRegistration{}
 
-// Registers the remote path for kind, tee or direct, from an init function in the path's own file. Another kind, a nil
+// Registers the remote path for kind, a remote model's, from an init function in the path's own file. Another kind, a nil
 // constructor or a kind registered twice is a build error, which panics as registerComputeComponent does.
 func registerInferRemotePath(kind InferCatalogKind, construct InferRemotePathConstructor) {
 	registered := slices.ContainsFunc(inferRemotePathRegistrations, func(registration *inferRemotePathRegistration) bool {
 		return registration.kind == kind
 	})
-	if (kind != InferCatalogKindTee && kind != InferCatalogKindDirect && kind != InferCatalogKindPlan) || construct == nil || registered {
+	remote := (&InferCatalogEntry{Kind: kind}).remote()
+	if !remote || construct == nil || registered {
 		panic(fmt.Sprintf("remote inference path %q registered twice, for no remote kind or without a constructor", kind))
 	}
 	inferRemotePathRegistrations = append(inferRemotePathRegistrations, &inferRemotePathRegistration{

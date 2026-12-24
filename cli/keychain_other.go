@@ -2,7 +2,7 @@
 
 // Where §5.9 names no store: the pass alone wraps U.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

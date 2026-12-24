@@ -706,6 +706,7 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 		if err == nil {
 			return response, nil
 		}
+		noteStoreAnswer(ctx, err)
 		evsError, ok := EvsErrorOf(err)
 		if !ok || !call.retry || !evsError.RefusesNothing() {
 			return nil, err

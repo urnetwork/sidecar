@@ -1,5 +1,5 @@
 // The console must end its keyboard ownership before acquiring another.
-package main
+package cli
 
 import (
 	"context"

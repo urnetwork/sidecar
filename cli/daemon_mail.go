@@ -76,7 +76,7 @@
 // codes, never a password, notes, a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys
 // and tokens. No method logs an address, a password, a code or a secret, and no refusal names one.
 
-package main
+package cli
 
 import (
 	"context"
@@ -575,7 +575,7 @@ func (self *urDaemonNetwork) mailFlagsClient(ctx context.Context, network string
 	if running == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
-	return running.StartMail()
+	return startUrMailClient(running)
 }
 
 // What taints the caller's harness runs before outside mail reaches it: the hosted network's Sidecar.TaintAncestorRuns.

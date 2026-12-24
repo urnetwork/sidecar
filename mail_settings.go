@@ -80,6 +80,10 @@ type MailSettings struct {
 	CheckInterval time.Duration
 	// Desktop DNS checks on held keys. A nonpositive interval suppresses the daily timer.
 	RecordsCheckInterval time.Duration
+	// How often the component erases what has stood its days in a repo's trash (mail_component_trash.go), and the
+	// shortest wait after a shred that failed or was cut off.
+	TrashShredInterval time.Duration
+	TrashRetryInterval time.Duration
 	// Local report and approval bounds. Nil disables guided suggestions.
 	Guided *MailGuidedSettings
 	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
@@ -126,6 +130,8 @@ func DefaultMailSettings() *MailSettings {
 		ApprovalPendingMaxCount:     8,
 		CheckInterval:               5 * time.Minute,
 		RecordsCheckInterval:        24 * time.Hour,
+		TrashShredInterval:          24 * time.Hour,
+		TrashRetryInterval:          10 * time.Minute,
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
 		GroupWatchMaxCount:          64,
@@ -150,7 +156,7 @@ func (self *MailSettings) valid() bool {
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
-		0 < self.IndexerKeyTimeout
+		0 < self.IndexerKeyTimeout && 0 < self.TrashShredInterval && 0 < self.TrashRetryInterval
 }
 
 // §18.4's values for an app host of profile (MAIL-M8-04): the profile, which listens only while the app is open and

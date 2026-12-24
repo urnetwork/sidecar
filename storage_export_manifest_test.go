@@ -225,7 +225,11 @@ func TestStorageExportManifestRefusals(t *testing.T) {
 			t.Fatalf("directory %q parsed", name)
 		}
 	}
-	for _, name := range []string{directory + "/objects", directory + "/a/.part-0011", directory + "/a/B", "other/a/b"} {
+	for _, name := range []string{
+		directory + "/objects", directory + "/a/.part-0011", directory + "/a/B", "other/a/b",
+		// dots alone, plain or spelled in percent, in a folder somebody else made
+		directory + "/a/../b", directory + "/../../x", directory + "/./a", directory + "/a/%2e%2e", directory + "/a/%2e", directory + "/%2e%2e/a",
+	} {
 		if key, ok := storageExportObjectKey(directory, name); ok {
 			t.Fatalf("%s spelled the key %q", name, key)
 		}

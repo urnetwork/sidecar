@@ -1,12 +1,12 @@
 ### smtp-designated-verifier-prover: A designated-verifier prover
 Stage: Later
-- **Deferred:** A prover that proves to the edge alone, in a conversation with it, in place of the proof anybody could check that a sender uploads in one piece (§14.5; §14.16; §23.4), so that DATA mode carries megabytes a message.
-- **Why:** The proof of owner decision 1214 already runs on phones, in browsers and on computers, and an edge checks it with no state of its own. A conversation needs state at the edge for each part, and round trips on a phone's network.
-- **Launch instead:** VOLE in the head with QuickSilver over F2 on every device (owner decision 1214): about 2 octets of upload for each bit of the witness, 3 to 5 MB for a mail to an MX with CHUNKING. A message above `smtp_data_proof_bytes`, at most 100 KiB, to an MX without CHUNKING is `too_large`, and `Check` and the outcome name the size, the cap and the domain.
-- **Lost:** An MX without a covered TLS version or suite gets no mail, and DATA-mode mail to an MX without CHUNKING is capped and uploads about 25 MB at the cap (§14.15's risk rows).
+- **Deferred:** A proof of TLS delivery that the edge checks in a conversation with the prover, a designated-verifier (VOLE) scheme, for a much smaller upload in DATA mode (§14.15's risk rows; §14.16; §23.4).
+- **Why:** Owner decision 1214 has every device prove with VOLE-in-the-head, which needs no conversation and assumes only SHA-256 and a pseudorandom generator. That also brings the phones, for which this entry first stood, into this release (owner decision 1197). A conversation adds round trips, the edge's state for each send and two more assumptions (oblivious transfer and LPN).
+- **Launch instead:** The proof of §14.5. In DATA mode it uploads about 240 octets for each octet of the body, so a phone or a browser sends at most about 100 KB to an MX without CHUNKING, and above that the app says so in plain words (owner decision 1215). `Check` and the `too_large` outcome name the size, the cap and the domain.
+- **Lost:** Larger mail from a phone or a browser to an MX without CHUNKING, and a small upload there: by calculation about 3 MB for a mail of 200 KB, where the proof of §14.5 takes about 50 MB.
 - **Dark in code:** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
 - **Held:** Nothing: no task or track waits on it.
-- **To bring back:** A design for the scheme and for what the edge then holds as verifier, what §2.8 publishes, its soundness review, which runs alongside (owner decision 1196), and a second implementation behind `SmtpProver`.
+- **To bring back:** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review alongside, and a second implementation behind `SmtpProver`.
 
 ### smtp-dkim2: DKIM2
 Stage: Later

@@ -20,7 +20,7 @@
 // first line failed and ends, and ur exits failed. Over SSH, the enclave's or device's SSH server joins this exec to
 // its Harness itself (§12.5), under the origin it verified; this command is the local relay alone.
 
-package main
+package cli
 
 import (
 	"bufio"

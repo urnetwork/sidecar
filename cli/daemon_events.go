@@ -4,7 +4,7 @@
 // attaches each Sidecar it starts to that ring (cmd_daemon.go), the unenrolled one a further network's enrollment
 // takes among them, and the method registers here beside the daemon's own, over a target whose daemon keeps the ring.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

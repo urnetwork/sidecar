@@ -378,6 +378,19 @@ func (self *harnessQuestionFailingStore) Create(name string) (SidecarStoreWriter
 	return &harnessQuestionFailingWriter{SidecarStoreWriter: writer, fail: self.fail, attempt: self.attempt}, nil
 }
 
+// Fails the seal of a question alone. The rest is written, as the folder that a reopened run goes on in.
+type harnessQuestionSealStore struct {
+	SidecarStore
+	questions *harnessQuestionFailingStore
+}
+
+func (self *harnessQuestionSealStore) Directory(name, class string) (SidecarStore, error) {
+	if name == "questions" {
+		return self.questions.Directory(name, class)
+	}
+	return self.SidecarStore.Directory(name, class)
+}
+
 type harnessQuestionFailingWriter struct {
 	SidecarStoreWriter
 	fail    *atomic.Bool
@@ -1554,7 +1567,8 @@ func TestHarnessAskPersonAbortPreservesStopAfterSealFailure(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return &harnessQuestionFailingStore{SidecarStore: store, fail: &failSeal, attempt: make(chan struct{}, 1)}, nil
+		return &harnessQuestionSealStore{SidecarStore: store,
+			questions: &harnessQuestionFailingStore{SidecarStore: store, fail: &failSeal, attempt: make(chan struct{}, 1)}}, nil
 	}}
 	tools := testHarnessAskTools()
 	var followingWrites atomic.Int64

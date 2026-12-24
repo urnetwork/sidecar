@@ -2,7 +2,7 @@
 
 // The release and fallback CLIs must both receive file-level changes.
 // The test exercises the native stream on one temporary folder only.
-package main
+package cli
 
 import (
 	"encoding/json"

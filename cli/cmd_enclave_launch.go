@@ -2,7 +2,7 @@
 // current terms and checks the member. An acknowledgment and confirmation on
 // the terminal precede the request for a separate signed approval.
 
-package main
+package cli
 
 import (
 	"context"

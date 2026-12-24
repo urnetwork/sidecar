@@ -32,7 +32,8 @@
 //	                the write ends at step 2 with that refusal and seals nothing from the keychain
 //	                (gkmTokenRefused), so a revoked device's own lagging state never carries its write
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
-//	                pending and sync records, and its group's MLS state
+//	                pending and sync records, the copies a move's clients keep of them under gkm/migrate/, and its
+//	                group's MLS state
 //
 // §11.7's checkpoint signal is EvsRepoKey.Cause: a REMOVE generation's first write to each file is a full
 // checkpoint (R-KEYS-3).
@@ -410,6 +411,10 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 		if err := forgetter.ForgetGroup(pins.groupId); err != nil {
 			return err
 		}
+	}
+	// a move's copies first: a shred cut short there still has the pins, and runs again
+	if err := self.records.forgetMoved(repoId); err != nil {
+		return err
 	}
 	if err := self.records.forget(repoId); err != nil {
 		return err

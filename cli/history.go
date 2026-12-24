@@ -20,7 +20,7 @@
 // Paths are the person's own and go only between ur and its daemon on this device (I-13). The daemon method of the drop
 // and of the cancel is a Confirm method, so an agent's session, which is never control, cannot call it.
 
-package main
+package cli
 
 import (
 	"context"

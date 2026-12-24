@@ -426,3 +426,20 @@ func TestStorageImportResidualSendsErasesAgain(t *testing.T) {
 		t.Fatalf("%d ERASEs due of a repo the export lacks", len(due))
 	}
 }
+
+// An ERASE nobody here can vouch for is not sent again on a restored store: the device's own signature would make it
+// one that counts.
+func TestStorageImportResidualLeavesAnEraseNobodyVouchesFor(t *testing.T) {
+	repoId := sidecar.NewId()
+	key := &sidecar.EvsErasedKey{SlotId: sidecar.Id{1}, KeyIndex: 1}
+	held := []*sidecar.EvsErasure{{Version: 4, ErasureId: sidecar.NewId(), Keys: []*sidecar.EvsErasedKey{key}, Complete: true, Unchecked: true}}
+	residual := sidecar.NewStorageImportResidual(&protocol.EvsStoreManifest{ExportId: sidecar.NewId().Bytes()})
+	repo := &storageImportTestRepo{repoId: repoId, gone: map[sidecar.EvsErasedKey]bool{}}
+	if committed, err := residual.Reapply(t.Context(), repo, held); err != nil || committed != 0 || len(repo.sent) != 0 {
+		t.Fatalf("sent %d ERASEs, %d committed: %v", len(repo.sent), committed, err)
+	}
+	held[0].Unchecked = false
+	if committed, err := residual.Reapply(t.Context(), repo, held); err != nil || committed != 1 {
+		t.Fatalf("one that counts: %d committed, %v", committed, err)
+	}
+}

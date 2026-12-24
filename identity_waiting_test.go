@@ -17,9 +17,10 @@ func TestADeviceWaitsOnlyWhereTheWholeLogDoesNotNameIt(t *testing.T) {
 	api.SetByJwt(testMemberClientJwt(net.networkId, net.ownerMemberId, nil))
 	client := &ConfigClient{}
 	device := &Sidecar{
-		identity:   &SidecarIdentity{SidecarId: added.sidecarId, NetworkId: net.networkId},
-		lifecycle:  sidecarLifecycle{state: SidecarStateOnline, generation: 1},
-		sidecarApi: api,
+		identity:       &SidecarIdentity{SidecarId: added.sidecarId, NetworkId: net.networkId},
+		lifecycle:      sidecarLifecycle{state: SidecarStateOnline, generation: 1},
+		sidecarApi:     api,
+		eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
 	}
 	device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
 	told := 0
@@ -74,7 +75,7 @@ func TestOnlyADeviceThatIsInSaysWhichDevicesAreNamed(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	joining, client := &Sidecar{}, &ConfigClient{}
 	client.unconfirmedTip.Store(net.log.State())
-	joining.configFollower.Store(&SidecarConfigFollower{client: client})
+	joining.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
 	if named, known := joining.NamesDevice(net.owner.sidecarId); named || known {
 		t.Fatalf("a joining device names the owner's: %t %t", named, known)
 	}
@@ -112,4 +113,96 @@ func TestAMembersFirstDeviceWaitsForAnAdmin(t *testing.T) {
 	if admission := newDeviceAdmissionAt(net.log.State(), testConfigId("nobody the log names"), added.sidecarId); admission.By != SidecarAdmitterUnknown {
 		t.Fatalf("somebody the log doesn't name: %+v", admission)
 	}
+}
+
+// The server ends the window of a hosted network's request, and the device that keeps the storage that of any other. A
+// device that was let in and removed before its code was entered again says so.
+func TestAWaitingDeviceSaysWhoEndsTheWindow(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	filed := world.mustRecover(SidecarRecoveryPending)
+	client := &ConfigClient{}
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
+	client.unconfirmedTip.Store(world.net.log.State())
+	for _, test := range []struct {
+		limits    *QuotaLimits
+		activator SidecarWaitActivator
+	}{
+		{nil, SidecarWaitActivatorUnknown},
+		{&QuotaLimits{Tier: storageTierTeam}, SidecarWaitActivatorServer},
+		{&QuotaLimits{Tier: storageTierCommunity}, SidecarWaitActivatorHolder},
+		{&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, SidecarWaitActivatorHolder},
+	} {
+		world.sidecar.setStorageLimits(test.limits)
+		waiting := world.sidecar.Waiting()
+		if waiting.State != SidecarWaitWaiting || waiting.Recovery == nil || waiting.Activator != test.activator {
+			t.Fatalf("%+v: %+v", test.limits, waiting)
+		}
+		if at := waiting.Recovery.ActivatesAfter; at.IsZero() || !waiting.RequestEnds.After(at) {
+			t.Fatalf("the window ends %v, the request %v", at, waiting.RequestEnds)
+		}
+	}
+
+	world.wait(72 * testConfigHourMs)
+	if activated := world.net.activate(filed.StatementId); !activated.Accepted() {
+		t.Fatalf("the activation: %v", activated.Refusal)
+	}
+	world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: world.net.header(), SidecarId: world.selfId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+	})
+	client.unconfirmedTip.Store(world.net.log.State())
+	if waiting := world.sidecar.Waiting(); waiting.State != SidecarWaitRevoked || waiting.Recovery == nil || waiting.Recovery.Ended != SidecarRecoveryRemoved {
+		t.Fatalf("removed since: %+v", waiting)
+	}
+}
+
+// A device with nothing to read the log by says so, and never that the log shows nothing.
+func TestAReadOfTheLogWithoutAFollowerFails(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	world.sidecar.configFollower.Store((*SidecarConfigFollower)(nil))
+	if err := world.sidecar.ReadNetworkLog(t.Context()); err == nil {
+		t.Fatal("a log nobody read was read")
+	}
+}
+
+// A device that was never let in can't tell where it stands until it read the log. One that was let in holds a key of the
+// network's, and stands as it did when a restart without a network has nothing of the log.
+func TestADeviceThatWasNeverLetInStandsUnread(t *testing.T) {
+	net := newTestConfigNet(t)
+	added := net.device("a new phone", net.ownerMemberId)
+	api := &SidecarApi{}
+	api.SetByJwt(testMemberClientJwt(net.networkId, net.ownerMemberId, nil))
+	client := &ConfigClient{}
+	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), cheapKeychainSettings(), newTestClock())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, net.networkId)
+	device := &Sidecar{
+		identity:   &SidecarIdentity{SidecarId: added.sidecarId, NetworkId: net.networkId},
+		lifecycle:  sidecarLifecycle{state: SidecarStateOffline, generation: 1},
+		sidecarApi: api,
+		instance:   instance,
+	}
+	device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
+	check := func(what string, unread bool) {
+		t.Helper()
+		if got := device.StandingUnread(); got != unread {
+			t.Fatalf("%s: unread %v", what, got)
+		}
+	}
+	check("before it is set up", false)
+	device.networkId = &net.networkId
+	check("nothing was read", true)
+	client.unconfirmedTip.Store(net.log.State())
+	check("it read that it waits", false)
+	client.unconfirmedTip.Store(nil)
+	secrets := device.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace)
+	if err := secrets.Put(gkmRepoRecordName(NewId(), "form"), []byte("not a key")); err != nil {
+		t.Fatal(err)
+	}
+	check("nothing was read again", true)
+	if err := secrets.Put(gkmGenerationRecordName(NewId(), 1), []byte("a key")); err != nil {
+		t.Fatal(err)
+	}
+	check("it was let in before", false)
 }

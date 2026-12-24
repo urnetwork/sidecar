@@ -1,4 +1,4 @@
-package main
+package cli
 
 // support.resend and support.discard (cmd_support_conversation.go; AN-41): the apps' acts on a message not sent, each a
 // Confirm method of the selected network and the person's alone, refused to a caller the daemon cannot name or one
@@ -76,7 +76,7 @@ func TestUrSupportLogsAnswersAFollowUpsBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	daemon := &sidecar.Daemon{}
+	daemon := newTestUrHostingDaemon(t)
 	if err := daemon.AddSidecar(network, device.Sidecar()); err != nil {
 		t.Fatal(err)
 	}

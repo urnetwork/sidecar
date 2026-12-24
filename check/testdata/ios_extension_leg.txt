@@ -42,6 +42,7 @@ acl_reach.go
 acl_request.go
 acl_seats.go
 acl_selector.go
+acl_spend_default_extension.go
 acl_state.go
 acl_statement.go
 acl_statement_repo.go
@@ -125,7 +126,10 @@ config_projection_local_extents.go
 config_projection_values.go
 config_read_only.go
 config_records.go
+config_records_evidence.go
 config_records_in_force.go
+config_records_replay.go
+config_records_saved.go
 config_recovery.go
 config_recovery_veto.go
 config_replay.go
@@ -136,6 +140,7 @@ config_seal.go
 config_settings.go
 config_state.go
 config_state_at.go
+config_unrecorded.go
 config_versioning.go
 config_writer.go
 directory_auth.go
@@ -254,6 +259,7 @@ id.go
 identity_act.go
 identity_act_stale.go
 identity_act_stop.go
+identity_admin_set_sign.go
 identity_admission.go
 identity_admission_signing.go
 identity_alarms.go
@@ -265,20 +271,25 @@ identity_committer.go
 identity_credential.go
 identity_devices.go
 identity_extension.go
+identity_first_device.go
 identity_host_stores_other.go
 identity_keys.go
+identity_member_invite_extension.go
 identity_pending.go
 identity_readonly.go
 identity_recover.go
 identity_remove_api.go
 identity_revoke_cloud.go
 identity_revoke_device.go
+identity_revoke_keep_other.go
 identity_revoke_plan.go
+identity_revoke_read.go
 identity_revoke_self.go
 identity_sign.go
 keys_instance.go
 keys_keychain.go
 keys_keychain_stream.go
+keys_lost.go
 keys_recovery.go
 keys_recovery_seal.go
 keys_recovery_words.go
@@ -340,7 +351,9 @@ record_export_ocsf.go
 record_export_otel.go
 record_file_opening.go
 record_hash.go
+record_hidden.go
 record_ingest.go
+record_judged_word.go
 record_kind.go
 record_ledger.go
 record_log.go
@@ -359,6 +372,7 @@ record_receipt.go
 record_redact.go
 record_redact_entropy.go
 record_redact_rules.go
+record_refused.go
 record_route.go
 record_run.go
 record_run_index.go
@@ -368,6 +382,7 @@ record_slot.go
 record_spool.go
 record_spool_locked.go
 record_team.go
+record_unchecked.go
 record_verify.go
 record_verify_ahead.go
 record_verify_packet.go

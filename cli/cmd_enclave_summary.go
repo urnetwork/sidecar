@@ -1,7 +1,7 @@
 // ur enclave ls and show. These reads never provision, even if the card
 // cannot reach the latest host observation.
 
-package main
+package cli
 
 import (
 	"context"

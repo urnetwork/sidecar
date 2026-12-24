@@ -15,7 +15,7 @@
 // Nothing here prints the token, the code, the verifier or the command's answer: the person reads the URL, the
 // consent code and errors, which carry statuses and codes, never a body.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -145,11 +145,14 @@ type urcliAdminGrant struct {
 	accessToken string
 	dpopKey     *sidecar.AdminDpopKey
 	expireTime  time.Time
+	// what the command sends beside its body, and nothing prints: an invite's bearer; nil for most
+	header http.Header
 }
 
 // Drops the token and erases the DPoP key, so neither outlives the command.
 func (self *urcliAdminGrant) erase() {
 	self.accessToken = ""
+	self.header = nil
 	if self.dpopKey != nil {
 		self.dpopKey.Erase()
 	}
@@ -175,6 +178,9 @@ type urcliHttpError struct {
 	Status int
 	Code   string
 }
+
+// The command was sent and no answer came: the server may have done what it asked.
+var errUrcliAnswerLost = errors.New("ur-cli: the command's answer was lost")
 
 func (self *urcliHttpError) Error() string {
 	if self.Code != "" {
@@ -411,6 +417,9 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 // first use's stored result: a transport error or a 5xx. Answers the command's body.
 func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant) ([]byte, error) {
 	commandUrl := env.apiOrigin + grant.command.Path
+	// a redirect would carry the grant's header elsewhere, and the proof names this url alone
+	client := *env.httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	var lastErr error
 	for attempt := 0; attempt < env.settings.CommandAttemptCount; attempt += 1 {
 		if err := ctx.Err(); err != nil {
@@ -427,12 +436,15 @@ func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant)
 			if err != nil {
 				return nil, err
 			}
+			for name, values := range grant.header {
+				request.Header[name] = values
+			}
 			request.Header.Set("Authorization", "DPoP "+grant.accessToken)
 			request.Header.Set("DPoP", proof)
 			if 0 < len(grant.command.Body) {
 				request.Header.Set("Content-Type", "application/json")
 			}
-			response, err := env.httpClient.Do(request)
+			response, err := client.Do(request)
 			if err != nil {
 				return nil, err
 			}
@@ -448,5 +460,5 @@ func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant)
 		}
 		lastErr = err
 	}
-	return nil, fmt.Errorf("ur-cli: the command's answer was lost %d times: %w", env.settings.CommandAttemptCount, lastErr)
+	return nil, fmt.Errorf("%w %d times: %w", errUrcliAnswerLost, env.settings.CommandAttemptCount, lastErr)
 }

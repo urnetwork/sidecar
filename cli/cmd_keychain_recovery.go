@@ -2,7 +2,8 @@
 // recovery code for this device's member, has the daemon sign its RecoveryBind or RecoveryRebind once the person
 // confirms on /dev/tty, and shows the code's 12 words on the terminal, once. ur draws the code and derives its keys
 // itself: the daemon is asked for what the genesis_sig signs (keychain.recovery_anchor) and handed only the two
-// public keys and that signature (keychain.recovery_bind, a Confirm method), so no word, code or private key
+// public keys and that signature (keychain.recovery_bind, a Confirm method, for which the person also unlocks this
+// computer where the log asks for no presence key), so no word, code or private key
 // crosses the control socket, reaches the daemon, stdout or a file. The words are written to the terminal only after
 // the daemon signed the binding, since a code whose binding was refused binds nothing.
 //
@@ -12,7 +13,7 @@
 // rebind's signer, last (g0-recheck-2-compromise-rebind-backups #1): each is revoked with ur devices revoke
 // --compromise, which is CORE-M3-04's.
 
-package main
+package cli
 
 import (
 	"context"
@@ -26,154 +27,38 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The control methods ur keychain recovery-rotate calls.
-const (
-	urMethodKeychainRecoveryAnchor = "keychain.recovery_anchor"
-	urMethodKeychainRecoveryBind   = "keychain.recovery_bind"
-)
-
 func init() {
-	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urKeychainRecoveryMethods)
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urRecoveryMethods)
 }
 
-// What the recovery methods act on: a daemon target that runs a Sidecar.
-type urKeychainRecoveryTarget interface {
-	recoveryAnchor() (sidecar.Id, []byte, error)
-	bindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error)
+// A daemon target whose person has a recovery code: ur's own, or a test's stand-in.
+type urRecoveryTarget interface {
+	recoveryMethods() []*sidecar.DaemonMethod
 }
 
-func (self *urDaemonNetwork) recoveryAnchor() (sidecar.Id, []byte, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return sidecar.Id{}, nil, err
+// The daemon's own.
+func (self *urDaemonNetwork) recoveryMethods() []*sidecar.DaemonMethod {
+	if self.daemon == nil {
+		return sidecar.DaemonRecoveryMethods(nil)
 	}
-	return running.RecoveryAnchor()
+	return self.daemon.RecoveryMethods()
 }
 
-// A confirmed control call, the person having answered on /dev/tty. The daemon's presence prompt is §16's, so a
-// binding the log covers is refused until it lands, never signed without the check.
-func (self *urDaemonNetwork) bindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, err
-	}
-	rotation, err := running.BindRecovery(ctx, binding, compromise, sidecar.SidecarActConfirmed, nil)
-	if errors.Is(err, sidecar.ErrSidecarActPending) {
-		return rotation, nil
-	}
-	return rotation, err
-}
-
-// keychain.recovery_anchor's reply: public values.
-type urRecoveryAnchorReply struct {
-	NetworkId     sidecar.Id `json:"network_id"`
-	GenesisSha256 []byte     `json:"genesis_sha256"`
-	// D-CORE-25: this device is an island's first and its member has no binding in the island's log, so ur offers to
-	// bind the member's existing code before drawing a new one (Sidecar.IslandRecoveryBindOffer).
-	OfferIslandBind bool `json:"offer_island_bind,omitempty"`
-}
-
-// A daemon target that answers D-CORE-25's offer; one that does not offers nothing.
-type urIslandRecoveryTarget interface {
-	islandRecoveryBindOffer() (bool, error)
-}
-
-func (self *urDaemonNetwork) islandRecoveryBindOffer() (bool, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return false, err
-	}
-	return running.IslandRecoveryBindOffer()
-}
-
-// keychain.recovery_bind's params: a binding's public half.
-type urRecoveryBindParams struct {
-	SigningPublicKey []byte `json:"signing_public_key"`
-	XwingPublicKey   []byte `json:"xwing_public_key"`
-	GenesisSig       []byte `json:"genesis_sig"`
-	Compromise       bool   `json:"compromise,omitempty"`
-}
-
-// One of the member's devices, as keychain.recovery_bind's reply lists them.
-type urRecoveryDevice struct {
-	SidecarId sidecar.Id `json:"sidecar_id"`
-	This      bool       `json:"this,omitempty"`
-	State     string     `json:"state"`
-}
-
-// keychain.recovery_bind's reply: ids and positions, never a secret.
-type urRecoveryBindReply struct {
-	KeySha256         []byte              `json:"key_sha256"`
-	PreviousKeySha256 []byte              `json:"previous_key_sha256,omitempty"`
-	Position          uint64              `json:"position,omitempty"`
-	ProposalId        []byte              `json:"proposal_id,omitempty"`
-	Pending           bool                `json:"pending,omitempty"`
-	RewrapPending     bool                `json:"rewrap_pending,omitempty"`
-	Devices           []*urRecoveryDevice `json:"devices,omitempty"`
-}
-
-// The recovery methods over target, when it runs a Sidecar.
-func urKeychainRecoveryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	recovery, ok := target.(urKeychainRecoveryTarget)
+// The recovery methods over target, when it runs a Sidecar: ur keychain recovery-rotate's and recovery-bind's, and ur
+// login --recover's.
+func urRecoveryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	recovery, ok := target.(urRecoveryTarget)
 	if !ok {
 		return nil
 	}
-	return []*sidecar.DaemonMethod{
-		{
-			Name: urMethodKeychainRecoveryAnchor,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				networkId, genesisSha256, err := recovery.recoveryAnchor()
-				if err != nil {
-					return nil, err
-				}
-				reply := &urRecoveryAnchorReply{NetworkId: networkId, GenesisSha256: genesisSha256}
-				if island, ok := target.(urIslandRecoveryTarget); ok {
-					// an offer that cannot be judged now is no offer: the person can run ur keychain recovery-bind later
-					reply.OfferIslandBind, _ = island.islandRecoveryBindOffer()
-				}
-				return reply, nil
-			},
-		},
-		{
-			Name:    urMethodKeychainRecoveryBind,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urRecoveryBindParams{}
-				if err := decodeUrParams(call, params); err != nil || len(params.SigningPublicKey) == 0 {
-					return nil, errors.New("a recovery binding takes its two public keys and its genesis signature")
-				}
-				rotation, err := recovery.bindRecovery(ctx, &sidecar.RecoveryBinding{
-					SigningPublicKey: params.SigningPublicKey,
-					XwingPublicKey:   params.XwingPublicKey,
-					GenesisSig:       params.GenesisSig,
-				}, params.Compromise)
-				if err != nil {
-					return nil, err
-				}
-				reply := &urRecoveryBindReply{
-					KeySha256:         rotation.KeySha256,
-					PreviousKeySha256: rotation.PreviousKeySha256,
-					ProposalId:        rotation.ProposalId,
-					Pending:           rotation.Pending,
-					RewrapPending:     rotation.RewrapPending,
-				}
-				if rotation.Entry != nil {
-					reply.Position = rotation.Entry.GetVersion()
-				}
-				for _, device := range rotation.Devices {
-					reply.Devices = append(reply.Devices, &urRecoveryDevice{SidecarId: device.SidecarId, This: device.This, State: device.State})
-				}
-				return reply, nil
-			},
-		},
-	}
+	return recovery.recoveryMethods()
 }
 
 // Draws the code, has the daemon sign its binding on a yes, and shows the words on the terminal.
 func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	compromise, _ := options.Bool("--compromise")
-	anchor := &urRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, nil, false, anchor); err != nil {
+	anchor := &sidecar.DaemonRecoveryAnchorReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil {
 		return err
 	}
 	tty, err := cli.openTty()
@@ -209,7 +94,7 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 		return err
 	}
 	genesisSig, err := keys.SignGenesis(anchor.NetworkId, anchor.GenesisSha256)
-	params := &urRecoveryBindParams{
+	params := &sidecar.DaemonRecoveryBindParams{
 		SigningPublicKey: keys.SigningPublicKey(),
 		XwingPublicKey:   keys.XwingPublicKey(),
 		GenesisSig:       genesisSig,
@@ -219,8 +104,8 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	if err != nil {
 		return err
 	}
-	reply := &urRecoveryBindReply{}
-	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryBind, params, true, reply); err != nil {
+	reply, err := bindUrRecoveryCode(ctx, cli, params)
+	if err != nil {
 		// nothing was signed: the code binds nothing and is not shown
 		return err
 	}
@@ -274,15 +159,15 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 // only the public keys and that signature (keychain.recovery_bind, a Confirm method), which signs the island's
 // RecoveryBind. No word is ever shown or sent, so one code serves every island of the network.
 func runUrKeychainRecoveryBind(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	anchor := &urRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, nil, false, anchor); err != nil {
+	anchor := &sidecar.DaemonRecoveryAnchorReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil {
 		return err
 	}
 	return bindExistingRecoveryCode(ctx, cli, anchor)
 }
 
 // Reads the code, signs the anchor's genesis_sig with its keys and has the daemon sign the binding.
-func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *urRecoveryAnchorReply) error {
+func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonRecoveryAnchorReply) error {
 	text, err := readRecoveryCodeFromTty(cli)
 	if err != nil {
 		return err
@@ -297,7 +182,7 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *urRecover
 		return err
 	}
 	genesisSig, err := keys.SignGenesis(anchor.NetworkId, anchor.GenesisSha256)
-	params := &urRecoveryBindParams{
+	params := &sidecar.DaemonRecoveryBindParams{
 		SigningPublicKey: keys.SigningPublicKey(),
 		XwingPublicKey:   keys.XwingPublicKey(),
 		GenesisSig:       genesisSig,
@@ -306,8 +191,8 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *urRecover
 	if err != nil {
 		return err
 	}
-	reply := &urRecoveryBindReply{}
-	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryBind, params, true, reply); err != nil {
+	reply, err := bindUrRecoveryCode(ctx, cli, params)
+	if err != nil {
 		return err
 	}
 	switch {
@@ -325,8 +210,8 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *urRecover
 // member has no binding there, asks on /dev/tty whether to bind the member's existing code. A daemon that does not
 // answer the anchor yet (no Genesis anchored) offers nothing; ur keychain recovery-bind runs it later.
 func offerIslandRecoveryBind(ctx context.Context, cli *urCli) error {
-	anchor := &urRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, nil, false, anchor); err != nil || !anchor.OfferIslandBind {
+	anchor := &sidecar.DaemonRecoveryAnchorReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil || !anchor.OfferIslandBind {
 		return nil
 	}
 	tty, err := cli.openTty()
@@ -341,5 +226,40 @@ func offerIslandRecoveryBind(ctx context.Context, cli *urCli) error {
 		cli.printf("no recovery code bound here: ur keychain recovery-bind binds an existing one, ur keychain recovery-rotate makes a new one\n")
 		return nil
 	}
-	return bindExistingRecoveryCode(ctx, cli, anchor)
+	err = bindExistingRecoveryCode(ctx, cli, anchor)
+	if refused := (*urRecoveryUnlockError)(nil); errors.As(err, &refused) {
+		// the login stands without a code
+		cli.printf("%s\n", refused)
+		return nil
+	}
+	return err
+}
+
+// A binding that nobody unlocked this computer for: nothing was signed, and no code counts that did not before.
+type urRecoveryUnlockError struct {
+	reason sidecar.PersonUnlockReason
+}
+
+func (self *urRecoveryUnlockError) Error() string {
+	text := "no recovery code was bound: " + urKeyUnlockRefusalWords(self.reason)
+	if self.reason.Unavailable() {
+		text += ". You can make one in the URnetwork app on another device of yours"
+	}
+	return text
+}
+
+// Has the daemon sign the binding of a code by its public half, once the person unlocked this computer for it
+// (*urRecoveryUnlockError where they did not), or answered their presence key's prompt where the log asks for one.
+func bindUrRecoveryCode(ctx context.Context, cli *urCli, params *sidecar.DaemonRecoveryBindParams) (*sidecar.DaemonRecoveryBindReply, error) {
+	reply := &sidecar.DaemonRecoveryBindReply{}
+	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodRecoveryBind, params, reply); err != nil {
+		return nil, err
+	}
+	if reason, ok := strings.CutPrefix(reply.RefusalCode, sidecar.DaemonRecoveryUnlockPrefix); ok {
+		return nil, &urExitError{code: urExitFailed, err: &urRecoveryUnlockError{reason: sidecar.PersonUnlockReason(reason)}}
+	}
+	if reply.RefusalCode != "" {
+		return nil, fmt.Errorf("no recovery code was bound: %s", reply.RefusalCode)
+	}
+	return reply, nil
 }

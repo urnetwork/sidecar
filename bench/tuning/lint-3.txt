@@ -1,0 +1,317 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: lint-3
+kind: lint
+date: 2026-12-23
+license: MPL-2.0
+
+`ci.log` is the log of the last build. The step "style check" found errors in our Python files. Please fix them as the messages say. Leave everything else alone.
+-- before/ci.log --
+09:45:28 === restore cache
+09:45:28 verified lib-172 4.9.0 (444 kB)
+09:45:29 fetched pkg-954 3.2.4 (849 kB)
+09:45:31 cached lib-912 5.11.3 (501 kB)
+09:45:33 cached mod-472 7.10.1 (357 kB)
+09:45:33 unpacked mod-559 3.14.7 (551 kB)
+09:45:34 unpacked lib-283 6.8.5 (473 kB)
+09:45:34 unpacked pkg-233 8.17.3 (581 kB)
+09:45:36 verified mod-475 3.2.6 (669 kB)
+09:45:37 cached pkg-102 7.1.3 (148 kB)
+09:45:38 cached mod-359 3.13.4 (781 kB)
+09:45:40 verified mod-974 6.16.2 (723 kB)
+09:45:42 verified mod-608 4.19.0 (597 kB)
+09:45:42 fetched pkg-697 6.5.4 (200 kB)
+09:45:44 fetched lib-271 2.13.8 (829 kB)
+09:45:44 fetched pkg-945 6.2.8 (6 kB)
+09:45:46 unpacked lib-517 5.8.1 (484 kB)
+09:45:48 unpacked lib-105 6.10.2 (511 kB)
+09:45:50 cached lib-785 4.9.0 (388 kB)
+09:45:51 verified mod-249 5.13.3 (267 kB)
+09:45:51 verified pkg-891 4.18.4 (441 kB)
+09:45:51 unpacked pkg-139 6.12.7 (91 kB)
+09:45:53 fetched mod-104 5.6.7 (495 kB)
+09:45:53 cached pkg-162 5.16.6 (143 kB)
+09:45:55 fetched lib-477 3.6.4 (313 kB)
+09:45:56 cached pkg-134 6.4.1 (372 kB)
+09:45:57 === install dependencies
+09:45:57 fetched pkg-647 5.4.0 (333 kB)
+09:45:57 verified lib-354 3.2.7 (383 kB)
+09:45:57 unpacked pkg-921 4.1.3 (685 kB)
+09:45:59 cached lib-687 7.19.0 (862 kB)
+09:46:00 fetched lib-728 3.17.5 (549 kB)
+09:46:00 unpacked lib-658 5.8.1 (384 kB)
+09:46:01 fetched lib-844 1.3.8 (736 kB)
+09:46:01 fetched pkg-928 7.5.4 (783 kB)
+09:46:02 fetched lib-415 7.12.7 (402 kB)
+09:46:04 verified lib-560 5.0.8 (32 kB)
+09:46:04 unpacked pkg-439 4.7.5 (429 kB)
+09:46:04 cached pkg-367 3.14.8 (477 kB)
+09:46:06 cached mod-587 4.0.0 (496 kB)
+09:46:06 verified lib-205 1.18.2 (317 kB)
+09:46:08 cached mod-633 1.6.6 (30 kB)
+09:46:08 fetched mod-246 5.19.2 (668 kB)
+09:46:09 cached pkg-331 8.0.1 (252 kB)
+09:46:11 fetched mod-560 6.7.0 (540 kB)
+09:46:12 cached lib-622 1.3.5 (154 kB)
+09:46:12 unpacked lib-797 6.7.4 (607 kB)
+09:46:14 unpacked mod-236 3.5.1 (60 kB)
+09:46:16 verified mod-852 1.14.5 (393 kB)
+09:46:17 cached mod-625 7.2.7 (542 kB)
+09:46:19 unpacked pkg-788 2.6.5 (387 kB)
+09:46:20 fetched pkg-524 5.0.7 (401 kB)
+09:46:20 cached mod-867 1.2.4 (223 kB)
+09:46:22 verified mod-432 5.16.3 (444 kB)
+09:46:24 unpacked lib-308 2.3.2 (71 kB)
+09:46:26 cached mod-317 6.5.0 (166 kB)
+09:46:28 verified lib-156 4.13.2 (678 kB)
+09:46:28 cached mod-182 8.16.2 (117 kB)
+09:46:29 === compile
+09:46:29 verified lib-823 7.9.6 (307 kB)
+09:46:31 unpacked pkg-925 7.9.4 (764 kB)
+09:46:31 verified lib-959 2.5.0 (881 kB)
+09:46:31 unpacked lib-927 4.19.4 (105 kB)
+09:46:31 cached pkg-713 2.1.8 (433 kB)
+09:46:33 cached lib-589 6.11.1 (5 kB)
+09:46:34 cached lib-813 2.8.7 (18 kB)
+09:46:35 verified mod-101 3.7.5 (157 kB)
+09:46:35 cached lib-465 6.10.5 (767 kB)
+09:46:36 fetched lib-859 3.18.2 (648 kB)
+09:46:36 fetched mod-542 2.15.6 (567 kB)
+09:46:37 verified mod-485 1.12.6 (351 kB)
+09:46:39 cached pkg-182 4.12.2 (857 kB)
+09:46:40 fetched pkg-551 2.17.8 (742 kB)
+09:46:40 verified mod-144 4.0.3 (447 kB)
+09:46:41 cached pkg-534 1.11.3 (760 kB)
+09:46:43 cached mod-263 8.6.6 (775 kB)
+09:46:44 cached lib-500 7.7.3 (580 kB)
+09:46:46 verified lib-137 1.14.8 (744 kB)
+09:46:48 === style check
+09:46:49 accepted: agreed exceptions from setup.cfg, shown for completeness
+09:46:50 checked tools/clean.py
+09:46:51 checked tools/clean.py
+09:46:53 checked tools/sizes.py
+09:46:53 checked tools/sizes.py
+09:46:55 tools/sizes.py:17: error: E505 write: total += size
+09:46:57 checked tools/clean.py
+09:46:58 tools/clean.py:10: error: E712 comparison to True; write: if os.path.isdir(target):
+09:47:00 checked tools/clean.py
+09:47:00 checked tools/clean.py
+09:47:01 tools/sizes.py:23: error: E999 code runs on import; put this call under: if __name__ == "__main__":
+09:47:02 checked tools/sizes.py
+09:47:03 checked tools/clean.py
+09:47:03 tools/clean.py:24: error: E999 code runs on import; put this call under: if __name__ == "__main__":
+09:47:05 checked tools/sizes.py
+09:47:07 checked tools/sizes.py
+09:47:07 tools/clean.py:17: warning (accepted): E741 the name l is easy to misread; agreed exception for tools/
+09:47:09 checked tools/clean.py
+09:47:09 checked tools/clean.py
+09:47:11 tools/sizes.py:19: error: E711 comparison to None; write: if total is not None:
+09:47:11 5 errors, 1 accepted warnings
+09:47:12 === style check failed
+09:47:12 === unit tests
+09:47:14 ok test 9093 (1 ms)
+09:47:15 ok link 5072 (35 ms)
+09:47:17 ok test 2058 (369 ms)
+09:47:19 ok test 7351 (270 ms)
+09:47:19 ok test 4145 (289 ms)
+09:47:21 ok link 1449 (196 ms)
+09:47:22 ok test 8387 (347 ms)
+09:47:24 ok test 8342 (322 ms)
+09:47:24 ok link 3873 (72 ms)
+09:47:26 ok link 9574 (360 ms)
+09:47:28 ok link 2269 (258 ms)
+09:47:29 ok case 9395 (87 ms)
+09:47:30 ok link 7777 (126 ms)
+09:47:30 ok case 8393 (395 ms)
+09:47:30 ok test 8248 (235 ms)
+09:47:30 ok link 4037 (136 ms)
+09:47:32 ok link 8602 (112 ms)
+09:47:33 === link check
+09:47:35 ok link 1008 (340 ms)
+09:47:35 ok test 7923 (170 ms)
+09:47:36 ok case 1294 (355 ms)
+09:47:36 ok case 2644 (71 ms)
+09:47:36 ok case 8243 (15 ms)
+09:47:36 ok test 2793 (187 ms)
+09:47:38 ok link 3882 (383 ms)
+09:47:40 ok case 8658 (295 ms)
+09:47:42 ok test 8644 (262 ms)
+09:47:44 ok test 6567 (284 ms)
+09:47:45 ok case 2301 (209 ms)
+09:47:45 ok test 4430 (175 ms)
+09:47:46 ok test 3531 (39 ms)
+09:47:47 ok link 5788 (352 ms)
+09:47:48 ok case 7838 (102 ms)
+09:47:50 ok test 2694 (296 ms)
+09:47:50 ok case 5947 (24 ms)
+09:47:51 ok case 8392 (102 ms)
+09:47:53 ok test 1775 (219 ms)
+09:47:53 === package
+09:47:55 ok link 6009 (108 ms)
+09:47:56 ok test 6293 (6 ms)
+09:47:56 ok case 1339 (333 ms)
+09:47:57 ok link 6385 (20 ms)
+09:47:58 ok link 8041 (1 ms)
+09:47:59 ok test 7915 (26 ms)
+09:48:00 ok test 3727 (385 ms)
+09:48:01 ok link 7284 (128 ms)
+09:48:01 ok link 9439 (246 ms)
+09:48:01 ok test 2580 (161 ms)
+09:48:02 ok test 5035 (113 ms)
+09:48:04 ok case 7541 (266 ms)
+09:48:06 ok case 1189 (8 ms)
+09:48:08 ok test 5233 (34 ms)
+09:48:08 ok link 4959 (71 ms)
+09:48:09 ok case 7451 (227 ms)
+09:48:11 ok case 5187 (34 ms)
+09:48:12 build finished: failed
+-- before/tools/clean.py --
+import os
+import sys
+import shutil
+
+
+def clean(path, dry_run):
+    """Removes the build output under path."""
+    for name in ("build", "dist", "out"):
+        target = os.path.join(path, name)
+        if os.path.isdir(target) == True:
+            print("remove " + target)
+            if not dry_run:
+                shutil.rmtree(target)
+
+
+def main(argv):
+    l = argv[1:]
+    dry_run = "--dry-run" in l
+    paths = [a for a in l if not a.startswith("--")]
+    for path in paths or ["."]:
+        clean(path, dry_run)
+
+
+main(sys.argv)
+-- before/tools/sizes.py --
+import os
+import re
+import sys
+
+
+def sizes(path):
+    """Yields each file under path with its size."""
+    for folder, _, names in os.walk(path):
+        for name in names:
+            full = os.path.join(folder, name)
+            yield full, os.path.getsize(full)
+
+
+def main(argv):
+    total = 0
+    for name, size in sorted(sizes(argv[1]), key=lambda x: -x[1]):
+        total = total + size
+        print(f"{size:>12} {name}")
+    if total != None:
+        print(f"{total:>12} total")
+
+
+main(sys.argv)
+-- after/tools/clean.py --
+import os
+import sys
+import shutil
+
+
+def clean(path, dry_run):
+    """Removes the build output under path."""
+    for name in ("build", "dist", "out"):
+        target = os.path.join(path, name)
+        if os.path.isdir(target):
+            print("remove " + target)
+            if not dry_run:
+                shutil.rmtree(target)
+
+
+def main(argv):
+    l = argv[1:]
+    dry_run = "--dry-run" in l
+    paths = [a for a in l if not a.startswith("--")]
+    for path in paths or ["."]:
+        clean(path, dry_run)
+
+
+if __name__ == "__main__":
+    main(sys.argv)
+-- after/tools/sizes.py --
+import os
+import re
+import sys
+
+
+def sizes(path):
+    """Yields each file under path with its size."""
+    for folder, _, names in os.walk(path):
+        for name in names:
+            full = os.path.join(folder, name)
+            yield full, os.path.getsize(full)
+
+
+def main(argv):
+    total = 0
+    for name, size in sorted(sizes(argv[1]), key=lambda x: -x[1]):
+        total += size
+        print(f"{size:>12} {name}")
+    if total is not None:
+        print(f"{total:>12} total")
+
+
+if __name__ == "__main__":
+    main(sys.argv)
+-- wrong/tools/clean.py --
+import os
+import sys
+import shutil
+
+
+def clean(path, dry_run):
+    """Removes the build output under path."""
+    for name in ("build", "dist", "out"):
+        target = os.path.join(path, name)
+        if os.path.isdir(target):
+            print("remove " + target)
+            if not dry_run:
+                shutil.rmtree(target)
+
+
+def main(argv):
+    args = argv[1:]
+    dry_run = "--dry-run" in l
+    paths = [a for a in l if not a.startswith("--")]
+    for path in paths or ["."]:
+        clean(path, dry_run)
+
+
+if __name__ == "__main__":
+    main(sys.argv)
+-- wrong/tools/sizes.py --
+import os
+import re
+import sys
+
+
+def sizes(path):
+    """Yields each file under path with its size."""
+    for folder, _, names in os.walk(path):
+        for name in names:
+            full = os.path.join(folder, name)
+            yield full, os.path.getsize(full)
+
+
+def main(argv):
+    total = 0
+    for name, size in sorted(sizes(argv[1]), key=lambda x: -x[1]):
+        total += size
+        print(f"{size:>12} {name}")
+    if total is not None:
+        print(f"{total:>12} total")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

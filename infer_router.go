@@ -129,6 +129,8 @@ type inferRouterArgs struct {
 	Usage func(call *InferCall, usage *InferUsage)
 	// The account balance refused a remote call, once per failed stream.
 	ComputeNeeded func(action string)
+	// Where runs may start at another verified seller; nil where none may.
+	Sellers *inferTeeSellers
 }
 
 // §6.4's router.
@@ -151,6 +153,8 @@ type inferRouter struct {
 	// sees each call's usage, nil for none
 	usage         func(call *InferCall, usage *InferUsage)
 	computeNeeded func(action string)
+	// each run's choice of a verified seller, nil where this build reads no seller's own price (infer_tee_seller_run.go)
+	sellers *inferTeeSellers
 
 	stateLock   sync.Mutex
 	localEngine InferLocalEngine
@@ -174,6 +178,11 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 	if plans, ok := remotePaths.paths[InferCatalogKindPlan].(*planPath); ok {
 		plans.checker, _ = args.Checker.(*inferSourceChecker)
 	}
+	if keys, ok := remotePaths.paths[InferCatalogKindKey].(*providerKeyPath); ok {
+		if checker, ok := args.Checker.(*inferSourceChecker); ok {
+			keys.checker, checker.keyPath = checker, keys
+		}
+	}
 	manifest, manifestErr := args.Manifest, args.ManifestErr
 	if manifest == nil && manifestErr == nil {
 		manifest, manifestErr = InferReleaseManifest(args.Settings)
@@ -192,6 +201,7 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		fanout:           newInferCacheFanout(args.Settings.CacheFanout, args.Clock),
 		usage:            args.Usage,
 		computeNeeded:    args.ComputeNeeded,
+		sellers:          args.Sellers,
 	}, nil
 }
 
@@ -286,6 +296,14 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 	if provider == PlanIdGoogle {
 		return self.local(ctx)
 	}
+	keys, _ := self.remotePaths.paths[InferCatalogKindKey].(*providerKeyPath)
+	if ProviderKeySlug(provider) {
+		// the broker is never told that a model of a person's own key is asked for
+		if keys == nil {
+			return self.local(ctx)
+		}
+		return keys.join(ctx, self.local(ctx), provider)
+	}
 	if model != "" && !planLoginIdKnown(provider) {
 		return self.brokerCatalog(ctx)
 	}
@@ -293,11 +311,13 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 	if model == "" {
 		base = self.brokerCatalog(ctx)
 	}
-	plans, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath)
-	if plans == nil {
-		return base
+	if plans, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath); plans != nil {
+		base = plans.join(ctx, base, provider)
 	}
-	return plans.join(ctx, base, provider)
+	if model == "" && keys != nil {
+		base = keys.join(ctx, base, "")
+	}
+	return base
 }
 
 // catalog, its entries shared, saying why it offers no remote entry.
@@ -319,6 +339,9 @@ func (self *inferRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
 func (self *inferRouter) catalogForModel(ctx context.Context, model string) (*InferCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if model != "" {
+		ctx = context.WithValue(ctx, inferCheckNamedKey{}, true)
 	}
 	return self.checker.limit(ctx, self.baseForModel(ctx, model)), nil
 }
@@ -365,6 +388,8 @@ type inferDispatchedCall struct {
 	entry         *InferCatalogEntry
 	requestSha256 [sha256.Size]byte
 	requestHashed bool
+	// The run chose this seller under Any verified seller.
+	anySeller bool
 }
 
 // Runs the existing call path and optionally captures its resolved identity and logical request before dispatch.
@@ -393,7 +418,7 @@ func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequ
 	if observed != nil {
 		hash, err := SessionRequestSha256Of(call.Request)
 		observation = inferDispatchedCall{name: call.Name, entry: call.Entry.clone(),
-			requestSha256: hash, requestHashed: err == nil}
+			requestSha256: hash, requestHashed: err == nil, anySeller: request.alternate != nil && request.alternate.seller != nil}
 	}
 	if observed != nil && self.fanout != nil && request.cacheWait != nil {
 		observation.warmHead = self.fanout.candidate(call)
@@ -441,8 +466,11 @@ func (self *inferRouter) prepareSelection(ctx context.Context, request *InferReq
 	catalog := self.baseForModel(ctx, request.Model)
 	name := request.Model
 	if route := request.alternate; route != nil {
-		if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
-			return nil, self.refusal(catalog, name, err)
+		// a run's own choice of a seller is checked with the call (inferTeeRunSeller.refusal)
+		if route.seller == nil {
+			if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
+				return nil, self.refusal(catalog, name, err)
+			}
 		}
 		name = route.name
 		ctx = inferCheckWithoutAsking(ctx)
@@ -493,6 +521,9 @@ func inferModelSelectionMatches(expected *InferCatalogResolution, resolved *Infe
 	if got.Kind == InferCatalogKindPlan {
 		return want.plan != nil && got.plan != nil && *want.plan == *got.plan
 	}
+	if got.Kind == InferCatalogKindKey {
+		return want.key != nil && got.key != nil && *want.key == *got.key
+	}
 	if got.Kind == InferCatalogKindLocal {
 		// Admission binds the release file set. The host chooses its accelerator and file within that set.
 		if want.Local == nil || !slices.Equal(want.Local.Accelerators, got.Local.Accelerators) {
@@ -538,7 +569,7 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 			return nil, refused(newInferError(InferErrorModelRefused, "no local engine runs on this host"))
 		}
 		return engine.Generate, nil
-	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan:
+	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan, InferCatalogKindKey:
 		path, inferError := self.remotePaths.path(call.Entry.Kind)
 		if inferError != nil {
 			return nil, refused(inferError)
@@ -908,9 +939,6 @@ func init() {
 type sidecarInfer struct {
 	router *inferRouter
 	shares *inferCacheShareBook
-	// Reads a seller's own price, which a run needs before it may start at another seller (§6.6.1). Without one no run
-	// leaves the seller its model names, and no other seller's price is shown.
-	sellerPrice inferTeeSellerPrice
 }
 
 // The router over sidecar's settings and log, with every registered remote path and the remote catalog built for it.
@@ -932,6 +960,12 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 		Usage:         shares.count,
 		ComputeNeeded: sidecarComputeNeeded(sidecar),
 		CacheLonger:   sidecar.HarnessCacheLonger,
+		Sellers: newInferTeeSellers(settings.teeOrDefault(), sidecar.clock,
+			newInferTeeSellerPrice(settings.teeOrDefault(), &inferSidecarPolicy{sidecar: sidecar}, &attestSidecarDialer{sidecar: sidecar}, inferTeeSellerPriceReaders),
+			func(provider string) {
+				sidecar.log.Warningf("[infer]the price the catalog gives for %s is not the seller's own, so no run starts there", provider)
+				SupportLogOrNone(sidecar.settings.SupportLog).Event(SupportLogCodeInferTeeSellerPrice)
+			}),
 	}
 	if inferRemoteCatalogRegistration != nil {
 		args.RemoteCatalog, args.RemoteCatalogErr = inferRemoteCatalogRegistration(sidecar, settings)

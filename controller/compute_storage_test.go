@@ -168,7 +168,7 @@ func TestComputeStorageChargeRunChargesTheLastHourOnce(t *testing.T) {
 		amount := ComputeStorageHourNanoUsd(settings, request.StoredByteCount)
 		return &ComputeWriteAnswer{Written: true, StartTime: request.At, Outcome: &ComputeOutcome{AmountNanoUsd: amount}}, nil
 	}
-	result, err := computeStorageChargeRun(context.Background(), settings, sampler, now, write)
+	result, err := computeStorageChargeRun(context.Background(), settings, sampler, now, testNoneSuspended, write)
 	if err == nil {
 		t.Error("a failed network's write is reported")
 	}
@@ -196,6 +196,75 @@ func TestComputeStorageChargeRunChargesTheLastHourOnce(t *testing.T) {
 	}
 }
 
+// Reads no network as suspended.
+func testNoneSuspended([]operator.Id) ([]*model.ComputeStorageSuspended, error) {
+	return nil, nil
+}
+
+// A suspended network is charged for the 720 hours its reserve pays and for none that ends later, whether or not a hosted
+// store can be brought home; the sample still counts it whole, so no run releases its reserve, and once out of suspension
+// its hour is charged again. A page whose suspensions can't be read is not charged.
+func TestComputeStorageChargeRunCarriesALongSuspension(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	settings.StorageSamplePageSize = 2
+	active, suspendedId, last := testOpKeyId(0x30), testOpKeyId(0x31), testOpKeyId(0x32)
+	samples := []*ComputeStorageSample{}
+	for _, networkId := range []operator.Id{active, suspendedId, last} {
+		samples = append(samples, &ComputeStorageSample{NetworkId: networkId, StoredByteCount: 10_000_000_000})
+	}
+	var suspendedAt time.Time
+	read := func(networkIds []operator.Id) ([]*model.ComputeStorageSuspended, error) {
+		if suspendedAt.IsZero() || !slices.Contains(networkIds, suspendedId) {
+			return nil, nil
+		}
+		return []*model.ComputeStorageSuspended{{NetworkId: suspendedId, StateTime: suspendedAt}}, nil
+	}
+	charged := map[operator.Id]int{}
+	write := func(request *ComputeStorageHourRequest) (*ComputeWriteAnswer, error) {
+		charged[request.NetworkId] += 1
+		return &ComputeWriteAnswer{Written: true, StartTime: request.At, Outcome: &ComputeOutcome{AmountNanoUsd: 1}}, nil
+	}
+	run := func(now time.Time) *ComputeStorageChargeResult {
+		t.Helper()
+		recorder := &computeStorageSampleRecorder{sampler: &testStorageReserveSampler{samples: samples}, sampled: map[operator.Id]bool{}}
+		result, err := computeStorageChargeRun(context.Background(), settings, recorder, now, read, write)
+		if err != nil || result.SampledCount != 3 || !recorder.readEverything() || !recorder.sampled[suspendedId] {
+			t.Fatalf("at %v: %+v, %v, sampled %v", now, result, err, recorder.sampled)
+		}
+		return result
+	}
+	hour := time.Date(2026, 12, 16, 13, 0, 0, 0, time.UTC)
+	const hours = 800
+	for _, moveHomeTime := range []time.Time{{}, hour.Add(-time.Hour), hour.Add(400 * time.Hour)} {
+		settings.StorageMoveHomeTime = moveHomeTime
+		// on the hour and within it, the days are 720 whole hours
+		for _, suspendedAt = range []time.Time{hour, hour.Add(20 * time.Minute)} {
+			clear(charged)
+			carried := 0
+			for i := range hours {
+				carried += run(hour.Add(time.Duration(i+1)*time.Hour + 5*time.Minute)).CarriedCount
+			}
+			if charged[suspendedId] != 720 || carried != hours-720 || charged[active] != hours || charged[last] != hours {
+				t.Errorf("suspended at %v, move home %v: charged %v, carried %d", suspendedAt, moveHomeTime, charged, carried)
+			}
+		}
+	}
+
+	suspendedAt = time.Time{}
+	clear(charged)
+	if result := run(hour.Add((hours + 1) * time.Hour)); result.CarriedCount != 0 || charged[suspendedId] != 1 {
+		t.Errorf("out of suspension: %+v, charged %v", result, charged)
+	}
+
+	clear(charged)
+	failed := errors.New("the accounts' read failed")
+	result, err := computeStorageChargeRun(context.Background(), settings, &testStorageReserveSampler{samples: samples}, hour.Add(time.Hour),
+		func([]operator.Id) ([]*model.ComputeStorageSuspended, error) { return nil, failed }, write)
+	if !errors.Is(err, failed) || len(charged) != 0 || result.WrittenCount != 0 {
+		t.Errorf("a failed read: %+v, %v, charged %v", result, err, charged)
+	}
+}
+
 // A sample that answers out of network order, or fails, stops the run with its error, so no network is charged twice
 // in a run; a run with no sampler, or with no hour or page in its settings, charges nothing.
 func TestComputeStorageChargeRunStopsOnABadSample(t *testing.T) {
@@ -211,11 +280,11 @@ func TestComputeStorageChargeRunStopsOnABadSample(t *testing.T) {
 		{NetworkId: testOpKeyId(0x31), StoredByteCount: 1},
 		{NetworkId: testOpKeyId(0x30), StoredByteCount: 1},
 	}
-	if _, err := computeStorageChargeRun(context.Background(), settings, &unorderedSampler{unordered}, now, write); err == nil || writes != 1 {
+	if _, err := computeStorageChargeRun(context.Background(), settings, &unorderedSampler{unordered}, now, testNoneSuspended, write); err == nil || writes != 1 {
 		t.Errorf("an unordered sample: %d writes, %v", writes, err)
 	}
 	failed := errors.New("the sample did not answer")
-	if _, err := computeStorageChargeRun(context.Background(), settings, &testStorageSampler{err: failed}, now, write); !errors.Is(err, failed) {
+	if _, err := computeStorageChargeRun(context.Background(), settings, &testStorageSampler{err: failed}, now, testNoneSuspended, write); !errors.Is(err, failed) {
 		t.Errorf("a failed sample: %v", err)
 	}
 	if _, err := ComputeStorageCharge(nil, context.Background(), settings, nil); !errors.Is(err, ErrComputeStorageSamplerMissing) {
@@ -223,12 +292,12 @@ func TestComputeStorageChargeRunStopsOnABadSample(t *testing.T) {
 	}
 	unset := model.DefaultComputeLedgerSettings()
 	unset.StorageSamplePageSize = 0
-	if _, err := computeStorageChargeRun(context.Background(), unset, &testStorageSampler{}, now, write); !errors.Is(err, ErrComputeLedgerArgs) {
+	if _, err := computeStorageChargeRun(context.Background(), unset, &testStorageSampler{}, now, testNoneSuspended, write); !errors.Is(err, ErrComputeLedgerArgs) {
 		t.Errorf("no page size: %v", err)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := computeStorageChargeRun(canceled, settings, &testStorageSampler{}, now, write); !errors.Is(err, context.Canceled) {
+	if _, err := computeStorageChargeRun(canceled, settings, &testStorageSampler{}, now, testNoneSuspended, write); !errors.Is(err, context.Canceled) {
 		t.Errorf("a canceled run: %v", err)
 	}
 }

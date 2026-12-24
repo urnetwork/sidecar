@@ -206,6 +206,10 @@ type HarnessModelSwitchCost struct {
 	toInput    int64
 	toCached   int64
 	hitRate    float64
+	// one of the two is on the person's own account, which nothing but their pick takes or leaves
+	personal bool
+	// the new model is on a provider key and nobody knows its price
+	unpriced bool
 }
 
 // The switch's cost as one line a person reads before the switch applies.
@@ -214,6 +218,9 @@ func (self *HarnessModelSwitchCost) Text() string {
 	context := fmt.Sprintf("Switching from %s to %s writes this run's context, about %s tokens, cold on %s", self.From, self.To,
 		harnessMeterTokens(tokens, harnessMeterTokenUnit(tokens)), self.To)
 	cached := fmt.Sprintf("%d%% of the run's input was read from the cache so far", self.CachedPercent)
+	if self.unpriced {
+		return fmt.Sprintf("%s: its price is unknown, and its first call reads nothing from the cache (%s).", context, cached)
+	}
 	if self.WriteNanoUsd == 0 && self.ReadNanoUsd == 0 {
 		return fmt.Sprintf("%s: no charge, but its first call reads nothing from the cache (%s).", context, cached)
 	}
@@ -231,9 +238,9 @@ func (self *HarnessModelSwitchCost) CacheNanoUsd() uint64 {
 
 // Whether a change for price pays over remainingInputTokens, the run's expected input still to come: the input price
 // gap over them, each model's input blended at the run's h as §6.6.1's E blends it, passes the new model's write of
-// the context. A model that costs as much or more never pays.
+// the context. A model that costs as much or more never pays, nor does one to or from the person's own account.
 func (self *HarnessModelSwitchCost) PaysOver(remainingInputTokens int64) bool {
-	if remainingInputTokens <= 0 {
+	if remainingInputTokens <= 0 || self.personal {
 		return false
 	}
 	blend := func(input int64, cached int64) float64 {
@@ -261,8 +268,12 @@ func harnessTokensNanoUsd(tokens int64, perMillion int64) uint64 {
 	return quotient
 }
 
-// A remote entry's input and cached-input prices; zero for a local entry or one without prices.
+// A remote entry's input and cached-input prices, a provider key's among them; zero for a local entry or one without
+// prices.
 func harnessEntryInputPrices(entry *InferCatalogEntry) (int64, int64) {
+	if entry != nil && entry.Kind == InferCatalogKindKey && entry.Key != nil && entry.Key.Price != nil {
+		return entry.Key.Price.InputNanoUsdPerMillion, entry.Key.Price.CacheReadNanoUsdPerMillion
+	}
 	if entry == nil || entry.Remote == nil {
 		return 0, 0
 	}
@@ -293,6 +304,8 @@ func (self *harnessAgent) ModelSwitchCost(ctx context.Context, model string) (*H
 	cost := &HarnessModelSwitchCost{From: from.Name, To: to.Name, ContextTokens: contextTokens,
 		CachedPercent: InferCacheHitPercent(usage.CachedTokens, usage.InputTokens),
 		hitRate:       InferCacheHitRate(usage.CachedTokens, usage.InputTokens)}
+	cost.personal = from.Entry.Kind.personal() || to.Entry.Kind.personal()
+	cost.unpriced = to.Entry.Kind == InferCatalogKindKey && (to.Entry.Key == nil || to.Entry.Key.Price == nil)
 	cost.fromInput, cost.fromCached = harnessEntryInputPrices(from.Entry)
 	cost.toInput, cost.toCached = harnessEntryInputPrices(to.Entry)
 	cost.WriteNanoUsd = harnessTokensNanoUsd(contextTokens, cost.toInput)

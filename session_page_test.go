@@ -198,6 +198,41 @@ func TestSessionPageFromAnItemsId(t *testing.T) {
 	}
 }
 
+// Another device reads on in a run from where it left it, over more than one page, and hears of what comes later.
+func TestSessionReadAfter(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	run := testSessionRun()
+	world.world.runs.StartRun(run.RunId)
+	other := world.world.device(true)
+	record := other.open()
+	read := func(after uint64, first int, count int) uint64 {
+		t.Helper()
+		if err := world.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		entries, after, err := sidecar.SessionReadAfterForTest(t.Context(), record.SessionReader(), run.RunId, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != count {
+			t.Fatalf("%d nodes, want %d", len(entries), count)
+		}
+		for i, entry := range entries {
+			if want := fmt.Sprintf("%08x", first+i+1); entry == nil || entry.Id() != want {
+				t.Fatalf("node %d is %v, want %s", i, entry, want)
+			}
+		}
+		return after
+	}
+	testSessionPageNodes(world, run, 0, 150)
+	after := read(0, 0, 150)
+	if again := read(after, 0, 0); again != after {
+		t.Fatalf("nothing new moves the place from %d to %d", after, again)
+	}
+	testSessionPageNodes(world, run, 150, 3)
+	read(after, 150, 3)
+}
+
 // The device that wrote a run pages it back whole from what it holds, with no body asked of evs: before the push, with
 // half of it pushed and not yet synced, after the sync, and in a new process that never reaches the network.
 func TestSessionPageOwnRunFromThisDevice(t *testing.T) {

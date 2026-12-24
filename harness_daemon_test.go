@@ -117,6 +117,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "harness.deadline", confirm: true},
 		{name: "harness.model_switch"},
 		{name: "harness.close", confirm: true},
+		{name: "harness.stop_asking_away", confirm: true},
 		{name: "harness.agents"},
 		{name: "harness.compact", confirm: true},
 		{name: "harness.work.state"},
@@ -132,6 +133,10 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "threads.revoke", confirm: true},
 		{name: "threads.weekly", confirm: true},
 		{name: "threads.ack"},
+		{name: "kept.list"},
+		{name: "kept.delete", confirm: true},
+		{name: "kept.push"},
+		{name: "kept.send", confirm: true},
 	}
 	methods := HarnessDaemonMethods()
 	if len(methods) != len(want) {
@@ -146,7 +151,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		refusal := ErrComputeComponentUnavailable
 		if want[i].name == HarnessDaemonMethodReviewer {
 			refusal = ErrHarnessReviewPersonOnly
-		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || slices.Contains([]string{
+		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || strings.HasPrefix(want[i].name, "kept.") || slices.Contains([]string{
 			HarnessDaemonMethodAgents, HarnessDaemonMethodWorkState, HarnessDaemonMethodWorkItems}, want[i].name) {
 			refusal = ErrHarnessPersonOnly
 		}
@@ -222,9 +227,7 @@ func TestHarnessDaemonWorkRecoversEmptyGap(t *testing.T) {
 		current.Activity == nil || current.Activity.Busy != AgentStateIdle {
 		t.Fatalf("caught-up read: %+v", current)
 	}
-	if err := agent.SteerAs(t.Context(), HarnessPersonOrigin(), "Look for duplicates."); err != nil {
-		t.Fatal(err)
-	}
+	agent.Steer("Look for duplicates.")
 	live := &HarnessEventsReply{}
 	if err := person.call(method, params, live); err != nil {
 		t.Fatal(err)

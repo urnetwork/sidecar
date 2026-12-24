@@ -38,6 +38,7 @@ const (
 	HarnessEventJobUpdate        HarnessEventType = "job_update"
 	HarnessEventJobEnd           HarnessEventType = "job_end"
 	HarnessEventLoop             HarnessEventType = "loop"
+	HarnessEventSessionLeft      HarnessEventType = "session_left"
 	// a provider chosen for always that is used this once: the person didn't confirm the change of their settings
 	HarnessEventProviderOnce HarnessEventType = "provider_once"
 )
@@ -209,6 +210,8 @@ type HarnessApprovalPending struct {
 	Evidence []string
 	// Filed in a tainted run (TS1).
 	Tainted bool
+	// An act that may already have been done, which this one may repeat; nil for none.
+	Earlier *ApprovalEarlierAct
 }
 
 // approval_pending.
@@ -221,6 +224,9 @@ func NewHarnessApprovalPendingEvent(pending *HarnessApprovalPending) *HarnessEve
 		"kind", pending.Kind, "text", pending.Text, "evidence", evidence, "tainted", pending.Tainted)
 	if pending.Page != nil {
 		event.fields.set("page", pending.Page)
+	}
+	if pending.Earlier != nil {
+		event.fields.set("earlier", pending.Earlier.view())
 	}
 	return event
 }
@@ -236,12 +242,23 @@ type HarnessAutoVerdict struct {
 // automatic decision its verdict and the note the run shows.
 type HarnessApprovalResolved struct {
 	ApprovalId Id
-	// ApprovalStatusState's word: approved, denied, cancelled, expired, spent or uncertain.
+	// ApprovalStatusState's word: approved, denied, cancelled, expired, spent or uncertain; or HarnessApprovalAlreadyDone or
+	// HarnessApprovalOutdated.
 	State    string
 	Channels []string
 	// Set where the decision was the device's automatic one alone.
 	Auto *HarnessAutoVerdict
+	// With HarnessApprovalAlreadyDone: which device did the act, and when.
+	Earlier *ApprovalEarlierAct
 }
+
+// What a request is that nobody has decided and that its call waits on no more.
+const (
+	// another device of the person did the act already
+	HarnessApprovalAlreadyDone = "already_done"
+	// the call went on without it, or waits on another request now
+	HarnessApprovalOutdated = "outdated"
+)
 
 // approval_resolved. An automatic decision carries auto and the note, never the person's approval.
 func NewHarnessApprovalResolvedEvent(resolved *HarnessApprovalResolved) *HarnessEvent {
@@ -254,6 +271,9 @@ func NewHarnessApprovalResolvedEvent(resolved *HarnessApprovalResolved) *Harness
 	if resolved.Auto != nil {
 		event.fields.set("auto", resolved.Auto)
 		event.fields.set("note", HarnessAutomaticDecisionNote)
+	}
+	if resolved.Earlier != nil {
+		event.fields.set("earlier", resolved.Earlier.view())
 	}
 	return event
 }
@@ -360,6 +380,12 @@ func NewHarnessAgentSpawnedEvent(link *HarnessAgentLink) *HarnessEvent {
 func NewHarnessAgentExitedEvent(link *HarnessAgentLink, stopReason string) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventAgentExited, "child", link.ChildId.String(), "name", link.Name,
 		"model", link.Model, "where", link.Where, "run", link.RunId.String(), "stopReason", stopReason)
+}
+
+// session_left, an agent's last event where another device has its session now: moved where the session went on there for good, else
+// somebody takes it there just now, and it may still be open here again.
+func NewHarnessSessionLeftEvent(deviceId Id, moved bool) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventSessionLeft, "device", deviceId.String(), "moved", moved)
 }
 
 // attach_status's states and modes (§7.10).

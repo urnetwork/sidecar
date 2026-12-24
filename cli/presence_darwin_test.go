@@ -5,7 +5,7 @@
 // makes a key, so no test leaves anything in this host's keychain; making and using one needs the signed bundle and a
 // person (MCP-M3-09's review phase).
 
-package main
+package cli
 
 import (
 	"context"

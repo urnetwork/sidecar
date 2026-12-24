@@ -12,7 +12,7 @@
 // Every delta passes HarnessSanitize before it reaches the terminal, and a refusal prints its code and the router's own
 // words, never a provider's.
 
-package main
+package cli
 
 import (
 	"context"
