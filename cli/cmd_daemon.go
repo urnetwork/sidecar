@@ -222,6 +222,9 @@ type urDaemonNetwork struct {
 	// between an indexer's launch and the process its Owner or Admin signed in to (cmd_enclave_key.go)
 	enclaveKeys *sidecar.EnclaveKeyRelay
 
+	// what callerUnderHarness reads a caller's process names from; nil is the system's
+	processes sidecar.ProcessTable
+
 	// one enrollment at a time, since the further network's Sidecar joins the registry when it lands
 	enrollLock sync.Mutex
 
