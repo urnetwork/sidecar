@@ -958,7 +958,8 @@ type GkmSettings struct {
 	// fresh draft would carry, else it draws afresh, nothing of the draft standing at gen/: gkm's claim check refuses a
 	// time_ms more than its 10 minutes of skew (GkmClockSkew) off its clock (§10.6), so a draft past it never lands, and
 	// a claim gkm refused, or one a kill cut short, tried again later would be refused at every try: 5 min, so a device
-	// clock a few minutes off still lands the claim. Non-positive resumes no draft.
+	// clock a few minutes off still lands the claim. Non-positive resumes no draft. A repo's first group, whose request holds
+	// gen/1, is signed again past it too (gkm_create.go).
 	RotateDraftMaxAge time.Duration
 	// §8.12: the most leaves a committer seats in a data repo's tree: 1,000, never past MLS's bound
 	// (GkmSeatCount), which every member holds alike.

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -195,6 +196,127 @@ func TestCreateGroupResumesAfterAKillAtEachStep(t *testing.T) {
 		if verdict := world.memberAccepts(world.log.Tip(), 1, nil); !verdict.Passed() {
 			t.Errorf("%s: a member's check of gen/1: %+v", c.name, verdict)
 		}
+	}
+}
+
+// gkm refuses a gen/1 signed over 10 minutes ago for good. A device that is put away with its creation's request signed goes
+// on later all the same, under the group id and RK_1 it drew first, which the config's first head is sealed under: with a
+// new gen/1 where nothing landed or the form alone did, and with gkm's own where all of it did. One that another device
+// was faster than still stops.
+func TestAKeptCreationOutlivesTheTimeGkmTakes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind protocol.RepoKind
+		// what of the first request is at gkm when the device goes on: nothing, its form, or all of it
+		landed string
+		away   time.Duration
+		// how many more POSTs it takes, and whether gen/1 is the first request's
+		callCount int
+		isFirst   bool
+	}{
+		{name: "back in time", kind: protocol.RepoKind_REPO_KIND_GENERAL, landed: "nothing", away: 4 * time.Minute, callCount: 1, isFirst: true},
+		{name: "nothing landed", kind: protocol.RepoKind_REPO_KIND_GENERAL, landed: "nothing", away: 11 * time.Minute, callCount: 1},
+		{name: "the config's, nothing landed", kind: protocol.RepoKind_REPO_KIND_CONFIG, landed: "nothing", away: 11 * time.Minute, callCount: 1},
+		{name: "the form landed", kind: protocol.RepoKind_REPO_KIND_GENERAL, landed: "form", away: 24 * time.Hour, callCount: 1},
+		{name: "all of it landed", kind: protocol.RepoKind_REPO_KIND_GENERAL, landed: "all", away: 24 * time.Hour, isFirst: true},
+		{name: "the config's, all of it landed", kind: protocol.RepoKind_REPO_KIND_CONFIG, landed: "all", away: 11 * time.Minute, isFirst: true},
+	} {
+		world, _ := newGkmCreateWorld(t, c.kind)
+		a := world.flows[world.a]
+		drafted := sidecar.Id{}
+		if c.kind == protocol.RepoKind_REPO_KIND_CONFIG {
+			key, err := a.client.DraftGroup(world.ctx, world.createArgs())
+			if err != nil {
+				t.Fatal(err)
+			}
+			drafted = key.GroupId()
+		}
+		world.store.plantCount("CreateGroup", c.landed == "nothing", 3)
+		signedAt := world.clock.Now().UnixMilli()
+		if _, err := a.client.CreateGroup(world.ctx, world.createArgs()); err == nil {
+			t.Fatalf("%s: the first try ended well", c.name)
+		}
+		for groupId := range world.store.groupOwnerRepoIds {
+			drafted = groupId
+			if c.landed == "form" {
+				delete(world.store.groupGenerations, groupId)
+			}
+		}
+		if formed := len(world.store.repoForms[world.repoId]) == 1; formed != (c.landed != "nothing") {
+			t.Fatalf("%s: the form is at gkm: %t", c.name, formed)
+		}
+		sentCount := world.store.callCount("CreateGroup")
+		world.clock.Advance(c.away)
+		a.restart()
+		key, err := a.client.CreateGroup(world.ctx, world.createArgs())
+		if err != nil {
+			t.Fatalf("%s: going on after %s: %v", c.name, c.away, err)
+		}
+		world.groupId = key.GroupId()
+		if drafted != (sidecar.Id{}) && world.groupId != drafted || len(world.store.repoForms[world.repoId]) != 1 || len(world.store.groupOwnerRepoIds) != 1 {
+			t.Errorf("%s: group %s, first drawn as %s, of %d", c.name, world.groupId, drafted, len(world.store.groupOwnerRepoIds))
+		}
+		if count := world.store.callCount("CreateGroup") - sentCount; count != c.callCount {
+			t.Errorf("%s: %d more creations sent, want %d", c.name, count, c.callCount)
+		}
+		first := world.storedGeneration(world.log.Tip(), 1)
+		if isFirst := first.Rotate.GetTimeMs() == signedAt; isFirst != c.isFirst || !bytes.Equal(first.Rotate.GetCommitment(), key.TestCommitmentOfKey()) {
+			t.Errorf("%s: gen/1 is the first request's: %t", c.name, isFirst)
+		}
+		if verdict := world.memberAccepts(world.log.Tip(), 1, nil); !verdict.Passed() {
+			t.Errorf("%s: a member's check of gen/1: %+v", c.name, verdict)
+		}
+		if kept, _, err := a.client.TestCreateDraft(world.repoId); err != nil || kept {
+			t.Errorf("%s: the draft stays: %v", c.name, err)
+		}
+	}
+
+	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a := world.flows[world.a]
+	world.store.plantCount("CreateGroup", true, 3)
+	if _, err := a.client.CreateGroup(world.ctx, world.createArgs()); err == nil {
+		t.Fatal("the first try ended well")
+	}
+	if _, err := world.flows[world.b].client.CreateGroup(world.ctx, world.createArgs()); err != nil {
+		t.Fatalf("the other device's group: %v", err)
+	}
+	world.clock.Advance(time.Hour)
+	if _, err := a.client.CreateGroup(world.ctx, world.createArgs()); !errors.Is(err, sidecar.ErrGkmGroupFormed) {
+		t.Fatalf("an old request once another device's group stands: %v", err)
+	}
+}
+
+// A request asked about and not there may still land while the new one is signed. The new one then meets its own group, and
+// the device takes the generation that stands instead of drawing another group.
+func TestACreationThatLandsLateIsTakenAsItStands(t *testing.T) {
+	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	a := world.flows[world.a]
+	late := &protocol.GkmGroupCreateRequest{}
+	world.store.onCreate = func(request *protocol.GkmGroupCreateRequest) {
+		if late.GetForm() == nil {
+			late = proto.Clone(request).(*protocol.GkmGroupCreateRequest)
+		}
+	}
+	world.store.plantCount("CreateGroup", true, 3)
+	if _, err := a.client.CreateGroup(world.ctx, world.createArgs()); err == nil || late.GetForm() == nil {
+		t.Fatalf("the first try: %v", err)
+	}
+	world.clock.Advance(6 * time.Minute)
+	world.store.plantHook(world.a.label, "CreateGroup", func() {
+		if err := world.flows[world.b].api.CreateGroup(world.ctx, world.repoId, late); err != nil {
+			t.Errorf("the late request: %v", err)
+		}
+	})
+	key, err := a.client.CreateGroup(world.ctx, world.createArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.groupId = key.GroupId()
+	if len(world.store.groupOwnerRepoIds) != 1 || !proto.Equal(world.store.groupGenerations[world.groupId][0], late.GetGenRotate()) {
+		t.Fatalf("%d groups, and gen/1 isn't the late request's", len(world.store.groupOwnerRepoIds))
+	}
+	if verdict := world.memberAccepts(world.log.Tip(), 1, nil); !verdict.Passed() {
+		t.Errorf("a member's check of gen/1: %+v", verdict)
 	}
 }
 
