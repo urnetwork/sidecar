@@ -121,17 +121,20 @@ func eraseVersionsLeft(t *testing.T, size *eraseVersionsSize, repo *sidecar.EvsR
 	return len(slotIds), completes
 }
 
-// Lets the first ERASE through and loses every push after it, as a device that dies there does.
+// Lets the first ERASE through and loses every ERASE and push after it, as a device that dies there does.
 func eraseVersionsLoseAfterFirst(transport *mailVaultWorldTransport) error {
-	lost := errors.New("a push lost with its device")
-	pushCount := 0
+	lost := errors.New("an ERASE lost with its device")
+	isErased := false
 	transport.setBefore(func(request *http.Request) error {
-		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+		// an ERASE has a route of its own, beside every other push's
+		isErase := strings.HasSuffix(request.URL.Path, "/slots/delete")
+		if request.Method != http.MethodPost || !isErase && !strings.HasSuffix(request.URL.Path, "/push") {
 			return nil
 		}
-		if pushCount += 1; 1 < pushCount {
+		if isErased {
 			return lost
 		}
+		isErased = isErase
 		return nil
 	})
 	return lost
