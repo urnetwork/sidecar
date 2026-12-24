@@ -138,6 +138,12 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if err != nil {
 		return nil, err
 	}
+	// before the dial, whose handshake is timed. The challenge refuses without one.
+	if !EnclaveCloudKnown(instance.provider()) {
+		if gate, err := self.ComputePolicyGate(); err == nil {
+			gate.FetchCurrent(ctx)
+		}
+	}
 	key, err := local.registry.HostKey(instance.id, target.writer, instance.keys.GetSshHostPublicKey())
 	if err != nil {
 		return nil, err
