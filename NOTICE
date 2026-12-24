@@ -40,7 +40,8 @@ v2.10.0 (MIT, Faye Amacker) and github.com/x448/float16 v0.8.4 (MIT, Montgomery 
 Amacker); go.uber.org/multierr v1.11.0 (MIT, Uber Technologies); and, made direct,
 github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 (ISC, The btcsuite developers, The Decred
 developers, The Lightning Network Developers) and github.com/gorilla/websocket (BSD-2-Clause, The
-Gorilla WebSocket Authors).
+Gorilla WebSocket Authors). goapp, which builds Go apps (DESIGN-COMPUTE.md §58), adds
+golang.org/x/mod v0.43.0 (BSD-3-Clause, The Go Authors).
 
 github.com/MichaelKinsy/PiG v0.7.0, a Go port of the Pi coding agent, is pinned for the Harness's
 Pi 1.5.0 goldens (QD-1255) and is in no go.mod, so no build of this repository links it. It is
