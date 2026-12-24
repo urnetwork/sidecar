@@ -251,6 +251,8 @@ type harnessAgent struct {
 	stopping bool
 	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt
 	stopped bool
+	// the process ended under its last prompt, and no other ran since (harness_cut_off.go)
+	cutOff bool
 	// and a person did it
 	stoppedByPerson bool
 	// the idle of that next run, for who already waits on it
@@ -1225,6 +1227,7 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 		}
 	}
 	self.running = true
+	self.cutOff = false
 	self.workEntryAgent().workActivity.setRunning(self.id, true)
 	self.idle = self.nextIdle
 	if self.idle == nil {
@@ -1244,6 +1247,8 @@ func (self *harnessAgent) endRun() {
 		self.cancelAhead()
 		self.stopLaunched()
 	}
+	// while it still counts as running, so that no other prompt has begun
+	self.harness.openRunWorking(self, self.leavesWork())
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	if self.cancelRun != nil {

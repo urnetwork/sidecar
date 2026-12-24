@@ -81,6 +81,9 @@ type harnessOpenRun struct {
 	// its parent's (harness_workspace_reopen.go). A record without it reopens with a folder of its own.
 	Workspace       string `json:"workspace,omitempty"`
 	SharedWorkspace bool   `json:"shared_workspace,omitempty"`
+
+	// A prompt runs, or waits paused for the app to come back (harness_cut_off.go).
+	Working bool `json:"working,omitempty"`
 }
 
 // Only the original redacted definition travels through the sealed retry slot. The agent
@@ -700,6 +703,8 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 
 		strengthPatchSections: strengthSections,
 		toolsLoad:             toolsLoad,
+
+		cutOff: open.Working,
 	}
 	if !workspace.shared {
 		agent.workspaceRef.finish = agent.closeThreadWorkspace
