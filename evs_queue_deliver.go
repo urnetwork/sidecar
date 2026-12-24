@@ -12,8 +12,9 @@
 //	          push committing at any version past it; found, the change committed there, its statement checked against
 //	          the hash kept (another under the same push id alarms tamper); not found by a head read once the
 //	          statement's own bound and JournalResolveMargin passed, dead, and the change is planned again under a new
-//	          push id. A proven uncommitted attempt can resume the exact same request at the original store. An
-//	          ambiguous attempt waits for verified history, so a lost answer does not send the statement again.
+//	          push id. A proven uncommitted attempt, as one whose push never reached the holder, can resume the exact
+//	          same request at the original store. An ambiguous attempt waits for verified history, so a lost answer
+//	          does not send the statement again.
 //	file      planned, sealed and sent as an online write is (WritePaths), on the generation then current, each attempt
 //	          kept SENT before its statement's first POST; held to its base: its IfVersion or IfBaseVersion, or for a
 //	          change based on a queued one the version that one landed at, 0 where it removed the path (D-MCP-36's
@@ -380,6 +381,9 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	}
 	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil || errors.Is(err, ErrConfigStartUnread) ||
 		errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
+		if offline && evsQueueFileUnapplied(record, err) {
+			return errors.Join(err, self.keep(record))
+		}
 		return err
 	}
 	if evsQueueFileUnapplied(record, err) {

@@ -148,6 +148,10 @@ func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error)
 	if err != nil {
 		return nil, errors.Join(failure, err)
 	}
+	if 0 < len(record.Attempts) && !unapplied {
+		// the change may now wait for as long as its statement could still land
+		self.client.log.Infof("[evs]a queued change's push lost its answer; the history will show whether it landed")
+	}
 	return queued, nil
 }
 
@@ -304,12 +308,18 @@ func evsQueueSealTemplate(store SidecarStore, prefix string, wire *evsQueueWireF
 	return template, nil
 }
 
-// These unrecorded refusals prove the authenticated source did not commit this particular send.
+// These unrecorded refusals, and a push that never reached the source, prove that it did not commit this particular send:
+// the change goes again as it is, where an answer that was lost waits for the history (the resolve row).
 func evsQueueFileUnapplied(record *evsQueueRecord, err error) bool {
 	if record.Kind != EvsQueueKindFile || len(record.Attempts) != 1 {
 		return false
 	}
 	attempt := record.Attempts[0]
+	var unsent *evsUnsentPushError
+	if errors.As(err, &unsent) {
+		attempt.ReplayUnapplied = true
+		return true
+	}
 	refusal, ok := EvsErrorOf(err)
 	if !ok || refusal.OutcomeUnknown || refusal.Recorded || refusal.PushId != nil && *refusal.PushId != attempt.PushId {
 		return false

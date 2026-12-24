@@ -6013,6 +6013,9 @@ alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's
            until it reaches the pin again or falls lower still, with my pin and the tip it names; a holder that
            answers nothing, or an older one that names no tip, raises nothing; the alarm stops no sealing, the
            tip being the holder's word and no entry
+           withheld for a hint alone, no pin, waits the same minute where a device's store serves the log: that
+           log ends where the store moved, and a peer that went over first may hint past its end; until then this
+           device takes the hint for one it has not reached, as before. api, which holds one log, has no such wait
 revoker  the signer of a revocation shows it unwitnessed until a HeadCheck peer holds an auth pin at or past
            its position, retrying every 10 min and at each start; the console alarms after 1 h
 ```
@@ -14109,6 +14112,8 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
+          a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
+          that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
           gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
