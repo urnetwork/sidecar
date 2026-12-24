@@ -20,7 +20,12 @@
 //
 // An admission an Owner, Admin or IT admin's device may answer is a colleague's as well (owner decisions 110, 112). One
 // that takes several admins prints how many have signed, and waits for the others once this device's member has. An app
-// on this daemon opens the item of a device that waits with approvals.open, a Confirm method that signs nothing.
+// on this daemon opens the item of a device that waits with approvals.open, a Confirm method that signs nothing, and so
+// does
+//
+//	ur approve device <sidecar_id>   a phone, or another computer, of this member that was set up and waits to be let
+//	                                 in: opens its item, then asks as ur approve <approval_id> does. It refuses a
+//	                                 browser, whose access ur approve browser names first
 //
 // Every decision here runs under the daemon's presence prompt where the log covers what it signs (§5.6's presence
 // countersignature): a host with no authenticator, or a refused check, signs nothing.
@@ -55,7 +60,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approve",
-		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
+		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve device <sidecar_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
 		summary: "list what waits for this device's decision, or decide one on the terminal",
 		run:     runUrApprove,
 	})
@@ -204,7 +209,8 @@ type urApprovalItem struct {
 // approvals.open's params: a device the network lists that no admission names, and whose it is said to be.
 type urOpenAdmissionParams struct {
 	SidecarId sidecar.Id `json:"sidecar_id"`
-	MemberId  sidecar.Id `json:"member_id"`
+	// the zero id for this device's own member
+	MemberId sidecar.Id `json:"member_id"`
 }
 
 // approvals.open's reply: the item approvals.list then lists, with its safety number.
@@ -222,6 +228,13 @@ func (self *urDaemonNetwork) openDeviceAdmission(ctx context.Context, sidecarId 
 	running, err := self.onlySidecar()
 	if err != nil {
 		return sidecar.Id{}, err
+	}
+	if memberId == (sidecar.Id{}) {
+		own, ok := running.OwnMemberId()
+		if !ok {
+			return sidecar.Id{}, sidecar.ErrSidecarActNoAuthority
+		}
+		memberId = own
 	}
 	return running.OpenDeviceAdmission(ctx, sidecarId, memberId)
 }
@@ -398,6 +411,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "cancel") {
 		return runUrApproveCancel(ctx, cli, options)
 	}
+	if urOptionBool(options, "device") {
+		return runUrApproveDevice(ctx, cli, options)
+	}
 	approvalIdText, _ := options.String("<approval_id>")
 	if proposalId, err := hex.DecodeString(approvalIdText); err == nil && len(proposalId) == sha256.Size {
 		// §7.9's proposal_id, never an approval id's form
@@ -438,6 +454,48 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if revoke, _ := options.Bool("--revoke"); revoke {
 		decision = sidecar.SidecarDecisionRevoke
 	}
+	return decideUrApproval(ctx, cli, item, decision)
+}
+
+// ur approve device <sidecar_id>: opens the item of a device of this member that waits to be let in, and asks for it. A
+// no leaves the item in ur approve's list.
+func runUrApproveDevice(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	sidecarId, err := sidecar.ParseId(urOptionString(options, "<sidecar_id>"))
+	if err != nil || sidecarId == (sidecar.Id{}) {
+		return errors.New("supply the sidecar ID of the device that waits")
+	}
+	// nothing opens for a command that can't ask
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	tty.Close()
+	// the network knows a browser's page by its binding, and this answers for no other device
+	browser := &urBrowserAdmission{Target: sidecarId}
+	browser.Terms.Mode = sidecar.BrowserAdmissionPage
+	if err := cli.callDaemon(ctx, urMethodBrowserPreview, browser, false, &sidecar.BrowserAdmissionPreview{}); err == nil {
+		return fmt.Errorf("that is a browser: run ur approve browser %s", sidecarId)
+	} else if ctx.Err() != nil {
+		return err
+	}
+	opened := &urOpenAdmissionReply{}
+	if err := cli.callDaemon(ctx, urMethodApprovalsOpen, &urOpenAdmissionParams{SidecarId: sidecarId}, true, opened); err != nil {
+		return err
+	}
+	reply := &urApprovalsReply{}
+	if err := cli.callDaemon(ctx, urMethodApprovalsList, nil, false, reply); err != nil {
+		return err
+	}
+	index := slices.IndexFunc(reply.Items, func(item *urApprovalItem) bool { return item.ApprovalId == opened.ApprovalId })
+	if index < 0 {
+		// another device was faster
+		return errors.New("the device waits no more: ur devices lists it once it is let in")
+	}
+	return decideUrApproval(ctx, cli, reply.Items[index], sidecar.SidecarDecisionApprove)
+}
+
+// Shows item on the terminal, asks, and sends decision for a yes.
+func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, decision string) error {
 	if len(item.Decisions) == 0 {
 		return fmt.Errorf("%s of %s waits for other admins: %s", item.Kind, item.ApprovalId, urApprovalDecisions(item))
 	}
@@ -449,7 +507,7 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	var cleanupList *urCleanupListReply
 	if decision == sidecar.SidecarDecisionRevoke && item.Kind == sidecar.SidecarApprovalCleanup {
 		cleanupList = &urCleanupListReply{}
-		if err := cli.callDaemon(ctx, urMethodApprovalsCleanupList, &urApprovalRevokePlanParams{ApprovalId: approvalId}, false, cleanupList); err != nil {
+		if err := cli.callDaemon(ctx, urMethodApprovalsCleanupList, &urApprovalRevokePlanParams{ApprovalId: item.ApprovalId}, false, cleanupList); err != nil {
 			return err
 		}
 	}
@@ -457,7 +515,7 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	var revokePlan *sidecar.DaemonDeviceRevokePlan
 	if decision == sidecar.SidecarDecisionRevoke && cleanupList == nil {
 		planReply := &urApprovalRevokePlanReply{}
-		if err := cli.callDaemon(ctx, urMethodApprovalsRevokePlan, &urApprovalRevokePlanParams{ApprovalId: approvalId}, false, planReply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodApprovalsRevokePlan, &urApprovalRevokePlanParams{ApprovalId: item.ApprovalId}, false, planReply); err != nil {
 			return err
 		}
 		if planReply.Refusal != nil {
@@ -484,6 +542,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
 		}
 	}
+	if item.ClaimedDeviceName != "" {
+		fmt.Fprintf(tty, "It says its name is %s. Only the safety number shows which device it is.\n", sidecar.ApprovalPrintable(item.ClaimedDeviceName))
+	}
 	if item.SafetyNumber != "" && decision == sidecar.SidecarDecisionApprove {
 		fmt.Fprintf(tty, "Compare this safety number with the one the device shows. Approve only if every digit matches:\n%s\n", sidecar.FormatSafetyNumber(item.SafetyNumber))
 	}
@@ -501,7 +562,7 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	if cleanupList != nil {
 		reply := &urCleanupRevokeReply{}
-		if err := cli.callDaemon(ctx, urMethodApprovalsCleanupRevoke, &urApprovalRevokePlanParams{ApprovalId: approvalId}, true, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodApprovalsCleanupRevoke, &urApprovalRevokePlanParams{ApprovalId: item.ApprovalId}, true, reply); err != nil {
 			return err
 		}
 		cli.printf("%s: revoked %d page Workers\n", item.ApprovalId, len(reply.Revoked))
@@ -513,7 +574,7 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodApprovalsDecide, &urDecideParams{ApprovalId: approvalId, Decision: decision}, true, nil); err != nil {
+	if err := cli.callDaemon(ctx, urMethodApprovalsDecide, &urDecideParams{ApprovalId: item.ApprovalId, Decision: decision}, true, nil); err != nil {
 		return err
 	}
 	cli.printf("%s: %s\n", item.ApprovalId, decision)
