@@ -204,19 +204,21 @@ func TestComputeTeeCutAnswerCostsItsLastCount(t *testing.T) {
 	}
 }
 
-// Without a usable count the call is settled by the bytes that passed: never free, and never at the whole hold. The
-// synthetic request is three bytes, so its input is one token.
-func TestComputeTeeAnswerWithoutACountCostsItsBytes(t *testing.T) {
+// The last count that reads settles a call, since Chutes bills by its last one too, whatever came before it. Without any
+// the call is settled by the bytes that came: never free, never at the whole hold, and nothing for the prompt, whose size
+// nothing tells.
+func TestComputeTeeAnswerSettlesByItsLastCount(t *testing.T) {
 	for _, test := range []struct {
 		name          string
 		answer        string
 		input, output uint64
 	}{
-		{"no count at all", testChutesInitFrame + strings.Repeat(testChutesPieceFrame(250), 12) + testChutesPieceFrame(14), 1, 12},
-		{"a count that falls", testChutesInitFrame + testChutesPieces(100, 5, 6) + testChutesCountFrame(100, 2) +
-			testChutesPieceFrame(250) + testChutesPieceFrame(251), 100, 8},
-		{"a count that doesn't add up", testChutesInitFrame + testChutesPieces(100, 5, 5) +
-			"data: {\"usage\":{\"prompt_tokens\":100,\"total_tokens\":100,\"completion_tokens\":900}}\n\n" + testChutesPieceFrame(250), 100, 6},
+		{"no count at all", testChutesInitFrame + strings.Repeat(testChutesPieceFrame(250), 12) + testChutesPieceFrame(14), 0, 12},
+		{"no count and cut off", testChutesInitFrame + strings.Repeat(testChutesPieceFrame(250), 5) + "data: {\"e2", 0, 5},
+		{"two answers at once and their sum", testChutesInitFrame + testChutesPieces(100, 1, 6) + testChutesPieces(100, 1, 2) +
+			testChutesCountFrame(100, 8) + testChutesPieceFrame(250), 100, 8},
+		{"a line that doesn't add up", testChutesInitFrame + testChutesPieces(100, 1, 5) +
+			"data: {\"usage\":{\"prompt_tokens\":100,\"total_tokens\":100,\"completion_tokens\":150}}\n\n" + testChutesPieceFrame(250), 100, 5},
 		{"a broken end", testChutesInitFrame + testChutesPieces(100, 1, 9) + "data: {\"e2", 100, 9},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -227,13 +229,47 @@ func TestComputeTeeAnswerWithoutACountCostsItsBytes(t *testing.T) {
 	}
 }
 
-// Counts past the model's limits, which a changed app could ask for, are settled at the limits and not given up.
-func TestComputeTeeCountPastTheLimitsCostsTheLimits(t *testing.T) {
-	made := newTestTeeMade(t, func(writer http.ResponseWriter) {
-		testChutesWrite(writer, testChutesInitFrame+testChutesPieces(100, 900, 901))
-	})
-	_, charge, err := made.invokeFor(t, t.Context(), nil)
-	made.checkCharged(t, charge, err, 100, uint64(made.terms.maxOutput))
+// An answer past what the call was admitted for, which only a changed app can ask the instance for, ends at the limit:
+// the device gets nothing past it, Chutes' call is closed, and the person pays the limit. So does one that says less
+// than it holds, as several answers at once do while they run, or says nothing.
+func TestComputeTeeAnswerEndsAtTheAdmittedLimits(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		answer        string
+		input, output uint64
+		pieces        int
+	}{
+		{"counts past the output limit", testChutesPieces(100, 1, 5000), 100, 200, 200},
+		{"a prompt past the window", testChutesPieces(1001, 1, 50), 1000, 1, 0},
+		{"three answers at once", strings.Repeat(testChutesPieces(100, 7, 7), 5000), 100, 201, 232},
+		{"no counts", strings.Repeat(testChutesPieceFrame(250), 5000), 0, 200, 232},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			closed := make(chan bool, 1)
+			made := newTestTeeMade(t, func(writer http.ResponseWriter) {
+				testChutesWrite(writer, testChutesInitFrame+test.answer)
+				// the answer would go on for as long as the broker reads
+				ended := false
+				for range 1000 {
+					if _, err := io.WriteString(writer, testChutesPieceFrame(4000)); err != nil {
+						ended = true
+						break
+					}
+					writer.(http.Flusher).Flush()
+					time.Sleep(10 * time.Millisecond)
+				}
+				closed <- ended
+			})
+			got, charge, err := made.invokeFor(t, t.Context(), nil)
+			made.checkCharged(t, charge, err, test.input, min(test.output, uint64(made.terms.maxOutput)))
+			if pieces := strings.Count(got, `"e2e"`); pieces != test.pieces {
+				t.Errorf("the device got %d pieces, want %d", pieces, test.pieces)
+			}
+			if !<-closed {
+				t.Error("Chutes' call was left running")
+			}
+		})
+	}
 }
 
 // An answer nothing came of costs nothing: both holds are back at once. It is not told as a refusal and its request id
@@ -292,26 +328,22 @@ func TestComputeTeeProviderRefusalGivesTheHoldsBack(t *testing.T) {
 	}
 }
 
-// The measure of an answer without a count: a token a piece, more for one longer than the shortest, nothing for an end
-// mark, and a request's input by its sealed length without the keys around it. A count takes the place of all of it.
-func TestComputeChutesMeterMeasuresWhatNoCountCovers(t *testing.T) {
+// The measure of what came: a token a piece, more for one longer than the shortest and nothing for an end mark, which
+// counts only where no line told a count, or where the pieces are clearly more than the last line says.
+func TestComputeChutesMeterMeasuresWhatCame(t *testing.T) {
 	settings := DefaultComputeChutesTeeSettings()
 	for _, test := range []struct {
-		name             string
-		requestByteCount int
-		frames           []string
-		input, output    uint64
+		name          string
+		frames        []string
+		input, output uint64
 	}{
-		{"one token a piece", 2300, []string{testChutesPieceFrame(255), testChutesPieceFrame(250), testChutesPieceFrame(262)}, 1, 3},
-		{"many tokens in a piece", 2300, []string{testChutesPieceFrame(250), testChutesPieceFrame(306)}, 1, 1 + 1 + 10},
-		{"an end mark", 2300, []string{testChutesPieceFrame(250), testChutesPieceFrame(14)}, 1, 1},
-		{"a long request", 2300 + 3000, []string{testChutesPieceFrame(250)}, 2001, 1},
-		{"pieces after the last count", 2300 + 3000, []string{testChutesCountFrame(700, 30), testChutesPieceFrame(250),
-			testChutesPieceFrame(250), testChutesPieceFrame(250)}, 700, 32},
-		{"counts to the end", 2300 + 3000, []string{testChutesPieceFrame(250), testChutesPieceFrame(250),
-			testChutesCountFrame(700, 30), testChutesPieceFrame(4000)}, 700, 30},
+		{"one token a piece", []string{testChutesPieceFrame(255), testChutesPieceFrame(250), testChutesPieceFrame(262)}, 0, 3},
+		{"many tokens in a piece", []string{testChutesPieceFrame(250), testChutesPieceFrame(306)}, 0, 1 + 1 + 10},
+		{"an end mark", []string{testChutesPieceFrame(250), testChutesPieceFrame(14)}, 0, 1},
+		{"pieces after the last count", []string{testChutesCountFrame(700, 30), testChutesPieceFrame(250), testChutesPieceFrame(4000)}, 700, 30},
+		{"three answers at once, cut off", []string{strings.Repeat(testChutesPieces(700, 1, 60), 3)}, 700, 180 - 32},
 	} {
-		meter := &computeChutesMeter{settings: settings, requestByteCount: test.requestByteCount}
+		meter := &computeChutesMeter{settings: settings}
 		for _, frame := range test.frames {
 			meter.frame([]byte(frame))
 		}
@@ -320,7 +352,7 @@ func TestComputeChutesMeterMeasuresWhatNoCountCovers(t *testing.T) {
 			t.Errorf("%s: %+v, %v, want %d in and %d out", test.name, usage, came, test.input, test.output)
 		}
 	}
-	if usage, came := (&computeChutesMeter{settings: settings, requestByteCount: 9000}).passed(); came || usage != (ComputeUsage{}) {
+	if usage, came := (&computeChutesMeter{settings: settings}).passed(); came || usage.OutputTokens != 0 {
 		t.Errorf("an answer nothing came of measures %+v", usage)
 	}
 }

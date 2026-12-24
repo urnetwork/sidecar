@@ -499,6 +499,8 @@ func TestComputeTeeBrokerSettingsValidate(t *testing.T) {
 		func(settings *ComputeTeeBrokerSettings) { settings.PrepareTimeout = 0 },
 		func(settings *ComputeTeeBrokerSettings) { settings.InvokeTimeout = -time.Second },
 		func(settings *ComputeTeeBrokerSettings) { settings.SettleTimeout = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.RefusedCallMaxCount = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.RefusedCallWindow = 0 },
 	} {
 		settings := DefaultComputeTeeBrokerSettings()
 		change(settings)

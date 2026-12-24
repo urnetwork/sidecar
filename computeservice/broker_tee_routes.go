@@ -117,6 +117,16 @@ func (self *computeTeeBroker) capacity() *ComputeRefusal {
 	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: self.account.settings.CapacityRetryAfter}
 }
 
+// The refusal of a call of a network whose last ones the provider couldn't use (computeTeeRefusals), nil where it need
+// not wait.
+func (self *computeTeeBroker) refusedBefore(engine *ComputeEngine, networkId sidecar.Id) *ComputeRefusal {
+	wait := engine.teeRefusals.wait(networkId, self.now(), self.settings.RefusedCallMaxCount)
+	if wait <= 0 {
+		return nil
+	}
+	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: wait}
+}
+
 // The refusal of a call that has to wait for another of its network's to end (computeChutesUsdcAccount.waits), nil
 // where it need not or the broker does not admit it anyway.
 func (self *computeTeeBroker) waits(ctx context.Context, request computeTeeRequest) *ComputeRefusal {
@@ -169,6 +179,10 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 	}
 	if !broker.policyIs(parsed.GetPolicyVersion()) {
 		request.Refuse(stale)
+		return
+	}
+	if refusal := broker.refusedBefore(engine, tee.networkId); refusal != nil {
+		request.Refuse(refusal)
 		return
 	}
 	// a call that has to wait for another of its network's is told before its device spends a nonce
@@ -264,6 +278,10 @@ func serveComputeInferTee(request *ComputeRequest) {
 		request.Refuse(broker.capacity())
 		return
 	}
+	if refusal := broker.refusedBefore(engine, tee.networkId); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	ctx, cancel := context.WithTimeout(request.Ctx, broker.settings.InvokeTimeout)
 	defer cancel()
 	admitted, refusal, err := broker.admitInvocation(ctx, tee, header, parsed.GetEnvelope(), request)
@@ -291,6 +309,9 @@ func serveComputeInferTee(request *ComputeRequest) {
 		charge, err = broker.invoke(ctx, attempt, stream)
 		var refusal *computeTeeRefusal
 		if errors.As(err, &refusal) {
+			if computeTeeBodyRefused(refusal.status) {
+				engine.teeRefusals.note(tee.networkId, broker.now(), broker.settings.RefusedCallWindow)
+			}
 			return stream.Send(computeInferRefusedEvent, []byte(strconv.Itoa(refusal.deviceStatus())))
 		}
 		if err != nil {

@@ -38,6 +38,10 @@ type ComputeTeeBrokerSettings struct {
 	SettleTimeout  time.Duration
 	// How often the host looks after the calls whose settlement did not finish, where it alone holds their counts.
 	RecoverInterval time.Duration
+	// How many sealed calls the provider couldn't use one network may send within RefusedCallWindow, before it waits for
+	// the window's end (computeTeeRefusals).
+	RefusedCallMaxCount int
+	RefusedCallWindow   time.Duration
 }
 
 // Conservative ceilings for an inert broker. None supplies a missing provider deadline or authority.
@@ -62,6 +66,8 @@ func DefaultComputeTeeBrokerSettings() *ComputeTeeBrokerSettings {
 		InvokeTimeout:        5 * time.Minute,
 		SettleTimeout:        10 * time.Second,
 		RecoverInterval:      time.Minute,
+		RefusedCallMaxCount:  5,
+		RefusedCallWindow:    time.Minute,
 	}
 }
 
@@ -78,6 +84,8 @@ func (self *ComputeTeeBrokerSettings) Validate() error {
 	case self.UnusedGrantRetention <= 0 || self.ReceiptRetention <= 0 || self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0 ||
 		self.RecoverInterval <= 0:
 		return fmt.Errorf("compute TEE broker: a timeout is not positive")
+	case self.RefusedCallMaxCount <= 0 || self.RefusedCallWindow <= 0:
+		return fmt.Errorf("compute TEE broker: the bound on refused calls is not positive")
 	}
 	return nil
 }
@@ -164,10 +172,12 @@ type computeTeeServedAuthority interface {
 type computeTeeMeter interface {
 	// One whole frame as the provider sent it, which the relay passes on whatever the meter makes of it.
 	frame([]byte)
-	// What the call used, once the answer was read to its end: an error where no frame says, or they contradict.
+	// Whether the frames so far say or hold more than the call was admitted for, which no app of ours asks for.
+	over(maxInput uint64, maxOutput uint64) bool
+	// What the call used, once the answer was read to its end: an error where no frame says.
 	counted() (ComputeUsage, error)
-	// What was made of an answer that was cut off, or whose counts are missing or contradict each other (owner decision
-	// 1283): its last count that stood, and by their bytes the pieces no count covers. False where nothing of it came.
+	// What was made of an answer that was cut off or told no count (owner decision 1283): its last count, or by their
+	// bytes the pieces that came. False where nothing of it came.
 	passed() (ComputeUsage, bool)
 }
 

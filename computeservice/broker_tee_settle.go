@@ -386,11 +386,12 @@ func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeIn
 	}
 	answer := &computeTeeAnswer{ReadCloser: reply.Body, remaining: self.settings.AnswerMaxByteCount}
 	if reply.meter != nil {
-		cut := relayComputeInferMetered(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount, reply.meter)
+		cut := relayComputeInferMetered(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount, reply.meter,
+			uint64(terms.contextWindow), uint64(terms.maxOutput))
 		// the read may have taken the whole deadline, so the settlement has its own
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*self.settings.SettleTimeout)
 		defer cancel()
-		if err := self.relayed(ctx, op, reply, cut, admitted.request.Engine().log); err != nil {
+		if err := self.relayed(ctx, op, reply, cut, admitted.request.Engine()); err != nil {
 			return nil, err
 		}
 		return self.settle(ctx, op, reply.RequestId)
@@ -424,12 +425,13 @@ func (self *computeTeeBroker) sent(ctx context.Context, engine *ComputeEngine) (
 }
 
 // Gives the authority what an answer that alone says it used, read as far as cut says: the last count of an answer read
-// to its end, and of any other what was made of it, by its last count and by the bytes no count covers (owner decision
-// 1283). One rule for every answer, whoever ended it, so that cutting answers off is never cheaper than reading them.
-// The counts are held to the admitted limits, so nobody pays more than the hold they saw. Of an answer nothing came of,
-// both holds go back at once; it isn't told as a refusal, since the call may have run, so nothing repeats it by itself
-// (owner decision 1246). An error leaves nothing to settle.
-func (self *computeTeeBroker) relayed(ctx context.Context, op computeTeeOperation, reply *ComputeInvokeStream, cut error, log sidecar.Logger) error {
+// to its end, and of any other what was made of it, by its last count, or by its bytes where it told none (owner
+// decision 1283). One rule for every answer, whoever ended it, so that cutting answers off is never cheaper than reading
+// them. The counts are held to the admitted limits, past which the relay ends the answer, so nobody pays more than the
+// hold they saw. Of an answer nothing came of, both holds go back at once; it isn't told as a refusal, since the call
+// may have run, so nothing repeats it by itself (owner decision 1246). An error leaves nothing to settle.
+func (self *computeTeeBroker) relayed(ctx context.Context, op computeTeeOperation, reply *ComputeInvokeStream, cut error, engine *ComputeEngine) error {
+	log := engine.log
 	authority, ok := self.authority.(computeTeeServedAuthority)
 	if !ok {
 		log.Warningf("[compute] nothing here settles a Chutes call by its answer: %s", op.opKey)
@@ -445,7 +447,12 @@ func (self *computeTeeBroker) relayed(ctx context.Context, op computeTeeOperatio
 			}
 			return errComputeTeeUnserved
 		}
-		log.Warningf("[compute] a Chutes answer ended without its last count, so it is settled by what was made: %s: %v", op.opKey, errors.Join(cut, err))
+		if cut == nil {
+			// Chutes writes a count before every piece, so its format changed: nobody's calls are priced right until it is read
+			engine.alarm("chutes_usage", "a whole Chutes answer told no usage, so it is settled by its bytes: %s", op.opKey)
+		} else {
+			log.Warningf("[compute] a Chutes answer was cut off, so it is settled by what was made: %s: %v", op.opKey, cut)
+		}
 	}
 	terms := op.grant.pick.terms
 	if uint64(terms.contextWindow) < usage.InputTokens || uint64(terms.maxOutput) < usage.OutputTokens {
