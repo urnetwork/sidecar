@@ -58,6 +58,12 @@ type SidecarMcpSettings struct {
 	// doubled at each failure up to ApprovalPhoneResyncInterval: 5 s, a reading. A vault's first request can come
 	// seconds after the vault, before the app has its key.
 	ApprovalPhoneRetryWait time.Duration
+	// How long after an approver's device filed the activation of a grant it files it again where the network's log
+	// holds no such grant by then, doubled each time up to ApprovalActivateRetryLimit (acl_grant_deliver.go): 1 min, a
+	// reading, well past the time a grant takes to be read back.
+	ApprovalActivateRetryWait time.Duration
+	// The longest it waits between two of them: 1 h, a reading, so a request open for a day asks some 30 times at most.
+	ApprovalActivateRetryLimit time.Duration
 	// How long a presence key ur keys add-presence or ur login registers lasts, its KeyRegister's not_after from now:
 	// 365 days, a reading, since §7.9 requires a not_after and states no value. A key past it countersigns nothing and
 	// is registered again.
@@ -440,6 +446,8 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		ApprovalPhoneLeaseExpiry:    7 * 24 * time.Hour,
 		ApprovalPhoneResyncInterval: time.Hour,
 		ApprovalPhoneRetryWait:      5 * time.Second,
+		ApprovalActivateRetryWait:   time.Minute,
+		ApprovalActivateRetryLimit:  time.Hour,
 		PresenceKeyLifetime:         365 * 24 * time.Hour,
 		SshSigningKeyLifetime:       365 * 24 * time.Hour,
 		RunFileRetention:            30 * 24 * time.Hour,

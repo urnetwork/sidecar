@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The history rewrite of a session's part of more than one piece (DESIGN-COMPUTE §37.9; RECORD.md section 6.4): one a
 // device left between two pieces, one with a piece that never comes, and one whose next piece may still come. Every value

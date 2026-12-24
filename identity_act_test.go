@@ -220,8 +220,6 @@ func (self *identityTestClock) advance(timeout time.Duration) {
 func newActTestSidecar(t *testing.T) (*Sidecar, *testActAuthority, *testDeltaApi) {
 	t.Helper()
 	sidecar, _, _ := newIdentityTestSidecar(t)
-	// before the authority: installing one starts work that reads it
-	sidecar.ctx = t.Context()
 	sidecar.clock = newIdentityTestClock()
 	deltaApi := &testDeltaApi{}
 	api, err := newSidecarApi(sidecar.settings, deltaApi, sidecar.clock.Now)

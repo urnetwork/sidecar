@@ -82,7 +82,7 @@ func TestStorageMigrateMergeGitBringsItsLfsObjects(t *testing.T) {
 	for _, row := range []struct {
 		name               string
 		held, admitted, on bool
-	}{{"held", true, true, true}, {"lost", false, true, true}, {"outside the gate", true, false, false}} {
+	}{{name: "held", held: true, admitted: true, on: true}, {name: "lost", held: false, admitted: true, on: true}, {name: "outside the gate", held: true, admitted: false, on: false}} {
 		func() {
 			defer nameTestCase(t, row.name)()
 			source, destination, args := storageMergeGitTest(t)
@@ -155,7 +155,7 @@ func TestStorageMigrateReplayCarriesTheGitLfsStore(t *testing.T) {
 	for _, row := range []struct {
 		name          string
 		moved, window uint32
-	}{{"the source alone set a window", 0, 30}, {"both set one", 45, 45}} {
+	}{{name: "the source alone set a window", moved: 0, window: 30}, {name: "both set one", moved: 45, window: 45}} {
 		func() {
 			defer nameTestCase(t, row.name)()
 			test := newStorageSameIdTest(t, map[string]string{"a.txt": "at the fork"})

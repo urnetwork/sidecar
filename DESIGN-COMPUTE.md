@@ -14555,6 +14555,12 @@ kept      record kind 61, `thread`, in the person's vault (Appendix D): each cha
           the one before, and the newest holds, as kind 58's programs do; written only by the daemon or the
           sdk of the person's own devices and enclaves, never by `record_append` or an agent's own write;
           sealed on the device, so servers see ciphertext, as for every record entry (36.18)
+apart     two devices that change a thread before each has seen the other's version leave two that nothing
+          replaces, and every reader makes one thread of them: what the person or the evidence decided on one
+          side stands over what the other only saw, a drop that waits for its holder included, a close stands
+          over what is still open, and of two decisions the later; the work reads as the device that looked last
+          found it. The next version written names both and settles them, and the sheet of a decision writes that
+          version before the person decides on it
 read      every device of the person's and their enclaves read the list, on Community from the network's
           current store (§7.7); the indicator, the review, `ur threads` and the sdk's `Threads()` draw from
           these records, never from a scan made to draw them, and `thread` events carry each change (§7.6)
@@ -14881,7 +14887,8 @@ removed   only then the branch, the worktree or the stash the thread names, and 
 who       the removal is the person's act: on the device that holds the folder, the daemon carries it out with
           the bundled git (§13.4), which runs nothing a repository names; for the Harness's own work in EVS,
           the Harness; never an agent; dropped from a phone for a laptop's folder, it is carried out when the
-          laptop is next online, the row saying so
+          laptop is next online, the row saying so; where the work has changed by then, or its folder isn't
+          there, as on a disk that isn't plugged in, the laptop removes and closes nothing and asks again (QD-2064)
 restore   Restore, under the review's Dropped or `ur threads restore <id>`, puts the branch, worktree, changes
           or stash back from the bundle and opens the thread again; after 30 days the bundle is deleted, and
           the thread's record keeps what it held by commit ids and paths
@@ -18379,7 +18386,7 @@ threads    each open pull request is an open thread of the program's (§36.16), 
 
 **Secrets.** No template's work takes a secret to the host: a credential the device holds, or anything that reads as one by the record's redaction rules (§27.7). A run's finished work is refused where a file gains one, naming the file alone, before any reviewer or branch gets it, and the agent may try again within the run's refusals. A "Changes checks:" proposal that would is not kept, an agent's summary that has one is left out of the description, and a request whose words still have one is not asked. A secret that the default branch's own file already holds stays that file's. A device that can't read its secrets keeps nothing.
 
-**What a request outlives.** Each question of a run, "Send anyway" and the tap, ends with the run's wait: no yes is taken for a push that no run would make any more.
+**What a request outlives.** Each question of a run, "Send anyway" and the tap, ends with the run's wait: no yes is taken for a push that no run would make any more. A vault that can't be reached meanwhile ends neither the run nor its question: the runner reads again whether the run still stands, every minute and within a first run's tries, and delivers the yes once it does.
 
 **What CI passed means.** Every page of the commit's statuses and check runs was read, at least one is there, and each ended green. A list the connection may not read, or one longer than the thread settings' pages, counts as still going.
 

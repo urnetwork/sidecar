@@ -223,6 +223,11 @@ func testUrJoinSecondOwnerDevice(t *testing.T, ctx context.Context, net *sidecar
 	if err := first.ConfigFollower().Client().CatchUp(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The new device's key is an entry of its own, which the first device's pin may name before the gate has loaded it:
+	// gkm and evs answer such a pin 503, and a write's wait before it asks again is on the net's clock, which stands.
+	if err := engines.Sync(ctx, networkId); err != nil {
+		t.Fatal(err)
+	}
 	if err := testUrClientsOf(first).builtGroup().DeliverFirstWrap(ctx, result.ConfigRepoId, identity.SidecarId); err != nil {
 		t.Fatalf("the first device's delivery: %v", err)
 	}
@@ -234,6 +239,9 @@ func testUrJoinSecondOwnerDevice(t *testing.T, ctx context.Context, net *sidecar
 	client, err := second.ConfigFollower().WaitStanding(standCtx)
 	if err != nil {
 		t.Fatalf("the second device's follower: %v (%+v)", err, second.ConfigFollower().Status())
+	}
+	if err := engines.Sync(ctx, networkId); err != nil {
+		t.Fatal(err)
 	}
 	return second, client
 }

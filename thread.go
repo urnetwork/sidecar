@@ -644,8 +644,9 @@ func (self *Thread) validate(settings *ThreadSettings) error {
 	return nil
 }
 
-// The body of a version of thread, naming replaces, the entry it replaces (nil for the first).
-func threadBodyOf(thread *Thread, replaces *Id) *protocol.ThreadBody {
+// The body of a version of thread, naming replaces, the entry it replaces (nil for the first), and joins, those it settles
+// beside it.
+func threadBodyOf(thread *Thread, replaces *Id, joins ...Id) *protocol.ThreadBody {
 	body := &protocol.ThreadBody{
 		ThreadId: bytes.Clone(thread.Id[:]),
 		Kind:     uint32(thread.Kind),
@@ -685,6 +686,9 @@ func threadBodyOf(thread *Thread, replaces *Id) *protocol.ThreadBody {
 	if replaces != nil {
 		body.Replaces = bytes.Clone(replaces[:])
 	}
+	for _, join := range joins {
+		body.Joins = append(body.Joins, bytes.Clone(join[:]))
+	}
 	if thread.Source.RunId != nil {
 		body.Source.RunId = bytes.Clone(thread.Source.RunId[:])
 	}
@@ -704,6 +708,17 @@ func threadBodyOf(thread *Thread, replaces *Id) *protocol.ThreadBody {
 		}
 	}
 	return body
+}
+
+// The entries a version's body settles beside the one it replaces.
+func threadJoinsOf(body *protocol.ThreadBody) []Id {
+	var joins []Id
+	for _, join := range body.GetJoins() {
+		if len(join) == len(Id{}) {
+			joins = append(joins, Id(join))
+		}
+	}
+	return joins
 }
 
 // The thread a version's body holds, and the entry it replaces: refused where the body breaks §36.5's rules, so a
@@ -728,6 +743,9 @@ func threadFromBody(body *protocol.ThreadBody, settings *ThreadSettings) (*Threa
 	replaces, ok := optionalId(body.GetReplaces())
 	if !ok {
 		return nil, nil, refused("a replaced entry that is no id")
+	}
+	if joins := threadJoinsOf(body); len(joins) != len(body.GetJoins()) || replaces == nil && len(joins) != 0 {
+		return nil, nil, refused("a joined entry that is no id, or joins no version")
 	}
 	source := body.GetSource()
 	where := body.GetWhere()

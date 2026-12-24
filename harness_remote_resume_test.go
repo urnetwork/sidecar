@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -92,12 +93,50 @@ func TestHarnessRemoteControlResumesItsSession(t *testing.T) {
 	events("with its host back", false, 5)
 	files("with its host back", true)
 
+	// She opens the agent again while the view has not found its lost links yet, and has it as before.
+	again := func(when string, dials int32) {
+		t.Helper()
+		reply, err := call("attach", attached.View, map[string]string{"session": agent.Run().Id().String()})
+		if err != nil || reply.View != attached.View || reply.Agent != attached.Agent || count.Load() != dials {
+			t.Fatalf("%s, opened again: %+v, %v after %d dials, want %d", when, reply, err, count.Load(), dials)
+		}
+	}
+	again("with its links up", 5)
+	view.heldSession().codec.link.Close()
+	again("with its own link lost", 6)
+	end := func() {
+		view.link.host.lock.Lock()
+		defer view.link.host.lock.Unlock()
+		view.link.host.link.Close()
+		view.heldSession().Close()
+	}
+	end()
+	again("with both links lost", 8)
+	end()
+	if _, err := call("watch", attached.View, struct{}{}); err != nil || count.Load() != 10 {
+		t.Fatalf("watched again with both links lost: %v after %d dials", err, count.Load())
+	}
+
+	// where the host can't be dialed, she is told so and not that it refused her
+	view.link.host.lock.Lock()
+	open := view.link.host.open
+	view.link.host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
+	view.link.host.lock.Unlock()
+	end()
+	if reply, err := call("attach", attached.View, map[string]string{"session": agent.Run().Id().String()}); !errors.Is(err, ErrHarnessRemoteReconnecting) || count.Load() != 10 {
+		t.Fatalf("opened again on a host that can't be dialed: %+v, %v after %d dials", reply, err, count.Load())
+	}
+	view.link.host.lock.Lock()
+	view.link.host.open = open
+	view.link.host.lock.Unlock()
+	again("with its host back", 12)
+
 	// a right that ended is not dialed for again
 	view.heldSession().codec.link.Close()
 	devices.roster.mustPost(devices.desktop, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{
 		Header: devices.roster.header(), KeyId: testConfigId("desktop ssh").Bytes(),
 	})
-	if reply, err := call("events", attached.View, struct{}{}); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 5 {
+	if reply, err := call("events", attached.View, struct{}{}); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 12 {
 		t.Fatalf("a view of a host with no live key reads %+v, %v after %d dials", reply, err, count.Load())
 	}
 }

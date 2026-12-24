@@ -171,7 +171,7 @@ func TestPlanGrokEffortIsTheRequestsOwn(t *testing.T) {
 	for _, each := range []struct {
 		provider string
 		inBand   bool
-	}{{PlanIdChatGpt, true}, {PlanIdGrok, false}} {
+	}{{provider: PlanIdChatGpt, inBand: true}, {provider: PlanIdGrok, inBand: false}} {
 		entry := &InferCatalogEntry{Provider: each.provider, Model: "plain", Kind: InferCatalogKindPlan}
 		raw, err := planResponseBody(&InferCall{Entry: entry, Request: request, Effort: InferEffortHigh})
 		if err != nil {

@@ -105,15 +105,15 @@ func TestMemberRoleRefusals(t *testing.T) {
 		role   bridge.MemberRole
 		want   error
 	}{
-		{owner.sidecarId, testConfigId("nobody"), testRoleAuditor, ErrMemberPlanNoMember},
-		{owner.sidecarId, member, bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED, ErrMemberRoleUnknown},
-		{owner.sidecarId, member, bridge.MemberRole(99), ErrMemberRoleUnknown},
-		{owner.sidecarId, member, testRoleMember, ErrMemberRoleSame},
-		{device.sidecarId, adminB.memberId, testRoleMember, ErrMemberRoleSigner},
-		{testConfigId("no device"), member, testRoleAuditor, ErrMemberRoleSigner},
-		{adminB.sidecarId, member, testRoleNetworkAdmin, ErrMemberRoleOwner},
-		{adminB.sidecarId, owner.memberId, testRoleMember, ErrMemberRoleOwner},
-		{owner.sidecarId, owner.memberId, testRoleMember, ErrMemberRoleSelf},
+		{signer: owner.sidecarId, member: testConfigId("nobody"), role: testRoleAuditor, want: ErrMemberPlanNoMember},
+		{signer: owner.sidecarId, member: member, role: bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED, want: ErrMemberRoleUnknown},
+		{signer: owner.sidecarId, member: member, role: bridge.MemberRole(99), want: ErrMemberRoleUnknown},
+		{signer: owner.sidecarId, member: member, role: testRoleMember, want: ErrMemberRoleSame},
+		{signer: device.sidecarId, member: adminB.memberId, role: testRoleMember, want: ErrMemberRoleSigner},
+		{signer: testConfigId("no device"), member: member, role: testRoleAuditor, want: ErrMemberRoleSigner},
+		{signer: adminB.sidecarId, member: member, role: testRoleNetworkAdmin, want: ErrMemberRoleOwner},
+		{signer: adminB.sidecarId, member: owner.memberId, role: testRoleMember, want: ErrMemberRoleOwner},
+		{signer: owner.sidecarId, member: owner.memberId, role: testRoleMember, want: ErrMemberRoleSelf},
 	} {
 		if plan, err := team.log.State().MemberRolePlan(refusal.signer, refusal.member, refusal.role); !errors.Is(err, refusal.want) {
 			t.Errorf("%s for %s: %+v, %v, want %v", refusal.role, refusal.member, plan, err, refusal.want)
@@ -246,9 +246,9 @@ func TestMemberRoleProposalIsCosignedAsShown(t *testing.T) {
 		args *MemberCosignArgs
 		want error
 	}{
-		{&MemberCosignArgs{ProposalId: proposalId, Effect: read.Effect, Origin: SidecarActMcp}, ErrSidecarActMode},
-		{&MemberCosignArgs{ProposalId: proposalId, Origin: SidecarActConfirmed}, ErrMemberProposalChanged},
-		{&MemberCosignArgs{ProposalId: change.ProposalId, Effect: read.Effect, Origin: SidecarActConfirmed}, ErrMemberProposalUnknown},
+		{args: &MemberCosignArgs{ProposalId: proposalId, Effect: read.Effect, Origin: SidecarActMcp}, want: ErrSidecarActMode},
+		{args: &MemberCosignArgs{ProposalId: proposalId, Origin: SidecarActConfirmed}, want: ErrMemberProposalChanged},
+		{args: &MemberCosignArgs{ProposalId: change.ProposalId, Effect: read.Effect, Origin: SidecarActConfirmed}, want: ErrMemberProposalUnknown},
 	} {
 		if _, err := other.CosignMemberProposal(ctx, refusal.args); !errors.Is(err, refusal.want) {
 			t.Errorf("a cosign: %v, want %v", err, refusal.want)

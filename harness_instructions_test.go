@@ -706,7 +706,7 @@ func TestHarnessStandingInstructionsWaitForTheVaultFirstKey(t *testing.T) {
 	ended := make(chan started, 1)
 	go func() {
 		text, err := harness.standingInstructions(t.Context())
-		ended <- started{text, err}
+		ended <- started{text: text, err: err}
 	}()
 	select {
 	case <-keys.asked:

@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -63,13 +64,14 @@ var ErrSidecarEventInvalid = errors.New("an event's fields are not its kind's")
 // An action of another kind or version, or whose stored bytes say otherwise, is refused before any gate sees it.
 func (self *Sidecar) AuthorizeAccessRequest(ctx context.Context, action *StoredCanonicalAction, policyRisk SidecarRisk,
 	agentAskedRisk SidecarRisk, runId *Id, agentId *Id, decision *bridge.Signed) error {
-	_, err := self.endorseAccessRequest(ctx, action, policyRisk, agentAskedRisk, runId, agentId, decision)
+	_, err := self.endorseAccessRequest(ctx, action, policyRisk, agentAskedRisk, runId, agentId, decision, nil)
 	return err
 }
 
-// AuthorizeAccessRequest, answering what the use came to: done with the endorsement's reference, or why not.
+// AuthorizeAccessRequest, answering what the use came to: done with the endorsement's reference, or why not. ended says
+// whether what was filed under the decision of that hash has ended, nil for never (DirectoryEndorsement.Ended).
 func (self *Sidecar) endorseAccessRequest(ctx context.Context, action *StoredCanonicalAction, policyRisk SidecarRisk,
-	agentAskedRisk SidecarRisk, runId *Id, agentId *Id, decision *bridge.Signed) (*SidecarOutcome, error) {
+	agentAskedRisk SidecarRisk, runId *Id, agentId *Id, decision *bridge.Signed, ended func(decisionSha256 []byte) bool) (*SidecarOutcome, error) {
 	if action == nil || len(action.Bytes) == 0 {
 		return nil, fmt.Errorf("%w: no access request", ErrSidecarActionInvalid)
 	}
@@ -83,7 +85,7 @@ func (self *Sidecar) endorseAccessRequest(ctx context.Context, action *StoredCan
 	if err != nil {
 		return nil, err
 	}
-	sidecarAction.Effect = sidecarEndorsementEffect{}
+	sidecarAction.Effect = sidecarEndorsementEffect{ended: ended}
 	if err := self.Authorize(ctx, sidecarAction, decision); err != nil {
 		return nil, err
 	}
@@ -94,7 +96,11 @@ func (self *Sidecar) endorseAccessRequest(ctx context.Context, action *StoredCan
 const sidecarEndorsementRefByteCount = 1 + sha256.Size
 
 // An access_request use's effect: the endorsement the request entry names, which nothing outside this device takes.
-type sidecarEndorsementEffect struct{}
+type sidecarEndorsementEffect struct {
+	ended func(decisionSha256 []byte) bool
+}
+
+var _ SidecarEndedEffect = sidecarEndorsementEffect{}
 
 // The reference of the decision the use spends; an access_request with none, as under a standing grant, is not done.
 func (self sidecarEndorsementEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
@@ -103,6 +109,13 @@ func (self sidecarEndorsementEffect) Run(ctx context.Context, effectKey []byte) 
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 	}
 	return reference, nil
+}
+
+// Once the request filed under the decision has ended, the same access asked again is a new act, which the member
+// decides anew (§16.11's expire row).
+func (self sidecarEndorsementEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	_, decisionSha256, ok := sidecarEndorsementOf(&SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: effectRef})
+	return ok && self.ended != nil && self.ended(decisionSha256)
 }
 
 // The reference of the first decision the spend in ctx holds.

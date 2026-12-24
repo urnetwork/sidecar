@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,6 +110,25 @@ func (self *TemplateInstallPullForTest) Start(waits func(stop func())) (string, 
 		return "", Id{}, err
 	}
 	return delivered.Pull, delivered.Request, nil
+}
+
+// Has the vault answer nothing for the next count reads of whether the run still stands, once its person was asked, and
+// then has them answer. It answers how many reads of it the runner took.
+func (self *TemplateInstallPullForTest) VaultAway(count int) *atomic.Int64 {
+	reads := &atomic.Int64{}
+	scheduler := &ProgramScheduler{Clock: &templateTestClock{now: self.world.clock.Now()}, Standing: &ProgramStanding{program: *DefaultProgramSettings()}}
+	self.args.current = func(ctx context.Context) error {
+		return scheduler.currentOnceRead(ctx, func() error {
+			if self.Asked() == 0 {
+				return ctx.Err()
+			}
+			if reads.Add(1) > int64(count) {
+				return ctx.Err()
+			}
+			return &EvsError{Status: http.StatusServiceUnavailable, Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE}
+		})
+	}
+	return reads
 }
 
 // The install's pull request as the start of its commit looks for it.

@@ -3,7 +3,8 @@
 // A drop the person made on a device that does not hold the folder (DESIGN-COMPUTE §36.13's who, K-99): the thread says
 // what it waits for, and the device that holds the folder archives the work and then removes it when it is next online.
 // The person's sheet there could list only what the record names. So the holder goes ahead only where its own copy
-// still stands as they saw it and every file it would remove is in the archive. Otherwise it asks again (QD-2064).
+// still stands as they saw it and every file it would remove is in the archive. Otherwise it asks again (QD-2064), also
+// where the folder isn't there now.
 //
 // An enclave archives nothing itself (thread_container_work.go). A drop of its work that found it out of reach waits on
 // the device it was made on, which alone carries it out, once the enclave answers.
@@ -13,8 +14,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -24,6 +27,7 @@ const (
 	threadDropChanged   = "This changed after you dropped it. Look at it again"
 	threadDropIgnored   = "Dropping this deletes files no archive keeps. Look at it again on "
 	threadDropUnwatched = "This folder isn't one you added. Add it, then drop this again on "
+	threadDropMissing   = "The folder %s isn't there now. Look at it again on "
 )
 
 // Carries out the drops that wait for this device. One the vault cannot take yet keeps waiting.
@@ -62,6 +66,11 @@ func (self *threadWorkHost) carryDrops(ctx context.Context) error {
 			// a later decision of the person's may not have come yet
 			return errors.Join(pending, syncErr)
 		}
+		// the scan here and the drop there may have parted (thread_join.go)
+		if version, err = store.settle(ctx, version); err != nil {
+			pending = errors.Join(pending, err)
+			continue
+		}
 		pending = errors.Join(pending, self.carryDrop(ctx, store, versions, version))
 	}
 	return pending
@@ -89,13 +98,14 @@ func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, v
 	if !asked.Thread.sameStateAs(version.Thread) {
 		return askDropAgain(ctx, store, version, threadDropChanged)
 	}
-	if self.folderGone(version) {
-		_, err := (&threadDecision{store: store, version: version}).mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, threadDroppedGone)
-		return err
-	}
 	againOn := func(next string) error {
 		device := self.drops.holderName(ctx, *version.Thread.Source.SidecarId)
 		return askDropAgain(ctx, store, version, threadTextCut(next+device, store.Settings().NextMaxCharCount))
+	}
+	if self.folderGone(version) {
+		// the person was shown an archive and a removal, and a disk that isn't plugged in reads the same: the sheet on
+		// this device says that nothing is removed, and closes the thread alone
+		return againOn(fmt.Sprintf(threadDropMissing, HarnessSanitizeLine(filepath.Base(version.Thread.Where.Repository))))
 	}
 	choice := &ThreadChoice{Id: threadReviewId(version.Thread.Id), Verb: ThreadDrop}
 	decision := &threadDecision{store: store, version: version, work: &threadWorkDecision{}}

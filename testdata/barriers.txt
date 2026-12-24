@@ -263,10 +263,14 @@ barrier config.apply.after config_apply.go
 barrier config.apply.before config_apply.go
 barrier config.bridge_rejudge config_state_at.go
 barrier config.bridge_rejudge.before config_state_at.go
+barrier config.member_cosign.sign.after config_member_cosign.go
+barrier config.member_cosign.sign.before config_member_cosign.go
 barrier config.member_remove.effects.after config_member_remove.go
 barrier config.member_remove.effects.before config_member_remove.go
 barrier config.member_remove.sign.after config_member_remove.go
 barrier config.member_remove.sign.before config_member_remove.go
+barrier config.member_role.sign.after config_member_role.go
+barrier config.member_role.sign.before config_member_role.go
 barrier config.restore config_replay.go
 barrier config.run.checked config_client_store_read.go
 barrier config.run.checked config_rows_only.go
@@ -1113,6 +1117,7 @@ barrier search.sync.replayed search_sync.go
 barrier search.sync.retired search_sync.go
 barrier search.sync.swapped search_retained.go
 barrier search.sync.tables search_retained.go
+barrier search.sync.window.waiting search_sync.go
 barrier search.trust.taint.after search_trust.go
 barrier search.trust.taint.before search_trust.go
 barrier searchsigner.jobs.lead.after searchsigner/engine_jobs.go
