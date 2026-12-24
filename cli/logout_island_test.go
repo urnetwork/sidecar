@@ -78,16 +78,21 @@ func TestSigningOutTheOnlyDeviceDeletesItsStoreOnlyWhenTold(t *testing.T) {
 	if _, err := running.ConfigFollower().WaitStanding(ctx); err != nil {
 		t.Fatalf("the network's own log: %v (%+v, %+v)", err, running.ConfigFollower().Status(), running.StorageStatus())
 	}
-	replica, err := running.OpenMemberReplica(ctx)
+	// ur's own file client: a member's copy would follow the network a second time, beside the daemon's follower
+	clients, err := urNetworkClientsOf(running)
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := replica.Evs().CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	evs, err := clients.evsClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := evs.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 	if err != nil {
 		t.Fatal(err)
 	}
 	content := []byte("the only copy")
-	repo := replica.Evs().Repo(created.RepoId())
+	repo := evs.Repo(created.RepoId())
 	if _, err := repo.Write(ctx, &sidecar.EvsWriteArgs{Path: "note.txt", Content: bytes.NewReader(content), Size: int64(len(content))}); err != nil {
 		t.Fatal(err)
 	}
