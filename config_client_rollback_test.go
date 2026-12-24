@@ -382,6 +382,8 @@ func TestConfigClientsMinuteForAHolderIsNotBegunAnew(t *testing.T) {
 	testConfigRollbackFollow(t, client, nil)
 	if raised := world.headAlarms(SidecarHeadAlarmWithheld); raised != 1 || client.WithheldSince().IsZero() {
 		t.Fatalf("a minute on: %d withheld alarms, withheld since %v", raised, client.WithheldSince())
+	}
+}
 
 // What the log lacks is told only at its end: never from a device's store whose log ends below this device's own, or
 // below what a hint named, though neither alarms yet, and still from an older one that names no tip.
