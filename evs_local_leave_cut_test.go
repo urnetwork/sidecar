@@ -212,7 +212,7 @@ func TestEvsQueueOfALeftDeviceBringsOtherReposPastAWaitingBranch(t *testing.T) {
 			t.Fatalf("the other repo's change is %+v", entry)
 		}
 		state := &SidecarStorageState{Mode: string(StorageModeIsland)}
-		if client.fillQueueStatus(state); state.MovingRepo != waitingId.String() || state.MovingWait != StorageMovingAgain {
+		if client.fillQueueStatus(state); state.MovingRepo != left.Repos[0].islandName() || state.MovingWait != StorageMovingAgain {
 			t.Fatalf("the status says %q of %q, with the repo %s waiting", state.MovingWait, state.MovingRepo, waitingId)
 		}
 	}
