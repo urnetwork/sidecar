@@ -308,6 +308,14 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 		t.Fatalf("after a rotation at the binding: %v %v", result, err)
 	}
 	recover(again, turned, nil)
+
+	// one that the driver found not to chain on the floor opens nothing for a recovery either
+	if err := driver.client.TestPoisonGeneration(world.repoId, turned.Generation()); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits {
+		t.Fatalf("a poisoned rotation at the binding: %v %v", result, err)
+	}
 }
 
 func bindGkmMovedRecoveryMember(t *testing.T, world *gkmFlowWorld, device *gkmFlowDevice, member *bridge.MemberRow, label string) (*sidecar.GkmRecoveryBinding, *sidecar.GkmRecoveryKey) {

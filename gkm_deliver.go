@@ -679,20 +679,23 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	return waits("the recipient has no current key, or the generation is no longer the newest")
 }
 
-// Logs why what (a delivery, a recovery wrap) of a moved repo waits, once for each reason in a row, since the run that
-// makes it asks again and again (storage_migrate.go's retryKeys).
+// Logs why what (a delivery, a recovery wrap) of a moved repo waits, each reason once, since the run that makes it asks
+// again and again (storage_migrate.go's retryKeys) for recipients that may wait for different ones.
 func (self *GkmGroupClient) noteMigrationWait(repoId Id, what string, reason string) {
 	noted := what + " waits: " + reason
 	if func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.repoIdMigrationWaits[repoId] == noted {
+		if self.repoIdMigrationWaits[repoId][noted] {
 			return true
 		}
 		if self.repoIdMigrationWaits == nil {
-			self.repoIdMigrationWaits = map[Id]string{}
+			self.repoIdMigrationWaits = map[Id]map[string]bool{}
 		}
-		self.repoIdMigrationWaits[repoId] = noted
+		if self.repoIdMigrationWaits[repoId] == nil {
+			self.repoIdMigrationWaits[repoId] = map[string]bool{}
+		}
+		self.repoIdMigrationWaits[repoId][noted] = true
 		return false
 	}() {
 		return

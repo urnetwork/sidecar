@@ -1582,6 +1582,17 @@ func TestStorageCurrentRemoteHolderSwitchedOffInRequest(t *testing.T) {
 	if err := read(t.Context()); err != nil {
 		t.Errorf("once the holder is back: %v", err)
 	}
+
+	// a push that the holder had is no push that never reached it, though the dial that asks after it fails
+	err = unansweredCall(t.Context(), write, holder.goAway)
+	if offline, ok := EvsHolderOfflineOf(err); !ok || !offline.Unanswered || !evsPushMayHaveCommitted(err) {
+		t.Errorf("the holder was switched off under a push: %v", err)
+	}
+	err = write(t.Context())
+	if offline, ok := EvsHolderOfflineOf(err); !ok || offline.Unanswered || evsPushMayHaveCommitted(err) {
+		t.Errorf("a push once the holder is known to be away: %v", err)
+	}
+	holder.fallSilent(false)
 }
 
 // The holder's hints reach the member generation and refresh its subscription leases.
