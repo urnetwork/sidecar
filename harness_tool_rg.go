@@ -266,9 +266,10 @@ type harnessRgOutput struct {
 	unsearched string
 	// The counts of every file --json printed, or --stats searched, for the summary.
 	json rgPrintJsonStats
-	// The lines --json printed in another form, base64 or with escapes, as the files hold them: what the check for a
-	// protected credential reads beside the output.
-	encoded []byte
+	// The lines that printed in parts, or in another form as --json's base64 and escapes are: as the files hold them, which
+	// the check for a protected credential reads beside the output, and as the live check left them, which the check for a
+	// token it left reads.
+	read, shown []byte
 }
 
 // Shares the staging allowance across files and diagnostics.
@@ -298,6 +299,9 @@ func harnessRgReplacementBytes[Text string | []byte](text Text, decodeRune func(
 	}
 	return extra
 }
+
+// How many bytes the output has left, for a printer to make no more of a line than that.
+func (self *harnessRgOutput) room() int { return self.remaining }
 
 // Refuses a whole record once even its known lower bound cannot fit.
 func (self *harnessRgOutput) fits(count uint64) bool {
@@ -466,14 +470,23 @@ func (self harnessRgFileOutput) lineVisitor(hasContext bool) func(rgPrintLineRec
 	}
 }
 
-// Admits one of --json's objects whole. text is the file's own bytes in it.
-func (self harnessRgFileOutput) jsonLine(line []byte, text []byte) rgPrintLineDecision {
+// Keeps a line for the checks of the whole output where printed does not hold it as it is.
+func (self *harnessRgOutput) keepLine(printed []byte, read []byte, shown []byte) {
+	if !bytes.Contains(printed, bytes.TrimSuffix(read, []byte{'\n'})) {
+		self.read = append(self.read, read...)
+	}
+	if !bytes.Contains(printed, bytes.TrimSuffix(shown, []byte{'\n'})) {
+		self.shown = append(self.shown, shown...)
+	}
+}
+
+// Admits whole lines, or one of --json's objects. read is the file's own text they are of, and shown the same as the live
+// check left it.
+func (self harnessRgFileOutput) wholeLine(line []byte, read []byte, shown []byte) rgPrintLineDecision {
 	if self.output.stop != "" {
 		return rgPrintLineReject
 	}
-	if !bytes.Contains(line, bytes.TrimSuffix(text, []byte{'\n'})) {
-		self.output.encoded = append(self.output.encoded, text...)
-	}
+	self.output.keepLine(line, read, shown)
 	held := len(self.pipe.stdout)
 	more := self.output.appendRecord(&self.pipe.stdout, string(line))
 	switch {
@@ -1861,7 +1874,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			printFile.PrefixPath = false
 			printRecord = func(rgPrintLineRecord) rgPrintLineDecision { return rgPrintLineAccept }
 		} else if jsonMode {
-			printed = newRgPrintJsonFile(ctx, args, compiled, file.DisplayPath, redact, fileOutput.jsonLine)
+			printed = newRgPrintJsonFile(ctx, args, compiled, file.DisplayPath, output, redact, fileOutput.wholeLine)
 			printFile.PrefixPath = false
 			printer, printRecord = printed, printed.record
 		} else if textMode {
@@ -1869,7 +1882,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			if file.PrefixPath {
 				linePath = file.DisplayPath
 			}
-			shown = newRgPrintTextFile(ctx, args, compiled, linePath, len(fileOutput.pipe.stdout) != 0, redact, fileOutput.jsonLine)
+			shown = newRgPrintTextFile(ctx, args, compiled, linePath, len(fileOutput.pipe.stdout) != 0, self.search.readByteCount, output, redact, fileOutput.wholeLine)
 			printFile.PrefixPath = false
 			printer, printRecord = shown, shown.record
 		} else {

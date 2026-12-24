@@ -46,7 +46,7 @@ func runUrStorageLeft(ctx context.Context, cli *urCli, network string, dir strin
 		return nil
 	}
 	written := &sidecar.DaemonStorageLeftReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageLeftExport, &sidecar.DaemonStorageFolderParams{Network: network, Dir: absolute}, true, written); err != nil {
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodStorageLeftExport, &sidecar.DaemonStorageFolderParams{Network: network, Dir: absolute}, true, written); err != nil {
 		return err
 	}
 	if written.Refusal != nil {

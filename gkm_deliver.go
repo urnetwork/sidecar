@@ -638,18 +638,22 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	if err != nil {
 		return 0, err
 	}
+	waits := func(reason string) (GkmMigrationDelivery, error) {
+		self.noteMigrationWait(repoId, "a delivery", reason)
+		return GkmMigrationWaits, nil
+	}
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
 	late, err := manager.lateDeliveryInFlow()
 	if errors.Is(err, ErrGkmAuthAhead) {
-		return GkmMigrationWaits, nil
+		return waits("this device's log is behind the generation")
 	}
 	if err != nil {
 		return 0, err
 	}
 	if late == nil {
-		return GkmMigrationWaits, nil
+		return waits("this device holds no key of the generation that it may hand on")
 	}
 	held := false
 	switch wrapType {
@@ -664,7 +668,7 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	late.migration = true
 	outcome, err := manager.deliverLateToInFlow(ctx, late, recipient)
 	if errors.Is(err, ErrGkmWait) {
-		return GkmMigrationWaits, nil
+		return waits("the store refused it for now")
 	}
 	if err != nil {
 		return 0, err
@@ -672,7 +676,28 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	if outcome == gkmLateDelivered || outcome == gkmLateStood {
 		return GkmMigrationDelivered, nil
 	}
-	return GkmMigrationWaits, nil
+	return waits("the recipient has no current key, or the generation is no longer the newest")
+}
+
+// Logs why what (a delivery, a recovery wrap) of a moved repo waits, once for each reason in a row, since the run that
+// makes it asks again and again (storage_migrate.go's retryKeys).
+func (self *GkmGroupClient) noteMigrationWait(repoId Id, what string, reason string) {
+	noted := what + " waits: " + reason
+	if func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.repoIdMigrationWaits[repoId] == noted {
+			return true
+		}
+		if self.repoIdMigrationWaits == nil {
+			self.repoIdMigrationWaits = map[Id]string{}
+		}
+		self.repoIdMigrationWaits[repoId] = noted
+		return false
+	}() {
+		return
+	}
+	self.log.Infof("[gkm]a moved repo's keys: %s", noted)
 }
 
 // Whether this device is the granting device of a delivery of repoId to recipient at its newest verified state

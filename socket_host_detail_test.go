@@ -108,6 +108,55 @@ func TestSocketStreamsOutliveASaveThatKeepsTheirGrant(t *testing.T) {
 	}
 }
 
+// The config's K_sock file from the next save on.
+func (self *testSocketDetailWorld) setSocketKey(file *protocol.SocketKeyFile) {
+	self.world.socketKey = file
+}
+
+// A stream opened under a K_sock outlives its rotation and the head that drops that key, which any save past the overlap
+// does, through the detail's wait and after it; a head that drops the key and takes the grant ends it at its rows.
+func TestSocketStreamsOutliveTheKeyTheyWereOpenedUnder(t *testing.T) {
+	for _, taken := range []bool{false, true} {
+		world := newTestSocketDetailWorld(t)
+		stream := world.open(t)
+		require := func(step string) {
+			t.Helper()
+			if inflight := world.listener.inflightCount(); inflight != 1 {
+				t.Fatalf("%s left %d streams", step, inflight)
+			}
+		}
+		first := world.world.socketKey.CurrentKey
+		second := world.world.key("k_sock after a removal")
+		world.setSocketKey(&protocol.SocketKeyFile{CurrentKey: second, PreviousKey: first, RotatedAtMs: world.fixture.clock.Now().UnixMilli()})
+		world.save(t, false)
+		require("the rotation's rows")
+		world.save(t, true)
+		require("the rotation")
+		world.fixture.clock.advance(DefaultSocketKeyRingSettings().Overlap)
+		require("the overlap's end")
+
+		world.setSocketKey(&protocol.SocketKeyFile{CurrentKey: second})
+		if taken {
+			world.world.setPolicy(t, `{"grants":[{"src":["autogroup:member"],"dst":["autogroup:member"],"allow":["dial"],"ip":["tcp:22"]}]}`)
+			world.save(t, false)
+			world.requireRevoked(t, "the head that took the grant and dropped the key", stream)
+			continue
+		}
+		world.save(t, false)
+		require("the rows of the head that dropped the key")
+		world.save(t, true)
+		require("the head that dropped the key")
+		// the path the stream's ticket named reads as no grant any more
+		for open := range world.listener.streams {
+			if NewSocketEnginePolicy(world.engine).AllowInbound(&AclInbound{
+				Source: AclSidecarSubject(world.agent), SocketName: "app/db1", NameToken: open.ticket.GetNameToken(),
+			}, world.fixture.clock.Now()).Allowed {
+				t.Error("the dropped key's path still names the socket")
+			}
+		}
+	}
+}
+
 // What ends an open stream: a save whose rows take its grant, at once; a detail that does not come in time, however
 // many saves come meanwhile; and a config that no longer stands.
 func TestSocketStreamsEndWithTheirConfig(t *testing.T) {
