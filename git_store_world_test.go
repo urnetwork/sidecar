@@ -732,6 +732,8 @@ func TestFullDiskIsSaidPlainly(t *testing.T) {
 	}
 	gitStock(t, fetching.dir, "fsck", "--full", "--strict", "--no-dangling")
 	t.Logf("%d clones and %d fetches stopped, %d with a branch moved, %d pushes warned", cloneCount, stoppedCount, partCount, warnedCount)
+}
+
 // Whether stock git reads everything rev reaches in the worktree.
 func gitStockWhole(t *testing.T, dir string, rev string) bool {
 	t.Helper()
