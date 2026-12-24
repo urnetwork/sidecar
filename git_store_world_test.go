@@ -641,11 +641,20 @@ func TestStoreMadeAnewIsFilledByEachBranchsNextFetch(t *testing.T) {
 			run.run("add", "mine.txt")
 		}},
 		{"after a fetch that failed", func(t *testing.T, run *gitStoreRun) {
-			run.taintErr = errors.New("the run's taint could not be kept")
-			if result := run.try("fetch"); result.ExitCode == 0 {
-				t.Fatal("a fetch whose taint was not kept succeeded")
+			// the device's own pushes taint nobody, so this once none is trusted
+			connect := run.connect
+			run.connect = func(ctx context.Context, remote *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
+				args, err := connect(ctx, remote)
+				if err == nil {
+					args.Trust = func(context.Context, sidecar.Id, *sidecar.EvsPushProvenance) bool { return false }
+				}
+				return args, err
 			}
-			run.taintErr = nil
+			run.taintErr = errors.New("the run's taint could not be kept")
+			if result := run.try("fetch"); result.ExitCode == 0 || run.calls == 0 {
+				t.Fatalf("a fetch whose taint was not kept: %d, %d taints", result.ExitCode, run.calls)
+			}
+			run.connect, run.taintErr = connect, nil
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
