@@ -487,7 +487,7 @@ func evsPathNewestEntryHash(view *PushView, tokenPath sidecar.EvsTokenPath) ([]b
 	case read.Newest.Change != nil && len(read.Newest.Change.EntrySha256) == sha256.Size:
 		return read.Newest.Change.EntrySha256, nil
 	case read.Newest.IndexVersion != nil && !read.Newest.IndexVersion.GetElided() && len(read.Newest.IndexVersion.GetEntryVersion()) != 0:
-		digest := sha256.Sum256(read.Newest.IndexVersion.GetEntryVersion())
+		digest := evsHeldEntrySha256(read.Newest.IndexVersion.GetEntryVersion())
 		return digest[:], nil
 	}
 	return nil, newEvsCheckRefusal(EvsCheckReasonUnchecked, "a newest version with no entry hash step 4 could read")

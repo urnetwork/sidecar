@@ -14454,8 +14454,8 @@ place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): 
 take      POST /evs/v1/repos/<id>/migrate (admin, destination) EvsMigrateRequest: one push, part, seal, slot or
           EvsMoved a call, as /reseed takes EvsReseedRequest (11.13's re-seed row), only while repo/ is arriving
           under that migration; 11.13.1's copy row gives the order and the mode; its body is EvsReseedRequest's
-          seven fields and moved (8), a Signed EvsReseed riding alone in statement as /reseed takes one, and the
-          migration riding ?migration= as the place row's does (QD-1714)
+          seven fields, moved (8) and drops (9, /reseed's 8), a Signed EvsReseed riding alone in statement as
+          /reseed takes one, and the migration riding ?migration= as the place row's does (QD-1714)
 list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of up to 1,000 of the repo's objects
           by logical key in the mirror layout's names (stmt, rec, seg, slot, pmap, reseed), each with its size and
           its SHA-256 as served, so stores of either kind compare (QD-1558), which 11.13.1's verify row compares,
@@ -15118,7 +15118,8 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
           current head in version order, as reseed records, and last, after every ref's history, the slots; the
           route takes one EvsReseedRequest a call, {statement 1, payload 2, parts 3, slot_id 4, slot 5, part_number
-          6, part_places 7}: a one-part push, one part of a push in parts (answered with its reseed record's place),
+          6, part_places 7, drops 8}: a one-part push, one part of a push in parts (answered with its reseed
+          record's place),
           that push's seal naming the places, one slot, or one Signed EvsReseed, so every request stays within the
           lb's 16 MiB and evs holds one part at a time; evs runs steps 4 to 8 in a reseed mode that writes an
           EVS_BATCH_RESEED record per push and per part, a seal an EVS_BATCH_SEAL record naming its parts' reseed
@@ -15151,7 +15152,14 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           whose access log ends in RepoDelete past 7 d or with now is refused; one whose log ends in an unrestored
           RepoDelete without now, under 7 d old, is placed with repo/ deleted{deletion_id, its entry's time} first,
           then takes its history, group and slots (11.12's re-seed exception), so access stays refused and restore
-          and the timer resume); where every surviving copy ends below a reader's pin, a repo admin's
+          and the timer resume); a version that a verified DROP later in the ref lists, its window passed and no
+          cancel after it, never comes back: the device sends its entry version as zeros of its length where it
+          holds inline content, also where its mirror still holds it whole, leaves out the segments and slots no
+          kept version names, and names each such DROP in drops {statement 1, body 2} on every call of the push,
+          and evs verifies the DROP's signature and its admin, that its base is at or past the version, and that
+          it lists each change it lets pass, refusing zeros or a missing segment no DROP covers; what stands for
+          the version from then on says only its hash and that it is gone;
+          where every surviving copy ends below a reader's pin, a repo admin's
           EvsReseed{repo, ref, version, C_v, incident} (11.6) lets that reader accept the shorter history, shown as
           a loss, the reader dropping each of that ref's read records whose entry was committed above the re-seeded
           head, a record holding no commit version dropped if its pin is above it, and lowering every other
@@ -15484,7 +15492,10 @@ copy      per repo, the source's committed history in version order through the 
           a call, create-once while the repo is arriving, the per-sidecar kp, rk and welcome objects re-published
           by each device's upkeep (QD-1547),
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
-          last; every byte moves once, as stored, so a keep-both or unclashed move reads no plaintext; a whole move
+          last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
+          DROPs that took it (the re-seed row), a round that finds content gone under no DROP it listed listing the
+          ref again before it fails; every byte moves once, as stored, so a keep-both or unclashed move reads no
+          plaintext; a whole move
           hands the log over first, the source's holder sequencing until the destination holds every entry, then
           stopping at its tip, and the destination, api by adoption for the hosted store, verifying it and
           sequencing on (§7.9's handoff and upgrade rows), the source judging the pushes it still takes against the

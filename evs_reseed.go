@@ -104,6 +104,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -206,6 +207,9 @@ type EvsReseedResult struct {
 	// sent, which those versions read `collected` without.
 	StagedCount    int
 	CollectedCount int
+	// Segments and slots left out since DROPs whose window passed took every version naming them
+	// (evs_reseed_dropped.go).
+	DroppedCount int
 	// Slots evs did not take.
 	Slots []*EvsReseedSlot
 }
@@ -362,6 +366,11 @@ type evsReseedRun struct {
 	migrationId  Id
 	mapStage     Id
 	priorVersion uint64
+	// the DROPs of the ref the walk is at, and the segment and slot ids the mirror holds past what executed DROPs left
+	// of them (evs_reseed_dropped.go)
+	drops      *evsReplayDrops
+	dropsRefId Id
+	withheld   map[string]bool
 }
 
 // Re-seeds the repo from this device's mirror. See the file header. An error is the mirror's or the context's; what
@@ -386,6 +395,9 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 	}
 	evsReseedSortRefs(self.repoId, refs)
 	run := &evsReseedRun{repo: self, store: store, result: &EvsReseedResult{}, slotStatements: map[string][]byte{}, format2: self.client.format2Reader() != nil, migrationId: args.MigrationId}
+	if err := run.readWithheld(ctx, refs); err != nil {
+		return run.result, err
+	}
 	for _, ref := range refs {
 		refResult := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId)}
 		run.result.Refs = append(run.result.Refs, refResult)
@@ -459,7 +471,7 @@ func (self *evsReseedRun) post(ctx context.Context, request *protocol.EvsReseedR
 		body:   request,
 	}
 	if self.migrationId != (Id{}) {
-		// a migration's take row: EvsMigrateRequest's fields 1 to 7 are EvsReseedRequest's
+		// a migration's take row: EvsMigrateRequest's fields 1 to 7 and its drops are EvsReseedRequest's
 		call.route = "POST /evs/v1/repos/{repo_id}/migrate"
 		call.path = "/evs/v1/repos/" + evsUrlId(repo.repoId) + "/migrate?migration=" + evsUrlId(self.migrationId)
 		if self.mapStage != (Id{}) {
@@ -471,6 +483,7 @@ func (self *evsReseedRun) post(ctx context.Context, request *protocol.EvsReseedR
 		call.body = &protocol.EvsMigrateRequest{
 			Statement: request.GetStatement(), Payload: request.GetPayload(), Parts: request.GetParts(),
 			SlotId: request.GetSlotId(), Slot: request.GetSlot(), PartNumber: request.GetPartNumber(), PartPlaces: request.GetPartPlaces(),
+			Drops: request.GetDrops(),
 		}
 	}
 	reply := &protocol.EvsPushReply{}
@@ -500,7 +513,7 @@ func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) erro
 			return err
 		}
 		content := newEvsReseedContent(version, held.checked)
-		if err := self.reseedVersion(ctx, ref, version, held, func(segmentId []byte) (bool, error) {
+		if err := self.reseedVersion(ctx, ref, version, held, evsChangesWalk(held.checked.Changes), func(segmentId []byte) (bool, error) {
 			return content.collected(segmentId, func(path string) (uint64, error) { return lastChanges[path], nil })
 		}); err != nil {
 			return err
@@ -511,12 +524,29 @@ func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) erro
 }
 
 // Sends a checked version at its original position. Segments stream from the mirror before the version commits.
-func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, version uint64, held *evsReseedHeld, isCollected func([]byte) (bool, error)) error {
+func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, version uint64, held *evsReseedHeld, walk evsChangeWalk, isCollected func([]byte) (bool, error)) error {
 	statementBytes, statement, pushId, checked := held.statementBytes, held.statement, held.pushId, held.checked
+	// what the version comes without, and the DROPs that took it (evs_reseed_dropped.go)
+	took, err := self.holdDropped(ctx, ref, version, held, walk)
+	if err != nil {
+		return err
+	}
+	isDropped := func(segmentId []byte) (bool, error) {
+		by, dropped, err := self.refDrops(ref).absent(ctx, version, statement, walk, evsEntryNamesSegment(segmentId))
+		if err != nil || !dropped {
+			return false, err
+		}
+		maps.Copy(took, by)
+		self.result.DroppedCount++
+		return true, nil
+	}
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
-			err := self.sendSegment(ctx, object, pushId)
+			err := error(ErrEvsReseedMirrorPartial)
+			if !self.withheld[string(object.Id)] {
+				err = self.sendSegment(ctx, object, pushId)
+			}
 			if errors.Is(err, ErrEvsReseedMirrorPartial) {
 				collected, lookupErr := isCollected(object.Id)
 				if lookupErr != nil {
@@ -524,6 +554,13 @@ func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, 
 				}
 				if collected {
 					self.result.CollectedCount++
+					continue
+				}
+				dropped, lookupErr := isDropped(object.Id)
+				if lookupErr != nil {
+					return lookupErr
+				}
+				if dropped {
 					continue
 				}
 			}
@@ -539,15 +576,28 @@ func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, 
 				self.result.CollectedCount++
 				continue
 			}
-			if err := self.sendStaged(ctx, checked.stagedWithin(object.Id), object, pushId); err != nil {
+			err = ErrEvsReseedMirrorPartial
+			if !self.withheld[string(object.Id)] {
+				err = self.sendStaged(ctx, checked.stagedWithin(object.Id), object, pushId)
+			}
+			if errors.Is(err, ErrEvsReseedMirrorPartial) {
+				dropped, lookupErr := isDropped(object.Id)
+				if lookupErr != nil {
+					return lookupErr
+				}
+				if dropped {
+					continue
+				}
+			}
+			if err != nil {
 				return err
 			}
 		}
 	}
+	held.drops = self.refDrops(ref).proofsOf(took)
 	var reply *protocol.EvsPushReply
-	var err error
 	if statement.Push.GetPartCount() == 0 {
-		reply, err = self.post(ctx, &protocol.EvsReseedRequest{Statement: statementBytes, Payload: held.payload})
+		reply, err = self.post(ctx, &protocol.EvsReseedRequest{Statement: statementBytes, Payload: held.payload, Drops: held.drops})
 	} else {
 		reply, err = self.sendParts(ctx, held)
 	}
@@ -573,6 +623,10 @@ type evsReseedHeld struct {
 	payload []byte
 	// each record's SHA-256, part 0 first, which a part's call holds the record it reads to
 	recordSha256s [][sha256.Size]byte
+	// the entry versions, by their place among the push's writes, the calls carry as zeros though the mirror holds
+	// them, and the DROPs that took what the push comes without, which every call carries (evs_reseed_dropped.go)
+	zeroed map[int]bool
+	drops  []*protocol.EvsReseedDrop
 }
 
 // The statement the mirror holds at the ref's version, its push id and its records, part 0, the push's record or a
@@ -582,8 +636,8 @@ func (self *evsReseedRun) heldVersion(ref *EvsReseedRef, version uint64) (*evsRe
 	return self.heldVersionWithin(ref, version, nil)
 }
 
-// Reads the held records using the caller's multipart change spool when one is supplied.
-func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, spool *evsChangeSpool) (*evsReseedHeld, error) {
+// The statement the mirror holds at the ref's version.
+func (self *evsReseedRun) heldStatement(ref *EvsReseedRef, version uint64) (*EvsStatement, error) {
 	statementBytes, err := self.held(EvsMirrorStatementKey(ref.RefId, version))
 	if err != nil {
 		return nil, err
@@ -595,17 +649,27 @@ func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, s
 	if err != nil {
 		return nil, err
 	}
-	push := statement.Push
-	if !bytes.Equal(push.GetRepoId(), self.repo.repoId.Bytes()) || !bytes.Equal(push.GetRefId(), ref.RefId.Bytes()) {
+	if !bytes.Equal(statement.Push.GetRepoId(), self.repo.repoId.Bytes()) || !bytes.Equal(statement.Push.GetRefId(), ref.RefId.Bytes()) {
 		return nil, fmt.Errorf("%w: a statement of another ref at version %d", ErrEvsMirrorRecordInvalid, version)
 	}
+	return statement, nil
+}
+
+// Reads the held records using the caller's multipart change spool when one is supplied.
+func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, spool *evsChangeSpool) (*evsReseedHeld, error) {
+	statement, err := self.heldStatement(ref, version)
+	if err != nil {
+		return nil, err
+	}
+	push := statement.Push
 	pushId, err := IdFromBytes(push.GetPushId())
 	if err != nil {
 		return nil, err
 	}
-	held := &evsReseedHeld{statementBytes: statementBytes, statement: statement, pushId: pushId}
+	held := &evsReseedHeld{statementBytes: statement.Bytes, statement: statement, pushId: pushId}
 	check := newEvsMirrorRecordCheck(statement, int(push.GetPartCount())+1, self.format2)
-	check.spool = spool
+	// the walk holds each version kept as zeros to a DROP (holdDropped)
+	check.spool, check.elided = spool, true
 	check.scanPathTail = self.store.migrationReplay
 	for part := uint32(0); part <= push.GetPartCount(); part += 1 {
 		record, err := self.held(EvsMirrorRecordKey(pushId, part))
@@ -740,12 +804,16 @@ func (self *evsReseedRun) sendParts(ctx context.Context, held *evsReseedHeld) (*
 	partCount := held.statement.Push.GetPartCount()
 	for tries := 0; ; tries += 1 {
 		places := make([]*protocol.EvsPlace, partCount)
+		writes := 0
 		for index := range places {
 			part, err := self.heldPart(held, uint32(index+1))
 			if err != nil {
 				return nil, err
 			}
-			reply, err := self.post(ctx, &protocol.EvsReseedRequest{Statement: held.statementBytes, Parts: [][]byte{part}, PartNumber: uint32(index + 1)})
+			if part, writes, err = held.zeroEntries(part, true, writes); err != nil {
+				return nil, err
+			}
+			reply, err := self.post(ctx, &protocol.EvsReseedRequest{Statement: held.statementBytes, Parts: [][]byte{part}, PartNumber: uint32(index + 1), Drops: held.drops})
 			if err != nil {
 				return nil, err
 			}
@@ -758,7 +826,7 @@ func (self *evsReseedRun) sendParts(ctx context.Context, held *evsReseedHeld) (*
 			}
 			places[index] = reply.GetPlace()
 		}
-		reply, err := self.post(ctx, &protocol.EvsReseedRequest{Statement: held.statementBytes, PartPlaces: places})
+		reply, err := self.post(ctx, &protocol.EvsReseedRequest{Statement: held.statementBytes, PartPlaces: places, Drops: held.drops})
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) && tries < self.repo.client.settings.PartsMissingRetryCount {
 			continue
 		}
@@ -863,6 +931,10 @@ func (self *evsReseedRun) reseedSlots(ctx context.Context) error {
 		}
 		slotId, err := IdFromBytes(key.ObjectId)
 		if err != nil {
+			continue
+		}
+		if self.withheld[string(key.ObjectId)] {
+			self.result.DroppedCount++
 			continue
 		}
 		statementBytes := self.slotStatements[hex.EncodeToString(key.ObjectId)]

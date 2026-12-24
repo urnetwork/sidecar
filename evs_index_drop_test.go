@@ -1012,6 +1012,60 @@ func TestIndexDropHookReadsTheIndexAgainWhenItMoves(t *testing.T) {
 	}
 }
 
+// A clock that reaches the signer's bound when the test says.
+type testIndexDropSignerClock struct {
+	*evsTestClock
+	timeout time.Duration
+	reached func()
+}
+
+func (self *testIndexDropSignerClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	if timeout == self.timeout {
+		self.reached = function
+	}
+	return func() bool { return true }
+}
+
+// An index store whose signer's bound passes while it is read, as one behind a stalled link.
+type testIndexDropStalledStore struct {
+	indexRefStore
+	clock *testIndexDropSignerClock
+	reads *int
+}
+
+func (self *testIndexDropStalledStore) List(ctx context.Context, refVersion uint64) (*indexListing, error) {
+	*self.reads += 1
+	self.clock.reached()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// An index that does not read within SignerTimeout holds no erasure up: the DROP goes without its rewrites, left to the
+// backfill.
+func TestIndexDropHookGoesOnWithoutAnIndexThatStalls(t *testing.T) {
+	writer, _, capture, path := testIndexDropEvsWorld(t)
+	before := testIndexDropEvsSlot(t, writer, path)
+	rewriter := testIndexDropEvsRewriter(t, writer, true)
+	rewriter.settings.SignerTimeout = 17 * time.Second
+	clock := &testIndexDropSignerClock{evsTestClock: writer.test.clock, timeout: rewriter.settings.SignerTimeout}
+	writer.test.client.clock = clock
+	reads := 0
+	rewriter.args.store = func(repo *EvsRepo, refName []byte) indexRefStore {
+		return &testIndexDropStalledStore{indexRefStore: newIndexEvsStore(repo, refName, false), clock: clock, reads: &reads}
+	}
+	t.Cleanup(rewriter.Install())
+	result := testIndexDropEvsDrop(t, writer)
+	if reads != 1 || len(result.Pushes) != 1 || result.Pushes[0].IndexRewritten {
+		t.Fatalf("the index read %d times, the DROP's pushes %+v", reads, result.Pushes)
+	}
+	if drops := capture.drops(t); len(drops) != 1 || len(drops[0].Changes) != 1 {
+		t.Fatal("a DROP carrying index changes")
+	}
+	if after := testIndexDropEvsSlot(t, writer, path); after.file.version != before.file.version {
+		t.Fatal("the slot moved with a DROP sent without rewrites")
+	}
+}
+
 // evs's 403 QUOTA_LIMIT at the storage limit, as its quota gate answers a push that uploads past it.
 func testIndexDropQuotaRefusal() *evsTestRefusal {
 	return &evsTestRefusal{status: http.StatusForbidden, reply: &protocol.EvsRefusalReply{
